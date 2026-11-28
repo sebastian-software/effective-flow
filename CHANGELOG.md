@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.83.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.82.0...effective-flow-v1.83.0) (2026-11-28)
+
+
+### Features
+
+* enable T3 worker delegation in portable Autopilot ([#871](https://github.com/sebastian-software/effective-flow/issues/871)) ([b73c8be](https://github.com/sebastian-software/effective-flow/commit/b73c8bef8d644fb42aa4186a89991b46f4338be1))
+
+
+### Bug Fixes
+
+* **issue-buddy:** use the workflow language for readiness reasons ([#872](https://github.com/sebastian-software/effective-flow/issues/872)) ([3b25389](https://github.com/sebastian-software/effective-flow/commit/3b253895a27c1806022dbff19f65562bf5fb9bac))
+
 ## [1.82.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.81.0...effective-flow-v1.82.0) (2026-11-28)
 
 
