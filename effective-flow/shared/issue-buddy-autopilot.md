@@ -16,7 +16,7 @@ write**; a violation is a usage error that stops the pass before `pass-open`:
 With the scored lines, the run check of `scored-decisions` "Recognition" also runs here, before
 `pass-open`: one literal
 `node <skill-root>/scripts/autopilot.mjs run-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"}'`
-must return `data.status: "open"`; otherwise stop with the usage error `RUN_NOT_OPEN`.
+must return `data.status: "open"`; otherwise stop with the usage error `RUN_NOT_OPEN`. Before pass-open, use the verified run-check result's delegationRoute unchanged and apply shared/t3-delegation-transport.md only to worker leaves; do not reselect the route for the pass.
 
 ### Claim adoption
 

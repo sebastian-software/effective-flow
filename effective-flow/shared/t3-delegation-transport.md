@@ -5,7 +5,7 @@ contract; a worker never reads it to start anything.
 
 ## Scope
 
-It applies only where a spawn site or preflight names the T3 delegation transport, and it carries
+It applies only where a spawn site, preflight or the delegation rule names the T3 delegation transport, and it carries
 worker leaves only. Handing off a whole workflow through it is outside this contract.
 
 ## Eligibility

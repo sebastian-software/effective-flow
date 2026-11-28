@@ -21,7 +21,7 @@ A receiving tool enters this mode, and accepts any other Automation line (`Keep 
 2. **Open run.** Before any scored resolution, any write and any acceptance of those lines, one
    read-only literal call
    `node <skill-root>/scripts/autopilot.mjs run-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"}'`
-   with the received `Autopilot run:` id returns `ok` with `data.status: "open"`.
+   with the received `Autopilot run:` id returns `ok` with `data.status: "open"`. Bind every worker dispatch in the receiving workflow to run-check's delegationRoute, including unnamed judgment, score and rescore leaves: use shared/t3-delegation-transport.md on t3-delegate and never switch routes or work inline under scored mode. On a T3 completion wake, resume the same run, phase and task with the retained target and budget, reconcile its result under that contract, then continue the chain.
 
 Anything else — a partial or misplaced line set, `RUN_NOT_OPEN`, another error envelope or a
 nonzero exit — is a usage error: stop before any write with `RUN_NOT_OPEN` (an unattended planning
