@@ -135,6 +135,7 @@ string) and use the Mustache syntax `{{…}}`:
 | `{{AGENT:X}}`                   | Base worker reference            | `` `effective-flow-X` `` in all targets; native role or portable contract identifier                                                                                                                                                                              |
 | `{{AGENT_PROFILE:X:fast}}`      | Fast implementation reference    | Claude and Codex `` `effective-flow-X-fast` ``; portable `` `effective-flow-X` at the Fast tier ``                                                                                                                                                                |
 | `{{BUILD_TARGET}}`              | Rendered consumer target         | `claude`, `codex`, or `portable`; lets a shared fragment tell a portable installation from a native one                                                                                                                                                           |
+| `{{PORTABLE_ROUTE:key}}`        | Portable dispatch wording        | Appends one keyed inline sentence in portable orchestrator instructions; empty in native targets and worker contracts. The build checks the key, its unique source owner and its inline length.                                                                   |
 | `{{VERSION}}`                   | Version including git short hash | Manifest version + `git rev-parse --short HEAD`                                                                                                                                                                                                                   |
 | `{{TOOL_LIST}}`                 | Router tool list                 | The `EXPOSED_TOOLS` names joined with `, ` in catalog order                                                                                                                                                                                                       |
 | `{{MODEL_TIER_ROLE_DEFAULTS}}`  | Role default tiers               | A Role / Tier table built from every `src/agents/*.md` `tier:`; allowed once, in `src/shared/model-tiers.md` only                                                                                                                                                 |
@@ -171,10 +172,12 @@ For a resolved source body, `renderGeneratedBody` first expands the model-tier d
 markers and the two `{{MODEL_TIER_*}}` placeholders, so a multi-role line's `{{AGENT:X}}` references
 still receive their target syntax), then `renderBody` applies the harness-specific transforms in this order:
 `ask` blocks, portable worker-delegation preparation when required, then `{{FLOW}}`,
-`{{BUILD_TARGET}}`, `{{SKILL:X}}`, `{{AGENT:X}}`, and `{{AGENT_PROFILE:X:fast}}` references. Eager includes,
+`{{BUILD_TARGET}}`, `{{PORTABLE_ROUTE:key}}`, `{{SKILL:X}}`, `{{AGENT:X}}`, and `{{AGENT_PROFILE:X:fast}}` references. Eager includes,
 lazy-include pointers, and `{{VERSION}}` are resolved before that body enters `renderBody`. This ordering ensures the
 interaction syntax is target-specific before worker and tool references receive their final
 target syntax.
+The generic portable route sentence also renders empty in `tools/focus.md`, preserving the
+qualified observer's own delegation boundary and output bytes.
 
 `{{TOOL_LIST}}` is not a body placeholder: it appears only in the router's frontmatter
 `description` and is resolved once from `EXPOSED_TOOLS` before the per-harness description
@@ -1969,8 +1972,9 @@ Each `src/agents/<name>.md` body remains the only worker contract. The native re
 it with harness-specific frontmatter to produce registered `effective-flow-<name>` sidecars.
 The portable renderer writes the same body to `workers/effective-flow-<name>.md`; instructions
 that reference a worker receive a short delegation protocol telling the harness to load only
-the selected contract and pass it to a built-in general-purpose subagent with zero inherited
-turns when supported, otherwise the smallest supported history. The protocol adds a compact,
+the selected contract and use built-in general-purpose subagent dispatch when permitted and
+available, otherwise the eligible leaf transport in `shared/t3-delegation-transport.md`.
+The handoff starts with zero inherited turns when supported, otherwise the smallest history. The protocol adds a compact,
 self-contained handoff and reserves worker starts and analysis fan-out for the workflow/tool
 orchestrator; the selected worker is always a leaf. This is orchestration metadata, not a
 duplicate domain playbook: centrally discovered skills remain authoritative for their declared

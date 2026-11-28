@@ -21,7 +21,7 @@ A receiving tool enters this mode, and accepts any other Automation line (`Keep 
 2. **Open run.** Before any scored resolution, any write and any acceptance of those lines, one
    read-only literal call
    `node <skill-root>/scripts/autopilot.mjs run-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"}'`
-   with the received `Autopilot run:` id returns `ok` with `data.status: "open"`.
+   with the received `Autopilot run:` id returns `ok` with `data.status: "open"`.{{PORTABLE_ROUTE:scored-decisions-route}}
 
 Anything else — a partial or misplaced line set, `RUN_NOT_OPEN`, another error envelope or a
 nonzero exit — is a usage error: stop before any write with `RUN_NOT_OPEN` (an unattended planning

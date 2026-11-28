@@ -134,7 +134,7 @@ Any failure stops with its cause and creates no run. In this order:
    `none`, `review-report` and `ambiguous` are a usage error. An outcome that would ask the user
    is a usage error here.
 4. **Sub-agents.** Require a built-in sub-agent mechanism, as Issue Buddy's Phase 0 step 10 does.
-   Without one, stop: scored mode never scores inline. A spawn declined later is a blocker.
+   Without one, stop: scored mode never scores inline. A spawn declined later is a blocker.{{PORTABLE_ROUTE:autopilot-preflight}}
 5. **Languages.** Resolve the six concrete artifact languages once through `language-rules`
    (`source`, `documentation.user`, `documentation.technical`, `workflow`, `forge`, `git`).
 6. **Repository visibility.** Make the literal `remote-tracker.mjs repository-visibility-read`

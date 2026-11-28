@@ -42,6 +42,8 @@ import {
   MODEL_TIER_TABLE_START,
   MODEL_TIER_TABLE_END,
   validateRefs,
+  assertPortableRouteSources,
+  assertAutopilotSpawnRoutes,
   assertQuotedDescription,
   renderBody,
   renderDeprecatedAliasClause,
@@ -1762,6 +1764,7 @@ try {
         text: readFileSync(join(SHARED_DIR, file), 'utf8'),
       })),
   ];
+  assertPortableRouteSources(tierDirectiveSources);
   for (const { context, owner, text } of tierDirectiveSources) {
     if (owner === null) {
       if (text.includes(SPAWN_SITE_MARKER_PREFIX)) {
@@ -1822,6 +1825,7 @@ try {
       }
     }
   }
+  assertAutopilotSpawnRoutes(tierDirectiveSources, WORKFLOW_EDGES);
   modelTierConfig = {
     sites: new Map(spawnSites.map((site) => [site.id, site])),
     mappings: MODEL_TIER_MAPPINGS,
@@ -1980,7 +1984,7 @@ try {
     if (harness === 'codex') {
       return `registered native Codex agents named \`${AGENT_PREFIX}<worker>\``;
     }
-    return "bundled `workers/effective-flow-<worker>.md` contracts delegated through the host harness's built-in general-purpose subagent mechanism";
+    return "bundled `workers/effective-flow-<worker>.md` contracts delegated through the host harness's built-in general-purpose subagent mechanism or, for eligible worker leaves, the transport in `shared/t3-delegation-transport.md`";
   };
   const catalogForHarness = (harness) =>
     TOOL_GROUPS.map((group) => {

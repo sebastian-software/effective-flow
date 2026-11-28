@@ -751,6 +751,8 @@ async function readLedger(ctx, runId) {
     !isObject(ledger) ||
     ledger.schemaVersion !== LEDGER_SCHEMA_VERSION ||
     ledger.runId !== runId ||
+    (Object.hasOwn(ledger, 'delegationRoute') &&
+      !['native', 't3-delegate'].includes(ledger.delegationRoute)) ||
     !Array.isArray(ledger.decisions) ||
     !Array.isArray(ledger.blockers)
   ) {
@@ -900,7 +902,9 @@ async function releaseRunClaim(ctx, ledger, deps) {
 }
 
 async function runInitOperation(input, deps) {
-  closed(input, ['cwd', 'source', 'visibility', 'language'], [], 'input');
+  closed(input, ['cwd', 'source', 'visibility', 'language'], ['delegationRoute'], 'input');
+  const { delegationRoute = 'native' } = input;
+  oneOf(delegationRoute, ['native', 't3-delegate'], 'delegationRoute');
   const source = requireSource(input.source);
   oneOf(input.visibility, VISIBILITIES, 'visibility');
   oneOf(input.language, LANGUAGES, 'language');
@@ -922,6 +926,7 @@ async function runInitOperation(input, deps) {
       source,
       visibility: input.visibility,
       language: input.language,
+      delegationRoute,
       budget: DECISION_CAP,
       decisions: [],
       blockers: [],
@@ -1718,7 +1723,12 @@ async function runCheckOperation(input, deps) {
   const ledger = await readLedger(ctx, input.runId);
   if (ledger === null) fail('RUN_NOT_OPEN', `no ledger for run ${input.runId}`);
   if (ledger.status !== 'open') fail('RUN_NOT_OPEN', `run ${input.runId} is closed`);
-  return { runId: ledger.runId, status: 'open', source: ledger.source };
+  return {
+    runId: ledger.runId,
+    status: 'open',
+    source: ledger.source,
+    delegationRoute: ledger.delegationRoute ?? 'native',
+  };
 }
 
 function counts(ledger) {
@@ -1776,6 +1786,7 @@ async function runCloseOperation(input, deps) {
   return {
     runId: ledger.runId,
     outcome: ledger.outcome,
+    delegationRoute: ledger.delegationRoute ?? 'native',
     counts: counts(ledger),
     fit: storedFit(ledger),
     baseMove: storedBaseMove(ledger),

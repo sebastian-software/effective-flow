@@ -418,7 +418,7 @@ function attemptIdentity(id, issue, fp, currentPass) {
 }
 function validateInput(operation, input) {
   const fields = {
-    'pass-open': [[], []],
+    'pass-open': [[], ['delegationRoute']],
     'pass-close': [['passId'], []],
     'pass-prune': [
       ['passId', 'acquiredAt'],
@@ -466,6 +466,8 @@ function validateInput(operation, input) {
   }[operation];
   if (!fields) invalid('unknown operation');
   exact(input, ['cwd', ...fields[0]], fields[1]);
+  if (Object.hasOwn(input, 'delegationRoute'))
+    enumeration(input.delegationRoute, ['native', 't3-delegate']);
   if (!path.isAbsolute(text(input.cwd))) invalid('cwd must be absolute');
   if (input.passId !== undefined) match(input.passId, PASS_ID);
   if (input.mode !== undefined) mode(input.mode);
@@ -851,6 +853,11 @@ async function readPass(context, passId, { lenient = false } = {}) {
   if (!object(pass) || pass.passId !== passId)
     fail('UNSAFE_RUNTIME_STATE', 'pass record identity mismatch');
   if (lenient) return pass;
+  if (
+    Object.hasOwn(pass, 'delegationRoute') &&
+    !['native', 't3-delegate'].includes(pass.delegationRoute)
+  )
+    fail('UNSAFE_RUNTIME_STATE', 'pass record has an invalid delegation route', { passId });
   try {
     timestamp(pass.acquiredAt);
   } catch {
@@ -876,11 +883,12 @@ async function writePass(context, pass) {
 // The pass record names the session process exactly as a planning claim does (`sessionOwner` of
 // the claim core: the session that invoked the helper, never the short-lived helper, with its
 // start time `pidStartTime`), so both liveness probes agree and a live pass is never `dead`.
-async function openPass(context) {
+async function openPass(context, delegationRoute = 'native') {
   await mkdir(context, path.join(context.directory, 'passes'));
   const owner = await sessionOwner({ runner: context.runner }, context.claimDeps);
   const pass = {
     passId: randomUUID(),
+    delegationRoute,
     acquiredAt: context.now(),
     pid: owner.pid,
     pidStartTime: owner.pidStartTime,
@@ -2545,8 +2553,10 @@ export function validatePassReport(report) {
   exact(
     report,
     version === 1 ? reportKeys : [...reportKeys, 'repositoryVisibility', 'leftoverPlanFiles'],
-    version === 1 ? [] : ['baseMoves'],
+    version === 1 ? ['delegationRoute'] : ['baseMoves', 'delegationRoute'],
   );
+  if (Object.hasOwn(report, 'delegationRoute'))
+    enumeration(report.delegationRoute, ['native', 't3-delegate']);
   if (version === 2) {
     enumeration(report.repositoryVisibility, ['public', 'private', 'unknown']);
     if (!same(leftoverPlanFiles(report.leftoverPlanFiles), report.leftoverPlanFiles))
@@ -2863,6 +2873,7 @@ async function report(context, input, pass, resolved) {
   }
   const value = validatePassReport({
     schemaVersion: version,
+    delegationRoute: pass.delegationRoute ?? 'native',
     ...metadata,
     passId: input.passId,
     mode: currentMode,
@@ -2937,7 +2948,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
       });
     } else
       data = await withMutationLock(context, async () => {
-        if (operation === 'pass-open') return openPass(context);
+        if (operation === 'pass-open') return openPass(context, input.delegationRoute);
         if (operation === 'pass-close') return closePass(context, input.passId);
         if (operation === 'pass-prune') return prunePass(context, input);
         if (operation === 'trusted-prune') return pruneTrusted(context, input);

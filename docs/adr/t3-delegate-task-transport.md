@@ -5,9 +5,9 @@
 Active
 
 Decided on 2026-11-28 for the slice `child-02` of #832 (issue #835); decision 8 was added on re-entry
-the same day. The transport contract ships dormant: no spawn site or preflight names it yet, and
-`child-03` of #832 activates it. Issue Buddy's use of it (`child-04`, #837) references the contract
-without changing it.
+the same day. `child-03` (#836) activates the transport for portable Autopilot plan sources and
+eligible worker leaves. Issue-source Autopilot remains blocked on this route until `child-04`
+(#837) supplies a flat Issue Buddy planning path.
 
 ## Context
 
@@ -31,8 +31,8 @@ that takes a provider instance and a catalog ID.
 
 [`src/shared/t3-delegation-transport.md`](../../src/shared/t3-delegation-transport.md) owns the
 contract once. `model-selection select` gains a `transport: "t3-delegate"` path that resolves the
-spawn settings for it. The contract applies only where a spawn site or preflight names it, carries
-worker leaves only, and is dormant in this slice.
+spawn settings for it. The contract applies only where a spawn site, preflight or delegation rule
+names it and carries worker leaves only.
 
 ### Maintainer decisions
 
@@ -40,8 +40,7 @@ worker leaves only, and is dormant in this slice.
    `scripts/model-selection-contract.json`, as `t3Pins`. The native Claude and Codex contracts stay
    byte-identical to their previous form. `T3_MODEL_PINS` in `build.mjs` is the one source; Codex
    model IDs are T3 catalog IDs already and pass through unchanged.
-2. **Eligibility.** The new fragment owns eligibility once and stays dormant until a spawn site or
-   preflight names it. The host is T3 Code by the identity rule of
+2. **Eligibility.** The fragment owns eligibility once. The host is T3 Code by the identity rule of
    [`host-pr-watch`](../../src/shared/host-pr-watch.md), no native spawn tool is available or
    permitted, and "not permitted" means a user or instruction-file rule that names the native
    mechanism. `host-pr-watch` widens its `Host: t3-code` exception to an orchestrator started
@@ -65,8 +64,8 @@ worker leaves only, and is dormant in this slice.
    as in plain `select`.
 8. **Transport-started orchestrators.** This slice carries worker leaves only. The widened
    `host-pr-watch` exception grants exactly the T3 wait path: such an orchestrator never watches
-   and links nothing, and its caller links. Handing off a whole workflow through the transport is
-   defined by `child-03`.
+   and links nothing, and its caller links. `child-03` does not use the transport for workflow
+   hand-offs; Issue Buddy planning remains with `child-04` (#837).
 
 ### Scope: portable target only, enforced by the validator
 
@@ -78,8 +77,8 @@ alias set, so a missing pin and a pin no alias uses both fail the build. The pin
 provider-name guard lists, so no shipped prose may name one. On a native build the helper's
 transport path always returns `TRANSPORT_UNAVAILABLE` with the reason `no-t3-pins`.
 
-The new fragment itself ships dormant to all three targets as a lazy fragment: the text carries no
-model name or catalog ID, so shipping it everywhere changes no native behaviour.
+The lazy fragment ships to all three targets, but only the portable dispatch rules activate it.
+It carries no model name or catalog ID and changes no native behaviour.
 
 ### Transport selection is a separate path, not a harness classification
 
@@ -194,20 +193,21 @@ implementation and return to the maintainer.
 
 ## Consequences
 
-- A portable build on T3 Code gains an executable way to resolve a delegated worker's model and
-  effort, and the contract stays inert until `child-03` names it at a spawn site or preflight.
+- A portable build on T3 Code can resolve a delegated worker's model and effort. Autopilot records
+  its route at preflight and keeps it across the run.
 - `T3_MODEL_PINS` is one more build-owned table. A new tier or panel alias fails the build until it
   has a pin, and an alias that leaves the mapping fails it until its pin is removed.
 - The portable contract's `contractDigest` changes with `t3Pins`; the native digests and the
   `select` output for existing inputs do not.
 - Behavioural eval suites whose load set reaches `model-selection` show expected evidence staleness.
-- Forge writes by a transport child stay unmonitored (see the residual risk).
+- The residual risk of unmonitored forge writes by a transport child now applies to Autopilot's
+  write-capable workers. Publication stays with the parent; the child's brief is not an access control.
 
 ## Review triggers
 
 Review this decision when T3 Code changes `delegate_task`, `task_status` or
 `orchestrator_capabilities` semantics, when a re-run settles the nested wake, option inheritance or
-`fastMode`, when `child-03` defines handing off a whole workflow through the transport, when a
+`fastMode`, when `child-04` enables flat Issue Buddy planning through the transport, when a
 pin not yet checked against T3 Code's advertised catalog is checked, or when a child is observed
 acting outside its brief.
 
