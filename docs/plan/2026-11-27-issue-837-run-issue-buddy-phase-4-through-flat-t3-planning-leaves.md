@@ -15,10 +15,10 @@ The branch is the flat fallback specified by #837. The confirmation comment on #
 
 **Primary source:** `sebastian-software/effective-flow` #837, child-04 of #832; the issue body and its acceptance criteria define this slice.
 **Original outcome:** Complete Phase 4 planning through T3 without exposing untrusted prose to the authority holder; retain independent gap, internal and deep review, scored decisions, exact artifact identity and publication gates.
-**Last evaluated attempt:** The #834 confirmation (comment 7228357437) supports flat planning rather than certifying nested async execution. The dependency audit below confirms #835 and #836 are integrated, and identifies the remaining Phase 4 and issue-source gates.
+**Last evaluated attempt:** The #834 confirmation (comment 7228357437) supports flat planning rather than certifying nested async execution. The dependency audit below confirms #835 and #836 are integrated, and identifies the remaining Phase 4 and issue-source gates. The independent re-check approved plan revision `4f6719a5` without design blockers.
 **No-progress count:** unknown.
 **Cumulative approach:** Reuse the existing unattended planning workflow, transport, fixed route and runtime guard. The remaining proof is an executable flat schedule, target isolation and product acceptance on the qualified target setup.
-**Continuation decision:** Reconcile the plan with #835/#836, review the remaining blockers and keep #859 a draft. Do not start product work, replay the planning ladder at scale, or launch another nesting spike until the bounded design is approved.
+**Continuation decision:** Implement the approved flat route on #859. Keep the PR draft until product acceptance; do not run another nesting spike or relax the existing gates.
 
 ## Dependency verification
 
@@ -36,7 +36,7 @@ Revalidate these contracts on the actual implementation base. Neither dependency
 3. Issue Buddy dispatches every flat-route leaf directly. Leaves never delegate. The draft and integration leaves may change exactly the same one new canonical plan in `PLANNING_ROOT`; analysis, judgment and scoring leaves are repository-read-only with the single explicit findings-file exception below.
 4. Keep orchestration here and planning judgment in `effective-delivery`, with specialist relevance gates unchanged. Flat planning reorders existing steps across leaves; it does not replace their review criteria, scoring rules or no-inline policy.
 5. Introduce one narrow shared owner, proposed `src/shared/issue-buddy-flat-planning.md`, for leaf entries, assignment and lifecycle. Add a small dependency-free helper pair only for deterministic findings-file creation, validation and cleanup. Do not introduce a service, generic agent framework, second ledger or public tool.
-6. Implement the typed scheduling projection authorized by #837, subject to independent confirmation of the schedule and boundary below. Do not use blind fixed slots or let the authority holder branch on prose.
+6. Implement the typed scheduling projection authorized by #837 under the reviewed schedule and boundary below. Do not use blind fixed slots or let the authority holder branch on prose.
 7. Reuse #836’s portable entry seam and scope the new owner, helpers and site rows to portable delivery. Keep native build outputs byte-identical except for the ordinary build commit stamp.
 
 ### Verified context and primary evidence
@@ -109,7 +109,7 @@ Deduplicate across sealed queues by a helper-owned key: canonical decision famil
 
 **Specialist fan-out.** Each of the six applicable judgment groups (continuation, gap, internal, first ladder, second ladder, deep) seals its applicability roster inside its one assigned findings file; no writer supplies a second output. Use the three declared specialist owners from `central-reasoning-delegation`: `effective-product`, `effective-web`, and `effective-engineering`. The lead judgment covers generic analysis; map each applicable specialist to one fixed read-only role/site variant, including deep review analysis fan-out, rather than asking a worker to choose a recipient. The helper validates the roster and projects only the corresponding allowlisted scheduling site, at most once per role per group. Specialists cannot extend a roster. Bind all judgments to the same phase/input and integrate only after their joins.
 
-**Bound.** At most `19 + B + S + 4Q` dispatches: context 1, clarification at most `B + 1`, continuation 1, draft through internal integration 5, batch/ladder 7, deep normalization/judgment/queue/final integration 4, additional specialists `S ≤ 18`. Every clarification back-edge requires at least one newly accepted record and decrements `B`, the initial scored decision budget. All other phase edges advance. `Q` sums the lengths of the finite immutable queues (at most `B + 4` queues), including unscorable or unsuccessful entries; it is not bounded by the count of accepted decisions. A finite pass is therefore bounded by `37 + B + 4Q`, with `Q` measured as queues seal, not a pre-run numerical quota or a wall-clock guarantee. No new question cap. Verify the zero-progress interpretation and continuation behavior before implementation.
+**Bound.** At most `19 + B + S + 4Q` dispatches: context 1, clarification at most `B + 1`, continuation 1, draft through internal integration 5, batch/ladder 7, deep normalization/judgment/queue/final integration 4, additional specialists `S ≤ 18`. Every clarification back-edge requires at least one newly accepted record and decrements `B`, the initial scored decision budget. All other phase edges advance. `Q` sums the lengths of the finite immutable queues (at most `B + 4` queues), including unscorable or unsuccessful entries; it is not bounded by the count of accepted decisions. A finite pass is therefore bounded by `37 + B + 4Q`, with `Q` measured as queues seal, not a pre-run numerical quota or a wall-clock guarantee. No new question cap. Exercise the zero-progress and continuation cases in the product scheduler tests.
 
 ### Portable output boundary
 
@@ -193,9 +193,13 @@ The selected branch is evidence-backed rather than an assumption. Proposed helpe
 
 ## Plan review
 
-**Result:** Revision required
+**Result:** Approved
 
 ### Summary
+
+The independent re-check of `4f6719a5` found no remaining design blockers. It confirmed the finite, input-dependent dispatch bound, the no-progress and identity rules, and the target graph design. This approval is for the plan only. Scheduler and integrity tests, the native package comparison and a complete qualified T3 pass remain product acceptance criteria.
+
+### Earlier deep review counts
 
 | Area            | Critical | Important | Note |
 | --------------- | -------- | --------- | ---- |
@@ -209,7 +213,7 @@ The selected branch is evidence-backed rather than an assumption. Proposed helpe
 
 ### Findings
 
-The original deep review found a Critical target-isolation gap and required a complete finite schedule, explicit exception and failure handling, between-leaf identity checks, and killed-pass cleanup. The independent re-review on the integrated base closed the two dependency findings, confirmed a portable entry-text seam, and rejected the proposed slot bound. The maintainer subsequently approved the typed projection and #837 now records the boundary. This revision proposes the concrete schedule and target isolation; neither has an independent approval yet. The summary table records the earlier review counts, not a rescore of this revision. The independent schedule/build review found three Important gaps (judgment abort, cross-queue identity and classifier authority) and two blockers (continuation/roster coverage and incomplete target graph). This revision incorporates those corrections; the revised bounds and graph design are not independently approved.
+The original deep review found a Critical target-isolation gap and required a complete finite schedule, explicit exception and failure handling, between-leaf identity checks, and killed-pass cleanup. The independent re-review on the integrated base closed the two dependency findings, confirmed a portable entry-text seam, and rejected the proposed slot bound. The maintainer subsequently approved the typed projection and #837 now records the boundary. The next revision specified a concrete schedule and target isolation. The summary table records the earlier review counts, not a rescore of this revision. The independent schedule/build review found three Important gaps (judgment abort, cross-queue identity and classifier authority) and two blockers (continuation/roster coverage and incomplete target graph). This revision incorporates those corrections; the independent re-check then approved the revised bounds and graph design.
 
 ### Review history (2026-11-27, plan)
 
@@ -233,5 +237,4 @@ The independent internal review incorporated one Important error-handling findin
 
 ## Open points
 
-- Blocking schedule re-check: verify the revised continuation/fan-out bound, zero-progress boundary, cross-queue identity and per-role join behavior against the existing contracts. The typed projection itself is already authorized by #837.
-- Blocking native build design re-check: verify that the shared target graph reaches each named build/ownership consumer and that no portable-only input alters native projections.
+- No open points.
