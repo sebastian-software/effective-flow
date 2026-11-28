@@ -1,6 +1,6 @@
 # Stop hand-maintaining the Claude Code allow-rule counts in the docs
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Documentation (`effective-flow docs`)
 **Doc category:** developer-guide
@@ -152,11 +152,11 @@ to the setup fragment. No new test and no source change.
 ## Acceptance criteria
 
 - [ ] `docs/user-guide/tools-setup.md`, `docs/developer-guide/build-system.md`,
-  `docs/developer-guide/architecture.md` and `docs/developer-guide/configuration.md` contain no
-  hand-typed allow-rule total and no per-family rule or operation count, including
-  build-system.md:1397–1398. Check: the joined-line search and the literal checks in the validation
-  plan return no count from these files, apart from the excluded structural and
-  historical numbers ("four families", "six rules", "86-line contract").
+      `docs/developer-guide/architecture.md` and `docs/developer-guide/configuration.md` contain no
+      hand-typed allow-rule total and no per-family rule or operation count, including
+      build-system.md:1397–1398. Check: the joined-line search and the literal checks in the validation
+      plan return no count from these files, apart from the excluded structural and
+      historical numbers ("four families", "six rules", "86-line contract").
 - [ ] Each changed place still says where the rules are listed:
   - tools-setup.md links `../developer-guide/configuration.md#claude-code-allow-rules`;
   - build-system.md and architecture.md link `../../src/scripts/claude-settings-core.mjs` and
@@ -164,8 +164,8 @@ to the setup fragment. No new test and no source change.
   - configuration.md keeps its link to `src/shared/setup-allowlist.md` and adds one to
     `../../src/scripts/claude-settings-core.mjs`.
 - [ ] `src/shared/setup-allowlist.md`, `src/scripts/claude-settings-core.mjs` and
-  `test/setup-allowlist-contract.test.mjs` are unchanged (`git diff --stat` lists only the four docs
-  and the plan).
+      `test/setup-allowlist-contract.test.mjs` are unchanged (`git diff --stat` lists only the four docs
+      and the plan).
 - [ ] `pnpm agent:check`, `pnpm test:contracts` and `node build.mjs` pass on the final tree.
 
 ## Validation plan
@@ -189,7 +189,7 @@ to the setup fragment. No new test and no source change.
 - Run `node build.mjs`. CI runs it, and its guards scan the user-guide files (consumer-docs and
   retired-config guards) and the developer guides (brand guard).
 - Run `node --test test/session-contracts.test.mjs test/workflow-contracts.test.mjs
-  test/focus-contracts.test.mjs test/capture-contract.test.mjs`. These read or name the touched
+test/focus-contracts.test.mjs test/capture-contract.test.mjs`. These read or name the touched
   docs; none of their pins overlaps the count passages, and the run confirms that.
 - Review `git diff` by hand. Only the four docs change, and the rewritten sentences keep every
   non-count statement (bounds, risks, never-allowlisted operations).
@@ -208,6 +208,7 @@ to the setup fragment. No new test and no source change.
 ### Decided by score
 
 <!-- effective-flow-scored-decisions:begin v1 -->
+
 ```json
 [
   {
@@ -264,6 +265,7 @@ to the setup fragment. No new test and no source change.
   }
 ]
 ```
+
 <!-- effective-flow-scored-decisions:end -->
 
 ## Plan review
@@ -335,3 +337,31 @@ incorporated:
 ## Open points
 
 - No open points.
+
+## Test results
+
+Run on 2026-11-28 in the delivery worktree through the project runner (`effective-flow-node24`
+environment, Node 24, pnpm 12.5.1):
+
+- `pnpm test:contracts`: passed (20 tests).
+- `node build.mjs`: passed; all three targets built and every guard passed.
+- `node --test test/session-contracts.test.mjs test/workflow-contracts.test.mjs
+test/focus-contracts.test.mjs test/capture-contract.test.mjs`: passed (715 tests).
+- `pnpm agent:check`: the four changed docs are formatted; the plan file was formatted with
+  `pnpm format` before the commit.
+- Joined-line count search over the four docs: none of the ten known counts remains. The remaining
+  number hits are structural or historical ("an earlier release's six rules") or unrelated.
+- Link targets: the heading "Claude Code allow rules" in `docs/developer-guide/configuration.md`,
+  `src/shared/setup-allowlist.md` and `src/scripts/claude-settings-core.mjs` all exist.
+- `git diff --stat`: only the four docs and this plan change; `src/shared/setup-allowlist.md`,
+  `src/scripts/claude-settings-core.mjs` and `test/setup-allowlist-contract.test.mjs` are unchanged.
+
+The full `pnpm test` suite and `pnpm test:distribution` were left to CI: the change touches only
+Markdown under `docs/`, which no distribution source loads.
+
+## Review findings
+
+The documentation workflow has no review phase. The orchestrator checked the diff by hand against
+the plan: every count is removed, every non-count statement (bounds, risks, never-allowlisted
+operations, operation-name lists) is kept, and the new links use the forms the plan prescribes. No
+findings.
