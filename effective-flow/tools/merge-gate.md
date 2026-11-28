@@ -93,7 +93,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 
 - Where the workflow names a worker role, delegating to it is **mandatory**, not a judgment call.
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
-- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
+- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently.
 - An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
@@ -719,12 +719,12 @@ A head branch that has fallen **behind** its base is brought forward the same wa
 `effective-flow merge-gate`, is the sanctioned repair; a rebase or a force-push of the head branch is not,
 whatever the forge suggests.
 
-A head branch that **conflicts** with its base is brought forward by the same merge, with its
-conflicts resolved inside it: that is the **second** sanctioned repair, likewise performed by
-`effective-flow merge-gate` and scoped to it – no other workflow resolves a conflict on a head branch.
-It changes nothing about the rule above: the result is still one ordinary merge commit pushed
-normally, and a resolution that would need a rebase, a squash, an amend, or a force-push to succeed
-is reported instead of performed.
+A head branch that **conflicts** with its base is brought forward by the same merge, with its conflicts
+resolved inside it: that is the **second** sanctioned repair, likewise performed by `effective-flow merge-gate`;
+besides it, only autopilot's delivery-base step (`autopilot-delivery-conflict`) resolves a conflict on a
+head branch, within its own bound. It changes nothing about the rule above: the result is still one
+ordinary merge commit pushed normally, and a resolution that would need a rebase, a squash, an amend,
+or a force-push to succeed is reported instead of performed.
 
 ## Caller, delegated run and run states
 
@@ -920,8 +920,14 @@ Model selection site: `merge-gate/delegated-run` (`shared/model-selection.md`).
   spelled per the call rule of Phase 0 step 2, with `<root>` the root `plan.dir` resolves against
   (the checkout root, or `RUNTIME_STATE_ROOT` in hidden mode) and `<plan.dir>` the configured
   `plan.dir`; it passes only on
-  `resolved` with `data.exact` true inside `<plan.dir>/` or `<plan.dir>/archive/`. Drop a line that
-  fails, also on a nonzero exit or `ok: false`, so it never aborts the gate; "Entry" repeats it;
+  `resolved` with `data.exact` true inside `<plan.dir>/` or `<plan.dir>/archive/`. On `not-found`
+  only, and only in standard visibility, take the head OID from a `pr-status-read`, run
+  `git fetch --no-write-fetch-head --refmap= origin refs/pull/<N>/head` rooted in
+  `RUNTIME_STATE_ROOT` with `GIT_TERMINAL_PROMPT=0` and a 60-second command timeout, then repeat the
+  call with `"headSha":"<headSha>"` added to its JSON; a `source: "head"` result passes as
+  `Associated plan: <data.path>; head=<headSha>`. A passed line always carries `data.path`. Drop a
+  line that fails, also on a nonzero exit or `ok: false`, a missing head, or a failed or timed-out
+  fetch, so it never aborts the gate; "Entry" repeats it;
 - `Wisdom file: <RUNTIME_STATE_ROOT>/.effective-flow/.wisdom-accumulation-<SESSION_ID>.tmp.md`, one
   session ID per gate run, kept across re-dispatches;
 - `Language context: source=<de|en>; documentation.user=<de|en>; documentation.technical=<de|en>; workflow=<de|en>; forge=<de|en>; git=<de|en>`;

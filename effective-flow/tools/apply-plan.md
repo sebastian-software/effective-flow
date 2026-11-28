@@ -543,7 +543,8 @@ embed. This reference rule does not duplicate that check separately.
 
 4. Pass as context:
    - that `tools/apply-plan.md` has already checked the plan status, the workflow recommendation and the clarification gate
-   - the full plan path as source association; return any archive move and observed outcome with it
+   - the full plan path as source association; return any archive move and the observed outcome
+     `worktree-integration` retains with it
    - the verified original outcome/parent association, checkpoint and retained attempt reference;
      transfer source ownership to the receiving workflow along with progress ownership. This router
      neither counts an attempt nor writes the checkpoint; the target reconciles after its children

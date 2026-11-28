@@ -156,8 +156,8 @@ version 1 record has exactly this key set; strings are illustrative:
 ```
 
 `componentId` is the component identifier or `null`. `purpose` and `branchPolicy` are bound
-together: `delivery` and `partial-diff` at exactly `BASE_DIR/REPO_NAME/SESSION_ID` and
-`plan-publication` or `merge-gate` at `BASE_DIR/REPO_NAME/SESSION_ID-<purpose>` carry `retain`;
+together: `delivery` and `partial-diff` at exactly `<base>/<repo>/SESSION_ID` and
+`plan-publication` or `merge-gate` at `<base>/<repo>/SESSION_ID-<purpose>` carry `retain`;
 `apply-review` at a direct child of its session directory, on branch
 `apply-review/<SESSION_ID>/<GROUP_NAME>`, and `base-validation` at that `-<purpose>` leaf, on branch
 `base-validation/<SESSION_ID>`, carry `delete-after-integration`, as does `issue-planning` on
@@ -180,15 +180,17 @@ repairs or rewrites such a record; only cleanup's confirmed `invalid-record` ite
 - `cleanup-failed`: an ordinary removal or required post-removal operation failed and may be
   retried only after all eligibility proofs pass again
 
-| From                                | To or terminal action                   | Operation                                                                                               |
-| ----------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| newly created                       | `active`                                | `worktree record-init`                                                                                  |
-| `active`                            | `cleanup-ready`, `aborted`, or `failed` | `worktree transition` by the owning session                                                             |
-| `aborted` or `failed`               | `active` (adoption)                     | `worktree transition` under the record lock, `adoption` `plan-pr-continuation` or `partial-diff-resume` |
-| `aborted` or `failed`               | `cleanup-ready` (release)               | `worktree transition` under the record lock, `release: "partial-diff"`                                  |
-| `cleanup-ready` or `cleanup-failed` | `cleanup-in-progress`                   | claim inside `worktree remove`, `cleanup apply`                                                         |
-| `aborted`/`failed` `merge-gate`     | `cleanup-in-progress`                   | claim inside `cleanup apply` only, after the no-unpushed-commits proof                                  |
-| `cleanup-in-progress`               | `cleanup-failed` or record deleted      | the claiming helper call reconciles                                                                     |
+| From                                        | To or terminal action                   | Operation                                                                                               |
+| ------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| newly created                               | `active`                                | `worktree record-init`                                                                                  |
+| `active`                                    | `cleanup-ready`, `aborted`, or `failed` | `worktree transition` by the owning session                                                             |
+| `aborted` or `failed`                       | `active` (adoption)                     | `worktree transition` under the record lock, `adoption` `plan-pr-continuation` or `partial-diff-resume` |
+| `aborted` or `failed`                       | `cleanup-ready` (release)               | `worktree transition` under the record lock, `release: "partial-diff"`                                  |
+| `cleanup-ready` or `cleanup-failed`         | `cleanup-in-progress`                   | claim inside `worktree remove`, `cleanup apply`                                                         |
+| `aborted`/`failed` `merge-gate`             | `cleanup-in-progress`                   | claim inside `cleanup apply` only, after the no-unpushed-commits proof                                  |
+| `aborted` `plan-preserved` `issue-planning` | `cleanup-in-progress`                   | claim inside `cleanup apply` only                                                                       |
+| `cleanup-in-progress`                       | `cleanup-failed` or record deleted      | the claiming helper call reconciles                                                                     |
+| `cleanup-in-progress`                       | `aborted` `plan-preserved` (restore)    | the claiming `cleanup apply` call, while the superseded plan is still in place                          |
 
 A controlled user or workflow stop becomes `aborted`; an implementation, integration, validation,
 ownership, or state-persistence error becomes `failed`. A sudden interruption leaves `active`,
@@ -214,7 +216,9 @@ failed one by number (`NOT_ELIGIBLE`, `conditions`):
    (`git merge-base --is-ancestor <CREATION_OID> <CURRENT_BRANCH_TIP>` exits `0`), never compared
    with a moving remote tip.
 7. `git -C <WORKTREE_PATH> status --porcelain --untracked-files=all --ignore-submodules=none` is
-   empty; for removal it also fails on a kept release quarantine, ignored endpoint or hidden edit.
+   empty; for removal it also fails on a kept release quarantine, ignored endpoint, any ignored entry
+   in an `issue-planning` worktree (regardless of `plan.dir`), or hidden edit. Under the claim,
+   planning removals recheck condition 7 just before Git removal and refuse an unavailable scan.
 8. It is neither the main worktree nor the calling run's own execution worktree.
 9. No foreign or ownerless lock or cleanup claim exists.
 
@@ -226,7 +230,10 @@ Cleanup's confirmed claim of a `merge-gate` record in any of its four removable 
 condition 6 for a no-unpushed-commits proof, re-derived under the lock without fetching: no merge,
 cherry-pick, revert, rebase or sequencer in progress and an empty
 `git rev-list HEAD --not --remotes`, or, fully gone (route above), a gone branch or that `rev-list`
-from its tip. A failed call blocks; failures are `blockers`.
+from its tip. A failed call blocks; failures are `blockers`. Cleanup's confirmed
+`preserved-plan-superseded` claim of a `plan-preserved` record waives condition 7 only for its one
+proven plan file: under the lock it discards exactly that file, and the removal-time condition-7
+facts must then hold fresh before the ordinary removal.
 
 ### Helper operations
 
@@ -259,12 +266,30 @@ run's own worktree was withdrawn, since that path no longer exists. `sessionId` 
 the record's own, or on adoption or release the new owner (`build` passes its build-run ID).
 
 ```text
+node <skill-root>/scripts/effective-flow-state.mjs worktree path-resolve <<< '{"cwd":"<RUNTIME_STATE_ROOT>","purpose":"<PURPOSE>","sessionId":"<SESSION_ID>"}'
+node <skill-root>/scripts/effective-flow-state.mjs worktree path-prepare <<< '{"cwd":"<RUNTIME_STATE_ROOT>","purpose":"<PURPOSE>","sessionId":"<SESSION_ID>"}'
+node <skill-root>/scripts/effective-flow-state.mjs worktree reuse-facts <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","baseRef":"<RESOLVED_BASE_REF>","localBaseBranch":"<RESOLVED_LOCAL_BASE_BRANCH>","visibility":"<VISIBILITY>"}'
 node <skill-root>/scripts/effective-flow-state.mjs worktree record-init <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","record":<complete version 1 record, status active>}'
 node <skill-root>/scripts/effective-flow-state.mjs worktree transition <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","from":"active","to":"<cleanup-ready|aborted|failed>","reason":<null or "<reason>">,"sessionId":"<SESSION_ID>"}'
 node <skill-root>/scripts/effective-flow-state.mjs worktree inspect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>"}'
 node <skill-root>/scripts/effective-flow-state.mjs worktree remove <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","recordIds":["<RECORD_ID>"]}'
 ```
 
+- **`worktree path-resolve`** is read-only and the only source of an Effective Flow-created
+  worktree path; `apply-review` adds `"group":"<GROUP_NAME>"`. It returns `worktreePath` (the
+  purpose's leaf listed above, below `<base>/<repo>`, `<repo>` the basename of `cwd`), the `parents`
+  still to create, `base`, its `source` and `diagnostics`. The base is `EFFECTIVE_FLOW_WORKTREE_BASE_DIR`
+  when set and not empty (`source: "environment"`), else `worktree.baseDir`, for `apply-review`
+  `applyReview.worktree.baseDir` (`configuration`), else `.effective-flow/.worktrees` (`default`),
+  relative values against `cwd`. Whether the variable is set is known only from `source`, never
+  from a shell probe. Report each `diagnostics` entry (`configured-base-differs`,
+  `configured-base-invalid`) once per run and continue.
+- **`worktree path-prepare`** takes the same input, re-derives that result and creates its missing
+  `parents`: below `.effective-flow/` under the runtime-state guard, elsewhere only after the base,
+  its ancestors and every segment pass the trust check. It never creates `worktreePath`, which must
+  not exist yet, and proves the leaf's parent writable with a probe directory it removes. Never
+  compose a worktree path or `mkdir` its parents in prose; run `git worktree add` at exactly that
+  `worktreePath`, and `record-init` proves the created leaf.
 - **`worktree record-init`** runs immediately after the verified `effective-flow-created` receipt
   and before setup or delegation. It writes the record no-clobber only for a newly registered,
   unlocked linked worktree at the purpose's path whose branch tip is `creationOid`.
@@ -272,7 +297,8 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree remove <<< '{"cwd":"
   status writes nothing.
 - **`worktree inspect`** is read-only: the session's records with their failed conditions, plus
   registered worktrees under its session paths that no record names (`unrecorded`) and ledgers
-  without a record (`orphanLedgers`). Omitting `sessionId` covers every session.
+  without a record (`orphanLedgers`); its session paths also cover each record's `<base>/<repo>`,
+  so an earlier base stays visible. Omitting `sessionId` covers every session.
 - **`worktree remove`** lists every record of one session to withdraw in one call. Under one lock
   hold per record it moves `active` to `cleanup-ready`, claims it, runs only
   `git worktree remove <WORKTREE_PATH>` without force and never `git worktree prune`, applies the
@@ -303,20 +329,22 @@ or `failed`, so a refused removal stays `cleanup-ready` or `cleanup-failed` for 
 envelope or an `error` is handled as not `ok`. `worktree remove` exits 0 with `result.items[]`, one
 `{recordId, ok, code?}` per record.
 
-| Result                                                                                       | Handling                                                                                                                                              |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `record-init` not `ok` (`RECORD_EXISTS`, `NOT_ELIGIBLE`, `LOCK_HELD`, `INTERRUPTED`, …)      | Retain worktree and branch, run no setup or delegation there, stop, and report the code and proofs.                                                   |
-| `transition` not `ok` (`STATUS_MISMATCH`, `RECORD_NOT_FOUND`, `NOT_OWNER`, `INTERRUPTED`, …) | Retain worktree and branch; report the record ID, code and current status. `LOCK_HELD` names the owner.                                               |
-| `inspect` lists an orphan record lock or an orphan ledger                                    | A lock with no record, or no owner, or a ledger with no record: report it; never break or delete it.                                                  |
-| item `ok`                                                                                    | Worktree and record gone; report the branch outcome.                                                                                                  |
-| item `BRANCH_RETAINED`                                                                       | Worktree, record gone, branch kept: report `branch.branch`, `branch.reason` and `branch.unproven` (`ref-recreate-failed`: deleted; `branch.restore`). |
-| item `NOT_ELIGIBLE`, `LOCK_HELD`, `NOT_OWNER`, `RECORD_NOT_FOUND`, `INVALID_STATE`           | Nothing changed: report the failed conditions and `blockers`, owner or reason; the record keeps its status.                                           |
-| item `PREVIEW_MISMATCH` (`cleanup apply`)                                                    | The record changed after the dry run; nothing changed. Plan again.                                                                                    |
-| item `REMOVE_FAILED`                                                                         | The record is `cleanup-failed` with Git's error (or `persisted: false`): report partial cleanup.                                                      |
-| item `UNSAFE_TARGET`, `WRITE_FAILED`, `GIT_FAILED`                                           | That item stopped; an in-flight claim or Git timeout is reconciled to `cleanup-failed`. Report the code and the status `worktree inspect` shows.      |
-| item `SANDBOX_DENIED`                                                                        | Nothing touched: rerun once with sandbox escalation, listing only the denied `recordIds`; otherwise report.                                           |
-| item `DEADLINE_REACHED`, `INTERRUPTED`                                                       | Not started (also when under 15 s of the deadline remain; a record may already be `cleanup-ready`) or reconciled to `cleanup-failed`: report.         |
-| harness denial, auto-mode refusal, another exit, an unparsable envelope or an `error`        | Nothing beyond the reported items changed: report the call.                                                                                           |
+| Result                                                                                       | Handling                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path-resolve` or `path-prepare` not `ok` (`WORKTREE_*`, `UNSAFE_TARGET`, …)                 | No worktree created and no other base tried: stop before `git worktree add`, report code and `path`. `WORKTREE_BASE_INVALID` names a missing or non-directory base outside `.effective-flow/` by `key` or `variable`; `WORKTREE_SANDBOX_DENIED`, a denied write in an existing parent or below `.effective-flow/`, needs the base writable. |
+| `record-init` not `ok` (`RECORD_EXISTS`, `NOT_ELIGIBLE`, `LOCK_HELD`, `INTERRUPTED`, …)      | Retain worktree and branch, run no setup or delegation there, stop, and report the code and proofs.                                                                                                                                                                                                                                         |
+| `transition` not `ok` (`STATUS_MISMATCH`, `RECORD_NOT_FOUND`, `NOT_OWNER`, `INTERRUPTED`, …) | Retain worktree and branch; report the record ID, code and current status. `LOCK_HELD` names the owner.                                                                                                                                                                                                                                     |
+| `inspect` lists an orphan record lock or an orphan ledger                                    | A lock with no record, or no owner, or a ledger with no record: report it; never break or delete it.                                                                                                                                                                                                                                        |
+| item `ok`                                                                                    | Worktree and record gone; report the branch outcome.                                                                                                                                                                                                                                                                                        |
+| item `BRANCH_RETAINED`                                                                       | Worktree, record gone, branch kept: report `branch.branch`, `branch.reason` and `branch.unproven` (`ref-recreate-failed`: deleted; `branch.restore`).                                                                                                                                                                                       |
+| item `NOT_ELIGIBLE`, `LOCK_HELD`, `NOT_OWNER`, `RECORD_NOT_FOUND`, `INVALID_STATE`           | Nothing changed: report the failed conditions and `blockers`, owner or reason; the record keeps its status.                                                                                                                                                                                                                                 |
+| item `PREVIEW_MISMATCH` (`cleanup apply`)                                                    | The record changed after the dry run; nothing changed. Plan again.                                                                                                                                                                                                                                                                          |
+| item `REMOVE_FAILED`                                                                         | The record is `cleanup-failed` with Git's error (or `persisted: false`): report partial cleanup.                                                                                                                                                                                                                                            |
+| item `UNSAFE_TARGET`, `WRITE_FAILED`, `GIT_FAILED`                                           | That item stopped; an in-flight claim or Git timeout is reconciled to `cleanup-failed`. Report the code and the status `worktree inspect` shows.                                                                                                                                                                                            |
+| item `restored: true` (`PLAN_CHANGED`, `INTERRUPTED`, `GIT_FAILED`, …; `cleanup apply`)      | A superseded-plan discard refused before its quarantine: the record is back at `aborted`/`plan-preserved`, nothing removed. Plan again. With `restored: false` the restore write failed and the record is `cleanup-failed` (or, with `persisted: false`, still claimed): report it.                                                         |
+| item `SANDBOX_DENIED`                                                                        | Nothing touched: rerun once with sandbox escalation, listing only the denied `recordIds`; otherwise report.                                                                                                                                                                                                                                 |
+| item `DEADLINE_REACHED`, `INTERRUPTED`                                                       | Not started (also when under 15 s of the deadline remain; a record may already be `cleanup-ready`) or reconciled to `cleanup-failed`: report.                                                                                                                                                                                               |
+| harness denial, auto-mode refusal, another exit, an unparsable envelope or an `error`        | Nothing beyond the reported items changed: report the call.                                                                                                                                                                                                                                                                                 |
 
 **Denial fallback.** After `worktree remove` returns any item that is not `ok` (`BRANCH_RETAINED`
 aside) or fails as a whole call, and after the one `SANDBOX_DENIED` rerun, call `worktree
@@ -559,7 +587,10 @@ age alone never decides, so a long live run that is stale but `alive` keeps its 
 confirmed. A legacy `.effective-flow/issue-buddy/pass.lock` is reported for operator inspection,
 never removed. A kept `issue-planning` worktree (`aborted`, reason `plan-preserved`) holds a plan
 Issue Buddy preserved: it is retained, dirty, while that plan is present, and becomes an ordinary
-`worktree:` candidate once the user has moved or discarded the plan.
+`worktree:` candidate once the user has moved or discarded the plan. While the plan is there, the
+helper's proof `preserved-plan-superseded` can show it recoverable from the base branch, from its
+Implemented archive copy of the same name; then the worktree is a candidate whose removal discards
+that one plan file.
 
 Open pilot measurement reservations (`.effective-flow/model-tiering-pilot/`) are a sixth class,
 owned by the fragment below; a crashed or aborted run leaves one that keeps pilot activation busy.
@@ -578,7 +609,7 @@ included lifecycle contract. `cwd` is `RUNTIME_STATE_ROOT`, `executionRoot` the 
 
 ```text
 node <skill-root>/scripts/effective-flow-state.mjs cleanup plan <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","decisions":<decisions>}'
-node <skill-root>/scripts/effective-flow-state.mjs cleanup apply <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","decisions":<decisions>,"items":{"<itemId>":"<itemDigest>","branch:<name>":{"itemDigest":"<itemDigest>","proof":"<proof>","proofCommit":"<proofCommit>"}}}'
+node <skill-root>/scripts/effective-flow-state.mjs cleanup apply <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","decisions":<decisions>,"items":{"<itemId>":"<itemDigest>","branch:<name>":{"itemDigest":"<itemDigest>","proof":"<proof>","proofCommit":"<proofCommit>"},"worktree:<RECORD_ID>":{"itemDigest":"<itemDigest>","proof":"preserved-plan-superseded"}}}'
 ```
 
 Give every `cleanup plan` call an explicit Bash timeout of 120000 ms.
@@ -590,13 +621,16 @@ are discarded), `discard` (single `.firmo/<path>` or `.sf-plugin/<path>` entries
 is read-only and returns `items` (actionable, each with `itemId` and `itemDigest`), `blocked` (with
 `conditions`, `failures` or, for `invalid-record`, `schemaReason`, and a `blockers` array), and
 `unrecorded` registered worktrees; item IDs are `worktree:<RECORD_ID>` (a stopped `merge-gate`
-record included), `invalid-record:<RECORD_ID>` (with `schemaReason`, `action` and `evidence`; a
+record included; a kept planning worktree with `proof: "preserved-plan-superseded"`, its evidence
+and `waivedConditions: [7]`, blocked otherwise with `supersededPlan.reason`), `invalid-record:<RECORD_ID>` (with `schemaReason`, `action` and `evidence`; a
 file named by no record ID is blocked as `itemId: null` with `fileNameSha256`), `legacy:.firmo`,
 `legacy:.sf-plugin`, `config:.effective-flow/config.json` and `branch:<name>` (a proven local
 branch with `branch`, `tip`, `proof`, `proofCommit`, `source` and `dependsOn`). Every other branch
 under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
 
 **Load on demand:** Read `shared/cleanup-branches.md`, when `cleanup plan` returns a `branch:` item, a non-empty `retainedBranches` or a non-null `branchProof.reason`.
+
+**Load on demand:** Read `shared/cleanup-superseded-plans.md`, when `cleanup plan` returns a `worktree:` item with `proof: "preserved-plan-superseded"`, or a blocked record whose `supersededPlan.reason` is not `archive-missing`.
 
 ### Phase 1: Discovery / inventory
 
@@ -747,7 +781,8 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    workflow/purpose, and branch policy. State that eligibility is checked again under an exclusive
    record lock immediately before removal. An `invalid-record:` candidate shows its path,
    `schemaReason`, action and `evidence` instead, never a record field: its only action, `absent`,
-   deletes only the record file; a worktree it names that is still present is never removed.
+   deletes only the record file; a worktree it names that is still present is never removed. List
+   every `preserved-plan-superseded` item as its own class, as `cleanup-superseded-plans` defines.
 7. List retained and recordless worktrees separately with their concrete reason. They are not
    offered for confirmation. List presence-marker candidates by session ID, PR and age; kept
    markers are not offered. List autopilot ledgers as `cleanup-autopilot-ledgers` defines. List
@@ -763,7 +798,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    every merge-gate branch, remains. Cleanup never runs `git worktree prune` or `git branch -D`.
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
-9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, ledger, claim, pass-record, trusted-text, triage-report, pilot-reservation or worktree removal candidates and no `branch:` item, call the
+9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, ledger, claim, pass-record, trusted-text, triage-report, pilot-reservation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
    action set a no-op, but continue to Phase 6 so the mandatory retained-worktree report is
    still produced.
 
@@ -776,10 +811,15 @@ If there is at least one deletable legacy remnant: Ask the user: **Remove the le
 - Remove tracked only -- Only the git-recoverable, tracked artifacts via git rm; keep untracked directories and labels for now
 - Cancel -- Delete nothing; the inventory remains
 
-If there is at least one verified worktree removal candidate: Ask the user: **Remove the verified Effective Flow worktrees listed in the dry run now, stopped merge-gate worktrees with no unpushed commits and schema-invalid records included, after checking every proof again under its lifecycle lock?**
+If there is at least one verified worktree removal candidate without `proof: "preserved-plan-superseded"`: Ask the user: **Remove the verified Effective Flow worktrees listed in the dry run now, stopped merge-gate worktrees with no unpushed commits and schema-invalid records included, after checking every proof again under its lifecycle lock?**
 - Remove all verified -- Revalidate and remove every still-eligible listed worktree with ordinary git worktree remove
 - Select individually -- Choose which listed worktrees may be revalidated and removed
 - Keep all -- Remove no worktree; list every one in the final retained-worktree report
+
+If there is at least one `worktree:` item with `proof: "preserved-plan-superseded"`: Ask the user: **Discard the preserved plans listed in the dry run, each proven recoverable from its Implemented archive copy on the base branch, and remove their planning worktrees? Each proof runs again under its lifecycle lock first.**
+- Discard all proven -- Re-prove each listed plan, discard exactly that file and remove its worktree
+- Select individually -- Choose which listed plans may be re-proven, discarded and their worktrees removed
+- Keep all -- Discard no plan; each worktree stays retained for a later cleanup run
 
 If there is at least one `branch:` item: Ask the user: **Delete the local branches listed in the dry run whose content the helper proved is in the base branch? Each is proven again right before its deletion.**
 - Delete all proven -- Re-prove and compare-and-delete every listed branch; a squash-tree one included
@@ -807,12 +847,14 @@ Execute per class:
 
 - **Tracked files:** remove via `git rm` (staged, **no** commit).
 - **Untracked/gitignored legacy items and worktrees:** "Yes, remove as listed" selects every
-  `legacy:` and `config:` item of the dry run; "Remove all verified" every `worktree:` and
-  `invalid-record:` item, "Delete all proven" every `branch:` item, "Select individually" the
-  chosen ones. Send all selected items in **one** `cleanup apply` call (at most 64 `worktree:` and
+  `legacy:` and `config:` item of the dry run; "Remove all verified" every `worktree:` item
+  without that proof and every `invalid-record:` item, "Discard all proven" every
+  `preserved-plan-superseded` item, "Delete all proven" every `branch:` item, "Select
+  individually" the chosen ones. Send all selected items in **one** `cleanup apply` call (at most 64 `worktree:` and
   `invalid-record:` items and 32 `branch:` items; the rest after a fresh `cleanup plan`) with the
   dry run's `decisions` and each item's `itemDigest`, for a `branch:` item the object
-  `{itemDigest, proof, proofCommit}` from its plan entry; give it an explicit
+  `{itemDigest, proof, proofCommit}` from its plan entry, for a proven `worktree:` item
+  `{itemDigest, proof}`; give it an explicit
   Bash timeout of 120000 ms and, in Codex, request sandbox escalation for it up front. The helper
   re-proves every selected item from fresh evidence before it removes anything.
 - **Stale diff baselines:** for each confirmed directory, revalidate the receipt and `RUNTIME_STATE_ROOT`, apply runtime-state safety to its exact handle,
@@ -847,11 +889,13 @@ Execute per class:
 `cleanup apply` outcomes:
 
 - `PREVIEW_MISMATCH` (`itemId`, `reason`), whole call: a selected item changed since the dry run
-  (`digest`), vanished (`unknown-item`, `proof-commit-missing`) or is no longer actionable
-  (`not-actionable`), which then carries its `conditions` and `blockers`, and nothing was written. Call `cleanup plan` again, show
+  (`digest`), vanished (`unknown-item`, `proof-commit-missing`), is no longer actionable
+  (`not-actionable`), which then carries its `conditions` and `blockers`, or was sent in the wrong
+  value form (`proof-mismatch`), and nothing was written. Call `cleanup plan` again, show
   the new dry run, and ask again.
 - `result.items[]`, one per selected item: worktree items follow the lifecycle outcome table, where
-  `BRANCH_RETAINED` keeps a branch Git refused to delete. An `invalid-record:` item
+  `BRANCH_RETAINED` keeps a branch Git refused to delete, a removed superseded-plan item names its
+  `discardedPlan` and a `restored` one follows its own row. An `invalid-record:` item
   changed by its turn is its own `PREVIEW_MISMATCH`; its `REMOVE_FAILED` keeps the record file. A
   legacy item reports `ok` with `removedEntries`, or its code: `LEGACY_CHANGED`, `UNSAFE_TARGET` and
   `WRITE_FAILED` stop that item with the partial state (`removedEntries`, `stoppedAt`), the plan codes
@@ -915,8 +959,9 @@ Retention reasons and their safe next steps:
   head branch or drop those commits; `in-progress-operation` – finish or abort that merge,
   cherry-pick, revert or rebase; `proof-unavailable` – a proof Git call failed or timed out. An
   `issue-planning` record with reason `plan-preserved` fails condition 7 while its plan is there:
-  move the plan out of the worktree or discard it, then rerun cleanup, which offers the worktree
-  for removal
+  without a `supersededPlan.reason` or with `archive-missing` (not archived yet), move the plan out
+  of the worktree or discard it, then rerun cleanup, which offers the worktree for removal; for any
+  other reason follow `cleanup-superseded-plans`
 - `cleanup-in-progress` or an existing lock: cleanup is claimed, active, or may have been
   interrupted; include known owner and timestamp and let the owner finish
 - dirty: clean the checkout before rerunning cleanup; locked: ask the known owner before unlocking
@@ -933,7 +978,8 @@ Retention reasons and their safe next steps:
 Cleanup never breaks a lock or upgrades a retained lifecycle status to make it eligible; its only
 claims from a retained status are the confirmed cleanup-only claims of an `aborted` or `failed`
 `merge-gate` record, with condition 6 waived, after its no-unpushed-commits proof, and of an
-`aborted` `plan-preserved` `issue-planning` record with every other condition.
+`aborted` `plan-preserved` `issue-planning` record with every other condition, condition 7 waived
+only under its `preserved-plan-superseded` proof.
 
 Then emit the next-step block per `next-steps` as the last element of the report: the staged-removals
 row when this run staged deletions, the configuration row when it only referred config values on. A

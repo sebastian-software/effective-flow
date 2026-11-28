@@ -415,12 +415,12 @@ A head branch that has fallen **behind** its base is brought forward the same wa
 `effective-flow merge-gate`, is the sanctioned repair; a rebase or a force-push of the head branch is not,
 whatever the forge suggests.
 
-A head branch that **conflicts** with its base is brought forward by the same merge, with its
-conflicts resolved inside it: that is the **second** sanctioned repair, likewise performed by
-`effective-flow merge-gate` and scoped to it – no other workflow resolves a conflict on a head branch.
-It changes nothing about the rule above: the result is still one ordinary merge commit pushed
-normally, and a resolution that would need a rebase, a squash, an amend, or a force-push to succeed
-is reported instead of performed.
+A head branch that **conflicts** with its base is brought forward by the same merge, with its conflicts
+resolved inside it: that is the **second** sanctioned repair, likewise performed by `effective-flow merge-gate`;
+besides it, only autopilot's delivery-base step (`autopilot-delivery-conflict`) resolves a conflict on a
+head branch, within its own bound. It changes nothing about the rule above: the result is still one
+ordinary merge commit pushed normally, and a resolution that would need a rebase, a squash, an amend,
+or a force-push to succeed is reported instead of performed.
 
 ## PR review thread writes
 
@@ -789,6 +789,14 @@ not reached through a target-gated include here and is loaded through this point
   survivor lies outside the diff — stays a review submission with an empty comment array; the loaded
   plumbing requires a review body and accepts the comment array as optional, so no separate
   publication path is needed for it.
+- **Published-finding count:** for the resolved pull request, report to the caller how many
+  findings this run published on it: the findings of every write that succeeded or that
+  `pr-write-recovery` counts as posted, the inline review and the outside-diff comment counted
+  separately, while a failed or unconfirmed write adds none. It counts findings only, so it is 0
+  whenever no finding was published, for example after the summary-only empty result,
+  `reviewed-empty`, hidden mode, or an automatic trigger that is `off`, declined or could not be
+  asked. It never counts a withheld finding or one whose normalized signature already appears under
+  this fragment's marker.
 
 ### Idempotency
 

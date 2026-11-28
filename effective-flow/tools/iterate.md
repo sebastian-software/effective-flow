@@ -91,7 +91,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 
 - Where the workflow names a worker role, delegating to it is **mandatory**, not a judgment call.
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
-- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
+- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently.
 - An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
@@ -385,6 +385,8 @@ the handoff.
    - Before reporting completion, reconcile every known phase and dynamic entry to a truthful visible end state; never report completion with an unresolved entry.
 
 **Load on demand:** Read `shared/worktree-integration.md`, when Phase 1 must provision the PR head checkout, or must read `delivery.baseBranch` for the local-mode diff.
+
+**Load on demand:** Read `shared/worktree-conflict-stop.md`, when Phase 1's `worktree path-resolve` for the PR head checkout returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run.
 
 **Load on demand:** Read `shared/pre-commit-review.md`, when Phase 3 step 3 selects an item's pre-commit reviewers or judges their verdicts.
 
@@ -817,12 +819,12 @@ A head branch that has fallen **behind** its base is brought forward the same wa
 `effective-flow merge-gate`, is the sanctioned repair; a rebase or a force-push of the head branch is not,
 whatever the forge suggests.
 
-A head branch that **conflicts** with its base is brought forward by the same merge, with its
-conflicts resolved inside it: that is the **second** sanctioned repair, likewise performed by
-`effective-flow merge-gate` and scoped to it – no other workflow resolves a conflict on a head branch.
-It changes nothing about the rule above: the result is still one ordinary merge commit pushed
-normally, and a resolution that would need a rebase, a squash, an amend, or a force-push to succeed
-is reported instead of performed.
+A head branch that **conflicts** with its base is brought forward by the same merge, with its conflicts
+resolved inside it: that is the **second** sanctioned repair, likewise performed by `effective-flow merge-gate`;
+besides it, only autopilot's delivery-base step (`autopilot-delivery-conflict`) resolves a conflict on a
+head branch, within its own bound. It changes nothing about the rule above: the result is still one
+ordinary merge commit pushed normally, and a resolution that would need a rebase, a squash, an amend,
+or a force-push to succeed is reported instead of performed.
 
 ## PR review thread writes
 
@@ -1286,6 +1288,17 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
     Only the refusal code `AUTHORIZED_SCOPE_INVALID` returns `ABORT: unparseable authorized scope`;
     any other result than `ok: true` returns `ABORT: scope bind refused: <CODE>`, `<CODE>` its
     `error.code` or `NO_ENVELOPE`. Every later scope check of this run reads the bound scope by `runId`.
+13. **Own-review selection switch.** Only a direct invocation, carrying neither a body delimiter
+    nor any control line this phase reads (`Run state:` and `Progress context:` included),
+    recognizes it, which keeps it gated: the Phase 2.5 approval precedes every item it admits. When
+    the free text step 1 left after the PR reference, trimmed, is exactly `own-review findings`, set
+    the own-review switch and leave the free text empty; Phase 2 step 1 states what it selects.
+    Recognition is exact: another case or spelling, a longer text containing the phrase, or any
+    other run's text is ordinary free text under Phase 2 step 1's explicit-naming rule. In Local
+    mode the switch has no effect and never becomes a local instruction. Record it, or its absence,
+    in the wisdom file.
+
+**Load on demand:** Read `shared/iterate-own-review-surfaces.md`, when Phase 0 set the own-review switch (before Phase 1 reads).
 
 ### Phase 1: Gather context
 
@@ -1324,7 +1337,8 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
   no record, no `--force` or detached workaround – and report which checkout holds the branch and
   that it must be cleaned or released first. Otherwise read the deferred `worktree-integration` fragment – a mandatory load before the
   worktree is created – and create one Effective Flow-owned worktree for the existing head branch
-  without `-b`: never create a branch, never rebase or force. Issue its `effective-flow-created`
+  at the path its "Worktree execution" step 2 resolves and prepares (purpose `delivery`), without
+  `-b`: never create a branch, never rebase or force. Issue its `effective-flow-created`
   receipt with purpose `delivery`, set `creationOid` to the fetched head OID, and write its record
   immediately per the worktree record obligation. Phase 5's handback withdraws it after the push
   with one `worktree remove` call (denial fallback: `cleanup-ready`); a controlled stop sets
@@ -1419,11 +1433,17 @@ after its state turned terminal, so Phase 1's fresh read before every write keep
 1. Exclude an already addressed thread when it is `resolved` or carries an
    `<!-- effective-flow-iterate -->` reply. Exclude a thread carrying
    `<!-- effective-flow-pr-review -->` as well — that is Effective Flow's own published review
-   output, not third-party input — unless the user names those threads explicitly. The
+   output, not third-party input — unless the user names those threads explicitly. The Phase 0
+   own-review switch, the `own-review findings` form `next-steps` recommends, is that explicit
+   naming: with it, marked threads and the top-level findings of the loaded
+   `iterate-own-review-surfaces` enter classification next to every other remaining thread, while
+   a `resolved` thread or one with an `<!-- effective-flow-iterate -->` reply stays excluded. A bare
+   invocation keeps excluding every marked thread. The
    effective-flow merge-gate gate needs no exclusion of its own: it writes nothing into a review thread,
    so no thread on a pull request is ever the gate's own reply.
    In hidden mode (`visibility: hidden`) no marker is evidence: take both exclusions from the
    loaded `pr-thread-ledger` lookup instead, which excludes every `resolved` and `recorded` thread.
+
 2. **Apply the optional item filter** from Phase 0, after the exclusions above:
    - **no filter** — every remaining thread plus the free text enters classification. This is the
      unchanged default and the only behavior an interactive invocation ever sees.

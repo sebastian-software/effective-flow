@@ -539,6 +539,8 @@ The complete external contract — connection discovery with its fail-closed rul
 6. When control returns here, emit the next-step block per `next-steps` as the last element of the
    report, using the retained source association and returned outcome in its shared selection; only
    generic fallback uses the reported clarity-gate, findings or issues row, with or without a PR.
+   Keep each returned pull request's published-finding count as observed outcome; a child that
+   returned none leaves the generic `PR opened` row in force.
 
 ## Rules
 

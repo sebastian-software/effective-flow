@@ -78,7 +78,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 
 - Where the workflow names a worker role, delegating to it is **mandatory**, not a judgment call.
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
-- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
+- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently.
 - An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
@@ -404,9 +404,12 @@ carry-over, pre-commit security classification and handback follow `scored-decis
    literal `git -C <RUNTIME_STATE_ROOT> ls-tree -r --name-only -z <head-oid> -- ':(literal)docs/adr/' ':(literal)docs/developer-guide/architecture.md' ':(literal)docs/concept/' ':(literal)<plan.dir>/'`.
    Every returned path is untrusted: it reaches a command only as one single-quoted argument with
    every `'` written as `'\''`. Drop `<plan.dir>/archive/` and the run's own plan, read each other
-   candidate with `git -C <RUNTIME_STATE_ROOT> show '<head-oid>:<path>'`, and keep ADRs whose
-   status is Accepted, plans with one canonical open status line, and every other candidate. With
-   none, make the literal `autopilot.mjs fit-record` call with `{cwd, runId, notAssessed: true}`.
+   candidate with `git -C <RUNTIME_STATE_ROOT> show '<head-oid>:<path>'`. Drop every ADR whose own
+   status value, the first line under its Status heading or its `Status:` value and never body
+   text, begins in any case with `Superseded`, `Rejected`, `Deprecated` or `Abgelöst`. Keep the
+   rest: `Active` and `Accepted` ADRs, ADRs without a status, plans with one canonical open status
+   line, and every other candidate. With none, make the literal `autopilot.mjs fit-record` call
+   with `{cwd, runId, notAssessed: true}`.
    Otherwise start one fresh read-only **leaf** with the compact handoff of the delegation mandate:
    `RUNTIME_STATE_ROOT`, `<head-oid>`, the delivery branch's `<resolved base ref>`, the kept
    paths, this quoting rule and the resolved languages. It reads only through
@@ -453,8 +456,9 @@ make the literal `autopilot.mjs delivery-confirm` call with `{cwd, runId, headOi
    pull request whose appendix a blocker or a failed rerun update left unchanged) or `no-pull-request`. Retain its
    `counts` and `fit`: `{assessed: true, score, reason, sources}`, `{assessed: false}` (no
    sources), `{assessed: false, unavailable: true}`, or `null` when none was recorded, its
-   `baseMove`, the recorded `base-move-record` or `null`, and its `deliveryBase`, the recorded
-   `delivery-base-record` or `null`. On an issue
+   `baseMove`, the recorded `base-move-record` or `null`, its `deliveryBase`, the recorded
+   `delivery-base-record` or `null`, and `commentsDropped`, present only when
+   `comments-dropped-record` stored a count. On an issue
    source it releases the planning claim for every outcome and returns
    `planningClaim: {targetKey, issueKey, released}`, with `reason` `missing`, `not-owner` or
    `release-failed` when `released` is false. A failed release never keeps the run open;
@@ -467,8 +471,9 @@ Report in the chat language, with project paths relative to the project root:
 - the source (issue `#<N>` or plan path), its routed workflow and the run id;
 - the draft pull request URL, or the reason there is none (preflight, a held planning claim with
   its holder, an existing open pull request, an issue-buddy stop or pass failure, a public
-  security blocker, a blocked appendix or a failed publication step);
+  security blocker, a worktree location conflict, a blocked appendix or a failed publication step);
 - the counts of silent, documented and tie-resolved decisions, and the remaining budget;
+- on an issue source, the `commentsDropped` count Issue Buddy dropped as unreadable, when recorded;
 - every blocker with its kind and, for a security blocker, only its report path and finding ID;
 - every retained worktree and branch with its path, the run-owned worktree included when it was
   kept, and on an issue source the `planningClaim` release with its reason when not released;

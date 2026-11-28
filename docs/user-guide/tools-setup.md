@@ -272,22 +272,24 @@ the report suggests no next step.
 
 ### Allow rules (Claude Code)
 
-In Claude Code, setup can write 82 allow rules, so the helpers run without a permission prompt: one
+In Claude Code, setup can write one allow rule for each non-destructive or bounded helper operation, so the helpers run without a permission prompt: one
 for each non-destructive operation of the runtime-state helper (`lock acquire`, `lock release`,
 `lock inspect`, `memory reserve`, `memory set-marker`, `memory migrate-directory`, `commit create`,
 `review open-report`, `review write-report`, `worktree record-init`, `worktree transition`,
-`worktree inspect`, `worktree resume-check`, `cleanup plan`, `ledger init`, `ledger append`,
+`worktree inspect`, `worktree resume-check`, `worktree path-resolve`, `worktree path-prepare`,
+`worktree reuse-facts`, `cleanup plan`, `ledger init`, `ledger append`,
 `ledger reconcile`, `presence register`, `presence refresh`, `presence list`, `presence release`,
 `planning-claim key`, `planning-claim acquire`, `planning-claim release`, `planning-claim list`),
-four for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation` and `review-fix-validation`), 49 for the remote tracker's read-only operations:
+one each for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation` and `review-fix-validation`), one for each of the remote tracker's read-only operations:
 its forge reads, its pure local computations and `thread-ledger-lookup` (`pr-acceptance-sources` also
-writes its private review snapshot, two no-clobber files below `.effective-flow/`, never the forge), and four for
-`conflict-validation` (`ci-detect`, `ci-integrity`, `ci-evidence-match` and `quick-marker-scan`), which only read. `worktree resume-check` and
-`ledger reconcile` only read. `ledger init` writes the delivery ledger once during an active
+writes its private review snapshot, two no-clobber files below `.effective-flow/`, never the forge), and one each for
+`conflict-validation` (`ci-detect`, `ci-integrity`, `ci-evidence-match` and `quick-marker-scan`), which only read. `worktree resume-check`, `worktree path-resolve`, `worktree reuse-facts` and
+`ledger reconcile` only read (`reuse-facts` also fetches the base ref and the upstream of the current branch);
+`worktree path-prepare` only creates the missing parent directories of a new worktree path. `ledger init` writes the delivery ledger once during an active
 `deliver` run, for that run's own record, and only within a size bound of 256 KiB; `ledger append`
 adds one proven commit to it. `worktree transition` stays within its bounds: its release restores
 only the changes it proved equal to that ledger. An earlier release's smaller set shows as stale,
-and the preview lists the missing rules. Every mode except
+and the preview lists the missing rules. The [developer guide's Configuration section](https://github.com/sebastian-software/effective-flow/blob/develop/docs/developer-guide/configuration.md#claude-code-allow-rules) lists every rule family. Every mode except
 Targeted and Status offers the step after the configuration write, and `/effective-flow setup allowlist` runs it
 alone without an existing configuration. The rules go into the untracked
 `.claude/settings.local.json` of the main checkout and are bound to the absolute path of this
@@ -668,7 +670,7 @@ inspection status, a specific reason for keeping it, and a safe next step. When 
 linked worktree, that current execution worktree is reported as in use by the cleanup run. Active,
 aborted, failed, dirty, locked, prunable, harness-managed, mismatched, and lifecycle-less worktrees
 stay intact; the only `aborted` or `failed` worktrees cleanup may release are a `merge-gate` one that
-passes its proof and a kept `issue-planning` worktree whose preserved plan is gone (see below). A blocked `invalid-record` item is reported like any other retained worktree, with
+passes its proof and a kept `issue-planning` worktree whose preserved plan is gone or is proven superseded (see below). A blocked `invalid-record` item is reported like any other retained worktree, with
 its `blockers` and a next step (see
 [Cleanup keeps a linked worktree](troubleshooting.md#cleanup-keeps-a-linked-worktree)).
 An `active` record may represent either work still in progress or a run interrupted by a crash;
@@ -737,6 +739,16 @@ the report names both. Cleanup lists that worktree as kept while the plan is sti
 cleanup never discards a plan. Move the plan somewhere you want to keep it, or delete it, then run
 cleanup again: it offers the worktree like any other finished one and removes it after
 confirmation, together with its unadvanced `issue-planning/<pass>` branch.
+
+Cleanup can also discard that plan itself when the base proves it redundant. If the worktree's only
+change is its untracked plan, and your local `origin/<base>` (nothing is fetched) holds an archived
+copy of the same name that is marked Implemented and keeps every byte of the preserved text, cleanup
+offers the worktree under its own `Superseded` question. Confirming discards exactly that plan file
+and removes the worktree and its branch; the plan stays recoverable from the archive copy on the
+base. Each proof runs again under the record lock right before the discard, and a refusal before the
+discard leaves the worktree kept with its plan. A kept worktree that fails the proof, for example
+because the base has no archive copy yet, the plan was revised before archiving, or the worktree
+holds more than the plan, stays listed with the reason and a next step.
 
 **Interplay:** `cleanup` does not adopt config values from a legacy `config.json` itself – it
 points to [`/effective-flow setup`](#effective-flow-setup) for that, the owner of the
