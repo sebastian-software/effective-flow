@@ -15,10 +15,19 @@ The branch is the flat fallback specified by #837. The confirmation comment on #
 
 **Primary source:** `sebastian-software/effective-flow` #837, child-04 of #832; the issue body and its acceptance criteria define this slice.
 **Original outcome:** Complete Phase 4 planning through T3 without exposing untrusted prose to the authority holder; retain independent gap, internal and deep review, scored decisions, exact artifact identity and publication gates.
-**Last evaluated attempt:** Earlier planning history is unknown and was deliberately not reconstructed from an old plan. The verified delta is #834 confirmation comment 7228357437; it selects flat planning rather than certifying nested async execution.
+**Last evaluated attempt:** The #834 confirmation (comment 7228357437) supports flat planning rather than certifying nested async execution. The dependency audit below confirms #835 and #836 are integrated, and identifies the remaining Phase 4 and issue-source gates.
 **No-progress count:** unknown.
-**Cumulative approach:** Reuse the existing unattended planning workflow and runtime guard. Earlier effort is unknown. The remaining proof is an executable flat schedule, prerequisite transport/route integration, and product acceptance on the qualified target setup.
-**Continuation decision:** One bounded planning pass, including independent review, is authorized. Finish this artifact with unresolved blockers; implementation must stop until the prerequisite, scheduling and target-isolation points below are resolved. Do not launch another nesting spike or broaden transport support through this plan. This allowance ends at the reviewed artifact: any further planning attempt requires an explicit owner decision granting a new bounded attempt and accepting its cost; it does not establish product progress or reset the unknown history.
+**Cumulative approach:** Reuse the existing unattended planning workflow, transport, fixed route and runtime guard. The remaining proof is an executable flat schedule, target isolation and product acceptance on the qualified target setup.
+**Continuation decision:** Reconcile the plan with #835/#836, review the remaining blockers and keep #859 a draft. Do not start product work, replay the planning ladder at scale, or launch another nesting spike until the bounded design is approved.
+
+## Dependency verification
+
+Both prerequisites are integrated on `develop` at `b73c8bef8d644fb42aa4186a89991b46f4338be1`:
+
+- **#835 (PR #865, `64a2ed7e`):** `docs/adr/t3-delegate-task-transport.md`, `src/shared/t3-delegation-transport.md` and the `t3-delegate` path in `src/scripts/model-selection-core.mjs` own portable worker-leaf delegation and selection. Use the existing same-provider-instance, no-Fast, no-replay and top-level wake rules. A whole-workflow handoff or a transport child spawning another child is not qualified by this contract.
+- **#836 (PR #871, `b73c8bef`):** `autopilot-core.mjs` and `issue-buddy-core.mjs` persist `delegationRoute`. `PORTABLE_ROUTE` in `build-lib.mjs` activates portable worker routing, including Issue Buddy readiness. The existing gates stop T3 Autopilot issue sources before `run-init` and T3 publishing passes before `pass-open`. Plan-source activation is not evidence of working issue-source planning. #837 must replace those two portable stops only once the flat Phase 4 path can actually run; it must not turn a whole workflow into a T3 delegate.
+
+Revalidate these contracts on the actual implementation base. Neither dependency merge, by itself, closes the schedule or native-output acceptance checks.
 
 ## Architecture decisions
 
@@ -27,44 +36,42 @@ The branch is the flat fallback specified by #837. The confirmation comment on #
 3. Issue Buddy dispatches every flat-route leaf directly. Leaves never delegate. The draft and integration leaves may change exactly the same one new canonical plan in `PLANNING_ROOT`; analysis, judgment and scoring leaves are repository-read-only with the single explicit findings-file exception below.
 4. Keep orchestration here and planning judgment in `effective-delivery`, with specialist relevance gates unchanged. Flat planning reorders existing steps across leaves; it does not replace their review criteria, scoring rules or no-inline policy.
 5. Introduce one narrow shared owner, proposed `src/shared/issue-buddy-flat-planning.md`, for leaf entries, assignment and lifecycle. Add a small dependency-free helper pair only for deterministic findings-file creation, validation and cleanup. Do not introduce a service, generic agent framework, second ledger or public tool.
-6. Use bounded fixed dispatch slots for the flat scheduler, selected by independent scored judgment. Reserve phase, per-decision, tie and contract-bounded retry positions; unused positions return a schema-valid no-op artifact without inventing a score. The authority holder follows a fixed schedule and never branches on prose. The exact schedule expansion and resume proof remain blocking below.
-7. Preserve native behavior and generated sidecars. The current build has no verified target-isolation mechanism for tool text, shared fragments, spawn-site/model-tier rows or runtime scripts: if #835/#836 do not provide one, stop and resolve that boundary before implementation rather than adding transport prose to native targets. The implementation must either document and test the explicitly permitted inert native changes, add a separately decided target-gating slice, or reuse the dependency mechanism.
+6. Do not implement the previously preferred fixed-slot schedule without a finite dispatch and resume proof. The independent re-review recommends evaluating a typed helper projection instead, subject to an explicit #837 scope amendment. The authority holder must never branch on prose in either design.
+7. Reuse #836's portable-only rendering seam for entry text. Keep the long flat contract behind that entry rather than a lazy include in the common body. Preserve native behavior, rendered instructions, sidecars and model selection. The new spawn-site rows still need a target-scoped inventory design and comparison, as specified below.
 
 ### Verified context and primary evidence
 
-The planning baseline is commit `6fa282849ee4aca883a83100e642fda0c6133edd`. All file references below describe that baseline, not unmerged sibling work.
+The original plan used `6fa282849ee4aca883a83100e642fda0c6133edd`. The dependency and rendering checks use the integrated base above.
 
 - [#834 confirmation comment](https://github.com/sebastian-software/effective-flow/issues/834#issuecomment-7228357437), dated November 27, 2026: T3 Code 0.1.11, token sharing and native multi-agent features disabled; top-level wake confirmed; nested dispatch confirmed but nested wake after turn-end and the intermediate child-wait state undetermined.
 - [#834 first-spike comment](https://github.com/sebastian-software/effective-flow/issues/834#issuecomment-7223284083) explicitly records a setup deviation. The tracked evidence in `docs/developer-guide/t3-delegation-transport-acceptance.md` is not sufficient to override the later qualification limit.
-- [#835](https://github.com/sebastian-software/effective-flow/issues/835) is open. The required `src/shared/t3-delegation-transport.md`, transport ADR and executable selection path are absent at the baseline; `src/shared/model-selection.md` still classifies T3 delegation outside its native harness selectors.
-- [#836](https://github.com/sebastian-software/effective-flow/issues/836) is open. The baseline still has native-only preflight/portable routing and lacks the required fixed-route pass/ledger integration. Open issue state alone is not the implementation check; the missing contracts and entry paths are the blocker.
 - `src/tools/issue-buddy.md`, Phase 4, requires the nested orchestrator and no-op, then checks the one-plan boundary and metadata. `src/scripts/runtime-state-guard.mjs` already provides root validation, exclusive creation, atomic replacement and guarded deletion primitives.
 - The reachable sites are `plan/codebase-examination`, `central-reasoning-delegation/judgment`, `scored-decisions/score`, `scored-decisions/tie-rescore`, and `plan-review/analysis-fan-out` in their owning source fragments. Judgment is invoked at multiple planning phases; assigning a site once must not omit its repeated invocations.
 
 ## Affected files
 
-| File | Description |
-| --- | --- |
-| `src/tools/issue-buddy.md` | Branch Phase 4 on the already-selected route; dispatch flat leaves directly and preserve every existing parent-side check. |
-| `src/shared/issue-buddy-flat-planning.md` (new, proposed) | Own the complete leaf assignment, flat entry briefs, scheduling boundary and temporary findings lifecycle. |
-| `src/shared/unattended-planning.md` | Add narrowly authorized flat draft/integration entries and preserve the ordinary entry and completion contract. |
-| `src/tools/plan.md`, `src/tools/plan-review.md` | Add only the resume/phase boundaries needed by the shared flat contract; keep generic planning and review craft with its existing owner. |
-| `src/shared/central-reasoning-delegation.md`, `src/shared/scored-decisions.md` | Connect the required flat entry points without copying judgment or scoring playbooks; preserve native clauses and amend their contract tests only through the flat-owner exception. |
-| `src/scripts/issue-buddy-flat-planning.mjs`, `src/scripts/issue-buddy-flat-planning-core.mjs` (new, proposed) | Guarded findings artifact lifecycle and schema checks, using existing runtime primitives. |
-| `src/scripts/issue-buddy-core.mjs` | Bind lifecycle/cleanup to the existing pass exit path if required; leave existing ordered abort mapping intact. |
-| `src/shared/autopilot-issue-source.md` | Update stop-code wording only if the narrowed meaning of `NESTED_SPAWN_UNAVAILABLE` requires it. |
-| `build.mjs`, `build-lib.mjs` | Ship new helper modules and isolate flat-route text in portable output through the existing target mechanism. |
-| `src/shared/model-tiers.md` | Add the required flat spawn-site rows, using the replacement site's tier and Down value. |
-| `src/tools/cleanup.md` | Add the stale/process-dead prune path for findings survivors, or explicitly amend the existing cleanup report schema. |
-| `docs/developer-guide/skill-ownership.json`, `docs/developer-guide/skill-ownership.md` | Record the new orchestration consumer relationship; retain central domain ownership. |
-| `docs/developer-guide/build-system.md` | Document the flat transport rendering and helper delivery boundary. |
-| `test/issue-buddy-contract.test.mjs`, `test/issue-buddy.test.mjs`, `test/issue-buddy-pass.test.mjs` | Assert assignment completeness, leaf permissions, native compatibility, guarded findings lifecycle and pass behavior. |
+| File                                                                                                          | Description                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/tools/issue-buddy.md`                                                                                    | Branch Phase 4 on the already-selected route; dispatch flat leaves directly and preserve every existing parent-side check.                                                          |
+| `src/shared/issue-buddy-flat-planning.md` (new, proposed)                                                     | Own the complete leaf assignment, flat entry briefs, scheduling boundary and temporary findings lifecycle.                                                                          |
+| `src/shared/unattended-planning.md`                                                                           | Add narrowly authorized flat draft/integration entries and preserve the ordinary entry and completion contract.                                                                     |
+| `src/tools/plan.md`, `src/tools/plan-review.md`                                                               | Add only the resume/phase boundaries needed by the shared flat contract; keep generic planning and review craft with its existing owner.                                            |
+| `src/shared/central-reasoning-delegation.md`, `src/shared/scored-decisions.md`                                | Connect the required flat entry points without copying judgment or scoring playbooks; preserve native clauses and amend their contract tests only through the flat-owner exception. |
+| `src/scripts/issue-buddy-flat-planning.mjs`, `src/scripts/issue-buddy-flat-planning-core.mjs` (new, proposed) | Guarded findings artifact lifecycle and schema checks, using existing runtime primitives.                                                                                           |
+| `src/scripts/issue-buddy-core.mjs`                                                                            | Bind lifecycle/cleanup to the existing pass exit path if required; leave existing ordered abort mapping intact.                                                                     |
+| `src/shared/autopilot-issue-source.md`                                                                        | Update stop-code wording only if the narrowed meaning of `NESTED_SPAWN_UNAVAILABLE` requires it.                                                                                    |
+| `build.mjs`, `build-lib.mjs`                                                                                  | Ship new helper modules and isolate flat-route text in portable output through the existing target mechanism.                                                                       |
+| `src/shared/model-tiers.md`                                                                                   | Add the required flat spawn-site rows, using the replacement site's tier and Down value.                                                                                            |
+| `src/tools/cleanup.md`                                                                                        | Add the stale/process-dead prune path for findings survivors, or explicitly amend the existing cleanup report schema.                                                               |
+| `docs/developer-guide/skill-ownership.json`, `docs/developer-guide/skill-ownership.md`                        | Record the new orchestration consumer relationship; retain central domain ownership.                                                                                                |
+| `docs/developer-guide/build-system.md`                                                                        | Document the flat transport rendering and helper delivery boundary.                                                                                                                 |
+| `test/issue-buddy-contract.test.mjs`, `test/issue-buddy.test.mjs`, `test/issue-buddy-pass.test.mjs`           | Assert assignment completeness, leaf permissions, native compatibility, guarded findings lifecycle and pass behavior.                                                               |
 
 ## Implementation details
 
 ### Approach
 
-1. Revalidate the implementation checkout against `origin/develop` and the primary issues. Confirm #835's transport selector/shared owner and #836's portable selection plus recorded route are integrated. Resolve open points before changing product source. A later complete nested proof requires explicit reconciliation with #837; it does not silently flip this plan.
+1. Re-run Dependency verification on the intended implementation base. Resolve the open points before changing product source. A later complete nested proof requires explicit reconciliation with #837; it does not silently flip this plan.
 2. Define the flat entries in the shared owner. The first entry runs the `unattended-planning` validation steps 1–6 before every trusted-text read. Dispatch context first, bind its issue/base/root identity, then let draft allocate exactly one canonical plan; context is never run inline or after draft. Persist/resume boundaries must be specified by the scheduling resolution below before implementation.
 3. Name the leaf briefs `flat-context`, `flat-draft`, `flat-gap`, `flat-internal-review`, `flat-score`, `flat-tie-rescore`, `flat-deep-review`, and `flat-integrate`. Each brief contains a fixed entry contract, absolute artifact/input/output paths, the verified execution receipt, concrete languages, scored control lines when present, and its exact permissions. Every leaf carries non-interactive/no-questions controls. Never place issue or plan prose into the authority holder's context.
 4. Route gap, internal review and deep review independently, integrating directly incorporable findings between phases. The deep review is mandatory even when blockers remain. Scoring and tie rescoring use the existing classifier, remaining budget and machine-block contract; factual missing prerequisites cannot be resolved by a favorable score. No scored judgment runs inline.
@@ -74,15 +81,35 @@ The planning baseline is commit `6fa282849ee4aca883a83100e642fda0c6133edd`. All 
 
 ### Complete spawn-site assignment
 
-| Existing site | Direct Issue Buddy leaf | Required behavior |
-| --- | --- | --- |
-| `plan/codebase-examination` | `flat-context` | Read-only codebase examination before dependent draft sections are finalized. |
+| Existing site                           | Direct Issue Buddy leaf                                                                  | Required behavior                                                                                        |
+| --------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `plan/codebase-examination`             | `flat-context`                                                                           | Read-only codebase examination before dependent draft sections are finalized.                            |
 | `central-reasoning-delegation/judgment` | `flat-gap`, `flat-internal-review`, `flat-deep-review`, as required by the calling phase | Separate judgments and any triggered bounded reassessment; never substitute one approval for all phases. |
-| `scored-decisions/score` | `flat-score` | One read-only scoring assignment per decision, using the existing budget and classifier. |
-| `scored-decisions/tie-rescore` | `flat-tie-rescore` | One independent tie rescore when required by the existing contract. |
-| `plan-review/analysis-fan-out` | `flat-deep-review` analysis assignment | Any needed fan-out is dispatched by Issue Buddy; the leaf cannot spawn its own analysis. |
+| `scored-decisions/score`                | `flat-score`                                                                             | One read-only scoring assignment per decision, using the existing budget and classifier.                 |
+| `scored-decisions/tie-rescore`          | `flat-tie-rescore`                                                                       | One independent tie rescore when required by the existing contract.                                      |
+| `plan-review/analysis-fan-out`          | `flat-deep-review` analysis assignment                                                   | Any needed fan-out is dispatched by Issue Buddy; the leaf cannot spawn its own analysis.                 |
 
 Compute reachable site IDs from the plan/unattended/review include and lazy-include graph in a contract test and compare them with this executable assignment. Assert coverage of repeated judgment phases as well as unique IDs. A newly reachable or unassigned site returns `ABORT` before inline work or delegation. Draft/integration are orchestration entries, not substitutes for judgment leaves.
+
+### Scheduling proof required before implementation
+
+| Stage                                | Required transition and bound                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Context and draft                    | Context precedes the first draft; bind the result to issue/base/root and then to the one canonical plan. Specify the exact resume point for Phase 2 S-CLR/S-RUL and later S-BAT questions.                                                                                                              |
+| Gap, integration and internal review | Separate judgments on the intended input version; verify each updated blob before handing it to the next leaf. In scored mode, cover the conditional ladder, at most one second critical round and its single follow-up check. Without scored mode, P-BAT records blockers instead of running a ladder. |
+| Deep review                          | Run P-DPR even with handled blockers, but not after an operational pass stop. Forward the remaining decision budget; cover all required independent review analysis and S-DEC/S-RRL before final integration.                                                                                           |
+| Each scorable question               | Count up to two score calls and up to two independent tie-rescore calls. Consume decision budget only for a decided record. Cover an optionless question, score floor, failed retry, unresolved tie and exhausted budget without manufacturing a decision.                                              |
+| Operational failure and completion   | Use the T3 terminal/wake contract and one status read, not a blanket multiplier for generic keyword recovery or Retries 1–3. Never replay an ambiguous writer or declined dispatch. Bind the final integration to exact plan bytes and retain the existing verification, scan and cleanup gates.        |
+
+The independent re-review rejected `16B` (320 sessions at a budget of 20) as a dispatch bound: unresolved questions need not consume budget, and neither the question count nor repeat/fan-out count is proved by the site inventory. A proof needs bounds `Q` on scorable items attempted and `F` on all other dispatches, including any no-ops, yielding at most `F + 4Q`; this bounds calls, not wall time. The table lists obligations, not an executable schedule.
+
+Prefer evaluating a helper that exposes only fixed phase/site enums, bounded indices and counters, and a closed progress outcome from identity-bound artifacts. It must not expose questions, options, findings, reasons, arbitrary strings or leaf recipients. A trusted table would choose the recipient. This is a proposed change to #837's explicit projection and input restrictions, not an authorized workaround. Prove finite immutable question lists and acyclic progression, or obtain approval for explicit limits and their exhaustion behavior. Paths and identical terminal keywords alone cannot show which conditional work is next.
+
+### Portable output boundary
+
+Use the existing `PORTABLE_ROUTE` keys for the two stop replacements and the flat Phase 4 entry. Verify that native tool and worker text and native sidecars match a build of the integrated baseline, normalizing only the build's commit stamp. Compare native artifact manifests and model-selection contracts/digests too; the only proposed additive package exceptions are the new flat-only contract and findings helper pair, if unreachable from native entries. No existing native module change counts as inert by default. Ordinary common spawn-site rows change native inventories despite portable-only entry text: specify how those rows are selected only for portable output and guard both the presence of portable rows and the absence of native drift in build/distribution tests.
+
+Candidate design for the inventory review: scope the markers owned by the new flat contract to portable. Reconcile the complete source marker/row set as today, then derive each target's projected rows from markers reachable in that target, excluding the explicitly portable-only owner from both native projections. Use that same filtered set for rendered tier prose and `model-selection-contract` serialization; assert that no native entry can reference the flat contract and no portable leaf site is missing from its runtime selector. Treat the native model contract and its digest as exact-match fixtures, not differences to ignore.
 
 ### Findings artifacts and permission boundary
 
@@ -94,7 +121,7 @@ The helper validates exact keys and path/root identity, creates exclusively with
 
 ### Edge cases
 
-- Keep role-specific handled outcomes distinct from operational aborts in one flat-owner table: integrity failures (foreign path, symlink, non-regular file, cross-pass, clobber or identity change) are a Phase 4 pass stop with `{issue: null, stage, code}` and the plan preserved; a declined or unavailable leaf dispatch is the Phase 0 step 10 pass stop and deliberately overrides scoring retry and ordinary inline-fallback rules; a judgment `ABORT` or rejected judgment payload consumes a fixed skip slot, with `scored judgment unavailable` in scored mode; rejected scoring consumes its reserved retry slot and then writes `scoring-failure` or `duplicate-rescore`; writer `ABORT` or an ambiguous return keeps the unchanged Phase 4 mapping. A handled blocker writes its typed payload and returns `DONE`; no terminal `ABORT` is relabeled as success, and no route or scored judgment is switched inline.
+- Keep role-specific handled outcomes distinct from operational aborts in one flat-owner table: integrity failures (foreign path, symlink, non-regular file, cross-pass, clobber or identity change) are a Phase 4 pass stop with `{issue: null, stage, code}` and the plan preserved; a declined or unavailable leaf dispatch is the Phase 0 step 10 pass stop and deliberately overrides scoring retry and ordinary inline-fallback rules. Specify the exact mapping for terminal judgment `ABORT`, rejected judgment payloads, and rejected scores before implementation; a scoring payload retry is not a transport replay. Writer `ABORT` or an ambiguous return keeps the unchanged Phase 4 mapping. A handled blocker writes its typed payload and returns `DONE`; no terminal `ABORT` is relabeled as success, and no route or scored judgment is switched inline.
 - A writer returns ambiguously: preserve its possible plan changes and inspect through the existing parent-side checks; never retry the write blindly.
 - Zero, multiple, overwritten, tracked, linked or nonregular plans; changed HEAD/index/tracked paths; unrelated new files: retain the current pass-stop semantics.
 - Findings cleanup fails or an artifact is unsafe: retain the survivor diagnostic and stop rather than deleting an unverified path.
@@ -126,6 +153,7 @@ The selected branch is evidence-backed rather than an assumption. Proposed helpe
 ### Decided by score
 
 <!-- effective-flow-scored-decisions:begin v1 -->
+
 ```json
 [
   {
@@ -154,6 +182,7 @@ The selected branch is evidence-backed rather than an assumption. Proposed helpe
   }
 ]
 ```
+
 <!-- effective-flow-scored-decisions:end -->
 
 ## Plan review
@@ -162,19 +191,19 @@ The selected branch is evidence-backed rather than an assumption. Proposed helpe
 
 ### Summary
 
-| Area | Critical | Important | Note |
-| --- | --- | --- | --- |
-| Architecture | 1 | 2 | 0 |
-| Security | 0 | 0 | 0 |
-| Data protection | 0 | 0 | 0 |
-| Error cases | 0 | 2 | 0 |
-| Testability | 0 | 2 | 0 |
-| Scope | 0 | 1 | 0 |
-| Maintainability | 0 | 1 | 0 |
+| Area            | Critical | Important | Note |
+| --------------- | -------- | --------- | ---- |
+| Architecture    | 1        | 2         | 0    |
+| Security        | 0        | 0         | 0    |
+| Data protection | 0        | 0         | 0    |
+| Error cases     | 0        | 2         | 0    |
+| Testability     | 0        | 2         | 0    |
+| Scope           | 0        | 1         | 0    |
+| Maintainability | 0        | 1         | 0    |
 
 ### Findings
 
-The independent internal review incorporated one Important error-handling finding and one testability Note: distinguish handled judgment/scoring blockers from operational leaf aborts, and classify contract/helper-composition evidence honestly until a production scheduling seam exists. The deep review adds one Critical target-isolation blocker and seven Important corrections: define the flat failure table; enforce terminal-keyword and between-leaf integrity checks; state required exceptions in the flat owner; cover the complete finite schedule and its cost; authorize schedule re-entry; provide killed-pass cleanup; and split graph-ID from invocation coverage. It also adds model-tier/spawn-site, readiness re-entry and live-evidence notes. The earlier gap review incorporated two Important corrections: early safety aborts may leave no plan, and live acceptance must prove the complete flat product pass. The critical and blocking findings remain explicit below.
+The original deep review found a Critical target-isolation gap and required a complete finite schedule, explicit exception and failure handling, between-leaf identity checks, and killed-pass cleanup. The independent re-review on the integrated base closed the two dependency findings, confirmed a portable entry-text seam, and rejected the proposed slot bound. A typed projection and finite traversal are the recommended design to evaluate, not a cleared change to the issue contract. Native model inventory isolation remains open. The summary table records the earlier review counts, not a rescore of this revision.
 
 ### Review history (2026-11-27, plan)
 
@@ -182,15 +211,15 @@ Result at that time: Revision required
 
 #### Summary
 
-| Area | Critical | Important | Note |
-| --- | --- | --- | --- |
-| Architecture | 0 | 0 | 0 |
-| Security | 0 | 0 | 0 |
-| Data protection | 0 | 0 | 0 |
-| Error cases | 0 | 1 | 0 |
-| Testability | 0 | 0 | 1 |
-| Scope | 0 | 0 | 0 |
-| Maintainability | 0 | 0 | 0 |
+| Area            | Critical | Important | Note |
+| --------------- | -------- | --------- | ---- |
+| Architecture    | 0        | 0         | 0    |
+| Security        | 0        | 0         | 0    |
+| Data protection | 0        | 0         | 0    |
+| Error cases     | 0        | 1         | 0    |
+| Testability     | 0        | 0         | 1    |
+| Scope           | 0        | 0         | 0    |
+| Maintainability | 0        | 0         | 0    |
 
 #### Findings
 
@@ -198,7 +227,5 @@ The independent internal review incorporated one Important error-handling findin
 
 ## Open points
 
-- Blocking prerequisite #835: integrate and verify its owning transport contract and executable selector on the implementation base. Options: wait for the dependency or stop this slice; recommendation: wait. Re-entry: inspect the merged source contracts and their tests before implementation; an issue-state change alone is insufficient.
-- Blocking prerequisite #836: integrate and verify portable fixed-route selection and ledger/pass recording. Options: wait for the dependency or stop this slice; recommendation: wait. Re-entry: inspect the actual recorded-route and portable/native behavior on the implementation base.
-- Blocking fixed-schedule proof: the selected bounded fixed-slot approach still lacks an explicit finite phase/resume table covering context → draft ordering; Phase 2 S-CLR/S-RUL/S-BAT; the planning ladder's second round; plan-review S-DEC/S-RRL; repeated judgments; per-decision budget consumption; ties; bounded retries; P-DPR budget forwarding; keyword recovery/resume and Retries 1–3; final completion; and safe unused slots. The table must give a worst-case dispatch formula (the current upper-bound concern is approximately `4 × B × 4 = 16B`, or 320 sessions at `B=20`), cite or explicitly classify the no-extra-projection constraint, and compare a constant-safe helper projection before stopping. Missing evidence is not resolved by the score. Re-entry: the owner must explicitly grant a new bounded planning attempt and accept its maximum cost, then produce and independently verify the table against the integrated #835/#836 contracts before product edits. A site-ID list alone is insufficient; stop rather than inventing a path-only control plane if the selected schedule cannot meet the boundary.
-- Blocking native-output isolation: the baseline build ships tool text, shared fragments, model-tier rows and runtime scripts to every target; no existing mechanism isolates this flat route to portable output. Options: (a) preserve the invariant while documenting and testing the explicitly listed inert native changes, (b) add a separately decided build-time target gate, or (c) reuse the mechanism delivered by #835 or #836; recommendation: (a), subject to verifying that native behavior and sidecars remain unchanged. Re-entry: the owner must decide the option on the integrated dependency baseline and name the build checks before implementation; decision 7's stop condition applies until then.
+- Blocking schedule and scope decision: #837 allows the parent to read only publication metadata and terminal keywords. Approve an explicit amendment for the typed helper projection described above, or supply a proven schedule under the current restriction. Then complete and independently verify the transition table, concrete `F` and `Q`, budget forwarding, identity binding and failure cases before any product changes. A new attempt cap requires approval of its exhaustion behavior.
+- Blocking native model inventory: the portable entry seam is verified, but the spawn-site inventory is shared. Specify target-scoped rows and the corresponding native model-contract/digest comparison before implementation. Do not weaken native parity to make a shared inventory change pass.
