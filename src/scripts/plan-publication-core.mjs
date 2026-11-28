@@ -50,10 +50,12 @@ import {
 } from './remote-tracker-core.mjs';
 import { assertPublishable } from './remote-tracker-shared-core.mjs';
 import {
+  MAX_PLAN_BYTES,
   planForgeFields,
   publicationMetadataFromText,
   PlanLintError,
   UNATTENDED_PLAN_NAME,
+  readIssueHeader,
   refPathProblem,
 } from './plan-lint-core.mjs';
 import {
@@ -91,7 +93,7 @@ const MUTATING_OPERATIONS = new Set(MUTATING_PLAN_PUBLICATION_OPERATIONS);
 
 export const RUN_STATES = Object.freeze(['interactive', 'unattended']);
 export const VISIBILITIES = Object.freeze(['standard', 'hidden']);
-export const MAX_PLAN_BYTES = 512 * 1024;
+export { MAX_PLAN_BYTES };
 // Hard input limits, checked before any scan pattern runs.
 export const MAX_TITLE_CHARS = 256;
 // GitHub's pull-request body limit. It bounds the body prose and, separately, the final body
@@ -689,25 +691,18 @@ function requireUnblocked(scan, stage) {
 // ---------------------------------------------------------------------------------------------
 // Issue, title, keywords, marker, branch
 
-const ISSUE_HEADER = /^\*\*Issue:\*\*/;
-const ISSUE_HEADER_EXACT = /^\*\*Issue:\*\* #([1-9]\d*)[ \t]*$/;
-
 // The `**Issue:** #<N>` line of the plan's header block (the lines before the first `##` heading),
-// or null when there is none. A malformed or repeated header line is refused, never guessed.
+// or null when there is none. A malformed or repeated header line is refused, never guessed. The
+// classification is `readIssueHeader`'s in `plan-lint-core.mjs`; this wrapper only throws.
 export function parseIssueHeader(text) {
-  const lines = splitLines(text);
-  const end = lines.findIndex((line) => /^#{2,6}\s/.test(line));
-  const header = end === -1 ? lines : lines.slice(0, end);
-  const values = [];
-  for (const line of header) {
-    if (!ISSUE_HEADER.test(line)) continue;
-    const match = line.match(ISSUE_HEADER_EXACT);
-    if (!match) fail('ISSUE_HEADER_INVALID', 'the **Issue:** header is not `#<positive integer>`');
-    values.push(Number(match[1]));
+  const { issue, error } = readIssueHeader(text);
+  if (error === 'invalid') {
+    fail('ISSUE_HEADER_INVALID', 'the **Issue:** header is not `#<positive integer>`');
   }
-  if (values.length > 1)
+  if (error === 'ambiguous') {
     fail('ISSUE_HEADER_INVALID', 'the **Issue:** header appears more than once');
-  return values[0] ?? null;
+  }
+  return issue;
 }
 
 function agreeingIssue(inputIssue, headerIssue) {
@@ -2120,28 +2115,40 @@ function trackerFailure(envelope, operation) {
   });
 }
 
-async function requireGithubDraftCapability(context) {
+// The capabilities unattended plan publication needs on every supported forge: the draft create,
+// and the title edit and ready marking the later `pr` plan draft finish and the merge gate's ready
+// step rely on. On Forgejo the last two hold only on a tea that states the WIP draft convention, so
+// an installation that lacks one stops here, before any write, instead of at runtime.
+const DRAFT_PUBLICATION_CAPABILITIES = Object.freeze([
+  'pullRequestDraftCreate',
+  'pullRequestTitleUpdate',
+  'pullRequestMarkReady',
+]);
+
+// D3: unattended publication runs on GitHub and Forgejo (Gitea included) origins only, an
+// allow-list rather than a removed check. An external tracker, a missing provider and a host the
+// tracker cannot classify stop as UNSUPPORTED_PROVIDER before any forge read.
+async function requireDraftPublicationCapability(context) {
   const resolved = await tracker(context, 'repository-resolve', {});
-  // The tracker classifies only github.com by itself; any other host is ambiguous to it. For the
-  // GitHub-only unattended path (D3) such a remote is simply not GitHub.
   if (!resolved.ok && resolved.error?.code === 'AMBIGUOUS_HOST') {
-    fail('UNSUPPORTED_PROVIDER', 'unattended plan publication supports GitHub only', {
-      provider: null,
-      host: resolved.error.details?.host ?? null,
-    });
+    fail(
+      'UNSUPPORTED_PROVIDER',
+      'unattended plan publication supports GitHub and Forgejo only; the origin host is neither github.com nor a host a tea login matches (configure a tea login or set tracker.remoteToolOverride)',
+      { provider: null, host: resolved.error.details?.host ?? null },
+    );
   }
   if (!resolved.ok) trackerFailure(resolved, 'repository-resolve');
-  if (resolved.provider !== 'github') {
-    fail('UNSUPPORTED_PROVIDER', 'unattended plan publication supports GitHub only', {
-      provider: resolved.provider,
+  if (!['github', 'forgejo'].includes(resolved.provider)) {
+    fail('UNSUPPORTED_PROVIDER', 'unattended plan publication supports GitHub and Forgejo only', {
+      provider: resolved.provider ?? null,
     });
   }
   const probe = await tracker(context, 'probe', {});
   if (!probe.ok) trackerFailure(probe, 'probe');
-  if (probe.data?.capabilities?.pullRequestDraftCreate !== true) {
-    fail('UNSUPPORTED_CAPABILITY', 'the forge cannot create a draft pull request', {
-      capability: 'pullRequestDraftCreate',
-    });
+  for (const capability of DRAFT_PUBLICATION_CAPABILITIES) {
+    if (probe.data?.capabilities?.[capability] !== true) {
+      fail('UNSUPPORTED_CAPABILITY', `the forge does not support ${capability}`, { capability });
+    }
   }
   return resolved.data?.slug ?? null;
 }
@@ -2348,7 +2355,7 @@ function requireBodyProse(prose) {
 async function prepareRemote(context, git, remote) {
   const url = await remoteUrl(git, remote);
   const forge = { ...context, remoteUrl: url };
-  const repository = await requireGithubDraftCapability(forge);
+  const repository = await requireDraftPublicationCapability(forge);
   return { forge, repository };
 }
 

@@ -55,7 +55,7 @@ test('Issue Buddy keeps the preflight order, a primary runtime root and its plan
     'Configuration and root.',
     'Hidden mode.',
     'Tracker.',
-    'GitHub origin.',
+    'Forge origin.',
     'Runtime safety.',
     'Migration.',
     'Pass record.',
@@ -90,8 +90,8 @@ test('Issue Buddy uses the actual helper operation set and exact phase payload s
   for (const operation of ISSUE_BUDDY_OPERATIONS) {
     assert.match(source, new RegExp(`\\b${operation}\\b`), `missing helper operation ${operation}`);
   }
-  assert.equal(SKIP_REASONS.length, 12);
-  assert.match(prose, /preserve its twelve skip reasons/);
+  assert.equal(SKIP_REASONS.length, 13);
+  assert.match(prose, /preserve its thirteen skip reasons/);
   assert.match(
     prose,
     /pass-collect` with exactly `\{cwd, passId, mode, baseBranch, planDir, branchPrefix, visibility: "standard", limits, repositoryVisibility, leftoverPlanFiles\}`/,
@@ -115,6 +115,25 @@ test('Issue Buddy uses the actual helper operation set and exact phase payload s
     prose,
     /Never read\/write cache, pass records, `pass\.lock`, planning claims, journal or trusted JSON directly/,
   );
+});
+
+test('Issue Buddy Phase 6 projects recorded verdicts to the three report fields without fingerprint', () => {
+  const phase = source.split(/^## Phase 6:.*$/m)[1]?.split(/^## /m)[0];
+  assert.ok(phase, 'missing Phase 6 report contract');
+  const reportProse = flat(phase);
+  const fields = reportProse.match(/`verdicts`[^.]*exactly `\{([^}]+)\}`/);
+  assert.ok(fields, 'missing exact verdict entry projection');
+  assert.deepEqual(
+    fields[1].split(',').map((field) => field.trim()),
+    ['issue', 'verdict', 'reason'],
+  );
+  const example = phase.match(/`(\[\{[^`]+\}\])`/);
+  assert.ok(example, 'missing JSON verdicts example');
+  const [entry] = JSON.parse(example[1]);
+  assert.deepEqual(Object.keys(entry).sort(), ['issue', 'reason', 'verdict']);
+  assert.ok(Number.isSafeInteger(entry.issue) && entry.issue > 0);
+  assert.equal(entry.verdict, 'not-ready');
+  assert.ok(entry.reason.length > 0);
 });
 
 test('Issue Buddy binds leftovers, readiness, nested planning and report state', () => {
@@ -151,6 +170,17 @@ test('Issue Buddy binds leftovers, readiness, nested planning and report state',
   assert.match(source, /Initial leftovers are bound by collection/);
   assert.doesNotMatch(source, /\`\`\`ask/);
   assert.match(prose, /never inline judgment\/planning or an issue retry/);
+});
+
+test('the readiness brief binds Reason to the resolved workflow language before spawn', () => {
+  const brief = source.match(
+    /## Phase 3: Readiness\n([\s\S]*?)<!-- spawn-site:issue-buddy\/readiness -->/,
+  );
+  assert.ok(brief, 'the pre-spawn readiness brief must exist');
+  assert.match(
+    flat(brief[1]),
+    /`Reason` text in English when resolved `language\.workflow` is `en`, or German when `de`; this is workflow output, not chat/,
+  );
 });
 
 // Invariant: the authority-holding pass passes no forge text. The helper derives title, commit

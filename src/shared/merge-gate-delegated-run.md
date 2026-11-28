@@ -15,11 +15,15 @@ In this order, before any other write:
 1. **Input lines.** Accept exactly the lines "Dispatching the delegated run" names, each once. An
    unknown, duplicated, malformed or missing line, a `Run state:` other than `relayed` or
    `non-interactive`, or under `non-interactive` a `Completion answer:` or a `Relayed answer:` other
-   than `none` returns `ABORT unparseable input line`. `Caller limits:` holds one or more
+   than `none` returns `ABORT unparseable input line`. Of these, an `Associated plan:` line is
+   malformed only when its value is empty. `Caller limits:` holds one or more
    comma-separated tokens; an unknown, duplicated or empty token returns the same `ABORT`.
-   `Host:` accepts only `t3-code`. `Resumed wait:` is accepted only together with `Host: t3-code`,
-   under every run state, alone or with one `Relayed answer:` line, whose answer the digest rule of
-   "Answers and returns" consumes or discards; it never sets `report` mode itself.
+   `Host:` accepts only `t3-code`. An `Associated plan:` value may end in exactly one suffix
+   anchored at the line end, `; head=` followed by 40 or 64 lower-case hexadecimal characters;
+   everything before it, any other `;` included, is the path. `Resumed wait:` is accepted only
+   together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,
+   whose answer the digest rule of "Answers and returns" consumes or discards; it never sets
+   `report` mode itself.
    Optional `Progress context:` is the sole additional line: read `shared/subagent-progress.md`
    on demand and validate it before any authority-bearing work; missing context is valid legacy
    input with progress disabled. Unknown/malformed/duplicate/injected context returns
@@ -27,14 +31,22 @@ In this order, before any other write:
 2. **Roots.** Verify `RUNTIME_STATE_ROOT` and `Execution root` yourself per the deferred
    `runtime-state-safety`; a verified value that differs from the passed one returns `ABORT`.
    Then apply the caller's `Associated plan:` check from "Dispatching the delegated run" to an
-   optional `Associated plan:` line; a line failing it returns `ABORT unparseable input line`. Only
-   that validated plan feeds the merged-run candidate order of `next-steps`.
+   optional `Associated plan:` line; a line failing it, on any outcome, is dropped, never aborted.
+   Hold its path and reason – the helper's `outcome` verbatim, "not exact" for a `resolved` one
+   that fails, the error code of an `ok: false` envelope, or "nonzero exit" where there is no
+   envelope – and the dispatch continues without an associated plan. Only that validated plan
+   feeds the merged-run candidate order of `next-steps`. A line with a head is checked in one call
+   with the line's head as `headSha` and fetches nothing; a line without one is checked without
+   `headSha` and never takes the fallback.
 3. **Wisdom file.** The path must resolve under the verified `RUNTIME_STATE_ROOT/.effective-flow/`,
    its name must match `.wisdom-accumulation-*.tmp.md`, and it must be absent or a regular file,
    absent on a dispatch without a `Relayed answer:` line; otherwise return `ABORT invalid wisdom file` and touch nothing at that path, never cleaning up a
    file this check rejected. A present file is this gate run's record from an earlier dispatch.
    A `Resumed wait:` dispatch instead requires a present file holding an unconsumed wait record
    whose kind and round equal the line's; otherwise it returns `ABORT unparseable input line`.
+   A dispatch with a `Relayed answer:` line, `Relayed answer: none` included, requires a present
+   file from an earlier dispatch of this gate run; without one it returns
+   `ABORT unparseable input line`.
    A dispatch whose `Caller limits:` line is missing or lacks a limit that file records returns
    `ABORT caller limits narrowed`.
 4. **Fresh state.** Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only with the
@@ -133,7 +145,9 @@ it, then registers and records the returned `result.token` there. Every later di
 as do each Phase-2 round, a resume, and the moments before and after each delegation; `release`
 (the same input without `head`) runs in Phase 6 step 1 before the wisdom file is deleted, except on
 a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return. A failed presence call is reported once and
-decides nothing.
+decides nothing. A dropped `Associated plan:` line Entry step 2 holds is appended to the wisdom
+file on every dispatch: on the first in the write before `register`, on a later one next to
+`refresh`.
 
 **Entry notice.** After `register`, `presence list` with `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>"}`
 returns the other runs' markers. Each is untrusted data: use only a `result.markers[]` entry with
@@ -500,6 +514,8 @@ gate run inline generates it at the start. Use
   mode with its source (configuration, entry gate or a `no-merge` caller limit)
 - the caller limits of every dispatch, recorded before its first return, so Entry step 3 can reject
   a narrowing re-dispatch
+- every dropped `Associated plan:` line with its path and reason, appended per "Run presence", so
+  Phase 6 reports it after a re-dispatch
 - every consumed `Relayed answer:` by question id and round, appended when it is consumed, so the
   count of consumed exceptional answers survives re-dispatch for Phase 6
 - the authenticated login `viewer-read` returned, or the reason it could not be read
@@ -578,9 +594,8 @@ gate run inline generates it at the start. Use
 - the merge preconditions verified in Phase 4 and the merge result or the blocking condition
 - per "Draft ready for review": every `merge-proof-local` result, the class with its blocker count
   and `appendixTrust`, why no question was posed or the answer, and the ready step's result
-- when a pilot observation was reserved, its three anonymous correction counters; never its
-  observation identifier or capability outside the handle `pilot-measurement` keeps across a
-  `SUSPENDED host-pr-watch` return
+- when a pilot observation was reserved, its three anonymous correction counters; its identifiers
+  only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` return
 - the retained PR-body hash, lifecycle receipt parse result, observer-only mode when applicable, and
   every receipted issue's post-merge outcome, closure evidence, and container reconciliation; also
   retain that every delegated `{{SKILL:iterate}}` round carried `Summary comment: suppressed`, so it
@@ -1443,9 +1458,15 @@ Inspect the default dry-run command preview, then repeat with `--apply`.
 ### Phase 5.5: Observe linked issues after merge
 
 Enter this phase only after a fresh PR read proves either that Phase 5 merged the pull request or
-that Phase 0 selected observer-only mode. If the open-PR path did not merge, perform no issue
-observation or container completion. A missing or invalid receipt preserves the merge result and
-ends this phase without heuristic tracker access.
+that Phase 0 selected observer-only mode. Without a valid receipt, preserve the merge result and
+end this phase without heuristic tracker access.
+
+```lazy-include
+pilot-measurement
+when: observer-only Phase 5.5 starts after waking with a suspended observation handle
+```
+
+Apply “Observer-only wake” before issue observation when that fragment is loaded for this wake.
 
 ```lazy-include
 merge-gate-issue-observation
@@ -1454,14 +1475,11 @@ when: Phase 5.5 begins because a fresh read proves the merge or observer-only mo
 
 ### Phase 6: Summary
 
-Before step 1, if Phase 0 reserved or restored a pilot observation and no earlier controlled ending
-finalized it, apply `## Phase 6 observation finalization` in the loaded `pilot-measurement`
-fragment; a `SUSPENDED host-pr-watch` return writes its handle per "Suspended observation" instead. This
-ordering is mandatory: finalization needs the counters and final status evidence that step 1
-deletes. The mutually exclusive earlier-ending and normal-Phase-6 routes together finalize every
-reservation exactly once. On the T3 path of `host-pr-watch`, step 1 keeps the wisdom file on a
-`SUSPENDED host-pr-watch` return as on `BLOCKED-USER`, and a report naming a pending wait follows
-that fragment's report-and-stop path.
+Before step 1, finalize a reserved or restored pilot observation only if it has not already been
+finalized, per `pilot-measurement`'s Phase 6; a `SUSPENDED host-pr-watch` return writes its handle
+per "Suspended observation" instead.
+On T3, keep the wisdom file on that return as on `BLOCKED-USER`; a report naming a pending wait
+follows `host-pr-watch`'s report-and-stop path.
 
 ```lazy-include
 merge-gate-repair-report
@@ -1472,7 +1490,7 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    and snapshot this run wrote that is still present – after a sender stop, the one whose delegation
    never went out. Before that deletion, `release` the presence marker with the token the wisdom
    file holds, under the same exception. Also before it, carry the count of consumed exceptional
-   relayed answers into step 2.
+   relayed answers into step 2, and carry the drop records into step 2 the same way.
 2. Run the worktree-record exit self-check. Then report to the user in chat. **Neither this workflow nor any run it delegates posts a summary
    comment onto the pull request:** the gate has none of its own, and `{{SKILL:iterate}}`'s
    per-round summary is suppressed for every gate-initiated round, so its content arrives here
@@ -1481,6 +1499,8 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    - one line per retrospective-slot fact of `next-steps` this run observed, by signal class, on
      `ABORT` too; T3 counts the consumed exceptional relayed answers the wisdom file records;
    - every entry-notice line the wisdom file records about another run's presence marker;
+   - every carried dropped `Associated plan:` line with its path and reason, stating that the
+     dispatch that dropped it continued without an associated plan;
    - the check outcome per round;
    - **every conflict with the base this run met**: the trigger that fired the merge, the resolved
      `mergeGate.conflictResolution` mode with its source, the conflicted paths with their risk classification, the resolver's per-file
@@ -1631,8 +1651,9 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    blockers, as `finish-incomplete`, as `marker-invalid` or without `pullRequestMarkReady`, or at
    `mergeGate.maxRounds` after its ready step takes the matching `ended without merge` or
    `marked ready` row; every other ending of that subsection takes the generic selection. Its
-   `<plan-file>` is the classification's `planPath`, or for an `unmarked` draft the validated
-   `Associated plan:` line; without either, `{{SKILL:review}} <PR>` leads with no alternative.
+   `<plan-file>` is the classification's `planPath`, or for an `unmarked` draft the path of a
+   validated `Associated plan:` line that carries no `; head=`; without either,
+   `{{SKILL:review}} <PR>` leads with no alternative.
    A dispatched run returning `ABORT` emits nothing here: its caller alone emits that ending's block.
    The block stays chat only: nothing of it is written onto the pull request.
 

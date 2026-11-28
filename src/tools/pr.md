@@ -293,7 +293,9 @@ when: a new PR or plan draft finish needs a body too long or quote-heavy for a l
      the derived body plus the unchanged marker line as its own line; then `pr-mark-ready`, skipped
      when it is no longer a draft. On Forgejo, only while it is a draft, the body update runs first and
      `pr-mark-ready` with `payload.title` replaces `pr-update-title` as the final, combined edit; otherwise
-     `pr-update-title` runs on its own. Ready is always the last mutation, so any failure leaves a draft:
+     `pr-update-title` runs on its own. Under `Keep draft: requested` there is no ready edit: on
+     Forgejo `pr-update-title` carries `payload.keepDraft: true`, so the adapter keeps the `WIP: `
+     prefix and fails unless the read-back still states `draft: true`. Ready is always the last mutation, so any failure leaves a draft:
      stop at the first failure, and the report names the step. The finish completes before the caller's PR review publication.
    - **No exact match:** Continue with title/description derivation and PR creation; with `Finalize plan draft:` supplied,
      stop before `pr-create` instead and report that number. An open PR for the same head but a different base, as well as a closed or merged PR, is not a match.
@@ -325,7 +327,7 @@ when: step 9's `issue-acceptance-criteria` call returned at least one usable cri
 
    Do not put internal tracking IDs, `Co-Authored-By` trailers, or AI attribution (no "Generated with Claude Code/Codex" footers, no agent session links like `https://claude.ai/code/…`) into the PR title or description – not even when the harness appends them by default.
 
-   **Description:** use a supplied description as is; only missing supplied references, captured release footers and the machine lines are appended, and an accepted record's verification block per `verification-evidence`. For a single commit with a message body and no returned criteria, derive it inline from that message without reading the diff (translated when `language.git` differs from `language.forge`), per the delegation mandate's triviality exception. Otherwise delegate the draft to the host's built-in general-purpose subagent (Claude) or default agent (Codex):
+   **Description:** use a supplied description as is; only missing supplied references, captured release footers and the machine lines are appended, and an accepted record's verification block per `verification-evidence`. For a single commit with a message body and no returned criteria, derive it inline from that message without reading the diff (translated when `language.git` differs from `language.forge`), per the delegation mandate's triviality exception. Otherwise delegate the draft to the host's built-in general-purpose subagent (Claude) or default agent (Codex):{{PORTABLE_ROUTE:pr-body-draft}}
    <!-- spawn-site:pr/body-draft -->
    - **Brief:** the verified execution root, the head OID, the remote-tracking base, the step 4 commit list, the `--stat` output, the resolved title, the plan path (none in hidden mode), the supplied issue references with their keywords, `language.forge`, the PR-description conventions from `AGENTS.md` quoted by the orchestrator ("Project conventions"), the writing skill selected from "Recommended skills" (if any), and the body rules (English issue-reference keywords, no internal IDs, no AI attribution, no verification or test-result claims, the hidden-mode prohibitions).
    - **Bounds:** it starts no sub-agent, writes nothing, reads only through `git -C <execution-root> diff <remote-tracking-base>...<head OID>` and `git -C <execution-root> show '<head OID>:<plan path>'` (one single-quoted argument per step 8's `P`/`A` rule), starting from the stat and reading only the hunks it needs, and returns the body only. A large diff moves no tier; a missing mechanism, a declined or a nested spawn follows the delegation mandate.
