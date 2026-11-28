@@ -43,6 +43,8 @@ import {
   validateRefs,
   assertQuotedDescription,
   transformRefs,
+  assertPortableRouteSources,
+  assertAutopilotSpawnRoutes,
   invocationGuidanceForHarness,
   assertRouterInvocationGuidance,
   RENDERED_TARGETS,
@@ -4175,7 +4177,7 @@ test('renderBody gives portable worker refs an explicit one-contract delegation 
     /only the workflow\/tool orchestrator starts workers or analysis fan-out/i,
   );
   assert.match(rendered, /zero inherited turns when supported/i);
-  assert.match(rendered, /otherwise its smallest supported history/i);
+  assert.match(rendered, /otherwise the smallest supported history/i);
   assert.match(rendered, /compact, self-contained handoff/i);
   for (const field of [
     'objective',
@@ -4191,15 +4193,65 @@ test('renderBody gives portable worker refs an explicit one-contract delegation 
   assert.match(rendered, /worker is a leaf executor/i);
   assert.match(rendered, /starts no child/i);
   assert.match(rendered, /returns missing essential context to the orchestrator/i);
-  // A host without built-in delegation still stops, but one spawn refused at run time (e.g. at
-  // the host's depth limit) must take the mandate's inline fallback instead of stopping the run.
+  // A missing route stops; a refused spawn is distinct and follows the site's failure policy.
   assert.match(
     rendered,
-    /If the host offers no built-in subagent delegation, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the delegation mandate's inline fallback\./,
+    /If neither route is available, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the site's existing handling\./,
   );
+  assert.match(rendered, /eligible T3 transport in shared\/t3-delegation-transport\.md/);
   assert.match(rendered, /Never claim that an undiscoverable worker ran\./);
   assert.match(rendered, /Start `effective-flow-code-validator`\./);
   assert.equal(rendered.match(/## Portable worker delegation/g)?.length, 1);
+});
+
+test('portable route placeholders add one inline sentence without changing native, worker or qualified Focus text', () => {
+  const body = 'Dispatch.{{PORTABLE_ROUTE:delegation-mandate}}\n';
+  for (const harness of ['claude', 'codex'])
+    assert.equal(transformRefs(body, harness, refConfig), 'Dispatch.\n');
+  for (const context of ['agents/example.md', 'tools/focus.md'])
+    assert.equal(transformRefs(body, 'portable', { ...refConfig, context }), 'Dispatch.\n');
+  const portable = transformRefs(body, 'portable', refConfig);
+  assert.match(portable, /^Dispatch\. For portable worker leaves .*t3-delegation-transport\.md/);
+  assert.equal(portable.split('\n').length, body.split('\n').length);
+  assert.throws(
+    () => transformRefs('{{PORTABLE_ROUTE:unknown}}', 'portable', refConfig),
+    /Unknown portable route/,
+  );
+  assert.throws(() => assertPortableRouteSources([]), /Unused portable route/);
+  assert.throws(
+    () => assertPortableRouteSources([{ context: 'tools/pr.md', text: body }]),
+    /Unexpected portable route/,
+  );
+});
+
+test('Autopilot spawn coverage follows tool edges and lazy includes and rejects unknown sites', () => {
+  const sources = [
+    { context: 'tools/autopilot.md', text: '<!-- spawn-site:autopilot/architecture-fit -->' },
+    {
+      context: 'tools/plan-review.md',
+      text: '```lazy-include\nscored-decisions\nwhen: reviewing\n```',
+    },
+    { context: 'shared/scored-decisions.md', text: '<!-- spawn-site:scored-decisions/score -->' },
+  ];
+  const edges = [{ from: 'autopilot', to: 'plan-review' }];
+  assert.doesNotThrow(() => assertAutopilotSpawnRoutes(sources, edges));
+  const [root, review, scores] = sources;
+  assert.throws(
+    () =>
+      assertAutopilotSpawnRoutes(
+        [root, review, { ...scores, text: '<!-- spawn-site:scored-decisions/new -->' }],
+        edges,
+      ),
+    /Unclassified Autopilot spawn site scored-decisions\/new/,
+  );
+  assert.throws(
+    () =>
+      assertAutopilotSpawnRoutes(
+        [root, review, { ...scores, text: `Use a built-in sub-agent.\n${scores.text}` }],
+        edges,
+      ),
+    /native-only dispatch wording/,
+  );
 });
 
 test('renderBody adds the portable bootstrap for a profile-only worker reference', () => {

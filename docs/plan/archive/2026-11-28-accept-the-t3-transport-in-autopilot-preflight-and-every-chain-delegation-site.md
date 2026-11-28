@@ -1,6 +1,6 @@
 # Accept the T3 transport in Autopilot preflight and every chain delegation site (portable build)
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 

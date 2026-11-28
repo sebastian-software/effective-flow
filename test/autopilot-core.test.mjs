@@ -649,6 +649,7 @@ test('run-check confirms only an open run and fails closed otherwise', async (t)
       runId,
       status: 'open',
       source: { kind: 'issue', issue: 42, repository: REPOSITORY },
+      delegationRoute: 'native',
     },
   });
   assert.deepEqual(readFileSync(join(root, AUTOPILOT_DIR, runId, 'run.json')), before);
@@ -663,6 +664,45 @@ test('run-check confirms only an open run and fails closed otherwise', async (t)
   const extra = await op('run-check', { cwd: root, runId, issue: 42 });
   assert.equal(extra.error.code, 'INVALID_INPUT');
   assert.equal(exitCodeFor(extra), 2);
+});
+
+test('Autopilot records its route and grants the native default only to legacy absence', async (t) => {
+  const root = repository(t);
+  const payload = {
+    cwd: root,
+    source: { kind: 'plan', planPath: 'docs/plan/x.md', planSha256: SHA },
+    visibility: 'public',
+    language: 'en',
+  };
+  for (const delegationRoute of [null, 'unexpected']) {
+    const refused = await op('run-init', { ...payload, delegationRoute });
+    assert.equal(refused.error.code, 'INVALID_INPUT');
+    assert.equal(existsSync(join(root, AUTOPILOT_DIR)), false);
+  }
+  for (const delegationRoute of ['native', 't3-delegate']) {
+    const started = await op('run-init', { ...payload, delegationRoute });
+    assert.equal(started.ok, true);
+    const { runId } = started.data;
+    const target = join(root, AUTOPILOT_DIR, runId, 'run.json');
+    const stored = ledger(root, runId);
+    assert.equal(stored.delegationRoute, delegationRoute);
+    assert.equal(
+      (await op('run-check', { cwd: root, runId })).data.delegationRoute,
+      delegationRoute,
+    );
+    for (const invalidRoute of [null, 'unexpected']) {
+      writeFileSync(target, JSON.stringify({ ...stored, delegationRoute: invalidRoute }));
+      assert.equal((await op('run-check', { cwd: root, runId })).error.code, 'LEDGER_INVALID');
+    }
+    if (delegationRoute === 'native') delete stored.delegationRoute;
+    writeFileSync(target, JSON.stringify(stored));
+    assert.equal(
+      (await op('run-check', { cwd: root, runId })).data.delegationRoute,
+      delegationRoute,
+    );
+    const closed = await op('run-close', { cwd: root, runId, outcome: 'no-pull-request' });
+    assert.equal(closed.data.delegationRoute, delegationRoute);
+  }
 });
 
 test('decision-record re-classifies, persists and counts against the budget', async (t) => {
@@ -2925,6 +2965,7 @@ test('a legacy pass lock stops an issue-source run-init and a plan source takes 
   assert.deepEqual(Object.keys(closedPlan.data).sort(), [
     'baseMove',
     'counts',
+    'delegationRoute',
     'deliveryBase',
     'fit',
     'outcome',
@@ -3096,6 +3137,7 @@ test('run-close reports a missing, foreign or failed release and still closes', 
   assert.deepEqual(Object.keys(closedLegacy.data).sort(), [
     'baseMove',
     'counts',
+    'delegationRoute',
     'deliveryBase',
     'fit',
     'outcome',

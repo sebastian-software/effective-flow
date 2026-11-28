@@ -16,7 +16,7 @@ write**; a violation is a usage error that stops the pass before `pass-open`:
 With the scored lines, the run check of `scored-decisions` "Recognition" also runs here, before
 `pass-open`: one literal
 `node <skill-root>/scripts/autopilot.mjs run-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"}'`
-must return `data.status: "open"`; otherwise stop with the usage error `RUN_NOT_OPEN`.
+must return `data.status: "open"`; otherwise stop with the usage error `RUN_NOT_OPEN`.{{PORTABLE_ROUTE:issue-buddy-autopilot-route}}
 
 ### Claim adoption
 

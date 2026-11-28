@@ -591,6 +591,70 @@ function assertDelegationEnvelopeRoundTrip(target, helper) {
 export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
   assertCanonicalLicense();
 
+  const nativeTransportText = new Map([
+    ['effective-flow/tools/focus.md', [1, 0, 0]],
+    ['effective-flow/shared/model-selection.md', [1, 0, 1]],
+    ['effective-flow/shared/t3-delegation-transport.md', [3, 1, 0]],
+  ]);
+  for (const target of ['claude', 'codex']) {
+    const root = join(distRoot, target);
+    for (const file of walkFiles(root, (path) => path.endsWith('.md'))) {
+      const text = readFileSync(file, 'utf8');
+      const counts = ['delegate_task', 't3-delegate', 't3-delegation-transport'].map(
+        (token) => text.split(token).length - 1,
+      );
+      const expected = nativeTransportText.get(relative(root, file)) ?? [0, 0, 0];
+      if (counts.some((count, index) => count !== expected[index]))
+        fail(`${file} changes the native T3 transport-text baseline: ${counts} vs ${expected}`);
+    }
+  }
+  const portableRoot = join(distRoot, 'portable', 'effective-flow');
+  for (const [path, phrase, count] of [
+    ['tools/autopilot.md', 'stop on an issue source before run-init', 1],
+    ['tools/issue-buddy.md', 'apply the plan-run stop now', 1],
+    ['tools/issue-buddy.md', 'does not carry this whole-workflow hand-off', 1],
+    ['tools/issue-buddy.md', "pass's fixed worker-leaf route", 1],
+    ['shared/issue-buddy-autopilot.md', "run-check result's delegationRoute unchanged", 1],
+    ['tools/fix.md', "investigation method's worker-leaf route", 1],
+    ['tools/pr.md', 'instead of the native-only mechanism', 1],
+    ['tools/fix.md', 'not a requirement for a native Explore role', 1],
+    ['shared/scored-decisions.md', 'resume the same run, phase and task', 1],
+    ['tools/plan-review.md', 'including unnamed leaves', 1],
+    ['SKILL.md', 'for eligible worker leaves, the transport', 1],
+  ]) {
+    const text = readFileSync(join(portableRoot, path), 'utf8');
+    if (text.split(phrase).length - 1 !== count)
+      fail(`${path} lacks its portable route: ${phrase}`);
+  }
+  for (const [path, site] of [
+    ['tools/build.md', 'build/delegated-run'],
+    ['tools/issue-buddy.md', 'issue-buddy/plan-run'],
+    ['tools/merge-gate.md', 'merge-gate/delegated-run'],
+    [
+      'shared/merge-gate-delegation-contract.md',
+      'merge-gate-delegation-contract/iterate-delegation',
+    ],
+  ]) {
+    const text = readFileSync(join(portableRoot, path), 'utf8');
+    const dispatch = text
+      .split(/\n\s*\n/)
+      .find((paragraph) => paragraph.includes(`Model selection site: \`${site}\``));
+    const withoutStop =
+      site === 'issue-buddy/plan-run'
+        ? dispatch?.replace(
+            /stop a publishing pass on t3-delegate: shared\/t3-delegation-transport\.md does not carry this whole-workflow hand-off/,
+            '',
+          )
+        : dispatch;
+    if (!withoutStop || /delegate_task|t3-delegate|t3-delegation-transport/.test(withoutStop))
+      fail(`${site} must dispatch a whole workflow without the T3 worker route`);
+  }
+  for (const file of walkFiles(join(portableRoot, 'workers'), (path) => path.endsWith('.md'))) {
+    const text = readFileSync(file, 'utf8');
+    if (text.includes('For portable worker leaves and analysis fan-out'))
+      fail(`${file} gives a worker orchestrator-only delegation guidance`);
+  }
+
   const workers = sourceWorkers();
   const claudeAgents = join(distRoot, 'claude', 'agents');
   const codexAgents = join(distRoot, 'codex', 'agents');

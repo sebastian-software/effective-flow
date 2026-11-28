@@ -31881,15 +31881,15 @@ test('the T3 transport reads only a woken task, never polls and never answers a 
 });
 
 // Invariant: the transport is dormant and provider-neutral. It applies only where a spawn site or
-// preflight names it and carries worker leaves only; it names no model, alias or catalog ID (the
+// preflight or the delegation rule names it and carries worker leaves only; it names no model, alias or catalog ID (the
 // build-generated contract holds every ID) and links no `docs/` file, because a shipped fragment
 // cannot rely on repository-only paths; and a tool's explicit ban on thread-creating dispatch wins.
-test('the T3 transport stays dormant, names no model or docs file and yields to a tool ban', () => {
+test('the T3 transport is opt-in for leaves, names no model or docs file and yields to a tool ban', () => {
   const raw = t3TransportSource();
   const text = prose(raw);
   assert.match(
     text,
-    /It applies only where a spawn site or preflight names the T3 delegation transport/,
+    /It applies only where a spawn site, preflight or the delegation rule names the T3 delegation transport/,
   );
   assert.match(text, /it carries worker leaves only/);
   assert.match(

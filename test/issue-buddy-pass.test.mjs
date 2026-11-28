@@ -33,6 +33,42 @@ const scenarios = JSON.parse(
   fs.readFileSync(new URL('./fixtures/issue-buddy/pass-scenarios.json', import.meta.url), 'utf8'),
 );
 const exists = (world, relative) => fs.existsSync(path.join(world.root, relative));
+
+test('Issue Buddy persists the selected route and rejects corrupt state without blocking cleanup', async (t) => {
+  const world = createWorld(t);
+  const buddy = (operation, input = {}) =>
+    buddyOperation(operation, { cwd: world.root, ...input }, world.options);
+  const passes = path.join(world.root, '.effective-flow/issue-buddy/passes');
+  for (const delegationRoute of [null, 'unexpected']) {
+    const refused = await buddy('pass-open', { delegationRoute });
+    assert.equal(refused.ok, false);
+    assert.equal(fs.existsSync(passes), false);
+  }
+  for (const delegationRoute of [undefined, 'native', 't3-delegate']) {
+    const { passId } = checked(
+      await buddy('pass-open', delegationRoute ? { delegationRoute } : {}),
+    );
+    const target = path.join(passes, `${passId}.json`);
+    const stored = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.equal(stored.delegationRoute, delegationRoute ?? 'native');
+    if (delegationRoute === undefined) {
+      delete stored.delegationRoute;
+      fs.writeFileSync(target, JSON.stringify(stored));
+    }
+    const collected = await collect(world, passId);
+    assert.equal(
+      (await report(world, passId, collected)).delegationRoute,
+      delegationRoute ?? 'native',
+    );
+    for (const invalidRoute of [null, 'unexpected']) {
+      const current = JSON.parse(fs.readFileSync(target, 'utf8'));
+      fs.writeFileSync(target, JSON.stringify({ ...current, delegationRoute: invalidRoute }));
+      const refused = await buddy('pass-collect', collectInput(passId));
+      assert.equal(refused.error.code, 'UNSAFE_RUNTIME_STATE');
+    }
+    checked(await buddy('pass-close', { passId }));
+  }
+});
 const cache = (world) =>
   JSON.parse(fs.readFileSync(path.join(world.runtime, 'verdicts.json'), 'utf8'));
 const passRecord = (world, passId) =>

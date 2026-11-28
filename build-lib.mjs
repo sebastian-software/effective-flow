@@ -4692,6 +4692,158 @@ export function splitInlineCodeSpans(body) {
 // The command name (`/<skillName>` on Claude, `$<skillName>` on Codex) and the
 // agent prefix are passed in from the single source of truth in build.mjs, so a
 // rebrand only touches those constants.
+const PORTABLE_ROUTE_POINTER = 'shared/t3-delegation-transport.md';
+const PORTABLE_ROUTE_TEXT = {
+  'autopilot-preflight': [
+    'tools/autopilot.md',
+    `For the portable build, replace the native-only requirement above with the delegation mandate's route check and ${PORTABLE_ROUTE_POINTER}; if neither route is available, stop naming both checks. With T3, stop on an issue source before run-init and name #837. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.`,
+  ],
+  'issue-buddy-preflight': [
+    'tools/issue-buddy.md',
+    `For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}. With neither, stop naming both checks. For a publishing pass without native dispatch, apply the plan-run stop now; otherwise include the selected delegationRoute in pass-open and use it throughout the pass.`,
+  ],
+  'issue-buddy-plan-run': [
+    'tools/issue-buddy.md',
+    `At step 10 before pass-open, stop a publishing pass on t3-delegate: ${PORTABLE_ROUTE_POINTER} does not carry this whole-workflow hand-off (see #837). This is a pass-level environment stop, not a child-returned NESTED_SPAWN_UNAVAILABLE.`,
+  ],
+  'issue-buddy-readiness': [
+    'tools/issue-buddy.md',
+    `For portable dispatch, use the pass's fixed worker-leaf route under ${PORTABLE_ROUTE_POINTER}.`,
+  ],
+  'issue-buddy-autopilot-route': [
+    'shared/issue-buddy-autopilot.md',
+    `Before pass-open, use the verified run-check result's delegationRoute unchanged and apply ${PORTABLE_ROUTE_POINTER} only to worker leaves; do not reselect the route for the pass.`,
+  ],
+  'scored-decisions-route': [
+    'shared/scored-decisions.md',
+    `Bind every worker dispatch in the receiving workflow to run-check's delegationRoute, including unnamed judgment, score and rescore leaves: use ${PORTABLE_ROUTE_POINTER} on t3-delegate and never switch routes or work inline under scored mode. On a T3 completion wake, resume the same run, phase and task with the retained target and budget, reconcile its result under that contract, then continue the chain.`,
+  ],
+  'pr-body-draft': [
+    'tools/pr.md',
+    `For portable worker dispatch at this site use the applicable route in ${PORTABLE_ROUTE_POINTER} instead of the native-only mechanism.`,
+  ],
+  'investigation-explore': [
+    'shared/investigation-method.md',
+    `For portable worker dispatch, this is a read-only leaf under ${PORTABLE_ROUTE_POINTER}, not a requirement for a native Explore role.`,
+  ],
+  'fix-investigation': [
+    'tools/fix.md',
+    `For portable dispatch, follow the investigation method's worker-leaf route under ${PORTABLE_ROUTE_POINTER}.`,
+  ],
+  'delegation-mandate': [
+    'shared/delegation-mandate.md',
+    `For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load ${PORTABLE_ROUTE_POINTER} and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.`,
+  ],
+};
+const PORTABLE_ROUTE_REF_RE = /\{\{PORTABLE_ROUTE:([^}]+)\}\}/g;
+
+export function assertPortableRouteSources(sources) {
+  const seen = new Set();
+  for (const { context, text } of sources) {
+    for (const [, key] of text.matchAll(PORTABLE_ROUTE_REF_RE)) {
+      const entry = Object.hasOwn(PORTABLE_ROUTE_TEXT, key) && PORTABLE_ROUTE_TEXT[key];
+      if (!entry) throw new Error(`Unknown portable route "${key}" in ${context}`);
+      if (entry[0] !== context || seen.has(key))
+        throw new Error(`Unexpected portable route "${key}" in ${context}`);
+      if (entry[1].length > 550 || /[\r\n]/.test(entry[1]))
+        throw new Error(`Portable route "${key}" exceeds its inline budget`);
+      seen.add(key);
+    }
+  }
+  for (const key of Object.keys(PORTABLE_ROUTE_TEXT))
+    if (!seen.has(key)) throw new Error(`Unused portable route "${key}"`);
+}
+
+export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
+  const workflowHandoffs = new Set(['build/delegated-run', 'issue-buddy/plan-run']);
+  const gatedSites = new Set([
+    'autopilot-issue-source/issue-classification',
+    'build-delegated-run/nested-spawn-probe',
+    'issue-buddy/nested-spawn-probe',
+    'merge-gate-conflict-resolution/resolver',
+    'merge-gate-conflict-resolution/review',
+    'merge-gate-conflict-resolution/verification',
+  ]);
+  const workerSites = new Set([
+    'autopilot-delivery-conflict/resolver',
+    'autopilot-delivery-conflict/review',
+    'autopilot-delivery-conflict/verification',
+    'autopilot/architecture-fit',
+    'build-delegated-run/base-attribution',
+    'build-delegated-run/completion-transform-check',
+    'build-delegated-run/e2e-tests',
+    'build-delegated-run/final-validation',
+    'build-delegated-run/initial-implementation',
+    'build-delegated-run/review',
+    'build-delegated-run/unit-tests',
+    'build-delegated-run/validation',
+    'central-reasoning-delegation/judgment',
+    'docs/implementation',
+    'docs/validation',
+    'documentation-sync-contract/code-documenter',
+    'documentation-sync-contract/docs-writer',
+    'documentation-sync-contract/marketing-writer',
+    'fix/failing-test',
+    'fix/initial-implementation',
+    'fix/regression-test',
+    'fix/reproduction',
+    'fix/routed-review',
+    'fix/verification',
+    'initial-state-documentation/state-investigation',
+    'investigation-method/explore',
+    'issue-buddy/readiness',
+    'plan-review/analysis-fan-out',
+    'plan/codebase-examination',
+    'pr/body-draft',
+    'refactor/baseline-checks',
+    'refactor/baseline-tests',
+    'refactor/initial-implementation',
+    'refactor/post-validation-checks',
+    'refactor/post-validation-tests',
+    'refactor/review',
+    'scored-decisions/score',
+    'scored-decisions/tie-rescore',
+  ]);
+  const byPath = new Map(sources.map(({ context, text }) => [context, text]));
+  const pending = ['tools/autopilot.md'];
+  const seen = new Set();
+  const nativeOnly =
+    /built-in.{0,65}sub.?agent|general-purpose\s+\**(?:leaf|(?:workflow )?orchestrator)|explore sub-agent|default agent \(Codex\)|Agent tool/i;
+  for (const context of pending) {
+    if (seen.has(context)) continue;
+    seen.add(context);
+    const text = byPath.get(context);
+    if (text === undefined) throw new Error(`Missing source in Autopilot closure: ${context}`);
+    const { eager, lazy } = collectIncludeNames(text);
+    for (const fragment of [...eager, ...lazy]) pending.push(`shared/${fragment}.md`);
+    for (const { from, to } of workflowEdges) {
+      if (context !== `tools/${from}.md`) continue;
+      if (from === 'plan' && to === 'plan-issue') continue;
+      pending.push(`tools/${to}.md`);
+    }
+    for (const { id } of collectSpawnSiteMarkers(text, { context })) {
+      if (!workerSites.has(id) && !workflowHandoffs.has(id) && !gatedSites.has(id))
+        throw new Error(`Unclassified Autopilot spawn site ${id} in ${context}`);
+    }
+    for (const paragraph of text.split(/\n\s*\n/)) {
+      if (!nativeOnly.test(paragraph)) continue;
+      if (
+        [
+          'shared/execution-profiles.md',
+          'shared/model-tiers.md',
+          'shared/model-selection.md',
+        ].includes(context)
+      )
+        continue;
+      if (context === 'shared/autopilot-issue-source.md') continue;
+      if (paragraph.includes('<!-- spawn-site:build/delegated-run -->')) continue;
+      if (paragraph.includes(PORTABLE_ROUTE_POINTER) || paragraph.match(PORTABLE_ROUTE_REF_RE))
+        continue;
+      throw new Error(`Autopilot closure has native-only dispatch wording in ${context}`);
+    }
+  }
+}
+
 export function transformRefs(
   body,
   harness,
@@ -4746,6 +4898,13 @@ export function transformRefs(
     return text
       .replace(/\{\{FLOW\}\}/g, () => command)
       .replace(/\{\{BUILD_TARGET\}\}/g, () => harness)
+      .replace(PORTABLE_ROUTE_REF_RE, (_, key) => {
+        if (!Object.hasOwn(PORTABLE_ROUTE_TEXT, key))
+          throw new Error(`Unknown portable route "${key}"${contextSuffix(context)}`);
+        if (harness !== 'portable' || /^(?:agents|workers)\//.test(context ?? '')) return '';
+        if (key === 'delegation-mandate' && context === 'tools/focus.md') return '';
+        return ` ${PORTABLE_ROUTE_TEXT[key][1]}`;
+      })
       .replace(/\{\{SKILL:([^}]+)\}\}/g, (_, raw) =>
         exposedTools.includes(raw) ? skillInvocation(raw) : span(`tools/${raw}.md`),
       )
@@ -4774,7 +4933,7 @@ export function transformRefs(
 export const PORTABLE_WORKER_DELEGATION = [
   '## Portable worker delegation',
   '',
-  "Names matching `effective-flow-<worker>` in this instruction identify bundled worker contracts, not installed custom-agent roles. Only the workflow/tool orchestrator starts workers or analysis fan-out. When a worker is selected, read only its matching `workers/effective-flow-<worker>.md` file, then delegate through the host harness's built-in general-purpose subagent mechanism with zero inherited turns when supported, otherwise its smallest supported history. Use that contract as the worker instructions and add a compact, self-contained handoff containing the objective, relevant artifact paths, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. The worker is a leaf executor: it starts no child and returns missing essential context to the orchestrator. Do not request a custom role by the contract name. If the host offers no built-in subagent delegation, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the delegation mandate's inline fallback. Never claim that an undiscoverable worker ran.",
+  `Names matching \`effective-flow-<worker>\` in this instruction identify bundled worker contracts, not installed custom-agent roles. Only the workflow/tool orchestrator starts workers or analysis fan-out. When a worker is selected, read only its matching \`workers/effective-flow-<worker>.md\` file, then delegate through the host harness's built-in general-purpose subagent mechanism when permitted and available or the eligible T3 transport in ${PORTABLE_ROUTE_POINTER}, subject to the delegation mandate and any route already fixed by the caller. Use zero inherited turns when supported, otherwise the smallest supported history. Use that contract as the worker instructions and add a compact, self-contained handoff containing the objective, relevant artifact paths, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. The worker is a leaf executor: it starts no child and returns missing essential context to the orchestrator. Do not request a custom role by the contract name. If neither route is available, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the site's existing handling. Never claim that an undiscoverable worker ran.`,
 ].join('\n');
 
 // Enumerate exact rendered worker identifiers. Build-time completeness guards
