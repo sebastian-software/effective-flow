@@ -8044,11 +8044,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
       throw error;
     }
     if (operation === 'probe') {
+      // The matched login URL is the raw configured value and may carry userinfo or a token query
+      // parameter. It serves the anonymous visibility proof inside this process only, so the
+      // public probe result, which is written to stdout unredacted, never states it.
+      const { loginUrl: _internalLoginUrl, ...publicProbe } = probe;
       return {
         ok: true,
         operation,
         provider: repository.provider,
-        data: { repository, ...probe },
+        data: { repository, ...publicProbe },
         dryRun: false,
       };
     }

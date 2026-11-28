@@ -10024,6 +10024,32 @@ test('a probe that does not request thread writes reads no API description', asy
   }
 });
 
+test('the probe result never states the matched tea login URL or its credentials', async () => {
+  // Invariant: the login URL is internal input to the anonymous visibility proof. It is the raw
+  // configured value, so userinfo or a token query parameter in it must not reach the probe
+  // envelope that `remote-tracker.mjs` writes to stdout.
+  const loginUrl = 'https://user:s3cretpass@code.example.test/?token=s3crettoken';
+  const envelope = await executeOperation(
+    'probe',
+    { repository: forgejoRepository },
+    {
+      runner: fakeRunner(teaProbeResults({ logins: [{ name: 'work', url: loginUrl }] })),
+    },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+  assert.equal(envelope.data.login, 'work');
+  assert.equal('loginUrl' in envelope.data, false);
+  const serialized = JSON.stringify(envelope);
+  assert.equal(serialized.includes('s3cretpass'), false);
+  assert.equal(serialized.includes('s3crettoken'), false);
+  // The internal probe still carries it for the anonymous proof.
+  const internal = await probeProvider(
+    forgejoRepository,
+    fakeRunner(teaProbeResults({ logins: [{ name: 'work', url: loginUrl }] })),
+  );
+  assert.equal(internal.loginUrl, loginUrl);
+});
+
 test('only probe and the two thread writes request the API description', async () => {
   // Invariant: the description is a large download, so it costs nothing on every other operation.
   for (const operation of ['probe', 'review-thread-reply', 'review-thread-resolve']) {
