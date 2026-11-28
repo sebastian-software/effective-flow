@@ -1398,7 +1398,7 @@ reserve|set-marker|migrate-directory`, `commit create`, `review open-report`, `r
 allow-rules`, `worktree record-init|transition|inspect|resume-check|path-resolve|path-prepare|reuse-facts|remove`, `ledger
 init|append|reconcile`, `cleanup plan|apply`, `presence register|refresh|list|release|prune` and
   `planning-claim key|acquire|release|list|prune`. The
-  twenty-eight allowlisted ones, `lock acquire`, `lock release`, `lock inspect`, `memory
+  allowlisted ones, `lock acquire`, `lock release`, `lock inspect`, `memory
 reserve`, `memory set-marker`, `memory migrate-directory`, `commit create`, `review
 open-report`, `review write-report`, `worktree record-init`, `worktree transition`, `worktree
 inspect`, `worktree resume-check`, `worktree path-resolve`, `worktree path-prepare`, `worktree reuse-facts`, `cleanup plan`, `ledger init`, `ledger append`, `ledger reconcile`,
@@ -1560,7 +1560,10 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
 
   `harness allow-rules` (`effective-flow-state-harness-core.mjs` over `claude-settings-core.mjs`)
   is the only writer of `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`. A `preview` returns
-  the 86 rules for the absolute `<skill-root>` path, what would be added, removed and kept for
+  every rule of `RULE_ENTRIES` in
+  [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs), described
+  by family in [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md), for the
+  absolute `<skill-root>` path, what would be added, removed and kept for
   another install, warnings for widened rules, and a digest; an `apply` must present that digest
   and fails with `PREVIEW_MISMATCH` when the file changed. It runs only under Claude Code
   (`UNSUPPORTED_HARNESS` otherwise), rejects with `UNSUPPORTED_PATH` a path it cannot write as a

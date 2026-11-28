@@ -172,6 +172,17 @@ test('Issue Buddy binds leftovers, readiness, nested planning and report state',
   assert.match(prose, /never inline judgment\/planning or an issue retry/);
 });
 
+test('the readiness brief binds Reason to the resolved workflow language before spawn', () => {
+  const brief = source.match(
+    /## Phase 3: Readiness\n([\s\S]*?)<!-- spawn-site:issue-buddy\/readiness -->/,
+  );
+  assert.ok(brief, 'the pre-spawn readiness brief must exist');
+  assert.match(
+    flat(brief[1]),
+    /`Reason` text in English when resolved `language\.workflow` is `en`, or German when `de`; this is workflow output, not chat/,
+  );
+});
+
 // Invariant: the authority-holding pass passes no forge text. The helper derives title, commit
 // subject and body from the verified plan bytes; the pass hands it only the two language values,
 // and a refusal on that derived text is an issue-content failure, not a pass stop.
