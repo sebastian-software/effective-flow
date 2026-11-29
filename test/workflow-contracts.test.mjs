@@ -4362,6 +4362,80 @@ test('the delivery push keeps the delivery app identity', () => {
   );
 });
 
+test('the release waits for the CI gate of the same commit instead of running the unit suite', async () => {
+  // Invariant: the release must never reach Release Please without CI's gate for the same SHA.
+  // The `ci-gate` job waits for CI's required `Format, test and build` result and `release` needs
+  // it, so a red, missing or late gate skips `release`. The wait holds read scopes only, and the
+  // release runs no second copy of the suite whose result it now consumes.
+  const release = source('.github/workflows/release.yml');
+  const workflow = parseWorkflowYaml(release);
+  const jobs = workflow.get('jobs');
+  // The file order bounds the job slices: the gate job comes first.
+  ordered(release, '\n  ci-gate:\n', '\n  release:\n', '\n  update-team-catalog:\n');
+
+  const gate = jobs.get('ci-gate');
+  assert.ok(gate, 'release.yml must declare the ci-gate job');
+  assert.deepEqual(
+    [...gate.get('permissions')],
+    [
+      ['actions', 'read'],
+      ['contents', 'read'],
+    ],
+  );
+  assert.match(gate.get('timeout-minutes') ?? '', /^\d+$/);
+  for (const key of ['if', 'continue-on-error', 'needs']) {
+    assert.equal(gate.has(key), false, `the ci-gate job must not declare ${key}`);
+  }
+  const steps = gate.get('steps');
+  for (const step of steps) {
+    const label = step.get('name') ?? step.get('uses');
+    assert.equal(step.has('if'), false, `ci-gate step ${label} must not declare if`);
+    assert.equal(step.has('continue-on-error'), false, `ci-gate step ${label}`);
+  }
+  const waits = steps.filter((step) => step.get('name') === 'Wait for the CI gate');
+  assert.equal(waits.length, 1, 'the ci-gate job must run exactly one wait step');
+  const [wait] = waits;
+  assert.equal(wait.get('run'), 'node scripts/await-ci-gate.mjs');
+  assert.match(wait.get('timeout-minutes') ?? '', /^\d+$/);
+  assert.deepEqual([...wait.get('env')], [['GITHUB_TOKEN', '${{ github.token }}']]);
+  assert.equal(wait.has('with'), false, 'the token goes through env:, never a with: input');
+
+  const releaseJob = jobs.get('release');
+  assert.equal(releaseJob.get('name'), 'Release Please');
+  assert.equal(releaseJob.get('needs'), 'ci-gate');
+  assert.equal(releaseJob.has('if'), false, 'a job-level if: could run release past a red gate');
+
+  // No unit suite anywhere in the file, block-scalar `run: |` bodies included: the only pnpm
+  // test script left is the distribution smoke.
+  const testScripts = release.match(/pnpm (?:run )?test\S*/g) ?? [];
+  assert.ok(testScripts.length > 0, 'the distribution smoke must still run');
+  for (const invocation of testScripts) {
+    assert.match(invocation, /^pnpm (?:run )?test:distribution$/, invocation);
+  }
+  assert.doesNotMatch(release, /node --test/);
+  assert.doesNotMatch(release, /shard-tests/);
+
+  // The workflow-level scopes stay exactly the release's write scopes, with no actions scope;
+  // only the gate job reads the Actions API.
+  assert.deepEqual(
+    [...workflow.get('permissions')],
+    [
+      ['contents', 'write'],
+      ['issues', 'write'],
+      ['pull-requests', 'write'],
+    ],
+  );
+
+  // The script waits for exactly the job name the develop ruleset requires in ci.yml, so a
+  // rename of CI's gate breaks this test instead of stalling every release until the deadline.
+  const { GATE_JOB_NAME, CI_WORKFLOW_PATH } = await import('../scripts/await-ci-gate-core.mjs');
+  assert.equal(GATE_JOB_NAME, 'Format, test and build');
+  assert.equal(CI_WORKFLOW_PATH, '.github/workflows/ci.yml');
+  assert.match(source('scripts/await-ci-gate-core.mjs'), /'Format, test and build'/);
+  const ciJobs = parseWorkflowYaml(source('.github/workflows/ci.yml')).get('jobs');
+  assert.equal(ciJobs.get('build').get('name'), GATE_JOB_NAME);
+});
+
 test('delivery stages the canonical Renovate config from the repository root', () => {
   const renovate = JSON.parse(source('renovate.json'));
   const staging = source('scripts/stage-delivery.mjs');

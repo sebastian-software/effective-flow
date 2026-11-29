@@ -38,21 +38,31 @@ down further than the installation itself, to this repository with `contents: wr
 pull request.
 
 The release workflow (`.github/workflows/release.yml`) runs on every push to the source branch
-`develop`:
+`develop`, in this order:
 
-1. `pnpm agent:check` (format check) and `pnpm test` (unit tests).
-2. `node build.mjs` builds the distribution into `dist/`.
-3. `release-please-action` creates or updates the release PR and, once merged, the Git tag and
+1. The `ci-gate` job (`CI gate`) waits for the push CI run of the same commit: the newest
+   `ci.yml` run with event `push`, branch `develop` and the run's own `GITHUB_SHA`, filters it
+   re-checks client-side. It succeeds only when that run's current attempt lists one
+   `Format, test and build` job and that job concluded `success`; every other result, an unknown
+   conclusion included, fails it. The gate job needs every unit-test shard and `Build checks`, so
+   the release also waits on the report-mode `Behavioural eval evidence` verdict. The wait polls
+   every 30 s, gives up after 10 min when no matching CI run is listed and after 30 min overall,
+   and runs `scripts/await-ci-gate.mjs` with only `actions: read` and `contents: read`. The
+   release workflow does not run the unit suite itself.
+2. The `release` job declares `needs: ci-gate`, so it starts only after a green gate and is
+   skipped otherwise. It first runs `pnpm agent:check` (format check).
+3. `node build.mjs` builds the distribution into `dist/`.
+4. The isolated distribution smoke (`pnpm test:distribution`) verifies native/portable layouts,
+   the staged delivery tree, and the release archive layout.
+5. `release-please-action` creates or updates the release PR and, once merged, the Git tag and
    a **draft** GitHub release. `release-please-config.json` sets `draft: true` together with
    `force-tag-creation: true`, so the tag exists while the release is still a draft.
-4. The isolated distribution smoke verifies native/portable layouts, the staged delivery tree,
-   and the release archive layout.
-5. On an actually created release, all three targets in `dist/` are packed as
+6. On an actually created release, all three targets in `dist/` are packed as
    `effective-flow-<tag>.tar.gz`, uploaded to the draft, downloaded again, and verified. Only then
    does `Publish the verified release` publish it with `gh release edit <tag> --draft=false`, and
-   publication comes before delivery in step 6. Immutable releases are enabled on the repository,
+   publication comes before delivery in step 7. Immutable releases are enabled on the repository,
    and a published immutable release accepts no asset.
-6. Also only on a created release, `scripts/stage-delivery.mjs` pushes the portable
+7. Also only on a created release, `scripts/stage-delivery.mjs` pushes the portable
    `effective-flow/` skill, `README.md`, `docs/user-guide/`, and the two trusted issue-closing
    automation files as a fresh commit to `main` (no force push). The push
    authenticates with a dedicated delivery GitHub App installation token (the
@@ -61,10 +71,41 @@ The release workflow (`.github/workflows/release.yml`) runs on every push to the
    workflow fetches that exact commit and verifies its layout. Every network operation on that
    path — the fetch before staging, the push itself, and the fetch-and-compare of the
    verification — runs through a bounded retry of three attempts, sleeping 5 s and then 15 s.
-7. After the delivered commit is verified, a separate catalog job updates the `effective-flow`
+8. After the delivered commit is verified, a separate catalog job updates the `effective-flow`
    entry in the team catalog repository through Dalo. **This job is currently disabled** — see
    below. While it is enabled, a failure in this downstream job marks the release workflow as
    failed, but does not roll back the already published release, archive, or delivery commit.
+
+### Recovering a release run that `ci-gate` turned red
+
+A red `ci-gate` skips `release`: no tag, release or delivery happens, and the `Report a failed
+delivery` alarm stays silent, because it is gated on a created release. The final log line of the
+`Wait for the CI gate` step names the CI run URL, its attempt, the gate conclusion and the elapsed
+time. The wait never waits for a CI re-run, so the finished release run stays red even after CI
+turns green.
+
+- **A flake or an external cause.** Re-run the failed CI jobs. Once CI's `Format, test and
+build` is green, re-run that release run ("Re-run failed jobs" repeats `ci-gate` and the
+  skipped `release`); the new wait reads the current attempt. Do this before anything else is
+  merged into `develop`, and only for the newest `develop` release run: `release` builds `dist/`
+  from its own commit while release-please acts on `develop` HEAD, so re-running an older run
+  after HEAD moved can pack and deliver another commit's content under the new tag, and nothing
+  compares the archive with the tag.
+- **A real code failure.** Merge the fix; the fix commit's own release run waits for its CI and
+  proceeds. When the red commit was a release pull request merge, that run creates the pending
+  release, and `dist/` is built from the fix commit's content rather than the tagged merge commit.
+  This is accepted: the fix is the content that should ship.
+- **Waiting for the next push** carries the content risk above only while a _merged_ release pull
+  request still waits for its tag (labelled `autorelease: pending`). An open release pull request
+  is the normal state and harmless: a red run on an ordinary commit creates no release, so nothing
+  is lost.
+- **The 10 min no-run deadline** means no push CI run of `ci.yml` was listed for the commit: a
+  delayed listing, or a disabled or renamed CI workflow. Check that CI ran for the commit, then
+  re-run the release run once it did.
+- **The 30 min overall deadline** means the gate had no result in time: a stalled or slow CI run,
+  or an API outage or rate limit that outlasted its retries; the log names the last observed
+  state. Re-run the release run once CI's gate has concluded. The step's `timeout-minutes: 35` is
+  only a backstop above that deadline.
 
 <a id="the-release-pull-request-gates-the-behavioural-eval-evidence"></a>
 
@@ -176,10 +217,14 @@ does not qualify that candidate. See [`evals/merge-gate/README.md`](../../evals/
 for what invalidates a round and how one is recorded; the capability's own acceptance contract
 determines when current strict evidence is required.
 
-The report-mode evidence step runs in `ci.yml`, not `release.yml`. The release workflow retains its
-technical checks ahead of `Release Please`; it does not impose universal strict suite acceptance on
-development pushes or release updates. Capability-specific qualification remains separate from
-package acceptance and from authorization to merge or publish a release.
+The report-mode evidence step runs in `ci.yml`, not `release.yml`. The release workflow does not
+run it again: its `ci-gate` job waits for CI's `Format, test and build` result for the same commit,
+which needs `Build checks` and with it that evidence verdict, so a red verdict also keeps
+`Release Please` from running. Behind that gate the release job retains its technical checks
+(format check, build, distribution smoke) ahead of `Release Please`; it does not impose universal
+strict suite acceptance on development pushes or release updates. Capability-specific
+qualification remains separate from package acceptance and from authorization to merge or
+publish a release.
 
 ### A mistakenly breaking commit is pinned forward
 

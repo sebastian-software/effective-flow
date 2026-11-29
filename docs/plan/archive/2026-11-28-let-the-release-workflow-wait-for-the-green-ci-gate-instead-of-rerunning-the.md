@@ -1,6 +1,6 @@
 # Let the release workflow wait for the green CI gate instead of rerunning the unit suite
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -331,3 +331,65 @@ All findings are incorporated. Two judgments ran in this pass: the internal revi
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-11-29
+**Workflow:** effective-flow build (via effective-flow apply), continued on the plan pull request's branch
+
+### Requirement
+
+Implemented as planned: the release workflow no longer runs the unit suite. A new least-privilege job `ci-gate` waits for the same commit's CI job `Format, test and build`, and `release` runs only after `ci-gate` succeeded.
+
+### Architecture decisions
+
+As planned, with these refinements:
+
+- `decide(runs, jobs, sha)` takes the SHA as a third argument for the client-side `head_sha` re-check.
+- The CLI also validates formats: the SHA must be 40 lowercase hex characters, the repository `owner/name`, and the API URL http or https. A malformed value fails like a missing one, with no API call.
+- An API outage before any successful poll, or after a "no run" poll, is bounded only by the 30 min deadline. Only a successful "no run" poll advances the 10 min no-run deadline.
+- A 403 whose JSON `message` matches `/rate limit/i` is treated as a secondary rate limit: it is retried with a wait of at least 60 s, capped at the deadline. Every other 403 still fails at once.
+- A configuration-error line includes GitHub's `message`, cut to 200 characters with the token redacted.
+
+### Affected files
+
+- `.github/workflows/release.yml`: new job `ci-gate`; the `Unit tests` step is removed from `release`, which gained `needs: ci-gate`; one comment reworded.
+- `scripts/await-ci-gate-core.mjs`, `scripts/await-ci-gate.mjs`: new.
+- `test/await-ci-gate-core.test.mjs`: new, including the CLI fail-fast test.
+- `test/workflow-contracts.test.mjs`: new contract test "the release waits for the CI gate of the same commit instead of running the unit suite".
+- `docs/developer-guide/release-and-installation.md`: step list in actual order, evidence paragraph, recovery section.
+- `docs/plan/2026-11-25-speed-up-the-unit-test-suite-without-removing-tests.md`: dated "superseded in part" notes.
+- `.github/workflows/ci.yml` and `scripts/shard-weights.json` are unchanged.
+
+### Implementation details
+
+One implementation packet, run at the Quality profile (pilot baseline; excluded from Fast because the change touches workflow permissions). Then a documentation sync gate, a test-coverage pass that added six edge-case tests, and one review-incorporation pass for five review findings.
+
+### Test results
+
+- Full run at the Phase 5 tree, through `t3-project` in the delivery worktree: `pnpm agent:check` passed; `pnpm test` ran 7357 tests (7272 pass, 0 fail, 85 skipped, 912 s); `node build.mjs` and `pnpm test:distribution` passed.
+- After the review incorporation, a targeted final validation: `pnpm agent:check` passed; 950 tests across `test/await-ci-gate-core.test.mjs`, `test/workflow-contracts.test.mjs`, `test/conflict-validation.test.mjs`, `test/protected-validation-operator.test.mjs` and `test/shard-tests.test.mjs` passed; `node build.mjs` and `pnpm test:distribution` passed. `ci.yml` is byte-identical to `origin/develop`.
+- Not yet observed: the first release run after the merge (acceptance criterion "live release run").
+
+### Review result
+
+Two reviewers: the Node.js reviewer and a generic product reviewer for the CI path. Neither found anything Critical or Important.
+
+- Five notes were incorporated: an outage after a "no run" poll, a header-less secondary rate-limit 403, a test for a `run_attempt` change between polls, and two corrections to the recovery documentation.
+- Four notes were deliberately not incorporated:
+  - **The `develop` HEAD race.** release-please acts on `develop` HEAD, not on the gated SHA. The race is pre-existing, the plan accepts it, and the window is now smaller.
+  - **A stale comment on the action pins** in `release.yml`. It is pre-existing and outside this plan.
+  - **A header-less 429 waits only 30 s, not 60 s.** It is bounded and fails closed.
+  - **The plan's 403 classification text** is superseded by this section.
+
+## Review findings
+
+**Date:** 2026-11-29
+**Reviewer:** effective-flow-nodejs-reviewer, effective-flow-generic-product-reviewer (CI path)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     5 |
+| Open / Not implemented |     0 |
