@@ -1,7 +1,7 @@
 ---
 description: "Migrates and cleans up legacy runtime remnants and inventories every linked Git worktree in the current project. After dry-run and explicit confirmation, it may remove only clean, registered, unlocked Effective Flow-created worktrees whose receipt and persisted lifecycle prove cleanup readiness, plus stopped merge-gate worktrees proven to hold no unpushed commits, the files of schema-invalid lifecycle records whose worktree is already gone, merge-gate presence markers whose run's wisdom file is gone, closed autopilot run ledgers whose pull request is merged, closed or absent, planning claims or Issue Buddy pass records proven orphaned or confirmed stale with trusted issue text no pass record lists, open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed, finished triage reports, and kept issue-planning worktrees once their preserved plan has been moved or discarded or, under a helper proof, is superseded by its Implemented archive copy on the base branch, which cleanup then discards; it never forces removal or prunes worktrees, and deletes a branch only by Git's own rules or a compare-and-delete under a helper proof: a base-validation or issue-planning branch still at its creation commit, or a local delivery branch whose content, squash merges included, is proven to be in the base branch. Every run ends with an individual reason and safe next step for each remaining linked worktree. Migration cleanup remains git-aware, confirmation-gated, idempotent, and without backup or auto-commit."
 catalogHint: "Cleans migration remnants and safely reports or removes verified Effective Flow worktrees, stopped merge-gate ones and schema-invalid records included, plus finished merge-gate presence markers, autopilot ledgers, orphaned planning claims and pilot reservations."
-contextBudget: 1080
+contextBudget: 1084
 ---
 
 # Effective Flow Cleanup
@@ -628,7 +628,9 @@ Retention reasons and their safe next steps:
   `issue-planning` record with reason `plan-preserved` fails condition 7 while its plan is there:
   without a `supersededPlan.reason` or with `archive-missing` (not archived yet), move the plan out
   of the worktree or discard it, then rerun cleanup, which offers the worktree for removal; for any
-  other reason follow `cleanup-superseded-plans`
+  other reason follow `cleanup-superseded-plans`; a kept `.effective-flow-release-*` quarantine or an ignored entry
+  in an `issue-planning` worktree blocks removal too: move the held file out or remove the empty
+  quarantine
 - `cleanup-in-progress` or an existing lock: cleanup is claimed, active, or may have been
   interrupted; include known owner and timestamp and let the owner finish
 - dirty: clean the checkout before rerunning cleanup; locked: ask the known owner before unlocking
