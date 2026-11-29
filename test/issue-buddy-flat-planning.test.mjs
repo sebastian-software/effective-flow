@@ -472,6 +472,29 @@ test('binding is immutable, reservation is not replayed and task identities cann
   assert.equal(f.state().dispatches, 2);
 });
 
+test('a shortened T3 dispatch ID cannot occupy the binding for the full wake ID', async (t) => {
+  const f = await fixture(t);
+  const a = await f.next();
+  const command = '48de6ae4-ad5a-4d9b-a5c8-5d3386dc0bea';
+  const dispatch = '51170aee-2d87-4dcb-80f7-2cdde04a8067';
+  const shortened = `node:delegated-task:${dispatch}`;
+  const taskId = `node:delegated-task:command%3Amcp%3A${command}%3Adelegate-task%3A${dispatch}`;
+
+  error(await f.call('bind', { taskId: shortened }), 'SCHEMA_INVALID');
+  assert.equal((await f.next()).site, 'dispatch-uncertain');
+  assert.equal(f.state().pending.taskId, null);
+  await f.bind(a, taskId);
+  assert.equal(f.state().pending.taskId, taskId);
+
+  ok(await f.write(a));
+  error(
+    await f.call('accept', { taskId: shortened, transport: 'completed', terminal: 'DONE' }),
+    'WAKE_IDENTITY',
+  );
+  const result = ok(await f.call('accept', { taskId, transport: 'completed', terminal: 'DONE' }));
+  assert.equal(result.phase, 'clarification');
+});
+
 test('read-only leaves reject stale identity, clobber, foreign assignment and writer output', async (t) => {
   const f = await fixture(t);
   const a = await f.next();

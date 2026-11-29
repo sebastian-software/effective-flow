@@ -40,7 +40,10 @@ The exact findings path is below
 `<RUNTIME_STATE_ROOT>/.effective-flow/issue-buddy/flat-planning/<passId>/<issue>/`, named
 `<phase>-<site>-<itemIndex or none>-<attempt>.json`; for a tie, the bound input uses `-input.json`
 instead of `.json`. Retain assigned paths and results without reading their contents. After the
-transport starts, `bind` with its exact `taskId`. On the wake, call `accept` with that `taskId`,
+transport starts, use the structured `delegate_task` result's `taskId` directly to construct
+`bind`'s JSON input. Never retype, shorten, or decode it. If `bind` rejects a shortened ID, use
+the retained response for the same reservation, without spawning again. On the wake, compare
+the full `task_status.taskId` to the bound ID and call `accept` with that exact ID,
 `transport` (`completed`, `declined`, `unavailable` or `ambiguous`) and the constant `terminal`
 from the completion check, not the worker summary. `ready` advances to `next`; `await-wake`
 and `dispatch-uncertain` never launch a second task. Only `site: complete` is normal completion;

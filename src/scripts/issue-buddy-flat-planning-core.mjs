@@ -112,6 +112,10 @@ const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:%-]{0,511}$/;
+// T3's MCP task ID includes both its command invocation and the delegate dispatch.
+const T3_TASK_PREFIX = 'node:delegated-task:';
+const T3_MCP_TASK_ID =
+  /^node:delegated-task:command%3Amcp%3A[A-Za-z0-9._-]+%3Adelegate-task%3A[A-Za-z0-9._-]+$/;
 const TERMINAL = /^ABORT: [A-Z][A-Z0-9_]{0,63}$/;
 const BASE_KEYS = ['runtimeRoot', 'passId', 'issue'];
 const INPUT_KEYS = Object.freeze({
@@ -1476,6 +1480,7 @@ export async function executeOperation(operation, input, options = {}) {
     else if (operation === 'bind') {
       match(input.taskId, TASK_ID);
       if (!s.pending || s.pending.taskId !== null) fail('DISPATCH_ALREADY_BOUND');
+      if (input.taskId.startsWith(T3_TASK_PREFIX)) match(input.taskId, T3_MCP_TASK_ID);
       if (s.taskIds.includes(input.taskId)) fail('TASK_REUSED');
       s.pending.taskId = input.taskId;
       s.taskIds.push(input.taskId);
