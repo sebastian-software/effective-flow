@@ -18834,3 +18834,288 @@ test('pr-merged-plan-evidence: an unsafe base, a malformed merge commit, a missi
   const entry = await mpeRun({ ...world, files: [{ status: 'added' }, mpeAdded(MPE_ARCHIVE)] });
   assert.equal(entry.envelope.error.code, 'INVALID_PAYLOAD');
 });
+
+// Invariant (#878): optional pending shards can wait only on complete, snapshot-bound evidence
+// that a required context is absent. These fixtures exercise actual provider read plans.
+function requiredPolicyFixture(options = {}) {
+  const headSha = 'a'.repeat(40);
+  const input = { repository: githubRepository, number: 12, headSha, baseRef: 'develop' };
+  const check = {
+    context: 'aggregate',
+    ...(options.appId === undefined ? {} : { integration_id: options.appId }),
+  };
+  const rule = {
+    type: 'required_status_checks',
+    ruleset_source_type: options.source ?? 'Repository',
+    ruleset_id: 42,
+    parameters: { required_status_checks: [check] },
+  };
+  const rules = options.empty ? [] : [rule];
+  const detail = { id: 42, enforcement: 'active', bypass_actors: [] };
+  const reported = options.reported ?? [
+    { __typename: 'CheckRun', name: 'shard 1', checkSuite: { app: { databaseId: 1 } } },
+    { __typename: 'CheckRun', name: 'shard 2', checkSuite: { app: { databaseId: 1 } } },
+  ];
+  let graphReads = 0;
+  let policyReads = 0;
+  const calls = [];
+  const http = (body, code = 200, headers = '') => ({
+    status: code === 200 ? 0 : 1,
+    stdout: `HTTP/2 ${code}\r\ncontent-type: application/json\r\n${headers}\r\n${JSON.stringify(body)}`,
+    stderr: '',
+  });
+  const runner = async (plan) => {
+    calls.push(plan);
+    if (plan.args.includes('graphql')) {
+      graphReads++;
+      const commit = {
+        oid: headSha,
+        statusCheckRollup: { contexts: { totalCount: reported.length, nodes: reported } },
+      };
+      const repo = {
+        nameWithOwner: 'example/flow',
+        viewerPermission: 'ADMIN',
+        ref: { name: 'develop', branchProtectionRule: options.classic ? { id: 'rule' } : null },
+        pullRequest: {
+          number: 12,
+          baseRefName: 'develop',
+          headRefOid: headSha,
+          commits: { nodes: [{ commit }] },
+        },
+      };
+      options.graph?.(repo, graphReads);
+      return { status: 0, stdout: JSON.stringify({ data: { repository: repo } }), stderr: '' };
+    }
+    const endpoint = plan.args.at(-1);
+    if (options.response) {
+      const override = options.response(endpoint, http);
+      if (override) return override;
+    }
+    if (endpoint.includes('/rules/branches/')) {
+      policyReads++;
+      return http(options.changed && policyReads > 1 ? [] : rules);
+    }
+    if (endpoint.includes('/rulesets/42')) return http({ ...detail, ...options.detail });
+    if (endpoint.endsWith('/protection'))
+      return options.classic
+        ? http(options.classic)
+        : http({ message: options.absentMessage ?? 'Branch not protected' }, 404);
+    if (endpoint.endsWith('/branches/develop'))
+      return http({
+        name: 'develop',
+        protection: { enabled: options.enabled ?? Boolean(options.classic) },
+      });
+    assert.fail(`unexpected policy request ${endpoint}`);
+  };
+  return { input, runner, calls };
+}
+
+async function runRequiredPolicy(options = {}) {
+  const fixture = requiredPolicyFixture(options);
+  const envelope = await executeOperation('pr-required-policy-read', fixture.input, {
+    runner: fixture.runner,
+    skipProbe: true,
+  });
+  return { ...fixture, envelope, result: envelope.data?.result };
+}
+
+test('required policy proves the absent aggregate behind two optional shards, including inherited active rules', async () => {
+  for (const source of ['Repository', 'Organization', 'Enterprise']) {
+    const { envelope, result, calls } = await runRequiredPolicy({ source });
+    assert.equal(envelope.ok, true);
+    assert.equal(result.availability, 'verified');
+    assert.deepEqual(result.missing, [{ name: 'aggregate', appId: null }]);
+    assert.equal(result.headSha, 'a'.repeat(40));
+    assert.equal(result.baseRef, 'develop');
+    assert.equal(calls.filter((call) => call.args.includes('graphql')).length, 2);
+    assert.ok(calls.every((call) => !call.args.includes('POST') && !call.args.includes('PATCH')));
+  }
+});
+
+test('required policy distinguishes verified empty policy and already reported completed required checks', async () => {
+  const empty = await runRequiredPolicy({ empty: true });
+  assert.equal(empty.result.availability, 'verified');
+  assert.deepEqual(empty.result.required, []);
+  assert.deepEqual(empty.result.missing, []);
+  const complete = await runRequiredPolicy({
+    appId: 7,
+    reported: [
+      {
+        __typename: 'CheckRun',
+        name: 'aggregate',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        checkSuite: { app: { databaseId: 7 } },
+      },
+    ],
+  });
+  assert.equal(complete.result.availability, 'verified');
+  assert.deepEqual(complete.result.missing, []);
+});
+
+test('required policy preserves exact names and app binding and rejects unknown or ambiguous same-name sources', async () => {
+  const run = (name, id) => ({
+    __typename: 'CheckRun',
+    name,
+    checkSuite: { app: { databaseId: id } },
+  });
+  for (const reported of [[run('aggregate', 9)], [run('Aggregate', 7)]]) {
+    const { result } = await runRequiredPolicy({ appId: 7, reported });
+    assert.equal(result.availability, 'verified');
+    assert.deepEqual(result.missing, [{ name: 'aggregate', appId: 7 }]);
+  }
+  for (const options of [
+    { appId: 7, reported: [run('aggregate', null)] },
+    { appId: 7, reported: [{ __typename: 'StatusContext', context: 'aggregate' }] },
+    { reported: [run('aggregate', 7), run('aggregate', 9)] },
+  ])
+    assert.equal((await runRequiredPolicy(options)).result.availability, 'unavailable');
+});
+
+test('required policy rejects access failures, ambiguous classic absence, exemptions and changed policy snapshots', async () => {
+  for (const options of [
+    { absentMessage: 'Not Found' },
+    { enabled: true },
+    {
+      graph: (repo) => {
+        repo.viewerPermission = 'WRITE';
+      },
+    },
+    {
+      graph: (repo) => {
+        repo.ref.branchProtectionRule = { id: 'hidden' };
+      },
+    },
+    { detail: { bypass_actors: undefined } },
+    { detail: { bypass_actors: [{ actor_type: 'RepositoryRole', actor_id: 5 }] } },
+    { detail: { enforcement: 'evaluate' } },
+    {
+      response: (path, http) =>
+        path.includes('/rulesets/') ? http({ message: 'Forbidden' }, 403) : null,
+    },
+    { changed: true },
+  ]) {
+    const { result, envelope } = await runRequiredPolicy(options);
+    assert.equal(envelope.ok, true);
+    assert.equal(result.availability, 'unavailable');
+    assert.equal(result.missing, undefined);
+  }
+});
+
+test('required policy bounds every provider process and discards timed-out responses', async () => {
+  const { calls } = await runRequiredPolicy();
+  assert.ok(calls.some((call) => call.args.includes('graphql')));
+  for (const { timeoutMs } of calls) assert.ok(timeoutMs > 0 && timeoutMs <= 10_000);
+  const stopped = await runRequiredPolicy({
+    response: (path, http) =>
+      path.endsWith('/protection')
+        ? { ...http({ message: 'Branch not protected' }, 404), status: null, signal: 'SIGTERM' }
+        : null,
+  });
+  assert.deepEqual(stopped.result, { availability: 'unavailable', reason: 'policy-read-timeout' });
+});
+
+test('required policy requires exact PR repository, head and base on both snapshot reads', async () => {
+  for (const mutate of [
+    (repo) => {
+      repo.nameWithOwner = 'other/repo';
+    },
+    (repo) => {
+      repo.pullRequest.headRefOid = 'b'.repeat(40);
+    },
+    (repo) => {
+      repo.pullRequest.baseRefName = 'main';
+    },
+    (repo) => {
+      repo.ref.name = 'main';
+    },
+    (repo) => {
+      repo.pullRequest.commits.nodes[0].commit.oid = 'b'.repeat(40);
+    },
+  ])
+    for (const read of [1, 2]) {
+      const { result } = await runRequiredPolicy({
+        graph: (repo, index) => {
+          if (index === read) mutate(repo);
+        },
+      });
+      assert.equal(result.availability, 'unavailable');
+    }
+});
+
+test('required policy reads classic protection only with proven admin enforcement and complete app identities', async () => {
+  const classic = {
+    enforce_admins: { enabled: true },
+    required_status_checks: { contexts: ['classic'], checks: [{ context: 'classic', app_id: 7 }] },
+  };
+  const { result } = await runRequiredPolicy({ classic });
+  assert.equal(result.availability, 'verified');
+  assert.ok(result.missing.some((check) => check.name === 'classic' && check.appId === 7));
+  for (const invalid of [
+    { ...classic, enforce_admins: { enabled: false } },
+    { ...classic, required_status_checks: { contexts: ['classic'], checks: [] } },
+  ])
+    assert.equal(
+      (await runRequiredPolicy({ classic: invalid })).result.availability,
+      'unavailable',
+    );
+});
+
+test('required policy pagination refuses an unreadable later page and a full bounded last page', async () => {
+  const full = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
+  const success = await runRequiredPolicy({
+    response: (path, http) =>
+      path.includes('/rules/branches/') ? http(path.endsWith('page=1') ? full : []) : null,
+  });
+  assert.equal(success.result.availability, 'verified');
+  assert.deepEqual(success.result.required, []);
+  for (const response of [
+    (path, http) =>
+      path.includes('/rules/branches/')
+        ? path.endsWith('page=1')
+          ? http([], 200, 'Link: <https://api.github.com/next>; rel="next"\r\n')
+          : http({ message: 'denied' }, 403)
+        : null,
+    (path, http) =>
+      path.includes('/rules/branches/')
+        ? http(
+            path.endsWith('page=1') ? full : { message: 'denied' },
+            path.endsWith('page=1') ? 200 : 403,
+          )
+        : null,
+    (path, http) => (path.includes('/rules/branches/') ? http(full) : null),
+  ])
+    assert.equal((await runRequiredPolicy({ response })).result.availability, 'unavailable');
+});
+
+test('required policy retains truncated rollup errors instead of proving absence from partial checks', async () => {
+  const { envelope } = await runRequiredPolicy({
+    graph: (repo) => {
+      repo.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.totalCount = 101;
+    },
+  });
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  assert.match(envelope.error.message, /truncated check rollup/);
+});
+
+test('required policy is a registered read, rejects apply and preserves unsupported Forgejo fallback without calls', async () => {
+  const fixture = requiredPolicyFixture();
+  const applied = await executeOperation('pr-required-policy-read', fixture.input, {
+    runner: fixture.runner,
+    apply: true,
+  });
+  assert.equal(applied.ok, false);
+  assert.equal(fixture.calls.length, 0);
+  const forgejo = await executeOperation(
+    'pr-required-policy-read',
+    { ...fixture.input, repository: forgejoRepository },
+    { runner: fixture.runner },
+  );
+  assert.equal(forgejo.ok, true);
+  assert.deepEqual(forgejo.data.result, {
+    availability: 'unavailable',
+    reason: 'unsupported-provider',
+  });
+  assert.equal(fixture.calls.length, 0);
+});

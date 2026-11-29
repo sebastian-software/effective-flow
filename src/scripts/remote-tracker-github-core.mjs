@@ -205,6 +205,254 @@ const PR_STATUS_IDENTITY_QUERY = PR_STATUS_QUERY.replace(
   'workflowRun{databaseId event file{path} workflow{databaseId}}',
 );
 
+// Separate from the normal status read: used only to prove an absent required context for
+// T3's optional-pending wait. App database ids preserve REST integration/app identity.
+const REQUIRED_POLICY_QUERY = `query($owner:String!,$repo:String!,$number:Int!,$ref:String!){repository(owner:$owner,name:$repo){nameWithOwner viewerPermission ref(qualifiedName:$ref){name branchProtectionRule{id}} pullRequest(number:$number){number baseRefName headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name checkSuite{app{databaseId}}} ... on StatusContext{context}}}}}}}}}}`;
+const REQUIRED_POLICY_BUDGET_MS = 30_000;
+const REQUIRED_POLICY_REQUEST_TIMEOUT_MS = 10_000;
+
+export function buildGithubRequiredPolicyPlan(input, repository) {
+  return mutationPlan(
+    'gh',
+    ['api', ...ghHostArgs(repository), 'graphql', '--input', '-'],
+    jsonStdin({
+      query: REQUIRED_POLICY_QUERY,
+      variables: {
+        owner: repository.owner,
+        repo: repository.repository,
+        number: prNumber(input),
+        ref: `refs/heads/${requireString(input.baseRef, 'baseRef')}`,
+      },
+    }),
+  );
+}
+
+// Each request is bounded; two identical policy snapshots bracket the reported contexts.
+// Unknown actor exemptions are deliberately unsupported instead of guessing who will merge.
+export async function readGithubRequiredPolicy(input, repository, runner) {
+  const commands = [];
+  const deadline = performance.now() + REQUIRED_POLICY_BUDGET_MS;
+  const unavailable = (reason) => ({ result: { availability: 'unavailable', reason }, commands });
+  const uncertain = (reason) => {
+    throw Object.assign(new Error(reason), { policyUnavailable: true });
+  };
+  const run = async (plan) => {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1) uncertain('policy-read-timeout');
+    const bounded = { ...plan, timeoutMs: Math.min(remaining, REQUIRED_POLICY_REQUEST_TIMEOUT_MS) };
+    commands.push(bounded);
+    const response = await runner(bounded);
+    if (
+      performance.now() >= deadline ||
+      response?.timedOut === true ||
+      response?.error?.code === 'ETIMEDOUT' ||
+      response?.signal === 'SIGTERM' ||
+      response?.signal === 'SIGKILL'
+    )
+      uncertain('policy-read-timeout');
+    return response;
+  };
+  const rest = async (path, allowAbsent = false) => {
+    const response = await run(
+      mutationPlan('gh', ['api', ...ghHostArgs(repository), '--include', path]),
+    );
+    const match = response?.stdout?.match(
+      /^HTTP\/\S+ (\d{3})[^\n]*\r?\n([\s\S]*?)\r?\n\r?\n([\s\S]*)$/,
+    );
+    if (!match) uncertain('policy-response-unreadable');
+    let body;
+    try {
+      body = JSON.parse(match[3]);
+    } catch {
+      uncertain('policy-response-unreadable');
+    }
+    if (allowAbsent && match[1] === '404' && body?.message === 'Branch not protected')
+      return { body: null };
+    if (response.status !== 0 || match[1] !== '200') uncertain('policy-access-unavailable');
+    const hasNext = /^link:[^\r\n]*;\s*rel="next"/im.test(match[2]);
+    return { body, hasNext };
+  };
+  const prefix = `repos/${repository.owner}/${repository.repository}`;
+  const branch = encodeURIComponent(input.baseRef);
+  const context = (name, appId) => {
+    if (
+      typeof name !== 'string' ||
+      !name ||
+      !(appId === null || (Number.isSafeInteger(appId) && appId > 0))
+    )
+      uncertain('policy-identity-unavailable');
+    return { name, appId };
+  };
+  const snapshot = async () => {
+    const rules = [];
+    let complete = false;
+    for (let page = 1; page <= 10; page++) {
+      const { body: items, hasNext } = await rest(
+        `${prefix}/rules/branches/${branch}?per_page=100&page=${page}`,
+      );
+      if (!Array.isArray(items) || items.length > 100) uncertain('policy-page-unreadable');
+      rules.push(...items);
+      if (items.length < 100 && !hasNext) {
+        complete = true;
+        break;
+      }
+    }
+    if (!complete) uncertain('policy-page-limit');
+    const required = [];
+    const details = [];
+    const ids = new Set();
+    for (const rule of rules) {
+      if (typeof rule?.type !== 'string') uncertain('policy-page-unreadable');
+      if (rule.type !== 'required_status_checks') continue;
+      if (
+        !Number.isSafeInteger(rule.ruleset_id) ||
+        rule.ruleset_id < 1 ||
+        !['Repository', 'Organization', 'Enterprise'].includes(rule.ruleset_source_type)
+      )
+        uncertain('policy-enforcement-unavailable');
+      if (!ids.has(rule.ruleset_id)) {
+        if (ids.size >= 100) uncertain('policy-ruleset-limit');
+        ids.add(rule.ruleset_id);
+        const { body: detail } = await rest(
+          `${prefix}/rulesets/${rule.ruleset_id}?includes_parents=true`,
+        );
+        if (
+          detail?.id !== rule.ruleset_id ||
+          detail.enforcement !== 'active' ||
+          !Array.isArray(detail.bypass_actors) ||
+          detail.bypass_actors.length !== 0
+        )
+          uncertain('policy-exemption-unavailable');
+        details.push(detail);
+      }
+      if (!Array.isArray(rule.parameters?.required_status_checks))
+        uncertain('policy-contexts-unreadable');
+      for (const check of rule.parameters.required_status_checks) {
+        // GitHub omits the optional integration_id for a source-independent requirement.
+        required.push(context(check?.context, check?.integration_id ?? null));
+      }
+    }
+    const { body: classic } = await rest(`${prefix}/branches/${branch}/protection`, true);
+    const { body: branchData } = await rest(`${prefix}/branches/${branch}`);
+    if (branchData?.name !== input.baseRef) uncertain('policy-branch-mismatch');
+    if (classic !== null) {
+      if (branchData.protection?.enabled !== true) uncertain('classic-policy-conflict');
+      if (classic.enforce_admins?.enabled !== true) uncertain('policy-exemption-unavailable');
+      const checks = classic.required_status_checks;
+      if (checks !== null) {
+        if (!Array.isArray(checks?.checks) || !Array.isArray(checks.contexts))
+          uncertain('policy-contexts-unreadable');
+        for (const check of checks.checks)
+          required.push(context(check.context, check.app_id === -1 ? null : check.app_id));
+        if (checks.contexts.some((name) => !checks.checks.some((check) => check.context === name)))
+          uncertain('policy-identity-unavailable');
+      }
+    } else if (branchData.protection?.enabled !== false) uncertain('classic-absence-unproven');
+    return { rules, details, classic, required };
+  };
+  const readContexts = async (policy) => {
+    const response = await run(buildGithubRequiredPolicyPlan(input, repository));
+    if (response?.status !== 0) uncertain('policy-snapshot-unreadable');
+    let raw;
+    try {
+      raw = JSON.parse(response.stdout);
+    } catch {
+      uncertain('policy-snapshot-unreadable');
+    }
+    const repo = raw?.data?.repository;
+    const pr = repo?.pullRequest;
+    if (
+      raw.errors ||
+      repo?.nameWithOwner?.toLowerCase() !==
+        `${repository.owner}/${repository.repository}`.toLowerCase() ||
+      pr?.number !== prNumber(input) ||
+      pr.headRefOid !== input.headSha ||
+      pr.baseRefName !== input.baseRef ||
+      repo.ref?.name !== input.baseRef
+    )
+      uncertain('policy-snapshot-changed');
+    if (
+      policy.classic === null &&
+      !(repo.viewerPermission === 'ADMIN' && repo.ref.branchProtectionRule === null)
+    )
+      uncertain('classic-absence-unproven');
+    if (policy.classic !== null && !repo.ref.branchProtectionRule?.id)
+      uncertain('classic-policy-conflict');
+    const commits = pr.commits?.nodes;
+    if (
+      !Array.isArray(commits) ||
+      commits.length !== 1 ||
+      commits[0]?.commit?.oid !== input.headSha
+    )
+      uncertain('policy-snapshot-changed');
+    const connection = commits[0].commit.statusCheckRollup?.contexts;
+    if (!Array.isArray(connection?.nodes) || !Number.isSafeInteger(connection.totalCount))
+      uncertain('policy-checks-incomplete');
+    if (connection.totalCount > connection.nodes.length)
+      fail('INVALID_PAYLOAD', 'provider returned a truncated check rollup', {
+        totalCount: connection.totalCount,
+        received: connection.nodes.length,
+      });
+    if (connection.totalCount !== connection.nodes.length) uncertain('policy-checks-incomplete');
+    return connection.nodes.map((check) => {
+      const name = check?.__typename === 'StatusContext' ? check.context : check?.name;
+      if (typeof name !== 'string' || name.length === 0) uncertain('policy-identity-unavailable');
+      if (check.__typename === 'StatusContext')
+        return { name: check.context, appId: null, kind: 'status' };
+      if (check.__typename === 'CheckRun')
+        return { name: check.name, appId: check.checkSuite?.app?.databaseId, kind: 'check' };
+      uncertain('policy-identity-unavailable');
+    });
+  };
+  try {
+    const before = await snapshot();
+    await readContexts(before);
+    const after = await snapshot();
+    const reported = await readContexts(after);
+    if (JSON.stringify(before) !== JSON.stringify(after))
+      return unavailable('policy-snapshot-changed');
+    const required = [
+      ...new Map(after.required.map((check) => [JSON.stringify(check), check])).values(),
+    ];
+    const missing = [];
+    for (const requirement of required) {
+      const matches = reported.filter((check) => check.name === requirement.name);
+      if (
+        matches.some(
+          (check) =>
+            check.kind === 'check' && !(Number.isSafeInteger(check.appId) && check.appId > 0),
+        )
+      )
+        uncertain('policy-identity-unavailable');
+      if (requirement.appId === null) {
+        if (new Set(matches.map((check) => `${check.kind}:${check.appId}`)).size > 1)
+          uncertain('policy-identity-ambiguous');
+        if (matches.length === 0) missing.push(requirement);
+      } else {
+        // A legacy status has no app identity; it cannot prove coverage of an app-bound name.
+        if (matches.some((check) => check.kind === 'status'))
+          uncertain('policy-identity-ambiguous');
+        if (!matches.some((check) => check.appId === requirement.appId)) missing.push(requirement);
+      }
+    }
+    return {
+      result: {
+        availability: 'verified',
+        repository: `${repository.owner}/${repository.repository}`,
+        number: prNumber(input),
+        headSha: input.headSha,
+        baseRef: input.baseRef,
+        required,
+        missing,
+      },
+      commands,
+    };
+  } catch (error) {
+    if (error?.code === 'INVALID_PAYLOAD') throw error;
+    return unavailable(error?.policyUnavailable ? error.message : 'policy-read-failed');
+  }
+}
+
 // The review-thread read pages two connections: `reviewThreads` and each thread's nested
 // `comments`. It runs its own cursor loop rather than `gh api --paginate` like the REST reads,
 // because gh's GraphQL pagination follows the one connection that declares `$endCursor`, cannot page

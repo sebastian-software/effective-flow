@@ -61,6 +61,7 @@ and workflow prose names keys only for its own step.
 | `pr-reviews-read`                    | forge read     | `number`                                                                                 | `limit`, `maxPages`                                                                                 | review list                                                | —                                                                                    |
 | `pr-list`                            | forge read     | —                                                                                        | `state`, `head`, `planPath`, `limit`, `maxPages`                                                    | pull-request list                                          | `state` default `open`; `planPath`: no bodies                                        |
 | `pr-status-read`                     | forge read     | `number`                                                                                 | `includeCheckIdentity`                                                                              | `headSha`, `baseRef`, `draft`, `mergeState`, `checks`      | —                                                                                    |
+| `pr-required-policy-read`            | forge read     | `number`, `headSha`, `baseRef`                                                           | —                                                                                                   | `availability`, `reason`, `required`, `missing`            | GitHub only; Forgejo returns unavailable.                                            |
 | `pr-checks-wait`                     | forge read     | `number`                                                                                 | `payload.timeoutMs`, `payload.timeoutMinutes`, `payload.intervalSeconds`, `payload.requiredOnly`    | `complete`, `timedOut`, `checkCount`, `checks`             | default wait 20 minutes                                                              |
 | `pr-draft-classify`                  | forge read     | `number`, `headSha`, `baseRef`                                                           | —                                                                                                   | `class`, `draft`, `readyTitle`, `appendixTrust`            | —                                                                                    |
 | `pr-create`                          | forge mutation | `payload.title`, `payload.body`, `payload.head`, `payload.base`                          | `payload.draft`, `visibility`                                                                       | pull-request record                                        | see list                                                                             |
@@ -123,3 +124,29 @@ Notes that need more than a phrase:
   `rejected` once with a closed `reason`, and a truncated listing admits nothing.
 - `review-create`: each `line` is a positive integer, and `side` is `LEFT` or `RIGHT` (default
   `RIGHT`).
+
+### Required policy evidence for a T3 checks wait
+
+`pr-required-policy-read` is a bounded, read-only exception to the optional-pending no-wake stop,
+not a merge precondition. `number` is the PR number, `headSha` its full 40-character SHA and
+`baseRef` the exact target branch from a fresh status read. `--apply` is rejected. Its
+operation-specific allow rule grants only this read.
+
+`data.result.availability: verified` includes the bound repository, PR number, head and base plus
+`required` and `missing` identity arrays (`name`, nullable numeric `appId`). Empty arrays are
+verified evidence, not a read failure. `availability: unavailable` includes a concise `reason` and
+never proves absence; unsupported providers, access failures, ambiguous identities, changed
+snapshots and incomplete policy all take this path. A truncated check rollup retains the status
+reader's `INVALID_PAYLOAD` error. `data.commands` lists the executed read plans.
+
+The GitHub adapter reads all active branch rules, inherited rules included, in at most ten pages
+of 100, and at most 100 required-check ruleset details. Each provider process has a ten-second
+limit within a thirty-second read budget. Only explicit empty bypass actors with
+active enforcement are supported. Classic protection requires admin enforcement and explicit
+check identities. Absence requires a structured `Branch not protected` 404 plus independent
+exact-ref GraphQL evidence (`branchProtectionRule: null`, authenticated `viewerPermission: ADMIN`)
+and branch REST `protection.enabled: false`; a generic 404 never qualifies. The adapter repeats
+policy reads and checks the exact PR head/base and repository around them. It compares the full
+reported rollup, completed checks included, using exact names and app ids; unknown or ambiguous
+same-name sources cannot prove absence. It never derives policy from workflow files or an empty
+required-check porcelain projection. Callers refresh this evidence on each applicable resume.

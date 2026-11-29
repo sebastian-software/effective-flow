@@ -76,6 +76,7 @@ import {
 } from './remote-tracker-forgejo-core.mjs';
 import {
   buildGithubCommandPlan,
+  readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
   buildGithubReviewThreadsPagePlan,
   buildReviewPayload,
@@ -198,6 +199,7 @@ const REMOTE_OPERATIONS = new Set([
   'pr-reviews-read',
   'pr-list',
   'pr-status-read',
+  'pr-required-policy-read',
   'pr-checks-wait',
   'pr-draft-classify',
   'pr-create',
@@ -8066,6 +8068,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
         field: 'includeCheckIdentity',
       });
     }
+    if (operation === 'pr-required-policy-read') {
+      prNumber(input);
+      requireString(input.baseRef, 'baseRef');
+      requireString(input.headSha, 'headSha');
+      if (!/^[a-f0-9]{40}$/i.test(input.headSha))
+        fail('INVALID_PAYLOAD', 'headSha must be a full SHA', { field: 'headSha' });
+      if (options.apply === true)
+        fail('INVALID_PAYLOAD', 'pr-required-policy-read rejects --apply');
+    }
     const repository = await resolveRepositoryInput(input, runner);
     if (operation === 'repository-resolve') {
       return {
@@ -8075,6 +8086,16 @@ export async function executeOperation(operation, input = {}, options = {}) {
         data: repository,
         dryRun: false,
       };
+    }
+    if (operation === 'pr-required-policy-read') {
+      const evidence =
+        repository.provider === 'github'
+          ? await readGithubRequiredPolicy(input, repository, runner)
+          : {
+              result: { availability: 'unavailable', reason: 'unsupported-provider' },
+              commands: [],
+            };
+      return { ok: true, operation, provider: repository.provider, data: evidence, dryRun: false };
     }
     const forgejoWait = operation === 'pr-checks-wait' && repository.provider === 'forgejo';
     const waitSettings = forgejoWait ? checksWaitSettings(input.payload ?? input) : undefined;
