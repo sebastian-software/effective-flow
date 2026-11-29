@@ -10,12 +10,12 @@ announcement and not linked from the parent thread; only its title was set.
 
 ## When a run needs its own thread
 
-A run needs its own top-level thread when its acceptance requires the executing thread to call
-`watch_pull_request`, end its turn and be woken later (a non-interactive `merge-gate` run, or an
-inline run that watches), or when it must start without the parent thread's watch or approval
-state.
+A run needs its own top-level thread when it must end its turn and be woken later by
+`watch_pull_request` (a non-interactive `merge-gate` run, or an inline run that watches) or by a
+delegate completion (see [classification wait timeout and resume](t3-delegation-transport-acceptance.md#classification-wait-timeout-and-resume)).
+It also needs its own thread when it must start without the observer thread's watch or approval state.
 
-Two other mechanisms cannot do this:
+Two other mechanisms cannot replace a top-level run:
 
 - `delegate_task` children never watch, even if the brief says to babysit.
 - A native sub-agent (Claude `Agent`) cannot end its turn and be woken later by a PR watch.
@@ -34,7 +34,7 @@ Print one visible line in the parent thread before launching. It names the run, 
 top-level thread, and the thread title. This line is required even when the maintainer did not ask
 for a new thread.
 
-The title follows `<tool> run <n> (<mode>) <owner/repo>#<pr>`, for example
+The title follows `<tool> run <n> (<mode>) <owner/repo>#<number>`, for example
 `merge-gate run 3 (non-interactive) sebastian-software/sf-test-repo#14`.
 
 ## Launch prompt
@@ -44,7 +44,7 @@ The launch prompt contains:
 - the parent thread's `link`, verbatim;
 - the skill build under test, as version and commit;
 - the run state and any no-answers instruction (for a non-interactive run);
-- the test PR;
+- the test issue or PR;
 - where the evidence goes (the issue or PR);
 - the request that the launched thread report its own `link` and its result.
 
@@ -134,7 +134,7 @@ on a branch meant to merge:
 Record the evidence on the issue or PR, as #635 did. For each run:
 
 - the thread link or links;
-- the PR;
+- the fixture issue or PR;
 - the run state (`interactive` or `non-interactive`) and the scenario under test;
 - the skill build (version and commit);
 - UTC timestamps of suspend, turn end, wake and result;
