@@ -863,6 +863,10 @@ run can push an unbounded number of commits onto someone's pull request.
      step performed it – Phase 1, Entry step 4 on a re-dispatch, this step's post-push or mismatch
      re-read, step 3's guard read, step 4, Phase 4, or the `host-pr-watch` pending or resume read. A `pr-checks-wait` result never supplies trigger (b)'s criterion or its
      `headSha`: it carries no `headSha` and keeps superseded runs.
+   - **Conflict-validation base.** Bind the current round's `pr-status-read` `baseRef` from the read
+     that called for the merge as `<validationBaseBranch>` unchanged for
+     `merge-gate-conflict-resolution`. Never substitute `delivery.baseBranch`, strip `origin/` or
+     normalize the name: a branch literally named `origin/topic` stays `origin/topic`.
    - **The ancestry check** uses that read's `headSha` and `baseRef` as `<base>`, runs rooted in
      `RUNTIME_STATE_ROOT` with ref operations only and no working tree, and runs only once the
      other conditions of trigger (b) hold, or, for steps 1 to 3, before the proof of trigger (c) or
