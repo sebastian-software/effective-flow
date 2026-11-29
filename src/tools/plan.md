@@ -1,7 +1,7 @@
 ---
-description: "Routes explicit issue references to {{SKILL:plan-issue}} and otherwise creates pure implementation plans in docs/plan/, without generating code or changing existing implementation files. Records the classified implementation workflow in the plan header, so the implementing run reads it from there."
-catalogHint: "Routes issue references to issue planning or writes an actionable local plan – without code – and can publish it."
-contextBudget: 804
+description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it. Records the recommended implementation workflow in the plan header."
+catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan."
+contextBudget: 824
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -19,9 +19,8 @@ You are the orchestrator for pure implementation planning.
 
 ## Goal
 
-This gateway delegates explicit issue references to `{{SKILL:plan-issue}}`; otherwise it creates an
-actionable, validated implementation plan in `<plan.dir>/` without code or implementation and
-recommends the appropriate follow-up workflow.
+Create an actionable, validated plan in `<plan.dir>/` without implementation, or hand off to
+`{{SKILL:plan-issue}}` according to the planning gateway. Recommend the follow-up workflow.
 
 ```lazy-include
 language-rules
@@ -73,7 +72,29 @@ the one that closes in front of the user. It emits its own next-step block.
 
 ```lazy-include
 plan-reference-routing
-when: the gateway classified the argument as an existing plan file and this run revises it
+when: the gateway classified the argument as an existing plan file, or the local issue path found one open local plan to offer for revision
+```
+
+```lazy-include
+plan-issue-local-source
+when: the gateway returned `issue` after the user chose Local plan file
+```
+
+```lazy-include
+issue-tracker
+when: the local issue source resolves the forge target
+```
+
+This forge-only read deliberately carries **no** deferred `tracker-target` pointer; external targets go to `{{SKILL:plan-issue}}`.
+
+```lazy-include
+issue-tracker-forge
+when: the local issue source needs the forge read operations
+```
+
+```lazy-include
+issue-planning-input
+when: the local issue source reads the issue and comments
 ```
 
 ```include
@@ -152,10 +173,15 @@ central-reasoning-delegation
 
 ### Phase 1: Scope and context
 
+If the gateway returned `issue`, run `plan-issue-local-source` before the steps below. Keep its
+parsed issue number and base OID; continue only if it returns usable planning input.
+
 1. Analyze the requirement thoroughly.
 2. Review existing plan files in `<plan.dir>/` to adopt structure and existing architecture decisions.
-3. Check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
-4. **Revision mode.** If the gateway returned source type `plan`, this run revises that existing
+3. Except for an `issue` source, check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
+4. **Revision mode.** If the local issue path found one open working-tree plan, use its exact path
+   and status and always send it through the Revision question below. Otherwise enter this step
+   only if the gateway returned source type `plan`: this run revises that existing
    plan file instead of writing a new one. Resolve the reference **after** the bulk migration of
    step 3 and against the post-migration file name — the gateway runs before that migration, so an
    earlier resolution would already be stale by the time Phase 3 writes.
@@ -167,7 +193,7 @@ central-reasoning-delegation
    plan is not implementing it, so a recommendation pointing at another workflow is expected here
    and must trigger neither a warning nor a confirmation round.
 
-   Enter revision mode **without asking** only when both hold: the reference was **exact**
+   Outside the local issue path, enter revision mode **without asking** only when both hold: the reference was **exact**
    (`data.exact`: a path or a file name) and the resolved plan carries the canonical open status.
    A legacy number or a title slug is a fuzzy match that can land far from the requirement at hand
    (`{{FLOW}} plan caching` resolves to an unrelated `2026-01-01-caching.md`), and a plan that is
@@ -175,7 +201,7 @@ central-reasoning-delegation
    path with the plan's title and status first, then ask exactly once:
 
 ```ask
-when: the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status
+when: an open working-tree plan matched the issue, the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status
 header: Revision
 question: Revise the resolved plan file in place, start a new plan, or stop?
 type: scored
@@ -188,6 +214,9 @@ options:
   - label: Abort
     description: End the run without changing any plan file
 ```
+
+For an open working-tree plan found by issue, explain before asking that only `Revise in place`
+continues; `New plan` also stops without writing, to avoid a second open plan for that issue.
 
 On a revision run:
 
@@ -273,6 +302,8 @@ On a revision run:
 
 5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception:
    <!-- spawn-site:plan/codebase-examination -->
+   For an `issue` source use only the retained base OID, with `git ls-tree`,
+   `git show '<oid>:<path>'` and `git grep <pattern> <oid>`; never examine the working tree as code context.
    - project structure
    - affected modules and files
    - existing architecture decisions
@@ -336,7 +367,7 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 <!-- Only for Recommended workflow: Documentation: -->
 **Doc category:** user-guide | developer-guide | operations | runbooks
 **Target path:** docs/<category>/<topic-slug>.md
-<!-- Only for plans written from one issue: -->
+<!-- For the local issue source or the unattended single-issue path: -->
 **Issue:** #<N>
 
 ## Requirement
@@ -447,7 +478,10 @@ Rules:
   Feature, Bugfix, Refactoring, or Documentation and name the appropriate skill in parentheses.
 - For a Documentation recommendation, place the matching German or English doc-category and
   target-path fields directly below it per `Doc categories`. Omit the HTML comment and the two
-  fields for the other workflows. Interactive runs also omit the Issue field and its comment.
+  fields for the other workflows. For an `issue` source, write exactly `**Issue:** #<N>` with the
+  retained issue number as the last header line. Do not start the file slug with `issue-<M>-` for
+  another issue. Other interactive runs add no Issue field and preserve any existing one on
+  revision. Omit the Issue template comment in all output.
 
 ### Phase 4: Gap analysis
 
@@ -564,7 +598,7 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
 ### Phase 7: Completion
 
 1. Write the plan file.
-2. Format only the new plan file if a formatter for Markdown is clearly configured; then rerun the Phase 5 mechanical check on the final file, now including the review placeholders.
+2. Format only the new plan file if a formatter for Markdown is clearly configured (an unattended run formats per `unattended-planning` "Completion" step 1 instead); then rerun the Phase 5 mechanical check on the final file, now including the review placeholders.
 3. **Publication.** When the `plan-publication` pointer below applies, run that contract, handing
    it the plan file's absolute and repository-relative paths, this run's state (`interactive` or
    `non-interactive`), and the calling workflow `plan`. Run the worktree-record exit self-check.

@@ -19,9 +19,9 @@ another purpose or status is `NOT_ELIGIBLE` (`plan-release-not-applicable`).
 
 1. **Condition 7, tolerated.** Every untracked entry is a listed path holding a regular file below
    real parent directories. A listed path with no entry is proven absent (`absentPaths`). Any other
-   untracked entry, an ignored entry under `plan.dir`, a kept `.effective-flow-release-*`
+   untracked entry, any ignored entry in the worktree, a kept `.effective-flow-release-*`
    quarantine or a hidden edit refuses with `NOT_ELIGIBLE` (condition 7). Every other condition
-   stays required. Other ignored files, such as hook caches, go with the worktree.
+   stays required.
 2. **Commit proofs, for every listed plan.** `commitOid` is a local commit whose only parent is
    `baseOid` and whose one change adds `path` with `blobOid`; `creationOid` is an ancestor of
    `baseOid`; `path` exists at neither. A re-publish on an assessed base move therefore releases

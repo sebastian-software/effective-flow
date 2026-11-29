@@ -1,7 +1,8 @@
 // The Forgejo half of the `remote-tracker` plan builder.
 //
 // `buildCommandPlan` in `remote-tracker-core.mjs` dispatches here for every provider that is not
-// `github`, so this file holds one `switch (operation)` and nothing else. Keeping it apart from
+// `github`, so this file holds one `switch (operation)` and the one payload mapping only this
+// provider spells (`normalizeForgejoChangedFile`). Keeping it apart from
 // the GitHub adapter is the point: the two forges disagree on wire formats, pagination and merge
 // payloads, and a change to one of them should be reviewable without reading the other.
 //
@@ -40,6 +41,53 @@ import {
 // Forgejo's default work-in-progress prefixes, which make a pull request a draft (see
 // `pr-mark-ready` below). `pr-draft-classify` strips the same prefixes to derive a ready title.
 export const WORK_IN_PROGRESS_PREFIX = /^(?:WIP:|\[WIP\])/i;
+
+// The prefix `tea pulls create --draft` writes, and the one `pr-update-title` with `keepDraft`
+// restores.
+export const DRAFT_TITLE_PREFIX = 'WIP: ';
+
+// The title as a draft title: every stacked default prefix and the whitespace after it removed,
+// then exactly one `WIP: ` prepended. A title that is nothing but prefixes is refused, because the
+// edit would leave an empty title behind the prefix.
+function draftTitle(title) {
+  let rest = title.trimStart();
+  for (let match; (match = rest.match(WORK_IN_PROGRESS_PREFIX)) !== null;) {
+    rest = rest.slice(match[0].length).trimStart();
+  }
+  if (rest.trim() === '') {
+    fail('INVALID_PAYLOAD', 'payload.title must not be empty', { field: 'payload.title' });
+  }
+  return `${DRAFT_TITLE_PREFIX}${rest}`;
+}
+
+// Gitea's `ChangedFile.status` (`services/convert` `ToChangedFile`) mapped onto the neutral set
+// `pr-merged-plan-evidence` judges: `added` and `renamed` keep their name, `changed` is `modified`
+// and `deleted` is `removed`; `copied`, `unchanged` and any other value become `unsupported`,
+// which rejects that candidate.
+const FORGEJO_FILE_STATUSES = Object.freeze({
+  added: 'added',
+  changed: 'modified',
+  renamed: 'renamed',
+  deleted: 'removed',
+});
+
+// One `ChangedFile` entry as `{ path, previousPath?, status }` with the neutral status above; an
+// empty `previous_filename` is no rename source, and an entry that is not an object with a string
+// `filename` is a malformed payload.
+export function normalizeForgejoChangedFile(item) {
+  if (item === null || typeof item !== 'object' || typeof item.filename !== 'string') {
+    fail('INVALID_PAYLOAD', 'provider returned a malformed changed-file entry');
+  }
+  return {
+    path: item.filename,
+    ...(typeof item.previous_filename === 'string' && item.previous_filename !== ''
+      ? { previousPath: item.previous_filename }
+      : {}),
+    status: Object.hasOwn(FORGEJO_FILE_STATUSES, item.status)
+      ? FORGEJO_FILE_STATUSES[item.status]
+      : 'unsupported',
+  };
+}
 
 // A thread write is built only on the evidence of a probe that read the forge's API description
 // and found the operation's route declared (see `review-thread-reply` below).
@@ -317,6 +365,17 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // bare branch name and a real `draft`, which is what `pr-list` reports for the same pull request.
     case 'pr-read':
       return teaApiReadPlan(repository, apiEndpoint(`pulls/${prNumber(input)}`));
+    // Class A: raw API JSON (`modules/structs.ChangedFile`). One page of a pull request's changed
+    // files, which `pr-merged-plan-evidence` pages itself against its own page bound; the forge may
+    // clamp `limit`, so the core compares the listed total with the payload's `changed_files`.
+    case 'pr-files-read':
+      return teaApiReadPlan(
+        repository,
+        forgejoPagedEndpoint(
+          apiEndpoint(`pulls/${prNumber(input)}/files`),
+          payloadInteger(input.page, 'page'),
+        ),
+      );
     // Class B: tea renderer output.
     case 'pr-comments-read':
       return mutationPlan('tea', [
@@ -381,7 +440,19 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // flag. On Forgejo the title **is** the draft state (see `pr-mark-ready` below), so a new title
     // without a work-in-progress prefix also takes a draft out of draft. A caller finishing a draft
     // therefore sends the final title through `pr-mark-ready` alone, so one edit does both.
-    case 'pr-update-title':
+    //
+    // `payload.keepDraft: true` is the opposite request: retitle and stay a draft. The adapter
+    // strips every default prefix from the requested title and prepends `WIP: `, the prefix
+    // `tea pulls create --draft` writes, so a caller never has to know that the title is the draft
+    // state. Like `pr-mark-ready`, the edit is not the verdict: `executeOperation` reads the pull
+    // request back once and fails unless the forge's own `draft` is `true`.
+    case 'pr-update-title': {
+      if (payload.keepDraft !== undefined && typeof payload.keepDraft !== 'boolean') {
+        fail('INVALID_PAYLOAD', 'payload.keepDraft must be a boolean', {
+          field: 'payload.keepDraft',
+        });
+      }
+      const title = publishedTitle(payload, input);
       return mutationPlan(
         'tea',
         [
@@ -390,11 +461,12 @@ export function buildForgejoCommandPlan(operation, input, repository) {
           String(prNumber(input)),
           ...teaTarget,
           '--title',
-          publishedTitle(payload, input),
+          payload.keepDraft === true ? draftTitle(title) : title,
         ],
         undefined,
         { expectsJson: false },
       );
+    }
     // Forgejo stores no draft flag. A pull request is a draft while its title starts with one of the
     // instance's `[repository.pull-request] WORK_IN_PROGRESS_PREFIXES` (default `WIP:,[WIP]`,
     // compared case-insensitively), and the API's `draft` field is computed from that title. tea
@@ -477,7 +549,10 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // a client-side setting rather than the account the forge attributes a write to. The two can
     // differ, and a caller that separates its own comments from a person's would then claim a
     // stranger's comment as its own.
-    // Class A: raw repository JSON; visibility uses the shared boolean-private normalizer.
+    // Class A: raw repository JSON (`modules/structs.Repository`). This is part (a) of the
+    // visibility read only: `executeOperation` classifies `private`, `internal` and
+    // `owner.visibility` and, for a public candidate, runs the anonymous proof in
+    // `remote-tracker-core.mjs` before it reports `public`.
     case 'repository-visibility-read':
       return teaApiReadPlan(repository, `repos/${owner}/${repo}`);
     case 'viewer-read':

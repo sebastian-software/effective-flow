@@ -360,6 +360,7 @@ test('initial pass publication guards both hard-link endpoints and cannot replac
       // The session pid and host the claim core records, never the helper's own pid.
       assert.deepEqual(written, {
         passId: written.passId,
+        delegationRoute: 'native',
         acquiredAt: NOW,
         pid: 4242,
         pidStartTime: null,

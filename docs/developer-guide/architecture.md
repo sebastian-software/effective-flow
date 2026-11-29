@@ -127,7 +127,10 @@ test writers, validators, and reviewers next to the include. Delegating to a nam
 mandatory; analysis and exploration delegation is the default at the workflow/tool orchestration
 level, with a narrow triviality exception. Only the orchestrator starts workers or analysis
 fan-out. Each worker is a leaf executor: it starts no child, never re-delegates its assignment or
-a write, and returns missing essential context to the orchestrator. The orchestrator launches a
+a write, and returns missing essential context to the orchestrator. It also starts no background
+command it would have to wait for, runs its commands in the foreground and returns `DONE` or
+`ABORT` only after every foreground call it made has returned; a command it expects to outlast the
+foreground limit stays unstarted and is named in its result as not run. The orchestrator launches a
 worker with zero inherited turns when supported, otherwise the smallest supported history, and
 provides a compact, self-contained handoff containing the objective, relevant artifact paths,
 scoped paths and ownership, execution and runtime-state roots for write-capable work, resolved
@@ -145,6 +148,18 @@ continuing that agent with `SendMessage` — and that resume is not a retry; `me
 Retry 1–3. Its receiver rule reads outcomes only from the resumed turn's final return, never from
 the interim keyword-less text. The shipped fragments name no harness tool or parameter: the build's
 harness leak guard fails the Codex and portable targets on `run_in_background`.
+
+The leaf rule against background commands has the same Claude Code reason: a sub-agent is not
+reliably woken by a background command it started, so it would hand its caller a keyword-less
+interim result. The foreground limit is the longest wait the host's foreground command call allows,
+with its per-call timeout raised to the maximum. A leaf expects a command to outlast it only from
+evidence such as project guidance, CI timings or an earlier cut-off of the same command; queue
+admission cannot be predicted. A call the host's timeout cuts off has returned, and the domain
+owner's states classify any surviving workload (`effective-delivery`'s `TIMEOUT` for a confirmed
+stop, `TERMINATION_UNCONFIRMED` otherwise). On Codex, continuing the same exec session after its
+yield time is the same foreground call: it is neither a background command nor a polling loop, and
+it has not returned while the session still runs. Hand-written sub-agent briefs follow the matching
+rule in [`t3-acceptance-runs.md`](t3-acceptance-runs.md).
 
 The mandate also keeps the orchestrator lean: it sends other substantive work to a sub-agent unless
 a tool's in-run rule binds it or the triviality exception applies. Three sites follow from that.
@@ -488,6 +503,19 @@ the dirty or detached harness checkout as immutable and creates a separate Effec
 delivery worktree from the refreshed configured base. The source and delivery receipts remain distinct, and neither may be
 substituted for the other.
 
+Two clean harness checkouts are the exception to "never switch": a harness branch with no commits
+beyond the base is adopted as the delivery branch, and a detached checkout or a clean checkout on
+the base branch gets its delivery branch created right before the first commit. The facts come from
+the read operation `worktree reuse-facts`, whose `branchSource` (`adopted`, `created`, `existing`)
+the caller passes in `reuseBase` and `authorize-execution` re-derives (accepting `existing` as is,
+refusing any other mismatch with `AUTHORITY_MISMATCH`) and records; both start at the fresh base
+OID, an adopted branch behind it through `merge --ff-only`, a created one through
+`switch --detach`; the checkout stays `harness-managed` without a
+lifecycle record. Where Effective Flow-created worktrees live is resolved by one helper, `worktree
+path-resolve`, with the machine-level base `EFFECTIVE_FLOW_WORKTREE_BASE_DIR` winning over the ADR
+keys ([Configuration](configuration.md#machine-level-worktree-base)). Both decisions are recorded in
+[Harness-dictated worktree locations](../adr/harness-dictated-worktree-locations.md).
+
 Effective Flow-created delivery, partial-diff and review-component worktrees have distinct receipts
 and may be cleaned up only after fresh ownership and state verification. Cleanup never targets or
 alters `RUNTIME_STATE_ROOT`, which is why local reports and memory survive component and delivery
@@ -523,13 +551,26 @@ For an `autopilot` plan source, `repository-visibility-read` recognizes private 
 both GitHub and Forgejo. On a private Forgejo repository a security blocker becomes a neutral
 appendix on a draft pull request, just as on private GitHub, instead of withholding the push.
 An unavailable or unknown visibility remains treated as public. The Forgejo capability follows
-the probed `tea api` transport; the shared normalizer reads the boolean `private` field.
+the probed `tea api` transport. A public Forgejo candidate (`private`, `internal` and owner
+visibility all public) is confirmed by an anonymous `curl` proof before the helper reports
+`public`; see the [remote tracker guide](../user-guide/remote-tracker.md#issue-buddy-and-repository-visibility).
+
+## Interactive planning gateway
+
+The [planning gateway](../../src/shared/plan-input-gateway.md) offers the issue/local/abort
+choice after classification and before tracker access for a single forge reference outside
+hidden mode. The local result stays in `plan`; it is not a new canonical source type or a
+workflow handoff. The local path and `plan-issue` share the
+[issue-input read, comment filters and stop rules](../../src/shared/issue-planning-input.md).
+The local path reads code at the fetched base OID and checks for a live planning claim without
+taking one. It writes the plan to the invocation checkout without modifying the issue or its
+labels. The unattended planning entry and ownership boundaries are unchanged.
 
 ## Delivery orchestration boundaries
 
 ## Issue Buddy runtime boundary
 
-Issue Buddy is an unattended workflow edge that judges trusted GitHub issues and delegates plan
+Issue Buddy is an unattended workflow edge that judges trusted GitHub, Forgejo and Gitea issues and delegates plan
 creation to a built-in planning worker. The orchestrator owns the pass, retry budget, report and
 publication authority; it never reads issue, comment, plan, or commit prose itself. Issue-derived
 content is confined to the delegated planning context and publication text is generated from fixed
@@ -545,7 +586,10 @@ lists); a pass whose plans were all published unchanged withdraws its `issue-pla
 after the helper's protected plan release (`worktree remove` with `publishedPlans`, anchored at
 `refs/effective-flow/released/<RECORD_ID>/<tree>`), and keeps it only while a plan is preserved: a
 kept worktree (`aborted`, reason `plan-preserved`) becomes removable once its plan is moved or
-discarded. The claims are the state helper's
+discarded, or under the helper proof
+`preserved-plan-superseded`: the base's Implemented archive copy of the same name holds every
+preserved byte, so the confirmed `cleanup apply` discards that one plan under the record lock and
+removes the worktree. The claims are the state helper's
 `planning-claim` group (`effective-flow-state-planning-claim-core.mjs`), shared with issue-sourced
 `autopilot`, which claims in `run-init` and releases in `run-close`, and with `plan-issue`. The
 loopback TCP mutation mutex covers only short local state work, never a fetch or forge call, and
@@ -625,6 +669,24 @@ knownOids}`, never fetching) serves the lazy `deliver-committed-range` route, wh
   operation only feeds one notice that committed work is excluded, and only when the configured base
   resolves to an `origin` remote-tracking ref and the checkout is attached to a non-base branch;
   otherwise the read fails and a failed read adds no notice.
+
+  The helper's read-only `publication-preflight` operation classifies the pull-request writer that
+  step 1.1 observed, with no Git access, runner, or state. Its payload carries `hostPolicy`
+  (`unrestricted` or `restricted`), `writer`, `source`, and optionally `head` and `base`. The writer
+  is `{kind: "provider-helper", probe}`, where `probe` is `null` only under `restricted` and
+  otherwise `{ok, code?, pullRequestCreate}`, or
+  `{kind: "host-tool", name, explicitHead, boundBranch}`; `source` is `{branch}`, with `null` for a
+  detached checkout. Without `head` and `base` the scope is `writer` and the head-dependent reasons
+  are not evaluated; with both it is `pair`. The result carries `status`
+  (`supported` or `unsupported`), `scope`, `reasons` in the fixed order `head-is-source-branch`,
+  `head-is-base`, `host-policy-restricted`, `helper-probe-failed`, `pull-request-create-unsupported`,
+  `host-tool-not-supported-by-pr`, `host-tool-no-explicit-head`, `host-tool-bound-to-other-branch`,
+  and `probeCode`, the helper's error code behind `helper-probe-failed`. Every host-tool writer is
+  unsupported, because `pr` publishes only through the provider helper's `pr-create`. The lazy
+  `deliver-publication-preflight` fragment owns the stop reports and the alternatives. The operation
+  has three call sites: step 1.1 in writer scope before the upstream check, step 3.3 in pair scope
+  with the derived head and the resolved base before any branch is created, and the resume path,
+  which runs the same observation and a pair-scope call for the record's branch before step 4.3.
 
 - `commit` owns only `git commit` for an already staged diff. It never selects, stages, unstages, or
   validates files. A delivery caller supplies a verified execution-location receipt, declared path
@@ -944,7 +1006,9 @@ pass is Quality-only.
 
 The shipped pilot runtime is a fourth dependency-free script subsystem. Its entry point, core,
 and protocol modules are copied byte-for-byte into every target, but all evidence belongs to the
-verified runtime root at `.effective-flow/model-tiering-pilot/`; none belongs in `src/`, `dist/`,
+verified runtime root at `.effective-flow/model-tiering-pilot/` and, for the helper's
+gate-observation capability files, `.effective-flow/pilot-observation-handles/`; none belongs in
+`src/`, `dist/`,
 the merge-gate behavioral-evaluation archive, or the tracked project-setup ADR. The protocol module
 is the executable authority for bounded schemas, limits, timing, aggregation, metrics, adoption
 gates, and enums. The build reconciles its policy projection with
@@ -1126,10 +1190,12 @@ Prose no longer replays the protocol, and a build guard rejects a direct write
 ([guard #176](build-system.md#guards)). The same helper owns the worktree lifecycle: `worktree`
 operations write the records and locks below `worktree-runs/`, and `cleanup plan|apply` removes
 worktrees and legacy runtime state, each selected item bound to a per-item digest. A guard rejects
-a prose removal of that state too. `setup` can write 80 non-destructive or bounded rules, in four
-families (twenty-five runtime-state helper operations including `commit create`, `review
-open-report`, `review write-report`, `worktree record-init|transition|inspect|resume-check`, `cleanup plan`, `ledger init|append|reconcile`, `presence register|refresh|list|release` and `planning-claim key|acquire|release|list`, `config-resolve resolve|no-ci-policy|conflict-validation|review-fix-validation`, the 47 read-only `remote-tracker` operations (`pr-acceptance-sources` also writes its private no-clobber review snapshot; an allow-listed read also removes the input file it names below `.effective-flow/remote-tracker/inputs/`), and `conflict-validation ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan`), into the untracked `.claude/settings.local.json` through `harness allow-rules`
-([Configuration](configuration.md#claude-code-allow-rules)). Stage 1 relies on the rule alone, with
+a prose removal of that state too. `setup` can write one rule for each non-destructive or bounded helper operation, in four
+families (the runtime-state helper operations including `commit create`, `review
+open-report`, `review write-report`, `worktree record-init|transition|inspect|resume-check|path-resolve|path-prepare|reuse-facts`, `cleanup plan`, `ledger init|append|reconcile`, `presence register|refresh|list|release` and `planning-claim key|acquire|release|list`, `config-resolve resolve|no-ci-policy|conflict-validation|review-fix-validation`, the read-only `remote-tracker` operations, among them `issue-acceptance-criteria` (`pr-acceptance-sources` also writes its private no-clobber review snapshot; an allow-listed read also removes the input file it names below `.effective-flow/remote-tracker/inputs/`), and `conflict-validation ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan`), into the untracked `.claude/settings.local.json` through `harness allow-rules`
+([Configuration](configuration.md#claude-code-allow-rules); the full rule list is `RULE_ENTRIES` in
+[`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs), described by family in
+[`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md)). Stage 1 relies on the rule alone, with
 no PreToolUse hook: the helper rejects any argv beyond its two operation tokens, which closes the
 extra-argument gap that the
 [allowlist evidence](claude-code-allowlist-evidence.md) found in a rule's trailing `*`, and

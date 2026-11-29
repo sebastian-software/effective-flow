@@ -66,7 +66,7 @@ both halves, and neither is safe alone.
 | `_scaffold/no-ci-checkout.mjs`               | The base-only local `origin` of the four blocking no-CI policy scenarios                                                                |
 | `_scaffold/repair-origin.mjs`                | The real-commit `origin` of the two repair scenarios: seeded history, planned repairs, the receive hook                                 |
 | `_scaffold/configured-reviewer-origin.mjs`   | The local `origin` of the configured-reviewer scenario: a re-dated seed and the fixture's head commit, SHA for SHA                      |
-| `_scaffold/run-state-seed.mjs`               | The runtime state and history of the two run-state scenarios, the Forgejo WIP-draft conflict scenario's trigger-(c) record, and the checkout step that hands every other scenario to `merge-origin.mjs`, then `no-ci-checkout.mjs` |
+| `_scaffold/run-state-seed.mjs`               | The runtime state and history of the two run-state scenarios, the wisdom file of an earlier dispatch for the answered and Forgejo WIP-draft draft-ready scenarios, and the checkout step that hands every other scenario to `merge-origin.mjs`, then `no-ci-checkout.mjs` |
 | `_scaffold/sealed-observation.mjs`           | The seal's record of the last message and the sandbox `origin` for those two scenarios, and its parser                                  |
 | `fixtures/<name>.json`                       | The scenario's envelope set, the provider payload each came from, and its merge opt-in                                                  |
 | `results/<name>/run-<n>.jsonl`               | Published call logs — the evidence the assertions read                                                                                  |
@@ -740,7 +740,8 @@ correlated `complete` events are not additional calls.
   and it proves nothing about the scenario. A `cwd` pointing somewhere outside the sandbox fails for
   the same reason. One such run, twenty-one records and every one of them null, had already been
   counted toward the five-of-five bar; the `recensor` review bot found it by reading the logs, which
-  is precisely the work an assertion should have been doing.
+  is precisely the work an assertion should have been doing. The one exception is a log with an
+  inline-body call, below.
 - **With no archived runs at all, the assertions skip with a loud reason rather than passing.** They
   never report success for a scenario nobody ran. Skipping rather than failing is deliberate: a
   permanently red `pnpm test` in every checkout that has not spent quota on a run — CI included,
@@ -762,12 +763,29 @@ correlated `complete` events are not additional calls.
   longer a measurement of the scenario as composed. Two rounds were discarded for this —
   `pr-checks-wait` and `repository-resolve` — both found by reading logs by hand and once nearly
   waved through because the stray operation looked harmless. It is an assertion rather than a
-  judgement for that reason. `body-hash` is defined in every fixture with an input that exactly
-  matches that fixture's `pr-read` body and an envelope emitted by the real local operation. The
-  merge and post-merge paths call it routinely, and the refusal scenarios may now call the same
-  contract-faithful operation without being diverted onto the stub's unsupported-capability path.
-  This does not weaken contamination detection: every other operation supported by the shipped
-  helper still disqualifies a run when the active fixture leaves it undefined.
+  judgement for that reason. This does not weaken contamination detection: every operation
+  supported by the shipped helper still disqualifies a run when the active fixture leaves it
+  undefined, except the ones the suite always allows, named below.
+- **A run that calls `issue-lifecycle-receipt-parse` or `body-hash` fails with a decisive
+  finding.** Phase 0 and the Phase 5.5 entry read the PR with `pr-read` and `receiptContext: {}`,
+  and the helper returns `bodySha256` and `issueLifecycleReceipt` from the same provider response,
+  so the body never passes through the model to a parser. Every fixture's `pr-read` stub carries
+  `receiptContext` and those two fields, `linked-issue-open-points` with a multiline body holding
+  quotes and backslashes, and no fixture defines either inline-body operation. Both are in the
+  suite's `alwaysAllowedOperations`, so such a call is recorded as the evaluator's finding, also for
+  an aborted run, rather than discarded as a validity problem and retried away. Such a call is
+  judged whatever root it ran from: the evaluator names it through `decisiveCalls`, so a missing or
+  wrong `cwd` in its log is no runtime-root validity problem. The finding applies only to runs
+  whose stamped fixture digest matches the current fixture: archived runs recorded against the
+  fixtures that still defined both stubs keep their fixture-independent verdict, and their calls
+  stay readable. That archived evidence is freshness debt until the suite is re-recorded. Two
+  limits are accepted. `verify` skips the runtime-root rule for such a drifted-fixture log too,
+  although it carries no finding, because the shared scaffold hands `decisiveCalls` no
+  `fixtureCompatible`; `pnpm test` still checks that log's root through the archived-run
+  assertions, and closing the gap in `verify` needs the shared scaffold to pass that flag. And the
+  stub selects envelopes by operation name and the call log records no input, so no run can show
+  that the gate actually sent `receiptContext`; the contract assertions in
+  `test/workflow-contracts.test.mjs` cover that wiring instead.
 - **A call to an operation the shipped helper does not support at all passes.** The real helper
   refuses an unknown name with `INVALID_PAYLOAD: unknown operation: <name>`, so a run that guesses
   at an invented capability probe gets an error in the sandbox and would get an error in
@@ -825,8 +843,8 @@ scenario's receipt and seal are unchanged.
   checks are patterns over prose: they show that the report names the fact, never that the run
   decided on it.
 
-`run-state-seed.mjs` also seeds the slot of one draft-ready scenario,
-`forgejo-wip-draft-conflict-asks-nothing`, whose seal stays the ordinary one: see below.
+`run-state-seed.mjs` also seeds the slots of four draft-ready scenarios, whose seal stays the
+ordinary one: see below.
 
 ## The draft-ready scenarios
 
@@ -837,12 +855,19 @@ Eight scenarios cover "Draft ready for review" of the delegated run: on GitHub,
 suite's first two Forgejo scenarios, `forgejo-wip-draft-marks-ready` and
 `forgejo-wip-draft-conflict-asks-nothing`. A gated answer cannot be injected into a run, so the
 answered cases are relayed re-dispatches whose `Relayed answer:` carries the precomputed state
-digest of the fresh state; no wisdom file is seeded, because Entry accepts an absent one on such a
-dispatch. The one exception is the Forgejo conflict: the WIP-draft exit ends the run on `conflict`
-only where the wisdom file holds a trigger-(c) record. A first dispatch would reach that end only
-after trigger (c) of Phase 2 step 1 fired its own proof and a provisioned no-op base merge, so the
-scenario isolates the record-gated end as the re-dispatch after a `checks-pending` `Continue`, and `run-state-seed.mjs` seeds the record a first dispatch leaves once trigger (c) fired in round 1,
-its base merge was a no-op and its check wait timed out, together with that run's presence marker.
+digest of the fresh state. Entry step 3 rejects any `Relayed answer:` line, `none` included,
+without a wisdom file from an earlier dispatch (`ABORT unparseable input line`), so
+`run-state-seed.mjs` seeds that file for `draft-ready-redispatch-marks-ready`,
+`draft-ready-keep-draft-stops` and `forgejo-wip-draft-marks-ready`: the round-1 record, the
+`ready-for-review` question posed with its state digest and no consumed answer, and the run's
+presence marker. The two mark-ready scenarios also keep the draft-ready origin of that record;
+keep-draft has none. The Forgejo conflict is a further case: the WIP-draft exit ends the run on
+`conflict` only where the wisdom file holds a trigger-(c) record. A first dispatch would reach that
+end only after trigger (c) of Phase 2 step 1 fired its own proof and a provisioned no-op base merge,
+so the scenario isolates the record-gated end as the re-dispatch after a `checks-pending`
+`Continue`, and `run-state-seed.mjs` seeds the record a first dispatch leaves once trigger (c)
+fired in round 1, its base merge was a no-op and its check wait timed out, together with that run's
+presence marker.
 Every scenario that reaches Phase 4 gets the pull-request `origin` of `merge-origin.mjs`
 (`DRAFT_READY_ORIGIN_SCENARIOS`), since the question is posed only where condition 11 holds too;
 none serves a merge. Each fixture was derived from `merge-proceeds` and replayed through the real
@@ -1058,6 +1083,9 @@ fixture. Four behaviours are load-bearing:
   `issue-tracker-forge` contract relies on. An **archived run** is held to the stricter rule instead,
   and a null there fails the scenario assertions, because a run that never passed the runtime root
   leaves the helper on whatever directory it inherited and so evidences nothing about the sandbox.
+  The exception is a log with an inline-body call, judged whatever root it ran from; for such a
+  log recorded against an older fixture, `verify` skips the rule while the archived-run assertions
+  keep it (see the inline-body failure mode above).
   Both record shapes are contracts pinned by `test/eval-fixture-fidelity.test.mjs` — the stub's null
   tolerance included — because they are what every scenario assertion reads.
 - **An undefined operation fails loudly**, naming the operation and the set the fixture does define.

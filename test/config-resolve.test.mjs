@@ -1556,6 +1556,7 @@ const RETIRED_CASES = [
     stops: ['prReview.bots', 'prReview.botWaitMinutes', 'prReview.maxRounds'],
   },
   { tool: 'retro', stops: [] },
+  { tool: 'focus', stops: [] },
   { tool: 'plan', stops: [], unknown: true },
 ];
 
@@ -1607,7 +1608,7 @@ for (const { tool, mode, stops, reports = [], unknown = false } of RETIRED_CASES
   });
 }
 
-test('retro is a known read-only caller: it resolves configured values, acts on no retired row, and carries no unknown-tool', async (t) => {
+test('retro and focus are known read-only callers: each resolves configured values, acts on no retired row, and carries no unknown-tool', async (t) => {
   const { root } = plainDirectory(t);
   write(
     root,
@@ -1619,13 +1620,16 @@ test('retro is a known read-only caller: it resolves configured values, acts on 
       'prReview.bots': 'copilot',
     }),
   );
-  const data = await resolved({ cwd: root, tool: 'retro' });
-  assert.equal(data.values['language.chat'].value, 'de');
-  assert.deepEqual(data.values['skills.include'].items, ['humanizer', 'distill']);
-  const retired = Object.fromEntries(data.retired.map((entry) => [entry.key, entry.action]));
-  assert.equal(retired['worktree.baseBranch'], 'none');
-  assert.equal(retired['prReview.bots'], 'none');
-  assert.equal(codes(data).includes('unknown-tool'), false);
+  for (const tool of ['retro', 'focus']) {
+    const data = await resolved({ cwd: root, tool });
+    assert.equal(data.values['language.chat'].value, 'de', tool);
+    assert.deepEqual(data.values['skills.include'].items, ['humanizer', 'distill'], tool);
+    for (const key of ['worktree.baseBranch', 'prReview.bots']) {
+      const entry = data.retired.find((row) => row.key === key);
+      assert.equal(entry?.action, 'none', `${tool} ${key}`);
+    }
+    assert.equal(codes(data).includes('unknown-tool'), false, tool);
+  }
 });
 
 test('retired rows: deliver reports worktree.completion and never stops on it', async (t) => {
@@ -3387,6 +3391,33 @@ test('conflict-validation: a quick row the base carries identically is confirmed
   const unrelated = await conflictValidation({ cwd: root, tool: 'merge-gate', baseRef: 'main' });
   assert.equal(unrelated.conflictValidation.baseComparison, 'equal');
   assert.equal(unrelated.conflictValidation.ceiling, 'quick');
+});
+
+// Invariant: baseRef is an exact remote-tracking branch name; a literal `origin/topic` must not
+// be stripped to `topic` when the two refs carry different configuration commits.
+test('conflict-validation: preserves a slash-containing literal base branch name', async (t) => {
+  const { root } = policyRepository(t, { [CONFLICT_VALIDATION]: 'quick' });
+  const topic = git(root, 'rev-parse', 'HEAD');
+  write(root, SETUP_ADR, setupDocument({ [CONFLICT_VALIDATION]: 'full' }));
+  git(root, 'add', SETUP_ADR);
+  git(root, 'commit', '--quiet', '-m', 'origin topic setup');
+  const originTopic = git(root, 'rev-parse', 'HEAD');
+  git(root, 'update-ref', 'refs/remotes/origin/topic', topic);
+  git(root, 'update-ref', 'refs/remotes/origin/origin/topic', originTopic);
+  write(root, SETUP_ADR, setupDocument({ [CONFLICT_VALIDATION]: 'quick' }));
+
+  const plain = await conflictValidation({ cwd: root, tool: 'merge-gate', baseRef: 'topic' });
+  assert.equal(plain.conflictValidation.baseComparison, 'equal');
+  assert.equal(plain.conflictValidation.ceiling, 'quick');
+
+  const literal = await conflictValidation({
+    cwd: root,
+    tool: 'merge-gate',
+    baseRef: 'origin/topic',
+  });
+  assert.equal(literal.conflictValidation.baseComparison, 'mismatch');
+  assert.equal(literal.conflictValidation.reason, 'base-blob-mismatch');
+  assert.equal(literal.conflictValidation.ceiling, 'full');
 });
 
 // Invariant: a PR head cannot lower its own conflict validation: a `quick` row only on the head,

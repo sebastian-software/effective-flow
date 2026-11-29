@@ -5,6 +5,9 @@
 //   worktree transition   {cwd, executionRoot, recordId, from, to, reason, sessionId, branch?,
 //                          workflow?, fetchedHeadOid?, release?, adoption?, visibility?}
 //   worktree inspect      {cwd, executionRoot, sessionId?}
+//   worktree path-resolve {cwd, purpose, sessionId, group?}
+//   worktree path-prepare {cwd, purpose, sessionId, group?}
+//   worktree reuse-facts  {cwd, executionRoot, baseRef, localBaseBranch, visibility}
 //   worktree remove       {cwd, executionRoot, sessionId, recordIds, integrationRoot?,
 //                          publishedPlans?}
 //   cleanup plan          {cwd, executionRoot, decisions?}
@@ -32,6 +35,22 @@
 // base directories come from the configuration resolver (`config-resolve-core.mjs`); registration,
 // branch, tip and status come from Git. A record's identity fields are compared against these facts
 // and never trusted as input.
+//
+// `worktree path-resolve` computes the one path the purpose table requires,
+// `<base>/<repo>/<SESSION_ID><suffix>` (`<base>/<repo>/<SESSION_ID>/<group>` for `apply-review`),
+// from the base `resolveBases` derives: EFFECTIVE_FLOW_WORKTREE_BASE_DIR from `deps.env`, else the
+// configured key, else the default, with that closed source and its diagnostics; a base outside
+// `.effective-flow/` must already exist (WORKTREE_BASE_INVALID). `worktree path-prepare`
+// re-derives the same result and creates the missing parent directories: below `.effective-flow/`
+// through the runtime-state guard, elsewhere after the trust checks of `path-trust-core.mjs` on the
+// base's resolution chain and on every segment below it, and probes the leaf's parent with a
+// directory it removes again. Neither ever creates the leaf, which must not exist, and neither
+// falls back to another base after a refusal.
+//
+// `worktree reuse-facts` reads the facts of a linked or harness-native checkout that decide how a
+// reused harness worktree obtains its delivery branch (`worktree-reuse-facts-core.mjs`). It
+// fetches the base ref and the HEAD branch's upstream first, which updates only remote-tracking
+// refs, and writes nothing else.
 //
 // Records live at `<cwd>/.effective-flow/worktree-runs/<RECORD_ID>.json` with the exact version 1
 // key set `build-run-core.mjs` checks with `exact()` (RECORD_KEYS), plus `cleanupRunId` and
@@ -99,7 +118,7 @@
 // publication, with `path` directly under the canonical `plan.dir` (`planDirectory`). Under the
 // record lock and before any write, condition 7 accepts exactly the listed paths as untracked
 // regular files (or proven absent: `absentPaths`) and still refuses every other untracked entry, a
-// kept quarantine, a hidden edit and an ignored entry under `plan.dir`; every listed commit must
+// kept quarantine, a hidden edit and any ignored entry in the planning worktree; every listed commit must
 // have the single parent `baseOid`, add exactly `path` with `blobOid`, and `baseOid` must descend
 // from `creationOid` (`provenPublication`). The present plans are then released through a
 // quarantine and anchored at `refs/effective-flow/released/<RECORD_ID>/<tree>`
@@ -107,17 +126,35 @@
 // conditions, without tolerance, guard the claim and removal. A refusal before that write
 // (NOT_ELIGIBLE, PLAN_NOT_RELEASED with a reason of PLAN_RELEASE_REASONS, and `quarantinePath`
 // when a held entry could not be put back) leaves the record `active` and every byte in place.
-// Independently, every `issue-planning` removal fails condition 7 on an ignored entry under
-// `plan.dir` (`ignoredPlanEntries`), so a gitignored plan is never deleted without the release.
+// Independently, every `issue-planning` removal fails condition 7 on any ignored entry in the
+// worktree (`ignoredPlanEntries`), so a gitignored plan is never deleted without the release.
 //
 // The same cleanup-only flag admits an `issue-planning` record that Issue Buddy kept `aborted` with
 // reason `plan-preserved` (PRESERVED_PLAN_REASON, `preservedPlanRelease`): condition 1 accepts
 // that status for it, and every other condition stays required. Its worktree still holding the
-// untracked preserved plan fails condition 7, so cleanup never discards a plan: once the user moved
-// or discarded the plan, the record is an ordinary `worktree:` item removed after confirmation, a
-// fully gone one through the gone route. A released (`cleanup-ready` or `cleanup-failed`)
-// `issue-planning` record whose worktree is gone, e.g. after a failed record deletion, takes the gone
-// route too, also when its temporary branch is already deleted.
+// untracked preserved plan fails condition 7, and so does any ignored entry in
+// an `issue-planning` worktree (`ignoredPlanEntries`: `git status` never lists it and a removal would
+// delete it with no copy), on every path to a removal. Once the user moved or discarded the plan, the record
+// is an ordinary `worktree:` item removed after confirmation, a fully gone one through the gone
+// route. While the plan is there, cleanup discards it only under the superseded-plan proof
+// (SUPERSEDED_PLAN_PROOF, `supersededPlanProof`), which never deletes bytes the base cannot give
+// back: condition 7 is the record's only failed condition, only through a non-empty status; that
+// status holds exactly one untracked regular file `<plan.dir>/<name>` with an UNATTENDED_PLAN_NAME
+// name and no ignored entry; the local `refs/remotes/origin/<base>` commit
+// (no fetch) holds `<plan.dir>/archive/<name>` as a regular blob with exactly one canonical status
+// line, Implemented; and the preserved copy either is an open plan the archive completes
+// (`planCompletionMismatch` of `build-run-core.mjs`, valid UTF-8 on both sides, `completion-prefix`)
+// or its raw blob is a recorded post-image of either path in the base history (`blob-history`). A
+// failed proof leaves the record blocked with `supersededPlan: {reason}` (SUPERSEDED_PLAN_REASONS);
+// a held one makes it a `worktree:` item with `proof`, its evidence, `conditions: []` and
+// `waivedConditions: [7]`, whose digest also binds the plan and archive blobs and the match, never
+// the base commit, and whose apply value is `{itemDigest, proof}`. Only the cleanup callers waive
+// condition 7, never `evaluateEligibility`. Under the lock the claim re-derives the proof, and
+// `discardSupersededPlan` discards exactly that file through a quarantine before the ordinary
+// removal; a refusal before the quarantine rename restores the pre-claim record (`restored: true`).
+// A released (`cleanup-ready` or `cleanup-failed`) `issue-planning` record whose worktree is gone,
+// e.g. after a failed record deletion, takes the gone route too, also when its temporary branch is
+// already deleted.
 //
 // A record file `readRecord` reports invalid is the `invalid-record:<RECORD_ID>` class of `cleanup
 // plan` and `cleanup apply` (`assessInvalidRecord`), never a `worktree:` entry. Its proofs come
@@ -134,14 +171,27 @@
 // a root or input error (INVALID_ROOT, INVALID_INPUT, RUNTIME_STATE_UNSAFE) or a PREVIEW_MISMATCH
 // before the first write ends the whole call. `cleanup apply` items are `worktree:`,
 // `invalid-record:` (together at most MAX_RECORD_IDS), `branch:` (at most MAX_BRANCH_ITEMS),
-// `legacy:` and `config:`.
+// `legacy:` and `config:`; each value is the bare `itemDigest`, a `branch:` item's
+// `{itemDigest, proof, proofCommit}` and a proven `worktree:` item's `{itemDigest, proof}`.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { lstat, mkdir, open, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rmdir,
+  stat,
+  unlink,
+} from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import process from 'node:process';
 import { isDeepStrictEqual } from 'node:util';
 import { isSafeBaseRef, resolveConfiguration } from './config-resolve-core.mjs';
 import {
@@ -172,6 +222,7 @@ import {
 import {
   HOST_PATTERN,
   OPERATION_KEYS,
+  StateError,
   StateOutcome,
   TOKEN_PATTERN,
   UNKNOWN_HOST,
@@ -205,7 +256,6 @@ import {
   realParents,
   releaseIo,
 } from './effective-flow-state-ledger-core.mjs';
-import { UNATTENDED_PLAN_NAME } from './plan-lint-core.mjs';
 import { VISIBILITY_VALUES } from './remote-tracker-shared-core.mjs';
 import {
   BRANCH_PROOFS,
@@ -215,7 +265,14 @@ import {
   branchTipProof,
   verifyBranchProof,
 } from './pr-delivery-git-core.mjs';
-import { nonTerminalBuildRunBranches } from './build-run-core.mjs';
+import {
+  canonicalPlanStatusLines,
+  nonTerminalBuildRunBranches,
+  planCompletionMismatch,
+} from './build-run-core.mjs';
+import { resolutionChain, systemAccounts, untrustedNode } from './path-trust-core.mjs';
+import { UNATTENDED_PLAN_NAME, classifyPlanText } from './plan-lint-core.mjs';
+import { ReuseFactsError, deriveReuseFacts } from './worktree-reuse-facts-core.mjs';
 
 export const RECORDS_DIR = 'worktree-runs';
 export const RECORD_SCHEMA_VERSION = 1;
@@ -489,6 +546,32 @@ export const BRANCH_IN_USE_FILES = Object.freeze([
   'rebase-apply/head-name',
   'BISECT_START',
 ]);
+// The superseded-plan proof of `cleanup plan` and `cleanup apply` (see the header). The plan's
+// proofs share one budget, min(SUPERSEDED_PLAN_PROOF_BUDGET_MS, what is left of DEFAULT_DEADLINE_MS
+// − BRANCH_PROOF_BUDGET_MS), so the branch proofs after them keep their full budget.
+export const SUPERSEDED_PLAN_PROOF = 'preserved-plan-superseded';
+export const SUPERSEDED_PLAN_PROOF_BUDGET_MS = 30_000;
+// The closed vocabulary of a blocked record's `supersededPlan.reason`, in evaluation order: the
+// first failing check is reported; a failed or timed-out Git call at any step is
+// `proof-unavailable`.
+export const SUPERSEDED_PLAN_REASONS = Object.freeze([
+  'hidden-mode',
+  'base-unavailable',
+  'dirty-entries',
+  'not-plan-file',
+  'unsafe-plan-file',
+  'archive-missing',
+  'archive-not-implemented',
+  'content-diverged',
+  'proof-unavailable',
+]);
+const MAX_PLAN_BYTES = 512 * 1024;
+// A `plan.dir` the proof accepts: relative, with no pathspec, shell or pattern metacharacter.
+const PLAN_DIR_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
+const IMPLEMENTED_STATUS_LINE =
+  /^\*\*(?:Plan status:\*\* Implemented|Planungsstatus:\*\* Umgesetzt)$/;
+const OPEN_STATUS_LINE =
+  /^\*\*(?:Plan status:\*\* Not implemented|Planungsstatus:\*\* Nicht umgesetzt)$/;
 const DEFAULT_BRANCH_PREFIX = 'effective-flow';
 const DEFAULT_BASE_BRANCH = 'main';
 const MAX_IN_USE_FILE_BYTES = 1024 * 1024;
@@ -498,7 +581,18 @@ const PROBE_FLAGS = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRO
 const OWNER_FLAGS = PROBE_FLAGS;
 
 // The filesystem calls the core makes for locks and probes, injectable as `deps.fs`.
-const DEFAULT_FS = Object.freeze({ lstat, mkdir, open, readdir, realpath, rmdir, unlink });
+const DEFAULT_FS = Object.freeze({
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rmdir,
+  stat,
+  unlink,
+});
 
 // ---------------------------------------------------------------------------------------------
 // Small helpers
@@ -792,9 +886,65 @@ export async function openRoots(context, input) {
   return { cwd, common, worktrees, executionRoot: execution.canonical ?? execution.path };
 }
 
-// The base directories of the purpose table and the configuration locator step, from the
-// configuration resolver. A configured value that is set but invalid is INVALID_STATE.
+// The machine-level worktree base: an absolute directory that wins over both configured keys, so no
+// machine path has to enter a repository. The helper cannot tell which settings scope set it.
+export const WORKTREE_BASE_ENV = 'EFFECTIVE_FLOW_WORKTREE_BASE_DIR';
+// The closed source of a resolved base.
+export const BASE_SOURCES = Object.freeze(['environment', 'configuration', 'default']);
+// The diagnostics a resolved base may carry; each names the configured `key` it concerns.
+export const BASE_DIAGNOSTICS = Object.freeze([
+  'configured-base-differs',
+  'configured-base-invalid',
+]);
+// The configuration key behind each base of the purpose table.
+const BASE_KEYS = Object.freeze({
+  worktree: 'worktree.baseDir',
+  applyReview: 'applyReview.worktree.baseDir',
+});
+const INVALID_BASE = Symbol('invalid-base');
+
+// Throws a StateError whose envelope carries `details` beside `code` and `message`.
+function refuse(code, message, details) {
+  const error = new StateError(code, message);
+  error.envelopeDetails = details;
+  throw error;
+}
+
+// EFFECTIVE_FLOW_WORKTREE_BASE_DIR from the injected environment: null when unset, empty or blank,
+// else the absolute path it names. Any other value is WORKTREE_BASE_INVALID, never a fallback.
+function environmentBase(deps) {
+  const value = deps.env?.[WORKTREE_BASE_ENV];
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return null;
+  }
+  if (!isText(value) || !path.isAbsolute(value)) {
+    refuse('WORKTREE_BASE_INVALID', `${WORKTREE_BASE_ENV} must be an absolute directory path`, {
+      variable: WORKTREE_BASE_ENV,
+      reason: 'not-absolute',
+    });
+  }
+  return path.resolve(value);
+}
+
+// The configured base of `key` resolved against `cwd`: null when unset or empty, INVALID_BASE when
+// set but invalid.
+function configuredBase(context, config, key) {
+  const entry = config.values[key];
+  if (!entry) return null;
+  if (entry.state !== 'set') return INVALID_BASE;
+  const value = typeof entry.value === 'string' ? entry.value : entry.raw;
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  if (!isText(value) || value.includes('\0')) return INVALID_BASE;
+  return path.resolve(context.cwd, value);
+}
+
+// The base directories of the purpose table (`worktree`, `applyReview`), each one's source of
+// BASE_SOURCES, the diagnostics, and the configuration locator step. Precedence: the environment
+// base, the configured key, the default. Without the environment base, a configured value that is
+// set but invalid is INVALID_STATE; with it, that value is the `configured-base-invalid` diagnostic,
+// and one that differs from it is `configured-base-differs`.
 async function resolveBases(context, deps) {
+  const environment = environmentBase(deps);
   let config;
   try {
     config = await resolveConfiguration(
@@ -804,22 +954,28 @@ async function resolveBases(context, deps) {
   } catch (error) {
     fail('INVALID_STATE', `the configuration cannot be resolved: ${error?.message ?? error}`);
   }
-  const base = (key) => {
-    const entry = config.values[key];
-    if (!entry) return path.resolve(context.cwd, DEFAULT_BASE_DIR);
-    if (entry.state !== 'set') fail('INVALID_STATE', `${key} is invalid`);
-    const value = typeof entry.value === 'string' ? entry.value : entry.raw;
-    if (typeof value !== 'string' || value.trim() === '') {
-      return path.resolve(context.cwd, DEFAULT_BASE_DIR);
+  const bases = { locatorStep: config.source.step, sources: {}, diagnostics: [] };
+  for (const [name, key] of Object.entries(BASE_KEYS)) {
+    const configured = configuredBase(context, config, key);
+    if (environment !== null) {
+      if (configured === INVALID_BASE) {
+        bases.diagnostics.push({ code: 'configured-base-invalid', key });
+      } else if (configured !== null && configured !== environment) {
+        bases.diagnostics.push({ code: 'configured-base-differs', key, configured });
+      }
+      bases[name] = environment;
+      bases.sources[name] = 'environment';
+    } else if (configured === INVALID_BASE) {
+      fail('INVALID_STATE', `${key} is invalid`);
+    } else if (configured !== null) {
+      bases[name] = configured;
+      bases.sources[name] = 'configuration';
+    } else {
+      bases[name] = path.resolve(context.cwd, DEFAULT_BASE_DIR);
+      bases.sources[name] = 'default';
     }
-    if (!isText(value) || value.includes('\0')) fail('INVALID_STATE', `${key} is invalid`);
-    return path.resolve(context.cwd, value);
-  };
-  return {
-    worktree: base('worktree.baseDir'),
-    applyReview: base('applyReview.worktree.baseDir'),
-    locatorStep: config.source.step,
-  };
+  }
+  return bases;
 }
 
 // The `plan.dir` of the configuration `resolveBases` reads (default DEFAULT_PLAN_DIR), as a
@@ -876,6 +1032,312 @@ async function requiredLocation(context, bases, record) {
   }
   const leaf = `${session}${PURPOSE_SUFFIXES[record.purpose] ?? ''}`;
   return { exact: await canonicalOrSelf(context.fs, path.join(bases.worktree, repo, leaf)) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// worktree path-resolve and worktree path-prepare
+
+// A filesystem-safe component name below an `apply-review` session directory.
+export const GROUP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+// The errno codes of a mkdir a sandbox or a missing permission denies.
+const DENIED_ERRNOS = Object.freeze(['EACCES', 'EPERM', 'EROFS']);
+
+function requirePathTarget(input) {
+  if (!PURPOSES.includes(input.purpose)) {
+    fail('INVALID_INPUT', `purpose must be one of ${PURPOSES.join(', ')}`);
+  }
+  const sessionId = requireSessionId(input.sessionId);
+  if (input.purpose === 'apply-review') {
+    if (typeof input.group !== 'string' || !GROUP_NAME_PATTERN.test(input.group)) {
+      fail('INVALID_INPUT', `group must match ${GROUP_NAME_PATTERN.source}`);
+    }
+  } else if (input.group !== undefined) {
+    fail('INVALID_INPUT', 'group is only valid for purpose apply-review');
+  }
+  return { purpose: input.purpose, sessionId, group: input.group ?? null };
+}
+
+// The node at `target`, or null when nothing is there (a component on the way that is no directory
+// counts as nothing; the segment walk refuses that component itself).
+async function lstatOrNull(fs, target) {
+  try {
+    return await fs.lstat(target);
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
+    fail('UNSAFE_TARGET', `cannot inspect ${target}: ${error?.code ?? error?.message}`);
+  }
+}
+
+// The deepest existing ancestor-or-self of `target`.
+async function existingPrefix(fs, target) {
+  let current = target;
+  while ((await lstatOrNull(fs, current)) === null) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return current;
+}
+
+// The resolved worktree path of `target`: the base of its purpose with its source and diagnostics,
+// the leaf, the missing parent directories in creation order, and the guard `path-prepare` applies.
+// The base's existing prefix is canonical, so the leaf equals the canonical path `record-init`
+// requires once the worktree exists.
+async function resolveWorktreePath(context, bases, target) {
+  const { fs } = context;
+  const name = target.purpose === 'apply-review' ? 'applyReview' : 'worktree';
+  const source = bases.sources[name];
+  const requested = bases[name];
+  const key = BASE_KEYS[name];
+  const leaf =
+    target.purpose === 'apply-review'
+      ? [path.basename(context.cwd), target.sessionId, target.group]
+      : [
+          path.basename(context.cwd),
+          `${target.sessionId}${PURPOSE_SUFFIXES[target.purpose] ?? ''}`,
+        ];
+  // Decided on the requested path, so a link below `.effective-flow/` meets the runtime-state
+  // guard that refuses it instead of the trust checks of its target.
+  const guard = isBelow(path.join(context.cwd, RUNTIME_STATE_DIR), path.join(requested, ...leaf))
+    ? 'runtime-state'
+    : 'path-trust';
+  // A base outside `.effective-flow/` must exist, whether the variable or the configured key names
+  // it: the helper creates only the segments below it.
+  if (source === 'environment' || (source === 'configuration' && guard === 'path-trust')) {
+    let info = null;
+    try {
+      info = await fs.stat(requested);
+    } catch {
+      // Reported below.
+    }
+    if (!info?.isDirectory()) {
+      const named = source === 'environment' ? WORKTREE_BASE_ENV : key;
+      refuse('WORKTREE_BASE_INVALID', `${named} names no existing directory`, {
+        ...(source === 'environment' ? { variable: WORKTREE_BASE_ENV } : { key }),
+        path: requested,
+        reason: info ? 'not-a-directory' : 'missing',
+      });
+    }
+  }
+  const anchor = await existingPrefix(fs, requested);
+  const anchorReal = await canonical(fs, anchor);
+  if (anchorReal === null) {
+    refuse('WORKTREE_PATH_UNTRUSTED', `${anchor} cannot be resolved`, {
+      path: anchor,
+      reason: 'unresolvable',
+    });
+  }
+  const base = path.join(anchorReal, path.relative(anchor, requested));
+  const worktreePath = path.join(base, ...leaf);
+  const parent = path.dirname(worktreePath);
+  const parents = [];
+  for (let current = parent; (await lstatOrNull(fs, current)) === null;) {
+    parents.unshift(current);
+    const up = path.dirname(current);
+    if (up === current) break;
+    current = up;
+  }
+  return {
+    base,
+    source,
+    worktreePath,
+    parents,
+    guard,
+    diagnostics: bases.diagnostics.filter((entry) => entry.key === key),
+    requested,
+  };
+}
+
+// The named refusal of a directory creation a sandbox or a missing permission denied.
+function sandboxDenied(target, base, code) {
+  refuse(
+    'WORKTREE_SANDBOX_DENIED',
+    `creating ${target} was denied (${code}): allow writes below ${base} in the user-scope host settings the configuration guide names for ${WORKTREE_BASE_ENV}`,
+    { path: target, base, reason: code },
+  );
+}
+
+// Below `.effective-flow/`: each missing parent through the runtime-state guard, then the guard of
+// the leaf itself, exactly as the prose applied it before each `mkdir` and before `git worktree add`.
+// A creation the guard's `mkdir` reports as denied is WORKTREE_SANDBOX_DENIED, as elsewhere.
+async function prepareRuntimeStateParents(context, resolved) {
+  const created = [];
+  for (const directory of resolved.parents) {
+    const absent = (await lstatOrNull(context.fs, directory)) === null;
+    try {
+      await ensureGuardedDirectory(context, directory);
+    } catch (error) {
+      const code = error?.code === 'WRITE_FAILED' ? error.cause?.code : undefined;
+      if (DENIED_ERRNOS.includes(code)) sandboxDenied(directory, resolved.base, code);
+      throw error;
+    }
+    if (absent) created.push(directory);
+  }
+  await assertDirectoryChain(context.cwd, path.dirname(resolved.worktreePath));
+  await guardTarget(context, resolved.worktreePath);
+  return created;
+}
+
+// Elsewhere: every directory consulted resolving the base's existing prefix (links and their
+// directories included) must pass `untrustedNode`; every segment below it down to the leaf's parent
+// must be a real directory, not a link, passing the same check, and a missing one is created with
+// mode 0700 and checked after creation.
+async function prepareTrustedParents(context, resolved, deps) {
+  const { fs } = context;
+  const accounts = deps.accounts ?? systemAccounts();
+  const uid =
+    deps.uid !== undefined
+      ? deps.uid
+      : typeof process.getuid === 'function'
+        ? process.getuid()
+        : null;
+  const untrusted = (target, reason, message) =>
+    refuse('WORKTREE_PATH_UNTRUSTED', `${target} ${message}`, { path: target, reason });
+  const trust = async (target, info) => {
+    const reason = await untrustedNode(info, accounts, uid);
+    if (reason) untrusted(target, reason, `fails the trust check (${reason})`);
+  };
+  const anchor = await existingPrefix(fs, resolved.requested);
+  let chain;
+  try {
+    chain = await resolutionChain(fs, anchor);
+  } catch (error) {
+    untrusted(anchor, 'unresolvable', `cannot be resolved: ${error?.code ?? error?.message}`);
+  }
+  for (const directory of new Set([...chain.directories, chain.resolved])) {
+    await trust(directory, await fs.lstat(directory));
+  }
+  const leafParent = path.dirname(resolved.worktreePath);
+  const segments = [];
+  for (let current = leafParent; isBelow(chain.resolved, current);) {
+    segments.unshift(current);
+    current = path.dirname(current);
+  }
+  if (!(await fs.lstat(chain.resolved)).isDirectory()) {
+    untrusted(chain.resolved, 'not-a-directory', 'is not a directory');
+  }
+  // The chain walk must land where `realpath` did; anything else means the tree moved under us.
+  if (leafParent !== chain.resolved && segments.length === 0) {
+    untrusted(chain.resolved, 'unresolvable', 'no longer resolves to the base');
+  }
+  const created = [];
+  for (const segment of segments) {
+    let info = await lstatOrNull(fs, segment);
+    if (info === null) {
+      try {
+        await fs.mkdir(segment, { mode: 0o700 });
+        created.push(segment);
+      } catch (error) {
+        if (DENIED_ERRNOS.includes(error?.code)) sandboxDenied(segment, resolved.base, error.code);
+        if (error?.code !== 'EEXIST') {
+          fail('WRITE_FAILED', `cannot create ${segment}: ${error?.code ?? error?.message}`);
+        }
+      }
+      info = await fs.lstat(segment);
+    }
+    if (info.isSymbolicLink()) untrusted(segment, 'symlink', 'is a symbolic link');
+    if (!info.isDirectory()) untrusted(segment, 'not-a-directory', 'is not a directory');
+    await trust(segment, info);
+  }
+  return created;
+}
+
+// Proves that `git worktree add` may create the leaf: a uniquely named directory is created in the
+// leaf's parent and removed again, below `.effective-flow/` after the runtime-state guard. Existing
+// parents a sandbox makes read-only are WORKTREE_SANDBOX_DENIED here, before anything else ran.
+async function probeLeafParent(context, resolved) {
+  const parent = path.dirname(resolved.worktreePath);
+  const probe = path.join(parent, `.effective-flow-probe-${randomBytes(8).toString('hex')}`);
+  if (resolved.guard === 'runtime-state') await guardTarget(context, probe);
+  try {
+    await context.fs.mkdir(probe, { mode: 0o700 });
+  } catch (error) {
+    if (DENIED_ERRNOS.includes(error?.code)) sandboxDenied(parent, resolved.base, error.code);
+    fail('WRITE_FAILED', `cannot write below ${parent}: ${error?.code ?? error?.message}`);
+  }
+  try {
+    await context.fs.rmdir(probe);
+  } catch (error) {
+    fail('WRITE_FAILED', `cannot remove the probe ${probe}: ${error?.code ?? error?.message}`);
+  }
+}
+
+function publicPath(cwd, target, resolved, extra = {}) {
+  const { requested, ...result } = resolved;
+  return { runtimeStateRoot: cwd, ...target, ...result, ...extra };
+}
+
+// `worktree path-resolve`: reads only.
+export async function pathResolve(input, deps) {
+  const context = prepare('worktree path-resolve', input, deps);
+  const target = requirePathTarget(input);
+  await requireRootSyntax(input.cwd);
+  const { cwd } = await resolveRoot(context, input.cwd);
+  const resolved = await resolveWorktreePath(context, await resolveBases(context, deps), target);
+  return publicPath(cwd, target, resolved);
+}
+
+// `worktree path-prepare`: re-derives the `path-resolve` result, creates its missing parents,
+// requires the leaf to be absent (WORKTREE_PATH_EXISTS) and its parent writable (a probe directory,
+// WORKTREE_SANDBOX_DENIED). `created` lists what this call created.
+export async function pathPrepare(input, deps) {
+  const context = prepare('worktree path-prepare', input, deps);
+  const target = requirePathTarget(input);
+  await requireRootSyntax(input.cwd);
+  const { cwd } = await resolveRoot(context, input.cwd);
+  const resolved = await resolveWorktreePath(context, await resolveBases(context, deps), target);
+  const created =
+    resolved.guard === 'runtime-state'
+      ? await prepareRuntimeStateParents(context, resolved)
+      : await prepareTrustedParents(context, resolved, deps);
+  if ((await lstatOrNull(context.fs, resolved.worktreePath)) !== null) {
+    refuse('WORKTREE_PATH_EXISTS', `${resolved.worktreePath} already exists`, {
+      path: resolved.worktreePath,
+    });
+  }
+  await probeLeafParent(context, resolved);
+  return publicPath(cwd, target, resolved, { created });
+}
+
+// `worktree reuse-facts`: fetches the base ref and the HEAD branch's upstream in the linked
+// `executionRoot`, then returns the facts and their `branchSource`. The main checkout is no reused
+// worktree, so it is INVALID_ROOT.
+export async function reuseFacts(input, deps) {
+  const context = prepare('worktree reuse-facts', input, deps);
+  for (const key of ['executionRoot', 'baseRef', 'localBaseBranch', 'visibility']) {
+    if (!Object.hasOwn(input, key)) fail('INVALID_INPUT', `${key} is required`);
+  }
+  const { cwd, executionRoot } = await openRoots(context, input);
+  if (executionRoot === cwd) {
+    fail('INVALID_ROOT', 'executionRoot must be a linked or harness checkout, not the main one');
+  }
+  for (const key of ['baseRef', 'localBaseBranch']) {
+    if (!isText(input[key], 256)) fail('INVALID_INPUT', `${key} must be a non-empty string`);
+  }
+  let facts;
+  try {
+    facts = await deriveReuseFacts(
+      {
+        baseRef: input.baseRef,
+        localBaseBranch: input.localBaseBranch,
+        visibility: input.visibility,
+        fetch: true,
+      },
+      {
+        git: (args, { env, timeoutMs, processGroup } = {}) =>
+          runGit(context, executionRoot, ['-c', 'core.fsmonitor=false', ...args], {
+            env: env === undefined ? context.env : { ...context.env, ...env },
+            timeoutMs,
+            processGroup,
+          }),
+        environment: deps.env ?? process.env,
+      },
+    );
+  } catch (error) {
+    if (error instanceof ReuseFactsError) fail(error.code, error.message);
+    throw error;
+  }
+  return { runtimeStateRoot: cwd, executionRoot, ...facts };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1211,8 +1673,8 @@ export async function deferSignals(deps, recordId, fn) {
 // an index entry of the worktree, of any purpose, whose skip-worktree or assume-unchanged bit
 // hides bytes that neither its index nor HEAD holds, or such entries that cannot be established
 // (`hiddenChanges`): `git status` never compares their working tree. For purpose `issue-planning`
-// an ignored entry under `plan.dir`, or one that cannot be established, fails condition 7 of those
-// callers as well (`ignoredPlanEntries`): `git status` never lists a gitignored plan.
+// any ignored entry in the worktree, or an unverified ignored-entry scan, fails condition 7 of
+// those callers as well (`ignoredPlanEntries`).
 //
 // `mergeGateRelease` is the cleanup-only release of a `merge-gate` record, passed only by `cleanup
 // plan` and the item recompute, pre-lock gone gate and claim of `cleanup apply`, never by `worktree
@@ -1591,34 +2053,49 @@ async function hiddenWorktreeEntries(context, roots, root) {
   }
 }
 
-// Whether `plan.dir` (`planDirectory`) of the proven `issue-planning` worktree of `record` holds
-// an ignored untracked entry (`ignoredPathsAt` for `[plan.dir]`: a file directly under it, below a
-// nested ignored directory, or a file in place of one of its parents; for plan directory `.` any
-// ignored entry of the worktree): `[plan.dir]` when it does, else empty. `git status` never lists
-// such a plan, while `git worktree remove` deletes it. Empty for every other purpose; null when it
-// cannot be established (an invalid `plan.dir`, a listing Git or the file system fails). Only for a
-// worktree whose common directory is proven ours.
-async function ignoredPlanEntries(context, roots, record) {
+// All ignored entries of a proven issue-planning worktree, independent of plan.dir so retries
+// still protect files in a former plan directory. Empty for other purposes; null on scan failure.
+async function ignoredPlanningWorktreeEntries(context, record) {
   if (record.purpose !== 'issue-planning') return [];
-  const planDir = await planDirectory(context);
-  if (planDir === null) return null;
-  if (planDir === '.') {
-    const listed = await guardedGit(
-      context,
-      record.worktreePath,
-    )(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']);
-    if (!gitOk(listed)) return null;
-    return asBuffer(listed.stdout).length > 0 ? ['.'] : [];
-  }
-  try {
-    return await ignoredPathsAt(
-      { root: record.worktreePath, paths: [planDir] },
-      { runner: selectionRunner(context, roots, [record.worktreePath]) },
-    );
-  } catch (error) {
-    if (error instanceof DeliverySelectionError) return null;
-    throw error;
-  }
+  const status = await guardedGit(
+    context,
+    record.worktreePath,
+  )(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching']);
+  const entries = gitOk(status) ? porcelainEntries(status.stdout) : null;
+  if (entries === null) return null;
+  return entries
+    .filter((entry) => entry.code === '!!')
+    .map((entry) => entry.path)
+    .sort();
+}
+
+// The facts condition 7 of `evaluateEligibility` reads for the proven worktree of `record`: `clean`
+// (an empty `git status`) and the removal-only `quarantineRetained`, `ignoredEndpoints`,
+// `hiddenChanges` and `ignoredPlanEntries`. Only for a worktree whose common directory is proven ours.
+async function conditionSevenFacts(context, roots, record) {
+  const target = record.worktreePath;
+  const status = await guardedGit(
+    context,
+    target,
+  )(['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none']);
+  return {
+    clean: gitOk(status) && asBuffer(status.stdout).length === 0,
+    quarantineRetained: await retainsQuarantine(context.fs, target),
+    ignoredEndpoints: await ignoredLedgerEndpoints(context, roots, record),
+    hiddenChanges: await hiddenWorktreeEntries(context, roots, target),
+    ignoredPlanEntries: await ignoredPlanningWorktreeEntries(context, record),
+  };
+}
+
+// The removal-time condition-7 facts of `facts` that fail, by name; empty when condition 7 holds.
+function failedConditionSevenFacts(facts) {
+  return [
+    ...(facts.clean ? [] : ['clean']),
+    ...(facts.quarantineRetained ? ['quarantineRetained'] : []),
+    ...(facts.ignoredEndpoints?.length === 0 ? [] : ['ignoredEndpoints']),
+    ...(facts.ignoredPlanEntries?.length === 0 ? [] : ['ignoredPlanEntries']),
+    ...(facts.hiddenChanges?.length === 0 ? [] : ['hiddenChanges']),
+  ];
 }
 
 // The tolerated condition-7 status of a plan release (`publishedPlans`, see the header) in the
@@ -1738,22 +2215,11 @@ export async function gatherFacts(
     toplevel = top === null ? null : await canonical(fs, top);
     facts.headOnBranch =
       (await line(['symbolic-ref', '-q', 'HEAD'])) === `refs/heads/${record.branch}`;
-    if (tolerated === null) {
-      const status = await inWorktree([
-        'status',
-        '--porcelain',
-        '--untracked-files=all',
-        '--ignore-submodules=none',
-      ]);
-      facts.clean = gitOk(status) && asBuffer(status.stdout).length === 0;
-    } else {
+    Object.assign(facts, await conditionSevenFacts(context, roots, record));
+    if (tolerated !== null) {
       facts.planRelease = await toleratedStatus(context, inWorktree, target, tolerated);
       facts.clean = facts.planRelease !== null;
     }
-    facts.quarantineRetained = await retainsQuarantine(fs, target);
-    facts.ignoredEndpoints = await ignoredLedgerEndpoints(context, roots, record);
-    facts.ignoredPlanEntries = await ignoredPlanEntries(context, roots, record);
-    facts.hiddenChanges = await hiddenWorktreeEntries(context, roots, target);
   }
   facts.branchTip = await branchTip(context, record.branch);
   const commit = await runGit(context, context.cwd, [
@@ -1797,6 +2263,297 @@ export async function gatherFacts(
     facts.releaseProof = await mergeGateReleaseProof(context, facts, record);
   }
   return facts;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The superseded-plan proof
+
+// Whether cleanup derives the superseded-plan proof for a record (see the header): the
+// preserved-plan release admits it, its worktree is present and proven ours, condition 7 is its
+// only failed condition and it has no blocker. A known ignored entry alongside a non-empty status
+// is reported by the proof's own `dirty-entries` rule; an unavailable scan never admits the proof.
+// `mergeGateRelease` is the caller's cleanup-only flag, as `preservedPlanRelease` takes it.
+function supersededPlanApplies(facts, { conditions, blockers }, mergeGateRelease) {
+  return (
+    preservedPlanRelease(facts, mergeGateRelease) &&
+    facts.commonDirMatches === true &&
+    facts.gone !== true &&
+    conditions.length === 1 &&
+    conditions[0] === 7 &&
+    blockers.length === 0 &&
+    facts.ignoredPlanEntries !== null &&
+    failedConditionSevenFacts(facts)
+      .filter((fact) => fact !== 'ignoredPlanEntries')
+      .join() === 'clean'
+  );
+}
+
+// The configuration of a cleanup call, or null when it cannot be resolved.
+async function cleanupConfiguration(context, deps) {
+  try {
+    return await resolveConfiguration(
+      { cwd: context.cwd, tool: 'cleanup' },
+      { runner: context.runner, env: deps.env },
+    );
+  } catch {
+    return null;
+  }
+}
+
+// `plan.dir` of `config` (default DEFAULT_PLAN_DIR) without a leading `./` or a trailing `/`, or
+// null when it is invalid or outside PLAN_DIR_PATTERN.
+function supersededPlanDirectory(config) {
+  const entry = configEntry(config, 'plan.dir');
+  if (entry.state === 'unset') return DEFAULT_PLAN_DIR;
+  if (entry.state !== 'set') return null;
+  const value = entry.value.replace(/^\.\//, '').replace(/\/+$/, '');
+  return PLAN_DIR_PATTERN.test(value) ? value : null;
+}
+
+// The repository-wide inputs of the proof, read once per call without a fetch: `{planDir, baseRef,
+// baseCommit}`, the commit of the local `refs/remotes/origin/<baseRef>` (`deliveryConfiguration`),
+// or `{reason}`: `hidden-mode`, `base-unavailable` (no configuration, no safe base ref or no such
+// local ref, an invalid `plan.dir`) or `proof-unavailable`.
+async function supersededPlanInputs(git, tracking, deps) {
+  const config = await cleanupConfiguration(git, deps);
+  if (tracking.timedOut) return { reason: 'proof-unavailable' };
+  if (config === null) return { reason: 'base-unavailable' };
+  if (config.visibility === 'hidden') return { reason: 'hidden-mode' };
+  const delivery = await deliveryConfiguration(git, deps, config);
+  if (tracking.timedOut) return { reason: 'proof-unavailable' };
+  const planDir = supersededPlanDirectory(config);
+  if (!delivery?.baseRef || planDir === null) return { reason: 'base-unavailable' };
+  const resolved = await runGit(git, git.cwd, [
+    '--no-replace-objects',
+    'rev-parse',
+    '--verify',
+    '-q',
+    `refs/remotes/origin/${delivery.baseRef}^{commit}`,
+  ]);
+  const baseCommit = gitOk(resolved) ? gitStdout(resolved).trim() : null;
+  if (baseCommit !== null && OID_PATTERN.test(baseCommit)) {
+    return { planDir, baseRef: delivery.baseRef, baseCommit };
+  }
+  if (resolved?.error || resolved?.timedOut || resolved?.status !== 1) {
+    return { reason: 'proof-unavailable' };
+  }
+  return { reason: 'base-unavailable' };
+}
+
+// The raw blob OID of `content`, hashed without filters and without writing an object, or null.
+async function rawBlobOid(git, content) {
+  const result = await runGit(git, git.cwd, ['hash-object', '--no-filters', '--stdin'], {
+    stdin: content,
+  });
+  const oid = gitOk(result) ? gitStdout(result).trim() : null;
+  return oid !== null && OID_PATTERN.test(oid) ? oid : null;
+}
+
+// The plan file at `planPath` below the proven worktree `root`, read once: every directory down to
+// it is a real directory inside `root` (no symbolic link), and the file is regular, read without
+// following a link within MAX_PLAN_BYTES; its raw blob OID is hashed from those same bytes.
+// `{state: 'ok', identity, content, blob}`, `missing`, `unsafe`, or `git-failed`.
+async function readPlanFile(context, git, root, planPath) {
+  const { fs } = context;
+  let directory = root;
+  for (const segment of planPath.split('/').slice(0, -1)) {
+    directory = path.join(directory, segment);
+    try {
+      const info = await fs.lstat(directory);
+      if (!info.isDirectory() || info.isSymbolicLink()) return { state: 'unsafe' };
+    } catch (error) {
+      return { state: error?.code === 'ENOENT' ? 'missing' : 'unsafe' };
+    }
+  }
+  if ((await canonical(fs, directory)) !== directory) return { state: 'unsafe' };
+  const read = await readBoundedFile(fs, path.join(root, planPath), MAX_PLAN_BYTES);
+  if (read.state === 'missing') return { state: 'missing' };
+  if (read.state !== 'ok') return { state: 'unsafe' };
+  const blob = await rawBlobOid(git, read.content);
+  if (blob === null) return { state: 'git-failed' };
+  return { state: 'ok', identity: read.identity, content: read.content, blob };
+}
+
+// The entries of `git status --porcelain=v1 -z` as `{code, path}` (a rename or copy consumes its
+// source field), or null when the output is malformed.
+function porcelainEntries(buffer) {
+  const fields = asBuffer(buffer).toString('utf8').split('\0');
+  if (fields.pop() !== '') return null;
+  const entries = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (field.length < 4 || field[2] !== ' ') return null;
+    const code = field.slice(0, 2);
+    entries.push({ code, path: field.slice(3) });
+    if (/[RC]/.test(code)) index += 1;
+  }
+  return entries;
+}
+
+// The blob of exactly one regular-file entry at `archivePath` in an `ls-tree -z` listing, else null
+// (absent, a symbolic link, a gitlink, a tree).
+function archiveBlob(result, archivePath) {
+  const entries = gitStdout(result).split('\0').filter(Boolean);
+  if (entries.length !== 1) return null;
+  const entry = entries[0].match(/^(?:100644|100755) blob ([0-9a-f]+)\t([^]*)$/);
+  return entry && entry[2] === archivePath && OID_PATTERN.test(entry[1]) ? entry[1] : null;
+}
+
+// Whether a recorded post-image of `git log --raw -z` is `blob`.
+function recordsPostImage(result, blob) {
+  return gitStdout(result)
+    .split('\0')
+    .map((field) => field.replace(/^\n+/, ''))
+    .some((field) => field.startsWith(':') && field.slice(1).split(' ')[3] === blob);
+}
+
+// The superseded-plan proof of `record`, for one that `supersededPlanApplies` admits, with the
+// `inputs` of `supersededPlanInputs`: `{ok: true, evidence, identity}`, or `{ok: false, reason}`
+// with the first failing reason of SUPERSEDED_PLAN_REASONS. It writes nothing. `git` is the proof's
+// Git context (`branchGitContext`): GIT_NO_REPLACE_OBJECTS=1, and in `cleanup plan` its budget.
+async function supersededPlanProof(context, git, record, inputs) {
+  if (inputs.reason) return { ok: false, reason: inputs.reason };
+  const refused = (reason) => ({ ok: false, reason });
+  const unavailable = refused('proof-unavailable');
+  const { planDir, baseRef, baseCommit } = inputs;
+  const status = await guardedGit(
+    git,
+    record.worktreePath,
+  )([
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--untracked-files=all',
+    '--ignored=matching',
+    '--ignore-submodules=none',
+  ]);
+  const entries = gitOk(status) ? porcelainEntries(status.stdout) : null;
+  if (entries === null) return unavailable;
+  const changed = entries.filter((entry) => entry.code !== '!!');
+  if (
+    changed.length !== 1 ||
+    changed[0].code !== '??' ||
+    entries.some((entry) => entry.code === '!!')
+  ) {
+    return refused('dirty-entries');
+  }
+  const planPath = changed[0].path;
+  const name = planPath.slice(planDir.length + 1);
+  if (
+    !planPath.startsWith(`${planDir}/`) ||
+    name.includes('/') ||
+    !UNATTENDED_PLAN_NAME.test(name)
+  ) {
+    return refused('not-plan-file');
+  }
+  const preserved = await readPlanFile(context, git, record.worktreePath, planPath);
+  if (preserved.state === 'git-failed') return unavailable;
+  if (preserved.state !== 'ok') return refused('unsafe-plan-file');
+  const archivePath = `${planDir}/archive/${name}`;
+  const listing = await runGit(git, git.cwd, [
+    '--no-replace-objects',
+    'ls-tree',
+    '-z',
+    '--full-tree',
+    baseCommit,
+    '--',
+    archivePath,
+  ]);
+  if (!gitOk(listing)) return unavailable;
+  const archive = archiveBlob(listing, archivePath);
+  if (archive === null) return refused('archive-missing');
+  const size = await gitLine(git, git.cwd, ['--no-replace-objects', 'cat-file', '-s', archive]);
+  if (size === null) return unavailable;
+  if (Number(size) > MAX_PLAN_BYTES) return refused('archive-not-implemented');
+  const read = await runGit(git, git.cwd, ['--no-replace-objects', 'cat-file', 'blob', archive]);
+  if (!gitOk(read)) return unavailable;
+  const archived = asBuffer(read.stdout);
+  const archivedText = archived.toString('utf8');
+  const archivedLines = canonicalPlanStatusLines(archivedText);
+  if (
+    classifyPlanText(archivedText).status !== 'implemented' ||
+    archivedLines.length !== 1 ||
+    !IMPLEMENTED_STATUS_LINE.test(archivedLines[0])
+  ) {
+    return refused('archive-not-implemented');
+  }
+  const preservedText = preserved.content.toString('utf8');
+  const preservedLines = canonicalPlanStatusLines(preservedText);
+  let match = null;
+  if (
+    classifyPlanText(preservedText).status === 'open' &&
+    preservedLines.length === 1 &&
+    OPEN_STATUS_LINE.test(preservedLines[0]) &&
+    planCompletionMismatch(preserved.content, archived, { fatalUtf8: true }) === null
+  ) {
+    match = 'completion-prefix';
+  } else {
+    const history = await runGit(git, git.cwd, [
+      '--no-replace-objects',
+      'log',
+      '--no-renames',
+      '--full-history',
+      '-m',
+      '--no-abbrev',
+      '--raw',
+      '-z',
+      '--format=',
+      baseCommit,
+      '--',
+      `:(literal)${planPath}`,
+      `:(literal)${archivePath}`,
+    ]);
+    if (!gitOk(history)) return unavailable;
+    if (recordsPostImage(history, preserved.blob)) match = 'blob-history';
+  }
+  if (match === null) return refused('content-diverged');
+  return {
+    ok: true,
+    identity: preserved.identity,
+    evidence: {
+      planPath,
+      planBlob: preserved.blob,
+      archivePath,
+      archiveBlob: archive,
+      match,
+      baseRef,
+      baseCommit,
+    },
+  };
+}
+
+// A prover of the superseded-plan proof for one call: it resolves the inputs at its first proof
+// and reuses them. With `startedAt` (`cleanup plan`), every proof runs within the shared budget
+// (see SUPERSEDED_PLAN_PROOF_BUDGET_MS), and one it no longer reaches is `proof-unavailable`;
+// without it (`cleanup apply`), the call's own deadline bounds every Git call.
+function supersededPlanProver(context, deps, startedAt = null) {
+  const now = deps.now ?? Date.now;
+  let state = null;
+  return async (record) => {
+    if (state === null) {
+      let deadline = null;
+      if (startedAt !== null) {
+        const monotonic = deps.monotonicNow ?? (() => performance.now());
+        const left = (deps.deadlineMs ?? DEFAULT_DEADLINE_MS) - (monotonic() - startedAt);
+        const budget = Math.min(
+          deps.supersededPlanProofBudgetMs ?? SUPERSEDED_PLAN_PROOF_BUDGET_MS,
+          left - (deps.branchProofBudgetMs ?? BRANCH_PROOF_BUDGET_MS),
+        );
+        deadline = now() + Math.max(0, budget);
+      }
+      const tracking = { timedOut: false };
+      const git = branchGitContext(context, tracking, deadline, now);
+      state = { deadline, git, inputs: null };
+      state.inputs =
+        deadline !== null && now() >= deadline
+          ? { reason: 'proof-unavailable' }
+          : await supersededPlanInputs(git, tracking, deps);
+    }
+    if (state.deadline !== null && now() >= state.deadline) {
+      return { ok: false, reason: 'proof-unavailable' };
+    }
+    return supersededPlanProof(context, state.git, record, state.inputs);
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1864,8 +2621,10 @@ export function requireDecisions(value) {
 }
 
 // The `items` of `cleanup apply`, checked by shape only: every value is the bare `itemDigest`,
-// except a `branch:` item's, which is exactly `{itemDigest, proof, proofCommit}`. What the values
-// claim is re-derived by the pre-write pass, never trusted.
+// except a `branch:` item's, which is exactly `{itemDigest, proof, proofCommit}`, and a proven
+// `worktree:` item's, which is exactly `{itemDigest, proof: "preserved-plan-superseded"}`. What
+// the values claim is re-derived by the pre-write pass, never trusted; which form a `worktree:`
+// item needs is decided there too (a wrong form is PREVIEW_MISMATCH `proof-mismatch`).
 function requireItems(value) {
   const items = requireObject(value, 'items');
   const ids = Object.keys(items);
@@ -1877,6 +2636,21 @@ function requireItems(value) {
     if (!ITEM_ID_PATTERN.test(id)) fail('INVALID_INPUT', `items has an invalid itemId: ${id}`);
     if (itemKind(id) === 'branch') {
       requireBranchItemValue(id, items[id]);
+      continue;
+    }
+    if (itemKind(id) === 'worktree' && isObject(items[id])) {
+      const entry = items[id];
+      if (
+        Object.keys(entry).length !== 2 ||
+        typeof entry.itemDigest !== 'string' ||
+        !SHA256_PATTERN.test(entry.itemDigest) ||
+        entry.proof !== SUPERSEDED_PLAN_PROOF
+      ) {
+        fail(
+          'INVALID_INPUT',
+          `items.${id} must be a SHA-256 itemDigest or {itemDigest, proof: "${SUPERSEDED_PLAN_PROOF}"}`,
+        );
+      }
       continue;
     }
     if (typeof items[id] !== 'string' || !SHA256_PATTERN.test(items[id])) {
@@ -2310,7 +3084,10 @@ async function inspectRecords(
   const worktrees = await listWorktrees(context);
   const records = [];
   const sources = new Map();
+  const facts = new Map();
   const named = new Set();
+  // The `<base>/<repo>` directory of every valid record, from the parent of its session leaf.
+  const repositoryDirectories = new Set();
   const ids = recordSet === null ? await listRecordIds(context) : [...recordSet.valid.keys()];
   for (const id of ids) {
     const paths = recordPaths(roots.cwd, id);
@@ -2332,13 +3109,19 @@ async function inspectRecords(
     }
     const record = read.record;
     named.add(record.worktreePath);
+    repositoryDirectories.add(
+      path.dirname(
+        record.purpose === 'apply-review' ? path.dirname(record.worktreePath) : record.worktreePath,
+      ),
+    );
     if (sessionId !== null && record.sessionId !== sessionId) continue;
-    const facts = await gatherFacts(context, roots, worktrees, record, { mergeGateRelease });
-    const { conditions, blockers } = assessEligibility(facts, {
+    const recordFacts = await gatherFacts(context, roots, worktrees, record, { mergeGateRelease });
+    const { conditions, blockers } = assessEligibility(recordFacts, {
       removal: true,
       mergeGateRelease,
     });
     sources.set(id, record);
+    facts.set(id, recordFacts);
     records.push({
       recordId: id,
       valid: true,
@@ -2354,10 +3137,10 @@ async function inspectRecords(
       ...(record.status === 'cleanup-in-progress'
         ? { cleanupRunId: record.cleanupRunId, claimedAt: record.claimedAt }
         : {}),
-      tip: facts.branchTip,
+      tip: recordFacts.branchTip,
       conditions,
       ...(mergeGateRelease ? { blockers } : {}),
-      lock: facts.lock,
+      lock: recordFacts.lock,
     });
   }
   const orphanLedgers = [];
@@ -2384,7 +3167,9 @@ async function inspectRecords(
     worktrees,
     records,
     sources,
+    facts,
     named,
+    repositoryDirectories,
     orphanLocks,
     orphanLedgers,
     ledgerDirectory: ledgers.finding,
@@ -2409,17 +3194,30 @@ function isBelow(parent, target) {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
-async function unrecordedWorktrees(context, roots, worktrees, named, sessionId, deps) {
+// The registered linked worktrees no record names; with `sessionId`, only those at or below that
+// session's paths under the current bases and under the `<base>/<repo>` directory of every existing
+// record (`repositoryDirectories`), so a worktree under an earlier base stays visible after the
+// base changed.
+async function unrecordedWorktrees(
+  context,
+  roots,
+  { worktrees, named, repositoryDirectories },
+  sessionId,
+  deps,
+) {
   let sessionRoots = null;
   if (sessionId !== null) {
     const bases = await resolveBases(context, deps);
     const repo = path.basename(roots.cwd);
+    const directories = new Set([path.join(bases.worktree, repo), ...repositoryDirectories]);
     sessionRoots = await Promise.all(
       [
-        path.join(bases.worktree, repo, sessionId),
-        ...Object.values(PURPOSE_SUFFIXES).map((suffix) =>
-          path.join(bases.worktree, repo, `${sessionId}${suffix}`),
-        ),
+        ...[...directories].flatMap((directory) => [
+          path.join(directory, sessionId),
+          ...Object.values(PURPOSE_SUFFIXES).map((suffix) =>
+            path.join(directory, `${sessionId}${suffix}`),
+          ),
+        ]),
         path.join(bases.applyReview, repo, sessionId),
       ].map((candidate) => canonicalOrSelf(context.fs, candidate)),
     );
@@ -2451,8 +3249,8 @@ export async function inspect(input, deps) {
   const context = prepare('worktree inspect', input, deps);
   const sessionId = input.sessionId === undefined ? null : requireSessionId(input.sessionId);
   const roots = await openRoots(context, input);
-  const { worktrees, records, named, orphanLocks, orphanLedgers, ledgerDirectory } =
-    await inspectRecords(context, roots, { sessionId });
+  const inspected = await inspectRecords(context, roots, { sessionId });
+  const { records, orphanLocks, orphanLedgers, ledgerDirectory } = inspected;
   return {
     runtimeStateRoot: roots.cwd,
     executionRoot: roots.executionRoot,
@@ -2463,7 +3261,7 @@ export async function inspect(input, deps) {
     orphanLedgers,
     // Only when the `ledgers/` entry is unsafe: `{reason: 'unsafe', path}`, and no ledger listed.
     ...(ledgerDirectory ? { ledgerDirectory } : {}),
-    unrecorded: await unrecordedWorktrees(context, roots, worktrees, named, sessionId, deps),
+    unrecorded: await unrecordedWorktrees(context, roots, inspected, sessionId, deps),
   };
 }
 
@@ -2987,7 +3785,10 @@ const PER_ITEM_ERRORS = Object.freeze([
   'INVALID_STATE',
 ]);
 
-function worktreeDigestInput(record, tip) {
+// The digest input of a `worktree:` item. A proven superseded-plan item (`evidence`) also binds
+// its proof and the confirmed plan and archive blobs, never `baseRef` or `baseCommit`, so a fetch
+// alone changes no digest; every other item's input is unchanged.
+function worktreeDigestInput(record, tip, evidence = null) {
   return {
     kind: 'worktree',
     recordId: record.recordId,
@@ -2995,6 +3796,16 @@ function worktreeDigestInput(record, tip) {
     branch: record.branch,
     tip,
     branchPolicy: record.branchPolicy,
+    ...(evidence === null
+      ? {}
+      : {
+          proof: SUPERSEDED_PLAN_PROOF,
+          planPath: evidence.planPath,
+          planBlob: evidence.planBlob,
+          archivePath: evidence.archivePath,
+          archiveBlob: evidence.archiveBlob,
+          match: evidence.match,
+        }),
   };
 }
 
@@ -3304,6 +4115,8 @@ async function releasePublishedPlans(context, record, plans, planRelease, option
 //   mergeGateRelease  the cleanup-only `merge-gate` release (`cleanup apply` only; see
 //                 `evaluateEligibility`), for the pre-lock gone gate and the claim
 //   publishedPlans  the validated plans of a plan release (`worktree remove` only), or null
+//   supersededPlan  `{planPath}` of a confirmed superseded-plan item (`cleanup apply` only), or
+//                 null: the claim re-derives the proof and discards that plan (`removeClaimed`)
 //   signals       the signal state of the call
 async function removeOne(context, roots, recordId, options, deps) {
   const paths = recordPaths(roots.cwd, recordId);
@@ -3367,7 +4180,9 @@ async function removeOne(context, roots, recordId, options, deps) {
 // pruning or unlinking the path. Every failure after the claim is persisted as `cleanup-failed`
 // with the exact reason, so the record stays the visible truth; only a gone worktree lets the
 // branch policy run and the record be deleted. The `merge-gate` release proof is re-derived here,
-// under the lock and before the claim.
+// under the lock and before the claim, and so is the superseded-plan proof of a confirmed proven
+// item, which alone waives condition 7 and is bound by the digest; a refusal of its discard
+// before the quarantine rename restores the pre-claim record instead (`discardSupersededPlan`).
 //
 // With `publishedPlans` (a plan release), condition 7 is first evaluated with the tolerated status
 // of `gatherFacts`, then the commit proofs and the protected release run (`releasePublishedPlans`)
@@ -3396,17 +4211,35 @@ async function claimAndRemove(context, roots, paths, recordId, cleanupRunId, hel
     mergeGateRelease,
     tolerated: plans,
   });
-  if (options.expectDigest !== null) {
-    if (itemDigest(worktreeDigestInput(record, facts.branchTip)) !== options.expectDigest) {
-      return itemFailure(recordId, 'PREVIEW_MISMATCH', { reason: 'digest' });
-    }
-  }
   const statuses = options.allowActive ? ['active', ...CLAIMABLE_STATUSES] : CLAIMABLE_STATUSES;
-  const { conditions, blockers } = assessEligibility(facts, {
+  let { conditions, blockers } = assessEligibility(facts, {
     statuses,
     removal: true,
     mergeGateRelease,
   });
+  let superseded = null;
+  if ((options.supersededPlan ?? null) !== null) {
+    superseded = supersededPlanApplies(facts, { conditions, blockers }, mergeGateRelease)
+      ? await supersededPlanProver(context, deps)(record)
+      : { ok: false, reason: null };
+    if (!superseded.ok) {
+      return itemFailure(recordId, 'NOT_ELIGIBLE', {
+        status: record.status,
+        conditions,
+        blockers,
+        ...(superseded.reason ? { supersededPlan: { reason: superseded.reason } } : {}),
+      });
+    }
+    conditions = [];
+  }
+  if (options.expectDigest !== null) {
+    const digest = itemDigest(
+      worktreeDigestInput(record, facts.branchTip, superseded?.evidence ?? null),
+    );
+    if (digest !== options.expectDigest) {
+      return itemFailure(recordId, 'PREVIEW_MISMATCH', { reason: 'digest' });
+    }
+  }
   if (conditions.length > 0 || blockers.length > 0) {
     return itemFailure(recordId, 'NOT_ELIGIBLE', { status: record.status, conditions, blockers });
   }
@@ -3427,6 +4260,8 @@ async function claimAndRemove(context, roots, paths, recordId, cleanupRunId, hel
     release = outcome.summary;
   }
   const withRelease = (item) => (release === null ? item : { ...item, ...release });
+  // The exact record before the claim, restored on a refused superseded-plan discard.
+  const preClaim = record;
   try {
     if (record.status === 'active') {
       record = { ...record, status: 'cleanup-ready', reason: null, updatedAt: timestamp(deps) };
@@ -3467,14 +4302,34 @@ async function claimAndRemove(context, roots, paths, recordId, cleanupRunId, hel
     throw error;
   }
   const claimed = record;
+  const claimOptions = superseded?.ok
+    ? {
+        ...options,
+        discardPlan: { evidence: superseded.evidence, identity: superseded.identity },
+        preClaim,
+      }
+    : options;
   try {
     return withRelease(
-      await removeClaimed(context, roots, paths, recordId, claimed, held, options, deps),
+      await removeClaimed(context, roots, paths, recordId, claimed, held, claimOptions, deps),
     );
   } catch (error) {
     // Any error after the claim (a failed or timed-out Git call, a lost lock, a guard refusal)
     // would otherwise leave the record `cleanup-in-progress` under a claim no one finishes. It is
     // reconciled to `cleanup-failed` with the error under the still-held lock, then mapped as usual.
+    // A superseded-plan discard that already restored the pre-claim record (`restoredItem`) is
+    // not reconciled again: its restore result is the item's state.
+    if (error?.restoredItem) {
+      const { code, message, status, restored, persisted } = error.restoredItem;
+      error.itemDetails = {
+        code: code ?? 'INTERNAL_ERROR',
+        ...(message ? { message } : {}),
+        status,
+        restored,
+        ...(persisted ? { persisted } : {}),
+      };
+      throw error;
+    }
     const code = error instanceof RuntimeStateError ? error.code : 'INTERNAL_ERROR';
     const persisted = await markCleanupFailed(
       context,
@@ -3488,6 +4343,8 @@ async function claimAndRemove(context, roots, paths, recordId, cleanupRunId, hel
       error.itemDetails = withRelease({
         status: persisted.persisted ? 'cleanup-failed' : claimed.status,
         persisted,
+        ...(error.quarantine ? { quarantine: error.quarantine } : {}),
+        ...(error.discardedPlan ? { discardedPlan: error.discardedPlan } : {}),
       });
     }
     throw error;
@@ -3495,7 +4352,41 @@ async function claimAndRemove(context, roots, paths, recordId, cleanupRunId, hel
 }
 
 // The claimed part of `claimAndRemove`: `record` is `cleanup-in-progress` under this actor's claim.
+// A confirmed superseded plan (`options.discardPlan`) is discarded first; every result after its
+// discard names it as `discardedPlan`.
 async function removeClaimed(context, roots, paths, recordId, record, held, options, deps) {
+  if (options.discardPlan) {
+    const refused = await discardSupersededPlan(
+      context,
+      paths,
+      recordId,
+      record,
+      held,
+      options,
+      deps,
+    );
+    if (refused !== null) return refused;
+    const discardedPlan = options.discardPlan.evidence.planPath;
+    try {
+      await phase(deps, 'afterDiscard', { recordId });
+      return {
+        ...(await removeClaimedWorktree(
+          context,
+          roots,
+          paths,
+          recordId,
+          record,
+          held,
+          options,
+          deps,
+        )),
+        discardedPlan,
+      };
+    } catch (error) {
+      if (error && typeof error === 'object') error.discardedPlan = discardedPlan;
+      throw error;
+    }
+  }
   await phase(deps, 'afterClaim', { recordId });
   if (options.signals.signal) {
     const signal = options.signals.signal;
@@ -3509,6 +4400,135 @@ async function removeClaimed(context, roots, paths, recordId, record, held, opti
     );
     return itemFailure(recordId, 'INTERRUPTED', { signal, status: 'cleanup-failed', reconciled });
   }
+  return removeClaimedWorktree(context, roots, paths, recordId, record, held, options, deps);
+}
+
+// The discard of a confirmed superseded plan under the record lock and this actor's claim: null
+// once the plan file is gone, else the item's result. The plan is checked in place (identity and
+// raw blob of the proof under the lock), renamed into a RELEASE_QUARANTINE_PREFIX entry of the
+// worktree root, checked there again and unlinked.
+// Every outcome before the rename (an interrupt, a changed file or directory, a thrown error, a
+// failed rename while the file is still at its path) restores `options.preClaim` and reports
+// `restored: true`; only a failed restore write falls back to `cleanup-failed` (`restored: false`).
+// A thrown error outside PER_ITEM_ERRORS is restored first and still ends the call. After the
+// rename, a quarantine whose file cannot be verified is kept, which fails condition 7 until the
+// user resolves it, and the record is `cleanup-failed`.
+async function discardSupersededPlan(context, paths, recordId, record, held, options, deps) {
+  const { evidence, identity } = options.discardPlan;
+  const git = branchGitContext(context, { timedOut: false });
+  const target = path.join(record.worktreePath, evidence.planPath);
+  const failed = async (reason, details = {}) => {
+    const persisted = await markCleanupFailed(context, paths, record, reason, held, deps);
+    return itemFailure(recordId, 'REMOVE_FAILED', { reason, persisted, ...details });
+  };
+  const restore = async (code, details = {}) => {
+    try {
+      await reconciling(context, () => writeRecord(context, paths, options.preClaim, held));
+      return itemFailure(recordId, code, {
+        ...details,
+        status: options.preClaim.status,
+        restored: true,
+      });
+    } catch (error) {
+      const reason = `${code}: the claim could not be restored: ${error?.message ?? error}`;
+      const persisted = await markCleanupFailed(context, paths, record, reason, held, deps);
+      return itemFailure(recordId, code, {
+        ...details,
+        status: persisted.persisted ? 'cleanup-failed' : record.status,
+        restored: false,
+        persisted,
+      });
+    }
+  };
+  const sameFile = (read) =>
+    read.identity.dev === identity.dev &&
+    read.identity.ino === identity.ino &&
+    read.blob === evidence.planBlob;
+  const inPlace = async () => {
+    const read = await readPlanFile(context, git, record.worktreePath, evidence.planPath);
+    if (read.state === 'git-failed') {
+      fail('GIT_FAILED', `the preserved plan ${evidence.planPath} could not be hashed`);
+    }
+    return read.state === 'ok' && sameFile(read) ? read : null;
+  };
+  const quarantine = path.join(
+    record.worktreePath,
+    `${RELEASE_QUARANTINE_PREFIX}${randomHex(deps, 8)}`,
+  );
+  let preserved;
+  try {
+    await phase(deps, 'afterClaim', { recordId });
+    if (options.signals.signal) {
+      return await restore('INTERRUPTED', { signal: options.signals.signal });
+    }
+    // The file, and its directory as a canonical path inside the worktree, right before the rename.
+    const directory = path.dirname(target);
+    preserved = await inPlace();
+    if (preserved === null || (await canonical(context.fs, directory)) !== directory) {
+      return await restore('PLAN_CHANGED', { planPath: evidence.planPath });
+    }
+  } catch (error) {
+    // Restored first; only a per-item error ends the item here, every other one ends the call.
+    const code = error instanceof RuntimeStateError ? error.code : 'INTERNAL_ERROR';
+    const result = await restore(code, { message: error?.message ?? String(error) });
+    if (error instanceof RuntimeStateError && PER_ITEM_ERRORS.includes(error.code)) return result;
+    if (error && typeof error === 'object') error.restoredItem = result;
+    throw error;
+  }
+  try {
+    await context.fs.rename(target, quarantine);
+  } catch (error) {
+    const message = `the preserved plan could not be moved: ${error?.code ?? error?.message}`;
+    let still = false;
+    try {
+      still = (await inPlace()) !== null;
+    } catch {
+      still = false;
+    }
+    if (still) return restore('WRITE_FAILED', { message });
+    return failed(`${message}; it is no longer at ${evidence.planPath}`);
+  }
+  // From here on nothing is restored; a thrown error names the quarantine until the unlink and the
+  // discarded plan after it.
+  try {
+    const beforeRead = await context.fs.lstat(quarantine, { bigint: true }).catch(() => null);
+    const quarantined = await readBoundedFile(context.fs, quarantine, MAX_PLAN_BYTES);
+    const matches =
+      quarantined.state === 'ok' &&
+      quarantined.identity.dev === identity.dev &&
+      quarantined.identity.ino === identity.ino &&
+      quarantined.content.equals(preserved.content) &&
+      beforeRead?.isFile() &&
+      String(beforeRead.dev) === quarantined.identity.dev &&
+      String(beforeRead.ino) === quarantined.identity.ino &&
+      String(beforeRead.mtimeNs) === quarantined.identity.mtimeNs &&
+      beforeRead.size === BigInt(quarantined.bytes);
+    const beforeUnlink = matches
+      ? await context.fs.lstat(quarantine, { bigint: true }).catch(() => null)
+      : null;
+    if (
+      !beforeUnlink?.isFile() ||
+      beforeUnlink.dev !== beforeRead.dev ||
+      beforeUnlink.ino !== beforeRead.ino ||
+      beforeUnlink.ctimeNs !== beforeRead.ctimeNs ||
+      beforeUnlink.mtimeNs !== beforeRead.mtimeNs ||
+      beforeUnlink.size !== beforeRead.size
+    ) {
+      return await failed(
+        `the preserved plan changed on its way into the quarantine ${quarantine}, which is kept`,
+        { quarantine },
+      );
+    }
+    await context.fs.unlink(quarantine);
+  } catch (error) {
+    if (error && typeof error === 'object') error.quarantine = quarantine;
+    throw error;
+  }
+  return null;
+}
+
+// The removal of a claimed `record`'s worktree, its branch policy and the record deletion.
+async function removeClaimedWorktree(context, roots, paths, recordId, record, held, options, deps) {
   const before = await worktreeGone(context, record);
   let reconciledAbsent = false;
   if (before.gone) {
@@ -3521,6 +4541,26 @@ async function removeClaimed(context, roots, paths, recordId, record, held, opti
     const persisted = await markCleanupFailed(context, paths, record, reason, held, deps);
     return itemFailure(recordId, 'REMOVE_FAILED', { reason, persisted });
   } else {
+    if (record.purpose === 'issue-planning') {
+      const proof = await proveOwnWorktree(context, roots, record);
+      const discardedPlan = options.discardPlan?.evidence.planPath ?? null;
+      const facts = proof.commonDirMatches
+        ? await conditionSevenFacts(context, roots, record)
+        : null;
+      const failedFacts = facts === null ? null : failedConditionSevenFacts(facts);
+      if (failedFacts === null || failedFacts.length > 0) {
+        const failure =
+          failedFacts === null
+            ? 'the worktree identity could not be re-established before removal'
+            : `condition 7 fails: ${failedFacts.join(', ')}`;
+        const reason =
+          discardedPlan === null
+            ? failure
+            : `the preserved plan ${discardedPlan} was discarded, but ${failure}`;
+        const persisted = await markCleanupFailed(context, paths, record, reason, held, deps);
+        return itemFailure(recordId, 'REMOVE_FAILED', { reason, persisted });
+      }
+    }
     const removal = await runGit(context, roots.cwd, ['worktree', 'remove', record.worktreePath]);
     if (!gitOk(removal)) {
       const detail = gitFailureDetail(removal, 'git worktree remove failed');
@@ -4205,27 +5245,13 @@ async function retireInvalidRecord(context, roots, recordId, expectDigest, signa
 // Buddy does (an `origin/` prefix stripped, `origin/HEAD` resolved, unset → `origin/HEAD`, else
 // `main`), or null when it names no safe branch; `excluded` the names that are never candidates:
 // the base branch and an explicit `delivery.returnBranch`.
-async function deliveryConfiguration(context, deps) {
-  let config;
-  try {
-    config = await resolveConfiguration(
-      { cwd: context.cwd, tool: 'cleanup' },
-      { runner: context.runner, env: deps.env },
-    );
-  } catch {
-    return null;
-  }
-  const read = (key) => {
-    const entry = config.values?.[key];
-    if (!entry) return { state: 'unset', value: null };
-    const value = typeof entry.value === 'string' ? entry.value : entry.raw;
-    return entry.state === 'set' && typeof value === 'string'
-      ? { state: 'set', value: value.trim() }
-      : { state: 'invalid', value: null };
-  };
-  const prefixEntry = read('delivery.branchPrefix');
-  const baseEntry = read('delivery.baseBranch');
-  const returnEntry = read('delivery.returnBranch');
+// `config` may be one `cleanupConfiguration` already resolved in the same call.
+async function deliveryConfiguration(context, deps, config = null) {
+  config ??= await cleanupConfiguration(context, deps);
+  if (config === null) return null;
+  const prefixEntry = configEntry(config, 'delivery.branchPrefix');
+  const baseEntry = configEntry(config, 'delivery.baseBranch');
+  const returnEntry = configEntry(config, 'delivery.returnBranch');
   if ([prefixEntry, baseEntry, returnEntry].some((entry) => entry.state === 'invalid')) return null;
   const prefix =
     prefixEntry.state === 'set' ? prefixEntry.value.replace(/\/+$/, '') : DEFAULT_BRANCH_PREFIX;
@@ -4243,6 +5269,17 @@ async function deliveryConfiguration(context, deps) {
     baseRef,
     excluded: new Set([configured, baseRef, returnBranch].filter((name) => name !== null)),
   };
+}
+
+// One value of a resolved configuration, trimmed: `{state: 'set', value}`, `{state: 'unset'}` or
+// `{state: 'invalid'}`.
+function configEntry(config, key) {
+  const entry = config.values?.[key];
+  if (!entry) return { state: 'unset', value: null };
+  const value = typeof entry.value === 'string' ? entry.value : entry.raw;
+  return entry.state === 'set' && typeof value === 'string'
+    ? { state: 'set', value: value.trim() }
+    : { state: 'invalid', value: null };
 }
 
 // The branch `refs/remotes/origin/HEAD` points at, or null.
@@ -4834,25 +5871,47 @@ export async function cleanupPlan(input, deps) {
   const roots = await openRoots(context, input);
   // Every record file is read once, so each lands in exactly one class, however it changes meanwhile.
   const recordSet = await readRecordSet(context, roots);
-  const { worktrees, records, sources, named, orphanLocks, ledgerDirectory } = await inspectRecords(
-    context,
-    roots,
-    { mergeGateRelease: true, recordSet },
-  );
+  const { worktrees, records, sources, facts, named, orphanLocks, ledgerDirectory } =
+    await inspectRecords(context, roots, { mergeGateRelease: true, recordSet });
   const invalid = await invalidRecordEntries(context, roots, worktrees, recordSet);
   const items = [];
   const blocked = [];
+  // The superseded-plan proofs run before the branch proofs, within their own budget.
+  const proveSuperseded = supersededPlanProver(context, deps, startedAt);
   for (const record of records) {
     const itemId = `worktree:${record.recordId}`;
+    // The digest binds the record exactly as its facts were derived; it is never re-read here,
+    // so a record deleted or replaced since then cannot leak into the item.
+    const source = sources.get(record.recordId);
     if (record.valid && record.conditions.length === 0 && record.blockers.length === 0) {
-      // The digest binds the record exactly as its facts were derived; it is never re-read here,
-      // so a record deleted or replaced since then cannot leak into the item.
       items.push({
         itemId,
         kind: 'worktree',
         ...record,
-        itemDigest: itemDigest(worktreeDigestInput(sources.get(record.recordId), record.tip)),
+        itemDigest: itemDigest(worktreeDigestInput(source, record.tip)),
       });
+    } else if (record.valid && supersededPlanApplies(facts.get(record.recordId), record, true)) {
+      const proof = await proveSuperseded(source);
+      if (proof.ok) {
+        items.push({
+          itemId,
+          kind: 'worktree',
+          ...record,
+          conditions: [],
+          waivedConditions: [7],
+          proof: SUPERSEDED_PLAN_PROOF,
+          ...proof.evidence,
+          itemDigest: itemDigest(worktreeDigestInput(source, record.tip, proof.evidence)),
+        });
+      } else {
+        blocked.push({
+          itemId,
+          kind: 'worktree',
+          blockers: [],
+          ...record,
+          supersededPlan: { reason: proof.reason },
+        });
+      }
     } else {
       blocked.push({ itemId, kind: 'worktree', blockers: [], ...record });
     }
@@ -4907,8 +5966,7 @@ export async function cleanupPlan(input, deps) {
     unrecorded: await unrecordedWorktrees(
       context,
       roots,
-      worktrees,
-      new Set([...named, ...invalid.paths]),
+      { worktrees, named: new Set([...named, ...invalid.paths]), repositoryDirectories: [] },
       null,
       deps,
     ),
@@ -4950,16 +6008,35 @@ async function recomputeItem(context, roots, itemId, decisions, shared, deps, va
     const facts = await gatherFacts(context, roots, shared.worktrees, read.record, {
       mergeGateRelease: true,
     });
-    const digest = itemDigest(worktreeDigestInput(read.record, facts.branchTip));
-    const { conditions, blockers } = assessEligibility(facts, {
+    let { conditions, blockers } = assessEligibility(facts, {
       removal: true,
       mergeGateRelease: true,
     });
+    let superseded = null;
+    if (supersededPlanApplies(facts, { conditions, blockers }, true)) {
+      shared.proveSuperseded ??= supersededPlanProver(context, deps);
+      superseded = await shared.proveSuperseded(read.record);
+      if (superseded.ok) conditions = [];
+    }
+    const evidence = superseded?.ok ? superseded.evidence : null;
+    const digest = itemDigest(worktreeDigestInput(read.record, facts.branchTip, evidence));
     // An item `cleanup plan` would list as blocked is never selectable, whatever digest it carries.
     if (conditions.length > 0 || blockers.length > 0) {
-      return { reason: 'not-actionable', conditions, blockers, digest };
+      return {
+        reason: 'not-actionable',
+        conditions,
+        blockers,
+        digest,
+        ...(superseded ? { supersededPlan: { reason: superseded.reason } } : {}),
+      };
     }
-    return { digest, recordId: key };
+    // A proven item is selected only as `{itemDigest, proof}`, every other one only as its digest.
+    if ((evidence !== null) !== isObject(value)) return { reason: 'proof-mismatch', digest };
+    return {
+      digest,
+      recordId: key,
+      supersededPlan: evidence === null ? null : { planPath: evidence.planPath },
+    };
   }
   if (kind === 'invalid-record') {
     // Nothing is written during the first pass, so its items share one record set and one list.
@@ -5086,6 +6163,7 @@ export async function cleanupApply(input, deps) {
         reason: fresh.reason,
         ...(fresh.conditions ? { conditions: fresh.conditions } : {}),
         ...(fresh.blockers ? { blockers: fresh.blockers } : {}),
+        ...(fresh.supersededPlan ? { supersededPlan: fresh.supersededPlan } : {}),
         ...(fresh.failures ? { failures: fresh.failures } : {}),
       });
     }
@@ -5119,6 +6197,7 @@ export async function cleanupApply(input, deps) {
           integration: null,
           expectDigest: entry.digest,
           mergeGateRelease: true,
+          supersededPlan: entry.supersededPlan,
           signals,
         },
         deps,

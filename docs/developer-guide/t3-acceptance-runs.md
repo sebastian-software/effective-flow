@@ -10,12 +10,12 @@ announcement and not linked from the parent thread; only its title was set.
 
 ## When a run needs its own thread
 
-A run needs its own top-level thread when its acceptance requires the executing thread to call
-`watch_pull_request`, end its turn and be woken later (a non-interactive `merge-gate` run, or an
-inline run that watches), or when it must start without the parent thread's watch or approval
-state.
+A run needs its own top-level thread when it must end its turn and be woken later by
+`watch_pull_request` (a non-interactive `merge-gate` run, or an inline run that watches) or by a
+delegate completion (see [classification wait timeout and resume](t3-delegation-transport-acceptance.md#classification-wait-timeout-and-resume)).
+It also needs its own thread when it must start without the observer thread's watch or approval state.
 
-Two other mechanisms cannot do this:
+Two other mechanisms cannot replace a top-level run:
 
 - `delegate_task` children never watch, even if the brief says to babysit.
 - A native sub-agent (Claude `Agent`) cannot end its turn and be woken later by a PR watch.
@@ -34,7 +34,7 @@ Print one visible line in the parent thread before launching. It names the run, 
 top-level thread, and the thread title. This line is required even when the maintainer did not ask
 for a new thread.
 
-The title follows `<tool> run <n> (<mode>) <owner/repo>#<pr>`, for example
+The title follows `<tool> run <n> (<mode>) <owner/repo>#<number>`, for example
 `merge-gate run 3 (non-interactive) sebastian-software/sf-test-repo#14`.
 
 ## Launch prompt
@@ -44,7 +44,7 @@ The launch prompt contains:
 - the parent thread's `link`, verbatim;
 - the skill build under test, as version and commit;
 - the run state and any no-answers instruction (for a non-interactive run);
-- the test PR;
+- the test issue or PR;
 - where the evidence goes (the issue or PR);
 - the request that the launched thread report its own `link` and its result.
 
@@ -105,16 +105,44 @@ sub-agents polled completion markers with `read -t 10 < <(tail -f /dev/null)`; e
 `tail` process running, and these piled up although a `Monitor` already ran for the same test run.
 When the native wait is unavailable, report the blocker instead of improvising one.
 
+## Waiting for a job that is not required
+
+That a passing measurement job that is not required never wakes a watching session, and the
+hand-back for such a wait, are stated in the T3 section of
+[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md); this section covers only the
+setup that is specific to this repository.
+
+To make the required gate wait for the job, use this workaround on a throwaway branch only, never
+on a branch meant to merge:
+
+- Add the measurement job to the `needs` of the required `build` job ("Format, test and build") in
+  `.github/workflows/ci.yml`. `needs` works only within one workflow file, so the measurement job
+  must be a job in `ci.yml`, and its actions follow the repository's commit-pinning rule.
+- Expect the test "ci.yml gates the required job on every unit-test shard and the build checks" in
+  `test/workflow-contracts.test.mjs` to fail on its `needs` assertion. This is the minimum expected
+  failure; record any additional red guard, for example the expectation about `ci.yml` jobs in
+  `test/conflict-validation.test.mjs`, in the run's evidence as a deviation.
+- A `unit-tests` shard then fails long before the measurement job ends and may trigger an early
+  failed-check wake, which usually has nothing to act on. The wake that matters is the later
+  failure of the required "Format, test and build". The gate does not read the measurement job's
+  result, so read the outcome from that job's own log.
+- A wake for the first required check to pass (for example `Shellcheck`, which usually finishes
+  first) is an ordinary no-op wake in such runs.
+
 ## Recording evidence
 
 Record the evidence on the issue or PR, as #635 did. For each run:
 
 - the thread link or links;
-- the PR;
+- the fixture issue or PR;
 - the run state (`interactive` or `non-interactive`) and the scenario under test;
 - the skill build (version and commit);
 - UTC timestamps of suspend, turn end, wake and result;
 - deviations from the intended setup.
+
+The `delegate_task` behaviour that the delegation transport depends on (wake, nesting, child tool
+surface, settings and questions) is recorded in
+[T3 delegation transport acceptance](t3-delegation-transport-acceptance.md).
 
 ## Known host gap
 
