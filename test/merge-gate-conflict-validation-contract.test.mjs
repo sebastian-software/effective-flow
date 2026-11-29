@@ -53,6 +53,63 @@ const validatorHandoff = prose(
 const modeSection = prose(slice(fragment, '#### Conflict validation mode', null, 'fragment'));
 const resolverValidation = prose(slice(resolver, '## Validation', '\n## Staging', 'resolver'));
 
+// Invariant: a merge-gate conflict round carries the exact forge base from its triggering
+// pr-status-read through every conflict-validation operation; the validation operand is not the
+// delivery ref and is not normalized, so names such as `origin/topic` remain literal.
+test('a conflict round binds its status-read baseRef verbatim to validation', () => {
+  const phase2 = prose(
+    slice(delegatedRun, '### Phase 2: Check gate', '### Phase 3:', 'delegated run'),
+  );
+  assert.match(
+    phase2,
+    /the current round's `pr-status-read` `baseRef`[^.]*`<validationBaseBranch>`[^.]*unchanged/,
+  );
+
+  for (const command of [
+    /config-resolve\.mjs conflict-validation <<< '\{"cwd":"<checkout>","tool":"merge-gate","baseRef":"<validationBaseBranch>"\}'/,
+    /conflict-validation\.mjs ci-detect <<< '\{"cwd":"<checkout>","baseRef":"<validationBaseBranch>"\}'/,
+    /conflict-validation\.mjs ci-integrity <<< '\{"cwd":"<checkout>","baseRef":"<validationBaseBranch>","tree":"index"\}'/,
+    /conflict-validation\.mjs quick-marker-scan <<< '\{"cwd":"<checkout>","baseRef":"<validationBaseBranch>","headSha":"<merge commit>"\}'/,
+  ]) {
+    assert.match(modeSection, command);
+  }
+  assert.doesNotMatch(
+    modeSection,
+    /(?:config-resolve\.mjs conflict-validation|conflict-validation\.mjs (?:ci-detect|ci-integrity|quick-marker-scan)) <<< '\{[^}]*"baseRef":"<base>"/,
+    'conflict validation must not consume the delivery-style placeholder',
+  );
+  assert.match(
+    phase2,
+    /Never substitute `delivery\.baseBranch`, strip `origin\/` or normalize the name/,
+  );
+  assert.match(phase2, /a branch literally named `origin\/topic` stays `origin\/topic`/);
+  assert.match(modeSection, /including the repeated integrity check/);
+});
+
+test('conflict validation distinguishes missing base, eligibility failures and unevaluated conditions', () => {
+  assert.match(
+    modeSection,
+    /Retain `data\.conflictValidation\.baseComparison` and `data\.conflictValidation\.reason`/,
+  );
+  assert.match(
+    modeSection,
+    /record its `data` object verbatim as the detection: `data\.status` is `detected`, `undetected` or `unparsable`, with `data\.reasons`/,
+  );
+  assert.match(
+    modeSection,
+    /Record and report each unmet condition from its own evidence: missing base ref, configuration ceiling problems, unsupported provider or CI, incomplete required check evidence, and CI integrity failures stay distinct/,
+  );
+  assert.match(
+    modeSection,
+    /Only `ci-detect`'s `base-ref-missing` proves a missing base; a `full` ceiling or `base-blob-missing` alone does not, since the configuration blob can be missing on an existing base/,
+  );
+  assert.match(
+    modeSection,
+    /A condition not evaluated is not failed: when an absent base prevents assessing CI or required checks, report those conditions as not evaluated, never as unsupported CI or missing checks/,
+  );
+  assert.match(modeSection, /Keep the configured ceiling, candidate and effective mode separate/);
+});
+
 // Invariant: under effective `quick` the resolver runs targeted checks only, so the combined gate
 // runs at most once, in the validator; a high-risk classification returns it to `full`.
 test('effective quick limits the resolver to targeted checks and returns high risk to full', () => {
@@ -243,7 +300,7 @@ test('a host-tool timeout is not a stop signature', () => {
 test('the ceiling is quick only when the base confirms the row', () => {
   assert.match(
     modeSection,
-    /`node <skill-root>\/scripts\/config-resolve\.mjs conflict-validation <<< '\{"cwd":"<checkout>","tool":"merge-gate","baseRef":"<base>"\}'`/,
+    /`node <skill-root>\/scripts\/config-resolve\.mjs conflict-validation <<< '\{"cwd":"<checkout>","tool":"merge-gate","baseRef":"<validationBaseBranch>"\}'`/,
   );
   assert.match(
     modeSection,
@@ -334,7 +391,7 @@ test('a quick conflict commit carries the scanned trailer before the push, self-
   );
   assert.match(
     modeSection,
-    /Before the push, `node <skill-root>\/scripts\/conflict-validation\.mjs quick-marker-scan <<< '\{"cwd":"<checkout>","baseRef":"<base>","headSha":"<merge commit>"\}'` must list that commit in `data\.commits`; otherwise stop as on a rejected push, pushing nothing\./,
+    /Before the push, `node <skill-root>\/scripts\/conflict-validation\.mjs quick-marker-scan <<< '\{"cwd":"<checkout>","baseRef":"<validationBaseBranch>","headSha":"<merge commit>"\}'` must list that commit in `data\.commits`; otherwise stop as on a rejected push, pushing nothing\./,
   );
 });
 
