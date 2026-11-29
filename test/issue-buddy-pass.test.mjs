@@ -33,6 +33,42 @@ const scenarios = JSON.parse(
   fs.readFileSync(new URL('./fixtures/issue-buddy/pass-scenarios.json', import.meta.url), 'utf8'),
 );
 const exists = (world, relative) => fs.existsSync(path.join(world.root, relative));
+
+test('Issue Buddy persists the selected route and rejects corrupt state without blocking cleanup', async (t) => {
+  const world = createWorld(t);
+  const buddy = (operation, input = {}) =>
+    buddyOperation(operation, { cwd: world.root, ...input }, world.options);
+  const passes = path.join(world.root, '.effective-flow/issue-buddy/passes');
+  for (const delegationRoute of [null, 'unexpected']) {
+    const refused = await buddy('pass-open', { delegationRoute });
+    assert.equal(refused.ok, false);
+    assert.equal(fs.existsSync(passes), false);
+  }
+  for (const delegationRoute of [undefined, 'native', 't3-delegate']) {
+    const { passId } = checked(
+      await buddy('pass-open', delegationRoute ? { delegationRoute } : {}),
+    );
+    const target = path.join(passes, `${passId}.json`);
+    const stored = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.equal(stored.delegationRoute, delegationRoute ?? 'native');
+    if (delegationRoute === undefined) {
+      delete stored.delegationRoute;
+      fs.writeFileSync(target, JSON.stringify(stored));
+    }
+    const collected = await collect(world, passId);
+    assert.equal(
+      (await report(world, passId, collected)).delegationRoute,
+      delegationRoute ?? 'native',
+    );
+    for (const invalidRoute of [null, 'unexpected']) {
+      const current = JSON.parse(fs.readFileSync(target, 'utf8'));
+      fs.writeFileSync(target, JSON.stringify({ ...current, delegationRoute: invalidRoute }));
+      const refused = await buddy('pass-collect', collectInput(passId));
+      assert.equal(refused.error.code, 'UNSAFE_RUNTIME_STATE');
+    }
+    checked(await buddy('pass-close', { passId }));
+  }
+});
 const cache = (world) =>
   JSON.parse(fs.readFileSync(path.join(world.runtime, 'verdicts.json'), 'utf8'));
 const passRecord = (world, passId) =>
@@ -600,6 +636,56 @@ test('metadata blob drift preserves the new plan and refuses publication before 
   });
   assert.deepEqual(stored.counts, {});
   assert.equal(fs.existsSync(path.join(world.runtime, 'verdicts.json')), false);
+  await release(world, passId);
+});
+
+// Invariant (issue #800): the parent's own formatting changes the plan bytes after the first
+// metadata call; the second `publication-metadata` call keeps `planFile`, `reviewResult` and
+// `openPointCount`, and its retained `blobOid` is the one `publish --apply` binds, so the formatted
+// bytes, not the unformatted ones, are published.
+test('a plan formatted after the first metadata call publishes with the second call blobOid', async (t) => {
+  const world = createWorld(t);
+  const passId = await acquire(world);
+  const collected = await collect(world, passId);
+  await writePlan(world);
+  const first = checked(await world.lint('publication-metadata'));
+  const target = path.join(world.root, PLAN);
+  // Stand-in for the formatter: align the Affected files table in place.
+  const formatted = fs
+    .readFileSync(target, 'utf8')
+    .replace(
+      '| File | Description |\n|---|---|\n| `README.md` | A tracked file |\n| `src/widgets/*.js` | A glob entry |\n| `widget-core.mjs` | A shorthand entry |',
+      [
+        '| File               | Description       |',
+        '| ------------------ | ----------------- |',
+        '| `README.md`        | A tracked file    |',
+        '| `src/widgets/*.js` | A glob entry      |',
+        '| `widget-core.mjs`  | A shorthand entry |',
+      ].join('\n'),
+    );
+  assert.notEqual(formatted, planText());
+  fs.writeFileSync(target, formatted);
+  const second = checked(await world.lint('publication-metadata'));
+  assert.notEqual(second.blobOid, first.blobOid);
+  assert.equal(second.planFile, first.planFile);
+  assert.equal(second.reviewResult, first.reviewResult);
+  assert.equal(second.openPointCount, first.openPointCount);
+  const published = checked(
+    await world.publication(
+      'publish',
+      publicationInput(collected.baseOid, { expectedBlobOid: second.blobOid }),
+    ),
+  );
+  assert.equal(published.state, 'pull-request-opened');
+  assert.equal(world.state().creates.length, 1);
+  assert.equal(world.git(world.bare, 'show', `${published.commitOid}:${PLAN}`), formatted.trim());
+  const verdict = await record(world, passId, collected, { pullRequest: published.pullRequest });
+  const stored = await report(world, passId, collected, {
+    verdicts: [verdict],
+    pullRequestsOpened: [prIdentity(published)],
+    leftoverPlanFiles: leftovers,
+  });
+  assert.equal(stored.counts.published, 1);
   await release(world, passId);
 });
 

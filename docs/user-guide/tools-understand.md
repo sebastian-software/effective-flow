@@ -43,6 +43,17 @@ offers for a decision carries a [fit score](glossary.md#fit-score) for your cont
 `n/10 – <reason>`, while "Decide later" stays unscored; the scores appear only in the dialog and
 are never written into the concept.
 
+**Second entry points:** When the concept gives the same business rules or data a second entry point
+(or adds a runtime component that shares them), its technical direction names the new entry
+point's or component's runtime, call path and owning component, each marked decided or open; only
+what you or the repository settle counts as decided. If the review finds one of them unstated or
+marked decided without a source, one option in its dialog is "Record as open": it writes "open"
+(in a German concept "offen") into the technical direction plus a matching entry in the risks and
+open questions, and blocks nothing. The wording of the concept text is checked with the
+`effective-writing` skill when it is available; only fixes about who acts, who decides or where
+data lives that the concept or the repository (verified context) already answers are applied
+without asking.
+
 **Interplay:** concept → deep concept review → `/effective-flow plan` per work package →
 `/effective-flow build`. The concept workflows never write a plan file themselves; the handoff is
 the ready-to-paste call in the roadmap.
@@ -448,7 +459,7 @@ rejected issue only after your explicit override. An `implement` verdict continu
 
 ## `/effective-flow issue-buddy`
 
-**Purpose:** Reviews a bounded set of trusted GitHub issues and turns eligible issues into
+**Purpose:** Reviews a bounded set of trusted GitHub, Forgejo or Gitea issues and turns eligible issues into
 implementation plans. The default mode is a local dry run: it records readiness and planning
 decisions without creating plan files, branches, commits, or pull requests. Add `--publish` to
 publish draft, plan-only pull requests for ready issues.
@@ -462,7 +473,7 @@ publish draft, plan-only pull requests for ready issues.
 ```
 
 The pass runs from any checkout of the repository – the primary checkout or a linked or harness
-worktree, on any branch, clean or not – and requires the configured remote tracker to be GitHub.
+worktree, on any branch, clean or not – and requires the configured remote tracker to be GitHub, Forgejo or Gitea (a host the tracker cannot classify stops and names `tracker.remoteToolOverride`).
 It plans from the fetched tip of the resolved remote base branch (the configured
 `delivery.baseBranch`, else `origin/HEAD`, else `origin/main`) in a planning worktree of its own,
 so your checkout is never touched.
@@ -475,7 +486,19 @@ plan is still published on the tip that was checked, and the paragraph adds that
 move was not assessed. The pass stops without a pull request when the base history was rewritten,
 when the base already holds or may hold a plan for the same issue, or when the plan or the tip
 changed. The plan and its planning worktree are kept.
-Publication is allowed only for a public repository. Private and unknown repositories remain
+The planning run in that worktree runs no build, install, test or formatter command. In publishing
+mode the pass formats the plan itself with the project's installed formatter before publication,
+and publishes it as written when the project names no Markdown formatter. A named formatter that
+cannot be called directly stops the pass before planning (`FORMATTER_UNAVAILABLE`); install a
+formatter that your host instructions allow to be called directly.
+An issue counts as trusted when its author has write access (`write`, `maintain`, `admin` or
+`owner`). On Forgejo and Gitea a runner without admin rights may be refused the permission of
+another user: that issue is skipped as `author-permission-unreadable` and never trusted, so run the
+pass as a repository admin. A comment whose author's permission is refused is dropped like an
+untrusted one, and the report states how many comments were dropped (`unreadable-comments`).
+Publication is allowed only for a public repository. On Forgejo and Gitea, `public` needs an
+anonymous check through the optional `curl` ([details](remote-tracker.md#issue-buddy-and-repository-visibility)).
+Private and unknown repositories remain
 dry-run-only; the one exception is a run that you start with
 [`autopilot`](tools-automation.md#trust-model) on a single issue, which is your consent to publish
 that plan pull request. The pass stops when configuration, the repository root, the

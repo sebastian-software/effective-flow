@@ -66,6 +66,12 @@ const ENVIRONMENT_SIGNATURE_CLASSES =
   'version control unavailable; any other failed preflight check, such as loopback, sandbox or\n' +
   'temporary space, is a failing check, reported `FAILED` and never skipped.\n';
 
+// The rendered worker-git-history fragment that every write-capable worker except the
+// merge-conflict resolver includes eagerly (issue #825); the `worker-git-history` body delta
+// inserts it.
+const WORKER_GIT_HISTORY =
+  '**Git history.** Never rewrite or move back the Git history of the checkout, branches and remote you were handed: no `rebase` of any kind, including `pull --rebase` or a `pull` under `pull.rebase`; no `commit --amend`; no squash; no `reset --hard` at all and no `reset` of any other mode to an earlier commit; no command that points an existing branch at another commit, such as `branch -f`, `checkout -B` or `update-ref`; and no force-push in any form, `--force-with-lease` included. Report a rejected push, or a branch that is behind or conflicts with its base, to the orchestrator instead of updating it. Git commands inside a temporary or fixture repository you create yourself are not covered.\n';
+
 // The only deltas a native worker sidecar may show against the base build; any other byte
 // difference fails the proof. A delta is permitted, never required: a worker that builds
 // byte-identically always passes. A configuration delta changes exactly one key line; body deltas
@@ -284,6 +290,17 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         Object.freeze({
           from: `${MANDATE_ANALYSIS_BULLET} The orchestrator sends all other substantive work`,
           to: `${MANDATE_ANALYSIS_BULLET} It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work`,
+        }),
+      ]),
+    }),
+    // The foreground-first await rule follows the leaf definition and precedes the handoff rule;
+    // it runs after the deltas that embed the full worker bullet, so their literals still match.
+    Object.freeze({
+      id: 'delegation-mandate-await-commands',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'seeking it through child delegation. Start each worker with **zero inherited turns**',
+          to: 'seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns**',
         }),
       ]),
     }),
@@ -541,6 +558,27 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
             "Skill and prompt sources that a build ships as product behaviour (such as an agent skill's `src/**/*.md`) are product source, not documentation: route them through the product route of their build, `node-backend-cli` for a Node.js-built skill. User and developer guides stay `documentation`.\n" +
             '\n' +
             'Explicit task scope and the closest repository instructions take precedence over filename heuristics.',
+        }),
+      ]),
+    }),
+    // Every write-capable worker carries the history-rewrite ban in its own contract (issue #825):
+    // the eager `worker-git-history` include renders between the delegation mandate's closing
+    // `model-tiers` pointer and `## Recommended skills`. Declared after
+    // `delegation-mandate-model-tiers`, whose pointer it anchors on.
+    Object.freeze({
+      id: 'worker-git-history',
+      edits: Object.freeze([
+        Object.freeze({
+          from:
+            '**Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.\n' +
+            '\n' +
+            '## Recommended skills',
+          to:
+            '**Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.\n' +
+            '\n' +
+            WORKER_GIT_HISTORY +
+            '\n' +
+            '## Recommended skills',
         }),
       ]),
     }),

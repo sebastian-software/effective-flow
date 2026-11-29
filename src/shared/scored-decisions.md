@@ -21,7 +21,7 @@ A receiving tool enters this mode, and accepts any other Automation line (`Keep 
 2. **Open run.** Before any scored resolution, any write and any acceptance of those lines, one
    read-only literal call
    `node <skill-root>/scripts/autopilot.mjs run-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"}'`
-   with the received `Autopilot run:` id returns `ok` with `data.status: "open"`.
+   with the received `Autopilot run:` id returns `ok` with `data.status: "open"`.{{PORTABLE_ROUTE:scored-decisions-route}}
 
 Anything else — a partial or misplaced line set, `RUN_NOT_OPEN`, another error envelope or a
 nonzero exit — is a usage error: stop before any write with `RUN_NOT_OPEN` (an unattended planning
@@ -104,8 +104,9 @@ every value spelled out literally.
 - **Blockers:** call `blocker-record` with `{"cwd","runId","kind","summary","site"?}`. `site` is
   the question-site id the blocker arose at: pass it for every blocker that comes from a site row;
   only a blocker without a site (`plan-not-approved`, `appendix-scan`, `post-branch-failure`,
-  `unknown-question`, and a `scoring-failure` from a malformed `decision-extract` block) omits it.
-  A `security` blocker carries `localOnly` instead of `summary`. Its kinds are the
+  `unknown-question`, `worktree-location-conflict`, and a `scoring-failure` from a malformed
+  `decision-extract` block) omits it. A `security` blocker carries `localOnly` instead of
+  `summary`; a `worktree-location-conflict` blocker (`worktree-conflict-stop`) carries neither. Its kinds are the
   `BLOCKER_KINDS` of `autopilot-core.mjs`. A `blocker` row records `site-blocker`, which requires
   `site`, except S-GATE (`clarity-gate`) and the red-validation rows S-GFIX, S-GRFC, S-GDOC and
   S-GBLD (`validation-red`). A conditional blocker of a `scored` or `fixed` row (`scored`: S-PPR or
@@ -262,5 +263,6 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-ADR  | src/shared/project-adr-convention.md     | header: ADR naming                                                     | `scored`  | Options: `Numbered`, `Numberless`, `Inconclusive`.                                                                               |
 | S-DLV  | src/shared/deliver-committed-range.md    | header: Publish                                                        | `blocker` | `deliver` is outside the autopilot chain.                                                                                        |
 | S-HOST | src/tools/pr.md                          | On `AMBIGUOUS_HOST`, ask for `github` or `forgejo`                     | `blocker` | An ambiguous forge host stops the run.                                                                                           |
+| S-DHST | src/tools/deliver.md                     | ask once for `github` or `forgejo`                                     | `blocker` | As S-HOST.                                                                                                                       |
 | S-RHC  | src/shared/remote-helper-contract.md     | `AMBIGUOUS_HOST`: obtain an explicit                                   | `blocker` | As S-HOST.                                                                                                                       |
 | S-CTYP | src/tools/pr.md                          | briefly ask the user for the type                                      | `fixed`   | The routed workflow's type (`feat`, `fix`, `refactor`, `docs`); `docs` on the plan-only draft path.                              |
