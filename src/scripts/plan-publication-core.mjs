@@ -513,6 +513,24 @@ function stripQuotes(value) {
   return value.slice(start, end);
 }
 
+// `=` stays as Basic padding; of the trim set only `]` closes a placeholder (`[REDACTED]`).
+function trimAuthorizationValue(value) {
+  const isQuote = (character) => character === '`' || character === '"' || character === "'";
+  const isTrailing = (character) => isQuote(character) || ',;.)]'.includes(character);
+  let start = 0;
+  let end = value.length;
+  let firstBracket = -1;
+  while (start < end && isQuote(value[start])) start += 1;
+  while (end > start && isTrailing(value[end - 1])) {
+    end -= 1;
+    if (value[end] === ']') firstBracket = end;
+  }
+  return {
+    trimmed: value.slice(start, end),
+    bracketed: firstBracket === -1 ? null : value.slice(start, firstBracket + 1),
+  };
+}
+
 // The generic words documentation writes in a secret's place (`user:password@`, `token: token`).
 const PLACEHOLDER_WORD = /^(?:password|passwd|pass|pwd|secret|token)$/i;
 
@@ -570,8 +588,9 @@ function hasProviderToken(line) {
 function hasAuthorizationValue(line) {
   if (
     anyTokenRun(AUTHORIZATION_VALUE, line, (value) => {
-      const bare = stripQuotes(value);
-      return bare.length >= 8 && !isPlaceholder(bare);
+      const { trimmed, bracketed } = trimAuthorizationValue(value);
+      if (trimmed.length < 8 || isPlaceholder(trimmed)) return false;
+      return bracketed === null || !isPlaceholder(bracketed);
     })
   ) {
     return true;
