@@ -3521,6 +3521,9 @@ function checkIdentity(node, rollupHeadSha) {
     appSlug: statedIdentityField(suite?.app?.slug),
     event: statedIdentityField(run?.event),
     workflowPath: statedIdentityField(run?.file?.path),
+    ...(Number.isSafeInteger(run?.databaseId) && run.databaseId > 0
+      ? { workflowRunId: run.databaseId }
+      : {}),
     headSha: statedIdentityField(rollupHeadSha),
   };
 }

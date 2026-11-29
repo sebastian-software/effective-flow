@@ -1332,10 +1332,12 @@ condition leaves the next returning condition unbounded the day it is added.
     status read carries `includeCheckIdentity: true`; run the ancestry check's two fetches (Phase 2
     step 1) for that read's `baseRef`, unless this round already made them for that base; then,
     rooted in `RUNTIME_STATE_ROOT`, for each marked commit `<commit>`:
-    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>"}'`
+    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","base":"<forge-base-branch>","commit":"<commit>","conflict":true}'`
     gives its detection, read from the marked commit, whose tree holds the CI definition its
-    conflict was validated against, never from the current base or a recorded detection;
-    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>"}'`
+    conflict was validated against, never from the current base or a recorded detection. Use the
+    unmodified forge base branch name for `<forge-base-branch>`;
+    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>","sharded":<sharded>}'`
+    with `<sharded>` set to the literal boolean `data.sharded === true` from detection,
     must hold, `ok: true` with `data.status` `ok`; only then
     `node <skill-root>/scripts/conflict-validation.mjs ci-evidence-match <<< '{"detection":<detection>,"headSha":"<VERIFIED_HEAD_SHA>","checks":<that read's checks>}'`
     with that detection's `data` as `<detection>` must match, `data.evidence` `true`; all spelled

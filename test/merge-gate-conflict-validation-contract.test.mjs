@@ -297,11 +297,11 @@ test('Phase 4 pins detection and integrity to every marked commit', () => {
   );
   assert.match(
     condition,
-    /for each marked commit `<commit>`: `node <skill-root>\/scripts\/conflict-validation\.mjs ci-detect <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>"\}'` gives its detection, read from the marked commit, whose tree holds the CI definition its conflict was validated against, never from the current base or a recorded detection;/,
+    /for each marked commit `<commit>`: `node <skill-root>\/scripts\/conflict-validation\.mjs ci-detect <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","base":"<forge-base-branch>","commit":"<commit>","conflict":true\}'` gives its detection, read from the marked commit, whose tree holds the CI definition its conflict was validated against, never from the current base or a recorded detection\. Use the unmodified forge base branch name for `<forge-base-branch>`;/,
   );
   assert.match(
     condition,
-    /`node <skill-root>\/scripts\/conflict-validation\.mjs ci-integrity <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>"\}'` must hold, `ok: true` with `data\.status` `ok`; only then `node <skill-root>\/scripts\/conflict-validation\.mjs ci-evidence-match <<< '\{"detection":<detection>,"headSha":"<VERIFIED_HEAD_SHA>","checks":<that read's checks>\}'` with that detection's `data` as `<detection>` must match/,
+    /`node <skill-root>\/scripts\/conflict-validation\.mjs ci-integrity <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>","sharded":<sharded>\}'` with `<sharded>` set to the literal boolean `data\.sharded === true` from detection, must hold, `ok: true` with `data\.status` `ok`; only then `node <skill-root>\/scripts\/conflict-validation\.mjs ci-evidence-match <<< '\{"detection":<detection>,"headSha":"<VERIFIED_HEAD_SHA>","checks":<that read's checks>\}'` with that detection's `data` as `<detection>` must match/,
   );
   assert.doesNotMatch(
     condition,
