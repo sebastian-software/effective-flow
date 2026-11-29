@@ -147,8 +147,8 @@ using the open plan header, canonical path,
 required sections and naming rules in `unattended-planning`; record non-interactive blockers
 without guessing. Later writers revalidate the bound plan and findings before editing. Gap
 integration incorporates directly actionable findings and performs unattended plan validation;
-internal and batch integration use their joined findings and accepted decisions. Without scored
-controls, convert pending points instead of starting the ladder. Record residual points after
+internal and batch integration apply joined findings and decisions. A changed batch plan gets full
+review for uncertain floor impact. Without scores, convert pending points. Record residuals after
 the ladder. Normalize for deep review using the existing plan-review rules. The final writer
 incorporates directly actionable deep findings and accepted decisions, preserves skipped
 judgments and unresolved points, and runs `unattended-planning` Completion, including the content

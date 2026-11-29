@@ -167,7 +167,8 @@ async function fixture(t, { budget = 3, scored = true } = {}) {
     const taskId = await f.bind(a);
     if (['flat-draft', 'flat-integrate'].includes(a.site)) {
       if (a.site === 'flat-draft') writeFileSync(f.plan, '# Canonical plan\n');
-      else appendFileSync(f.plan, `\n${a.phase}\n`);
+      else if (!a.phase.startsWith('batch-') || payload.changed)
+        appendFileSync(f.plan, payload.changed ?? `\n${a.phase}\n`);
     } else if (terminal === 'DONE') ok(await f.write(a, payload));
     const result = ok(await f.call('accept', { taskId, transport: 'completed', terminal }));
     safe(result);
@@ -842,6 +843,36 @@ test('ambiguous transport retains its pending binding until a terminal join, wit
   assert.equal(joined.site, 'pass-stop');
   assert.equal(f.state().dispatches, 1);
   assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+});
+
+test('both batch integrations escalate a changed plan beyond the queue reader’s forecast', async (t) => {
+  const f = await fixture(t);
+  const first = await until(f, (a) => a.phase === 'batch-first');
+  await f.complete(first, { ...defaults(first), queue: [decision('first', 'S-BAT')] });
+  await f.complete(await f.next());
+  const firstWriter = await f.next();
+  assert.equal(firstWriter.phase, 'batch-first-integration');
+  await f.complete(firstWriter, { changed: '\n## Authentication\nFirst change.\n' });
+  const firstLadder = await f.next();
+  assert.equal(firstLadder.phase, 'ladder-first');
+  assert.equal(f.state().ladder, 'full');
+  await f.complete(firstLadder);
+
+  const second = await f.next();
+  assert.equal(second.phase, 'batch-second');
+  await f.complete(second, {
+    ...defaults(second),
+    queue: [decision('critical', 'S-BAT')],
+    findings: [finding('critical', 'critical')],
+    ladder: 'scoped',
+  });
+  await f.complete(await f.next());
+  const secondWriter = await f.next();
+  assert.equal(secondWriter.phase, 'batch-second-integration');
+  await f.complete(secondWriter, { changed: '\n## Persistence\nSecond change.\n' });
+  const secondLadder = await f.next();
+  assert.equal(secondLadder.phase, 'ladder-second');
+  assert.equal(f.state().ladder, 'full');
 });
 
 test('the second batch reader can discover a new Critical point without a first ladder judgment', async (t) => {

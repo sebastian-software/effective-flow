@@ -1305,7 +1305,15 @@ async function accept(c, s, input) {
     stop(s, 'WRITER_ABORT');
     return project(s);
   }
+  const planBefore = s.plan?.sha256;
   await verifyIdentity(c, s, { writer: writer && !aborted });
+  // Queue readers cannot classify changes that have not happened. Without a verified
+  // section-level delta classification, a changed plan is an uncertain floor hit.
+  if (
+    ['batch-first-integration', 'batch-second-integration'].includes(a.phase) &&
+    s.plan.sha256 !== planBefore
+  )
+    s.ladder = 'full';
   let payload = null;
   if (writer && p.artifact) fail('WRITER_OUTPUT_FORBIDDEN');
   if (!writer && !aborted) {
