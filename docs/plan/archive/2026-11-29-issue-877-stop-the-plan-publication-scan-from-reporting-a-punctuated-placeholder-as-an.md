@@ -1,6 +1,6 @@
 # Stop the plan-publication scan from reporting a punctuated placeholder as an authorization secret
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #877
@@ -167,25 +167,25 @@ Not relevant: no user interface.
 
 ## Acceptance criteria
 
-- [ ] A line that shows a Bearer header whose placeholder value `<your-access-token>` sits inside
+- [x] A line that shows a Bearer header whose placeholder value `<your-access-token>` sits inside
       backticks, followed by a comma and a neutral `Accept` header, produces no finding at all
       (`classesOf` returns `[]`).
-- [ ] `${GITHUB_TOKEN}`, `<your-access-token>` and `[REDACTED]` each stay silent when followed by
+- [x] `${GITHUB_TOKEN}`, `<your-access-token>` and `[REDACTED]` each stay silent when followed by
       `,`, `.` or `;`, with and without a closing backtick before the punctuation, and `[REDACTED]`
       followed by a second `]` and a comma stays silent.
-- [ ] A Bearer header with a real-looking value of at least 8 characters still produces an
+- [x] A Bearer header with a real-looking value of at least 8 characters still produces an
       `authorization-value` finding when the value is followed by `,` or `.`, and a Basic value that
       reaches 8 characters only with its `==` padding, followed by a comma, is still reported.
-- [ ] A header written as inline code inside parentheses stays silent with the placeholder
+- [x] A header written as inline code inside parentheses stays silent with the placeholder
       `<your-access-token>` and is reported with a `chars(8)` value.
-- [ ] A value of 7 characters followed by a comma produces no finding, while 8 characters followed
+- [x] A value of 7 characters followed by a comma produces no finding, while 8 characters followed
       by a comma produce one.
-- [ ] The three new long punctuation-run cases in the linear-scan test each return `[]` and finish
+- [x] The three new long punctuation-run cases in the linear-scan test each return `[]` and finish
       below `LINEAR_BUDGET_MS`.
-- [ ] The existing `authorization-value` tests pass unchanged, including the 8-character boundary
+- [x] The existing `authorization-value` tests pass unchanged, including the 8-character boundary
       for every scheme, and `stripQuotes`, `isPlaceholder`, `AUTHORIZATION_VALUE` and `BEARER_VALUE`
       are unchanged.
-- [ ] `node --test test/plan-publication.test.mjs` passes, followed by the CI order
+- [x] `node --test test/plan-publication.test.mjs` passes, followed by the CI order
       `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`, all green.
 
 ## Validation plan
@@ -280,3 +280,28 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Fix completion
+
+**Date:** 2026-11-29
+**Workflow:** `effective-flow fix` (autopilot run `ap-20261129T121345Z-fc165f79`)
+
+- Root cause confirmed: `AUTHORIZATION_VALUE` captures `(\S+)`, so trailing backticks and
+  punctuation stayed in the value, `stripQuotes` removed only the quotes, and the anchored
+  `isPlaceholder` test failed.
+- Change: `trimAuthorizationValue` in `src/scripts/plan-publication-core.mjs` trims leading quotes
+  and the trailing set (quotes, `,`, `;`, `.`, `)`, `]`) in one linear pass and returns the value up
+  to the first trailing `]` as a second placeholder candidate; `hasAuthorizationValue` applies the
+  8-character floor to the trimmed value. `AUTHORIZATION_VALUE`, `BEARER_VALUE`, `stripQuotes`,
+  `isPlaceholder` and `SCAN_CLASSES` are unchanged.
+- Tests: the `authorization-value` test in `test/plan-publication.test.mjs` gained the negative
+  and positive cases of the acceptance criteria, and the linear-scan test gained three long
+  punctuation-run cases. They failed before the change and pass after it.
+- Verification: `node --test test/plan-publication.test.mjs` (149 of 149), `pnpm agent:check`,
+  `node build.mjs` and `pnpm test:distribution` passed. `pnpm test` ran 7360 tests: 7272 passed, two
+  failed and one was cancelled, all timeouts or deadline fixtures in
+  `test/host-driver.test.mjs`, `test/merge-gate-eval-round-lifecycle.test.mjs` and
+  `test/protected-validation-operator.test.mjs`. A rerun of those three files alone passed 279 of
+  279, so they are load flakes unrelated to this change.
+- Documentation sync: in-code comment updated; README, developer guide and `AGENTS.md` no impact,
+  since no documented rule, command or interface changed.

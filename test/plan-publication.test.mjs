@@ -528,6 +528,51 @@ test('authorization-value: a value of at least 8 characters after Bearer, token 
   ]) {
     assert.deepEqual(classesOf(`Authorization: Bearer ${placeholder}`), [], placeholder);
   }
+  // Issue #877: a placeholder followed by prose punctuation is still a placeholder.
+  assert.deepEqual(
+    classesOf(
+      'Send `Authorization: Bearer <your-access-token>`, `Accept: application/json` with it.',
+    ),
+    [],
+    'issue reproduction',
+  );
+  for (const placeholder of ['${GITHUB_TOKEN}', '<your-access-token>', '[REDACTED]']) {
+    for (const punctuation of [',', '.', ';']) {
+      for (const closing of ['', '`']) {
+        const line = `Authorization: Bearer ${placeholder}${closing}${punctuation} next`;
+        assert.deepEqual(classesOf(line), [], line);
+      }
+    }
+  }
+  assert.deepEqual(classesOf('Authorization: Bearer [REDACTED]], next'), [], 'second bracket');
+  // Real-looking values stay findings with trailing punctuation.
+  for (const length of [8, 12]) {
+    for (const punctuation of [',', '.']) {
+      const line = `Authorization: Bearer ${chars(length)}${punctuation} next`;
+      assert.deepEqual(classesOf(line), ['authorization-value'], line);
+    }
+    const quoted = `Authorization: Bearer \`${chars(length)}\`, next`;
+    assert.deepEqual(classesOf(quoted), ['authorization-value'], quoted);
+  }
+  // The 8-character floor applies to the trimmed value; `=` padding still counts.
+  assert.deepEqual(classesOf(`Authorization: Bearer ${chars(7)}, next`), [], 'seven plus comma');
+  assert.deepEqual(
+    classesOf(`Authorization: Basic ${chars(6)}==, next`),
+    ['authorization-value'],
+    'padding reaches 8',
+  );
+  assert.deepEqual(classesOf(`Authorization: Basic ${chars(5)}==, next`), [], 'padding at 7');
+  // Inline code inside parentheses leaves a backtick and `)` after the value.
+  assert.deepEqual(
+    classesOf('(`Authorization: Bearer <your-access-token>`)'),
+    [],
+    'paren placeholder',
+  );
+  assert.deepEqual(
+    classesOf(`(\`Authorization: Bearer ${chars(8)}\`)`),
+    ['authorization-value'],
+    'paren real value',
+  );
 });
 
 test('authorization-value: a standalone Bearer value needs at least 20 token characters', () => {
@@ -1835,6 +1880,12 @@ test('scan and keyword checks stay linear on pathological inputs within the size
   assertFast('a quote run after an Authorization header', () =>
     classesOf(`Authorization: Bearer ${'"'.repeat(line - 40)}x`),
   );
+  for (const start of ['<', '${', '[REDACTED']) {
+    const tail = (start === '[REDACTED' ? ',]' : ',').repeat(line);
+    assertFast(`a punctuation run after an Authorization value starting ${start}`, () =>
+      assert.deepEqual(classesOf(`Authorization: Bearer ${start}${tail.slice(0, line - 40)}`), []),
+    );
+  }
   assertFast('a quote run in a URL password', () =>
     classesOf(`https://user:${'"'.repeat(line - 40)}x@example.test/`),
   );
