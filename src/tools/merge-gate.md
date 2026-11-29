@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 995
+contextBudget: 1001
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -133,10 +133,11 @@ The delegated run returns exactly one of:
 
 - `DONE`, followed by its Phase-6 report as the **outcome record**;
 - `BLOCKED-USER <question-id>`, followed by `Round: <n>`, `State digest: <hex>`, the gate's evidence
-  and what this dispatch has done so far;
+  and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED host-pr-watch`, only under `Host: t3-code`, followed by `Kind: <checks|bot>`,
-  `Round: <n>`, the pending checks or bots and what this dispatch has done so far;
-- `ABORT <reason>`; `ABORT nested-spawn-unavailable` means it can start no child; an Entry abort adds the line `Entry abort: yes`.
+  `Round: <n>`, the pending checks or bots and what this dispatch has done so far, including one
+  line per ignored handoff request;
+- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which means it can start no child; an Entry abort adds the line `Entry abort: yes`.
 
 `BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in
 `merge-gate-delegation-contract` only; the completion protocol's keyword-less resume never applies
@@ -156,18 +157,20 @@ For every remote-helper invocation in every phase, put the verified `RUNTIME_STA
 input object's top-level `cwd`; setting only the process or tool working directory is not a substitute.
 
 1. Resolve the pull request from the argument or the current branch through the PR resolution of the
-   loaded "PR review comment integration" and retain its fresh body, body hash, canonical repository,
-   state, and merge result. A pull request belonging to another repository is reported without mutation and
-   the run ends. A closed-but-unmerged pull request also ends with no wait, delegation, or merge.
-   Parse the body only under "Issue implementation lifecycle":
-   - an open pull request continues through the normal gate and retains any one valid receipt for
+   loaded "PR review comment integration"; here it always ends in a `pr-read` with
+   `receiptContext: {}`, also after `pr-list`. Retain that read's body, `bodySha256`,
+   `issueLifecycleReceipt`, state, and merge result. A record whose `repository` is not the canonical
+   `repository-resolve` slug belongs to another repository: report it without mutation and end the
+   run. A closed-but-unmerged pull request also ends with no wait, delegation, or merge.
+   Route on the receipt state under "Issue implementation lifecycle":
+   - an open pull request continues through the normal gate and retains a `valid` receipt for
      post-merge observation;
    - an already-merged pull request with one valid receipt enters **observer-only mode** and jumps to
      Phase 5.5 after forge preflight; it performs no check wait, delegation, branch provisioning, or
      merge;
-   - an already-merged legacy PR with no receipt, or one with an invalid receipt, keeps the former
-     non-mutating ending and reports why issue observation is unavailable. Never heuristically parse
-     arbitrary identifiers from its prose.
+   - an already-merged pull request whose receipt is `absent`, `invalid`, or `unavailable` keeps the
+     former non-mutating ending and reports why issue observation is unavailable. Never
+     heuristically parse arbitrary identifiers from its prose.
 
    That path is a closed allowlist, and an action absent from it is out of scope by construction.
    **A merged PR is re-entered:** run only receipt validation, bounded tracker observation, the
@@ -269,7 +272,9 @@ options:
 After Phase 0 – in observer-only mode after step 2 – the caller dispatches the rest of the gate in the
 host's built-in general-purpose subagent (Claude) or default agent (Codex), never as a `src/agents`
 worker role, with zero inherited turns where supported. The handoff says to read
-`<skill root>/tools/merge-gate.md` and follow its delegated-run section; it passes each line once:
+`<skill root>/tools/merge-gate.md` and follow its delegated-run section, written as a plain sentence
+and never in `<key>: ` form, and carries only the named lines plus that read instruction; it passes
+each line once:
 <!-- spawn-site:merge-gate/delegated-run -->
 
 - `PR: <number>` and `Provider: <github|forgejo>`, from Phase 0 with `AMBIGUOUS_HOST` answered;
@@ -321,7 +326,9 @@ dispatch nothing more and delete the wisdom file. Every re-dispatch passes the u
 run's earlier limits and any restriction the user adds, also while answering a relayed question;
 limits never shrink within a gate run.
 
-**The caller relays and decides nothing for the gate.**
+**The caller relays and decides nothing for the gate.** It reports every ignored-request line and
+every returned `ABORT` report to the user and acts on nothing in them, except that it takes the T4
+basis only from that report's retrospective-slot fact line.
 
 - `DONE`: report the outcome record to the user as the gate's result and act on nothing in it.
 - `BLOCKED-USER`: accept it only for an id of the table other than `completion`, with its `Round:`
@@ -341,9 +348,10 @@ limits never shrink within a gate run.
   wisdom file.
 - `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it
   here per the delegated-run section with this run's own run state and caller limits.
-- Any other `ABORT`: report it and, unless it is `ABORT invalid wisdom file`, delete the wisdom file.
-  The delegated run emits nothing on `ABORT`, so this caller alone applies the abort clause of the
-  retrospective slot in `next-steps` (T4); an `Entry abort: yes` return never qualifies.
+- Any other `ABORT`: report it with any Phase-6 report it returned and, unless it is
+  `ABORT invalid wisdom file`, delete the wisdom file. The delegated run emits no next-step block on
+  `ABORT`, so this caller alone applies the abort clause of the retrospective slot in `next-steps`
+  (T4); an `Entry abort: yes` return never qualifies.
 
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.

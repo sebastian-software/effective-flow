@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import nodeFs, {
   chmodSync,
@@ -118,6 +119,17 @@ function classesOf(text, field = 'body') {
 
 async function run(operation, input, options = {}) {
   return executeOperation(operation, input, { runner: recordingRunner(), ...options });
+}
+
+function firstPublicationScanInput(cwd) {
+  return {
+    cwd,
+    runState: 'interactive',
+    planFile: 'plan.md',
+    firstPublication: true,
+    title: 'docs: add implementation plan',
+    body: 'Implementation follows on this branch.',
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -528,6 +540,51 @@ test('authorization-value: a value of at least 8 characters after Bearer, token 
   ]) {
     assert.deepEqual(classesOf(`Authorization: Bearer ${placeholder}`), [], placeholder);
   }
+  // Issue #877: a placeholder followed by prose punctuation is still a placeholder.
+  assert.deepEqual(
+    classesOf(
+      'Send `Authorization: Bearer <your-access-token>`, `Accept: application/json` with it.',
+    ),
+    [],
+    'issue reproduction',
+  );
+  for (const placeholder of ['${GITHUB_TOKEN}', '<your-access-token>', '[REDACTED]']) {
+    for (const punctuation of [',', '.', ';']) {
+      for (const closing of ['', '`']) {
+        const line = `Authorization: Bearer ${placeholder}${closing}${punctuation} next`;
+        assert.deepEqual(classesOf(line), [], line);
+      }
+    }
+  }
+  assert.deepEqual(classesOf('Authorization: Bearer [REDACTED]], next'), [], 'second bracket');
+  // Real-looking values stay findings with trailing punctuation.
+  for (const length of [8, 12]) {
+    for (const punctuation of [',', '.']) {
+      const line = `Authorization: Bearer ${chars(length)}${punctuation} next`;
+      assert.deepEqual(classesOf(line), ['authorization-value'], line);
+    }
+    const quoted = `Authorization: Bearer \`${chars(length)}\`, next`;
+    assert.deepEqual(classesOf(quoted), ['authorization-value'], quoted);
+  }
+  // The 8-character floor applies to the trimmed value; `=` padding still counts.
+  assert.deepEqual(classesOf(`Authorization: Bearer ${chars(7)}, next`), [], 'seven plus comma');
+  assert.deepEqual(
+    classesOf(`Authorization: Basic ${chars(6)}==, next`),
+    ['authorization-value'],
+    'padding reaches 8',
+  );
+  assert.deepEqual(classesOf(`Authorization: Basic ${chars(5)}==, next`), [], 'padding at 7');
+  // Inline code inside parentheses leaves a backtick and `)` after the value.
+  assert.deepEqual(
+    classesOf('(`Authorization: Bearer <your-access-token>`)'),
+    [],
+    'paren placeholder',
+  );
+  assert.deepEqual(
+    classesOf(`(\`Authorization: Bearer ${chars(8)}\`)`),
+    ['authorization-value'],
+    'paren real value',
+  );
 });
 
 test('authorization-value: a standalone Bearer value needs at least 20 token characters', () => {
@@ -957,6 +1014,100 @@ test('scan: a clean plan returns ok with no findings', async (t) => {
     const envelope = await run('scan', { cwd, runState, planFile: 'docs/plan/plan.md' });
     assert.deepEqual(envelope.data, {
       planFile: 'docs/plan/plan.md',
+      runState,
+      findings: [],
+      blocking: [],
+      acknowledgeable: [],
+    });
+  }
+});
+
+test('scan: first publication returns the exact non-closing reference and digest of the plan bytes', async (t) => {
+  const cwd = tempDirectory(t);
+  const bytes = Buffer.from('# Plan\r\n\r\n**Issue:** #42\r\n\r\n## Requirement\r\nRésumé.\r\n');
+  write(cwd, 'plan.md', bytes);
+
+  const envelope = await run('scan', firstPublicationScanInput(cwd));
+  assert.equal(envelope.ok, true);
+  assert.deepEqual(envelope.data, {
+    planFile: 'plan.md',
+    runState: 'interactive',
+    findings: [],
+    blocking: [],
+    acknowledgeable: [],
+    issueReference: 'Refs #42',
+    planSha256: createHash('sha256').update(bytes).digest('hex'),
+  });
+});
+
+test('scan: first publication returns a null reference without an Issue line in the header', async (t) => {
+  const cwd = tempDirectory(t);
+  for (const issueLine of ['', '**Issue:** #42\n']) {
+    write(cwd, 'plan.md', `# Plan\n\n## Requirement\n\n${issueLine}Plan details.\n`);
+    const envelope = await run('scan', firstPublicationScanInput(cwd));
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.data.issueReference, null);
+  }
+});
+
+test('scan: first publication rejects an invalid or duplicate Issue header', async (t) => {
+  const cwd = tempDirectory(t);
+  for (const header of [
+    '**Issue:** #0',
+    '**Issue:** #9007199254740993',
+    '**Issue:** #42\n**Issue:** #42',
+  ]) {
+    write(cwd, 'plan.md', `# Plan\n\n${header}\n\n## Requirement\n`);
+    const envelope = await run('scan', firstPublicationScanInput(cwd));
+    assert.equal(envelope.ok, false, header);
+    assert.equal(envelope.error.code, 'ISSUE_HEADER_INVALID', header);
+  }
+});
+
+test('scan: first publication rejects closing issue keywords in the title or body', async (t) => {
+  const cwd = tempDirectory(t);
+  write(cwd, 'plan.md', '# Plan\n\n**Issue:** #42\n');
+  for (const [field, text] of [
+    ['title', 'docs: closes #42'],
+    ['body', 'Implementation follows.\n\nFixes #42'],
+  ]) {
+    const envelope = await run('scan', { ...firstPublicationScanInput(cwd), [field]: text });
+    assert.equal(envelope.ok, false, field);
+    assert.equal(envelope.error.code, 'CLOSING_KEYWORD', field);
+    assert.equal(envelope.error.details.field, field);
+  }
+});
+
+test('scan: firstPublication accepts only literal true in interactive mode', async (t) => {
+  const cwd = tempDirectory(t);
+  write(cwd, 'plan.md', '# Plan\n');
+  for (const override of [
+    { runState: 'unattended' },
+    { firstPublication: false },
+    { firstPublication: 'true' },
+    { firstPublication: null },
+  ]) {
+    const envelope = await run('scan', { ...firstPublicationScanInput(cwd), ...override });
+    assert.equal(envelope.ok, false, JSON.stringify(override));
+    assert.equal(envelope.error.code, 'INVALID_INPUT');
+    assert.equal(envelope.error.details.field, 'firstPublication');
+  }
+});
+
+test('scan: ordinary scans keep their original output and do not validate publication metadata', async (t) => {
+  const cwd = tempDirectory(t);
+  write(cwd, 'plan.md', '# Plan\n\n**Issue:** #0\n');
+  for (const runState of ['interactive', 'unattended']) {
+    const envelope = await run('scan', {
+      cwd,
+      planFile: 'plan.md',
+      runState,
+      title: 'Closes #42',
+      body: 'Fixes #42',
+    });
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.data, {
+      planFile: 'plan.md',
       runState,
       findings: [],
       blocking: [],
@@ -1835,6 +1986,12 @@ test('scan and keyword checks stay linear on pathological inputs within the size
   assertFast('a quote run after an Authorization header', () =>
     classesOf(`Authorization: Bearer ${'"'.repeat(line - 40)}x`),
   );
+  for (const start of ['<', '${', '[REDACTED']) {
+    const tail = (start === '[REDACTED' ? ',]' : ',').repeat(line);
+    assertFast(`a punctuation run after an Authorization value starting ${start}`, () =>
+      assert.deepEqual(classesOf(`Authorization: Bearer ${start}${tail.slice(0, line - 40)}`), []),
+    );
+  }
   assertFast('a quote run in a URL password', () =>
     classesOf(`https://user:${'"'.repeat(line - 40)}x@example.test/`),
   );

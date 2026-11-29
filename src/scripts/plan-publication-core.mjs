@@ -124,7 +124,10 @@ function fail(code, message, details = {}) {
 // Input validation
 
 const SCHEMAS = Object.freeze({
-  scan: { required: ['cwd', 'runState', 'planFile'], optional: ['title', 'body', 'commitMessage'] },
+  scan: {
+    required: ['cwd', 'runState', 'planFile'],
+    optional: ['title', 'body', 'commitMessage', 'firstPublication'],
+  },
   'branch-name': { required: ['cwd', 'branchPrefix'], optional: ['planFile', 'issue'] },
   'assert-changeset': {
     required: ['cwd', 'remote', 'baseBranch', 'head', 'planDir', 'issue'],
@@ -513,6 +516,24 @@ function stripQuotes(value) {
   return value.slice(start, end);
 }
 
+// `=` stays as Basic padding; of the trim set only `]` closes a placeholder (`[REDACTED]`).
+function trimAuthorizationValue(value) {
+  const isQuote = (character) => character === '`' || character === '"' || character === "'";
+  const isTrailing = (character) => isQuote(character) || ',;.)]'.includes(character);
+  let start = 0;
+  let end = value.length;
+  let firstBracket = -1;
+  while (start < end && isQuote(value[start])) start += 1;
+  while (end > start && isTrailing(value[end - 1])) {
+    end -= 1;
+    if (value[end] === ']') firstBracket = end;
+  }
+  return {
+    trimmed: value.slice(start, end),
+    bracketed: firstBracket === -1 ? null : value.slice(start, firstBracket + 1),
+  };
+}
+
 // The generic words documentation writes in a secret's place (`user:password@`, `token: token`).
 const PLACEHOLDER_WORD = /^(?:password|passwd|pass|pwd|secret|token)$/i;
 
@@ -570,8 +591,9 @@ function hasProviderToken(line) {
 function hasAuthorizationValue(line) {
   if (
     anyTokenRun(AUTHORIZATION_VALUE, line, (value) => {
-      const bare = stripQuotes(value);
-      return bare.length >= 8 && !isPlaceholder(bare);
+      const { trimmed, bracketed } = trimAuthorizationValue(value);
+      if (trimmed.length < 8 || isPlaceholder(trimmed)) return false;
+      return bracketed === null || !isPlaceholder(bracketed);
     })
   ) {
     return true;
@@ -697,7 +719,7 @@ function requireUnblocked(scan, stage) {
 export function parseIssueHeader(text) {
   const { issue, error } = readIssueHeader(text);
   if (error === 'invalid') {
-    fail('ISSUE_HEADER_INVALID', 'the **Issue:** header is not `#<positive integer>`');
+    fail('ISSUE_HEADER_INVALID', 'the **Issue:** header is not `#<positive safe integer>`');
   }
   if (error === 'ambiguous') {
     fail('ISSUE_HEADER_INVALID', 'the **Issue:** header appears more than once');
@@ -2270,16 +2292,39 @@ async function openDraftPullRequest(context, request, state) {
 function scanOperation(input, context) {
   closedSchema('scan', input);
   requireEnum(input.runState, 'runState', RUN_STATES);
+  if (
+    input.firstPublication !== undefined &&
+    (input.firstPublication !== true || input.runState !== 'interactive')
+  ) {
+    fail('INVALID_INPUT', 'firstPublication must be true on an interactive scan only', {
+      field: 'firstPublication',
+    });
+  }
   const cwdReal = resolveCwd(input.cwd, context.fs);
+  const plan = readPlanFile(context.fs, cwdReal, input.planFile);
+  let body = input.body;
+  let publication = {};
+  if (input.firstPublication === true) {
+    validateTitle(input.title);
+    requireBodyProse(body);
+    const issue = parseIssueHeader(decodePlanBytes(plan.bytes));
+    const issueReference = issue === null ? null : `Refs #${issue}`;
+    if (issueReference !== null) body = `${body}\n\n${issueReference}`;
+    requireFinalBodyFits(body.length + 2 + buildPlanPrMarkerLine(input.planFile).length);
+    publication = {
+      issueReference,
+      planSha256: createHash('sha256').update(plan.bytes).digest('hex'),
+    };
+  }
+  const fields = { title: input.title, body, commitMessage: input.commitMessage };
   const optional = ['title', 'body', 'commitMessage']
-    .filter((field) => input[field] !== undefined)
+    .filter((field) => fields[field] !== undefined)
     .map((field) => ({
       field,
-      text: requireText(requireBounded(input[field], field), field, { allowEmpty: true }),
+      text: requireText(requireBounded(fields[field], field), field, { allowEmpty: true }),
     }));
-  const plan = readPlanFile(context.fs, cwdReal, input.planFile);
   const scan = scanEntries([{ field: 'plan', bytes: plan.bytes }, ...optional], input.runState);
-  return { planFile: plan.path, runState: input.runState, ...scan };
+  return { planFile: plan.path, runState: input.runState, ...scan, ...publication };
 }
 
 async function branchNameOperation(input, context) {

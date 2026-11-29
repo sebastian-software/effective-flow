@@ -626,7 +626,9 @@ export function readIssueHeader(text) {
     if (!line.startsWith(ISSUE_HEADER_LABEL)) continue;
     const match = line.match(ISSUE_HEADER_EXACT);
     if (!match) return { issue: null, error: 'invalid' };
-    values.push(Number(match[1]));
+    const issue = Number(match[1]);
+    if (!Number.isSafeInteger(issue)) return { issue: null, error: 'invalid' };
+    values.push(issue);
   }
   if (values.length > 1) return { issue: null, error: 'ambiguous' };
   return { issue: values[0] ?? null, error: null };
