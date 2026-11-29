@@ -10,6 +10,7 @@ Only after `Local plan file` returned the gateway-only `issue` result with numbe
    `git -C <RUNTIME_STATE_ROOT> fetch origin 'refs/heads/<base>:refs/remotes/origin/<base>'`,
    and resolve the fetched commit OID once. Use no worktree and never substitute local HEAD.
 2. Read the issue with `issue-planning-input`, including its state, and obey every guard stop.
+   Plan a closed issue like an open one and record its closed state in the plan's requirement.
    On a tracker read failure report the structured error and offer to restart from pasted issue
    text; never infer missing data or keep the issue association on that fallback. A base failure
    stops unchanged and is reported with its cause.

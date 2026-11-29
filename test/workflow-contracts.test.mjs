@@ -417,6 +417,7 @@ test('local issue planning shares input guards and checks claims and duplicates 
     localSource,
     'resolve the fetched commit OID once',
     'obey every guard stop',
+    "Plan a closed issue like an open one and record its closed state in the plan's requirement",
     '`planning-claim list`',
     'any entry in `unexpected`, or an invalid matching entry',
     'Never acquire, release or prune a claim',

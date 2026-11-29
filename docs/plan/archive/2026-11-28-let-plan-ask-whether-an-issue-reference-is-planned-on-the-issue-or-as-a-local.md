@@ -1,6 +1,6 @@
 # Let plan ask whether an issue reference is planned on the issue or as a local plan file
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
