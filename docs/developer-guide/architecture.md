@@ -555,6 +555,17 @@ the probed `tea api` transport. A public Forgejo candidate (`private`, `internal
 visibility all public) is confirmed by an anonymous `curl` proof before the helper reports
 `public`; see the [remote tracker guide](../user-guide/remote-tracker.md#issue-buddy-and-repository-visibility).
 
+## Interactive planning gateway
+
+The [planning gateway](../../src/shared/plan-input-gateway.md) offers the issue/local/abort
+choice after classification and before tracker access for a single forge reference outside
+hidden mode. The local result stays in `plan`; it is not a new canonical source type or a
+workflow handoff. The local path and `plan-issue` share the
+[issue-input read, comment filters and stop rules](../../src/shared/issue-planning-input.md).
+The local path reads code at the fetched base OID and checks for a live planning claim without
+taking one. It writes the plan to the invocation checkout without modifying the issue or its
+labels. The unattended planning entry and ownership boundaries are unchanged.
+
 ## Delivery orchestration boundaries
 
 ## Issue Buddy runtime boundary

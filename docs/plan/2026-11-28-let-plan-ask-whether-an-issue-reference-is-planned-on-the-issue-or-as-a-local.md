@@ -94,20 +94,20 @@ Feature: it changes user-visible routing behavior of an exposed tool.
 
 ## Affected files
 
-| File | Description |
-|---|---|
-| `src/shared/plan-input-gateway.md` | Step 3 split: hidden mode, several references and external references keep the handoff; a single forge reference outside hidden mode gets the scored `ask` (Plan on the issue / Local plan file / Abort); the local answer returns the gateway-only result `issue`. Closing non-returning-handoff sentence kept for the handoff cases. |
-| `src/shared/issue-planning-input.md` (new) | Extracted read, filter and guard contract from `plan-issue` Phase 1. |
-| `src/tools/plan-issue.md` | Phase 1 read/filter/guard paragraph replaced by a lazy-include of `issue-planning-input`; behavior unchanged. `contextBudget` re-measured. |
-| `src/tools/plan.md` | `description`, `catalogHint`, Goal sentence; a lazy-include for the local issue branch (issue read via `issue-planning-input`, tracker pointers, base-OID examination, claim check, duplicate check, planning-comment warning); Phase 3 template comment and the "Interactive runs also omit the Issue field" rule changed. `contextBudget` re-measured. |
-| `src/shared/plan-issue-local-source.md` (new, name indicative) | The lazy fragment holding the local issue branch steps, so they load only on that path. |
-| `src/shared/apply-source-detection.md` | Intro and router bullet restating the unconditional gateway handoff aligned. |
-| `src/shared/plan-publication.md`, `src/scripts/plan-publication-core.mjs` | Interactive publication adds `Refs #<N>` to the PR body when the header carries an issue. |
-| `test/workflow-contracts.test.mjs` | Gateway token-order assertion and its invariant comment rewritten; new assertions for each gateway case, no access before the answer, the `issue` result not entering revision mode, the fragment wiring in `plan` and `plan-issue`. |
-| `test/plan-publication*.test.mjs` | Interactive publication with and without an Issue header (`Refs #<N>` present / absent, no closing keyword). |
-| `test/model-tiers-contract.test.mjs`, `test/unattended-planning-contract.test.mjs` | Must stay green; adjust only if a guarded sentence moves. |
-| `docs/developer-guide/plan-conventions.md`, `architecture.md`, `subagent-progress-coverage.md`, `skill-ownership.md` (+ `.json` if the edge set changes) | Describe the new choice and the shared fragment. |
-| `docs/concept/2026-09-29-issue-buddy.md` | Qualify "hands every issue reference to plan-issue" for interactive `plan`. |
+| File                                                                                                                                                     | Description                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/shared/plan-input-gateway.md`                                                                                                                       | Step 3 split: hidden mode, several references and external references keep the handoff; a single forge reference outside hidden mode gets the scored `ask` (Plan on the issue / Local plan file / Abort); the local answer returns the gateway-only result `issue`. Closing non-returning-handoff sentence kept for the handoff cases.                   |
+| `src/shared/issue-planning-input.md` (new)                                                                                                               | Extracted read, filter and guard contract from `plan-issue` Phase 1.                                                                                                                                                                                                                                                                                     |
+| `src/tools/plan-issue.md`                                                                                                                                | Phase 1 read/filter/guard paragraph replaced by a lazy-include of `issue-planning-input`; behavior unchanged. `contextBudget` re-measured.                                                                                                                                                                                                               |
+| `src/tools/plan.md`                                                                                                                                      | `description`, `catalogHint`, Goal sentence; a lazy-include for the local issue branch (issue read via `issue-planning-input`, tracker pointers, base-OID examination, claim check, duplicate check, planning-comment warning); Phase 3 template comment and the "Interactive runs also omit the Issue field" rule changed. `contextBudget` re-measured. |
+| `src/shared/plan-issue-local-source.md` (new, name indicative)                                                                                           | The lazy fragment holding the local issue branch steps, so they load only on that path.                                                                                                                                                                                                                                                                  |
+| `src/shared/apply-source-detection.md`                                                                                                                   | Intro and router bullet restating the unconditional gateway handoff aligned.                                                                                                                                                                                                                                                                             |
+| `src/shared/plan-publication.md`, `src/scripts/plan-publication-core.mjs`                                                                                | Interactive publication adds `Refs #<N>` to the PR body when the header carries an issue.                                                                                                                                                                                                                                                                |
+| `test/workflow-contracts.test.mjs`                                                                                                                       | Gateway token-order assertion and its invariant comment rewritten; new assertions for each gateway case, no access before the answer, the `issue` result not entering revision mode, the fragment wiring in `plan` and `plan-issue`.                                                                                                                     |
+| `test/plan-publication*.test.mjs`                                                                                                                        | Interactive publication with and without an Issue header (`Refs #<N>` present / absent, no closing keyword).                                                                                                                                                                                                                                             |
+| `test/model-tiers-contract.test.mjs`, `test/unattended-planning-contract.test.mjs`                                                                       | Must stay green; adjust only if a guarded sentence moves.                                                                                                                                                                                                                                                                                                |
+| `docs/developer-guide/plan-conventions.md`, `architecture.md`, `subagent-progress-coverage.md`, `skill-ownership.md` (+ `.json` if the edge set changes) | Describe the new choice and the shared fragment.                                                                                                                                                                                                                                                                                                         |
+| `docs/concept/2026-09-29-issue-buddy.md`                                                                                                                 | Qualify "hands every issue reference to plan-issue" for interactive `plan`.                                                                                                                                                                                                                                                                              |
 
 ## Implementation details
 
@@ -190,15 +190,15 @@ Feature: it changes user-visible routing behavior of an exposed tool.
 
 ### Summary
 
-| Area | Critical | Important | Note |
-|---|---:|---:|---:|
-| Architecture | 0 | 4 | 0 |
-| Security | 0 | 3 | 0 |
-| Data protection | 0 | 0 | 0 |
-| Error cases | 0 | 3 | 1 |
-| Testability | 0 | 0 | 3 |
-| Scope | 0 | 2 | 0 |
-| Maintainability | 0 | 1 | 2 |
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
+| Architecture    |        0 |         4 |    0 |
+| Security        |        0 |         3 |    0 |
+| Data protection |        0 |         0 |    0 |
+| Error cases     |        0 |         3 |    1 |
+| Testability     |        0 |         0 |    3 |
+| Scope           |        0 |         2 |    0 |
+| Maintainability |        0 |         1 |    2 |
 
 ### Findings
 

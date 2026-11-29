@@ -9,10 +9,14 @@ Turning a well-described issue into an actionable plan is routine work, but toda
 
 Issue Buddy removes that wait. An autonomous pass runs on an always-on machine and looks at the open issues of selected repositories. When an issue is ready for planning, the pass plans it without supervision. It writes a plan file, runs a deep plan review, and opens a pull request whose content is that plan file and which references the issue. A person first gets involved at the review of that pull request. An issue that is not ready is left alone.
 
-Verified repository context:
+Verified repository context at the time of the concept. The later interactive gateway offers
+**Plan on the issue**, **Local plan file**, or **Abort** for a single forge issue reference
+outside hidden mode (`src/shared/plan-input-gateway.md`). The local plan carries an issue header
+and can be published with a non-closing `Refs #<N>` line. Issue Buddy's unattended entry does not
+use this choice.
 
 - `plan-issue` plans **inside the issue**: it writes one marked issue comment and creates no plan file (`src/tools/plan-issue.md`). `plan` writes a plan file but never stages or commits it (`src/tools/plan.md`). Nothing turns an issue into a plan file that is published as a pull request today.
-- The planning entry point hands every issue reference to `plan-issue` (`src/shared/plan-input-gateway.md`). Both planning paths and the deep plan review (`src/tools/plan-review.md`) are interactive: `plan` asks until no questions remain, asks before finishing a plan that still has blocking points, and asks before the deep review. `plan-review` already has a "Decide later" outcome for each decision, and that outcome becomes an open point.
+- The planning entry point originally handed every issue reference to `plan-issue`. Both planning paths and the deep plan review (`src/tools/plan-review.md`) are interactive: `plan` asks until no questions remain, asks before finishing a plan that still has blocking points, and asks before the deep review. `plan-review` already has a "Decide later" outcome for each decision, and that outcome becomes an open point.
 - An `ask` fence has no general unanswered default. Only some fragments define one, such as `src/shared/tracker-target.md` and `src/shared/security-disclosure-gate.md`. On Codex a fence renders as a free-text question (`docs/developer-guide/build-system.md`), and under `codex exec` a question ends the turn.
 - The issue sufficiency check in `src/tools/apply-issues.md` measures whether an issue can be **implemented without a plan**. Issues that fail it get the `effective-flow-needs-planning` label and are routed to `plan-issue`. That check cannot serve as a planning-readiness gate, because the issues that need planning are exactly the ones it rejects.
 - The plan header carries only a `**Source:**` field (`src/tools/plan.md`). Nothing in a plan file identifies the issue it was made from.

@@ -425,7 +425,7 @@ test('the four analysis-delegation sites state delegation as the default with on
   const DELEGATION_DEFAULT =
     /[Dd]elegate the read-only (?:investigation|examination) of[^;.]{0,120}to an\s+internal[^;.]{0,40}sub-agent/;
   const TRIVIAL_EXCEPTION =
-    /inline only under the delegation mandate['’]s\s+triviality\s+exception/i;
+    /inline\s+only\s+under the delegation mandate['’]s\s+triviality\s+exception/i;
 
   for (const [name, body] of [
     ['src/shared/investigation-method.md', investigationMethod],
