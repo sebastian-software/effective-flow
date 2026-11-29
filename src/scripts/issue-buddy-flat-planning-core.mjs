@@ -1287,7 +1287,7 @@ async function accept(c, s, input) {
   }
   if (input.transport !== 'completed') {
     stop(s, input.transport === 'ambiguous' ? 'AMBIGUOUS_COMPLETION' : 'TRANSPORT_UNAVAILABLE', {
-      retainPending: input.transport !== 'declined',
+      retainPending: true,
     });
     return project(s);
   }
@@ -1370,6 +1370,10 @@ async function closeCheckpoint(c, input, pruning) {
     closed(input.join, ['taskId', 'transport', 'terminal']);
     if (input.join.taskId !== s.pending.taskId) fail('WAKE_IDENTITY');
     choice(input.join.transport, ['completed', 'cancelled', 'declined', 'unavailable']);
+    if (input.join.transport === 'unavailable') {
+      if (input.join.terminal !== null) fail('WAKE_IDENTITY');
+      return { closed: false, survivors: [c.directory] };
+    }
     if (input.join.transport === 'completed') {
       if (
         s.pending.taskId === null ||
@@ -1377,7 +1381,11 @@ async function closeCheckpoint(c, input, pruning) {
           !(typeof input.join.terminal === 'string' && TERMINAL.test(input.join.terminal)))
       )
         fail('WAKE_IDENTITY');
-    } else if (input.join.terminal !== null) fail('WAKE_IDENTITY');
+    } else if (
+      input.join.terminal !== null ||
+      (input.join.transport === 'declined') !== (s.pending.taskId === null)
+    )
+      fail('WAKE_IDENTITY');
   }
   const survivors = await cleanup(c, s);
   if (survivors.length) return { closed: false, survivors };

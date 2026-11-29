@@ -789,6 +789,44 @@ test('cleanup retains uncertain remote tasks and accepts only the recorded termi
   assert.deepEqual(retained.survivors, [artifact]);
 });
 
+test('close and prune retain unavailable dispatches and require proof matched to the binding', async (t) => {
+  const dead = {
+    hostname: () => 'flat-test-host',
+    kill: () => {
+      throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+    },
+  };
+  for (const operation of ['close', 'prune']) {
+    const f = await fixture(t);
+    const a = await f.next();
+    const args = operation === 'prune' ? { acquiredAt: ACQUIRED, proof: 'process-dead' } : {};
+    const cleanup = (join) => f.call(operation, { ...args, join }, { claimDeps: dead });
+    const join = (taskId, transport) => ({ taskId, transport, terminal: null });
+    error(await cleanup(join(null, 'cancelled')), 'WAKE_IDENTITY');
+    const taskId = await f.bind(a);
+    ok(await f.write(a));
+    const artifact = path.join(f.directory, f.name(a));
+    ok(await f.call('accept', join(taskId, 'unavailable')));
+    assert.deepEqual(ok(await cleanup(join(taskId, 'unavailable'))), {
+      closed: false,
+      survivors: [f.directory],
+    });
+    error(await cleanup(join(taskId, 'declined')), 'WAKE_IDENTITY');
+    assert.equal(f.state().pending.taskId, taskId);
+    assert.ok(existsSync(artifact));
+    assert.deepEqual(ok(await cleanup(join(taskId, 'cancelled'))), {
+      closed: true,
+      survivors: [],
+    });
+  }
+  const f = await fixture(t);
+  await f.next();
+  assert.deepEqual(
+    ok(await f.call('close', { join: { taskId: null, transport: 'declined', terminal: null } })),
+    { closed: true, survivors: [] },
+  );
+});
+
 test('ambiguous transport retains its pending binding until a terminal join, without advancing or deleting inputs', async (t) => {
   const f = await fixture(t);
   const a = await f.next();
