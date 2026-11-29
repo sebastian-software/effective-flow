@@ -29085,6 +29085,35 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
   );
 });
 
+// Invariant (#878): the T3 no-wake stop does not hide a required aggregate that the authoritative
+// policy says is missing. Two optional pending shards are not sufficient evidence for the stop when
+// that aggregate is absent; without that policy evidence, the conservative fallback remains.
+test('host-pr-watch T3 permits a checks suspension for a missing required aggregate behind optional pending shards', () => {
+  const raw = hostPrWatchT3Section();
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Suspend.**'));
+
+  assert.match(stop, /For case \(a\) only, read `pr-required-policy-read`/);
+  for (const field of ['number', 'headSha', 'baseRef']) assert.ok(stop.includes('`' + field + '`'));
+  assert.match(stop, /availability: verified[^.]*nonempty `missing`/);
+  assert.match(stop, /continue to Suspend[^.]*`SUSPENDED host-pr-watch`[^.]*`Kind: checks`/);
+  assert.match(stop, /two optional pending shards/);
+  assert.match(
+    stop,
+    /unavailable or incomplete evidence, verified empty policy, or every required context already reported all stop/,
+  );
+  assert.match(
+    stop,
+    /Do not read this operation for bot waits, unknown requiredness, `checksReported: false`, an empty pending set or `mergeGate.requireAllChecks: false`/,
+  );
+  assert.match(stop, /On every resumed evaluation[^.]*fresh status/);
+  const suspend = prose(boundedSlice(raw, '**Suspend.**', '**Resume.**'));
+  assert.match(suspend, /`Wait reason: missing-required-context` on its own line/);
+  const watch = prose(boundedSlice(raw, '**Watch.**', '**Wakes and requests.**'));
+  assert.match(watch, /checks suspension with `Wait reason: missing-required-context`/);
+  assert.match(watch, /optional shard passes do not wake/);
+  assert.match(watch, /absent required check later reporting a qualifying conclusion/);
+});
+
 // Invariant: the fragment names the host tools unqualified, as the host's deferred-tool mechanism
 // loads them, never with an `mcp__` prefix.
 test('host-pr-watch names watch, link and unwatch tools unqualified without an mcp__ prefix', () => {

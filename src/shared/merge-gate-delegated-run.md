@@ -1063,7 +1063,9 @@ run can push an unbounded number of commits onto someone's pull request.
      **already reported**, so a required check which has not reported yet is absent from the list
      entirely and cannot be counted: the criterion cannot distinguish "nothing is required here"
      from "a required check has not started". Do not read a satisfied criterion as proof that every
-     required check has run.
+     required check has run. On T3 Code, `host-pr-watch` has a separate read-only policy
+     evidence path for the optional-pending no-wake decision; it permits suspension for a proven
+     missing required context without changing this merge criterion.
    - In **both** cases the forge's merge state stays an **additional necessary condition**, never a
      substitute – "all checks green" and "mergeable" are different statements, as the loaded read
      contract states, and the merge state is what covers the limit above.
