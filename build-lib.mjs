@@ -1932,6 +1932,7 @@ export function assertWorkflowEdgeContract(
     workflowEdges,
     pointerReferences = [],
     toolModes = {},
+    targetGraph,
   },
   { context } = {},
 ) {
@@ -1944,7 +1945,9 @@ export function assertWorkflowEdgeContract(
       new Set(
         [
           text,
-          ...[...includeClosure(text, sharedSources)].map((shared) => sharedSources.get(shared)),
+          ...[...includeClosure(text, sharedSources, targetGraph)].map((shared) =>
+            sharedSources.get(shared),
+          ),
         ].flatMap((source) => [...collectToolReferences(source).keys()]),
       ),
     ]),
@@ -2001,11 +2004,14 @@ export function assertWorkflowEdgeContract(
   }
 }
 
-function includeClosure(text, sharedSources) {
+function includeClosure(text, sharedSources, targetGraph) {
   const closure = new Set();
   const pending = [text];
   while (pending.length > 0) {
-    const { eager, lazy } = collectIncludeNames(normalizeLineEndings(pending.pop()));
+    const current = normalizeLineEndings(pending.pop());
+    const { eager, lazy } = targetGraph
+      ? targetGraph.includeNames(current)
+      : collectTargetIncludeNames(current);
     for (const name of [...eager, ...lazy]) {
       if (closure.has(name) || !sharedSources.has(name)) continue;
       closure.add(name);
@@ -2031,7 +2037,7 @@ function executedAgentRoles(text, spawnSites) {
 // `mode`: a domain owner is loaded in every mode of the tool that consumes it.
 function reachOfExposedTool(
   tool,
-  { toolSources, agentSources, sharedSources, workflowEdges, spawnSites },
+  { toolSources, agentSources, sharedSources, workflowEdges, spawnSites, targetGraph },
 ) {
   const reach = new Map();
   const add = (kind, name, scope) => {
@@ -2051,7 +2057,7 @@ function reachOfExposedTool(
   for (const current of tools) {
     const text = toolSources.get(current) ?? '';
     add('tool', current, `tools.${current}`);
-    const closure = includeClosure(text, sharedSources);
+    const closure = includeClosure(text, sharedSources, targetGraph);
     for (const name of closure) add('shared', name, `tools.${current}`);
     for (const source of [text, ...[...closure].map((name) => sharedSources.get(name))]) {
       for (const agent of executedAgentRoles(source, spawnSites)) {
@@ -2064,7 +2070,7 @@ function reachOfExposedTool(
   }
   for (const agent of agents) {
     add('agent', agent, `agents.${agent}`);
-    for (const name of includeClosure(agentSources.get(agent), sharedSources)) {
+    for (const name of includeClosure(agentSources.get(agent), sharedSources, targetGraph)) {
       add('shared', name, `agents.${agent}`);
     }
   }
@@ -2084,6 +2090,7 @@ export function deriveSetupStatusProjection(
     exposedTools,
     workflowEdges,
     spawnSites = [],
+    targetGraph,
     version,
   },
   { context } = {},
@@ -2106,6 +2113,7 @@ export function deriveSetupStatusProjection(
         sharedSources,
         workflowEdges,
         spawnSites: sites,
+        targetGraph,
       }),
     ]),
   );
@@ -4696,15 +4704,23 @@ const PORTABLE_ROUTE_POINTER = 'shared/t3-delegation-transport.md';
 const PORTABLE_ROUTE_TEXT = {
   'autopilot-preflight': [
     'tools/autopilot.md',
-    `For the portable build, replace the native-only requirement above with the delegation mandate's route check and ${PORTABLE_ROUTE_POINTER}; if neither route is available, stop naming both checks. With T3, stop on an issue source before run-init and name #837. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.`,
+    `For the portable build, replace the native-only requirement above with the delegation mandate's route check and ${PORTABLE_ROUTE_POINTER}; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.`,
+    ['issue-buddy-flat-planning'],
   ],
   'issue-buddy-preflight': [
     'tools/issue-buddy.md',
-    `For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}. With neither, stop naming both checks. For a publishing pass without native dispatch, apply the plan-run stop now; otherwise include the selected delegationRoute in pass-open and use it throughout the pass.`,
+    `For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}. With neither, stop naming both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.`,
+    ['issue-buddy-flat-planning'],
   ],
   'issue-buddy-plan-run': [
     'tools/issue-buddy.md',
-    `At step 10 before pass-open, stop a publishing pass on t3-delegate: ${PORTABLE_ROUTE_POINTER} does not carry this whole-workflow hand-off (see #837). This is a pass-level environment stop, not a child-returned NESTED_SPAWN_UNAVAILABLE.`,
+    `At Phase 0 step 10 before pass-open, require shared/issue-buddy-flat-planning.md preflight for the fixed t3-delegate route. In Phase 4 on that route, follow that fragment instead of the nested plan-run handoff and probe; Issue Buddy dispatches every leaf directly. Keep the issue-buddy/readiness route fixed and all existing artifact and publication checks. With native dispatch, retain the existing plan-run and nested-probe behavior.`,
+    ['issue-buddy-flat-planning'],
+  ],
+  'flat-planning-cleanup': [
+    'tools/cleanup.md',
+    'For portable cleanup, load shared/issue-buddy-flat-planning.md and follow its guarded stale-findings prune contract; preserve every survivor whose ownership or inactive-process proof is incomplete.',
+    ['issue-buddy-flat-planning'],
   ],
   'issue-buddy-readiness': [
     'tools/issue-buddy.md',
@@ -4737,6 +4753,75 @@ const PORTABLE_ROUTE_TEXT = {
 };
 const PORTABLE_ROUTE_REF_RE = /\{\{PORTABLE_ROUTE:([^}]+)\}\}/g;
 
+// Target-only owners are reached exclusively through the explicit route edges above.
+// Shipment, ownership, model lookup and closure guards all consume this projection.
+const PORTABLE_OWNER_ARTIFACTS = {
+  'issue-buddy-flat-planning': [
+    'issue-buddy-flat-planning.mjs',
+    'issue-buddy-flat-planning-core.mjs',
+  ],
+};
+
+export function portableRouteDependencies(text, target = 'portable') {
+  if (target !== 'portable') return new Set();
+  const names = new Set();
+  for (const [, key] of text.matchAll(PORTABLE_ROUTE_REF_RE)) {
+    const entry = Object.hasOwn(PORTABLE_ROUTE_TEXT, key) && PORTABLE_ROUTE_TEXT[key];
+    if (!entry) throw new Error(`Unknown portable route "${key}"`);
+    for (const name of entry[2] ?? []) names.add(name);
+  }
+  return names;
+}
+
+function collectTargetIncludeNames(text, target = 'portable') {
+  const { eager, lazy } = collectIncludeNames(text);
+  for (const name of portableRouteDependencies(text, target)) lazy.add(name);
+  return { eager, lazy };
+}
+
+export function projectTargetGraph({
+  target,
+  sources,
+  spawnSites = [],
+  runtimeScriptFiles = [],
+  workflowEdges = [],
+  manifest,
+}) {
+  if (!RENDERED_TARGETS.includes(target)) throw new Error(`Unknown rendered target "${target}"`);
+  const owners = new Set(Object.values(PORTABLE_ROUTE_TEXT).flatMap((entry) => entry[2] ?? []));
+  const applies = (owner) => target === 'portable' || !owners.has(owner);
+  const projectText = (text) =>
+    target === 'portable'
+      ? text
+      : text.replace(/^\| `([^`]+)\/[^`]+`[^\n]*\n/gm, (row, owner) => (applies(owner) ? row : ''));
+  const projectedSources = new Map(
+    [...sources]
+      .filter(([path]) => !path.startsWith('shared/') || applies(path.slice(7, -3)))
+      .map(([path, text]) => [path, projectText(text)]),
+  );
+  const includeNames = (text) => collectTargetIncludeNames(text, target);
+  return {
+    target,
+    sources: projectedSources,
+    workflowEdges,
+    applies,
+    projectText,
+    includeNames,
+    spawnSites: spawnSites.filter(({ id }) => applies(id.split('/')[0])),
+    runtimeScriptFiles: [
+      ...runtimeScriptFiles,
+      ...[...owners].filter(applies).flatMap((owner) => PORTABLE_OWNER_ARTIFACTS[owner] ?? []),
+    ],
+    manifest: manifest && {
+      ...manifest,
+      relationships: manifest.relationships.map((relationship) => ({
+        ...relationship,
+        consumers: relationship.consumers.filter(({ consumer }) => applies(consumer)),
+      })),
+    },
+  };
+}
+
 export function assertPortableRouteSources(sources) {
   const seen = new Set();
   for (const { context, text } of sources) {
@@ -4754,7 +4839,7 @@ export function assertPortableRouteSources(sources) {
     if (!seen.has(key)) throw new Error(`Unused portable route "${key}"`);
 }
 
-export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
+export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) {
   const workflowHandoffs = new Set(['build/delegated-run', 'issue-buddy/plan-run']);
   const gatedSites = new Set([
     'autopilot-issue-source/issue-classification',
@@ -4792,6 +4877,9 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
     'initial-state-documentation/state-investigation',
     'investigation-method/explore',
     'issue-buddy/readiness',
+    ...['context', 'reader', 'writer', 'judgment', 'analysis', 'score', 'tie-rescore'].map(
+      (site) => `issue-buddy-flat-planning/${site}`,
+    ),
     'plan-review/analysis-fan-out',
     'plan/codebase-examination',
     'pr/body-draft',
@@ -4814,7 +4902,9 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
     seen.add(context);
     const text = byPath.get(context);
     if (text === undefined) throw new Error(`Missing source in Autopilot closure: ${context}`);
-    const { eager, lazy } = collectIncludeNames(text);
+    const { eager, lazy } = targetGraph
+      ? targetGraph.includeNames(text)
+      : collectTargetIncludeNames(text);
     for (const fragment of [...eager, ...lazy]) pending.push(`shared/${fragment}.md`);
     for (const { from, to } of workflowEdges) {
       if (context !== `tools/${from}.md`) continue;

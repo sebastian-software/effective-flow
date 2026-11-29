@@ -1063,7 +1063,9 @@ run can push an unbounded number of commits onto someone's pull request.
      **already reported**, so a required check which has not reported yet is absent from the list
      entirely and cannot be counted: the criterion cannot distinguish "nothing is required here"
      from "a required check has not started". Do not read a satisfied criterion as proof that every
-     required check has run.
+     required check has run. On T3 Code, `host-pr-watch` has a separate read-only policy
+     evidence path for the optional-pending no-wake decision; it permits suspension for a proven
+     missing required context without changing this merge criterion.
    - In **both** cases the forge's merge state stays an **additional necessary condition**, never a
      substitute – "all checks green" and "mergeable" are different statements, as the loaded read
      contract states, and the merge state is what covers the limit above.
@@ -1348,10 +1350,12 @@ condition leaves the next returning condition unbounded the day it is added.
     status read carries `includeCheckIdentity: true`; run the ancestry check's two fetches (Phase 2
     step 1) for that read's `baseRef`, unless this round already made them for that base; then,
     rooted in `RUNTIME_STATE_ROOT`, for each marked commit `<commit>`:
-    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>"}'`
+    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","base":"<forge-base-branch>","commit":"<commit>","conflict":true}'`
     gives its detection, read from the marked commit, whose tree holds the CI definition its
-    conflict was validated against, never from the current base or a recorded detection;
-    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>"}'`
+    conflict was validated against, never from the current base or a recorded detection. Use the
+    unmodified forge base branch name for `<forge-base-branch>`;
+    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>","sharded":<sharded>}'`
+    with `<sharded>` set to the literal boolean `data.sharded === true` from detection,
     must hold, `ok: true` with `data.status` `ok`; only then
     `node <skill-root>/scripts/conflict-validation.mjs ci-evidence-match <<< '{"detection":<detection>,"headSha":"<VERIFIED_HEAD_SHA>","checks":<that read's checks>}'`
     with that detection's `data` as `<detection>` must match, `data.evidence` `true`; all spelled

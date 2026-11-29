@@ -207,17 +207,22 @@ branch, including the repeated integrity check.
    base-unconfirmed value and a failed call are `full`. Retain
    `data.conflictValidation.baseComparison` and `data.conflictValidation.reason`.
 2. **Detection.** Call
-   `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<checkout>","baseRef":"<validationBaseBranch>"}'`
+   `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<checkout>","baseRef":"<validationBaseBranch>","conflict":true}'`
    and record its `data` object verbatim as the detection: `data.status` is `detected`,
    `undetected` or `unparsable`, with `data.reasons`, `data.detectedJobs[]` and
    `data.testCommands`. A failed call is `undetected`.
 3. **Candidate, before step 2's delegation.** `quick` only where the ceiling is `quick`, detection
    is `detected`,
-   `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<checkout>","baseRef":"<validationBaseBranch>","tree":"index"}'`
-   holds – only `ok: true` with `data.status` `ok` does –, the provider is GitHub, and every
-   `data.detectedJobs[]` entry is known to block: under `mergeGate.requireAllChecks: true`, or
-   where one `pr-status-read` with `includeCheckIdentity: true` reports every expected instance of
-   every detected job, from that job's workflow path, as `required: true`. Unknown is `full`.
+   `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<checkout>","baseRef":"<validationBaseBranch>","commit":"<detection.baseCommit>","tree":"index","sharded":<sharded>}'`
+   holds – only `ok: true` with `data.status` `ok` does –, and the provider is GitHub. Pass the
+   detection's full `baseCommit` and `<sharded>` (`data.sharded === true` as a literal boolean)
+   to both integrity calls.
+   - For a sharded detection, one fresh `pr-status-read` with `includeCheckIdentity: true` must
+     report a unique `required: true` GitHub Actions pull-request check for the aggregate from its
+     detected workflow on the verified head.
+   - For other detections, every instance must block under `mergeGate.requireAllChecks: true`
+     or be reported `required: true` from its detected workflow in that same kind of status read.
+     Unknown blocking status is `full`.
 4. **Effective mode, after the reconciliation.** `quick` only where the candidate is `quick`, the
    resolver's record classifies no conflicted path high-risk, and `ci-integrity` holds again on the
    staged index; otherwise `full`.

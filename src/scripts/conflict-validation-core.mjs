@@ -948,7 +948,7 @@ function cachePathsOutsideWorkspace(value) {
 }
 
 function onlyKeys(step, keys) {
-  return [...step.keys()].every((key) => keys.has(key));
+  return step instanceof Map && [...step.keys()].every((key) => keys.has(key));
 }
 
 // Whether a pre-test `uses:` step is one of `PRE_TEST_ACTIONS` with allowed, literal inputs.
@@ -1204,9 +1204,153 @@ function evaluateJob(jobId, job, commands, workflowDefaults) {
   return result;
 }
 
+// The only supported aggregate guard. Its script and bindings are checked together.
+const SHARD_AGGREGATE_GUARD = [
+  'status=0',
+  'for pair in "unit-tests:$UNIT_TESTS_RESULT" "checks:$CHECKS_RESULT"; do',
+  '  if [ "${pair#*:}" != "success" ]; then',
+  '    echo "Job ${pair%%:*} did not succeed (result: ${pair#*:})." >&2',
+  '    status=1',
+  '  fi',
+  'done',
+  'if [ "$status" -ne 0 ]; then',
+  `  echo 'Re-run the failed job, or use "Re-run failed jobs".' >&2`,
+  'fi',
+  'exit "$status"',
+].join('\n');
+
+function detectShardJobs(jobs, commands, defaults) {
+  const shard = jobs.get('unit-tests');
+  const strategy = mapGet(shard, 'strategy');
+  const matrix = mapGet(strategy, 'matrix');
+  if (!(strategy instanceof Map) || !onlyKeys(strategy, new Set(['matrix', 'fail-fast']))) {
+    return [];
+  }
+  if (!(matrix instanceof Map) || matrix.size !== 1) return [];
+  const [[axis, values]] = matrix;
+  if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(axis) || !Array.isArray(values)) return [];
+  const count = values.length;
+  if (
+    count < 2 ||
+    count > MAX_MATRIX_INSTANCES ||
+    !values.every((value, index) => value === String(index + 1))
+  ) {
+    return [];
+  }
+  const expression = '${{ matrix.' + axis + ' }}';
+  const suffix = ` (${expression}/${count})`;
+  const name = shard.get('name');
+  const steps = shard.get('steps');
+  if (
+    typeof name !== 'string' ||
+    !name.endsWith(suffix) ||
+    shard.get('runs-on') !== 'ubuntu-latest' ||
+    shard.has('needs') ||
+    !Array.isArray(steps) ||
+    steps.length !== 5 ||
+    !steps.every((step) => step instanceof Map)
+  ) {
+    return [];
+  }
+  const [checkout, pnpm, node, install, test] = steps;
+  const nodeInputs = mapGet(node, 'with');
+  const invocation = `pnpm test:shard ${expression}/${count} --test-concurrency=`;
+  const run = mapGet(test, 'run');
+  const slots =
+    typeof run === 'string' && run.startsWith(invocation) && run.slice(invocation.length);
+  if (
+    !/^[1-9][0-9]?$/.test(slots || '') ||
+    !/^actions\/checkout@[0-9a-f]{40}$/.test(mapGet(checkout, 'uses')) ||
+    mapGet(mapGet(checkout, 'with'), 'fetch-depth') !== '0' ||
+    !onlyKeys(checkout.get('with'), new Set(['fetch-depth'])) ||
+    !/^pnpm\/action-setup@[0-9a-f]{40}$/.test(mapGet(pnpm, 'uses')) ||
+    pnpm.has('with') ||
+    !/^actions\/setup-node@[0-9a-f]{40}$/.test(mapGet(node, 'uses')) ||
+    mapGet(nodeInputs, 'node-version') !== '24' ||
+    !onlyKeys(nodeInputs, new Set(['node-version', 'cache'])) ||
+    !allowedRun(install, PRE_TEST_INSTALLS.get('pnpm test'), defaults.workingDirectory)
+  ) {
+    return [];
+  }
+
+  const namePrefix = name.slice(0, -suffix.length);
+  const projected = new Map(shard);
+  projected.delete('strategy');
+  projected.set('name', namePrefix);
+  projected.set('steps', [...steps.slice(0, -1), new Map(test).set('run', 'pnpm test')]);
+  const evaluated = evaluateJob('unit-tests', projected, commands, defaults);
+  if (evaluated.status !== 'detected') return [];
+  evaluated.step.run = run;
+  evaluated.expectedInstances = values.map((value) => `${namePrefix} (${value}/${count})`);
+
+  const aggregate = jobs.get('build');
+  const guardSteps = mapGet(aggregate, 'steps');
+  const needs = listOfStrings(mapGet(aggregate, 'needs'));
+  if (
+    !(aggregate instanceof Map) ||
+    !onlyKeys(aggregate, new Set(['name', 'needs', 'if', 'runs-on', 'permissions', 'steps'])) ||
+    aggregate.get('name') !== 'Format, test and build' ||
+    aggregate.get('if') !== 'always()' ||
+    aggregate.get('runs-on') !== 'ubuntu-latest' ||
+    !needs ||
+    needs.length !== 2 ||
+    !needs.includes('unit-tests') ||
+    !needs.includes('checks') ||
+    !jobs.has('checks') ||
+    !Array.isArray(guardSteps) ||
+    guardSteps.length !== 1
+  ) {
+    return [];
+  }
+  const [guard] = guardSteps;
+  const env = mapGet(guard, 'env');
+  if (
+    !onlyKeys(guard, new Set(['name', 'env', 'run'])) ||
+    !(env instanceof Map) ||
+    env.size !== 2 ||
+    env.get('UNIT_TESTS_RESULT') !== '${{ needs.unit-tests.result }}' ||
+    env.get('CHECKS_RESULT') !== '${{ needs.checks.result }}' ||
+    mapGet(guard, 'run') !== SHARD_AGGREGATE_GUARD + '\n'
+  ) {
+    return [];
+  }
+  const results = [
+    evaluated,
+    {
+      jobId: 'build',
+      jobName: aggregate.get('name'),
+      status: 'detected',
+      reasons: [],
+      step: evaluated.step,
+      expectedInstances: [aggregate.get('name')],
+    },
+  ];
+  for (const { jobId, expectedInstances } of results) {
+    for (const [otherId, other] of jobs) {
+      if (
+        otherId !== jobId &&
+        otherId !== 'unit-tests' &&
+        expectedInstances.some((instance) =>
+          mayReportAs(possibleNames(otherId, other), collisionKey(instance)),
+        )
+      ) {
+        return [];
+      }
+    }
+  }
+  if (
+    evaluated.expectedInstances.some(
+      (instance) => collisionKey(instance) === collisionKey(aggregate.get('name')),
+    )
+  ) {
+    return [];
+  }
+  return results;
+}
+
 // Evaluates one parsed or unparsable workflow file. `text` is the blob text of `workflowPath`;
 // `commands` comes from `manifestTestCommands`; `base` is the pull request's base branch.
-export function evaluateWorkflow(workflowPath, text, { commands, base }) {
+export function evaluateWorkflow(workflowPath, text, { commands, base, sharded = false }) {
   const workflow = {
     path: workflowPath,
     status: 'undetected',
@@ -1243,6 +1387,20 @@ export function evaluateWorkflow(workflowPath, text, { commands, base }) {
       );
     }
     rejectNameCollisions(workflow.jobs, jobs);
+    if (
+      sharded &&
+      !declaresEnv(document) &&
+      shell.value === undefined &&
+      directory.value === undefined
+    ) {
+      const shardJobs = detectShardJobs(jobs, commands, { inheritsEnv: false });
+      if (shardJobs.length > 0) {
+        workflow.sharded = true;
+        workflow.jobs = workflow.jobs.map(
+          (job) => shardJobs.find(({ jobId }) => jobId === job.jobId) ?? job,
+        );
+      }
+    }
   }
   workflow.reasons = unique(workflow.reasons);
   if (workflow.reasons.length > 0) {
@@ -1467,8 +1625,8 @@ function indexReader(context, cwd) {
 // Input validation
 
 const INPUT_KEYS = Object.freeze({
-  'ci-detect': Object.freeze(['cwd', 'baseRef', 'base', 'commit']),
-  'ci-integrity': Object.freeze(['cwd', 'baseRef', 'commit', 'tree']),
+  'ci-detect': Object.freeze(['cwd', 'baseRef', 'base', 'commit', 'conflict']),
+  'ci-integrity': Object.freeze(['cwd', 'baseRef', 'commit', 'tree', 'sharded']),
   'ci-evidence-match': Object.freeze(['detection', 'checks', 'headSha']),
   'quick-marker-scan': Object.freeze(['cwd', 'baseRef', 'headSha']),
 });
@@ -1519,6 +1677,62 @@ async function readRootManifests(reader) {
   return files;
 }
 
+// Reviewed blobs for the Linux/Node 24 discovery and partition contract.
+const SHARD_RUNNER_BLOBS = new Map([
+  ['scripts/shard-tests.mjs', '11748b9dc73c0208de1203688dc68faad4a6397a'],
+  ['scripts/shard-tests-core.mjs', 'ea04161dfe11ac099fdba90d62d38e634b4da75c'],
+  ['scripts/test-capabilities.mjs', 'eb347c682142bdf4a523a0841b66d7a069e28e83'],
+]);
+const SHARD_INPUTS = [...SHARD_RUNNER_BLOBS.keys(), 'scripts/shard-weights.json', 'package.json'];
+
+function shardCheckoutSupported(entries) {
+  return (
+    !entries.unmerged &&
+    [...entries].every(([name, description]) => {
+      if (
+        !/^100(?:644|755) blob /.test(description) ||
+        !name
+          .split('/')
+          .every(
+            (part) => /^[a-zA-Z0-9._-][a-zA-Z0-9._+@ \[\]-]*$/.test(part) && !part.startsWith('-'),
+          )
+      ) {
+        return false;
+      }
+      if (/[[\]]/.test(name) && /\.(?:[cm]?[jt]s)$/.test(name)) return false;
+      const leaf = name.split('/').at(-1);
+      if (leaf === '.gitattributes')
+        return name === leaf && description.endsWith(' 845ac9db6f0f89b2720829507c040ab09fd9072f');
+      return leaf !== '.npmrc' && leaf !== 'pnpm-workspace.yaml';
+    })
+  );
+}
+
+async function shardCoverageSupported(reader, manifestText) {
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestText);
+  } catch {
+    return false;
+  }
+  if (
+    manifest?.scripts?.test !== 'node scripts/test-capabilities.mjs && node --test' ||
+    manifest.scripts['test:shard'] !==
+      'node scripts/test-capabilities.mjs && node scripts/shard-tests.mjs' ||
+    Object.hasOwn(manifest, 'workspaces')
+  ) {
+    return false;
+  }
+  for (const [name, oid] of SHARD_RUNNER_BLOBS) {
+    const entry = await reader.entry(name);
+    if (!entry || treeEntryKind(entry) !== 'file' || entry.oid !== oid) return false;
+  }
+  const weights = await reader.entry('scripts/shard-weights.json');
+  return (
+    weights && treeEntryKind(weights) === 'file' && shardCheckoutSupported(await reader.collect(''))
+  );
+}
+
 export async function detectCi(input, deps = {}) {
   validateKeys('ci-detect', input);
   validateCwd(input.cwd);
@@ -1546,7 +1760,10 @@ export async function detectCi(input, deps = {}) {
   }
   result.baseCommit = commit;
   const reader = treeReader(context, input.cwd, commit);
-  const commands = manifestTestCommands(await readRootManifests(reader));
+  const manifests = await readRootManifests(reader);
+  const commands = manifestTestCommands(manifests);
+  const sharded =
+    input.conflict === true && (await shardCoverageSupported(reader, manifests['package.json']));
   result.manifest.commands = commands.map(({ normalized, forms, source }) => ({
     normalized,
     forms,
@@ -1596,7 +1813,7 @@ export async function detectCi(input, deps = {}) {
         });
         continue;
       }
-      result.workflows.push(evaluateWorkflow(workflowPath, text, { commands, base }));
+      result.workflows.push(evaluateWorkflow(workflowPath, text, { commands, base, sharded }));
     }
   }
 
@@ -1611,6 +1828,17 @@ export async function detectCi(input, deps = {}) {
         expectedInstances: [...job.expectedInstances],
       });
     }
+  }
+  const shardWorkflows = result.workflows.filter(
+    (workflow) => workflow.sharded && workflow.status === 'detected',
+  );
+  if (shardWorkflows.length === 1 && result.detectedJobs.length === 2) {
+    result.sharded = true;
+  } else if (shardWorkflows.length > 0) {
+    const paths = new Set(shardWorkflows.map(({ path }) => path));
+    result.detectedJobs = result.detectedJobs.filter(
+      ({ workflowPath }) => !paths.has(workflowPath),
+    );
   }
   result.testCommands = unique(result.detectedJobs.map((job) => job.normalizedCommand));
   if (result.detectedJobs.length > 0) result.status = 'detected';
@@ -1784,6 +2012,15 @@ export async function checkIntegrity(input, deps = {}) {
     ...INTEGRITY_DIRECTORIES.map((directory) => ({ path: directory, kind: 'directory' })),
     ...[...MANIFEST_FILES, WORKSPACE_MANIFEST].map((name) => ({ path: name, kind: 'manifest' })),
   ];
+  if (input.sharded === true) {
+    for (const path of SHARD_INPUTS) queue.unshift({ path, kind: 'shard-input' });
+    if (
+      !shardCheckoutSupported(await baseReader.collect('')) ||
+      !shardCheckoutSupported(await target.collect(''))
+    ) {
+      result.problems.push({ path: '.', reason: 'unsupported-shard-checkout' });
+    }
+  }
   const seen = new Set();
   while (queue.length > 0) {
     const item = queue.shift();
@@ -1828,7 +2065,7 @@ export async function checkIntegrity(input, deps = {}) {
         continue;
       }
       // Its references are read from the base copy; a manifest is no workflow source.
-      if (item.kind === 'manifest') continue;
+      if (item.kind === 'manifest' || item.kind === 'shard-input') continue;
       const sources =
         item.kind === 'directory'
           ? [...baseEntries.keys()].filter(
@@ -1898,6 +2135,7 @@ export const EVIDENCE_REASONS = Object.freeze([
   'ambiguous',
   'pending',
   'not-success',
+  'unproven-shard-run',
   'complete',
 ]);
 
@@ -2061,6 +2299,22 @@ export function matchEvidence(input) {
     result.jobs.push({ workflowPath: job.workflowPath, jobId: job.jobId, satisfied, instances });
   }
   result.evidence = result.jobs.every((job) => job.satisfied);
+  if (result.evidence && detection.sharded === true) {
+    const current = detection.detectedJobs.flatMap((job) =>
+      job.expectedInstances.map((name) =>
+        checks.find((entry) => entry.name === name && identityMismatch(entry, job, headSha) === -1),
+      ),
+    );
+    const runId = current[0]?.workflowRunId;
+    if (
+      !Number.isSafeInteger(runId) ||
+      runId <= 0 ||
+      !current.every((entry) => entry.workflowRunId === runId)
+    ) {
+      result.evidence = false;
+      firstFinal = 'unproven-shard-run';
+    }
+  }
   result.reason = result.evidence ? 'complete' : (firstFinal ?? firstNotYet);
   // Detail for a `missing` result only: what the closest same-named entry of the first missing
   // instance that has one lacks, so a report can say "reported only as a push run".

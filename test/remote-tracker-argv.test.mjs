@@ -193,3 +193,14 @@ test('the eval stub records a file payload cwd and does not consume the input', 
   assert.equal(JSON.parse(changed.stdout).error.code, 'INVALID_PAYLOAD');
   assert.equal(JSON.parse(readFileSync(log, 'utf8').trim().split('\n').at(-1)).cwd, null);
 });
+
+// Invariant (#878): policy evidence never widens a read allow rule into apply authority.
+test('required policy read rejects --apply before reading stdin', async () => {
+  const { io } = quietIo({ stdin: untouchableStdin() });
+  const envelope = await main(['pr-required-policy-read', '--apply'], io);
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  assert.throws(() => parseArgv(['pr-required-policy-read', '--apply']), {
+    code: 'INVALID_PAYLOAD',
+  });
+});

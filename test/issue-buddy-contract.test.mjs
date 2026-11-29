@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { extractFrontmatter, findAutomationEmissions } from '../build-lib.mjs';
+import {
+  collectIncludeNames,
+  collectSpawnSiteMarkers,
+  extractFrontmatter,
+  findAutomationEmissions,
+} from '../build-lib.mjs';
 import { ISSUE_BUDDY_OPERATIONS, SKIP_REASONS } from '../src/scripts/issue-buddy-core.mjs';
 
 const source = readFileSync(new URL('../src/tools/issue-buddy.md', import.meta.url), 'utf8');
@@ -18,6 +23,60 @@ const baseMoveFragment = readFileSync(
 const baseMoveProse = baseMoveFragment.replace(/\s+/g, ' ');
 const flat = (text) => text.replace(/\s+/g, ' ');
 const prose = flat(source);
+
+const flatPlanning = readFileSync(
+  new URL('../src/shared/issue-buddy-flat-planning.md', import.meta.url),
+  'utf8',
+);
+
+test('flat Phase 4 assigns every reachable unattended spawn site', () => {
+  const visited = new Set();
+  const reachable = [];
+  const visit = (file) => {
+    if (visited.has(file)) return;
+    visited.add(file);
+    const body = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    reachable.push(...collectSpawnSiteMarkers(body, { context: file }).map(({ id }) => id));
+    const { eager, lazy } = collectIncludeNames(body);
+    for (const name of new Set([...eager, ...lazy])) visit(`shared/${name}.md`);
+  };
+  visit('tools/plan.md');
+  visit('tools/plan-review.md');
+
+  const assigned = [...flatPlanning.matchAll(/^\| `([^`]+\/[^`]+)`\s*\|/gm)].map(
+    ([, site]) => site,
+  );
+  assert.deepEqual(assigned.sort(), reachable.sort());
+  assert.match(
+    flat(flatPlanning),
+    /reachable or has no assignment, return a constant `ABORT` before work/,
+  );
+});
+
+test('flat Phase 4 owns the repeated judgments, scored phases and one join per direct leaf', () => {
+  const contract = flat(flatPlanning);
+  assert.match(
+    contract,
+    /Judgment: continuation, gap, internal, first ladder, second ladder, deep/,
+  );
+  assert.match(
+    contract,
+    /Score after S-CLR\/S-RUL, S-BAT \(including the second round\), or S-DEC\/S-RRL/,
+  );
+  assert.match(
+    contract,
+    /One score-payload retry and one duplicate-rescore retry are the only retries/,
+  );
+  assert.match(contract, /join only that task on its wake/);
+  assert.match(contract, /sole write is its exact assigned, helper-guarded findings file/);
+  assert.match(contract, /Writers have no findings-file write/);
+  assert.match(
+    contract,
+    /parent does not read the checkpoint, findings, scores, plan, or trusted issue text/,
+  );
+  assert.match(contract, /Writer `ABORT` or ambiguous completion \| Join, do not replay/);
+  assert.match(contract, /Continue independent safe review; no approval from that judgment/);
+});
 
 function ordered(...fragments) {
   let position = -1;
