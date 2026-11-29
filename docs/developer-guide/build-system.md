@@ -2283,3 +2283,19 @@ actually occurs.
   lists, no AI attribution); the build **mechanics** those rules refer to are canonical here.
   Language, delegation, commit, and plan contracts are the shipped fragments under
   [`src/shared/`](../../src/shared/).
+
+### Portable flat-planning target graph
+
+`projectTargetGraph` in `build-lib.mjs` projects one target from the ordinary include/workflow
+edges and explicit shared-fragment dependencies beside the owning `PORTABLE_ROUTE` entries.
+Issue Buddy preflight and plan-run, Autopilot issue-source preflight, and `flat-planning-cleanup`
+reach `shared/issue-buddy-flat-planning.md` only in portable output. The owner binds its helper pair
+`issue-buddy-flat-planning.mjs` and `issue-buddy-flat-planning-core.mjs`; these ship only in portable.
+Common runtime helpers remain byte-identical across targets.
+
+The same applicability projection controls closure checks and shipment, the ownership manifest and
+setup-status reachability, Autopilot site classification, the rendered site table and the executable
+model-selection site inventory. Global source marker/row reconciliation still checks every site.
+Native projections retain their original site order, helper set, manifest and bytes; the flat owner,
+its helpers and its site rows never ship there. Portable native delegation keeps the existing nested
+plan-run path; only the already-fixed `t3-delegate` route selects the flat entry.
