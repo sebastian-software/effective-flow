@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the documentation workflow: scope clarification, plan-reference detection, doc analysis, implementation via docs-writer or code-documenter, validation and completion."
 catalogHint: "Creates or updates documentation without changing product behavior."
-contextBudget: 657
+contextBudget: 664
 ---
 
 # Effective Flow Docs
@@ -283,6 +283,11 @@ worktree-record-obligation
    - the concrete resolved output language and locale; agents do not independently re-read config
 
 ### Phase 3: Validation
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
 
 1. Have the active `effective-delivery` owner verify the changed documentation against its owning
    implementation and examples, and return the exact evidence and remaining gaps. The owner

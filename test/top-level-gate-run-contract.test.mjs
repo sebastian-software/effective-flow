@@ -1,0 +1,629 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { OPERATION_KEYS } from '../src/scripts/effective-flow-state-core.mjs';
+import { RESUME_INPUT_KEYS } from '../src/scripts/effective-flow-state-command-run-core.mjs';
+
+// Contract tests for top-level gate runs: a gate-running leaf defers its combined gate only under
+// the handoff line `Deferred gate: top-level`, the top-level thread owns the run, and the hand-up
+// from a delegated orchestrator uses its own closed lines. Each test names the invariant it
+// protects.
+
+const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
+const readSource = (...segments) => readFileSync(join(ROOT_DIR, 'src', ...segments), 'utf8');
+const prose = (text) => text.replace(/\s+/g, ' ');
+
+// Each protocol line token and the one fragment that owns it.
+export const LINE_OWNERS = Object.freeze({
+  'Deferred gate: top-level': 'top-level-gate-run',
+  'Deferred commands:': 'deferred-gate-return',
+  'Deferred gate: eligible': 'deferred-gate-continuation',
+  'SUSPENDED deferred-gate': 'deferred-gate-continuation',
+  'Deferred gate result:': 'deferred-gate-continuation',
+  'Validation scope: classify-only': 'classify-only-validation',
+});
+
+const WORKER_WHEN = 'the handoff carries `Deferred gate: top-level`';
+const CLASSIFY_WHEN = 'the handoff carries the line `Validation scope: classify-only`';
+
+// --- Adoption sites (filled in by the site-adoption change) ---
+// The exact `when:` every adopting site and its result-receiving step carries for the
+// `top-level-gate-run` pointer, and the list of adopting sources (`tools/<name>.md` or
+// `shared/<name>.md`) with the number of pointers each must carry. `assertAdoptionPointers` is the
+// shared check; the adoption test below runs it over every listed site.
+export const ADOPTION_WHEN =
+  'this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line';
+// `sections` names, per pointer in source order, the heading of the step whose handoff and result
+// the pointer binds, so a pointer moved out of its gate-running step fails here.
+export const ADOPTION_SITES = Object.freeze([
+  {
+    source: 'shared/build-delegated-run.md',
+    sections: ['### Phase 5: Validation', '### Phase 7: Completion'],
+  },
+  {
+    source: 'tools/refactor.md',
+    sections: ['### Phase 2: Baseline', '### Phase 5: Post-validation'],
+  },
+  {
+    source: 'tools/maintain.md',
+    sections: ['### Phase 2: Baseline', '### Phase 5: Report and completion'],
+  },
+  { source: 'tools/docs.md', sections: ['### Phase 3: Validation'] },
+  { source: 'tools/fix.md', sections: ['### Phase 4: Verification'] },
+  { source: 'tools/review.md', sections: ['#### Phase 2b: Technical validation'] },
+  { source: 'tools/iterate.md', sections: ['### Phase 4: Validation'] },
+  {
+    source: 'shared/iterate-review-fix-validation.md',
+    sections: ['## Review-fix validation mode'],
+  },
+  { source: 'tools/merge-gate.md', sections: ['### Dispatching the delegated run'] },
+  { source: 'shared/merge-gate-delegation-contract.md', sections: ['## Delegation contract'] },
+  {
+    source: 'shared/merge-gate-conflict-resolution.md',
+    sections: ['#### Resolving a conflict with the base'],
+  },
+]);
+
+const LAZY_INCLUDE = /^```lazy-include\n([^\n]+)\nwhen: ([^\n]+)\n```$/gm;
+
+const lazyIncludes = (text) =>
+  [...text.matchAll(LAZY_INCLUDE)].map(([, name, when]) => ({
+    name: name.trim(),
+    when: when.trim(),
+  }));
+
+// The heading in force at `offset`, skipping fenced blocks.
+const headingAt = (text, offset) => {
+  let heading = null;
+  let fenced = false;
+  let position = 0;
+  for (const line of text.split('\n')) {
+    if (position >= offset) break;
+    if (line.startsWith('```')) fenced = !fenced;
+    else if (!fenced && /^#{1,6} /.test(line)) heading = line;
+    position += line.length + 1;
+  }
+  return heading;
+};
+
+const gatePointers = (text) =>
+  [...text.matchAll(LAZY_INCLUDE)]
+    .filter(([, name]) => name.trim() === 'top-level-gate-run')
+    .map((match) => ({ when: match[2].trim(), heading: headingAt(text, match.index) }));
+
+export function assertAdoptionPointers(text, context, count = 1, sections = []) {
+  const pointers = gatePointers(text);
+  assert.equal(pointers.length, count, `${context}: top-level-gate-run pointers`);
+  pointers.forEach(({ when, heading }, index) => {
+    assert.equal(when, ADOPTION_WHEN, `${context}: when line`);
+    if (sections[index] !== undefined) {
+      assert.equal(heading, sections[index], `${context}: pointer ${index + 1} section`);
+    }
+  });
+}
+
+const sharedFragments = () =>
+  readdirSync(join(ROOT_DIR, 'src', 'shared'))
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => ({ name: file.slice(0, -3), text: readSource('shared', file) }));
+
+const ownedLines = (text) =>
+  [...text.matchAll(/^\*\*Owned lines:\*\* (.+)$/gm)].flatMap(([, list]) =>
+    [...list.matchAll(/`([^`]+)`/g)].map(([, token]) => token),
+  );
+
+// Invariant: every protocol line has exactly one owning fragment, so its grammar is stated once
+// and a second fragment can only reference it.
+test('each deferred-gate line token is owned by exactly one fragment', () => {
+  const owners = new Map();
+  for (const { name, text } of sharedFragments()) {
+    for (const token of ownedLines(text)) {
+      if (!owners.has(token)) owners.set(token, []);
+      owners.get(token).push(name);
+    }
+  }
+  for (const [token, owner] of Object.entries(LINE_OWNERS)) {
+    assert.deepEqual(owners.get(token), [owner], `${token} owner`);
+    assert.ok(readSource('shared', `${owner}.md`).includes(token), `${owner} states ${token}`);
+  }
+});
+
+// Invariant: a gate-running worker reaches the deferral rule only through its own lazy pointer
+// whose trigger is the handoff line, so a leaf never infers deferral; only the code validator
+// loads the classify-only scope.
+test('the three gate-running workers carry their deferred-gate include with the exact when line', () => {
+  const agents = readdirSync(join(ROOT_DIR, 'src', 'agents')).filter((file) =>
+    file.endsWith('.md'),
+  );
+  const carriers = { 'deferred-gate-return': [], 'classify-only-validation': [] };
+  for (const file of agents) {
+    for (const { name, when } of lazyIncludes(readSource('agents', file))) {
+      if (!(name in carriers)) continue;
+      carriers[name].push(file);
+      assert.equal(
+        when,
+        name === 'deferred-gate-return' ? WORKER_WHEN : CLASSIFY_WHEN,
+        `${file}: ${name} when line`,
+      );
+    }
+  }
+  assert.deepEqual(carriers['deferred-gate-return'].sort(), [
+    'code-validator.md',
+    'merge-conflict-resolver.md',
+    'test-writer.md',
+  ]);
+  assert.deepEqual(carriers['classify-only-validation'], ['code-validator.md']);
+});
+
+// Invariant: the worker rule defers exactly the mandated gate, a whole-suite assignment and the
+// detected test commands, an ordered sequence whole and in order, keeps every other check in the
+// leaf, writes no line when nothing is mandated, and makes a DONE with the line provisional.
+test('the worker-side rule defers only mandated gates and returns one structured line', () => {
+  const text = prose(readSource('shared', 'deferred-gate-return.md'));
+  for (const kind of ['combined-gate', 'suite-command', 'test-command']) {
+    assert.ok(text.includes(`\`${kind}\``), kind);
+  }
+  assert.match(text, /deferred whole and in order: run no member of it/);
+  assert.match(text, /Every other assigned check, and every targeted run .* still runs here/);
+  assert.match(text, /With nothing mandated, nothing is deferred and no line is written/);
+  assert.match(text, /satisfied by deferring the gate under this line/);
+  assert.match(text, /provisional pass/);
+  const line = /^Deferred commands: (.+)$/m.exec(readSource('shared', 'deferred-gate-return.md'));
+  assert.ok(line, 'shows the result line');
+  const [entry] = JSON.parse(line[1]);
+  assert.deepEqual(Object.keys(entry).sort(), ['commands', 'cwd', 'kind', 'source']);
+});
+
+// Invariant: the hand-up result line is closed to the record, token, exit and completion tree, so
+// no log text or classification travels with it.
+test('the deferred gate result line is a closed four-key grammar', () => {
+  const source = readSource('shared', 'deferred-gate-continuation.md');
+  const line = /^Deferred gate result: (.+)$/m.exec(source);
+  assert.ok(line, 'shows the result line');
+  const shape = JSON.parse(line[1].replace('<integer or null>', 'null'));
+  assert.deepEqual(Object.keys(shape), ['record', 'token', 'exit', 'tree']);
+  assert.deepEqual(Object.keys(shape.tree), ['head', 'index', 'status']);
+  const text = prose(source);
+  assert.match(text, /as exactly these four keys/);
+  assert.match(text, /record `completed` with matching token, session, workflow and round/);
+  assert.match(text, /`attach` and `complete` that record, never `register` again/);
+  assert.match(text, /Anything else fails closed/);
+  assert.match(text, /never recomputing the stored scope/);
+  assert.match(text, /skips Phases 1–3/);
+});
+
+// Invariant: each classify-only spawn renders its tier at its own marked site and hands the
+// classify-only line, so a validator reads the log and never reruns the gate.
+test('both classify spawns are marked sites handing the classify-only scope', () => {
+  for (const name of ['top-level-gate-run', 'deferred-gate-continuation']) {
+    const source = readSource('shared', `${name}.md`);
+    const marker = `<!-- spawn-site:${name}/classify -->`;
+    assert.equal(source.split(marker).length, 2, `${name}: one marker`);
+    const paragraph = prose(
+      source.slice(source.lastIndexOf('\n\n', source.indexOf(marker)), source.indexOf(marker)),
+    );
+    assert.match(paragraph, /`\{\{AGENT:code-validator\}\}`, freshly started/, name);
+    assert.match(paragraph, /`Validation scope: classify-only`/, name);
+  }
+  assert.match(
+    prose(readSource('shared', 'classify-only-validation.md')),
+    /never rerun the gate, any member of it or any other check/,
+  );
+});
+
+// Invariant: no forge-bound text carries a record id, token, absolute path or log text; the rule
+// is stated once and the hand-up channel binds to it.
+test('the forge-text rule is stated once and bound by the hand-up channel', () => {
+  const rule =
+    'No record id, token, absolute path or log text appears in any forge-bound text: verification evidence, outcome records, summaries, pull-request bodies and comments.';
+  const holders = sharedFragments().filter(({ text }) => prose(text).includes(rule));
+  assert.deepEqual(
+    holders.map(({ name }) => name),
+    ['top-level-gate-run'],
+  );
+  assert.match(
+    prose(readSource('shared', 'deferred-gate-continuation.md')),
+    /The forge-text rule of `top-level-gate-run` binds every return and report of this channel/,
+  );
+});
+
+// Invariant: the orchestrator side binds itself as an explicit in-run rule, sends the line only
+// after an `eligible` verdict and on a trusted, non-fork head, and otherwise leaves behavior
+// unchanged.
+test('the orchestrator side gates the line on eligibility and head trust', () => {
+  const text = prose(readSource('shared', 'top-level-gate-run.md'));
+  assert.match(text, /This fragment is an explicit in-run rule of the delegation mandate/);
+  assert.match(text, /Only `eligible` admits; any other verdict or a failed call means ineligible/);
+  assert.match(
+    text,
+    /`headRepoIsBase` the `sameRepository` of a fresh `remote-tracker\.mjs pr-read` of that pull request and `prAuthorTrusted` the shipped `trustedAuthor` rule over its `author\.login`/,
+  );
+  assert.match(
+    text,
+    /without both literally `true` the verdict is `untrusted-head` and no line is sent/,
+  );
+  assert.match(
+    text,
+    /the site behaves exactly as before: send no line, and the leaf runs its gate in its own turn/,
+  );
+  assert.match(text, /run only an exact match, with `cwd` equal to the recorded execution root/);
+});
+
+// Invariant: the deferral relies on the unchanged mandate's leaf sentence instead of editing it.
+test('the delegation mandate keeps the leaf sentence the deferral relies on', () => {
+  assert.ok(
+    readSource('shared', 'delegation-mandate.md').includes(
+      'A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run.',
+    ),
+  );
+});
+
+const sourcesUnder = (directory) =>
+  readdirSync(join(ROOT_DIR, 'src', directory))
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => `${directory}/${file}`);
+
+// Invariant (adoption): every adopting step carries the `top-level-gate-run` pointer with the exact
+// `when:` line inside its own section, so the same pointer binds the step's handoff and the result
+// it receives; and no unlisted source carries it, so the adoption set is closed.
+test('every listed adoption site carries the top-level gate-run pointer', () => {
+  assert.ok(ADOPTION_SITES.length > 0, 'adoption sites are listed');
+  for (const { source, sections } of ADOPTION_SITES) {
+    assertAdoptionPointers(readSource(...source.split('/')), source, sections.length, sections);
+  }
+  const listed = new Set(ADOPTION_SITES.map(({ source }) => source));
+  for (const source of [
+    ...sourcesUnder('tools'),
+    ...sourcesUnder('shared'),
+    ...sourcesUnder('agents'),
+  ]) {
+    if (listed.has(source)) continue;
+    assert.equal(gatePointers(readSource(...source.split('/'))).length, 0, `${source} is unlisted`);
+  }
+});
+
+// Invariant: autopilot keeps no wisdom file, so its run has no session id with a liveness marker
+// and the orphan proof would be vacuous: its delivery-conflict site carries no gate-run pointer,
+// states that it is not eligible, never sends the deferral line, and the gate-run fragment's site
+// binding says the same.
+test('the autopilot delivery-conflict site is not eligible and never sends the deferral line', () => {
+  const autopilot = readSource('shared', 'autopilot-delivery-conflict.md');
+  assert.equal(gatePointers(autopilot).length, 0, 'no top-level-gate-run pointer');
+  assert.doesNotMatch(autopilot, /Deferred gate: top-level/);
+  assert.match(
+    prose(autopilot),
+    /not eligible for top-level gate runs: autopilot keeps no wisdom file, so its run has no session id with a liveness marker\. Until it has one, it sends no `Deferred gate:` line/,
+  );
+  assert.match(
+    prose(readSource('shared', 'top-level-gate-run.md')),
+    /\*\*Autopilot delivery base:\*\* not eligible\. Autopilot keeps no wisdom file, so its run has no session id with a liveness marker; until it has one, it sends no `Deferred gate:` line/,
+  );
+});
+
+// Invariant (containment): autopilot reaches `top-level-gate-run` indirectly through the
+// conflict-resolution contract, whose Verdict and Send steps precede the Site bindings; so the
+// Verdict step itself makes a site the bindings name as not eligible ineligible without the call
+// and lineless, and autopilot's contract substitution names that it sends no `Deferred gate:` line.
+test('a site bound as not eligible is ineligible before the Verdict call and autopilot substitutes no line', () => {
+  const gateRun = prose(readSource('shared', 'top-level-gate-run.md'));
+  const verdict = sliceBetween(gateRun, '2. **Verdict.**', '3. **Trust.**');
+  assert.match(
+    verdict,
+    /A site the "Site bindings" name as not eligible is ineligible without the call and sends no `Deferred gate:` line\. Elsewhere call `command-run eligibility`/,
+  );
+  const contract = sliceBetween(
+    prose(readSource('shared', 'autopilot-delivery-conflict.md')),
+    '6. **Contract.**',
+    '7. **Resolve.**',
+  );
+  assert.match(
+    contract,
+    /with these substitutions: .*no rounds, one attempt; no `Deferred gate:` line\./,
+  );
+});
+
+const sliceBetween = (text, from, to) => {
+  const start = text.indexOf(from);
+  assert.notEqual(start, -1, `missing ${from}`);
+  const end = text.indexOf(to, start + from.length);
+  assert.notEqual(end, -1, `missing ${to}`);
+  return text.slice(start, end);
+};
+
+// Invariant: merge-gate's closed `Host:` line admits the native Claude Code host beside T3 Code, so
+// the native row also covers the delegated path, and the delegated run's Entry accepts it.
+test('merge-gate Host line accepts claude-code at dispatch and Entry', () => {
+  const gate = readSource('tools', 'merge-gate.md');
+  const dispatch = sliceBetween(
+    gate,
+    '<!-- spawn-site:merge-gate/delegated-run -->',
+    '- `Observer-only re-entry:',
+  );
+  assert.ok(dispatch.includes('`Host: t3-code`'), 'dispatch keeps Host: t3-code');
+  assert.ok(dispatch.includes('`Host: claude-code`'), 'dispatch names Host: claude-code');
+  const entry = sliceBetween(
+    readSource('shared', 'merge-gate-delegated-run.md'),
+    '1. **Input lines.**',
+    '\n2. **Roots.**',
+  );
+  assert.ok(prose(entry).includes('`Host:` accepts `t3-code` or `claude-code`'));
+});
+
+// Invariant: the host PR-watch channel stays T3-only: its return, its resume line and the
+// fragment's routing never admit the Claude Code host value.
+test('SUSPENDED host-pr-watch stays t3-code-only', () => {
+  const gate = readSource('tools', 'merge-gate.md');
+  const entry = /^- `SUSPENDED host-pr-watch`[^\n]*(?:\n {2}[^\n]*)*/m.exec(gate);
+  assert.ok(entry, 'return entry exists');
+  assert.match(entry[0], /only under `Host: t3-code`/);
+  assert.doesNotMatch(entry[0], /claude-code/);
+  const handling = /^- `SUSPENDED host-pr-watch`: valid only[^\n]*(?:\n {2}[^\n]*)*/m.exec(gate);
+  assert.ok(handling, 'caller handling exists');
+  assert.match(handling[0], /carried `Host: t3-code`/);
+  assert.doesNotMatch(handling[0], /claude-code/);
+  const entryStep = prose(
+    sliceBetween(
+      readSource('shared', 'merge-gate-delegated-run.md'),
+      '1. **Input lines.**',
+      '\n2. **Roots.**',
+    ),
+  );
+  assert.match(entryStep, /`Resumed wait:` is accepted only together with `Host: t3-code`/);
+  assert.doesNotMatch(readSource('shared', 'host-pr-watch.md'), /claude-code/);
+});
+
+// Invariant: both delegated receivers name the two continuation lines in their closed input set,
+// gate them on a `Host:` line and load the continuation fragment only when one is present.
+test('iterate Phase 0 and merge-gate Entry list the two continuation lines', () => {
+  const iterate = readSource('tools', 'iterate.md');
+  const phase0 = sliceBetween(iterate, '### Phase 0:', '### Phase 1:');
+  const grant = /^ {4}- `Deferred gate: eligible` —[^\n]*(?:\n {6}[^\n]*)*/m.exec(phase0);
+  assert.ok(grant, 'iterate Phase 0 lists Deferred gate: eligible');
+  assert.match(prose(grant[0]), /beside `Host: t3-code` or `Host: claude-code`/);
+  assert.match(prose(grant[0]), /returns `ABORT: unparseable deferred-gate line` before Phase 1/);
+  assert.match(phase0, /^ {4}- `Deferred gate result: <JSON>` — only beside that grant/m);
+  const iteratePointers = lazyIncludes(phase0).filter(
+    ({ name }) => name === 'deferred-gate-continuation',
+  );
+  assert.equal(iteratePointers.length, 1, 'iterate Phase 0 continuation pointer');
+  assert.match(iteratePointers[0].when, /`Deferred gate: eligible` or `Deferred gate result:`/);
+
+  const run = readSource('shared', 'merge-gate-delegated-run.md');
+  const entry = prose(sliceBetween(run, '### Entry', '### Answers and returns'));
+  assert.match(
+    entry,
+    /`Deferred gate: eligible` and `Deferred gate result:` are accepted only with a `Host:` line, per `deferred-gate-continuation`, and return `ABORT unparseable input line` otherwise/,
+  );
+  const entryPointers = lazyIncludes(
+    sliceBetween(run, '### Entry', '### Answers and returns'),
+  ).filter(({ name }) => name === 'deferred-gate-continuation');
+  assert.equal(entryPointers.length, 1, 'Entry continuation pointer');
+
+  const gate = readSource('tools', 'merge-gate.md');
+  const dispatch = sliceBetween(
+    gate,
+    '<!-- spawn-site:merge-gate/delegated-run -->',
+    '- `Observer-only re-entry:',
+  );
+  assert.match(dispatch, /^- `Deferred gate: eligible`, only with a `Host:` line/m);
+  assert.match(
+    dispatch,
+    /^- on a re-dispatch after `SUSPENDED deferred-gate` only, the `Deferred gate result:` line;/m,
+  );
+  const returns = sliceBetween(
+    gate,
+    'The delegated run returns exactly one of:',
+    '\n\n`BLOCKED-USER` is',
+  );
+  assert.match(
+    prose(returns),
+    /- `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the `Deferred gate: eligible` grant/,
+  );
+});
+
+// The forge sinks of an adopting site, and the command-run vocabulary that must never reach them.
+const FORGE_SINKS =
+  /summary comment|pr-comment|pull-request bod|PR bod|Verification evidence:|outcome record/i;
+// Case-sensitive, so a worktree lifecycle "record ID" in a wisdom list is not a command-run record.
+const RUN_ARTIFACTS =
+  /command-run|command-runs\/|`Token: <token>`|`Record: <record id>`|record id|log path|record's log/;
+const FORGE_RULE = 'No record id, token, absolute path or log text appears in any forge-bound text';
+
+// Invariant: no forge-bound template or report rule of an adopting site admits a record id, token,
+// absolute path or log text: a paragraph naming a run artifact never names a forge sink, except the
+// one forge-text rule itself, and the verification record's fields exclude them.
+test('no adopting site routes a command-run artifact into forge-bound text', () => {
+  const sources = [
+    ...ADOPTION_SITES.map(({ source }) => source),
+    'shared/top-level-gate-run.md',
+    'shared/deferred-gate-continuation.md',
+    'shared/deferred-gate-return.md',
+    'shared/merge-gate-delegated-run.md',
+    'shared/verification-evidence.md',
+    'shared/cleanup-command-runs.md',
+  ];
+  for (const source of sources) {
+    for (const paragraph of readSource(...source.split('/')).split(/\n\s*\n/)) {
+      const text = prose(paragraph);
+      if (!RUN_ARTIFACTS.test(text) || text.includes(FORGE_RULE)) continue;
+      assert.doesNotMatch(text, FORGE_SINKS, `${source}: ${text.slice(0, 120)}`);
+    }
+  }
+  assert.match(
+    prose(readSource('shared', 'verification-evidence.md')),
+    /never log output, a record id or a token/,
+  );
+});
+
+let sandbox;
+let distRoot;
+
+before(() => {
+  sandbox = mkdtempSync(join(tmpdir(), 'effective-flow-top-level-gate-'));
+  const result = spawnSync(process.execPath, ['build.mjs'], {
+    cwd: ROOT_DIR,
+    env: {
+      ...process.env,
+      EFFECTIVE_FLOW_BUILD_GIT_HASH: 'top-level-gate-test',
+      EFFECTIVE_FLOW_BUILD_OUTPUT_ROOT: sandbox,
+    },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  distRoot = join(sandbox, 'dist');
+});
+
+after(() => {
+  if (sandbox) rmSync(sandbox, { recursive: true, force: true });
+});
+
+const filesUnder = (directory) =>
+  readdirSync(directory).flatMap((entry) => {
+    const path = join(directory, entry);
+    return statSync(path).isDirectory() ? filesUnder(path) : [path];
+  });
+
+// Invariant: the Claude-only background parameter never reaches a Codex or portable install, so the
+// harness-neutral start-and-await text stays token-free there.
+test('no Codex or portable built output names the Claude-only background parameter', () => {
+  for (const target of ['codex', 'portable']) {
+    for (const path of filesUnder(join(distRoot, target))) {
+      if (!/\.(md|toml|json)$/.test(path)) continue;
+      assert.doesNotMatch(readFileSync(path, 'utf8'), /\brun_in_background\b/, path);
+    }
+  }
+  for (const name of ['top-level-gate-run', 'deferred-gate-continuation', 'deferred-gate-return']) {
+    assert.doesNotMatch(readSource('shared', `${name}.md`), /\brun_in_background\b/, name);
+  }
+});
+
+// Invariant: both delegated receivers fail closed on a `Deferred gate result:` line that no
+// completed record backs: the receivers return ABORT on anything the continuation does not verify,
+// and the continuation verifies a `completed` record with matching token, session, workflow,
+// round, returned commits and tree before it resumes.
+test('a deferred gate result without a matching completed record is rejected', () => {
+  const phase0 = sliceBetween(readSource('tools', 'iterate.md'), '### Phase 0:', '### Phase 1:');
+  const result = /^ {4}- `Deferred gate result: <JSON>` —[^\n]*(?:\n {6}[^\n]*)*/m.exec(phase0);
+  assert.ok(result, 'iterate lists the result line');
+  assert.match(
+    prose(result[0]),
+    /verified per `deferred-gate-continuation`; otherwise the same `ABORT`/,
+  );
+
+  const entry = sliceBetween(
+    readSource('shared', 'merge-gate-delegated-run.md'),
+    '1. **Input lines.**',
+    '\n2. **Roots.**',
+  );
+  assert.match(
+    prose(entry),
+    /`Deferred gate result:` are accepted only with a `Host:` line, per `deferred-gate-continuation`, and return `ABORT unparseable input line` otherwise/,
+  );
+  assert.match(
+    prose(readSource('shared', 'merge-gate-delegated-run.md')),
+    /A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of this gate run/,
+  );
+
+  const resume = prose(
+    sliceBetween(readSource('shared', 'deferred-gate-continuation.md'), '### Resume', '**Legs.**'),
+  );
+  assert.match(
+    resume,
+    /only when `command-run show` with `sessionId` the session id of its own `Wisdom file:` line shows the record `completed` with matching token, session, workflow and round — `workflow` `merge-gate` for a gate of its own leaves, `iterate` for a round's leg/,
+  );
+  assert.match(
+    resume,
+    /its `Returned commits:` match, and the worktree, the in-progress merge and `tree` match the record/,
+  );
+  assert.match(resume, /Anything else fails closed/);
+});
+
+// Invariant: with every qualification row `unproven`, no rendered handoff can carry the deferral
+// line without the `eligibility` call: the line is named literally only in the three workers that
+// receive it and the three fragments that own its grammar; every adopting site reaches it only
+// through the `top-level-gate-run` pointer, whose fragment admits only an `eligible` verdict.
+test('only the owning fragments and the three workers name the deferral line literally', () => {
+  const named = [];
+  for (const directory of ['tools', 'shared', 'agents']) {
+    for (const file of readdirSync(join(ROOT_DIR, 'src', directory))) {
+      if (!file.endsWith('.md')) continue;
+      if (readSource(directory, file).includes('Deferred gate: top-level')) {
+        named.push(`${directory}/${file}`);
+      }
+    }
+  }
+  assert.deepEqual(named.sort(), [
+    'agents/code-validator.md',
+    'agents/merge-conflict-resolver.md',
+    'agents/test-writer.md',
+    'shared/deferred-gate-continuation.md',
+    'shared/deferred-gate-return.md',
+    'shared/top-level-gate-run.md',
+  ]);
+  const gateRun = prose(readSource('shared', 'top-level-gate-run.md'));
+  assert.ok(
+    gateRun.indexOf('2. **Verdict.** Call `command-run eligibility`') <
+      gateRun.indexOf('4. **Send.** Add `Deferred gate: top-level`'),
+    'the eligibility verdict step precedes the send step',
+  );
+});
+
+// The documented JSON shape per `command-run` operation in a fragment: each line `<name> {<json>}`
+// of a `text` fence, reduced to its top-level keys (placeholders such as `<snapshot>` carry none).
+const documentedShapes = (text) => {
+  const shapes = {};
+  for (const [, fence] of text.matchAll(/^```text\n([\s\S]*?)^```$/gm)) {
+    for (const [, name, json] of fence.matchAll(/^([a-z]+) (\{.*\})$/gm)) {
+      shapes[name] = [...json.matchAll(/"([A-Za-z]+)":/g)].map(([, key]) => key);
+    }
+  }
+  return shapes;
+};
+
+// Invariant: the prose shows each `command-run` call with exactly the helper's closed key set, so a
+// call written from the fragment is never refused as INVALID_INPUT: the orchestrator fragment owns
+// every operation it runs, the hand-up fragment adds `resume`, `previous` and `show`.
+test('the documented command-run shapes match the helper key sets', () => {
+  const gateRun = documentedShapes(readSource('shared', 'top-level-gate-run.md'));
+  const continuation = documentedShapes(readSource('shared', 'deferred-gate-continuation.md'));
+  for (const name of ['eligibility', 'attach', 'complete', 'release', 'list']) {
+    assert.deepEqual(gateRun[name], [...OPERATION_KEYS[`command-run ${name}`]], name);
+  }
+  assert.ok(!gateRun.eligibility.includes('cwd'), 'eligibility takes no cwd');
+  assert.deepEqual(
+    [...gateRun.register, 'resume', 'previous'],
+    [...OPERATION_KEYS['command-run register']],
+  );
+  assert.deepEqual(continuation.resume, [...RESUME_INPUT_KEYS]);
+  assert.ok(!continuation.resume.includes('legsUsed'), 'resume input carries no legsUsed');
+  assert.deepEqual(continuation.previous, ['runId', 'token']);
+  assert.deepEqual(continuation.show, [...OPERATION_KEYS['command-run show']]);
+  const text = prose(readSource('shared', 'top-level-gate-run.md'));
+  assert.match(
+    text,
+    /this build is `\{\{BUILD_TARGET\}\}`, and `installKind` is `portable` exactly when that is `portable`, else `native`/,
+  );
+  assert.match(text, /`register` returns `runId`, `token` and the absolute `logPath`/);
+  assert.match(text, /> '<logPath>' 2>&1/);
+});
+
+// Invariant: iterate reads its deferred-gate lines only above the body delimiter, so untrusted body
+// text carrying one never aborts the run, and its `Host:` line is closed to two values, once, beside
+// the grant.
+test('iterate reads the deferred-gate lines and Host only above the delimiter', () => {
+  const phase0 = sliceBetween(readSource('tools', 'iterate.md'), '### Phase 0:', '### Phase 1:');
+  const host = /^ {4}- `Host: t3-code` or `Host: claude-code` —[^\n]*(?:\n {6}[^\n]*)*/m.exec(
+    phase0,
+  );
+  assert.ok(host, 'iterate Phase 0 lists the Host line');
+  assert.match(prose(host[0]), /once, and only together with that grant/);
+  assert.match(
+    prose(phase0),
+    /These three lines, like `Authorized scope:`, are read only above a body delimiter; without one, or below it, each is ordinary body text and never aborts the run/,
+  );
+});

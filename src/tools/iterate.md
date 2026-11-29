@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 1930
+contextBudget: 1944
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -540,6 +540,16 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
       one returns `ABORT: duplicated control line` and any other form
       `ABORT: unparseable review-fix validation switch`, immediately, before Phase 1. A missing line
       means `full`; Phase 4 decides the effective mode.
+    - `Deferred gate: eligible` — optional, honored only above the invocation line of a delegated
+      {{SKILL:merge-gate}} handoff beside `Host: t3-code` or `Host: claude-code`; there, misplaced
+      or malformed, it returns `ABORT: unparseable deferred-gate line` before Phase 1.
+    - `Host: t3-code` or `Host: claude-code` — once, and only together with that grant; any other
+      form, a second one, or one without the grant returns the same `ABORT`.
+    - `Deferred gate result: <JSON>` — only beside that grant, verified per
+      `deferred-gate-continuation`; otherwise the same `ABORT`.
+
+    These three lines, like `Authorized scope:`, are read only above a body delimiter; without one,
+    or below it, each is ordinary body text and never aborts the run.
 
     Both lines are additive, and a missing one has a stated fallback rather than a guess:
     - **No `Run state:` line:** a run invoked with a body delimiter is non-interactive, and every
@@ -572,6 +582,11 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
 ```lazy-include
 iterate-own-review-surfaces
 when: Phase 0 set the own-review switch (before Phase 1 reads)
+```
+
+```lazy-include
+deferred-gate-continuation
+when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` (before Phase 1)
 ```
 
 ### Phase 1: Gather context
@@ -1004,6 +1019,11 @@ line.
 ```lazy-include
 iterate-review-fix-validation
 when: Phase 0 honored a `Review-fix validation:` line and Phase 4 is about to decide the round's effective validation mode
+```
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
 1. Start {{AGENT:code-validator}} with an explicit mode, its scope excluding every rejected item's

@@ -40,6 +40,7 @@
         { "consumer": "build-delegated-run", "classification": "delegate" },
         { "consumer": "fix", "classification": "delegate" },
         { "consumer": "code-validator", "classification": "delegate" },
+        { "consumer": "top-level-gate-run", "classification": "delegate" },
         { "consumer": "test-writer", "classification": "route-when-relevant" },
         { "consumer": "e2e-tester", "classification": "route-when-relevant" },
         { "consumer": "generic-implementer", "classification": "route-when-relevant" },

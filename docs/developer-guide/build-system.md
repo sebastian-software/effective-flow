@@ -443,6 +443,21 @@ The build aborts with an error message if any of these guards is violated:
   `AGENT_PROFILE_MAPPINGS.fast` values, equals the current mapping; a divergence aborts the build
   until a new probe is recorded. The file is copied byte for byte to the `scripts/` directory of
   every target.
+- **Long-check qualification-table guard:** `src/scripts/long-check-host-qualification.json` holds
+  one row per host, harness family and install kind, each with an `outcome` (`qualified`,
+  `unqualified` or `unproven`), an `authority` value and an `acceptance` entry (`doc`, `anchor`,
+  `releasedVersion`) or `null`. `validateLongCheckHostQualification`, exported by
+  `effective-flow-state-command-run-core.mjs` and called by `build.mjs`, checks the closed schema
+  and refuses a `qualified` row without an `authority` or an `acceptance` entry, whose document
+  below `docs/` or heading anchor does not resolve in the checkout, or whose `releasedVersion` is
+  newer than the build's version. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte to
+  every target. The table is read only through `command-run eligibility`; a test replaces it with an
+  overlay passed as a core-function parameter, and the build fails when any shipped `scripts/`
+  directory contains a file whose name mentions an overlay, so the shipped CLI has no overlay
+  source (no environment variable, argument or path). Rows ship `unproven`, so the mechanism is
+  dormant until a follow-up commit qualifies a row after an acceptance run
+  ([procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); rationale in
+  [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md).
 - **Native profile-mapping guard:** Every registered base worker resolves a native model and
   effort from its `tier:` (the guards below). The centralized Fast mapping is complete for Claude
   and Codex, Claude effort uses the supported vocabulary, and each Codex model/reasoning
@@ -882,7 +897,9 @@ identity through completion; changed history or closure requires a fresh attempt
 
 Dependency-free script subsystems ship as consumer runtime code in the skill payload. The
 `RUNTIME_SCRIPT_FILES` allowlist in `build.mjs` names every file: two-file subsystems, the
-runtime-state helper's family, the remote tracker's family, the pilot measurement family, the
+runtime-state helper's family (including `effective-flow-state-command-run-core.mjs`, the
+`command-run` operations, with the `long-check-host-qualification.json` table it reads), the remote
+tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
 `runtime-state-guard.mjs` and `dated-name-allocation.mjs`. Each entry
 point is an I/O boundary over testable core or protocol modules:

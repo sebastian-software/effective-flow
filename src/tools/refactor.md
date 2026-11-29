@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 981
+contextBudget: 990
 ---
 
 # Effective Flow Refactor
@@ -239,6 +239,11 @@ Start in parallel:
    - run all existing tests and document the result
    - do not write new tests in this phase
 
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
 Under `Validation: targeted` (`caller-owned-commit`) both runs cover only the targeted scope.
 Document the baseline for the later comparison. Mark each check the approved acceptance criteria
 require for that comparison. A required check that cannot be established is a controlled stop
@@ -361,6 +366,11 @@ Render the diff baseline, then start in parallel:
    <!-- spawn-site:refactor/post-validation-tests -->
    - runs all existing tests again, or the targeted scope under `Validation: targeted`
    - writes no new tests
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
 
 ### Phase 6: Before/after comparison and completion
 

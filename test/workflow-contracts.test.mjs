@@ -19395,7 +19395,7 @@ test('each iterate round is dispatched in a built-in subagent told to read tools
     'Above the invocation line the handoff carries exactly `Execution root: <path>`',
     '`RUNTIME_STATE_ROOT: <path>` and one instruction',
     'read `<skill-root>/tools/iterate.md` before anything else',
-    'and nothing else: no task description, no process directive',
+    'and nothing else, except the lines "Deferred gate legs" below adds: no task description, no process directive',
     'ends with exactly `{{SKILL:iterate}} <PR>`',
   );
   assert.match(
@@ -27682,6 +27682,7 @@ test('the merge-gate caller dispatches the delegated run and relays its question
     'Run state',
     'Completion answer',
     'Caller limits',
+    'Deferred gate',
     'Observer-only re-entry',
     'Associated plan',
     'Wisdom file',
@@ -29152,8 +29153,8 @@ test('merge-gate delegated-run entry accepts Host and Resumed wait with one Rela
   };
   const step1 = between('1. **Input lines.**', '\n2. **Roots.**');
   assert.ok(
-    prose(step1).includes('`Host:` accepts only `t3-code`'),
-    'entry step 1 accepts only `t3-code` for `Host:`',
+    prose(step1).includes('`Host:` accepts `t3-code` or `claude-code`'),
+    'entry step 1 accepts exactly `t3-code` and `claude-code` for `Host:`',
   );
   assert.ok(step1.includes('Resumed wait:'), 'entry step 1 accepts `Resumed wait:`');
   assert.match(

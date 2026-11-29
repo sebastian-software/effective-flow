@@ -8,6 +8,10 @@ pre-delivery steps, `pr-appendix` and `{{SKILL:pr}}`, and publishes the draft wi
 "Delivery base" flag; resolving it is left to a later session such as `{{SKILL:merge-gate}}`.
 Never rebase, reset, force-push or retry here.
 
+This attempt is not eligible for top-level gate runs: autopilot keeps no wisdom file, so its run has
+no session id with a liveness marker. Until it has one, it sends no `Deferred gate:` line, and its
+resolver and validator run their gates in their own turn as before.
+
 `<head-oid>` is the verified handback commit, `<branch>` the workflow's delivery branch and `<base>`
 the resolved local base branch of that delivery. Each reaches a command only as one single-quoted
 argument with every `'` written as `'\''`; every Git call names its root with `git -C`.
@@ -67,9 +71,9 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
    validation mode" sections of `merge-gate-conflict-resolution` unchanged, with these
    substitutions: run state non-interactive; the attempt's checkout as the provisioned checkout;
    no wisdom file, the record of step 11 replaces it; no push, `{{SKILL:pr}}` pushes, so every
-   "push nothing" there means "commit nothing" here; no rounds, one attempt. The ceiling call keeps
-   `tool: "merge-gate"`; where no pull request exists yet, the `pr-status-read` alternative is
-   unknown.
+   "push nothing" there means "commit nothing" here; no rounds, one attempt; no `Deferred gate:`
+   line. The ceiling call keeps `tool: "merge-gate"`; where no pull request exists yet, the
+   `pr-status-read` alternative is unknown.
 7. **Resolve.** Capture the conflict state, determine the candidate mode and hand the conflict to
    `{{AGENT:merge-conflict-resolver}}` per that contract. `ABORT` or a declined spawn is
    `resolver-abort`.

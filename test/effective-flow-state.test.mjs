@@ -224,6 +224,14 @@ test('operations, locks and codes are frozen closed sets', () => {
       'planning-claim release',
       'planning-claim list',
       'planning-claim prune',
+      'command-run eligibility',
+      'command-run register',
+      'command-run attach',
+      'command-run complete',
+      'command-run release',
+      'command-run show',
+      'command-run list',
+      'command-run prune',
     ],
   );
   assert.deepEqual([...LOCK_NAMES], ['memory', 'iterate-commit', 'apply-review-commit']);
@@ -272,6 +280,13 @@ test('operations, locks and codes are frozen closed sets', () => {
       'CLAIMED',
       'LEGACY_PASS_LOCK',
       'SCOPE_REFUSED',
+      'COMMAND_RUN_EXISTS',
+      'COMMAND_RUN_NOT_FOUND',
+      'COMMAND_RUN_INVALID',
+      'COMMAND_RUN_STATE',
+      'ENTRIES_NOT_MERGEABLE',
+      'LEG_BOUND_REACHED',
+      'LEG_PREDECESSOR_MISMATCH',
     ],
   );
   assert.deepEqual(

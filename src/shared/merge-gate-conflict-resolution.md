@@ -136,6 +136,11 @@ checkout. The merge is in progress at this point: nothing is committed, nothing 
 checkout is the one step 1 provisioned – never a second one. Record the time the conflict was
 observed in the wisdom file first.
 
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
 1. **Resolve the mode before any further write.** Read `mergeGate.conflictResolution` and record the
    resolved value with its source; "Configuration" states what each value means and why.
    - **`off`:** end the merge with `git merge --abort`, report the conflict with the conflicted paths

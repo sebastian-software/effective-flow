@@ -161,6 +161,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'diff-baseline.mjs',
   'effective-flow-mechanics-core.mjs',
   'effective-flow-mechanics.mjs',
+  'effective-flow-state-command-run-core.mjs',
   'effective-flow-state-commit-core.mjs',
   'effective-flow-state-core.mjs',
   'effective-flow-state-harness-core.mjs',
@@ -1112,6 +1113,7 @@ test('an isolated build ships Fast only through the adopted build, refactor and 
         'setup-status-owners.json',
         'model-selection-contract.json',
         'fast-harness-qualification.json',
+        'long-check-host-qualification.json',
       ].sort(),
       `${target} runtime-script inventory changed`,
     );

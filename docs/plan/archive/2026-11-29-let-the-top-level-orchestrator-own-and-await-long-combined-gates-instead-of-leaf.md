@@ -1,6 +1,6 @@
 # Let the top-level orchestrator own and await long combined gates instead of leaf workers
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -450,3 +450,80 @@ Result at that time: Revision required
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-11-29
+**Workflow:** effective-flow build (inline Quality route; delivery continues plan PR #887)
+
+### Requirement
+
+Implemented as approved: leaf workers defer a mandated combined gate under the handoff line
+`Deferred gate: top-level`; the top-level thread re-derives, records, runs, awaits and routes it;
+merge-gate's delegated run hands the gate up through `SUSPENDED deferred-gate`; every host row ships
+`unproven`, so behavior is unchanged until a post-release acceptance run qualifies a row.
+
+### Architecture decisions and deviations
+
+- Implemented as planned, with these deviations:
+  - The adopting sites' `when:` trigger is "this site is about to start a gate-running worker in
+    any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a
+    worker result carries a `Deferred commands:` line". The planned text depended on a decision
+    only the loaded fragment makes, so the mechanism could never have activated.
+  - The autopilot delivery-conflict site is not eligible until it has a session id with a liveness
+    marker: autopilot keeps no wisdom file, so its record would have no owner proof.
+  - Added `command-run show` (token-checked read for the continuation's record verification); the
+    allowlist has 93 rules.
+  - Added the lazy fragments `classify-only-validation.md` (lazy-include target for the validator's
+    classify-only scope) and `cleanup-command-runs.md` (cleanup detail).
+  - The build has no per-target rendering block, so the Claude-only background parameter and its
+    7 200 000 ms maximum appear only in the developer guide; shipped text says "the host's maximum
+    background timeout".
+  - `CI-repair` instructions refuse lines starting with `Host:`, `Deferred gate:` or
+    `Deferred gate result:` (delegation envelope).
+- ADR: `docs/adr/top-level-gate-runs.md`.
+
+### Affected files
+
+New: `src/shared/{top-level-gate-run,deferred-gate-return,deferred-gate-continuation,classify-only-validation,cleanup-command-runs}.md`,
+`src/scripts/effective-flow-state-command-run-core.mjs`, `src/scripts/long-check-host-qualification.json`,
+`test/command-run-state.test.mjs`, `test/top-level-gate-run-contract.test.mjs`, `docs/adr/top-level-gate-runs.md`.
+Changed: the adopting tools and fragments listed in the plan, the three worker contracts,
+`model-tiers.md`, `setup-allowlist.md`, `verification-evidence.md`, the state, settings,
+verification-evidence, repair-attempt and delegation-envelope cores, `build.mjs`, `build-lib.mjs`,
+`scripts/{compare-native-agent-baseline,distribution-smoke}.mjs`, the developer and user guides, and
+the affected tests.
+
+### Implementation details
+
+- `command-run` helper group: `eligibility`, `register`, `attach`, `complete`, `release`, `list`,
+  `show`, `prune`; legs counted from stored records per dispatch; absolute log path under the runtime
+  root; trust facts (`prAuthorTrusted`, `headRepoIsBase`) enter the eligibility verdict.
+- Qualification table: five rows (`t3-code`/`claude`, `claude-code`/`claude`, `t3-code`/`codex`),
+  all `unproven`, `authority: same-sandbox-profile`; the build refuses a `qualified` row without a
+  resolvable `acceptance` entry and any shipped overlay.
+
+### Test results
+
+- Phase 5 full `pnpm test` (run by the top-level thread through t3-project): 7405 tests, 6 failures.
+  Two were new and repaired; the five load-timing identities passed targeted on the candidate, and
+  one of them also fails on the base (`pre-existing`).
+- Phase 7 second full run (condition (b): `build.mjs`, `build-lib.mjs` in the Delta): 7419 tests,
+  0 failures. `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution` passed.
+- Behavioural eval evidence debt is expected for the `merge-gate`, `iterate` and `build-context`
+  suites; not run.
+
+## Review findings
+
+**Date:** 2026-11-29
+**Reviewer:** effective-flow-nodejs-reviewer (two slices, two re-check passes, one floor full pass)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    33 |
+| Open / Not implemented |     0 |
+
+One note (eager text beyond the permitted list in `merge-gate.md` and `cleanup.md`) was closed
+without change as part of the return-contract entry and the record step.

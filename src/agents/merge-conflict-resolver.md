@@ -250,6 +250,11 @@ order above (scoped instructions, CI workflows and task runners, manifests, neig
 environment-signature-classes
 ```
 
+```lazy-include
+deferred-gate-return
+when: the handoff carries `Deferred gate: top-level`
+```
+
 Carry the exact commands, their working directory, and their terminal result into the report. Report
 a check that could not run as skipped **with its concrete reason** rather than omitting it; the gate
 and the independent `{{AGENT:code-validator}}` verification both read that list, and a silently

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateLongCheckHostQualification } from '../src/scripts/effective-flow-state-command-run-core.mjs';
 import {
+  docAnchorResolves,
   escapeRegex,
   extractFrontmatter,
   extractBody,
@@ -8051,5 +8053,69 @@ test('findProviderModelNames exempts the Fast tier line by name, not by tier equ
   );
   assert.ok(
     findProviderModelNames(fastLine.replace('Fast tier: ', 'Quick tier: '), withFast).length > 0,
+  );
+});
+
+// Invariant: the qualification guard's doc resolver accepts only an existing doc below
+// `<root>/docs/` that carries the anchor, and with it the guard refuses a qualified row whose doc
+// or anchor is missing or whose released version is newer than the build's.
+test('docAnchorResolves resolves only an existing doc and anchor below docs/', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'effective-flow-doc-anchor-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs', 'guide'), { recursive: true });
+  writeFileSync(join(root, 'docs', 'guide', 'runs.md'), '# Runs\n\n## Long check: T3 Code\n');
+  writeFileSync(join(root, 'outside.md'), '# Runs\n');
+  assert.equal(docAnchorResolves(root, 'docs/guide/runs.md', 'long-check-t3-code'), true);
+  assert.equal(docAnchorResolves(root, 'docs/guide/runs.md', 'missing'), false, 'missing anchor');
+  assert.equal(docAnchorResolves(root, 'docs/guide/none.md', 'runs'), false, 'missing doc');
+  assert.equal(docAnchorResolves(root, 'docs/../outside.md', 'runs'), false, 'outside docs/');
+  // A relative root resolves like its absolute form, and a directory named like a doc is no doc.
+  const relativeRoot = relative(process.cwd(), root);
+  assert.equal(
+    docAnchorResolves(relativeRoot, 'docs/guide/runs.md', 'long-check-t3-code'),
+    true,
+    'relative root',
+  );
+  mkdirSync(join(root, 'docs', 'folder.md'));
+  assert.equal(docAnchorResolves(root, 'docs/folder.md', 'runs'), false, 'directory named *.md');
+  const table = (acceptance) => ({
+    schemaVersion: 1,
+    records: [
+      {
+        host: 't3-code',
+        harnessFamily: 'claude',
+        installKind: 'native',
+        outcome: 'qualified',
+        authority: 'same-sandbox-profile',
+        acceptance,
+      },
+    ],
+  });
+  const options = {
+    resolveAcceptance: (doc, anchor) => docAnchorResolves(root, doc, anchor),
+    currentVersion: '1.2.0',
+  };
+  const accepted = {
+    doc: 'docs/guide/runs.md',
+    anchor: 'long-check-t3-code',
+    releasedVersion: '1.2.0',
+  };
+  assert.equal(validateLongCheckHostQualification(table(accepted), options).length, 1);
+  assert.throws(
+    () =>
+      validateLongCheckHostQualification(
+        table({ ...accepted, doc: 'docs/guide/none.md' }),
+        options,
+      ),
+    /does not resolve/,
+  );
+  assert.throws(
+    () => validateLongCheckHostQualification(table({ ...accepted, anchor: 'missing' }), options),
+    /does not resolve/,
+  );
+  assert.throws(
+    () =>
+      validateLongCheckHostQualification(table({ ...accepted, releasedVersion: '1.3.0' }), options),
+    /newer than 1\.2\.0/,
   );
 });
