@@ -2113,3 +2113,121 @@ test('cli: main accepts injected io and reports the exit code through setExitCod
   assert.equal(exitCode, 2);
   assert.equal(JSON.parse(out).ok, false);
 });
+
+const SHARD_WORKFLOW = readFileSync(new URL('.github/workflows/ci.yml', ROOT), 'utf8');
+const SHARD_FIXTURE_FILES = Object.fromEntries(
+  [
+    'package.json',
+    'scripts/shard-tests.mjs',
+    'scripts/shard-tests-core.mjs',
+    'scripts/shard-weights.json',
+    'scripts/test-capabilities.mjs',
+    '.github/workflows/ci.yml',
+  ].map((name) => [name, readFileSync(new URL(name, ROOT), 'utf8')]),
+);
+const SHARD_NAMES = [
+  'Unit tests (1/3)',
+  'Unit tests (2/3)',
+  'Unit tests (3/3)',
+  'Format, test and build',
+];
+
+test('only conflict detection can defer pnpm test to the supported shard topology', async (t) => {
+  const cwd = baseRepository(t, SHARD_FIXTURE_FILES);
+  const input = { cwd, baseRef: 'main' };
+  const ordinary = await operation('ci-detect', input);
+  assert.equal(ordinary.status, 'undetected');
+  const detected = await operation('ci-detect', { ...input, conflict: true });
+  assert.equal(detected.sharded, true, JSON.stringify(detected));
+  assert.deepEqual(detected.testCommands, ['pnpm test']);
+  assert.deepEqual(
+    detected.detectedJobs.flatMap((job) => job.expectedInstances),
+    SHARD_NAMES,
+  );
+
+  const tree = headCommit(cwd, { 'scripts/shard-weights.json': '{}' });
+  const integrity = await operation('ci-integrity', { ...input, tree, sharded: true });
+  assert.equal(integrity.status, 'changed');
+  assert.deepEqual(
+    integrity.differences.map(({ path }) => path),
+    ['scripts/shard-weights.json'],
+  );
+  git(cwd, 'reset', '--hard', 'origin/main');
+  symlinkSync('tracked.txt', join(cwd, 'unsafe.test.js'));
+  git(cwd, 'add', 'unsafe.test.js');
+  assert.equal(
+    (await operation('ci-integrity', { ...input, tree: 'index', sharded: true })).reason,
+    'unsupported-shard-checkout',
+  );
+});
+
+test('unsupported shard setup, matrix and aggregate guard shapes are ineligible', () => {
+  for (const [before, after] of [
+    ['shard: [1, 2, 3]', 'shard: [1, 1, 3]'],
+    ['--test-concurrency=4', '--test-concurrency=0'],
+    ['--test-concurrency=4', '--test-concurrency=${{ matrix.shard }}'],
+    ['--ignore-scripts --ignore-pnpmfile', '--ignore-scripts'],
+    ['node-version: 24', 'node-version: 22'],
+    ['needs: [unit-tests, checks]', 'needs: [unit-tests]'],
+    ['CHECKS_RESULT: ${{ needs.checks.result }}', 'CHECKS_RESULT: ${{ needs.unit-tests.result }}'],
+    ['      - name: Unit test shards and build checks', '      - if: false\n        name: Guard'],
+    ['exit "$status"\n\n  shellcheck:', 'exit 0\n\n  shellcheck:'],
+  ]) {
+    assert.ok(SHARD_WORKFLOW.includes(before), before);
+    const result = evaluateWorkflow(
+      '.github/workflows/ci.yml',
+      SHARD_WORKFLOW.replace(before, after),
+      {
+        commands: PNPM_COMMANDS,
+        base: 'develop',
+        sharded: true,
+      },
+    );
+    assert.equal(result.status, 'undetected', before);
+  }
+});
+
+test('an unknown shard runner cannot establish coverage even with an unchanged pipeline', async (t) => {
+  const cwd = baseRepository(t, { ...SHARD_FIXTURE_FILES, 'scripts/shard-tests-core.mjs': '' });
+  assert.equal(
+    (await operation('ci-detect', { cwd, baseRef: 'main', conflict: true })).status,
+    'undetected',
+  );
+});
+
+test('sharded evidence needs all four current successes from one workflow run', () => {
+  const detection = {
+    ...DETECTION,
+    sharded: true,
+    detectedJobs: [
+      { ...DETECTION.detectedJobs[0], expectedInstances: SHARD_NAMES.slice(0, 3) },
+      { ...DETECTION.detectedJobs[0], jobId: 'build', expectedInstances: SHARD_NAMES.slice(3) },
+    ],
+  };
+  const checks = SHARD_NAMES.map((name) => check(name, { workflowRunId: 42 }));
+  // Successful jobs retained across attempts of the same run are still current.
+  assert.equal(
+    evidence(
+      checks.map((item, index) => ({ ...item, supersededRuns: index })),
+      detection,
+    ).evidence,
+    true,
+  );
+  assert.equal(evidence(checks.slice(0, -1), detection).reason, 'missing');
+  assert.equal(evidence([...checks, checks[0]], detection).reason, 'ambiguous');
+  for (const [override, reason] of [
+    [{ workflowRunId: 43 }, 'unproven-shard-run'],
+    [{ workflowRunId: undefined }, 'unproven-shard-run'],
+    [{ status: 'IN_PROGRESS' }, 'pending'],
+    [{ conclusion: 'FAILURE' }, 'not-success'],
+    [{ conclusion: 'SKIPPED' }, 'not-success'],
+    [{ workflowPath: '.github/workflows/other.yml' }, 'missing'],
+    [{ event: 'push' }, 'missing'],
+    [{ headSha: BOUND_COMMIT }, 'missing'],
+  ]) {
+    assert.equal(
+      evidence([...checks.slice(0, -1), { ...checks.at(-1), ...override }], detection).reason,
+      reason,
+    );
+  }
+});

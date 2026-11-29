@@ -31507,7 +31507,7 @@ test('Phase 3 reads at REVIEW_HEAD_SHA and the merge binding stays on VERIFIED_H
   const phase4 = prose(section(gate, '### Phase 4'));
   assert.match(
     phase4,
-    /ci-integrity <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>"\}'/,
+    /ci-integrity <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>","sharded":<sharded>\}'/,
   );
   assert.match(
     phase4,

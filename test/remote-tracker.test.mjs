@@ -8603,6 +8603,12 @@ test('pr-status-read states the check identity of every entry with includeCheckI
   ];
   const { envelope } = await readStatusEnvelope(rollup, { includeCheckIdentity: true });
   const result = envelope.data.result;
+  assert.deepEqual(
+    result.checks.map((check) => check.workflowRunId),
+    [11, 12, 13]
+      .map((id) => rollup.find((node) => node.databaseId === id).checkSuite.workflowRun.databaseId)
+      .concat([undefined, undefined]),
+  );
   // The identity sits before `supersededRuns`, which `supersededRunsOf` pins as the last key.
   assert.deepEqual(supersededRunsOf(result), [1, 0, 0, 0, 0]);
   assert.deepEqual(
@@ -8665,7 +8671,7 @@ test('pr-status-read without includeCheckIdentity reports byte-for-byte what it 
     buildCommandPlan('pr-status-read', { number: 12 }, githubRepository).stdin,
   );
   for (const check of absent.envelope.data.result.checks) {
-    for (const key of CHECK_IDENTITY_KEYS) {
+    for (const key of [...CHECK_IDENTITY_KEYS, 'workflowRunId']) {
       assert.equal(Object.hasOwn(check, key), false, `${check.name} carries ${key}`);
     }
   }
@@ -8675,7 +8681,9 @@ test('pr-status-read without includeCheckIdentity reports byte-for-byte what it 
     ...enabled.envelope.data.result,
     checks: enabled.envelope.data.result.checks.map((check) =>
       Object.fromEntries(
-        Object.entries(check).filter(([key]) => !CHECK_IDENTITY_KEYS.includes(key)),
+        Object.entries(check).filter(
+          ([key]) => !CHECK_IDENTITY_KEYS.includes(key) && key !== 'workflowRunId',
+        ),
       ),
     ),
   };
