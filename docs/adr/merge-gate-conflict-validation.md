@@ -345,3 +345,6 @@ should accept a wider workflow subset, or when issue #668 adds coordination betw
 
 This is a living decision. Update this file in place when the current policy changes; repository
 history preserves earlier states.
+
+See also [Merge gate coordination](merge-gate-coordination.md) for the proposed typed exchange
+and its host qualification requirements.

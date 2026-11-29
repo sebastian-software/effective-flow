@@ -328,8 +328,12 @@ itself, its eager and lazy include closure, the named worker roles of the spawn-
 its source or that closure with their own include closures, and every tool behind a
 declared `WORKFLOW_EDGES` entry in `build.mjs`, transitively, whatever the edge's mode (the edges
 into exposed tools include `merge-gate → iterate`, mode `pr`; `apply-plan`, `apply-issues`,
-`apply-review` and `iterate` → `build`, `fix`, `refactor`, `docs`; and `plan → plan-issue`). The
-`commit` and `pr` handoffs are also declared for `build`, `fix`, `refactor`, `docs`, `maintain`,
+`apply-review` and `iterate` → `build`, `fix`, `refactor`, `docs`; and `plan → plan-issue` for
+the gateway's handoff cases). Choosing a local plan for a single forge issue stays in `plan`;
+the [shared issue-input fragment](../../src/shared/issue-planning-input.md) adds no domain-skill
+or workflow edge.
+
+The `commit` and `pr` handoffs are also declared for `build`, `fix`, `refactor`, `docs`, `maintain`,
 `iterate` and `deliver`, plus `plan` through its publication contract. Their shared eager/lazy
 include closures supply the matching references. Consequently, an exclusion in
 `skills.tools.commit.exclude` affects every host that can run `commit`, including `apply` and

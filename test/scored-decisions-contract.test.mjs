@@ -722,6 +722,22 @@ test('autopilot makes one delivery conflict attempt and publishes the draft desp
   assert.match(before, /an earlier `Verification evidence:` record then reads `stale` in `pr`/);
 });
 
+// Invariant: Autopilot supplies its resolved local base branch to the shared conflict-validation
+// contract unchanged; before a PR exists, no pr-status-read is available to supply that operand.
+test('autopilot binds its local base to conflict validation without a PR status read', () => {
+  const fragment = flat(read('shared/autopilot-delivery-conflict.md'));
+  assert.match(fragment, /resolved local base branch/);
+  assert.match(
+    fragment,
+    /bind `<validationBaseBranch>` to the resolved local base branch `<base>` unchanged/,
+  );
+  assert.match(
+    fragment,
+    /`quick-marker-scan` call with `\{cwd: <checkout>, baseRef: <validationBaseBranch>, headSha: <merge commit>\}`/,
+  );
+  assert.match(fragment, /no pull request exists yet, the `pr-status-read` alternative is unknown/);
+});
+
 // Invariant: local state in the invocation checkout blocks only when it matters: precondition 3 of
 // `worktree-integration` continues and leaves unrelated changes untouched, an overlap with the
 // plan's Affected files or a local commit ahead of the base is a blocker, the run's own plan never
