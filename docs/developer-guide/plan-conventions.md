@@ -34,6 +34,10 @@ Unattended planning from one issue uses `YYYY-MM-DD-issue-<N>-<slug>.md`, retain
 prefix and the same collision suffix rule (`-2`, `-3`, …). It always creates a new plan; it does
 not revise an existing plan or reserve a file in advance.
 
+Interactive local planning from an issue uses the ordinary date-and-slug scheme. Its slug must
+not begin with `issue-<M>-` for a different issue number; Issue Buddy uses the plan header to
+recognize the association.
+
 ### Migration of old plans (`NNNN` → date)
 
 Older plans with the four-digit prefix (`NNNN-slug.md`) are migrated **once**:
@@ -87,8 +91,8 @@ A plan associated with one issue may carry the optional header `**Issue:** #<N>`
 a positive integer. Both the label and the issue-reference form stay identical in German and
 English; they do not count as evidence for either artifact language. Put this field last in the
 header, after any Doc category and Target path fields and before the first `##` heading.
-Unattended planning writes it automatically. Interactive `plan` does not add it automatically;
-it may be supplied manually.
+Unattended planning and interactive `plan` with **Local plan file** from an issue write it
+automatically. For other interactive inputs, it may be supplied manually.
 
 For a new plan, an explicit user instruction wins, followed by `language.workflow`,
 `language.project`, and finally `en`. When editing a plan, its recognizable existing language
@@ -103,6 +107,23 @@ collection provides a transitional signal only when its prose and markers consis
 German or English. Mixed, contradictory, or empty collections provide no signal. Writers never
 create `plan.markerLanguage`; setup may migrate it whenever `language.workflow` is absent, but
 only through a confirmed before/after change.
+
+## Interactive planning from a forge issue
+
+When `/effective-flow plan #<N>` is classified as a single forge issue reference outside hidden
+mode, the [planning gateway](../../src/shared/plan-input-gateway.md) asks before accessing the
+tracker: **Plan on the issue** hands off to `plan-issue`, **Local plan file** continues in `plan`,
+and **Abort** stops. Multiple references and external-tracker references still hand off without
+this choice. In hidden mode the handoff still stops before tracker access.
+
+The local path reads the issue without changing it or its labels, including
+`effective-flow-needs-planning`. It checks for a live planning claim and an existing plan before
+writing. If the issue already has a planning comment, the run warns that Issue Buddy checks the
+comment before looking for a plan on the base branch.
+
+On [first interactive publication](../../src/shared/plan-publication.md#pull-request-shape), a
+plan with an `**Issue:** #<N>` header adds `Refs #<N>` to the checked PR body. This lets Issue
+Buddy recognize the open plan PR without closing the issue. The PR keeps its plan marker.
 
 ## Unattended planning and file review
 

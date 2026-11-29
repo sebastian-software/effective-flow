@@ -351,9 +351,7 @@ function configuredReviewerCondition(number) {
   return configuredReviewerSection(heading);
 }
 
-// Invariant: an issue reference is handed to plan-issue unchanged and the local plan workflow ends
-// before any tracker read or plan write, so the two planners never both act on one argument.
-test('plan routes an unambiguous issue through Stage A and exits before local planning', () => {
+test('plan offers one forge issue a choice after Stage A and preserves the other handoffs', () => {
   const plan = source('src/tools/plan.md');
   const gateway = source('src/shared/plan-input-gateway.md');
   const renderedGateway = resolveEagerIncludes(gateway, {
@@ -371,12 +369,91 @@ test('plan routes an unambiguous issue through Stage A and exits before local pl
     prose(gateway),
     'Read the project-setup ADR',
     'Stage A only',
+    'an invalid `tracker.mode`, name the key and stop',
     'If Stage A returns `issue-reference`',
+    'exactly one parsed forge reference outside hidden mode',
+    'Do not inspect tracker state, check claims, create or migrate a plan file',
+    'before the answer or handoff',
+    '`Abort` or no answer ends the run unchanged',
+    'gateway-only result `issue`',
+    'hidden mode, multiple references or an external reference',
     'delegate to `{{SKILL:plan-issue}}`',
     'original argument unchanged',
     'end the local `{{SKILL:plan}}` workflow immediately',
   );
-  assert.match(gateway, /Do not inspect tracker state, create or migrate a plan/);
+  const [ask, ...otherAsks] = askContracts(gateway, 'plan-input-gateway');
+  assert.deepEqual(otherAsks, []);
+  assert.match(ask.when, /Stage A.*exactly one forge issue reference.*hidden mode is not active/);
+  assert.deepEqual(askLabels(ask), ['Plan on the issue', 'Local plan file', 'Abort']);
+  assert.doesNotMatch(gateway, /Next steps: suppressed/);
+});
+
+test('local issue planning shares input guards and checks claims and duplicates before writing', () => {
+  const plan = source('src/tools/plan.md');
+  const issueTool = source('src/tools/plan-issue.md');
+  const issueInput = prose(source('src/shared/issue-planning-input.md'));
+  const localSource = prose(source('src/shared/plan-issue-local-source.md'));
+
+  for (const fragment of ['plan-issue-local-source', 'issue-tracker', 'issue-tracker-forge']) {
+    assert.ok(collectIncludeNames(plan).lazy.has(fragment), fragment);
+  }
+  for (const host of [plan, issueTool]) {
+    assert.ok(collectIncludeNames(host).lazy.has('issue-planning-input'));
+  }
+  includesAll(
+    issueInput,
+    [
+      '`issue-comments-read`',
+      '`collaborator-permission-read`',
+      '`effective-flow-goal-obsolete`',
+      '`effective-flow-triage-reject`',
+      '`<!-- effective-flow-triage security `',
+      'Report a match and stop unchanged',
+      'Only interactive `{{SKILL:plan-issue}}` may continue',
+    ],
+    'the shared issue input',
+  );
+  ordered(
+    localSource,
+    'resolve the fetched commit OID once',
+    'obey every guard stop',
+    "Plan a closed issue like an open one and record its closed state in the plan's requirement",
+    '`planning-claim list`',
+    'any entry in `unexpected`, or an invalid matching entry',
+    'Never acquire, release or prune a claim',
+    '`readIssueHeader`',
+    '`<plan.dir>/archive/`',
+    '`pr-list` with `state: open`',
+    'an unambiguous plan PR marker naming that path',
+    'With a competing plan or PR, stop',
+    'Revision question',
+    'archive-only match',
+    'If a canonical planning comment exists, warn once before writing',
+  );
+  assert.deepEqual(
+    askLabels(
+      askContracts(source('src/shared/plan-issue-local-source.md'), 'local issue source')[0],
+    ),
+    ['New plan', 'Abort'],
+  );
+  const planLogic = prose(plan);
+  assert.match(
+    planLogic,
+    /Except for an `issue` source, check whether any plans in the old format/,
+  );
+  assert.match(
+    planLogic,
+    /If the local issue path found one open working-tree plan, use its exact path and status and always send it through the Revision question below\. Otherwise enter this step only if the gateway returned source type `plan`/,
+  );
+  assert.match(planLogic, /For an `issue` source use only the retained base OID/);
+  assert.match(
+    planLogic,
+    /only `Revise in place` continues; `New plan` also stops without writing/,
+  );
+  assert.match(
+    flat(plan),
+    /`\*\*Issue:\*\* #<N>` with the retained issue number as the last header line/,
+  );
 });
 
 // Invariant: a legacy four-digit number is never routed as an issue, and a non-issue argument never
@@ -5880,12 +5957,9 @@ test('every source embedding issue-tracker also loads the tracker-target fragmen
     return names;
   }
 
-  // One documented exemption. `cleanup.md` embeds the tracker integration only to decide
-  // whether its `firmo-` label class runs at all; it performs no tracker write and skips that
-  // class entirely on an external target, so the contract would be pure context cost there.
   // Exemptions are listed, never inferred — adding one has to be a deliberate edit, and an
   // exempt source must both omit the pointer and say why.
-  const exempt = new Set(['src/tools/cleanup.md']);
+  const exempt = new Set(['src/tools/cleanup.md', 'src/tools/plan.md']);
 
   const consumers = [];
   for (const directory of ['src/tools', 'src/agents']) {
@@ -6430,8 +6504,12 @@ test('the revision-mode move back from the archive never touches the Git index',
   assert.doesNotMatch(revision, /before the status reset as well as before the move/);
 
   // The ask block promises exactly the behavior the run performs.
-  const ask = flat(section(plan, '```ask\nwhen: the revision target was resolved', '```'));
-  assert.match(ask, /move an archived plan file back to <plan\.dir>\/ without staging that move/);
+  const revisionAsk = askContracts(plan, 'plan').find(({ header }) => header === 'Revision');
+  const reviseInPlace = revisionAsk?.options.find(({ label }) => label === 'Revise in place');
+  assert.match(
+    reviseInPlace?.description ?? '',
+    /move an archived plan file back to <plan\.dir>\/ without staging that move/,
+  );
 
   // The rules block carries the boundary. Phase 7 publication commits and stages, but only in its
   // own temporary worktree, so each rule names that exception together with the user's checkout it
@@ -21563,7 +21641,7 @@ test('deliver lazily loads the committed-range fragment from the selection contr
 
 // Invariant: the fragment's single question is an unscored publish-or-cancel fence that fails safe:
 // Cancel pushes nothing and creates no pull request, and an unanswered, skipped, or non-interactive
-// run resolves to Cancel and says so. The scored-fence registry stays at its ten entries.
+// run resolves to Cancel and says so.
 test('the committed-range fragment asks one unscored publish question that fails safe to Cancel', () => {
   const fragment = source('src/shared/deliver-committed-range.md');
   const asks = askContracts(fragment, 'src/shared/deliver-committed-range.md');
@@ -25016,7 +25094,7 @@ function scoredAskRegistry() {
 }
 
 // Invariant: the scored fence set and each fence's unscored labels change only deliberately.
-test('exactly the ten registered decision fences are scored, with their exempt labels', () => {
+test('exactly the eleven registered decision fences are scored, with their exempt labels', () => {
   const { registry, scoredFences } = scoredAskRegistry();
   const expected = new Map([
     [
@@ -25024,6 +25102,10 @@ test('exactly the ten registered decision fences are scored, with their exempt l
       [],
     ],
     ['src/shared/setup-profiles.md :: Which workflow profile should Effective Flow apply?', []],
+    [
+      'src/shared/plan-input-gateway.md :: Plan on the issue itself or write a local plan file based on it?',
+      ['Abort'],
+    ],
     [
       'src/shared/source-upstream-sync.md :: Update the local branch from its upstream before selecting?',
       ['Abort'],
@@ -25775,6 +25857,22 @@ test('plan publication checks content through the shipped scan and never repeats
   assert.ok(check.includes('`<class>:<field>:<line>`'));
   assert.ok(check.includes('"no findings"'));
   assert.ok(check.includes('no second question'));
+});
+
+test('the first plan publication binds the scanned issue reference to the staged plan and PR body', () => {
+  const publication = prose(source('src/shared/plan-publication.md'));
+  ordered(
+    publication,
+    '`firstPublication: true`',
+    '`data.issueReference`',
+    'exact non-null `Refs #<N>` line',
+    '### The single question',
+    'hash the exact plan blob at `<staged-tree OID>:<P>`',
+    'digest differs from `data.planSha256`, stop before committing',
+    '### Push and pull request',
+    'title and body from "Pull request shape", unchanged',
+    'Plan marker:',
+  );
 });
 
 test('the plan continuation stops before its question on a blocking or failed scan', () => {
@@ -30939,7 +31037,7 @@ test('plan-issue claims per issue, stops or skips on a held claim and examines r
     '### Phase 2: Planning per issue (interactive)',
     '**Planning claim.** At the start of Phase 2 for each issue, before step 1, claim it',
     '**Release on every exit.**',
-    '1. Read the issue fresh from the tracker',
+    '1. Read and guard the issue using the shared issue planning input',
   );
   includesAll(
     phase2,
