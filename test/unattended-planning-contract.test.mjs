@@ -260,6 +260,10 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'asked. It never counts a withheld finding or one whose normalized signature already appears under',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
         'Governed by the configuration key `delivery.prReview` with the values `ask` (default), `always`, and',
       ],
       [
@@ -321,6 +325,12 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'P-TTL',
         'path the host owns consent instead: it replaces a user-set title only after the app asks, and an unattended',
+      ],
+    ],
+    'shared/worktree-conflict-stop.md': [
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        '**Interactive run.** Ask before `path-prepare`, quoting the computed path and the forbidding',
       ],
     ],
     'shared/worktree-integration.md': [
