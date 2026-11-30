@@ -507,3 +507,109 @@ test('validate refuses a duplicated, malformed, missing or unexpected capacity l
     'CONTROL_LINE_MISMATCH',
   );
 });
+
+// Refactor must retain the comparator and unfinished implementation across both validation gates.
+test('refactor capacity pauses precede both terminal check stops and preserve recovery state', () => {
+  const raw = readSource('tools', 'refactor.md');
+  const text = prose(raw);
+  for (const [start, end, gate, terminal] of [
+    [
+      '### Phase 2: Baseline',
+      '### Phase 3: Refactoring',
+      'refactor-baseline',
+      'move an owned worktree to `aborted`',
+    ],
+    [
+      '### Phase 6:',
+      '3. If regressions are found:',
+      'refactor-post-validation',
+      'worktree to `failed`',
+    ],
+  ]) {
+    const phase = text.slice(text.indexOf(start), text.indexOf(end));
+    const pauseAt = phase.indexOf('**Capacity pause**');
+    const terminalAt = phase.indexOf(terminal);
+    assert.ok(pauseAt >= 0 && terminalAt > pauseAt, `${gate}: pause must precede terminal status`);
+    assert.ok(phase.includes(gate), `${gate}: resume gate must be bound at the stop`);
+  }
+  const recovery = prose(readSource('shared', 'refactor-capacity-recovery.md'));
+  const pause = recovery.slice(recovery.indexOf('**Capacity pause.**'));
+  includesAll(
+    pause,
+    [
+      'before the required-check stops in refactor',
+      '`bind`',
+      'workflow: refactor',
+      'original session ID',
+      'refactor-baseline',
+      'refactor-post-validation',
+      "session's wisdom under the verified runtime root",
+      'record identity and owner',
+      'baseline evidence and diff-baseline handle',
+      'pilot reservation and attempt state',
+      'Leave the owned record `active`',
+      'finalize no pilot or external review state',
+      '`ABORT: waiting for capacity`',
+      '`Capacity resume:`',
+      '`Capacity wait:`',
+      'allow no automatic re-entry',
+      '`forge-line`',
+    ],
+    'refactor pause',
+  );
+  assert.match(raw, /```lazy-include\ncapacity-refusal-retry\nwhen: before Phase 2 validation/);
+});
+
+test('refactor verified resumes rerun validation without implementation or stale evidence', () => {
+  const raw = readSource('tools', 'refactor.md');
+  assert.match(
+    raw,
+    /```lazy-include\nrefactor-capacity-recovery\nwhen: before Phase 1, session-ID creation or any mutation on a user invocation carrying `Capacity resume:`/,
+  );
+  const text = prose(raw + readSource('shared', 'refactor-capacity-recovery.md'));
+  const resume = text.slice(
+    text.indexOf('**Capacity resume.**'),
+    text.indexOf('**Capacity pause.**'),
+  );
+  includesAll(
+    resume,
+    [
+      'Before Phase 1, session-ID creation, setup or any mutation',
+      'shared explicit-resume procedure',
+      "owning session's `active` worktree record",
+      'plan identity and digest',
+      'validation mode and external inputs to match',
+      'original session ID only after verification succeeds',
+      'Phase 2 checks',
+      'at Phase 5',
+      'fresh capacity window',
+      'Never replay Phase 3 implementation, Phase 4 incorporation',
+      'drift or a failed helper stops for reconciliation',
+      'without scored/Automation lines or its closed ledger',
+      'stop locally before delivery',
+    ],
+    'refactor resume',
+  );
+  includesAll(
+    text,
+    [
+      "Pass the trusted caller's `Capacity wait:` line unchanged to both baseline and post-validation workers",
+      'including targeted validation',
+      'dispatch capacity-aware checks serially',
+      'Adopt every returned line before the next check',
+      'discard earlier Phase 5 results, render a fresh diff baseline',
+      "fresh results on that render's unchanged `currentTree`",
+      'an unprovable baseline or review binding stops for reconciliation',
+      'never persist or replay an earlier evidence record',
+    ],
+    'refactor validation binding',
+  );
+  includesAll(
+    autopilot,
+    [
+      'When routing to `{{SKILL:refactor}}`, forward that line unchanged to its baseline and post-validation gates',
+      'its capacity pause uses the waiting exit below',
+    ],
+    'autopilot refactor forwarding',
+  );
+});

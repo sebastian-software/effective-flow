@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 990
+contextBudget: 999
 ---
 
 # Effective Flow Refactor
@@ -120,6 +120,24 @@ when: the diff baseline is captured at the end of Phase 2, or later rendered or 
 ```lazy-include
 verification-evidence
 when: Phase 6 builds the verification record, before the diff baseline is discarded
+```
+
+## Capacity validation and recovery
+
+Before Phase 2, load `capacity-refusal-retry`. Pass the trusted caller's `Capacity wait:` line
+unchanged to both baseline and post-validation workers, including targeted validation; without
+one, resolve the run's budget once per that fragment. Until its deadline is anchored, dispatch
+capacity-aware checks serially, overriding the parallel instructions below. Adopt every returned
+line before the next check, even after a retry passes or fails.
+
+```lazy-include
+capacity-refusal-retry
+when: before Phase 2 validation, a check reports `not executed (capacity)`, or an explicit user invocation carries `Capacity resume:`
+```
+
+```lazy-include
+refactor-capacity-recovery
+when: before Phase 1, session-ID creation or any mutation on a user invocation carrying `Capacity resume:`, or a baseline/post-validation result reports a capacity refusal
 ```
 
 ## Wisdom Accumulation
@@ -246,7 +264,8 @@ when: this site is about to start a gate-running worker in any validation mode, 
 
 Under `Validation: targeted` (`caller-owned-commit`) both runs cover only the targeted scope.
 Document the baseline for the later comparison. Mark each check the approved acceptance criteria
-require for that comparison. A required check that cannot be established is a controlled stop
+require for that comparison. A capacity refusal first takes **Capacity pause**, bound as
+`refactor-baseline`, before any terminal transition. Otherwise a required check that cannot be established is a controlled stop
 before Phase 3: report it, reserve no pilot record, and move an owned worktree to `aborted`. A
 reproducible pre-existing failure of one blocks nothing while its exact result stays comparable,
 and unavailable optional evidence is recorded as unavailable. Then capture the diff baseline per
@@ -375,7 +394,7 @@ when: this site is about to start a gate-running worker in any validation mode, 
 ### Phase 6: Before/after comparison and completion
 
 **Pilot record.** A pilot record reserved in Phase 3 is finalized exactly once on every terminal
-exit – success, the replanning stop, an abort, an exhausted regression loop, an unrepeatable
+exit (never a capacity pause) – success, the replanning stop, an abort, an exhausted regression loop, an unrepeatable
 required check, an incident that ends the run, or a missing outcome – per the loaded `pilot-measurement-workflow` fragment, independently of the
 external review state below. Its `validation` comes from the last Phase 5 run alone: Phase 2 only
 proves the comparator available, an unchanged pre-existing failure stays `failed`, and a required
@@ -392,7 +411,8 @@ repeat. An incident the run survives leaves the status to the comparison.
    - build
    - an exactly unchanged pre-existing failure is no regression but is reported as unsuccessful,
      never as success
-2. If a required check Phase 5 could not repeat, completion is blocked: report it, finalize no
+2. First route a capacity refusal through **Capacity pause**, bound as `refactor-post-validation`,
+   before pilot finalization or a terminal worktree transition. Otherwise, if a required check Phase 5 could not repeat, completion is blocked: report it, finalize no
    external review state, finalize a reserved pilot record per "Pilot record", move an owned
    worktree to `failed` as a validation error, and stop.
 3. If regressions are found:

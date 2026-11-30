@@ -152,10 +152,11 @@ when: the run's subject is fixed and a session title is about to be applied or e
 5. The target skill checks the basis itself against the "clarification gate" before it
    implements. `{{SKILL:apply}}` itself does not run this check and implements
    nothing.
-6. On `ABORT: waiting for capacity`, preserve the returned state and relay the child's exact
+   On `ABORT: waiting for capacity`, preserve the returned state and relay the child's exact
    invocation, `Capacity resume:` and last `Capacity wait:` line as the usable re-entry; end
    `waiting for capacity` without normal completion or next-step selection.
-   Otherwise, when control returns here, emit the next-step block per `next-steps` as the last element of the
+   Otherwise, when control returns here, continue with step 6.
+6. When control returns here after any other outcome, emit the next-step block per `next-steps` as the last element of the
    report, using the retained source association and returned outcome in its shared selection; only
    generic fallback uses the reported clarity-gate, findings or issues row, with or without a PR.
    Keep each returned pull request's published-finding count as observed outcome; a child that

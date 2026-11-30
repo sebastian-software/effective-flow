@@ -1,7 +1,7 @@
 ---
 description: "Drives one trusted GitHub, Forgejo or Gitea issue or one local plan unattended to a draft pull request: Issue Buddy plans an issue, the deep plan review always runs, the plan's recommended workflow implements it, every question is resolved by recorded 1–10 option scores, and the draft pull request documents close decisions, blockers and architecture fit. Never asks the user, never marks a pull request ready and never merges."
 catalogHint: "Takes one issue or plan unattended to a draft pull request, with decisions recorded."
-contextBudget: 530
+contextBudget: 532
 ---
 
 # Effective Flow Autopilot
@@ -244,7 +244,8 @@ Capacity wait: budget=<minutes>m; deadline=unanchored
 
 `<minutes>` is the preflight resolution's `validation.capacityWaitBudgetMinutes`: its `minutes`,
 else 120, an invalid value named once; the workflow's returned `Capacity wait:` line then goes to
-the delivery-base attempt's validators.
+the delivery-base attempt's validators. When routing to `{{SKILL:refactor}}`, forward that line
+unchanged to its baseline and post-validation gates; its capacity pause uses the waiting exit below.
 
 (`{{SKILL:fix}}`, `{{SKILL:refactor}}` or `{{SKILL:docs}}` in place of `{{SKILL:build}}` as routed.)
 On an issue source the argument is the plan's absolute path in the run-owned worktree, and

@@ -932,7 +932,7 @@ when: an item returns `ABORT: waiting for capacity`
 ```
 
 On generic `ABORT`: mark the item as failed and continue with the next. That `DONE`/`ABORT` is
-the **internal sub-agent** protocol and reaches no caller: a failed item is reported as that
+the **internal item-return** protocol and reaches no caller: a failed item is reported as that
 item's own outcome and returns to a delegating workflow as `unassessed` per "Returned outcome
 record", never as a per-item `ABORT`.
 
