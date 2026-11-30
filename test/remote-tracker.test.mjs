@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -8602,6 +8603,12 @@ test('pr-status-read states the check identity of every entry with includeCheckI
   ];
   const { envelope } = await readStatusEnvelope(rollup, { includeCheckIdentity: true });
   const result = envelope.data.result;
+  assert.deepEqual(
+    result.checks.map((check) => check.workflowRunId),
+    [11, 12, 13]
+      .map((id) => rollup.find((node) => node.databaseId === id).checkSuite.workflowRun.databaseId)
+      .concat([undefined, undefined]),
+  );
   // The identity sits before `supersededRuns`, which `supersededRunsOf` pins as the last key.
   assert.deepEqual(supersededRunsOf(result), [1, 0, 0, 0, 0]);
   assert.deepEqual(
@@ -8664,7 +8671,7 @@ test('pr-status-read without includeCheckIdentity reports byte-for-byte what it 
     buildCommandPlan('pr-status-read', { number: 12 }, githubRepository).stdin,
   );
   for (const check of absent.envelope.data.result.checks) {
-    for (const key of CHECK_IDENTITY_KEYS) {
+    for (const key of [...CHECK_IDENTITY_KEYS, 'workflowRunId']) {
       assert.equal(Object.hasOwn(check, key), false, `${check.name} carries ${key}`);
     }
   }
@@ -8674,7 +8681,9 @@ test('pr-status-read without includeCheckIdentity reports byte-for-byte what it 
     ...enabled.envelope.data.result,
     checks: enabled.envelope.data.result.checks.map((check) =>
       Object.fromEntries(
-        Object.entries(check).filter(([key]) => !CHECK_IDENTITY_KEYS.includes(key)),
+        Object.entries(check).filter(
+          ([key]) => !CHECK_IDENTITY_KEYS.includes(key) && key !== 'workflowRunId',
+        ),
       ),
     ),
   };
@@ -13549,6 +13558,229 @@ test('Forgejo pr-read reads the raw API object, which states the head repository
   assert.equal(missing.ok, false);
   assert.equal(missing.error.code, 'COMMAND_FAILED');
   assert.equal(missing.error.details.status, 404);
+});
+
+// `pr-read` with `receiptContext` (issue observation): the helper parses the receipt from the same
+// raw provider object its record comes from, so no model ever copies the PR body into the parser.
+const RECEIPT_READ_PROVIDERS = [
+  {
+    name: 'GitHub',
+    repository: githubRepository,
+    slug: 'example/flow',
+    otherHostUrl: 'https://code.example.test/example/flow/issues/17',
+    pull: githubPlanPull,
+    stderr: '',
+    emptyBody: null,
+  },
+  {
+    name: 'Forgejo',
+    repository: forgejoRepository,
+    slug: 'team/flow',
+    otherHostUrl: 'https://github.com/team/flow/issues/17',
+    pull: forgejoPlanPull,
+    stderr: TEA_OK,
+    emptyBody: '',
+  },
+];
+
+function receiptFor(slug, issue = '#17') {
+  return {
+    target: 'forge',
+    repository: slug,
+    externalTool: null,
+    items: [lifecycleItem(issue, 'refs')],
+  };
+}
+
+// Multiline Markdown, double and single quotes and backslashes (including `\\` and `\"`): the
+// characters a model transcription mangles, around one complete receipt line.
+function specialCharacterBody(marker) {
+  return [
+    '## Summary',
+    '',
+    'Quotes "double" and \'single\', a path C:\\temp\\x, an escaped \\\\ and an escaped \\" here.',
+    '',
+    '```json',
+    '{"a": "b\\"c", "d": "e\\\\f"}',
+    '```',
+    '',
+    marker,
+    '',
+    'Trailing text.',
+  ].join('\n');
+}
+
+function omitKey(pull, key) {
+  const { [key]: _omitted, ...rest } = pull;
+  return rest;
+}
+
+async function readWithReceipt(provider, pull, extra = {}) {
+  const runner = fakeRunner([{ status: 0, stdout: JSON.stringify(pull), stderr: provider.stderr }]);
+  const envelope = await executeOperation(
+    'pr-read',
+    { repository: provider.repository, number: 7, ...extra },
+    { runner, skipProbe: true },
+  );
+  return { envelope, runner };
+}
+
+for (const provider of RECEIPT_READ_PROVIDERS) {
+  test(`${provider.name} pr-read with receiptContext returns the valid receipt and the hash of the exact payload body`, async () => {
+    const built = buildIssueLifecycleReceipt(receiptFor(provider.slug));
+    const body = specialCharacterBody(built.marker);
+    const { envelope } = await readWithReceipt(provider, provider.pull({ body }), {
+      receiptContext: {},
+    });
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.data.result.bodySha256, createHash('sha256').update(body).digest('hex'));
+    assert.equal(envelope.data.result.issueLifecycleReceipt.state, 'valid');
+    assert.equal(envelope.data.result.issueLifecycleReceipt.version, 'v1');
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt.receipt, built.receipt);
+  });
+
+  test(`${provider.name} pr-read with receiptContext reports an empty stated body as absent with the hash of the empty string`, async () => {
+    const { envelope } = await readWithReceipt(
+      provider,
+      provider.pull({ body: provider.emptyBody }),
+      { receiptContext: {} },
+    );
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, { state: 'absent' });
+    assert.equal(envelope.data.result.bodySha256, createHash('sha256').update('').digest('hex'));
+  });
+
+  test(`${provider.name} pr-read with receiptContext treats a payload without a body key as unavailable and carries no hash`, async () => {
+    const { envelope } = await readWithReceipt(provider, omitKey(provider.pull(), 'body'), {
+      receiptContext: {},
+    });
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, {
+      state: 'unavailable',
+      reason: 'body-not-stated',
+    });
+    assert.equal(Object.hasOwn(envelope.data.result, 'bodySha256'), false);
+  });
+
+  test(`${provider.name} pr-read with receiptContext reports a rejected receipt as a state, never as a failed read`, async () => {
+    const marker = buildIssueLifecycleReceipt(receiptFor(provider.slug)).marker;
+    const foreign = buildIssueLifecycleReceipt(receiptFor('other/repo')).marker;
+    // A URL item cannot be built without its host, so the marker is edited after the build.
+    const crossHost = marker.replace('"#17"', JSON.stringify(provider.otherHostUrl));
+    assert.notEqual(crossHost, marker);
+    const cases = [
+      ['duplicate receipt lines', `${marker}\n${marker}`, 'INVALID_PAYLOAD'],
+      ['a receipt for another repository', foreign, 'REFERENCE_REPOSITORY_MISMATCH'],
+      ['the same slug on another host', crossHost, 'REFERENCE_REPOSITORY_MISMATCH'],
+    ];
+    for (const [label, body, code] of cases) {
+      const { envelope } = await readWithReceipt(provider, provider.pull({ body }), {
+        receiptContext: {},
+      });
+      assert.equal(envelope.ok, true, label);
+      assert.deepEqual(
+        envelope.data.result.issueLifecycleReceipt,
+        { state: 'invalid', code },
+        label,
+      );
+      assert.equal(
+        envelope.data.result.bodySha256,
+        createHash('sha256').update(body).digest('hex'),
+      );
+    }
+  });
+
+  test(`${provider.name} pr-read binds the read repository whatever a stray top-level expectedRepository says`, async () => {
+    const foreign = buildIssueLifecycleReceipt(receiptFor('other/repo')).marker;
+    const { envelope } = await readWithReceipt(provider, provider.pull({ body: foreign }), {
+      receiptContext: {},
+      expectedRepository: 'other/repo',
+    });
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, {
+      state: 'invalid',
+      code: 'REFERENCE_REPOSITORY_MISMATCH',
+    });
+  });
+
+  test(`${provider.name} pr-read with receiptContext reports an output-flattened payload as unavailable`, async () => {
+    const { envelope } = await readWithReceipt(
+      provider,
+      { output: 'rendered text' },
+      { receiptContext: {} },
+    );
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, {
+      state: 'unavailable',
+      reason: 'body-not-stated',
+    });
+    assert.equal(Object.hasOwn(envelope.data.result, 'bodySha256'), false);
+  });
+
+  test(`${provider.name} pr-read without receiptContext carries no receipt field and is otherwise unchanged`, async () => {
+    const pull = provider.pull({
+      body: buildIssueLifecycleReceipt(receiptFor(provider.slug)).marker,
+    });
+    const { envelope: plain } = await readWithReceipt(provider, pull);
+    const { envelope: withContext } = await readWithReceipt(provider, pull, {
+      receiptContext: {},
+    });
+    assert.equal(Object.hasOwn(plain.data.result, 'bodySha256'), false);
+    assert.equal(Object.hasOwn(plain.data.result, 'issueLifecycleReceipt'), false);
+    const { bodySha256: _hash, issueLifecycleReceipt: _receipt, ...rest } = withContext.data.result;
+    assert.deepEqual(rest, plain.data.result);
+  });
+}
+
+test('pr-read applies a given expectedExternalTool and accepts an empty receiptContext', async () => {
+  const provider = RECEIPT_READ_PROVIDERS[0];
+  const external = buildIssueLifecycleReceipt(externalLifecycleReceipt('ENG-17'));
+  const body = `Intro\n\n${external.marker}\n`;
+  const pull = provider.pull({ body });
+
+  const open = await readWithReceipt(provider, pull, { receiptContext: {} });
+  assert.equal(open.envelope.data.result.issueLifecycleReceipt.state, 'valid');
+  assert.deepEqual(open.envelope.data.result.issueLifecycleReceipt.receipt, external.receipt);
+
+  const same = await readWithReceipt(provider, pull, {
+    receiptContext: { expectedTarget: 'external', expectedExternalTool: 'linear' },
+  });
+  assert.equal(same.envelope.data.result.issueLifecycleReceipt.state, 'valid');
+
+  const other = await readWithReceipt(provider, pull, {
+    receiptContext: { expectedExternalTool: 'jira' },
+  });
+  assert.equal(other.envelope.ok, true);
+  assert.deepEqual(other.envelope.data.result.issueLifecycleReceipt, {
+    state: 'invalid',
+    code: 'INVALID_PAYLOAD',
+  });
+});
+
+test('pr-read rejects an invalid receiptContext before any runner call, without a caller-supplied repository', async () => {
+  const invalidContexts = [
+    'forge',
+    ['forge'],
+    null,
+    { unknown: true },
+    { repository: 'example/flow' },
+    { expectedTarget: 'bogus' },
+    { expectedTarget: 7 },
+    { expectedExternalTool: '' },
+    { expectedExternalTool: 'not a tool!' },
+    { expectedExternalTool: 7 },
+    { expectedTarget: 'forge', expectedExternalTool: 'linear' },
+  ];
+  for (const receiptContext of invalidContexts) {
+    const runner = fakeRunner([]);
+    const envelope = await executeOperation(
+      'pr-read',
+      { number: 7, receiptContext },
+      { runner, skipProbe: true },
+    );
+    assert.equal(envelope.ok, false, JSON.stringify(receiptContext));
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD', JSON.stringify(receiptContext));
+    assert.equal(runner.calls.length, 0, JSON.stringify(receiptContext));
+  }
 });
 
 test('the Forgejo pr-update-body guard reads the raw pull request through its status line', async () => {
@@ -18609,4 +18841,289 @@ test('pr-merged-plan-evidence: an unsafe base, a malformed merge commit, a missi
   // A malformed changed-file entry is no partial listing either.
   const entry = await mpeRun({ ...world, files: [{ status: 'added' }, mpeAdded(MPE_ARCHIVE)] });
   assert.equal(entry.envelope.error.code, 'INVALID_PAYLOAD');
+});
+
+// Invariant (#878): optional pending shards can wait only on complete, snapshot-bound evidence
+// that a required context is absent. These fixtures exercise actual provider read plans.
+function requiredPolicyFixture(options = {}) {
+  const headSha = 'a'.repeat(40);
+  const input = { repository: githubRepository, number: 12, headSha, baseRef: 'develop' };
+  const check = {
+    context: 'aggregate',
+    ...(options.appId === undefined ? {} : { integration_id: options.appId }),
+  };
+  const rule = {
+    type: 'required_status_checks',
+    ruleset_source_type: options.source ?? 'Repository',
+    ruleset_id: 42,
+    parameters: { required_status_checks: [check] },
+  };
+  const rules = options.empty ? [] : [rule];
+  const detail = { id: 42, enforcement: 'active', bypass_actors: [] };
+  const reported = options.reported ?? [
+    { __typename: 'CheckRun', name: 'shard 1', checkSuite: { app: { databaseId: 1 } } },
+    { __typename: 'CheckRun', name: 'shard 2', checkSuite: { app: { databaseId: 1 } } },
+  ];
+  let graphReads = 0;
+  let policyReads = 0;
+  const calls = [];
+  const http = (body, code = 200, headers = '') => ({
+    status: code === 200 ? 0 : 1,
+    stdout: `HTTP/2 ${code}\r\ncontent-type: application/json\r\n${headers}\r\n${JSON.stringify(body)}`,
+    stderr: '',
+  });
+  const runner = async (plan) => {
+    calls.push(plan);
+    if (plan.args.includes('graphql')) {
+      graphReads++;
+      const commit = {
+        oid: headSha,
+        statusCheckRollup: { contexts: { totalCount: reported.length, nodes: reported } },
+      };
+      const repo = {
+        nameWithOwner: 'example/flow',
+        viewerPermission: 'ADMIN',
+        ref: { name: 'develop', branchProtectionRule: options.classic ? { id: 'rule' } : null },
+        pullRequest: {
+          number: 12,
+          baseRefName: 'develop',
+          headRefOid: headSha,
+          commits: { nodes: [{ commit }] },
+        },
+      };
+      options.graph?.(repo, graphReads);
+      return { status: 0, stdout: JSON.stringify({ data: { repository: repo } }), stderr: '' };
+    }
+    const endpoint = plan.args.at(-1);
+    if (options.response) {
+      const override = options.response(endpoint, http);
+      if (override) return override;
+    }
+    if (endpoint.includes('/rules/branches/')) {
+      policyReads++;
+      return http(options.changed && policyReads > 1 ? [] : rules);
+    }
+    if (endpoint.includes('/rulesets/42')) return http({ ...detail, ...options.detail });
+    if (endpoint.endsWith('/protection'))
+      return options.classic
+        ? http(options.classic)
+        : http({ message: options.absentMessage ?? 'Branch not protected' }, 404);
+    if (endpoint.endsWith('/branches/develop'))
+      return http({
+        name: 'develop',
+        protection: { enabled: options.enabled ?? Boolean(options.classic) },
+      });
+    assert.fail(`unexpected policy request ${endpoint}`);
+  };
+  return { input, runner, calls };
+}
+
+async function runRequiredPolicy(options = {}) {
+  const fixture = requiredPolicyFixture(options);
+  const envelope = await executeOperation('pr-required-policy-read', fixture.input, {
+    runner: fixture.runner,
+    skipProbe: true,
+  });
+  return { ...fixture, envelope, result: envelope.data?.result };
+}
+
+test('required policy proves the absent aggregate behind two optional shards, including inherited active rules', async () => {
+  for (const source of ['Repository', 'Organization', 'Enterprise']) {
+    const { envelope, result, calls } = await runRequiredPolicy({ source });
+    assert.equal(envelope.ok, true);
+    assert.equal(result.availability, 'verified');
+    assert.deepEqual(result.missing, [{ name: 'aggregate', appId: null }]);
+    assert.equal(result.headSha, 'a'.repeat(40));
+    assert.equal(result.baseRef, 'develop');
+    assert.equal(calls.filter((call) => call.args.includes('graphql')).length, 2);
+    assert.ok(calls.every((call) => !call.args.includes('POST') && !call.args.includes('PATCH')));
+  }
+});
+
+test('required policy distinguishes verified empty policy and already reported completed required checks', async () => {
+  const empty = await runRequiredPolicy({ empty: true });
+  assert.equal(empty.result.availability, 'verified');
+  assert.deepEqual(empty.result.required, []);
+  assert.deepEqual(empty.result.missing, []);
+  const complete = await runRequiredPolicy({
+    appId: 7,
+    reported: [
+      {
+        __typename: 'CheckRun',
+        name: 'aggregate',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        checkSuite: { app: { databaseId: 7 } },
+      },
+    ],
+  });
+  assert.equal(complete.result.availability, 'verified');
+  assert.deepEqual(complete.result.missing, []);
+});
+
+test('required policy preserves exact names and app binding and rejects unknown or ambiguous same-name sources', async () => {
+  const run = (name, id) => ({
+    __typename: 'CheckRun',
+    name,
+    checkSuite: { app: { databaseId: id } },
+  });
+  for (const reported of [[run('aggregate', 9)], [run('Aggregate', 7)]]) {
+    const { result } = await runRequiredPolicy({ appId: 7, reported });
+    assert.equal(result.availability, 'verified');
+    assert.deepEqual(result.missing, [{ name: 'aggregate', appId: 7 }]);
+  }
+  for (const options of [
+    { appId: 7, reported: [run('aggregate', null)] },
+    { appId: 7, reported: [{ __typename: 'StatusContext', context: 'aggregate' }] },
+    { reported: [run('aggregate', 7), run('aggregate', 9)] },
+  ])
+    assert.equal((await runRequiredPolicy(options)).result.availability, 'unavailable');
+});
+
+test('required policy rejects access failures, ambiguous classic absence, exemptions and changed policy snapshots', async () => {
+  for (const options of [
+    { absentMessage: 'Not Found' },
+    { enabled: true },
+    {
+      graph: (repo) => {
+        repo.viewerPermission = 'WRITE';
+      },
+    },
+    {
+      graph: (repo) => {
+        repo.ref.branchProtectionRule = { id: 'hidden' };
+      },
+    },
+    { detail: { bypass_actors: undefined } },
+    { detail: { bypass_actors: [{ actor_type: 'RepositoryRole', actor_id: 5 }] } },
+    { detail: { enforcement: 'evaluate' } },
+    {
+      response: (path, http) =>
+        path.includes('/rulesets/') ? http({ message: 'Forbidden' }, 403) : null,
+    },
+    { changed: true },
+  ]) {
+    const { result, envelope } = await runRequiredPolicy(options);
+    assert.equal(envelope.ok, true);
+    assert.equal(result.availability, 'unavailable');
+    assert.equal(result.missing, undefined);
+  }
+});
+
+test('required policy bounds every provider process and discards timed-out responses', async () => {
+  const { calls } = await runRequiredPolicy();
+  assert.ok(calls.some((call) => call.args.includes('graphql')));
+  for (const { timeoutMs } of calls) assert.ok(timeoutMs > 0 && timeoutMs <= 10_000);
+  const stopped = await runRequiredPolicy({
+    response: (path, http) =>
+      path.endsWith('/protection')
+        ? { ...http({ message: 'Branch not protected' }, 404), status: null, signal: 'SIGTERM' }
+        : null,
+  });
+  assert.deepEqual(stopped.result, { availability: 'unavailable', reason: 'policy-read-timeout' });
+});
+
+test('required policy requires exact PR repository, head and base on both snapshot reads', async () => {
+  for (const mutate of [
+    (repo) => {
+      repo.nameWithOwner = 'other/repo';
+    },
+    (repo) => {
+      repo.pullRequest.headRefOid = 'b'.repeat(40);
+    },
+    (repo) => {
+      repo.pullRequest.baseRefName = 'main';
+    },
+    (repo) => {
+      repo.ref.name = 'main';
+    },
+    (repo) => {
+      repo.pullRequest.commits.nodes[0].commit.oid = 'b'.repeat(40);
+    },
+  ])
+    for (const read of [1, 2]) {
+      const { result } = await runRequiredPolicy({
+        graph: (repo, index) => {
+          if (index === read) mutate(repo);
+        },
+      });
+      assert.equal(result.availability, 'unavailable');
+    }
+});
+
+test('required policy reads classic protection only with proven admin enforcement and complete app identities', async () => {
+  const classic = {
+    enforce_admins: { enabled: true },
+    required_status_checks: { contexts: ['classic'], checks: [{ context: 'classic', app_id: 7 }] },
+  };
+  const { result } = await runRequiredPolicy({ classic });
+  assert.equal(result.availability, 'verified');
+  assert.ok(result.missing.some((check) => check.name === 'classic' && check.appId === 7));
+  for (const invalid of [
+    { ...classic, enforce_admins: { enabled: false } },
+    { ...classic, required_status_checks: { contexts: ['classic'], checks: [] } },
+  ])
+    assert.equal(
+      (await runRequiredPolicy({ classic: invalid })).result.availability,
+      'unavailable',
+    );
+});
+
+test('required policy pagination refuses an unreadable later page and a full bounded last page', async () => {
+  const full = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
+  const success = await runRequiredPolicy({
+    response: (path, http) =>
+      path.includes('/rules/branches/') ? http(path.endsWith('page=1') ? full : []) : null,
+  });
+  assert.equal(success.result.availability, 'verified');
+  assert.deepEqual(success.result.required, []);
+  for (const response of [
+    (path, http) =>
+      path.includes('/rules/branches/')
+        ? path.endsWith('page=1')
+          ? http([], 200, 'Link: <https://api.github.com/next>; rel="next"\r\n')
+          : http({ message: 'denied' }, 403)
+        : null,
+    (path, http) =>
+      path.includes('/rules/branches/')
+        ? http(
+            path.endsWith('page=1') ? full : { message: 'denied' },
+            path.endsWith('page=1') ? 200 : 403,
+          )
+        : null,
+    (path, http) => (path.includes('/rules/branches/') ? http(full) : null),
+  ])
+    assert.equal((await runRequiredPolicy({ response })).result.availability, 'unavailable');
+});
+
+test('required policy retains truncated rollup errors instead of proving absence from partial checks', async () => {
+  const { envelope } = await runRequiredPolicy({
+    graph: (repo) => {
+      repo.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.totalCount = 101;
+    },
+  });
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  assert.match(envelope.error.message, /truncated check rollup/);
+});
+
+test('required policy is a registered read, rejects apply and preserves unsupported Forgejo fallback without calls', async () => {
+  const fixture = requiredPolicyFixture();
+  const applied = await executeOperation('pr-required-policy-read', fixture.input, {
+    runner: fixture.runner,
+    apply: true,
+  });
+  assert.equal(applied.ok, false);
+  assert.equal(fixture.calls.length, 0);
+  const forgejo = await executeOperation(
+    'pr-required-policy-read',
+    { ...fixture.input, repository: forgejoRepository },
+    { runner: fixture.runner },
+  );
+  assert.equal(forgejo.ok, true);
+  assert.deepEqual(forgejo.data.result, {
+    availability: 'unavailable',
+    reason: 'unsupported-provider',
+  });
+  assert.equal(fixture.calls.length, 0);
 });

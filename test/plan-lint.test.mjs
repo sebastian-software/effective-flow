@@ -1539,7 +1539,11 @@ test('readIssueHeader: number, absence, invalid, ambiguous and invalid-before-am
     error: null,
   });
   assert.deepEqual(readIssueHeader('# T\n'), { issue: null, error: null });
-  for (const malformed of ['#07', 'o/r#7', '7', '#7 extra']) {
+  assert.deepEqual(readIssueHeader(`# T\n**Issue:** #${Number.MAX_SAFE_INTEGER}\n`), {
+    issue: Number.MAX_SAFE_INTEGER,
+    error: null,
+  });
+  for (const malformed of ['#07', 'o/r#7', '7', '#7 extra', '#9007199254740993']) {
     assert.deepEqual(
       readIssueHeader(`# T\n**Issue:** ${malformed}\n`),
       { issue: null, error: 'invalid' },

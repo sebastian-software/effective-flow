@@ -619,10 +619,10 @@ gate run inline generates it at the start. Use
   and `appendixTrust`, why no question was posed or the answer, and the ready step's result
 - when a pilot observation was reserved, its three anonymous correction counters; its identifiers
   only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` return
-- the retained PR-body hash, lifecycle receipt parse result, observer-only mode when applicable, and
-  every receipted issue's post-merge outcome, closure evidence, and container reconciliation; also
-  retain that every delegated `{{SKILL:iterate}}` round carried `Summary comment: suppressed`, so it
-  writes no summary onto the pull request
+- the retained `bodySha256` and `issueLifecycleReceipt` of the Phase 0 `pr-read`, observer-only
+  mode when applicable, and every receipted issue's post-merge outcome, closure evidence, and
+  container reconciliation; also retain that every delegated `{{SKILL:iterate}}` round carried
+  `Summary comment: suppressed`, so it writes no summary onto the pull request
 
 Write a summary after each phase and pass it on to later phases. Delete the file at the end, except
 on a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return.
@@ -886,6 +886,10 @@ run can push an unbounded number of commits onto someone's pull request.
      step performed it – Phase 1, Entry step 4 on a re-dispatch, this step's post-push or mismatch
      re-read, step 3's guard read, step 4, Phase 4, or the `host-pr-watch` pending or resume read. A `pr-checks-wait` result never supplies trigger (b)'s criterion or its
      `headSha`: it carries no `headSha` and keeps superseded runs.
+   - **Conflict-validation base.** Bind the current round's `pr-status-read` `baseRef` from the read
+     that called for the merge as `<validationBaseBranch>` unchanged for
+     `merge-gate-conflict-resolution`. Never substitute `delivery.baseBranch`, strip `origin/` or
+     normalize the name: a branch literally named `origin/topic` stays `origin/topic`.
    - **The ancestry check** uses that read's `headSha` and `baseRef` as `<base>`, runs rooted in
      `RUNTIME_STATE_ROOT` with ref operations only and no working tree, and runs only once the
      other conditions of trigger (b) hold, or, for steps 1 to 3, before the proof of trigger (c) or
@@ -1070,7 +1074,9 @@ run can push an unbounded number of commits onto someone's pull request.
      **already reported**, so a required check which has not reported yet is absent from the list
      entirely and cannot be counted: the criterion cannot distinguish "nothing is required here"
      from "a required check has not started". Do not read a satisfied criterion as proof that every
-     required check has run.
+     required check has run. On T3 Code, `host-pr-watch` has a separate read-only policy
+     evidence path for the optional-pending no-wake decision; it permits suspension for a proven
+     missing required context without changing this merge criterion.
    - In **both** cases the forge's merge state stays an **additional necessary condition**, never a
      substitute – "all checks green" and "mergeable" are different statements, as the loaded read
      contract states, and the merge state is what covers the limit above.
@@ -1358,10 +1364,12 @@ condition leaves the next returning condition unbounded the day it is added.
     status read carries `includeCheckIdentity: true`; run the ancestry check's two fetches (Phase 2
     step 1) for that read's `baseRef`, unless this round already made them for that base; then,
     rooted in `RUNTIME_STATE_ROOT`, for each marked commit `<commit>`:
-    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>"}'`
+    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","base":"<forge-base-branch>","commit":"<commit>","conflict":true}'`
     gives its detection, read from the marked commit, whose tree holds the CI definition its
-    conflict was validated against, never from the current base or a recorded detection;
-    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>"}'`
+    conflict was validated against, never from the current base or a recorded detection. Use the
+    unmodified forge base branch name for `<forge-base-branch>`;
+    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>","sharded":<sharded>}'`
+    with `<sharded>` set to the literal boolean `data.sharded === true` from detection,
     must hold, `ok: true` with `data.status` `ok`; only then
     `node <skill-root>/scripts/conflict-validation.mjs ci-evidence-match <<< '{"detection":<detection>,"headSha":"<VERIFIED_HEAD_SHA>","checks":<that read's checks>}'`
     with that detection's `data` as `<detection>` must match, `data.evidence` `true`; all spelled
@@ -1484,8 +1492,12 @@ Inspect the default dry-run command preview, then repeat with `--apply`.
 ### Phase 5.5: Observe linked issues after merge
 
 Enter this phase only after a fresh PR read proves either that Phase 5 merged the pull request or
-that Phase 0 selected observer-only mode. Without a valid receipt, preserve the merge result and
-end this phase without heuristic tracker access.
+that Phase 0 selected observer-only mode. That read is a `pr-read` with `receiptContext: {}`. A
+missing or invalid receipt, or an entry-read `issueLifecycleReceipt` state other than `valid`,
+preserves the merge result and ends this phase without heuristic tracker access. After a `valid`
+Phase 0 receipt, a non-`valid` entry read makes the Phase 6 result `changed`; without a `valid`
+Phase 0 receipt, the phase ends here whatever the entry read shows, and Phase 6 keeps the Phase 0
+result.
 
 ```lazy-include
 pilot-measurement
@@ -1643,7 +1655,8 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    - the merge result, or the precise blocking condition – for a stale reviewer verdict, the fragment's stale-verdict item;
    - for a draft, the wisdom record of "Draft ready for review", and after a ready step without a
      merge, that the pull request is ready for review but not merged;
-   - after a confirmed merge, the lifecycle receipt result — absent, invalid, or valid;
+   - after a confirmed merge, the lifecycle receipt result — absent, invalid, unavailable (with its
+     reason), changed (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt), or valid;
    - and, where Phase 5.5 observed linked issues, the items listed under
      `### Observation report items` in the loaded `merge-gate-issue-observation` fragment;
    - **as the final conditional summary item, one non-blocking configuration advisory** when the

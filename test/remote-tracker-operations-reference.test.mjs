@@ -199,6 +199,7 @@ const FIXTURES = {
   'pr-reviews-read': { number: 1 },
   'pr-list': {},
   'pr-status-read': { number: 1 },
+  'pr-required-policy-read': { number: 1, headSha: SHA, baseRef: 'develop' },
   'pr-checks-wait': { number: 1 },
   'pr-draft-classify': { number: 1, headSha: SHA, baseRef: 'develop' },
   'pr-create': { payload: { title: 'x', body: 'x', head: 'h', base: 'b' } },
@@ -448,6 +449,16 @@ async function positiveProblem(row, input, options) {
       : `expected a dry run without a runner call, got ${failure}, runner calls ${runnerCalls}`;
   }
   if (row.kind === 'forge read') {
+    if (row.operation === 'pr-required-policy-read') {
+      const github = (options.provider ?? 'github') === 'github';
+      return envelope.ok === true &&
+        envelope.data.result.availability === 'unavailable' &&
+        envelope.data.result.reason === (github ? 'policy-read-failed' : 'unsupported-provider') &&
+        runnerCalls === (github ? 1 : 0)
+        ? null
+        : `expected explicit unavailable evidence, got ${failure}`;
+    }
+
     if (ZERO_RUNNER_READS.includes(row.operation)) {
       return envelope.ok === true && runnerCalls === 0
         ? null

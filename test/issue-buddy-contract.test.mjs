@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { extractFrontmatter, findAutomationEmissions } from '../build-lib.mjs';
+import {
+  collectIncludeNames,
+  collectSpawnSiteMarkers,
+  extractFrontmatter,
+  findAutomationEmissions,
+} from '../build-lib.mjs';
 import { ISSUE_BUDDY_OPERATIONS, SKIP_REASONS } from '../src/scripts/issue-buddy-core.mjs';
 
 const source = readFileSync(new URL('../src/tools/issue-buddy.md', import.meta.url), 'utf8');
@@ -18,6 +23,60 @@ const baseMoveFragment = readFileSync(
 const baseMoveProse = baseMoveFragment.replace(/\s+/g, ' ');
 const flat = (text) => text.replace(/\s+/g, ' ');
 const prose = flat(source);
+
+const flatPlanning = readFileSync(
+  new URL('../src/shared/issue-buddy-flat-planning.md', import.meta.url),
+  'utf8',
+);
+
+test('flat Phase 4 assigns every reachable unattended spawn site', () => {
+  const visited = new Set();
+  const reachable = [];
+  const visit = (file) => {
+    if (visited.has(file)) return;
+    visited.add(file);
+    const body = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    reachable.push(...collectSpawnSiteMarkers(body, { context: file }).map(({ id }) => id));
+    const { eager, lazy } = collectIncludeNames(body);
+    for (const name of new Set([...eager, ...lazy])) visit(`shared/${name}.md`);
+  };
+  visit('tools/plan.md');
+  visit('tools/plan-review.md');
+
+  const assigned = [...flatPlanning.matchAll(/^\| `([^`]+\/[^`]+)`\s*\|/gm)].map(
+    ([, site]) => site,
+  );
+  assert.deepEqual(assigned.sort(), reachable.sort());
+  assert.match(
+    flat(flatPlanning),
+    /reachable or has no assignment, return a constant `ABORT` before work/,
+  );
+});
+
+test('flat Phase 4 owns the repeated judgments, scored phases and one join per direct leaf', () => {
+  const contract = flat(flatPlanning);
+  assert.match(
+    contract,
+    /Judgment: continuation, gap, internal, first ladder, second ladder, deep/,
+  );
+  assert.match(
+    contract,
+    /Score after S-CLR\/S-RUL, S-BAT \(including the second round\), or S-DEC\/S-RRL/,
+  );
+  assert.match(
+    contract,
+    /One score-payload retry and one duplicate-rescore retry are the only retries/,
+  );
+  assert.match(contract, /join only that task on its wake/);
+  assert.match(contract, /sole write is its exact assigned, helper-guarded findings file/);
+  assert.match(contract, /Writers have no findings-file write/);
+  assert.match(
+    contract,
+    /parent does not read the checkpoint, findings, scores, plan, or trusted issue text/,
+  );
+  assert.match(contract, /Writer `ABORT` or ambiguous completion \| Join, do not replay/);
+  assert.match(contract, /Continue independent safe review; no approval from that judgment/);
+});
 
 function ordered(...fragments) {
   let position = -1;
@@ -220,9 +279,84 @@ test('Issue Buddy passes no forge text, lets the helper derive it, and preserves
     /a refusal with `details\.source: "base-move-flag"` is an item-5 input-contract stop/,
   );
   assert.match(prose, /A moved tip\/base stops; only confirmed success is recordable/);
+});
+
+// Invariant (#810): only a confirmed publication puts a plan on the published-plan list, with the
+// `baseOid` its commit was built on, and the plan leaves its worktree only through the helper's
+// protected release; a push- or create-uncertain plan is never listed and so stays preserved.
+test('Issue Buddy lists only confirmed publications for the protected plan release', () => {
   assert.match(
     prose,
-    /Only after confirmed publication may this pass remove its exact newly created plan/,
+    /from that same confirmed\s+`publish --apply` success envelope only, append `\{path: planFile, blobOid, commitOid, baseOid\}`\s+to this pass's published-plan list before any publish-limit check; the plan is removed only\s+through the protected release at the Phase 2 exit, never by a hash check and an unlink/,
+  );
+  assert.match(
+    prose,
+    /Changed, ambiguous, earlier, failed, unpublished or push\/create-uncertain plans are never listed: they are preserved, and so is the planning worktree that holds them/,
+  );
+  assert.doesNotMatch(
+    prose,
+    /If the filesystem\/harness cannot prove ownership and protected removal/,
+  );
+  assert.doesNotMatch(prose, /Only after confirmed publication may this pass remove/);
+});
+
+// Invariant (#810): the Phase 2 exit passes `publishedPlans` only when every plan written is
+// listed, else keeps the worktree as `plan-preserved` without a remove call; its non-`ok` handling
+// lives in the lazy `worktree-plan-release` fragment, which overrides the generic denial fallback,
+// preserves nothing for an item that reports `removed: true`, and reads `STATUS_MISMATCH` and
+// `RECORD_NOT_FOUND` from the stored status.
+test('Issue Buddy withdraws its planning worktree through the plan release or preserves it', () => {
+  assert.match(
+    prose,
+    /When every plan this pass wrote into it is on the published-plan list \(Phase 5\), or it wrote none, withdraw it with one `worktree remove` call, passing a non-empty list as `publishedPlans`\. When at least one written plan is not listed, make no remove call: transition its record `active` → `aborted` with reason `plan-preserved`, keep it and report its path and issues/,
+  );
+  assert.match(
+    prose,
+    /A call with `publishedPlans` that is not fully `ok` follows `worktree-plan-release`, which overrides the generic denial fallback for this record; a call without it that is not fully `ok` applies the denial fallback/,
+  );
+  const pointers = source.match(/^```lazy-include\nworktree-plan-release\nwhen: [^\n]+\n```$/gm);
+  assert.equal(pointers?.length, 1, 'one lazy pointer at the Phase 2 exit');
+  assert.ok(
+    source.indexOf(pointers[0]) < source.indexOf('## Phase 3: Readiness'),
+    'the pointer sits at the Phase 2 exit rule',
+  );
+  const release = flat(
+    readFileSync(new URL('../src/shared/worktree-plan-release.md', import.meta.url), 'utf8'),
+  );
+  assert.match(
+    release,
+    /This rule overrides the lifecycle denial fallback for the planning record/,
+  );
+  assert.match(
+    release,
+    /An `ok` item, or one that reports `removed: true` \(`BRANCH_RETAINED`, `REMOVE_FAILED`\): the worktree is gone and nothing is preserved/,
+  );
+  assert.match(
+    release,
+    /Every other result, whole-call failures included: call `worktree transition` `active` → `aborted` with reason `plan-preserved`/,
+  );
+  assert.match(
+    release,
+    /`STATUS_MISMATCH` means the release already moved the record on and no plan remains, so report the kept path for `\{\{SKILL:cleanup\}\}`; `RECORD_NOT_FOUND` means the worktree is withdrawn/,
+  );
+});
+
+// Invariant (#810): a v2 report is never rewritten, so Phase 6 runs the planning-worktree exit
+// before `pass-report`, and its leftovers exclude released and absent plans even if later
+// removal or a fallback transition fails.
+test('Issue Buddy withdraws the planning worktree before it persists the report', () => {
+  assert.match(
+    prose,
+    /First withdraw or keep the planning worktree as Phase 2 says, then request `issue-buddy\.mjs pass-report`/,
+  );
+  ordered('First withdraw or keep the', 'Finally attempt `pass-close`');
+  assert.match(
+    prose,
+    /every plan this pass wrote, minus the `releasedPaths` and `absentPaths` of any item reporting\s+`planReleased: true`, even if removal or a fallback transition failed/,
+  );
+  assert.doesNotMatch(
+    prose,
+    /Withdraw or keep the planning worktree as Phase 2 says, then attempt/,
   );
 });
 
@@ -419,7 +553,7 @@ test('Issue Buddy plans in a per-pass issue-planning worktree at collect.baseOid
   );
   assert.match(
     prose,
-    /unless Phase 4 or Phase 5 preserves a plan in it: then transition its record `active` → `aborted` with reason `plan-preserved`, keep it and report its path and issue\. The claim is released either way/,
+    /make no remove call: transition its record `active` → `aborted` with reason `plan-preserved`, keep it and report its path and issues\..* The claim is released either way/,
   );
   assert.match(
     prose,

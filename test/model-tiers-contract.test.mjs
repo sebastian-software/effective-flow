@@ -23,6 +23,7 @@ const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const SRC_DIR = join(ROOT_DIR, 'src');
 const MODEL_TIERS_PATH = 'shared/model-tiers.md';
 const readSource = (path) => readFileSync(join(SRC_DIR, path), 'utf8');
+const isPortableOnlySite = ({ id }) => id.startsWith('issue-buddy-flat-planning/');
 
 // --- Detection rule ----------------------------------------------------------------------------
 //
@@ -114,6 +115,11 @@ function isSpawnCandidate(text) {
 // Candidate paragraphs that are not spawn instructions, keyed by source and a substring unique to
 // the block among that source's candidates. A stale entry fails as loudly as a missing one.
 const SPAWN_MENTION_ALLOWLIST = [
+  [
+    'shared/issue-buddy-flat-planning.md',
+    '| Unattended site',
+    'maps existing sites to assignments; the actual dispatch sites are marked below the table',
+  ],
   [
     'shared/execution-profiles.md',
     'The harness family is the `model-selection` harness.',
@@ -1196,7 +1202,10 @@ test('every shipped selector resolves every generated site from the canonical bu
       mappings: MODEL_TIER_MAPPINGS,
       panelModels: PANEL_MODEL_ALLOWLIST,
       roles: expectedRoles,
-      sites: expectedSites,
+      sites:
+        target === 'portable'
+          ? expectedSites
+          : expectedSites.filter((site) => !isPortableOnlySite(site)),
       ...(target === 'portable'
         ? {
             fast: {
@@ -1550,6 +1559,7 @@ test('built merge-gate dispatches render the standard tier line with no downward
 
 test('rendered tier text carries only its own provider in native targets and both in portable', () => {
   const counts = {};
+  const portableOnlyCount = spawnSites().filter(isPortableOnlySite).length;
   for (const target of TARGETS) {
     const files = walk(join(distRoot, target));
     let rendered = 0;
@@ -1598,11 +1608,14 @@ test('rendered tier text carries only its own provider in native targets and bot
       `${target}: Codex values in model-tiers`,
     );
   }
-  assert.ok(counts.claude >= spawnSites().length, 'every spawn site renders at least once');
+  assert.ok(
+    counts.claude >= spawnSites().length - portableOnlyCount,
+    'every native spawn site renders at least once',
+  );
   assert.deepEqual(
     { codex: counts.codex, portable: counts.portable },
-    { codex: counts.claude, portable: counts.claude },
-    'every target renders the same spawn-site lines',
+    { codex: counts.claude, portable: counts.claude + portableOnlyCount },
+    'only the portable target adds the flat planning spawn-site lines',
   );
 });
 

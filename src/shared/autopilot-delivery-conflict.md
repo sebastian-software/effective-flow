@@ -69,7 +69,8 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
    `merge-failed`.
 6. **Contract.** The attempt applies the "Conflict-resolution delegation contract" and "Conflict
    validation mode" sections of `merge-gate-conflict-resolution` unchanged, with these
-   substitutions: run state non-interactive; the attempt's checkout as the provisioned checkout;
+   substitutions: bind `<validationBaseBranch>` to the resolved local base branch `<base>` unchanged;
+   run state non-interactive; the attempt's checkout as the provisioned checkout;
    no wisdom file, the record of step 11 replaces it; no push, `{{SKILL:pr}}` pushes, so every
    "push nothing" there means "commit nothing" here; no rounds, one attempt; no `Deferred gate:`
    line. The ceiling call keeps `tool: "merge-gate"`; where no pull request exists yet, the
@@ -90,7 +91,7 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
     effective `quick` run
     `git -C <checkout> commit --no-edit --cleanup=strip --trailer 'Effective-Flow-Conflict-Validation: quick'`,
     which drops the `# Conflicts:` comment lines and ends the message with the quick marker; the
-    `quick-marker-scan` call with `{cwd: <checkout>, baseRef: <base>, headSha: <merge commit>}`
+    `quick-marker-scan` call with `{cwd: <checkout>, baseRef: <validationBaseBranch>, headSha: <merge commit>}`
     must list the commit before the record. No `Co-Authored-By` trailer and no AI attribution. On
     any failure from step 5 on, while `git -C <checkout> rev-parse -q --verify MERGE_HEAD` finds a
     merge in progress, run `git -C <checkout> merge --abort`, leaving the branch at `<head-oid>`.
