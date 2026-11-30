@@ -283,6 +283,26 @@ test('tree snapshots digest file contents and every comparing site recomputes th
   );
 });
 
+// Invariant: a resumed deferred gate is passed only when the replayed completion reports `passed`,
+// so a completed record with exit 0 and an unacceptable tree binding (a deferral/start mismatch)
+// is a gate not run and never reaches delivery.
+test('a resume re-evaluates the stored tree binding and requires a passed gate', () => {
+  const text = prose(readSource('shared', 'deferred-gate-continuation.md'));
+  assert.match(
+    text,
+    /A completed record can hold `exitCode` `0` while its tree binding is unacceptable/,
+  );
+  assert.match(
+    text,
+    /repeat the identical `complete` call of `top-level-gate-run` with the shown `termination`, `exitCode` and completion snapshot and `current` a fresh snapshot of this run's own checkout/,
+  );
+  assert.match(text, /Only `passed` continues as exit `0`, and `failed` as a nonzero exit/);
+  assert.match(
+    text,
+    /`not-run` .* is the same gate not run as a `null` exit, whatever `exit` says, and never reaches delivery/,
+  );
+});
+
 // Invariant: the deferral relies on the unchanged mandate's leaf sentence instead of editing it.
 test('the delegation mandate keeps the leaf sentence the deferral relies on', () => {
   assert.ok(

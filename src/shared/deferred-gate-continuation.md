@@ -75,6 +75,16 @@ leg — its `exitCode` and completion snapshot equal `exit` and `tree` under tha
 `tree` recomputed from its checkout by the snapshot recipe of `top-level-gate-run`, file contents
 included.
 Anything else fails closed.
+
+**Re-evaluate the binding; the raw exit proves nothing.** A completed record can hold `exitCode` `0`
+while its tree binding is unacceptable, such as a deferral/start mismatch, and then `complete`
+answers `gate` `not-run`. So after `show`, repeat the identical `complete` call of
+`top-level-gate-run` with the shown `termination`, `exitCode` and completion snapshot and `current`
+a fresh snapshot of this run's own checkout, under the same `sessionId`: its `treeBinding` and
+`gate` decide. Only `passed` continues as exit `0`, and `failed` as a nonzero exit; `not-run` (a
+mismatch before start or after completion, a timeout, an unconfirmed termination) is the same gate
+not run as a `null` exit, whatever `exit` says, and never reaches delivery.
+
 Restore `resume` by token, never recomputing the stored scope, and continue at the step that
 requested the gate. A `null` exit is a gate not run under that step's existing handling.
 
