@@ -40,7 +40,7 @@ jobs:
           cat > "$reporter" <<'REPORTER'
           import { posix as path } from 'node:path';
 
-          const relativeFile = (file) => file ? path.relative(process.env.GITHUB_WORKSPACE, file) : null;
+          const relativeFile = (file) => file ? path.relative(process.cwd(), file) : null;
           const line = (record) => 'SHARD-TIMING ' + JSON.stringify(record) + '\n';
 
           export default async function* shardTiming(events) {
@@ -50,11 +50,9 @@ jobs:
               if (type === 'test:summary' && data.file === undefined) {
                 yield line({ kind: 'shard', seconds: data.duration_ms / 1000 });
               } else if (type === 'test:complete' && data.nesting === 0 &&
-                         path.isAbsolute(data.name) && data.name === data.file) {
+                         typeof data.name === 'string' && path.resolve(data.name) === data.file) {
                 // The parent measures the entire file process, including files with no tests.
                 yield line({ kind: 'file', file, seconds: data.details.duration_ms / 1000 });
-              } else if (type === 'test:summary') {
-                yield line({ kind: 'file-summary', file, seconds: data.duration_ms / 1000 });
               } else if (type === 'test:fail') {
                 yield line({ kind: 'fail', file, name: data.name });
               }
