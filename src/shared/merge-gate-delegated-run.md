@@ -7,8 +7,26 @@ gate inline with its own run state, caller limits and Phase 0 results, which ski
 step 2's `prReviewsRead` bullet with that run state before Phase 1, to the capabilities its Phase 0
 already read and without probing the provider again. Such an inline caller still applies Entry
 step 1's other-text rule to the text it was invoked with; only the user's own messages in this
-session count as the user's.
+session count as the user's. "Capacity entry" applies to both routes.
 `{{SKILL:merge-gate}}` is this fragment's only consumer.
+
+### Capacity entry
+
+For an open PR, an ordinary inline run uses the caller's `Capacity wait:` line. A delegated run
+adopts it after "Entry" and keeps its current line in wisdom across re-dispatches; an anchored
+wisdom line takes precedence over the caller's initial line. Do not re-resolve configuration.
+
+An explicit user resume runs inline after the read-only Phase 0 PR and authority checks, before
+Phase 1, and restores the original run's verified wisdom and binding per
+`capacity-refusal-retry`; require the same open PR, head and base OIDs as in the retained merge,
+and honor the tighter of the retained and current caller limits. Re-enter the specific conflict
+validation stage, not provisioning or `git merge`. If the PR, limits, or inputs no longer allow
+that gate, stop for reconciliation with no write to the checkout or forge.
+
+```lazy-include
+capacity-refusal-retry
+when: the inline run received a user-authorized Capacity resume line for conflict validation
+```
 
 ### Entry
 
@@ -20,7 +38,9 @@ In this order, before any other write:
    than `none` returns `ABORT unparseable input line`. Of these, an `Associated plan:` line is
    malformed only when its value is empty. `Caller limits:` holds one or more
    comma-separated tokens; an unknown, duplicated or empty token returns the same `ABORT`.
-   `Host:` accepts only `t3-code`. An `Associated plan:` value may end in exactly one suffix
+   `Host:` accepts `t3-code` or `claude-code`. `Deferred gate: eligible` and
+   `Deferred gate result:` are accepted only with a `Host:` line, per `deferred-gate-continuation`,
+   and return `ABORT unparseable input line` otherwise. An `Associated plan:` value may end in exactly one suffix
    anchored at the line end, `; head=` followed by 40 or 64 lower-case hexadecimal characters;
    everything before it, any other `;` included, is the path. `Resumed wait:` is accepted only
    together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,
@@ -56,6 +76,8 @@ In this order, before any other write:
    file this check rejected. A present file is this gate run's record from an earlier dispatch.
    A `Resumed wait:` dispatch instead requires a present file holding an unconsumed wait record
    whose kind and round equal the line's; otherwise it returns `ABORT unparseable input line`.
+   A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of
+   this gate run.
    A dispatch with a `Relayed answer:` line, `Relayed answer: none` included, requires a present
    file from an earlier dispatch of this gate run; without one it returns
    `ABORT unparseable input line`.
@@ -89,6 +111,11 @@ In this order, before any other write:
    consuming a `reviews-unestablished` answer per "Answers and returns"; no earlier step returns
    `BLOCKED-USER`.
 
+```lazy-include
+deferred-gate-continuation
+when: this dispatch carries `Deferred gate: eligible` or `Deferred gate result:` (Entry step 1)
+```
+
 ### Answers and returns
 
 - **A re-dispatch continues the gate run its wisdom file records** – the guard state, the round
@@ -106,6 +133,8 @@ In this order, before any other write:
   Phase 2 step 1's controlled stop, then runs Phase 6 without its report and without deleting the
   wisdom file, which the re-dispatch continues. `SUSPENDED host-pr-watch` ends the same way but
   finalizes no observation: it keeps the observation handle per `pilot-measurement`.
+  `SUSPENDED deferred-gate` ends like `SUSPENDED host-pr-watch` but keeps an in-progress merge and
+  its provisioned checkout, which the re-dispatch continues.
 - **A delegated orchestrator.** The delegation mandate's pending-child bullet binds this run: every
   child runs in the foreground, and no turn ends while one is pending. This foreground shape stays
   blocked for progress until useful pre-terminal delivery plus terminal joins is observed in that
@@ -1214,7 +1243,10 @@ several.
    outcome under the receiver rule, and `freeText` and `correction` from `scopeIdentifiers` –, a CI
    repair's failing check names as `ciChecks`, and the return's entries as `returned` and
    `scopeExpansion`, with `scopeLineMissing` per the delegation contract's receiver rule. Store
-   `data.round` too. The helper attributes
+   `data.round` too. A `DONE` carrying `Deferred commands:` is one leg, not a return: a dispatch
+   that ran in legs is recorded once, after its last leg, with `legs`
+   (`[{"returned","scopeExpansion"}]`, one per leg in order) in place of `returned` and
+   `scopeExpansion`. The helper attributes
    `git rev-list <before>..<after> --not origin/<base>` (anything but returned SHAs and gate merges is
    foreign) and post-checks the paths of every commit actually made, returned or foreign, against
    the scope – a foreign commit that passes only leaves the round `uncertain`; `decision: stop` or a
@@ -1717,7 +1749,8 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
   write **onto the pull request's discussion**; the head **branch** is bounded by "Git write
   boundary".
 - Give every `build` input `summaryComment: suppressed`, `reviewGuard: established`,
-  `nextSteps: suppressed`, this run's `runState`, its `languageContext` and the stored scope record
+  `nextSteps: suppressed`, this run's `runState`, its `languageContext`, its `capacityWait`
+  (`merge-gate-delegation-contract`) and the stored scope record
   as `authorizedScope`, plus an approval round's
   `approvedOutcomes` whenever it delegates a thread or body item, and a bot round's
   `reviewFixValidation` for a `quick` review-fix candidate (`merge-gate-review-fix-validation`); the helper places each control line, the `Boundary token:` line and the

@@ -498,6 +498,11 @@ Write all results to the wisdom file under `## Design decisions` with sub-sectio
 
 #### Phase 2b: Technical validation
 
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
 1. Observe `review.validation`:
    <!-- spawn-site:review/technical-validation -->
    - `full`: Start `{{AGENT:code-validator}}` in check mode `full` (all safely discovered repository-native checks, no fixes).

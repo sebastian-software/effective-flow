@@ -1732,6 +1732,7 @@ test('the Targeted setup fragment loads each owning fragment only for the keys i
       'skills.*',
       'mergeGate.*',
       'executionProfiles.fast.enabled',
+      'validation.capacityWaitBudgetMinutes',
     ],
   );
   const owned = { core: [], block: [], pilot: [] };
@@ -19856,7 +19857,7 @@ test('each iterate round is dispatched in a built-in subagent told to read tools
     'Above the invocation line the handoff carries exactly `Execution root: <path>`',
     '`RUNTIME_STATE_ROOT: <path>` and one instruction',
     'read `<skill-root>/tools/iterate.md` before anything else',
-    'and nothing else: no task description, no process directive',
+    'and nothing else, except the lines "Deferred gate legs" below adds: no task description, no process directive',
     'ends with exactly `{{SKILL:iterate}} <PR>`',
   );
   assert.match(
@@ -25744,14 +25745,14 @@ test('build captures last in Phase 2 step 0 and discards only after the Phase 7 
   assert.doesNotMatch(prose(phase2.get(1)), /diff baseline/i);
 
   const phase7 = numberedItems(boundedSlice(build, '### Phase 7: Completion', '\n## Rules'));
-  const [wisdomNumber] = [...phase7].find(([, text]) => /Delete the wisdom file/.test(text));
-  assert.doesNotMatch(
-    phase7.get(wisdomNumber),
-    /discard/i,
-    'the wisdom deletion runs before the formatter render, so it must not discard the baseline',
+  const [wisdomNumber, wisdomDeletion] = [...phase7].find(([, text]) =>
+    /Delete the wisdom file/.test(text),
   );
-  const [formatterNumber, formatter] = [...phase7].find(([, text]) => /formatter/.test(text));
-  assert.ok(formatterNumber > wisdomNumber, 'the formatter step must follow the wisdom deletion');
+  const [formatterNumber, formatter] = [...phase7].find(([, text]) =>
+    /Render the diff baseline and, if a formatter/.test(text),
+  );
+  assert.ok(formatterNumber < wisdomNumber, 'a refused formatting check must keep the wisdom file');
+  assert.match(wisdomDeletion, /Delete the wisdom file only after step 5 succeeds/);
   ordered(prose(formatter), 'Render the diff baseline', 'formatter', 'discard the diff baseline');
   const [handbackNumber] = [...phase7].find(([, text]) => /perform the handback/.test(text));
   assert.ok(formatterNumber < handbackNumber, 'the discard must precede the handback');
@@ -28160,13 +28161,16 @@ test('the merge-gate caller dispatches the delegated run and relays its question
     lead,
     /read `<skill root>\/tools\/merge-gate\.md` and follow its delegated-run section/,
   );
-  const inputs = [...dispatch.matchAll(/^- `([A-Za-z_ -]+):/gm)].map((match) => match[1]);
+  const inputSection = boundedSlice(dispatch, '- `PR:', '**Caller limits.**');
+  const inputs = [...inputSection.matchAll(/^- `([A-Za-z_ -]+):/gm)].map((match) => match[1]);
   assert.deepEqual(inputs, [
     'PR',
     'Run state',
     'Completion answer',
     'Caller limits',
+    'Deferred gate',
     'Observer-only re-entry',
+    'Capacity wait',
     'Associated plan',
     'Wisdom file',
     'Language context',
@@ -29665,8 +29669,8 @@ test('merge-gate delegated-run entry accepts Host and Resumed wait with one Rela
   };
   const step1 = between('1. **Input lines.**', '\n2. **Roots.**');
   assert.ok(
-    prose(step1).includes('`Host:` accepts only `t3-code`'),
-    'entry step 1 accepts only `t3-code` for `Host:`',
+    prose(step1).includes('`Host:` accepts `t3-code` or `claude-code`'),
+    'entry step 1 accepts exactly `t3-code` and `claude-code` for `Host:`',
   );
   assert.ok(step1.includes('Resumed wait:'), 'entry step 1 accepts `Resumed wait:`');
   assert.match(
@@ -30122,13 +30126,14 @@ test('refactor builds the record from the last Phase 5 render before the diff ba
 test('build builds the record at Phase 7 step 5 from the step 1 render and builds none after an unrendered repair', () => {
   // Invariant: a repair during final validation without a fresh render must not borrow the earlier
   // render, so no record is built and the gap is reported; the build precedes the baseline discard.
-  const build = prose(
+  const phase7 = numberedItems(
     boundedSlice(
       source('src/shared/build-delegated-run.md'),
-      '5. Render the diff baseline and, if a formatter',
-      '6. If delivery or worktree execution was active',
+      '### Phase 7: Completion',
+      '\n## Rules',
     ),
   );
+  const build = prose(phase7.get(5));
   ordered(
     build,
     'When step 6 will run a handback, build the verification record per `verification-evidence` from the step 1 render',
@@ -31366,6 +31371,12 @@ test('autopilot issue source stops on an existing open pull request and accepts 
   );
   const mapping = section(issueSource, '### Plan through Issue Buddy');
   ordered(mapping, 'Skip `open-pull-request`', 'Every stop here is a confirmed no-PR exception');
+  // Invariant: the issue source defers coverage to Issue Buddy's owning rule, so only an open pull
+  // request that covers the issue stops the run, never a bare mention.
+  assert.match(
+    text,
+    /never plans or implements an issue that already has an open pull request that covers it,/,
+  );
   // Invariant: issue sources accept GitHub and Forgejo (Gitea included) origins and still exclude
   // external trackers; a refused author permission stops with its remedy, and a nonzero dropped-
   // comment count is recorded before the plan is restored.

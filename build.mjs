@@ -113,6 +113,7 @@ import {
   assertPlanPlaceholderProjection,
   invocationGuidanceForHarness,
   assertRouterInvocationGuidance,
+  docAnchorResolves as docAnchorResolvesBelow,
 } from './build-lib.mjs';
 import {
   PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY,
@@ -130,6 +131,10 @@ import {
   FAST_HARNESS_QUALIFICATION_FILE,
   validateFastHarnessQualification,
 } from './src/scripts/model-selection-core.mjs';
+import {
+  LONG_CHECK_QUALIFICATION_FILE,
+  validateLongCheckHostQualification,
+} from './src/scripts/effective-flow-state-command-run-core.mjs';
 
 const ROOT_DIR = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(ROOT_DIR, 'src');
@@ -166,6 +171,10 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-state-recovery-core.mjs',
   'effective-flow-state-presence-core.mjs',
   'effective-flow-state-planning-claim-core.mjs',
+  'effective-flow-state-command-run-core.mjs',
+  // The long-check host qualification table `command-run eligibility` reads beside itself; it is
+  // validated below and copied byte for byte like every runtime script.
+  'long-check-host-qualification.json',
   'review-report-render.mjs',
   'dated-name-allocation.mjs',
   'claude-settings-core.mjs',
@@ -204,6 +213,8 @@ const RUNTIME_SCRIPT_FILES = [
   'config-resolve-core.mjs',
   'conflict-validation.mjs',
   'conflict-validation-core.mjs',
+  'capacity-wait.mjs',
+  'capacity-wait-core.mjs',
   'setup-status.mjs',
   'setup-status-core.mjs',
   'capture.mjs',
@@ -903,6 +914,9 @@ for (const file of projectTargetGraph({
   }
 }
 
+// Whether `doc` (a path below docs/) exists in this checkout and carries the heading `anchor`.
+const docAnchorResolves = (doc, anchor) => docAnchorResolvesBelow(ROOT_DIR, doc, anchor);
+
 // --- Include transforms (I/O; the pure transforms live in build-lib.mjs) ---
 
 function resolveIncludes(body, context) {
@@ -1250,6 +1264,21 @@ try {
     );
   } catch (error) {
     throw new Error(`${error.message} (in src/scripts/${FAST_HARNESS_QUALIFICATION_FILE})`, {
+      cause: error,
+    });
+  }
+
+  // The long-check host qualification table: a row may be `qualified` only with a set `authority`
+  // and an `acceptance` entry whose doc and anchor exist under docs/ and whose `releasedVersion`
+  // is not newer than this build's version.
+  const releasedCore = VERSION.match(/^\d+\.\d+\.\d+/)[0];
+  try {
+    validateLongCheckHostQualification(
+      JSON.parse(readFileSync(join(RUNTIME_SCRIPTS_DIR, LONG_CHECK_QUALIFICATION_FILE), 'utf8')),
+      { resolveAcceptance: docAnchorResolves, currentVersion: releasedCore },
+    );
+  } catch (error) {
+    throw new Error(`${error.message} (in src/scripts/${LONG_CHECK_QUALIFICATION_FILE})`, {
       cause: error,
     });
   }
@@ -2419,6 +2448,12 @@ try {
           `runtime helper shipping guard: ${target} copy differs from src/scripts/${file}`,
         );
       }
+    }
+    // A qualification overlay exists only as a core-function parameter in tests; no file that
+    // could serve as one is ever shipped.
+    const overlays = readdirSync(join(skillDir, 'scripts')).filter((name) => /overlay/i.test(name));
+    if (overlays.length > 0) {
+      throw new Error(`runtime helper shipping guard: ${target} ships ${overlays.join(', ')}`);
     }
     const projection = join(skillDir, 'scripts', SETUP_STATUS_PROJECTION_FILE);
     if (

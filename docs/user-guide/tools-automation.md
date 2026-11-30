@@ -92,8 +92,10 @@ Every run gets a run id (`ap-<UTC time>-<8 hex digits>`) and a private ledger un
    a plan source; no matching plan, several matches, or a match only in the plan archive stop the
    run without a pull request.
 2. **Approve.** Only a plan whose review ended `Approved` with no open points continues. An issue
-   that already has an open pull request – a plan pull request from an earlier Issue Buddy pass or
-   autopilot run included – stops the run with that reason and no pull request; implement such a
+   that already has an open pull request that covers it – a plan pull request from an earlier Issue
+   Buddy pass or autopilot run included – stops the run with that reason and no pull request. A pull
+   request covers an issue when its branch is the issue's plan branch, or its title or body links the
+   issue with a keyword such as `Refs` or `Closes`. A bare mention does not count. Implement such a
    plan by hand from its plan, for example with `apply`. Autopilot never recovers an earlier
    unfinished plan publication either.
 3. **Implement.** The plan's recommended workflow implements it: Feature → `build`, Bugfix →
@@ -174,7 +176,7 @@ These cases produce **no** pull request:
 
 - a security finding on a public repository – nothing is pushed and no pull request is opened or
   updated; the report names the local review report and finding;
-- an issue that already has an open pull request;
+- an issue that already has an open pull request covering it (a bare mention does not count);
 - an issue another run is planning (`ISSUE_CLAIMED`, with the run that holds it);
 - an issue that Issue Buddy skips (for example an untrusted author, an author whose permission the
   forge refused to state, or an existing plan branch),
