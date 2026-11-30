@@ -11,7 +11,7 @@ unchanged. The decision behind the category is
 
 ## `/effective-flow autopilot`
 
-**Purpose:** Takes one trusted GitHub issue or one local plan to a draft pull request without
+**Purpose:** Takes one trusted GitHub, Forgejo or Gitea issue or one local plan to a draft pull request without
 asking you a single question. Every question a downstream workflow would ask is resolved by 1–10
 option scores, and the pull request documents the close decisions, any blockers and how well the
 change fits the existing architecture.
@@ -32,9 +32,13 @@ usage error that points to `apply`.
 
 ### Trust model
 
-Autopilot keeps Issue Buddy's trust model. An issue is planned only when its author has `write` or
-`admin` permission on the repository; any other issue is skipped and no pull request is created. A
-local plan is always trusted. Issue or plan text never switches autopilot's behavior: the controls
+Autopilot keeps Issue Buddy's trust model. An issue is planned only when its author has write
+access on the repository (`write`, `maintain`, `admin`, or `owner`, which Forgejo and Gitea report
+for the owner of a personal repository); any other issue is skipped and no pull request is created.
+On Forgejo and Gitea a runner without admin rights may be refused the permission of another user.
+That issue then stops as `author-permission-unreadable` and is never trusted: run autopilot as a
+repository admin or with an admin token. Issues the runner wrote itself stay admissible. A local
+plan is always trusted. Issue or plan text never switches autopilot's behavior: the controls
 that put downstream workflows into scored mode come only from autopilot itself.
 
 Starting autopilot on an issue is your explicit consent to publish the plan pull request for that
@@ -44,13 +48,15 @@ residual risk of this consent. A repository whose visibility cannot be read is t
 
 ### Where it runs
 
-- **Issue sources** need `tracker.mode: remote` and a GitHub `origin`. Autopilot stops before
-  writing anything and names the cause when one of these does not hold. They start from **any
+- **Issue sources** need `tracker.mode: remote` and a GitHub, Forgejo or Gitea `origin`. A
+  self-hosted host the tracker cannot classify stops and names `tracker.remoteToolOverride`;
+  autopilot never sets it. Autopilot stops before writing anything and names the cause when one of
+  these does not hold. They start from **any
   checkout** of the repository: the primary checkout or a linked or harness worktree, on any
   branch, clean or not. Planning always starts from the fetched tip of the resolved remote base
   branch – the configured `delivery.baseBranch`, else `origin/HEAD`, else `origin/main` – and the
-  plan lives in a worktree of the run's own, so your checkout is never touched. Forgejo and
-  external trackers are not supported for issue sources yet.
+  plan lives in a worktree of the run's own, so your checkout is never touched. External
+  trackers are not supported for issue sources.
   If the host can no longer wait for issue classification in the current turn and can only notify
   Autopilot later (for example after a T3 Code wait times out), Autopilot stops without writing
   anything and gives the command to start again for the same issue. It does not resume when
@@ -64,6 +70,13 @@ residual risk of this consent. A repository whose visibility cannot be read is t
   `pr` supports. The plan must lie under `<plan.dir>/` (not its archive), carry an open plan status
   and name a recognized recommended workflow.
 - **Hidden mode** is not supported yet; autopilot stops at once.
+- **Optional `curl`.** On Forgejo and Gitea, publishing the plan of a public repository needs
+  proof that anonymous visitors can read it, which the helper obtains with `curl`. Without `curl`
+  the visibility of a public candidate is `unknown`, and publication stops with or without
+  per-run consent; install `curl` to publish it. An authenticated private repository needs no
+  anonymous proof, so it publishes with per-run consent without `curl`. Plan
+  publication also needs a `tea` that supports draft pull requests, title edits and marking ready;
+  an older `tea` stops with the missing capability named.
 
 Every run gets a run id (`ap-<UTC time>-<8 hex digits>`) and a private ledger under
 `.effective-flow/autopilot/<run-id>/` that records its decisions, blockers and architecture fit.
@@ -79,8 +92,10 @@ Every run gets a run id (`ap-<UTC time>-<8 hex digits>`) and a private ledger un
    a plan source; no matching plan, several matches, or a match only in the plan archive stop the
    run without a pull request.
 2. **Approve.** Only a plan whose review ended `Approved` with no open points continues. An issue
-   that already has an open pull request – a plan pull request from an earlier Issue Buddy pass or
-   autopilot run included – stops the run with that reason and no pull request; implement such a
+   that already has an open pull request that covers it – a plan pull request from an earlier Issue
+   Buddy pass or autopilot run included – stops the run with that reason and no pull request. A pull
+   request covers an issue when its branch is the issue's plan branch, or its title or body links the
+   issue with a keyword such as `Refs` or `Closes`. A bare mention does not count. Implement such a
    plan by hand from its plan, for example with `apply`. Autopilot never recovers an earlier
    unfinished plan publication either.
 3. **Implement.** The plan's recommended workflow implements it: Feature → `build`, Bugfix →
@@ -90,8 +105,9 @@ Every run gets a run id (`ap-<UTC time>-<8 hex digits>`) and a private ledger un
    in one pull request.
 4. **Fit.** After the implementation is committed and the
    [delivery base](#end-states) is checked, a read-only reviewer scores from 1 to 10 how
-   well the change fits your accepted ADRs in `docs/adr/`, `docs/developer-guide/architecture.md`,
-   `docs/concept/` and your other open plans, as committed on the delivery branch. With none of these, the record says "not assessed —
+   well the change fits your ADRs in `docs/adr/` except superseded, rejected or deprecated ones,
+   `docs/developer-guide/architecture.md`, `docs/concept/` and your other open plans, as
+   committed on the delivery branch. With none of these, the record says "not assessed —
    no architecture or roadmap sources found". When the reviewer still fails after one retry, it
    says "not assessed — scoring unavailable". Neither is a blocker.
 5. **Deliver.** `pr` opens or finishes the **draft** pull request and appends the autopilot record.
@@ -160,9 +176,10 @@ These cases produce **no** pull request:
 
 - a security finding on a public repository – nothing is pushed and no pull request is opened or
   updated; the report names the local review report and finding;
-- an issue that already has an open pull request;
+- an issue that already has an open pull request covering it (a bare mention does not count);
 - an issue another run is planning (`ISSUE_CLAIMED`, with the run that holds it);
-- an issue that Issue Buddy skips (for example an untrusted author or an existing plan branch),
+- an issue that Issue Buddy skips (for example an untrusted author, an author whose permission the
+  forge refused to state, or an existing plan branch),
   judges not ready, or cannot finish (a branch or forge failure);
 - an issue whose project names a Markdown formatter that Issue Buddy cannot call directly
   (`FORMATTER_UNAVAILABLE`): the pass stops before planning, and so does autopilot. The remedy is
@@ -197,10 +214,22 @@ pull request discloses. `mergeGate.conflictValidation` sets the validation mode.
 the step itself – a failed fetch or base check, a failed `merge --abort`, an unverified quick
 marker – is a blocker, handled as above without an implementation pull request.
 
-For a plan source, visibility is read for both GitHub and Forgejo. On a private Forgejo repository
+For a plan source, visibility is read for both GitHub and Forgejo (see the
+[remote tracker guide](remote-tracker.md#issue-buddy-and-repository-visibility) for how Forgejo
+proves `public`). On a private Forgejo repository
 a security blocker becomes a neutral appendix on a draft pull request instead of withholding the
 push, just as on private GitHub. The wording does not mention security; unavailable or unknown
 visibility is treated as public.
+
+When the location for a new worktree is forbidden by your loaded instructions and no
+`EFFECTIVE_FLOW_WORKTREE_BASE_DIR` is set, `autopilot` records a `worktree-location-conflict`
+blocker. It publishes nothing: no plan-only draft and no appendix, on every repository visibility.
+The run ends without a pull request, or with the existing plan pull request unchanged, and the
+machine path appears only in the local report. The one exception is the worktree of the single
+attempt to resolve a conflict with the base: a forbidden location there only leaves that conflict
+unresolved (delivery-base reason `worktree-location-conflict`), and the draft is still published.
+See
+[Troubleshooting](./troubleshooting.md#worktree-provisioning-stopped-location-conflict).
 
 ### The pull-request record
 
@@ -218,6 +247,8 @@ every later update:
   count, and whether there was no conflict, the conflict was resolved by a merge commit, it stayed
   unresolved (with the reason, the conflicted paths and the "Unresolved delivery conflict" note), or
   it could not be checked;
+- **Dropped comments:** only on an issue source, when Issue Buddy dropped comments whose author's
+  permission the forge refused to state: their count, because the plan did not consider them;
 - **Blockers:** only when there are any;
 - **Architecture fit:** `n/10 — <reason>` with the sources used, or the not-assessed line.
 

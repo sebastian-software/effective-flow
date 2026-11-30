@@ -55,6 +55,7 @@ import {
   publicationMetadataFromText,
   PlanLintError,
   UNATTENDED_PLAN_NAME,
+  readIssueHeader,
   refPathProblem,
 } from './plan-lint-core.mjs';
 import {
@@ -123,7 +124,10 @@ function fail(code, message, details = {}) {
 // Input validation
 
 const SCHEMAS = Object.freeze({
-  scan: { required: ['cwd', 'runState', 'planFile'], optional: ['title', 'body', 'commitMessage'] },
+  scan: {
+    required: ['cwd', 'runState', 'planFile'],
+    optional: ['title', 'body', 'commitMessage', 'firstPublication'],
+  },
   'branch-name': { required: ['cwd', 'branchPrefix'], optional: ['planFile', 'issue'] },
   'assert-changeset': {
     required: ['cwd', 'remote', 'baseBranch', 'head', 'planDir', 'issue'],
@@ -512,6 +516,24 @@ function stripQuotes(value) {
   return value.slice(start, end);
 }
 
+// `=` stays as Basic padding; of the trim set only `]` closes a placeholder (`[REDACTED]`).
+function trimAuthorizationValue(value) {
+  const isQuote = (character) => character === '`' || character === '"' || character === "'";
+  const isTrailing = (character) => isQuote(character) || ',;.)]'.includes(character);
+  let start = 0;
+  let end = value.length;
+  let firstBracket = -1;
+  while (start < end && isQuote(value[start])) start += 1;
+  while (end > start && isTrailing(value[end - 1])) {
+    end -= 1;
+    if (value[end] === ']') firstBracket = end;
+  }
+  return {
+    trimmed: value.slice(start, end),
+    bracketed: firstBracket === -1 ? null : value.slice(start, firstBracket + 1),
+  };
+}
+
 // The generic words documentation writes in a secret's place (`user:password@`, `token: token`).
 const PLACEHOLDER_WORD = /^(?:password|passwd|pass|pwd|secret|token)$/i;
 
@@ -569,8 +591,9 @@ function hasProviderToken(line) {
 function hasAuthorizationValue(line) {
   if (
     anyTokenRun(AUTHORIZATION_VALUE, line, (value) => {
-      const bare = stripQuotes(value);
-      return bare.length >= 8 && !isPlaceholder(bare);
+      const { trimmed, bracketed } = trimAuthorizationValue(value);
+      if (trimmed.length < 8 || isPlaceholder(trimmed)) return false;
+      return bracketed === null || !isPlaceholder(bracketed);
     })
   ) {
     return true;
@@ -690,25 +713,18 @@ function requireUnblocked(scan, stage) {
 // ---------------------------------------------------------------------------------------------
 // Issue, title, keywords, marker, branch
 
-const ISSUE_HEADER = /^\*\*Issue:\*\*/;
-const ISSUE_HEADER_EXACT = /^\*\*Issue:\*\* #([1-9]\d*)[ \t]*$/;
-
 // The `**Issue:** #<N>` line of the plan's header block (the lines before the first `##` heading),
-// or null when there is none. A malformed or repeated header line is refused, never guessed.
+// or null when there is none. A malformed or repeated header line is refused, never guessed. The
+// classification is `readIssueHeader`'s in `plan-lint-core.mjs`; this wrapper only throws.
 export function parseIssueHeader(text) {
-  const lines = splitLines(text);
-  const end = lines.findIndex((line) => /^#{2,6}\s/.test(line));
-  const header = end === -1 ? lines : lines.slice(0, end);
-  const values = [];
-  for (const line of header) {
-    if (!ISSUE_HEADER.test(line)) continue;
-    const match = line.match(ISSUE_HEADER_EXACT);
-    if (!match) fail('ISSUE_HEADER_INVALID', 'the **Issue:** header is not `#<positive integer>`');
-    values.push(Number(match[1]));
+  const { issue, error } = readIssueHeader(text);
+  if (error === 'invalid') {
+    fail('ISSUE_HEADER_INVALID', 'the **Issue:** header is not `#<positive safe integer>`');
   }
-  if (values.length > 1)
+  if (error === 'ambiguous') {
     fail('ISSUE_HEADER_INVALID', 'the **Issue:** header appears more than once');
-  return values[0] ?? null;
+  }
+  return issue;
 }
 
 function agreeingIssue(inputIssue, headerIssue) {
@@ -2121,28 +2137,40 @@ function trackerFailure(envelope, operation) {
   });
 }
 
-async function requireGithubDraftCapability(context) {
+// The capabilities unattended plan publication needs on every supported forge: the draft create,
+// and the title edit and ready marking the later `pr` plan draft finish and the merge gate's ready
+// step rely on. On Forgejo the last two hold only on a tea that states the WIP draft convention, so
+// an installation that lacks one stops here, before any write, instead of at runtime.
+const DRAFT_PUBLICATION_CAPABILITIES = Object.freeze([
+  'pullRequestDraftCreate',
+  'pullRequestTitleUpdate',
+  'pullRequestMarkReady',
+]);
+
+// D3: unattended publication runs on GitHub and Forgejo (Gitea included) origins only, an
+// allow-list rather than a removed check. An external tracker, a missing provider and a host the
+// tracker cannot classify stop as UNSUPPORTED_PROVIDER before any forge read.
+async function requireDraftPublicationCapability(context) {
   const resolved = await tracker(context, 'repository-resolve', {});
-  // The tracker classifies only github.com by itself; any other host is ambiguous to it. For the
-  // GitHub-only unattended path (D3) such a remote is simply not GitHub.
   if (!resolved.ok && resolved.error?.code === 'AMBIGUOUS_HOST') {
-    fail('UNSUPPORTED_PROVIDER', 'unattended plan publication supports GitHub only', {
-      provider: null,
-      host: resolved.error.details?.host ?? null,
-    });
+    fail(
+      'UNSUPPORTED_PROVIDER',
+      'unattended plan publication supports GitHub and Forgejo only; the origin host is neither github.com nor a host a tea login matches (configure a tea login or set tracker.remoteToolOverride)',
+      { provider: null, host: resolved.error.details?.host ?? null },
+    );
   }
   if (!resolved.ok) trackerFailure(resolved, 'repository-resolve');
-  if (resolved.provider !== 'github') {
-    fail('UNSUPPORTED_PROVIDER', 'unattended plan publication supports GitHub only', {
-      provider: resolved.provider,
+  if (!['github', 'forgejo'].includes(resolved.provider)) {
+    fail('UNSUPPORTED_PROVIDER', 'unattended plan publication supports GitHub and Forgejo only', {
+      provider: resolved.provider ?? null,
     });
   }
   const probe = await tracker(context, 'probe', {});
   if (!probe.ok) trackerFailure(probe, 'probe');
-  if (probe.data?.capabilities?.pullRequestDraftCreate !== true) {
-    fail('UNSUPPORTED_CAPABILITY', 'the forge cannot create a draft pull request', {
-      capability: 'pullRequestDraftCreate',
-    });
+  for (const capability of DRAFT_PUBLICATION_CAPABILITIES) {
+    if (probe.data?.capabilities?.[capability] !== true) {
+      fail('UNSUPPORTED_CAPABILITY', `the forge does not support ${capability}`, { capability });
+    }
   }
   return resolved.data?.slug ?? null;
 }
@@ -2264,16 +2292,39 @@ async function openDraftPullRequest(context, request, state) {
 function scanOperation(input, context) {
   closedSchema('scan', input);
   requireEnum(input.runState, 'runState', RUN_STATES);
+  if (
+    input.firstPublication !== undefined &&
+    (input.firstPublication !== true || input.runState !== 'interactive')
+  ) {
+    fail('INVALID_INPUT', 'firstPublication must be true on an interactive scan only', {
+      field: 'firstPublication',
+    });
+  }
   const cwdReal = resolveCwd(input.cwd, context.fs);
+  const plan = readPlanFile(context.fs, cwdReal, input.planFile);
+  let body = input.body;
+  let publication = {};
+  if (input.firstPublication === true) {
+    validateTitle(input.title);
+    requireBodyProse(body);
+    const issue = parseIssueHeader(decodePlanBytes(plan.bytes));
+    const issueReference = issue === null ? null : `Refs #${issue}`;
+    if (issueReference !== null) body = `${body}\n\n${issueReference}`;
+    requireFinalBodyFits(body.length + 2 + buildPlanPrMarkerLine(input.planFile).length);
+    publication = {
+      issueReference,
+      planSha256: createHash('sha256').update(plan.bytes).digest('hex'),
+    };
+  }
+  const fields = { title: input.title, body, commitMessage: input.commitMessage };
   const optional = ['title', 'body', 'commitMessage']
-    .filter((field) => input[field] !== undefined)
+    .filter((field) => fields[field] !== undefined)
     .map((field) => ({
       field,
-      text: requireText(requireBounded(input[field], field), field, { allowEmpty: true }),
+      text: requireText(requireBounded(fields[field], field), field, { allowEmpty: true }),
     }));
-  const plan = readPlanFile(context.fs, cwdReal, input.planFile);
   const scan = scanEntries([{ field: 'plan', bytes: plan.bytes }, ...optional], input.runState);
-  return { planFile: plan.path, runState: input.runState, ...scan };
+  return { planFile: plan.path, runState: input.runState, ...scan, ...publication };
 }
 
 async function branchNameOperation(input, context) {
@@ -2349,7 +2400,7 @@ function requireBodyProse(prose) {
 async function prepareRemote(context, git, remote) {
   const url = await remoteUrl(git, remote);
   const forge = { ...context, remoteUrl: url };
-  const repository = await requireGithubDraftCapability(forge);
+  const repository = await requireDraftPublicationCapability(forge);
   return { forge, repository };
 }
 

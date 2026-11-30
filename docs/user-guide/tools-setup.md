@@ -272,29 +272,33 @@ the report suggests no next step.
 
 ### Allow rules (Claude Code)
 
-In Claude Code, setup can write 82 allow rules, so the helpers run without a permission prompt: one
+In Claude Code, setup can write one allow rule for each non-destructive or bounded helper operation, so the helpers run without a permission prompt: one
 for each non-destructive operation of the runtime-state helper (`lock acquire`, `lock release`,
 `lock inspect`, `memory reserve`, `memory set-marker`, `memory migrate-directory`, `commit create`,
 `review open-report`, `review write-report`, `worktree record-init`, `worktree transition`,
-`worktree inspect`, `worktree resume-check`, `cleanup plan`, `ledger init`, `ledger append`,
+`worktree inspect`, `worktree resume-check`, `worktree path-resolve`, `worktree path-prepare`,
+`worktree reuse-facts`, `cleanup plan`, `ledger init`, `ledger append`,
 `ledger reconcile`, `presence register`, `presence refresh`, `presence list`, `presence release`,
-`planning-claim key`, `planning-claim acquire`, `planning-claim release`, `planning-claim list`),
-four for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation` and `review-fix-validation`), 49 for the remote tracker's read-only operations:
+`planning-claim key`, `planning-claim acquire`, `planning-claim release`, `planning-claim list`,
+`command-run eligibility`, `command-run register`, `command-run attach`, `command-run complete`,
+`command-run release`, `command-run show`, `command-run list`),
+one each for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation` and `review-fix-validation`), one for each of the remote tracker's read-only operations:
 its forge reads, its pure local computations and `thread-ledger-lookup` (`pr-acceptance-sources` also
-writes its private review snapshot, two no-clobber files below `.effective-flow/`, never the forge), and four for
-`conflict-validation` (`ci-detect`, `ci-integrity`, `ci-evidence-match` and `quick-marker-scan`), which only read. `worktree resume-check` and
-`ledger reconcile` only read. `ledger init` writes the delivery ledger once during an active
+writes its private review snapshot, two no-clobber files below `.effective-flow/`, never the forge), and one each for
+`conflict-validation` (`ci-detect`, `ci-integrity`, `ci-evidence-match` and `quick-marker-scan`), which only read. `worktree resume-check`, `worktree path-resolve`, `worktree reuse-facts` and
+`ledger reconcile` only read (`reuse-facts` also fetches the base ref and the upstream of the current branch);
+`worktree path-prepare` only creates the missing parent directories of a new worktree path. `ledger init` writes the delivery ledger once during an active
 `deliver` run, for that run's own record, and only within a size bound of 256 KiB; `ledger append`
 adds one proven commit to it. `worktree transition` stays within its bounds: its release restores
 only the changes it proved equal to that ledger. An earlier release's smaller set shows as stale,
-and the preview lists the missing rules. Every mode except
+and the preview lists the missing rules. The [developer guide's Configuration section](../developer-guide/configuration.md#claude-code-allow-rules) lists every rule family. Every mode except
 Targeted and Status offers the step after the configuration write, and `/effective-flow setup allowlist` runs it
 alone without an existing configuration. The rules go into the untracked
 `.claude/settings.local.json` of the main checkout and are bound to the absolute path of this
 installation. Setup shows a preview of the change and writes it only after your explicit
 confirmation; if the file is not ignored, it asks whether to add it to `.gitignore` (in hidden
 mode or in a linked worktree, to `info/exclude`, so the main checkout's `.gitignore` stays untouched)
-and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove` and `cleanup apply` never get a rule.
+and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply` and `command-run prune` never get a rule. In all, the step writes 96 rules.
 
 The `commit create` rule lets `iterate` commit an item, running the repository's own hooks, without a
 prompt. It commits only the item's listed paths. When the head is a fork or the hook configuration
@@ -755,6 +759,16 @@ base. Each proof runs again under the record lock right before the discard, and 
 discard leaves the worktree kept with its plan. A kept worktree that fails the proof, for example
 because the base has no archive copy yet, the plan was revised before archiving, or the worktree
 holds more than the plan, stays listed with the reason and a next step.
+
+Some hosts can let the top-level thread run and await a long combined gate itself instead of a
+worker (the feature is dormant until a host is qualified). Each such gate run keeps a small record
+below `.effective-flow/command-runs/` with its capped log. Cleanup lists these records, with their
+state and log size, as a further class. It offers to remove only records that have ended
+(`completed`, `released` or `orphaned`) together with their logs, in one confirmation. An `active`
+record whose run is proven gone only becomes `orphaned`; a later confirmed cleanup removes it.
+Cleanup never stops a process. If a project runner
+such as `t3-project` still holds a run of its own, cleanup names that runner's recovery command for
+you and never runs it.
 
 **Interplay:** `cleanup` does not adopt config values from a legacy `config.json` itself – it
 points to [`/effective-flow setup`](#effective-flow-setup) for that, the owner of the

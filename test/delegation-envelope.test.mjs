@@ -469,6 +469,9 @@ test('case 16: a CI-repair instruction with any protocol-shaped line is refused 
     'Item:',
     'Thread item:',
     'Boundary token:',
+    'Host:',
+    'Deferred gate:',
+    'Deferred gate result:',
   ]);
   for (const shape of shapes) {
     for (const [lead, trail] of [

@@ -80,6 +80,46 @@ function controlledFixtureServer() {
     return server;
   };
 }
+// A Forgejo origin for the fixture: tea classifies `code.example.test` through its login.
+const FORGEJO_ORIGIN = 'https://code.example.test/team/flow.git';
+const TEA_FLAGS =
+  '--output --comments --title --description --add-labels --remove-labels --head --base --method --data --name --exclude-org --page --limit --include --draft  Create as a draft (prepends "WIP: " to the title; Gitea treats WIP-prefixed PRs as drafts)';
+// The fixture's tea: its probe, its login list, raw `tea api --include` reads (status line on
+// stderr, `X-Total-Count` on lists) and the Class B issue-comment renderer. `state.permissionStatus`
+// answers a login's permission read with that HTTP status instead of a permission.
+function teaFixture(state, args) {
+  const ok = (stdout = '', stderr = '') => ({ status: 0, stdout, stderr });
+  if (args[0] === '--version') return ok('Version: 0.16.0\n');
+  if (args[0] === 'logins')
+    return ok(
+      JSON.stringify(state.teaLogins ?? [{ name: 'work', url: 'https://code.example.test' }]),
+    );
+  if (args.at(-1) === '--help') return ok(TEA_FLAGS);
+  const api = (status, body, headers = {}) =>
+    ok(
+      JSON.stringify(body),
+      [
+        `HTTP/1.1 ${status} ${status === 200 ? 'OK' : 'Refused'}`,
+        ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+        '',
+        '',
+      ].join('\r\n'),
+    );
+  if (args[0] === 'issues' && args.includes('--comments'))
+    return ok(JSON.stringify({ index: args[1], comments: state.comments[Number(args[1])] ?? [] }));
+  assert.equal(args[0], 'api');
+  const url = new URL(args[1], 'https://code.example.test/api/v1/');
+  const list = (items) => api(200, items, { 'X-Total-Count': String(items.length) });
+  if (url.pathname.endsWith('/issues')) return list(state.issues);
+  if (url.pathname.endsWith('/pulls')) return list(state.pulls);
+  if (url.pathname.endsWith('/permission')) {
+    const user = url.pathname.split('/').at(-2);
+    const status = state.permissionStatus?.[user];
+    if (status !== undefined) return api(status, { message: 'refused' });
+    return api(200, { permission: state.permission[user] ?? 'write', role_name: 'maintain' });
+  }
+  throw new Error(`unexpected tea ${args.join(' ')}`);
+}
 async function fixture(t, values = {}, fixtureOptions = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'issue-buddy-')));
   await fs.mkdir(path.join(root, '.git'));
@@ -138,6 +178,7 @@ async function fixture(t, values = {}, fixtureOptions = {}) {
       if (args[0] === 'check-ref-format') return ok();
       throw new Error(`unexpected git ${key}`);
     }
+    if (call.executable === 'tea') return teaFixture(state, args);
     assert.equal(call.executable, 'gh');
     if (args[0] === '--version') return ok('gh version 2.90.0');
     if (args[0] === 'auth') return ok();
@@ -1313,14 +1354,358 @@ test('thin CLI emits one envelope and nonzero status for malformed stdin and unk
   assert.equal(exit, 1);
 });
 
-test('non-GitHub origins are refused before any forge read', async (t) => {
+// Invariant: the provider gate is an allow-list. A host neither github.com nor matched by a tea
+// login is refused as UNSUPPORTED_PROVIDER, naming the override, before any forge read; only the
+// local tea login lookup runs.
+test('an external or ambiguous origin is refused before any forge read', async (t) => {
   const f = await fixture(t, { origin: 'https://codeberg.org/example/flow.git' });
   const result = await f.collect();
   assert.equal(result.error.code, 'UNSUPPORTED_PROVIDER', JSON.stringify(result));
+  assert.match(result.error.message, /tracker\.remoteToolOverride/);
+  assert.equal(
+    f.calls.some(
+      (call) =>
+        call.executable === 'gh' || (call.executable === 'tea' && call.args[0] !== 'logins'),
+    ),
+    false,
+  );
+});
+
+// Invariant: a Forgejo origin reaches the forge reads, and the owner of a personal Forgejo or Gitea
+// repository (`owner`) and a `maintain` collaborator count as write access.
+test('a Forgejo origin proceeds to collection and trusts owner and maintain', async (t) => {
+  const f = await fixture(t, {
+    origin: FORGEJO_ORIGIN,
+    issues: [issue(1), issue(2, { user: { login: 'keeper.one' } })],
+    permission: { owner: 'owner', 'keeper.one': 'maintain' },
+  });
+  const c = await collected(f);
+  assert.deepEqual(c.skipped, []);
+  assert.deepEqual(
+    c.eligible.map((entry) => [entry.issue, entry.issueAuthor, entry.unreadableCommentCount]),
+    [
+      [1, 'owner', 0],
+      [2, 'keeper.one', 0],
+    ],
+  );
+  assert.equal(c.repository, 'code.example.test/team/flow');
+  assert.ok(
+    f.calls.some(
+      (call) => call.executable === 'tea' && /collaborators\/owner\/permission/.test(call.args[1]),
+    ),
+  );
   assert.equal(
     f.calls.some((call) => call.executable === 'gh'),
     false,
   );
+});
+
+// Invariant: a Forgejo pull request URL (`/pulls/<n>`) is a valid identity for its repository, so
+// an owned plan pull request is still found for recovery; a GitHub-shaped URL on Forgejo is not.
+test('a Forgejo plan pull request is identified by its /pulls/ URL', async (t) => {
+  const forgejoPull = (url) =>
+    pull(30, 1, {
+      html_url: url,
+      head: { ref: branch(1), repo: { id: 1, full_name: 'team/flow' } },
+      base: { ref: 'develop', repo: { id: 1, full_name: 'team/flow' } },
+    });
+  const f = await fixture(t, {
+    origin: FORGEJO_ORIGIN,
+    pulls: [forgejoPull('https://code.example.test/team/flow/pulls/30')],
+  });
+  const c = await collected(f);
+  assert.deepEqual(c.skipped, [{ issue: 1, reason: 'open-pull-request' }]);
+  assert.deepEqual(c.recovery.unrecordedPullRequests, [
+    {
+      issue: 1,
+      number: 30,
+      headRef: branch(1),
+      url: 'https://code.example.test/team/flow/pulls/30',
+    },
+  ]);
+  await f.next();
+  f.state.pulls = [forgejoPull('https://code.example.test/team/flow/pull/30')];
+  assert.equal((await f.collect()).ok, false);
+});
+
+// Invariant: a bare `#N` mention in an open pull request's text, from a head that is not the plan
+// branch, is not coverage of issue N; the issue stays eligible for planning.
+test('a pull request that only mentions an issue number does not skip the issue', async (t) => {
+  const f = await fixture(t, {
+    pulls: [
+      pull(30, 1, {
+        head: { ref: 'feature/x', repo: { id: 1, full_name: 'example/flow' } },
+        body: 'verify dependencies #835 and #1',
+      }),
+    ],
+  });
+  const c = await collected(f);
+  assert.deepEqual(c.skipped, []);
+  assert.equal(c.eligible.length, 1);
+  assert.equal(c.eligible[0].issue, 1);
+});
+
+// A pull request on a head that is the plan branch of no issue, so only its text can cover one.
+const foreignPull = (overrides = {}) =>
+  pull(30, 1, {
+    head: { ref: 'feature/x', repo: { id: 1, full_name: 'example/flow' } },
+    ...overrides,
+  });
+const issueNumbers = (count) => Array.from({ length: count }, (_, i) => i + 1);
+// Collects issues 1..count against one pull request and returns the issues it skipped as covered.
+async function coveredIssues(t, pr, count = 1) {
+  const f = await fixture(t, { issues: issueNumbers(count).map((n) => issue(n)), pulls: [pr] });
+  const c = await collected(f, { limits: { judgments: count } });
+  assert.deepEqual(
+    c.skipped.filter((entry) => entry.reason !== 'open-pull-request'),
+    [],
+  );
+  return c.skipped.map((entry) => entry.issue).sort((a, b) => a - b);
+}
+
+// Invariant: a bare mention of `#N` (a dependency list, a cross-reference) in the title or body of
+// a pull request is not coverage of issue N, so it never skips N as `open-pull-request`.
+test('a bare mention in a pull request title or body never covers the issue', async (t) => {
+  for (const body of ['depends on #1', 'verify dependencies #2 and #1', 'see #1', 'blocked by #1'])
+    assert.deepEqual(await coveredIssues(t, foreignPull({ body }), 2), [], body);
+  assert.deepEqual(await coveredIssues(t, foreignPull({ title: 'Follow-up to #1' })), []);
+});
+
+// Invariant (regression, issue #866): a plan pull request for one issue that lists another issue
+// as a dependency covers only its own issue; the listed dependency stays eligible.
+test('a plan pull request listing a dependency does not skip the dependency', async (t) => {
+  const marker = '<!-- effective-flow-plan-pr:v1 {"plan":"docs/plan/2026-11-30-plan.md"} -->';
+  const f = await fixture(t, {
+    issues: [issue(1), issue(2)],
+    pulls: [pull(30, 2, { body: `verify dependencies #1\n\n${marker}\nRefs #2` })],
+  });
+  const c = await collected(f);
+  assert.deepEqual(c.skipped, [{ issue: 2, reason: 'open-pull-request' }]);
+  assert.deepEqual(
+    c.eligible.map((entry) => entry.issue),
+    [1],
+  );
+});
+
+// Invariant: a linking keyword (`Ref`, `Refs`, `References`) or a GitHub closing keyword, in any
+// case and with an optional colon or line break, directly before any accepted reference form of
+// issue N covers N.
+test('a keyword directly before a reference to the issue covers it', async (t) => {
+  for (const body of [
+    'Refs #1',
+    'Ref #1',
+    'References #1',
+    'Closes #1',
+    'fixes: #1',
+    'RESOLVED #1',
+    'Refs example/flow#1',
+    'Closes https://github.com/example/flow/issues/1',
+    'this also fixes\n#1 as a side effect',
+  ])
+    assert.deepEqual(await coveredIssues(t, foreignPull({ body })), [1], body);
+});
+
+// Invariant: a keyword covers only exactly the referenced issue of this repository, behind a
+// whole-word keyword and through an escaped host; near misses never cover issue N.
+test('a near-miss keyword reference does not cover the issue', async (t) => {
+  for (const body of [
+    'Closes #10',
+    'Closes #21',
+    'prefs #1',
+    'suffixes #1',
+    'Closesexample/flow#1',
+    'Closes other/flow#1',
+    'Closes https://githubxcom/example/flow/issues/1',
+    'fix(x): #1',
+    'Closes [#1](https://github.com/example/flow/issues/1)',
+  ])
+    assert.deepEqual(await coveredIssues(t, foreignPull({ body })), [], body);
+});
+
+// Invariant: title and body are matched separately; a keyword in the title covers its issue, but a
+// keyword ending the title never links a reference that starts the body.
+test('the title and the body are matched separately', async (t) => {
+  assert.deepEqual(await coveredIssues(t, foreignPull({ title: 'Fix #1: the parser' })), [1]);
+  assert.deepEqual(
+    await coveredIssues(t, foreignPull({ title: 'This Fixes', body: '#1 in the parser' })),
+    [],
+  );
+});
+
+// Invariant: one keyword covers every issue of a bounded list separated by `,`, `and` or `, and`,
+// at most ten references; a space-only sequence is no list, and a list without a keyword never
+// covers.
+test('a keyword covers a bounded list of references', async (t) => {
+  for (const body of ['Closes #1, #2', 'Refs #1 and #2', 'Fixes #1, and #2'])
+    assert.deepEqual(await coveredIssues(t, foreignPull({ body }), 2), [1, 2], body);
+  assert.deepEqual(await coveredIssues(t, foreignPull({ body: 'Refs #1 #2' }), 2), [1]);
+  assert.deepEqual(
+    await coveredIssues(t, foreignPull({ body: 'verify dependencies #1 and #2' }), 2),
+    [],
+  );
+  const eleven = `Refs ${issueNumbers(11)
+    .map((n) => `#${n}`)
+    .join(', ')}`;
+  assert.deepEqual(await coveredIssues(t, foreignPull({ body: eleven }), 11), issueNumbers(10));
+});
+
+// Invariant: the matcher stays correct on a large pathological body (long whitespace runs after a
+// keyword and its colon, many short keyword lists); correctness only, no timing threshold. The
+// runs mix line breaks so that per-line trimming elsewhere in the pipeline stays cheap.
+test('a large pathological pull request body still yields the expected coverage', async (t) => {
+  const run = ' \n'.repeat(50_000);
+  const body = [
+    `Refs${run}:${run}x`,
+    'Refs #1, '.repeat(20_000),
+    `Closes #2,${run}x`,
+    'see #3',
+  ].join('\n');
+  assert.deepEqual(await coveredIssues(t, foreignPull({ body }), 3), [1, 2]);
+});
+
+// Invariant: a keyword-linked fork pull request covers the issue but never grants recovery
+// authority, which only a same-repository plan-branch pull request carries.
+test('a keyword-linked fork pull request skips the issue without recovery', async (t) => {
+  const f = await fixture(t, {
+    pulls: [
+      foreignPull({
+        head: { ref: 'feature/x', repo: { id: 2, full_name: 'contributor/flow' } },
+        body: 'Fixes #1',
+      }),
+    ],
+  });
+  const c = await collected(f);
+  assert.deepEqual(c.skipped, [{ issue: 1, reason: 'open-pull-request' }]);
+  assert.deepEqual(
+    c.recovery.unrecordedPullRequests.filter((entry) => entry.issue === 1),
+    [],
+  );
+  assert.deepEqual(
+    c.authorizedRecovery.filter((entry) => entry.issue === 1),
+    [],
+  );
+});
+
+// Invariant: the post-claim recheck applies the same coverage rule as collection: a pull request
+// appearing after the claim with a bare mention keeps the claimed issue, one with `Refs #N` drops
+// it as `open-pull-request`.
+test('the post-claim recheck drops an issue only for a pull request that covers it', async (t) => {
+  const openPullsRead = (call) =>
+    call.executable === 'gh' &&
+    call.args[0] === 'api' &&
+    (() => {
+      const url = new URL(call.args.at(-1), 'https://api.github.com/');
+      return url.pathname.endsWith('/pulls') && !url.searchParams.get('head');
+    })();
+  const recheck = async (body) => {
+    let reads = 0;
+    let f;
+    f = await fixture(
+      t,
+      {},
+      {
+        onCall: (call) => {
+          if (openPullsRead(call) && ++reads === 2) f.state.pulls = [foreignPull({ body })];
+        },
+      },
+    );
+    const c = await collected(f);
+    assert.equal(reads, 2);
+    return { f, c };
+  };
+  const mention = await recheck('depends on #1');
+  assert.deepEqual(mention.c.skipped, []);
+  assert.deepEqual(
+    mention.c.eligible.map((entry) => entry.issue),
+    [1],
+  );
+  assert.notEqual(await readClaim(mention.f, 1), undefined);
+  const linked = await recheck('Refs #1');
+  assert.deepEqual(linked.c.skipped, [{ issue: 1, reason: 'open-pull-request' }]);
+  assert.deepEqual(linked.c.eligible, []);
+  assert.equal(await readClaim(linked.f, 1), undefined);
+});
+
+// Invariant: an orphan plan branch whose only open pull request merely mentions the issue stays an
+// authorized orphan-branch recovery through collection and recheck; a covering pull request keeps
+// the `open-pull-request` skip with no recovery.
+test('a mentioning pull request leaves an orphan plan branch recoverable', async (t) => {
+  const orphan = async (body) => {
+    const f = await fixture(t, { branches: [branch(1)], pulls: [foreignPull({ body })] });
+    return collected(f);
+  };
+  const mention = await orphan('depends on #1');
+  assert.deepEqual(mention.skipped, [{ issue: 1, reason: 'plan-branch-exists' }]);
+  assert.deepEqual(
+    mention.authorizedRecovery.map((entry) => [entry.issue, entry.kind]),
+    [[1, 'orphan-branch']],
+  );
+  const linked = await orphan('Refs #1');
+  assert.deepEqual(linked.skipped, [{ issue: 1, reason: 'open-pull-request' }]);
+  assert.deepEqual(linked.authorizedRecovery, []);
+});
+
+// Invariant: a linking keyword inside a repository slug or URL (`other/bug-fixes#1`) is no link.
+test('a keyword inside a foreign repository name does not cover the issue', async (t) => {
+  for (const overrides of [
+    { title: 'see other/references#1' },
+    { body: 'depends on other/bug-fixes#1' },
+    { body: 'https://example.org/other/closes#1' },
+  ]) {
+    const f = await fixture(t, { pulls: [foreignPull(overrides)] });
+    const c = await collected(f);
+    assert.deepEqual(c.skipped, []);
+  }
+});
+
+// Invariant: a refused (403) author permission is its own skip reason, never trust; a collaborator
+// the forge does not know (404, TARGET_NOT_FOUND) and any other failure stay `untrusted-author`.
+test('a Forgejo 403 author is author-permission-unreadable, a 404 author untrusted', async (t) => {
+  const f = await fixture(t, {
+    origin: FORGEJO_ORIGIN,
+    issues: [
+      issue(1, { user: { login: 'hidden' } }),
+      issue(2, { user: { login: 'gone' } }),
+      issue(3, { user: { login: 'broken' } }),
+    ],
+    permissionStatus: { hidden: 403, gone: 404, broken: 500 },
+  });
+  const c = await collected(f);
+  assert.deepEqual(c.skipped, [
+    { issue: 1, reason: 'author-permission-unreadable' },
+    { issue: 2, reason: 'untrusted-author' },
+    { issue: 3, reason: 'untrusted-author' },
+  ]);
+  assert.deepEqual(c.eligible, []);
+});
+
+// Invariant: a comment whose author's permission is refused (403) is dropped from trusted text like
+// any untrusted comment, but counted per issue and in the pass report's counts.
+test('a Forgejo 403 commenter is dropped, counted per issue and reported', async (t) => {
+  const f = await fixture(t, {
+    origin: FORGEJO_ORIGIN,
+    comments: {
+      1: [
+        { id: 1, body: 'Hidden maintainer note', author: 'hidden' },
+        { id: 2, body: 'Stranger note', author: 'stranger' },
+        { id: 3, body: 'Kept', author: 'owner' },
+      ],
+    },
+    permission: { stranger: 'read' },
+    permissionStatus: { hidden: 403 },
+  });
+  const c = await collected(f);
+  assert.equal(c.eligible.length, 1);
+  assert.equal(c.eligible[0].unreadableCommentCount, 1);
+  const trusted = JSON.parse(await fs.readFile(c.eligible[0].trustedTextPath, 'utf8'));
+  assert.deepEqual(
+    trusted.comments.map((comment) => comment.id),
+    [3],
+  );
+  const reported = await f.report(c, { reportVersion: 2 });
+  assert.equal(reported.ok, true, JSON.stringify(reported));
+  assert.equal(reported.data.counts['unreadable-comments'], 1);
+  assert.equal(validatePassReport(reported.data).counts['unreadable-comments'], 1);
 });
 
 test('interrupted final pass-record persistence retains accounting and fails closed on replay', async (t) => {

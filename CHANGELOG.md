@@ -1,5 +1,66 @@
 # Changelog
 
+## [1.84.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.83.0...effective-flow-v1.84.0) (2026-11-30)
+
+
+### Features
+
+* **merge-gate:** recognize sharded CI for quick conflict validation ([#890](https://github.com/sebastian-software/effective-flow/issues/890)) ([56889e4](https://github.com/sebastian-software/effective-flow/commit/56889e4dda81fca372949205565cf41c34cdfece))
+* **merge-gate:** validate issue receipts from the helper's own PR read ([#779](https://github.com/sebastian-software/effective-flow/issues/779)) ([c6ddcf8](https://github.com/sebastian-software/effective-flow/commit/c6ddcf87b5444e2e537f7f52c4015bd7e8908012))
+* **plan:** offer local planning for forge issues ([#869](https://github.com/sebastian-software/effective-flow/issues/869)) ([36cbfca](https://github.com/sebastian-software/effective-flow/commit/36cbfca1f7ac951e96a4aa091d02729369d0ccdf))
+
+
+### Bug Fixes
+
+* **issue-buddy:** withdraw the planning worktree after a confirmed plan publication ([#811](https://github.com/sebastian-software/effective-flow/issues/811)) ([0c08e31](https://github.com/sebastian-software/effective-flow/commit/0c08e31e1c7933fc8640d43c7bd8925bb7de684e))
+* **merge-gate:** keep handoff prose from relaxing delegated-run rules ([#846](https://github.com/sebastian-software/effective-flow/issues/846)) ([cc3ea4d](https://github.com/sebastian-software/effective-flow/commit/cc3ea4d1e2cbdcac38da330ace26a671ab184b70)), closes [#844](https://github.com/sebastian-software/effective-flow/issues/844)
+* **merge-gate:** preserve the forge base branch for conflict validation ([#888](https://github.com/sebastian-software/effective-flow/issues/888)) ([dbf1960](https://github.com/sebastian-software/effective-flow/commit/dbf19600eb58230b59b8a4f5a76dce3ff0d41c98)), closes [#884](https://github.com/sebastian-software/effective-flow/issues/884)
+* **merge-gate:** wait for unreported required checks on T3 ([#892](https://github.com/sebastian-software/effective-flow/issues/892)) ([9bdcc5d](https://github.com/sebastian-software/effective-flow/commit/9bdcc5db9e1de83ad3e3e9b2cf9d8335d9bc36a5))
+* **plan-publication:** stop reporting a punctuated placeholder as an authorization value ([#881](https://github.com/sebastian-software/effective-flow/issues/881)) ([68a7eda](https://github.com/sebastian-software/effective-flow/commit/68a7eda6e1d212ed611d19e2f4e82dc861b9a062)), closes [#877](https://github.com/sebastian-software/effective-flow/issues/877)
+
+## [1.83.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.82.0...effective-flow-v1.83.0) (2026-11-28)
+
+
+### Features
+
+* enable T3 worker delegation in portable Autopilot ([#871](https://github.com/sebastian-software/effective-flow/issues/871)) ([b73c8be](https://github.com/sebastian-software/effective-flow/commit/b73c8bef8d644fb42aa4186a89991b46f4338be1))
+
+
+### Bug Fixes
+
+* **issue-buddy:** use the workflow language for readiness reasons ([#872](https://github.com/sebastian-software/effective-flow/issues/872)) ([3b25389](https://github.com/sebastian-software/effective-flow/commit/3b253895a27c1806022dbff19f65562bf5fb9bac))
+
+## [1.82.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.81.0...effective-flow-v1.82.0) (2026-11-28)
+
+
+### Features
+
+* **autopilot:** accept Forgejo and Gitea issue sources ([#828](https://github.com/sebastian-software/effective-flow/issues/828)) ([873ab7d](https://github.com/sebastian-software/effective-flow/commit/873ab7d82d5d37011154bfbcb8594ba6a363bd10))
+* **cleanup:** remove planning worktrees whose preserved plan is archived on the base ([#822](https://github.com/sebastian-software/effective-flow/issues/822)) ([b2edc5e](https://github.com/sebastian-software/effective-flow/commit/b2edc5e435fe29ce8eecdae7612e92e60b3ce716))
+* **host-pr-watch:** say how a T3 run waits for a check that is not required ([#802](https://github.com/sebastian-software/effective-flow/issues/802)) ([c3eb8f2](https://github.com/sebastian-software/effective-flow/commit/c3eb8f2fe7e4901e708f59b6e3d38795f5d90050)), closes [#793](https://github.com/sebastian-software/effective-flow/issues/793)
+* **issue-buddy:** forbid project tools in the planning worktree and format plans in the parent ([#809](https://github.com/sebastian-software/effective-flow/issues/809)) ([343ffce](https://github.com/sebastian-software/effective-flow/commit/343ffce74a72a901257ced06f8b4a9ca8fd60611))
+* **iterate:** process own published review findings on request ([#776](https://github.com/sebastian-software/effective-flow/issues/776)) ([d468128](https://github.com/sebastian-software/effective-flow/commit/d4681288e0c946c3cbe842bcc979e1a92eb60c54))
+* **merge-gate:** accept an archived plan's test results as issue evidence ([#853](https://github.com/sebastian-software/effective-flow/issues/853)) ([6eeeba4](https://github.com/sebastian-software/effective-flow/commit/6eeeba4fc4b8bbbc2a93228a92a4a8c66d428907)), closes [#842](https://github.com/sebastian-software/effective-flow/issues/842)
+* **model-selection:** define the T3 delegate_task transport contract and select path ([#865](https://github.com/sebastian-software/effective-flow/issues/865)) ([64a2ed7](https://github.com/sebastian-software/effective-flow/commit/64a2ed7e4d9050720b442d33ba1aa28da850440b))
+* **worktree:** cooperate with harness-dictated locations ([#819](https://github.com/sebastian-software/effective-flow/issues/819)) ([e0a7fa8](https://github.com/sebastian-software/effective-flow/commit/e0a7fa8d00b26ac34f5fc615f474c6755c149d57))
+
+
+### Bug Fixes
+
+* **agents:** ban Git history rewriting in every write-capable worker ([#827](https://github.com/sebastian-software/effective-flow/issues/827)) ([dc199a3](https://github.com/sebastian-software/effective-flow/commit/dc199a38404f68c590f6be6c7804bdca5d536755)), closes [#825](https://github.com/sebastian-software/effective-flow/issues/825)
+* **agents:** make leaf workers await every command before returning ([#852](https://github.com/sebastian-software/effective-flow/issues/852)) ([dc7db67](https://github.com/sebastian-software/effective-flow/commit/dc7db67bfacc72172473b45e8be65b3c27315e10)), closes [#841](https://github.com/sebastian-software/effective-flow/issues/841)
+* **autopilot:** keep Active ADRs in the architecture-fit sources ([#851](https://github.com/sebastian-software/effective-flow/issues/851)) ([e34e4a8](https://github.com/sebastian-software/effective-flow/commit/e34e4a88075cf42aa85d1a70e847db9203b80d9e))
+* **autopilot:** stop preflight when the T3 classification wait times out ([#860](https://github.com/sebastian-software/effective-flow/issues/860)) ([0bfb4f2](https://github.com/sebastian-software/effective-flow/commit/0bfb4f2f35b03458c621e8767b66b61456cc989b))
+* **issue-buddy:** document pass-report verdict fields ([#861](https://github.com/sebastian-software/effective-flow/issues/861)) ([226ba8e](https://github.com/sebastian-software/effective-flow/commit/226ba8e73eaff9984fd7c9f404a16fcbaca74446))
+* **iterate:** gate the T3 top-level reviewer wait on wake-capable checks ([#854](https://github.com/sebastian-software/effective-flow/issues/854)) ([4f6480b](https://github.com/sebastian-software/effective-flow/commit/4f6480b95cc05e9d0d6c3037f6cbce542339f445)), closes [#849](https://github.com/sebastian-software/effective-flow/issues/849)
+* **merge-gate:** drop a failing Associated plan line at Entry instead of aborting ([#839](https://github.com/sebastian-software/effective-flow/issues/839)) ([419e3db](https://github.com/sebastian-software/effective-flow/commit/419e3dbdb69dc9b034d720c3a856301b3c89e288)), closes [#818](https://github.com/sebastian-software/effective-flow/issues/818)
+* **merge-gate:** keep the associated plan when it exists only on the PR head ([#821](https://github.com/sebastian-software/effective-flow/issues/821)) ([f81702f](https://github.com/sebastian-software/effective-flow/commit/f81702fe703624f888c4e9c00faea47b839567e6)), closes [#814](https://github.com/sebastian-software/effective-flow/issues/814)
+* **merge-gate:** reject a Relayed answer line on a first delegated dispatch ([#840](https://github.com/sebastian-software/effective-flow/issues/840)) ([1d9f448](https://github.com/sebastian-software/effective-flow/commit/1d9f4487fc88ce00f7edb1a01b817b273b7cde97)), closes [#817](https://github.com/sebastian-software/effective-flow/issues/817)
+* **merge-gate:** stop on T3 Code before any suspension no wake can end ([#855](https://github.com/sebastian-software/effective-flow/issues/855)) ([6fa2828](https://github.com/sebastian-software/effective-flow/commit/6fa282849ee4aca883a83100e642fda0c6133edd)), closes [#848](https://github.com/sebastian-software/effective-flow/issues/848)
+* **pilot-measurement:** keep the gate-observation capability in a helper-owned file ([#823](https://github.com/sebastian-software/effective-flow/issues/823)) ([3bc2836](https://github.com/sebastian-software/effective-flow/commit/3bc2836b35efb519a7e1a4db41eb2b4763c9390a))
+* **pilot-measurement:** report pending observation handle cleanup ([#862](https://github.com/sebastian-software/effective-flow/issues/862)) ([1176309](https://github.com/sebastian-software/effective-flow/commit/11763094d50875408e2ebc2c495da01f251c8386))
+* **pr-review:** name autopilot's delivery-base step as a head-branch conflict resolver ([#826](https://github.com/sebastian-software/effective-flow/issues/826)) ([516ab97](https://github.com/sebastian-software/effective-flow/commit/516ab97e7525a361321a8e4868751cc22fddf512)), closes [#824](https://github.com/sebastian-software/effective-flow/issues/824)
+
 ## [1.81.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.80.0...effective-flow-v1.81.0) (2026-11-27)
 
 

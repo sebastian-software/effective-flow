@@ -186,7 +186,7 @@ the plan passes the gate:
 
 ### Phase 1: Investigation
 
-Run the read-only investigation per "Investigation method", section "Investigate symptom and code": analyze the error description, investigate the relevant code via an internal explore sub-agent, clarify the standard follow-up questions (when does the error occur, error message or expected versus actual behavior, since when) and identify the probable root cause along with the affected files.
+Run the read-only investigation per "Investigation method", section "Investigate symptom and code": analyze the error description, investigate the relevant code via an internal explore sub-agent, clarify the standard follow-up questions (when does the error occur, error message or expected versus actual behavior, since when) and identify the probable root cause along with the affected files.{{PORTABLE_ROUTE:fix-investigation}}
 
 ### Phase 2: Reproduction
 
@@ -320,6 +320,11 @@ documentation-sync
      paths, reporting all severities. A degraded bucket has its review above, a tooling-only
      bucket keeps technical validation, and a Quality packet adds no reviewer
      <!-- spawn-site:fix/routed-review -->
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
 
 ```lazy-include
 review-depth

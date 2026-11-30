@@ -88,6 +88,17 @@ const CAPACITY_REFUSAL_CLASS =
   'where the environment-signature rule is off.\n' +
   '\n' +
   '**Load on demand:** Read `shared/capacity-refusal-retry.md`, when a check is classified `not executed (capacity)`.\n';
+// Rendered worker load pointers the top-level gate-run deltas anchor on or insert.
+const BUILD_FAILURE_ATTRIBUTION_POINTER =
+  '**Load on demand:** Read `shared/build-failure-attribution.md`, when the handoff carries the line `Failure attribution: base-ci-then-local`.';
+const CODE_VALIDATOR_ENVIRONMENT_POINTER_START =
+  "**Load on demand:** Read `shared/validation-environment-unsupported.md`, when the project's test entrypoint stopped";
+const TEST_WRITER_ENVIRONMENT_POINTER =
+  "**Load on demand:** Read `shared/validation-environment-unsupported.md`, when a test run you start stops at the project's own environment preflight with a report naming a failed check, or a check reports version control unavailable.";
+const DEFERRED_GATE_RETURN_POINTER =
+  '**Load on demand:** Read `shared/deferred-gate-return.md`, when the handoff carries `Deferred gate: top-level`.';
+const CLASSIFY_ONLY_POINTER =
+  '**Load on demand:** Read `shared/classify-only-validation.md`, when the handoff carries the line `Validation scope: classify-only`.';
 
 // The only deltas a native worker sidecar may show against the base build; any other byte
 // difference fails the proof. A delta is permitted, never required: a worker that builds
@@ -307,6 +318,17 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         Object.freeze({
           from: `${MANDATE_ANALYSIS_BULLET} The orchestrator sends all other substantive work`,
           to: `${MANDATE_ANALYSIS_BULLET} It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work`,
+        }),
+      ]),
+    }),
+    // The foreground-first await rule follows the leaf definition and precedes the handoff rule;
+    // it runs after the deltas that embed the full worker bullet, so their literals still match.
+    Object.freeze({
+      id: 'delegation-mandate-await-commands',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'seeking it through child delegation. Start each worker with **zero inherited turns**',
+          to: 'seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns**',
         }),
       ]),
     }),
@@ -553,6 +575,16 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         }),
       ]),
     }),
+    // Insert this pointer before the capacity paragraph so both standalone and combined deltas compose.
+    Object.freeze({
+      id: 'merge-conflict-resolver-deferred-gate-return',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'temporary space, is a failing check, reported `FAILED` and never skipped.\n\nCarry the exact commands',
+          to: `temporary space, is a failing check, reported \`FAILED\` and never skipped.\n\n${DEFERRED_GATE_RETURN_POINTER}\n\nCarry the exact commands`,
+        }),
+      ]),
+    }),
     // A capacity refusal is classified in the embedded environment-signature classes and reported
     // by both test-executing roles; the resolver hands a still-refused check back as a waiting
     // result instead of an abort (issue #829).
@@ -651,6 +683,36 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
           pattern:
             /(?<!`)``((?:effective-flow-[a-z0-9]+(?:-[a-z0-9]+)*|tools\/[a-z0-9-]+\.md))``(?!`)/g,
           replacement: '`$1`',
+        }),
+      ]),
+    }),
+    // Top-level gate runs: the three gate-running workers load the deferred-gate return rule only
+    // under the handoff line `Deferred gate: top-level`, and the code validator loads its
+    // classify-only scope only under `Validation scope: classify-only`; each pointer is one line.
+    Object.freeze({
+      id: 'code-validator-deferred-gate-return',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `${BUILD_FAILURE_ATTRIBUTION_POINTER}\n`,
+          to: `${BUILD_FAILURE_ATTRIBUTION_POINTER}\n\n${DEFERRED_GATE_RETURN_POINTER}\n`,
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'code-validator-classify-only',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `\n${CODE_VALIDATOR_ENVIRONMENT_POINTER_START}`,
+          to: `\n${CLASSIFY_ONLY_POINTER}\n\n${CODE_VALIDATOR_ENVIRONMENT_POINTER_START}`,
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'test-writer-deferred-gate-return',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `${TEST_WRITER_ENVIRONMENT_POINTER}\n`,
+          to: `${TEST_WRITER_ENVIRONMENT_POINTER}\n\n${DEFERRED_GATE_RETURN_POINTER}\n`,
         }),
       ]),
     }),

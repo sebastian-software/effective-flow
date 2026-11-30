@@ -8,6 +8,10 @@ pre-delivery steps, `pr-appendix` and `{{SKILL:pr}}`, and publishes the draft wi
 "Delivery base" flag; resolving it is left to a later session such as `{{SKILL:merge-gate}}`.
 Never rebase, reset, force-push or retry here.
 
+This attempt is not eligible for top-level gate runs: autopilot keeps no wisdom file, so its run has
+no session id with a liveness marker. Until it has one, it sends no `Deferred gate:` line, and its
+resolver and validator run their gates in their own turn as before.
+
 `<head-oid>` is the verified handback commit, `<branch>` the workflow's delivery branch and `<base>`
 the resolved local base branch of that delivery. Each reaches a command only as one single-quoted
 argument with every `'` written as `'\''`; every Git call names its root with `git -C`.
@@ -27,6 +31,11 @@ worktree-integration
 when: step 4 has created the attempt worktree and is about to run its setup
 ```
 
+```lazy-include
+worktree-conflict-stop
+when: step 4's `worktree path-resolve` for the attempt worktree returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run
+```
+
 1. **Fetch.** `git -C <RUNTIME_STATE_ROOT> fetch origin 'refs/heads/<base>:refs/remotes/origin/<base>'`.
    A failed fetch, like any error envelope below, is a `post-branch-failure` blocker.
 2. **Check.** Make the literal `autopilot.mjs delivery-base-check` call with
@@ -44,11 +53,13 @@ when: step 4 has created the attempt worktree and is about to run its setup
 4. **Checkout.** When the run holds `DELIVERY_ROOT` (an issue source's plan pull request), the
    attempt runs there. Otherwise (a plan source or the plan-on-base path) create a run-owned
    **attempt worktree** on `<branch>` with the mechanics `autopilot-issue-source` "Restore the
-   plan" uses for the delivery worktree: `worktree add` without `-b` at
-   `BASE_DIR/REPO_NAME/<run-id>-delivery-base`, a receipt with workflow `autopilot` and purpose
-   `delivery`, `worktree record-init` with `sessionId` `<run-id>-delivery-base` (purpose
+   plan" uses for the delivery worktree: `worktree add` without `-b` at the path `worktree
+path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessionId`
+   `<run-id>-delivery-base`, with `worktree-conflict-stop` between them, a receipt with workflow
+   `autopilot` and purpose `delivery`, `worktree record-init` with that `sessionId` (purpose
    `delivery` requires the path to end in the session id) and `creationOid` `<head-oid>`, then
-   `worktree.setup`. When `record-init` fails after `worktree add`, run
+   `worktree.setup`. A location conflict there creates nothing and records `unresolved` with
+   `worktree-location-conflict`, no blocker. When `record-init` fails after `worktree add`, run
    `git -C <RUNTIME_STATE_ROOT> worktree remove '<path>'` without `--force`; if that fails, keep the
    worktree and report its path. The checkout must be on `<branch>` at `<head-oid>`, and
    `git -C <checkout> status --porcelain` must print nothing. A dirty checkout, a held branch or a
@@ -58,11 +69,12 @@ when: step 4 has created the attempt worktree and is about to run its setup
    `merge-failed`.
 6. **Contract.** The attempt applies the "Conflict-resolution delegation contract" and "Conflict
    validation mode" sections of `merge-gate-conflict-resolution` unchanged, with these
-   substitutions: run state non-interactive; the attempt's checkout as the provisioned checkout;
+   substitutions: bind `<validationBaseBranch>` to the resolved local base branch `<base>` unchanged;
+   run state non-interactive; the attempt's checkout as the provisioned checkout;
    no wisdom file in the ordinary path, the record of step 11 replaces it; no push, `{{SKILL:pr}}` pushes, so every
-   "push nothing" there means "commit nothing" here; no rounds, one attempt. The ceiling call keeps
-   `tool: "merge-gate"`; where no pull request exists yet, the `pr-status-read` alternative is
-   unknown.
+   "push nothing" there means "commit nothing" here; no rounds, one attempt; no `Deferred gate:`
+   line. The ceiling call keeps `tool: "merge-gate"`; where no pull request exists yet, the
+   `pr-status-read` alternative is unknown.
 7. **Resolve.** Capture the conflict state, determine the candidate mode and hand the conflict to
    `{{AGENT:merge-conflict-resolver}}` per that contract. A capacity wait return takes the wait
    exit below, before independent verification;
@@ -82,7 +94,7 @@ when: step 4 has created the attempt worktree and is about to run its setup
     effective `quick` run
     `git -C <checkout> commit --no-edit --cleanup=strip --trailer 'Effective-Flow-Conflict-Validation: quick'`,
     which drops the `# Conflicts:` comment lines and ends the message with the quick marker; the
-    `quick-marker-scan` call with `{cwd: <checkout>, baseRef: <base>, headSha: <merge commit>}`
+    `quick-marker-scan` call with `{cwd: <checkout>, baseRef: <validationBaseBranch>, headSha: <merge commit>}`
     must list the commit before the record. No `Co-Authored-By` trailer and no AI attribution. On
     any failure from step 5 on, while `git -C <checkout> rev-parse -q --verify MERGE_HEAD` finds a
     merge in progress, run `git -C <checkout> merge --abort`, leaving the branch at `<head-oid>`.
@@ -96,9 +108,9 @@ when: step 4 has created the attempt worktree and is about to run its setup
     - `unchecked`: `reason` the proof's, every other field but the first three and `headOid` null;
     - `resolved`: `reason` null, `conflictResolution` `ask` or `auto`, the effective
       `validationMode`, `mergeOid` the merge commit, `checkout` its absolute root;
-    - `unresolved`: `reason`, `mergeOid` null, `conflictResolution` as resolved, the
+    - `unresolved`: `reason` names the failed step, `mergeOid` is null, `conflictResolution` as resolved, the
       `validationMode` determined so far or null, `checkout` the attempt's root, null for
-      `conflict-resolution-off` and `checkout-unavailable`.
+      `conflict-resolution-off`, `checkout-unavailable` and `worktree-location-conflict`.
 
     The helper verifies a named checkout with Git: on `refs/heads/<branch>`, a `resolved` tip with
     exactly the parents `[headOid, baseOid]`, an `unresolved` branch still at `headOid` with no

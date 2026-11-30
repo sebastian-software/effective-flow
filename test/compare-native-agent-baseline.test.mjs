@@ -28,6 +28,9 @@ const LEAN_SENTENCE =
 const TRIVIALITY_SCOPE_SENTENCE =
   ' It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit.';
 
+const AWAIT_COMMANDS_SENTENCE =
+  ' A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run.';
+
 const PROGRESS_SENTENCE =
   ' **Load on demand:** Read `shared/subagent-progress.md` only as the overview owner considering genuinely long or multi-phase work with a candidate native parent channel, or as a worker explicitly enabled by its handoff with the actual parent address and messaging capability; known fallback workers skip it.';
 
@@ -141,6 +144,7 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'delegation-mandate-parent-chain-progress',
       'delegation-mandate-conditional-checkpoint',
       'delegation-mandate-triviality-scope',
+      'delegation-mandate-await-commands',
       'generic-product-reviewer-tooling-assignment',
       'generic-product-reviewer-implementation-full-pass',
       'code-validator-conflict-commit-scope',
@@ -150,11 +154,15 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'merge-conflict-resolver-forbidden-substitutes',
       'code-validator-build-validation-budget',
       'merge-conflict-resolver-environment-signature-classes',
+      'merge-conflict-resolver-deferred-gate-return',
       'code-validator-capacity-refusal',
       'merge-conflict-resolver-capacity-refusal',
       'project-routing-skill-sources',
       'worker-git-history',
       'code-span-placeholder-pairs',
+      'code-validator-deferred-gate-return',
+      'code-validator-classify-only',
+      'test-writer-deferred-gate-return',
     ],
   );
 });
@@ -647,6 +655,38 @@ test('the triviality-scope delta composes before the lean sentence and rejects r
   );
 });
 
+// Invariant: the await-commands rule is permitted only between the leaf definition and the
+// handoff rule it precedes; it composes onto the current mandate body and fails anywhere else.
+test('the await-commands delta composes after the leaf definition and rejects relocation', () => {
+  const leafEnd = 'instead of seeking it through child delegation.';
+  const awaiting = MANDATE_BODY.replace(leafEnd, `${leafEnd}${AWAIT_COMMANDS_SENTENCE}`);
+  assert.notEqual(awaiting, MANDATE_BODY);
+  assert.deepEqual(
+    compareNativeSidecar(
+      'codex',
+      'effective-flow-rust-reviewer',
+      codex({ body: MANDATE_BODY }),
+      codex({ body: awaiting }),
+    ),
+    ['delegation-mandate-await-commands'],
+  );
+  assert.throws(
+    () =>
+      compareNativeSidecar(
+        'codex',
+        'effective-flow-rust-reviewer',
+        codex({ body: MANDATE_BODY }),
+        codex({
+          body: MANDATE_BODY.replace(
+            '- Another bullet.',
+            `- Another bullet.${AWAIT_COMMANDS_SENTENCE}`,
+          ),
+        }),
+      ),
+    /body drift outside the expected deltas/,
+  );
+});
+
 // Invariant: a base worker added since the pinned base passes only when declared in
 // EXPECTED_ADDED_WORKERS, absent at base and present in the working inventory; any other base
 // membership change still fails.
@@ -752,4 +792,81 @@ test('a no-match over twelve applicable body deltas stays bounded', { timeout: 1
   );
   assert.match(error?.message ?? '', /body drift outside the expected deltas/);
   assert.ok(elapsed < 500, `12 applicable deltas took ${elapsed.toFixed(1)} ms, bound 500 ms`);
+});
+
+// Invariant: the top-level gate-run deltas add exactly one load pointer per gate-running worker
+// (two in the code validator) at their declared position; a pointer placed elsewhere is drift.
+test('the deferred-gate and classify-only pointer deltas compose and reject relocation', () => {
+  const attribution =
+    '**Load on demand:** Read `shared/build-failure-attribution.md`, when the handoff carries the line `Failure attribution: base-ci-then-local`.';
+  const environment =
+    "**Load on demand:** Read `shared/validation-environment-unsupported.md`, when the project's test entrypoint stopped at its own preflight.";
+  const deferred =
+    '**Load on demand:** Read `shared/deferred-gate-return.md`, when the handoff carries `Deferred gate: top-level`.';
+  const classify =
+    '**Load on demand:** Read `shared/classify-only-validation.md`, when the handoff carries the line `Validation scope: classify-only`.';
+  const base = `\n${attribution}\n\n${environment}\n`;
+  assert.deepEqual(
+    compareNativeSidecar(
+      'codex',
+      'effective-flow-code-validator',
+      codex({ worker: 'effective-flow-code-validator', body: base }),
+      codex({
+        worker: 'effective-flow-code-validator',
+        body: `\n${attribution}\n\n${deferred}\n\n${classify}\n\n${environment}\n`,
+      }),
+    ),
+    ['code-validator-deferred-gate-return', 'code-validator-classify-only'],
+  );
+  assert.throws(
+    () =>
+      compareNativeSidecar(
+        'codex',
+        'effective-flow-code-validator',
+        codex({ worker: 'effective-flow-code-validator', body: base }),
+        codex({
+          worker: 'effective-flow-code-validator',
+          body: `\n${attribution}\n\n${environment}\n\n${deferred}\n`,
+        }),
+      ),
+    /body drift outside the expected deltas/,
+  );
+  const writerEnvironment =
+    "**Load on demand:** Read `shared/validation-environment-unsupported.md`, when a test run you start stops at the project's own environment preflight with a report naming a failed check, or a check reports version control unavailable.";
+  assert.deepEqual(
+    compareNativeSidecar(
+      'claude',
+      'effective-flow-test-writer',
+      claude({
+        worker: 'effective-flow-test-writer',
+        effort: 'medium',
+        body: `${writerEnvironment}\n`,
+      }),
+      claude({
+        worker: 'effective-flow-test-writer',
+        effort: 'medium',
+        body: `${writerEnvironment}\n\n${deferred}\n`,
+      }),
+    ),
+    ['test-writer-deferred-gate-return'],
+  );
+  const resolverTail =
+    'temporary space, is a failing check, reported `FAILED` and never skipped.\n\nCarry the exact commands';
+  assert.deepEqual(
+    compareNativeSidecar(
+      'claude',
+      'effective-flow-merge-conflict-resolver',
+      claude({
+        worker: 'effective-flow-merge-conflict-resolver',
+        effort: 'high',
+        body: resolverTail,
+      }),
+      claude({
+        worker: 'effective-flow-merge-conflict-resolver',
+        effort: 'high',
+        body: resolverTail.replace('\n\nCarry', `\n\n${deferred}\n\nCarry`),
+      }),
+    ),
+    ['merge-conflict-resolver-deferred-gate-return'],
+  );
 });

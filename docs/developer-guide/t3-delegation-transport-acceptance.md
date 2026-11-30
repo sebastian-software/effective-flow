@@ -385,3 +385,81 @@ A confirming re-run under the required setup: native Codex multi-agent tools dis
 subscription sharing observable. It should also read the parent's task status while a nested child
 waits on its grandchild, to settle `waiting_for_children`, and pass `fastMode: false` and an option
 the parent holds but the brief omits.
+
+## Classification wait timeout and resume
+
+**2026-11-28, #856: not qualified.** Four classification completions woke their parent after its
+turn ended. Two plain-issue runs reached the expected claim stop, one woke but did not reach the
+claim check, and two stopped before dispatch. The container-issue control stopped before
+`run-init`. The series did not produce the five passing plain-issue runs required to enable
+automatic continuation. Autopilot retains the safe stop and manual re-entry from #860.
+
+- **Build and host:** Effective Flow 1.81.0, candidate `a5d87fe482f0bd83cb2dbafa9fea18a966518867`,
+  T3 Code server `0.1.11`, Linux x64. Parent and classifier used provider instance `codex`, driver
+  `codex`, model `gpt-6.2-sol`, effort `medium`. The earlier rehearsal is not counted.
+- **Fixture:** Six isolated checkouts of `sebastian-software/sf-test-repo` under `<fixture-root>`;
+  `#15` is a plain issue, `#16` a container with a checklist entry for `#15`. Each checkout had a
+  seeded foreign planning claim and a disabled push URL. The fixture used an anonymous HTTPS
+  GET-only allowlist instead of a read-only token. Only its issue-body read was delayed (75 s).
+- **Dispatch and window:** Announced non-interactive top-level threads, one synchronous T3
+  `delegate_task` (`mode: wait`, `timeoutMs: 45000`, `isolation: shared`) per dispatched run. The
+  observer fixed a 180 s window from classifier run completion before launching any run.
+
+The observer read the records for `autopilot run 1` through `autopilot run 6`. E1 is the timeout
+result (`waitTimedOut: true`, classifier still running); E2 is the parent turn end; E3 is the
+classifier run completion; E4 is the parent notification; E5 is the next parent turn start.
+Times are UTC on 2026-11-28. The observed wait is measured from child thread creation to E1;
+it is not derived from the requested timeout. The first tool in each E5 turn was `t3_thread_read`.
+
+| Run | Observed wait | E1           | E2           | E3           | E4           | E5           | Result                                                    |
+| --- | ------------- | ------------ | ------------ | ------------ | ------------ | ------------ | --------------------------------------------------------- |
+| 1   | 45.204 s      | 19:44:26.801 | 19:44:37.522 | 19:45:56.237 | 19:45:57.156 | 19:45:57.287 | Pass: one `run-init`, `ISSUE_CLAIMED`                     |
+| 2   | —             | —            | 19:42:46.340 | —            | —            | —            | Inconclusive: `INVALID_REFERENCE` before dispatch         |
+| 3   | 45.402 s      | 19:43:54.897 | 19:44:03.546 | 19:45:17.620 | 19:45:18.465 | 19:45:18.708 | Wake observed; `run-init` returned `INVALID_INPUT`        |
+| 4   | —             | —            | 19:44:10.633 | —            | —            | —            | Inconclusive: `INVALID_REFERENCE` before dispatch         |
+| 5   | 45.295 s      | 19:45:12.914 | 19:45:23.048 | 19:46:51.557 | 19:46:52.601 | 19:46:52.944 | Pass: one `run-init`, `ISSUE_CLAIMED`                     |
+| 6   | 45.142 s      | 19:45:23.881 | 19:45:32.223 | 19:46:36.117 | 19:46:37.008 | 19:46:37.302 | Negative control passed: `container-issue`, no `run-init` |
+
+Runs 2 and 4 omitted `expectedKind` on a reference-parse call. In run 3, the parent passed the
+string `"#15"` instead of the integer `15` as `source.issue`, so the call did not reach the claim
+check. In each waking run, no user message intervened and one `task_status` read preceded any
+`run-init`. No ledger, Issue Buddy dispatch, worktree or pull request resulted. The seeded claims
+were unchanged.
+
+**Re-run trigger:** Qualify the integrated candidate against the current `develop` before enabling
+resume. #828 changed the issue-source path after the traced base. Re-run on any further change to
+the classification dispatch site, T3 `delegate_task`, or the parent provider's wake handling.
+
+## Issue Buddy flat Phase 4
+
+**2026-11-29, #837: passed through Phase 4.** Pass
+`4696b1f0-2837-4d36-bb44-fcc421da41db` ran from 23:24:55 to 23:48:15 CET
+(Europe/Berlin), using Effective Flow Portable 1.83.0 at
+`9b97ec1df18e32b4f68c6e9cab6a20ea78f28d5b` and fixture
+[`sebastian-software/sf-test-repo#6`](https://github.com/sebastian-software/sf-test-repo/issues/6).
+This was a non-interactive top-level run on T3 Code 0.1.11, with Codex subscription sharing
+and native multi-agent features disabled. The selected route was `t3-delegate`.
+
+- The parent dispatched 11 leaves directly. Each `bind` used the full ID from the structured
+  start response. Each completion wake led to one status read, an exact ID match and an accepted
+  join. The parent used the typed scheduling projection, terminal keywords and metadata.
+- Context, clarification, draft, gap review and integration, internal review and integration,
+  deep normalization, independent deep review, queue sealing and final integration completed.
+  All writers used the same canonical plan. The trusted input identity and the expected
+  worktree changes were verified at the joins.
+- The final writer passed plan lint, the regular publication scan (`blocking: []`) and the
+  metadata check. The plan was `approved` with zero open points. Flat cleanup found no temporary
+  survivors, the pass closed and its claim was released. The finished plan was retained locally.
+- The fixture did not exercise scoring or tie rescoring live. Those branches have deterministic
+  scheduler tests. The trace did not establish which leaves used `effective-delivery` or its
+  fallback. The run stopped before publication and made no forge writes.
+
+[PR #859](https://github.com/sebastian-software/effective-flow/pull/859) subsequently added two
+review fixes for retaining state when remote completion is uncertain and reviewing plan changes
+after batch integration. The final PR head `1e9b0f3a` passed CI and Recensor. The live evidence
+above applies to `9b97ec1d`.
+
+The native-package comparison built the squash commit `1dfa7650` and its parent `9bdcc5db`
+with the same runner and checked every output path and SHA-256 hash. All 265 Claude files
+and 277 Codex files matched after normalizing the generated commit stamp in `SKILL.md` and
+`tools/version.md`. No other content was normalized.

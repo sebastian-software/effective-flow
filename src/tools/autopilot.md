@@ -1,5 +1,5 @@
 ---
-description: "Drives one trusted GitHub issue or one local plan unattended to a draft pull request: Issue Buddy plans an issue, the deep plan review always runs, the plan's recommended workflow implements it, every question is resolved by recorded 1–10 option scores, and the draft pull request documents close decisions, blockers and architecture fit. Never asks the user, never marks a pull request ready and never merges."
+description: "Drives one trusted GitHub, Forgejo or Gitea issue or one local plan unattended to a draft pull request: Issue Buddy plans an issue, the deep plan review always runs, the plan's recommended workflow implements it, every question is resolved by recorded 1–10 option scores, and the draft pull request documents close decisions, blockers and architecture fit. Never asks the user, never marks a pull request ready and never merges."
 catalogHint: "Takes one issue or plan unattended to a draft pull request, with decisions recorded."
 contextBudget: 530
 ---
@@ -137,7 +137,7 @@ Any failure stops with its cause and creates no run. In this order:
    `none`, `review-report` and `ambiguous` are a usage error. An outcome that would ask the user
    is a usage error here.
 4. **Sub-agents.** Require a built-in sub-agent mechanism, as Issue Buddy's Phase 0 step 10 does.
-   Without one, stop: scored mode never scores inline. A spawn declined later is a blocker.
+   Without one, stop: scored mode never scores inline. A spawn declined later is a blocker.{{PORTABLE_ROUTE:autopilot-preflight}}
 5. **Languages.** Resolve the six concrete artifact languages once through `language-rules`
    (`source`, `documentation.user`, `documentation.technical`, `workflow`, `forge`, `git`).
 6. **Repository visibility.** Make the literal `remote-tracker.mjs repository-visibility-read`
@@ -262,9 +262,12 @@ carry-over, pre-commit security classification and handback follow `scored-decis
    literal `git -C <RUNTIME_STATE_ROOT> ls-tree -r --name-only -z <head-oid> -- ':(literal)docs/adr/' ':(literal)docs/developer-guide/architecture.md' ':(literal)docs/concept/' ':(literal)<plan.dir>/'`.
    Every returned path is untrusted: it reaches a command only as one single-quoted argument with
    every `'` written as `'\''`. Drop `<plan.dir>/archive/` and the run's own plan, read each other
-   candidate with `git -C <RUNTIME_STATE_ROOT> show '<head-oid>:<path>'`, and keep ADRs whose
-   status is Accepted, plans with one canonical open status line, and every other candidate. With
-   none, make the literal `autopilot.mjs fit-record` call with `{cwd, runId, notAssessed: true}`.
+   candidate with `git -C <RUNTIME_STATE_ROOT> show '<head-oid>:<path>'`. Drop every ADR whose own
+   status value, the first line under its Status heading or its `Status:` value and never body
+   text, begins in any case with `Superseded`, `Rejected`, `Deprecated` or `Abgelöst`. Keep the
+   rest: `Active` and `Accepted` ADRs, ADRs without a status, plans with one canonical open status
+   line, and every other candidate. With none, make the literal `autopilot.mjs fit-record` call
+   with `{cwd, runId, notAssessed: true}`.
    Otherwise start one fresh read-only **leaf** with the compact handoff of the delegation mandate:
    `RUNTIME_STATE_ROOT`, `<head-oid>`, the delivery branch's `<resolved base ref>`, the kept
    paths, this quoting rule and the resolved languages. It reads only through
@@ -328,8 +331,9 @@ make the literal `autopilot.mjs delivery-confirm` call with `{cwd, runId, headOi
    pull request whose appendix a blocker or a failed rerun update left unchanged) or `no-pull-request`. Retain its
    `counts` and `fit`: `{assessed: true, score, reason, sources}`, `{assessed: false}` (no
    sources), `{assessed: false, unavailable: true}`, or `null` when none was recorded, its
-   `baseMove`, the recorded `base-move-record` or `null`, and its `deliveryBase`, the recorded
-   `delivery-base-record` or `null`. On an issue
+   `baseMove`, the recorded `base-move-record` or `null`, its `deliveryBase`, the recorded
+   `delivery-base-record` or `null`, and `commentsDropped`, present only when
+   `comments-dropped-record` stored a count. On an issue
    source it releases the planning claim for every outcome and returns
    `planningClaim: {targetKey, issueKey, released}`, with `reason` `missing`, `not-owner` or
    `release-failed` when `released` is false. A failed release never keeps the run open;
@@ -342,8 +346,9 @@ Report in the chat language, with project paths relative to the project root:
 - the source (issue `#<N>` or plan path), its routed workflow and the run id;
 - the draft pull request URL, or the reason there is none (preflight, a held planning claim with
   its holder, an existing open pull request, an issue-buddy stop or pass failure, a public
-  security blocker, a blocked appendix or a failed publication step);
+  security blocker, a worktree location conflict, a blocked appendix or a failed publication step);
 - the counts of silent, documented and tie-resolved decisions, and the remaining budget;
+- on an issue source, the `commentsDropped` count Issue Buddy dropped as unreadable, when recorded;
 - every blocker with its kind and, for a security blocker, only its report path and finding ID;
 - every retained worktree and branch with its path, the run-owned worktree included when it was
   kept, and on an issue source the `planningClaim` release with its reason when not released;

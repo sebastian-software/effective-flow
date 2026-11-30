@@ -163,6 +163,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'diff-baseline.mjs',
   'effective-flow-mechanics-core.mjs',
   'effective-flow-mechanics.mjs',
+  'effective-flow-state-command-run-core.mjs',
   'effective-flow-state-commit-core.mjs',
   'effective-flow-state-core.mjs',
   'effective-flow-state-harness-core.mjs',
@@ -179,6 +180,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'issue-intake-core.mjs',
   'model-selection-core.mjs',
   'model-selection.mjs',
+  'path-trust-core.mjs',
   'pilot-measurement-core.mjs',
   'pilot-measurement-protocol.mjs',
   'pilot-measurement.mjs',
@@ -208,6 +210,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'triage.mjs',
   'verification-evidence-core.mjs',
   'verification-evidence.mjs',
+  'worktree-reuse-facts-core.mjs',
 ];
 
 function cloneContract() {
@@ -1105,17 +1108,24 @@ test('an isolated build ships Fast only through the adopted build, refactor and 
       `${target} tool inventory changed`,
     );
     // Runtime data is generated from the same validated ownership and model-selection sources.
+    const expectedRuntimeScripts = [
+      ...EXPECTED_RUNTIME_SCRIPTS,
+      ...(target === 'portable'
+        ? ['issue-buddy-flat-planning.mjs', 'issue-buddy-flat-planning-core.mjs']
+        : []),
+    ];
     assert.deepEqual(
       readdirSync(join(root, 'scripts')).sort(),
       [
-        ...EXPECTED_RUNTIME_SCRIPTS,
+        ...expectedRuntimeScripts,
         'setup-status-owners.json',
         'model-selection-contract.json',
         'fast-harness-qualification.json',
+        'long-check-host-qualification.json',
       ].sort(),
       `${target} runtime-script inventory changed`,
     );
-    for (const file of EXPECTED_RUNTIME_SCRIPTS) {
+    for (const file of expectedRuntimeScripts) {
       assert.deepEqual(
         readFileSync(join(root, 'scripts', file)),
         readFileSync(new URL(`src/scripts/${file}`, ROOT)),

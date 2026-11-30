@@ -22,7 +22,11 @@ import {
   mergeGateDelegatedRun,
   mergeGateWithDelegatedRun,
 } from './support/merge-gate-source.mjs';
-import { executeOperation, inspectPlanPrMarker } from '../src/scripts/remote-tracker-core.mjs';
+import {
+  ACCEPTANCE_SOURCE_BOUNDS,
+  executeOperation,
+  inspectPlanPrMarker,
+} from '../src/scripts/remote-tracker-core.mjs';
 import {
   classifySetupStem,
   compareSetupCandidates,
@@ -347,9 +351,7 @@ function configuredReviewerCondition(number) {
   return configuredReviewerSection(heading);
 }
 
-// Invariant: an issue reference is handed to plan-issue unchanged and the local plan workflow ends
-// before any tracker read or plan write, so the two planners never both act on one argument.
-test('plan routes an unambiguous issue through Stage A and exits before local planning', () => {
+test('plan offers one forge issue a choice after Stage A and preserves the other handoffs', () => {
   const plan = source('src/tools/plan.md');
   const gateway = source('src/shared/plan-input-gateway.md');
   const renderedGateway = resolveEagerIncludes(gateway, {
@@ -367,12 +369,91 @@ test('plan routes an unambiguous issue through Stage A and exits before local pl
     prose(gateway),
     'Read the project-setup ADR',
     'Stage A only',
+    'an invalid `tracker.mode`, name the key and stop',
     'If Stage A returns `issue-reference`',
+    'exactly one parsed forge reference outside hidden mode',
+    'Do not inspect tracker state, check claims, create or migrate a plan file',
+    'before the answer or handoff',
+    '`Abort` or no answer ends the run unchanged',
+    'gateway-only result `issue`',
+    'hidden mode, multiple references or an external reference',
     'delegate to `{{SKILL:plan-issue}}`',
     'original argument unchanged',
     'end the local `{{SKILL:plan}}` workflow immediately',
   );
-  assert.match(gateway, /Do not inspect tracker state, create or migrate a plan/);
+  const [ask, ...otherAsks] = askContracts(gateway, 'plan-input-gateway');
+  assert.deepEqual(otherAsks, []);
+  assert.match(ask.when, /Stage A.*exactly one forge issue reference.*hidden mode is not active/);
+  assert.deepEqual(askLabels(ask), ['Plan on the issue', 'Local plan file', 'Abort']);
+  assert.doesNotMatch(gateway, /Next steps: suppressed/);
+});
+
+test('local issue planning shares input guards and checks claims and duplicates before writing', () => {
+  const plan = source('src/tools/plan.md');
+  const issueTool = source('src/tools/plan-issue.md');
+  const issueInput = prose(source('src/shared/issue-planning-input.md'));
+  const localSource = prose(source('src/shared/plan-issue-local-source.md'));
+
+  for (const fragment of ['plan-issue-local-source', 'issue-tracker', 'issue-tracker-forge']) {
+    assert.ok(collectIncludeNames(plan).lazy.has(fragment), fragment);
+  }
+  for (const host of [plan, issueTool]) {
+    assert.ok(collectIncludeNames(host).lazy.has('issue-planning-input'));
+  }
+  includesAll(
+    issueInput,
+    [
+      '`issue-comments-read`',
+      '`collaborator-permission-read`',
+      '`effective-flow-goal-obsolete`',
+      '`effective-flow-triage-reject`',
+      '`<!-- effective-flow-triage security `',
+      'Report a match and stop unchanged',
+      'Only interactive `{{SKILL:plan-issue}}` may continue',
+    ],
+    'the shared issue input',
+  );
+  ordered(
+    localSource,
+    'resolve the fetched commit OID once',
+    'obey every guard stop',
+    "Plan a closed issue like an open one and record its closed state in the plan's requirement",
+    '`planning-claim list`',
+    'any entry in `unexpected`, or an invalid matching entry',
+    'Never acquire, release or prune a claim',
+    '`readIssueHeader`',
+    '`<plan.dir>/archive/`',
+    '`pr-list` with `state: open`',
+    'an unambiguous plan PR marker naming that path',
+    'With a competing plan or PR, stop',
+    'Revision question',
+    'archive-only match',
+    'If a canonical planning comment exists, warn once before writing',
+  );
+  assert.deepEqual(
+    askLabels(
+      askContracts(source('src/shared/plan-issue-local-source.md'), 'local issue source')[0],
+    ),
+    ['New plan', 'Abort'],
+  );
+  const planLogic = prose(plan);
+  assert.match(
+    planLogic,
+    /Except for an `issue` source, check whether any plans in the old format/,
+  );
+  assert.match(
+    planLogic,
+    /If the local issue path found one open working-tree plan, use its exact path and status and always send it through the Revision question below\. Otherwise enter this step only if the gateway returned source type `plan`/,
+  );
+  assert.match(planLogic, /For an `issue` source use only the retained base OID/);
+  assert.match(
+    planLogic,
+    /only `Revise in place` continues; `New plan` also stops without writing/,
+  );
+  assert.match(
+    flat(plan),
+    /`\*\*Issue:\*\* #<N>` with the retained issue number as the last header line/,
+  );
 });
 
 // Invariant: a legacy four-digit number is never routed as an issue, and a non-issue argument never
@@ -4359,6 +4440,80 @@ test('the delivery push keeps the delivery app identity', () => {
   );
 });
 
+test('the release waits for the CI gate of the same commit instead of running the unit suite', async () => {
+  // Invariant: the release must never reach Release Please without CI's gate for the same SHA.
+  // The `ci-gate` job waits for CI's required `Format, test and build` result and `release` needs
+  // it, so a red, missing or late gate skips `release`. The wait holds read scopes only, and the
+  // release runs no second copy of the suite whose result it now consumes.
+  const release = source('.github/workflows/release.yml');
+  const workflow = parseWorkflowYaml(release);
+  const jobs = workflow.get('jobs');
+  // The file order bounds the job slices: the gate job comes first.
+  ordered(release, '\n  ci-gate:\n', '\n  release:\n', '\n  update-team-catalog:\n');
+
+  const gate = jobs.get('ci-gate');
+  assert.ok(gate, 'release.yml must declare the ci-gate job');
+  assert.deepEqual(
+    [...gate.get('permissions')],
+    [
+      ['actions', 'read'],
+      ['contents', 'read'],
+    ],
+  );
+  assert.match(gate.get('timeout-minutes') ?? '', /^\d+$/);
+  for (const key of ['if', 'continue-on-error', 'needs']) {
+    assert.equal(gate.has(key), false, `the ci-gate job must not declare ${key}`);
+  }
+  const steps = gate.get('steps');
+  for (const step of steps) {
+    const label = step.get('name') ?? step.get('uses');
+    assert.equal(step.has('if'), false, `ci-gate step ${label} must not declare if`);
+    assert.equal(step.has('continue-on-error'), false, `ci-gate step ${label}`);
+  }
+  const waits = steps.filter((step) => step.get('name') === 'Wait for the CI gate');
+  assert.equal(waits.length, 1, 'the ci-gate job must run exactly one wait step');
+  const [wait] = waits;
+  assert.equal(wait.get('run'), 'node scripts/await-ci-gate.mjs');
+  assert.match(wait.get('timeout-minutes') ?? '', /^\d+$/);
+  assert.deepEqual([...wait.get('env')], [['GITHUB_TOKEN', '${{ github.token }}']]);
+  assert.equal(wait.has('with'), false, 'the token goes through env:, never a with: input');
+
+  const releaseJob = jobs.get('release');
+  assert.equal(releaseJob.get('name'), 'Release Please');
+  assert.equal(releaseJob.get('needs'), 'ci-gate');
+  assert.equal(releaseJob.has('if'), false, 'a job-level if: could run release past a red gate');
+
+  // No unit suite anywhere in the file, block-scalar `run: |` bodies included: the only pnpm
+  // test script left is the distribution smoke.
+  const testScripts = release.match(/pnpm (?:run )?test\S*/g) ?? [];
+  assert.ok(testScripts.length > 0, 'the distribution smoke must still run');
+  for (const invocation of testScripts) {
+    assert.match(invocation, /^pnpm (?:run )?test:distribution$/, invocation);
+  }
+  assert.doesNotMatch(release, /node --test/);
+  assert.doesNotMatch(release, /shard-tests/);
+
+  // The workflow-level scopes stay exactly the release's write scopes, with no actions scope;
+  // only the gate job reads the Actions API.
+  assert.deepEqual(
+    [...workflow.get('permissions')],
+    [
+      ['contents', 'write'],
+      ['issues', 'write'],
+      ['pull-requests', 'write'],
+    ],
+  );
+
+  // The script waits for exactly the job name the develop ruleset requires in ci.yml, so a
+  // rename of CI's gate breaks this test instead of stalling every release until the deadline.
+  const { GATE_JOB_NAME, CI_WORKFLOW_PATH } = await import('../scripts/await-ci-gate-core.mjs');
+  assert.equal(GATE_JOB_NAME, 'Format, test and build');
+  assert.equal(CI_WORKFLOW_PATH, '.github/workflows/ci.yml');
+  assert.match(source('scripts/await-ci-gate-core.mjs'), /'Format, test and build'/);
+  const ciJobs = parseWorkflowYaml(source('.github/workflows/ci.yml')).get('jobs');
+  assert.equal(ciJobs.get('build').get('name'), GATE_JOB_NAME);
+});
+
 test('delivery stages the canonical Renovate config from the repository root', () => {
   const renovate = JSON.parse(source('renovate.json'));
   const staging = source('scripts/stage-delivery.mjs');
@@ -5166,7 +5321,10 @@ test('the retrospective slot is one contract section with closed signals T1 to T
     t3,
     /at least two relayed answers to the exceptional questions `checks-pending`, `reviews-unestablished`, `check-list-waiver`, `conflict-resolution` or `set-aside`/,
   );
-  assert.match(t3, /`iterate-approval`, `issue-done` and `iterate-in-flight` never count/);
+  assert.match(
+    t3,
+    /`iterate-approval`, `issue-tick-done`, `issue-done` and `iterate-in-flight` never count/,
+  );
   // T4: aborts after real domain work only; capability, entry and user-initiated endings never count.
   const t4 = boundedSlice(slot, 'T4', 'Report duty and visibility');
   assert.match(
@@ -5400,20 +5558,66 @@ test('the five tool-local emission gates keep the retrospective slot applicable'
   }
 });
 
-// Invariant: the delegated run accepts a plan path only after the same exact-match resolution every
-// plan reference gets; a mismatch is an unparseable input line, never a guess or a skipped check.
-test('the delegated merge-gate run validates Associated plan at Entry and rejects anything else', () => {
+// Invariant: a failing `Associated plan:` line is dropped and reported, never an abort: the delegated
+// run drops it at Entry, keeps the path and reason through the wisdom file, and Phase 6 reports it.
+// Only a malformed (empty) or duplicated line still aborts, through Entry step 1.
+test('the delegated merge-gate run drops a failing Associated plan line at Entry and reports it', () => {
   const run = prose(source('src/shared/merge-gate-delegated-run.md'));
+  // Entry step 1: a separate sentence names the only malformed value.
   assert.match(
-    run,
-    /apply the caller's `Associated plan:` check from "Dispatching the delegated run" to an optional `Associated plan:` line; a line failing it returns `ABORT unparseable input line`\. Only that validated plan feeds the merged-run candidate order of `next-steps`/,
+    boundedSlice(run, '1. Input lines.', '2. Roots.'),
+    /an `Associated plan:` line is malformed only when its value is empty/,
   );
+  // Entry step 2: a failing line is dropped by reference to the caller's check, on any outcome.
+  const roots = boundedSlice(run, '2. Roots.', '3. Wisdom file.');
+  assert.match(
+    roots,
+    /apply the caller's `Associated plan:` check from "Dispatching the delegated run" to an optional `Associated plan:` line; a line failing it[\s\S]{0,80}is dropped, never aborted/,
+  );
+  assert.match(roots, /continues without an associated plan/);
+  assert.match(
+    roots,
+    /Only that validated plan feeds the merged-run candidate order of `next-steps`/,
+  );
+  // The check is not restated here: no abort and no outcome list in step 2.
+  assert.doesNotMatch(roots, /ABORT unparseable input line/);
+  assert.doesNotMatch(roots, /ambiguous|not-found|outside-plan-dir|UNSAFE_PATH/);
+  // The dropped path and the reason are kept.
+  assert.match(roots, /the helper's `outcome` verbatim/);
+  assert.match(roots, /"not exact"/);
+  assert.match(roots, /error code/);
+  assert.match(roots, /"nonzero exit"[\s\S]{0,80}no envelope/);
   // The check belongs to Entry step 2, before any other write.
   ordered(
     source('src/shared/merge-gate-delegated-run.md'),
     '2. **Roots.**',
     "the caller's `Associated plan:` check",
     '3. **Wisdom file.**',
+  );
+  // Run presence appends the held drop: before `register` on a first dispatch, next to `refresh` after.
+  const presence = boundedSlice(run, '### Run presence', ' ### ');
+  assert.match(presence, /dropped `Associated plan:` line/);
+  assert.match(presence, near('dropped `Associated plan:` line', 'before `register`', 500));
+  assert.match(presence, near('dropped `Associated plan:` line', 'next to `refresh`', 500));
+  // The wisdom-accumulation list carries a dropped-line record after the caller-limits item.
+  ordered(
+    run,
+    'the caller limits of every dispatch',
+    'every dropped `Associated plan:` line',
+    'every consumed `Relayed answer:` by question id',
+  );
+  assert.match(run, /every dropped `Associated plan:` line[\s\S]{0,120}path and reason/);
+  // Phase 6 carries the drop records into step 2 before deleting the wisdom file, and reports each.
+  const phase6 = run.slice(run.indexOf('### Phase 6: Summary'));
+  const phase6Step1 = boundedSlice(
+    phase6,
+    '1. Delete the wisdom file',
+    '2. Run the worktree-record',
+  );
+  assert.match(phase6Step1, /carry the drop records into step 2/);
+  assert.match(
+    phase6,
+    /every carried dropped `Associated plan:` line[\s\S]{0,200}path and reason[\s\S]{0,200}continued without an associated plan/,
   );
   // The delegated run reaches the referenced section: its handoff reads the merge-gate tool file,
   // whose always-loaded core holds "Dispatching the delegated run".
@@ -5424,9 +5628,8 @@ test('the delegated merge-gate run validates Associated plan at Entry and reject
   );
   assert.match(caller, /`Associated plan: <repo-relative path>`, only for a verified association/);
   // Invariant (single source of the plan check): the full criteria live once, in the always-loaded
-  // core both readers load – the dispatching or inline caller, which drops a failing line before
-  // every dispatch, re-dispatches included, so Entry's strict check never aborts a gate run, and the
-  // delegated run's Entry, which applies the same check by reference as a backstop.
+  // core both readers load; the dispatching or inline caller drops a failing line before every
+  // dispatch, re-dispatches included, and the delegated run's Entry drops it by the same reference.
   assert.match(
     caller,
     /Before every dispatch, re-dispatches included, or an inline run, resolve it through `node <skill-root>\/scripts\/effective-flow-mechanics\.mjs plan-reference-resolve <<< '\{"cwd":"<root>","planDir":"<plan\.dir>","reference":"<repo-relative path>"\}'`, spelled per the call rule of Phase 0 step 2, with `<root>` the root `plan\.dir` resolves against \(the checkout root, or `RUNTIME_STATE_ROOT` in hidden mode\) and `<plan\.dir>` the configured `plan\.dir`; it passes only on `resolved` with `data\.exact` true inside `<plan\.dir>\/` or `<plan\.dir>\/archive\/`\. On `not-found` only, and only in standard visibility, take the head OID from a `pr-status-read`, run `git fetch --no-write-fetch-head --refmap= origin refs\/pull\/<N>\/head` rooted in `RUNTIME_STATE_ROOT` with `GIT_TERMINAL_PROMPT=0` and a 60-second command timeout, then repeat the call with `"headSha":"<headSha>"` added to its JSON; a `source: "head"` result passes as `Associated plan: <data\.path>; head=<headSha>`\. A passed line always carries `data\.path`\. Drop a line that fails, also on a nonzero exit or `ok: false`, a missing head, or a failed or timed-out fetch, so it never aborts the gate; "Entry" repeats it/,
@@ -5452,13 +5655,13 @@ test('the delegated merge-gate run validates Associated plan at Entry and reject
     entryStep('1. **Input lines.**', '2. **Roots.**'),
     /An `Associated plan:` value may end in exactly one suffix anchored at the line end, `; head=` followed by 40 or 64 lower-case hexadecimal characters; everything before it, any other `;` included, is the path/,
   );
-  const roots = entryStep('2. **Roots.**', '3. **Wisdom file.**');
+  const headRoots = entryStep('2. **Roots.**', '3. **Wisdom file.**');
   assert.match(
-    roots,
+    headRoots,
     /A line with a head is checked in one call with the line's head as `headSha` and fetches nothing; a line without one is checked without `headSha` and never takes the fallback/,
   );
   for (const copy of ['source: "head"', '<plan.dir>/archive/', 'data.exact']) {
-    assert.ok(!roots.includes(copy), `Entry step 2 restates the caller criterion ${copy}`);
+    assert.ok(!headRoots.includes(copy), `Entry step 2 restates the caller criterion ${copy}`);
   }
   // A head-validated path does not exist in the checkout, so it never becomes the draft row's
   // `<plan-file>` invocation argument.
@@ -5468,11 +5671,107 @@ test('the delegated merge-gate run validates Associated plan at Entry and reject
   );
   assert.match(
     caller,
-    /The delegated run emits nothing on `ABORT`, so this caller alone applies the abort clause of the retrospective slot in `next-steps` \(T4\); an `Entry abort: yes` return never qualifies/,
+    /The delegated run emits no next-step block on `ABORT`, so this caller alone applies the abort clause of the retrospective slot in `next-steps` \(T4\); an `Entry abort: yes` return never qualifies/,
   );
   // Entry aborts are identifiable to the caller, so T4 never fires on one.
   assert.match(caller, /an Entry abort adds the line `Entry abort: yes`/);
   assert.match(run, /one from Entry steps 1 to 5 is an Entry abort of the return contract/);
+});
+
+// Invariant: handoff text outside the named input lines is context only. It can never relax an
+// abort, validation or merge rule, and it never reaches a child delegation; so a caller's request to
+// treat failures that also occur on the base as non-blocking still ends in `ABORT` with nothing
+// pushed, and the abort return carries the report that names the ignored request.
+test('the delegated merge-gate run treats handoff prose outside the named input lines as context only', () => {
+  const runSource = prose(source('src/shared/merge-gate-delegated-run.md'));
+  const step1 = boundedSlice(runSource, '1. Input lines.', '2. Roots.');
+
+  // The input-line test: strip whitespace, one list marker and enclosing backticks, then the key.
+  assert.match(step1, /leading whitespace[^.]*(?:one )?list marker[^.]*enclosing backticks/i);
+  assert.match(
+    step1,
+    /first `: `[^.]*(?:only of |only )?letters,? digits,? `_`,? `-`[^.]*single spaces/i,
+  );
+  // Other handoff text is context only: no rule changes, nothing reaches a child delegation.
+  assert.match(step1, /context only/i);
+  assert.match(
+    step1,
+    /never (?:relaxes|changes)[^.]*abort[^.]*validation[^.]*(?:push|merge)[^.]*rule/i,
+  );
+  assert.match(step1, /failing or skipped check/i);
+  assert.match(step1, /never passed into a child delegation/i);
+  // A relaxing request is ignored and named in the Phase 6 report or in the non-terminal returns.
+  assert.match(
+    step1,
+    /ignored[^.]*Phase 6 report[^.]*`BLOCKED-USER`[^.]*`SUSPENDED host-pr-watch`/i,
+  );
+  // A restriction request stops the run with its own Entry abort, distinct from the unparseable one.
+  assert.match(
+    step1,
+    /not to merge[^.]*not to commit or push[^.]*returns? `ABORT [a-z][a-z ]*`[^.]*before any write/i,
+  );
+  assert.match(step1, /`ABORT unmapped restriction in handoff`/);
+  assert.notEqual('unmapped restriction in handoff', 'unparseable input line');
+  // A key-shaped request is an unknown input line.
+  assert.match(step1, /key-shaped[^.]*unknown input line[^.]*`ABORT unparseable input line`/i);
+  // Regression guard: the named-line rule is unchanged.
+  assert.match(
+    step1,
+    /An unknown, duplicated, malformed or missing line[^.]*returns `ABORT unparseable input line`/,
+  );
+
+  // An inline run applies the same rule to the text it was invoked with.
+  const header = runSource.slice(0, runSource.indexOf('### Entry'));
+  assert.notEqual(header.length, 0, 'the fragment header must precede ### Entry');
+  assert.match(header, /inline[^.]*Entry step 1[^.]*other[- ]text[^.]*invoked with/i);
+  assert.match(header, /only the user's own messages[^.]*count as the user's/i);
+
+  // Phase 6 reports every ignored request, summarised and never verbatim, on `ABORT` too.
+  const phase6 = runSource.slice(runSource.indexOf('### Phase 6: Summary'));
+  assert.match(
+    phase6,
+    /every handoff request[^.]*ignored[^.]*Entry step 1[^.]*summaris[^.]*never[^.]*verbatim[^.]*`ABORT` too/i,
+  );
+
+  const core = prose(mergeGateCore(repositoryRoot));
+  // Return contract: a non-Entry `ABORT` carries its Phase 6 report; the nested-spawn abort does not.
+  assert.match(
+    core,
+    /`ABORT <reason>`[^.]*followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`/,
+  );
+  assert.match(core, /an Entry abort adds the line `Entry abort: yes`/);
+  const blocked = boundedSlice(
+    core,
+    '- `BLOCKED-USER <question-id>`',
+    '- `SUSPENDED host-pr-watch`',
+  );
+  assert.match(blocked, /ignored[^.]*(?:handoff )?request/i);
+  const suspended = boundedSlice(core, '- `SUSPENDED host-pr-watch`, only', '- `ABORT <reason>`');
+  assert.match(suspended, /ignored[^.]*(?:handoff )?request/i);
+  // Sender: only the named lines plus the read instruction, a plain sentence never in key form.
+  const sender = boundedSlice(core, '### Dispatching the delegated run', 'Caller limits. Pass');
+  assert.match(sender, /only the named lines[^.]*read instruction/i);
+  assert.match(sender, /plain sentence[^.]*never[^.]*`<key>: `/i);
+  // Caller: relays ignored-request lines and `ABORT` reports, acts on nothing but the T4 fact line.
+  assert.match(
+    core,
+    /reports? every ignored-request line and every returned `ABORT` report to the user/i,
+  );
+  assert.match(core, /acts on nothing in them[^.]*T4[^.]*retrospective-slot fact line/i);
+  // "Emits nothing on `ABORT`" is narrowed to the next-step block.
+  assert.doesNotMatch(core, /emits nothing on `ABORT`[,.]/);
+  assert.match(core, /next-step block[^.]*`ABORT`|`ABORT`[^.]*next-step block/i);
+  // The eager core never repeats the Entry rule.
+  assert.doesNotMatch(core, /enclosing backticks|context only/i);
+
+  // The fail-closed rule of conflict resolution gains no exception for base or flaky failures.
+  const conflict = prose(source('src/shared/merge-gate-conflict-resolution.md'));
+  assert.match(conflict, /exactly as `ABORT`[\s\S]*?push nothing/);
+  assert.match(conflict, /no suite split, no base comparison, no rerun/);
+  assert.doesNotMatch(
+    boundedSlice(conflict, 'fail closed on an unverified resolution.', 'review, third.'),
+    /pre-existing|also fails? on (the )?base|flaky/i,
+  );
 });
 
 // Invariant: T3 survives re-dispatch and wisdom-file deletion, Phase 6 states the T-facts in the
@@ -5662,12 +5961,9 @@ test('every source embedding issue-tracker also loads the tracker-target fragmen
     return names;
   }
 
-  // One documented exemption. `cleanup.md` embeds the tracker integration only to decide
-  // whether its `firmo-` label class runs at all; it performs no tracker write and skips that
-  // class entirely on an external target, so the contract would be pure context cost there.
   // Exemptions are listed, never inferred — adding one has to be a deliberate edit, and an
   // exempt source must both omit the pointer and say why.
-  const exempt = new Set(['src/tools/cleanup.md']);
+  const exempt = new Set(['src/tools/cleanup.md', 'src/tools/plan.md']);
 
   const consumers = [];
   for (const directory of ['src/tools', 'src/agents']) {
@@ -6212,8 +6508,12 @@ test('the revision-mode move back from the archive never touches the Git index',
   assert.doesNotMatch(revision, /before the status reset as well as before the move/);
 
   // The ask block promises exactly the behavior the run performs.
-  const ask = flat(section(plan, '```ask\nwhen: the revision target was resolved', '```'));
-  assert.match(ask, /move an archived plan file back to <plan\.dir>\/ without staging that move/);
+  const revisionAsk = askContracts(plan, 'plan').find(({ header }) => header === 'Revision');
+  const reviseInPlace = revisionAsk?.options.find(({ label }) => label === 'Revise in place');
+  assert.match(
+    reviseInPlace?.description ?? '',
+    /move an archived plan file back to <plan\.dir>\/ without staging that move/,
+  );
 
   // The rules block carries the boundary. Phase 7 publication commits and stages, but only in its
   // own temporary worktree, so each rule names that exception together with the user's checkout it
@@ -13149,6 +13449,74 @@ test('issue lifecycle receipt propagation is exact and existing PR writes stay g
   );
 });
 
+// Issue observation validates an existing PR's receipt from the helper's own `pr-read` result, so
+// no model copies a PR body into the parser. Each assertion below names the invariant it protects.
+test('issue observation takes the receipt and body hash only from a pr-read with receiptContext', () => {
+  const receipt = prose(source('src/shared/issue-lifecycle-receipt.md'));
+  const gate = source(MERGE_GATE_PATH);
+  const run = source('src/shared/merge-gate-delegated-run.md');
+  const observation = prose(source('src/shared/merge-gate-issue-observation.md'));
+
+  // Invariant 1: the observation-scoped consumer rule lives once, in its owning fragment, and
+  // excludes a host PR read as a receipt or hash source; a non-`valid` state reads as the absent
+  // receipt the fragment already reports as "issue observation unavailable".
+  const rule = /Issue observation takes the receipt and body hash only from/g;
+  assert.equal(receipt.match(rule)?.length, 1);
+  assert.match(
+    receipt,
+    /only from `issueLifecycleReceipt` and `bodySha256` of a `pr-read` with `receiptContext`, never from a read body passed to `issue-lifecycle-receipt-parse` or `body-hash` or a host PR read/,
+  );
+  assert.match(receipt, /non-`valid` counts as no receipt\./);
+  assert.match(
+    receipt,
+    /without a receipt keeps the previous merge behavior, with issue observation reported as unavailable/,
+  );
+
+  // Invariant 2: both reads that feed observation ask the helper for the receipt, Phase 0 and the
+  // Phase 5.5 entry, so neither falls back to a body copied from another read.
+  const phase0 = prose(section(gate, '### Phase 0: Resolve', '\n### '));
+  assert.match(
+    phase0,
+    /always ends in a `pr-read` with `receiptContext: \{\}`, also after `pr-list`/,
+  );
+  assert.match(phase0, /Retain that read's body, `bodySha256`, `issueLifecycleReceipt`/);
+  const entry = prose(section(run, '### Phase 5.5', '\n### '));
+  assert.match(entry, /That read is a `pr-read` with `receiptContext: \{\}`/);
+
+  // Invariant 3: a receipt that is not `valid` at the entry read ends the phase before the
+  // observation fragment loads and, after a `valid` Phase 0 receipt, reports `changed`; without a
+  // `valid` Phase 0 receipt the Phase 0 result stands. A differing `valid` receipt ends observation
+  // as `changed`, and absent, invalid and unavailable all read as "issue observation unavailable"
+  // at Phase 0.
+  assert.match(
+    entry,
+    /entry-read `issueLifecycleReceipt` state other than `valid`, preserves the merge result and ends this phase without heuristic tracker access/,
+  );
+  assert.match(
+    entry,
+    /After a `valid` Phase 0 receipt, a non-`valid` entry read makes the Phase 6 result `changed`; without a `valid` Phase 0 receipt, the phase ends here whatever the entry read shows, and Phase 6 keeps the Phase 0 result\./,
+  );
+  assert.ok(entry.indexOf('result `changed`') < entry.indexOf('merge-gate-issue-observation'));
+  assert.ok(
+    entry.indexOf('state other than `valid`') < entry.indexOf('merge-gate-issue-observation'),
+  );
+  assert.match(
+    observation,
+    /entry read's `valid` receipt must equal the one Phase 0 retained, otherwise end observation with the Phase 6 result `changed` \(the merge stands\)/,
+  );
+  assert.match(
+    phase0,
+    /receipt is `absent`, `invalid`, or `unavailable` keeps the former non-mutating ending and reports why issue observation is unavailable/,
+  );
+
+  // Invariant 4: the three merge-gate sources hand no body to the inline-body operations. The
+  // producer write paths (issue-lifecycle-receipt.md, issue-lifecycle.md) legitimately name them,
+  // so the scope is exactly these sources.
+  for (const text of [gate, run, source('src/shared/merge-gate-issue-observation.md')]) {
+    assert.doesNotMatch(text, /issue-lifecycle-receipt-parse|body-hash/);
+  }
+});
+
 test('receipt-only producers pass a receipt to pr without started transition or closing keyword', () => {
   const receipt = prose(source('src/shared/issue-lifecycle-receipt.md'));
   const continuation = prose(source('src/shared/plan-pr-continuation.md'));
@@ -13747,6 +14115,316 @@ test('the terminal-transition offer quotes no text and its option discloses the 
   assert.match(setToDone, /this question quotes no criterion and no pull-request text/);
 });
 
+// Invariant: the tick offer is its own confirmation-gated question, deferred to its own fragment
+// that loads at step 3's tick-eligible decision and runs before `Issue done` is posed, with a fixed
+// question text, and a `Leave open` decline ticks and closes nothing.
+test('the tick offer is a separate gated question posed before Issue done and a decline writes nothing', () => {
+  const observationFragment = source('src/shared/merge-gate-issue-observation.md');
+  const fragment = source('src/shared/merge-gate-issue-tick-offer.md');
+  const observation = prose(fragment);
+
+  // The pointer sits between step 3 and step 4, whose one clause orders the tick loop first.
+  const pointers = [...observationFragment.matchAll(LAZY_INCLUDE_RE)].filter(
+    (match) => match[1].trim() === 'merge-gate-issue-tick-offer',
+  );
+  assert.equal(pointers.length, 1, 'the observation steps defer the tick offer exactly once');
+  assert.match(pointers[0][2], /step 3[\s\S]*`tick-eligible`/);
+  ordered(
+    observationFragment,
+    '3. **Assess completion, without asking.**',
+    '```lazy-include\nmerge-gate-issue-tick-offer',
+    '4. **Offer the terminal transition, then perform it.**',
+    'header: Issue done',
+  );
+  assert.match(
+    prose(section(observationFragment, '### Observation steps')),
+    /the loaded `merge-gate-issue-tick-offer` fragment's `Tick & close` question and loop run first, before this step lists or poses `Issue done`/,
+  );
+  assert.doesNotMatch(observationFragment, /header: Tick & close/);
+
+  const headerIndex = fragment.indexOf('header: Tick & close');
+  assert.notEqual(headerIndex, -1, 'missing the Tick & close ask fence header');
+  const fenceStart = fragment.lastIndexOf('```ask', headerIndex);
+  assert.notEqual(fenceStart, -1, 'the Tick & close header must sit inside an ask fence');
+  const fence = fragment.slice(fenceStart, fragment.indexOf('\n```', fenceStart));
+  assert.match(fence, /when: at least one linked issue is tick-eligible per step 3/);
+  assert.match(fence, /label: Tick and set to done/);
+  assert.match(fence, /label: Leave open/);
+  // A decline: nothing ticked, nothing transitioned, body and state untouched.
+  const leaveOpen = fence.slice(fence.indexOf('label: Leave open'));
+  assert.match(leaveOpen, /Tick and transition nothing/);
+  assert.match(
+    leaveOpen,
+    /keeps its body, its state, its in-progress label and its container entry/,
+  );
+  // The confirmation discloses every write it authorizes.
+  const confirm = fence.slice(
+    fence.indexOf('label: Tick and set to done'),
+    fence.indexOf('label: Leave open'),
+  );
+  assert.match(confirm, /hash-guarded body update/);
+  assert.match(confirm, /effective-flow-issue-in-progress/);
+  assert.match(confirm, /container entry/);
+
+  assert.match(observation, /Pose the question once for the whole run, before `Issue done`/);
+  assert.match(observation, /A decline ticks and closes nothing/);
+  assert.match(
+    observation,
+    /A ticked issue never enters the `Issue done` listing, which holds only the issues step 3 rated `complete`, so a decline of either question leaves the other's set alone/,
+  );
+  assert.match(observation, /Steps 5 to 7 run after both questions/);
+});
+
+// Invariant: criterion display text is quoted only in the gated tick listing and its relayed
+// evidence; never in an ask fence, the Phase 6 report or the assessment, and raw text stays unquoted.
+test('the displayText quoting exception reaches the gated listing and relayed evidence only', () => {
+  const fragment = source('src/shared/merge-gate-issue-observation.md');
+  const tickOffer = source('src/shared/merge-gate-issue-tick-offer.md');
+  const observation = prose(section(fragment, '### Observation steps'));
+  const listing = prose(tickOffer);
+  const reportItems = prose(section(fragment, '### Observation report items'));
+  const lifecycle = prose(
+    section(source('src/shared/issue-post-merge-observation.md'), '### Post-merge observation'),
+  );
+
+  assert.match(
+    observation,
+    /Two stated exceptions exist, each scoped to one venue and resting on its own reason: the recorded open points below, which only the Phase 6 summary quotes, and the criterion display text of step 4's tick listing, which only that listing and its relayed evidence quote/,
+  );
+  assert.match(
+    listing,
+    /It reaches this listing and the relayed `BLOCKED-USER issue-tick-done` evidence, the only place a relayed user sees the listing, and nowhere else: never the question's own fixed text, never the Phase 6 summary/,
+  );
+  assert.match(
+    listing,
+    /rendered from the `pr-acceptance-verdicts` record — the review's id or URL, its `commitSha` and `issue-<n>#criterion-<key8>: complete` — and never copied from a review body/,
+  );
+  // No ask fence of either fragment carries display text or any per-run data.
+  for (const [header, text] of [
+    ['Tick & close', tickOffer],
+    ['Issue done', fragment],
+  ]) {
+    const start = text.lastIndexOf('```ask', text.indexOf(`header: ${header}`));
+    const fence = text.slice(start, text.indexOf('\n```', start));
+    assert.doesNotMatch(fence, /displayText|display text/i, `${header} fence`);
+  }
+  // The Phase 6 report names outcomes by locators and never by criterion text.
+  assert.match(reportItems, /by locators and never by criterion text/);
+  assert.doesNotMatch(reportItems, /displayText/);
+  // The open points stay quoted by the summary alone, never by either listing.
+  assert.match(
+    observation,
+    /never this assessment, never either of step 4's listings, never a question/,
+  );
+  // The general contract scopes the exception rather than copying its detail.
+  assert.match(lifecycle, /its chat listing of each criterion's neutralized display text/);
+});
+
+// Invariant: "nothing enters late" keeps its force for the confirmed `Issue done` set, with exactly
+// one scoped clause for the separately confirmed tick set.
+test('the nothing-enters-late rule gains one scoped clause for the separately confirmed tick set', () => {
+  const observation = prose(
+    section(source('src/shared/merge-gate-issue-observation.md'), '### Observation steps'),
+  );
+  const lifecycle = prose(
+    section(source('src/shared/issue-post-merge-observation.md'), '### Post-merge observation'),
+  );
+
+  assert.match(
+    observation,
+    /Nothing that was not listed and confirmed enters this loop — the issues the tick loop closes are a separately confirmed set and never enter it/,
+  );
+  assert.match(
+    prose(source('src/shared/merge-gate-issue-tick-offer.md')),
+    /This loop's confirmed set only shrinks, and nothing that was not listed and confirmed enters it/,
+  );
+  assert.match(
+    observation,
+    /a smaller set stays inside that authorization while a larger one would not/,
+  );
+  // The general contract keeps its rule and scopes the one exception to the hosting fragment.
+  assert.match(lifecycle, /The confirmed set only ever shrinks, and nothing enters it late/);
+  assert.match(
+    lifecycle,
+    /A hosting fragment may define one further, confirmation-gated offer for an item that is `incomplete` only because entries of its own task list are unchecked/,
+  );
+  assert.match(
+    lifecycle,
+    /that nothing enters a confirmed set late, while the verdict rule above stays unchanged/,
+  );
+});
+
+// Invariant: the offer is fail-closed per issue: forge only, every capability probed, only one
+// unmet `complete` dimension, and any other case keeps today's verdict and behaviour.
+test('the tick offer is forge-only, capability-gated and leaves every other case unchanged', () => {
+  const observation = prose(
+    section(source('src/shared/merge-gate-issue-observation.md'), '### Observation steps'),
+  );
+
+  assert.match(
+    observation,
+    /Where the only unmet dimension of `complete` is unchecked entries of the issue's own task list, the verdict stays `incomplete`/,
+  );
+  assert.match(
+    observation,
+    /Only a forge issue can be, and only when the probe shows `issueUpdate`, `issueClose`, `prReviewsRead` and `collaboratorPermissionRead`; a missing one is named/,
+  );
+  assert.match(observation, /neither counted against the bounds above/);
+  assert.match(
+    observation,
+    /one `issue-acceptance-criteria` call with every such issue as `numbers`/,
+  );
+  assert.match(observation, /one dry `task-list-tick` over the body this step already read/);
+  assert.match(
+    observation,
+    /no review lists any of them `incomplete` or `undetermined`; a review that omits a key is neutral/,
+  );
+  assert.match(
+    observation,
+    /Every other case leaves the verdict and everything after it exactly as without this check/,
+  );
+  // GitHub gets the actionable hint; a tea-backed forge is told the offer cannot exist.
+  assert.match(
+    observation,
+    /on GitHub, the hint to run `[^`]*review[^`]*<PR>` on the final head before this gate/,
+  );
+  assert.match(observation, /on a `tea`-backed forge "tick offer unavailable on this forge"/);
+  // Hidden mode publishes no review summary, so no review can qualify and no review hint is given.
+  assert.match(
+    observation,
+    /in hidden mode "tick offer unavailable in hidden mode", because a hidden review publishes no summary; otherwise, on GitHub, the hint/,
+  );
+  // The own task list stays no signal by itself: only the confirmation ticks.
+  assert.match(
+    observation,
+    /this run ticks an entry only after step 4's `Tick & close` confirmation/,
+  );
+});
+
+// Invariant: a confirmed tick revalidates, writes through the hash-guarded body update, re-derives
+// the verdict, and closes through the existing transition re-read; a terminal issue replaces its outcome.
+test('a confirmed tick revalidates, writes hash-guarded, re-derives the verdict and closes through the re-read', () => {
+  const fragment = source('src/shared/merge-gate-issue-observation.md');
+  const observation = prose(source('src/shared/merge-gate-issue-tick-offer.md'));
+  const reportItems = prose(section(fragment, '### Observation report items'));
+
+  assert.match(
+    observation,
+    /its fresh criterion `key8` set must lie inside the listed set, and a fresh dry `task-list-tick` must return `remainingUnchecked: 0`/,
+  );
+  assert.match(
+    observation,
+    /write its `body` through `issue-update-body` — dry run, then `--apply` — with its `inputHash` as `expectedBodyHash`\. A `STALE_WRITE` ticks and closes nothing for that issue, is reported, and is never retried/,
+  );
+  assert.match(
+    observation,
+    /Re-read the issue, its sub-issues and the pull request, and re-derive the verdict by step 3's rules; only `complete` proceeds/,
+  );
+  assert.match(
+    observation,
+    /Close it through step 4's transition: `issue-close` dry run, then `--apply`, and the re-read that must show `terminal \(done\)`/,
+  );
+  assert.match(
+    observation,
+    /Loop items 1 and 4 apply step 4's three revalidation outcomes word for word, and the post-transition re-read replaces the recorded outcome as step 4 states/,
+  );
+  assert.match(observation, /A failed transition follows step 4's failure rule/);
+  // The report names every tick outcome, including the one that became terminal during the loop.
+  for (const outcome of [
+    /ticked and closed/,
+    /declined, still open with the unchanged closure guidance/,
+    /stale write, still open with nothing ticked/,
+    /no longer eligible on revalidation, naming the dimension/,
+    /ticked, but the pre-close verdict was no longer `complete`, with its reason/,
+    /ticked, but the transition failed with its blocker/,
+    /terminal during the tick loop, with its split outcome/,
+    /A non-interactive run reports the recommendation instead/,
+  ]) {
+    assert.match(reportItems, outcome);
+  }
+});
+
+// Invariant: a relayed run returns `issue-tick-done` before `issue-done`, one per dispatch; the
+// consumed answer is a once-per-run record so a relayed decline followed by an `issue-done` answer is
+// not re-asked; a non-interactive run writes nothing.
+test('the relayed tick question precedes issue-done, is never re-posed once consumed, and a non-interactive run writes nothing', () => {
+  const observation = prose(source('src/shared/merge-gate-issue-tick-offer.md'));
+  const mergeGate = prose(source('src/tools/merge-gate.md'));
+  const delegated = prose(source('src/shared/merge-gate-delegated-run.md'));
+
+  assert.match(
+    observation,
+    /returns `BLOCKED-USER issue-tick-done` before `BLOCKED-USER issue-done`, one per dispatch; a consumed `Tick and set to done` confirms exactly as a posed answer does/,
+  );
+  assert.match(
+    observation,
+    /once it exists, no later dispatch of the gate run poses `Tick & close` again, whatever its digest, and an issue that becomes tick-eligible only afterwards stays open/,
+  );
+  assert.match(
+    observation,
+    /non-interactive run poses nothing, ticks nothing, and carries the recommendation into the Phase-6 summary/,
+  );
+  // The relayed table row and the digest subject key for the new id.
+  assert.match(
+    mergeGate,
+    /\| `issue-tick-done` \| Phase 5\.5 step 4 in `merge-gate-issue-tick-offer`, posed before `issue-done`/,
+  );
+  assert.match(
+    mergeGate,
+    /`#<n>=<key8>\+<key8>…` per tick-eligible issue, `key8`s sorted, for `issue-tick-done`/,
+  );
+  // The once-per-run record lives in the delegated run's wisdom file.
+  assert.match(
+    delegated,
+    /the consumed `issue-tick-done` answer, once per gate run: its instance digest, its option and each listed issue's outcome/,
+  );
+});
+
+// Invariant: the consumed `issue-tick-done` outcomes reach Phase 6 through the always-loaded report
+// items, not the lazy tick-offer fragment: a relayed summary dispatch sees ticked issues already
+// terminal, records none tick-eligible, and never loads that fragment. The rule is stated once.
+test('the relayed tick outcomes reach Phase 6 through the always-loaded report item', () => {
+  const fragment = source('src/shared/merge-gate-issue-observation.md');
+  const reportItems = prose(section(fragment, '### Observation report items'));
+  const tickOffer = prose(source('src/shared/merge-gate-issue-tick-offer.md'));
+  const delegated = prose(source('src/shared/merge-gate-delegated-run.md'));
+
+  assert.match(
+    reportItems,
+    /A relayed run reports each outcome the consumed `issue-tick-done` record holds, even when the dispatch writing this summary observes that issue already terminal and step 3 therefore never assesses it/,
+  );
+  assert.doesNotMatch(tickOffer, /reach Phase 6/);
+  assert.match(
+    delegated,
+    /each listed issue's outcome, which the tick-outcome item of `### Observation report items` in the loaded `merge-gate-issue-observation` fragment reports/,
+  );
+  // The reader loads whenever Phase 5.5 runs, independent of any issue's tick eligibility.
+  assert.match(
+    source('src/shared/merge-gate-delegated-run.md'),
+    /```lazy-include\nmerge-gate-issue-observation\nwhen: Phase 5\.5 begins because a fresh read proves the merge or observer-only mode\n```/,
+  );
+});
+
+// Invariant: the acceptance summary lines the merge gate parses are pinned to one exact form, plus
+// the `reviewed-head` line binding the verdicts to the head they were collected at.
+test('the acceptance summary pins the criterion line and reviewed-head line formats the merge gate parses', () => {
+  const lens = prose(source('src/shared/review-acceptance-lens.md'));
+
+  assert.match(
+    lens,
+    /List each criterion as exactly one line: `- <source>#criterion-<key8>: complete` with nothing after it, or `- <source>#criterion-<key8>: <verdict> — <fixed reason>` for `incomplete` and `undetermined`, with the fixed reason above/,
+  );
+  assert.match(
+    lens,
+    /Open the list with the one line `reviewed-head: <headSha>`, the `headSha` the sources were collected at/,
+  );
+  assert.match(
+    lens,
+    /parses both line forms for an `issue-<n>` source before it offers to tick an issue's criteria, so never reword, wrap or quote them/,
+  );
+  assert.match(lens, /nothing parses it/);
+});
+
 // Invariant: criteria come only from a closed heading set, are never derived
 // from prose, and an issue stating none is `undetermined`, never `complete`.
 test('a stated acceptance criterion comes from a closed heading set and its absence is undetermined', () => {
@@ -14299,14 +14977,153 @@ test('the Phase-6 summary and the merged-PR re-entry allowlist name the completi
   );
 });
 
+// Invariant: an archived plan's recorded test results are admitted as covering evidence only
+// through the one bounded `pr-merged-plan-evidence` call and only under its four conditions; an
+// admitted contradicting result blocks `complete`; a helper truncation or failure leaves the
+// verdict exactly as title and body alone make it, never `undetermined` by itself; step 4's offer
+// shows an ordinal rather than the plan path, whose file name carries third-party issue text;
+// step 4 reuses the immutable helper result without widening its own bounds; the report names the
+// path and the per-run helper outcome; the condensed lifecycle fragment points at these steps
+// instead of keeping a second copy of the covering rule; and every spelled-out issue bound of the
+// call names `ACCEPTANCE_SOURCE_BOUNDS.issues`, the bound the helper enforces.
+test('archived-plan test results are admitted as issue evidence under the four conditions only', () => {
+  const issueBound = ['zero', 'one', 'two', 'three', 'four', 'five'][
+    ACCEPTANCE_SOURCE_BOUNDS.issues
+  ];
+  assert.equal(typeof issueBound, 'string', 'the issue bound must have a spelled-out word');
+  const fragment = source('src/shared/merge-gate-issue-observation.md');
+  const step3 = prose(
+    boundedSlice(
+      fragment,
+      '3. **Assess completion, without asking.**',
+      '\n4. **Offer the terminal transition',
+    ),
+  );
+  const step4 = prose(
+    boundedSlice(fragment, '4. **Offer the terminal transition', '\n5. For every forge issue'),
+  );
+  const reportItems = prose(section(fragment, '### Observation report items'));
+
+  // The one call, its literal inputs and its place in step 3's fixed bounds.
+  assert.match(
+    step3,
+    /exactly one `pr-read` for the whole run, at most one `pr-merged-plan-evidence` read for the whole run, made only when this step assesses at least one forge issue/,
+  );
+  assert.ok(
+    step3.includes(
+      `node <skill-root>/scripts/remote-tracker.mjs pr-merged-plan-evidence <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<pull-request number>,"issues":[<issue numbers>],"planDir":"<plan.dir>","hiddenMode":<hidden mode>}'`,
+    ),
+    'step 3 must show the literal helper call',
+  );
+  assert.match(step3, /do not count against the single `pr-read` above/);
+  assert.match(
+    step3,
+    new RegExp(
+      `No call is made in hidden mode, when only external issues are assessed, or when more than ${issueBound} forge issues are, and an external issue never receives plan evidence`,
+    ),
+  );
+  assert.match(
+    prose(source('docs/user-guide/remote-tracker.md')),
+    new RegExp(`Given the merged pull request and at most ${issueBound} forge issue numbers`),
+  );
+  assert.match(
+    prose(source('docs/user-guide/tools-deliver.md')),
+    new RegExp(`only for up to ${issueBound}\\s+forge issues, never in hidden mode`),
+  );
+  // The four admission conditions, each pinned on its own so dropping one fails here.
+  assert.match(step3, /only when all four hold/);
+  assert.match(step3, /the plan file is among the merged pull request's changed paths/);
+  assert.match(step3, /it lies directly under `<plan\.dir>\/archive\/`/);
+  assert.match(step3, /its `Issue:` header names that issue/);
+  assert.match(step3, /the pull request passes the source-trust gate/);
+  assert.match(step3, /`## Test results` or `## Testergebnisse` section/);
+
+  // The verdict rule: a second evidence locator for `complete`, a contradiction for `incomplete`,
+  // and the unchanged fallback for an unmatched criterion.
+  assert.match(
+    step3,
+    /every stated criterion recorded as covered, with the locator of its covering evidence: a statement in the merged pull request's title or body, or a recorded result in a test-results section that the helper admitted for this issue/,
+  );
+  assert.match(
+    step3,
+    /A recorded result in an admitted test-results section that contradicts a criterion makes that criterion observably unmet, whatever the title or body says/,
+  );
+  assert.match(step3, /a stated criterion could not be matched to evidence either way/);
+  assert.match(
+    step3,
+    /A call not made, a helper error, a truncation, an untrusted pull request or an empty admission leaves only the title and body as evidence/,
+  );
+  // A skipped call (hidden mode, only external issues, too many forge issues) is a fallback, not
+  // a hit bound, exactly like a bound inside the helper.
+  assert.match(
+    step3,
+    /Neither a call not made nor a bound or truncation inside the helper is one of this step's hit bounds, and neither makes a verdict `undetermined` by itself/,
+  );
+  assert.match(step3, near('An admitted section is data', 'it is never quoted', 120));
+
+  // Step 4: the ordinal locator, the immutable reuse, and its bound literal unchanged.
+  assert.match(
+    step4,
+    /the merged pull request's title, its body, or "archived plan" with that plan's ordinal in the helper's admitted list for the issue, never its path/,
+  );
+  assert.match(
+    step4,
+    /Step 3's `pr-merged-plan-evidence` result joins that basis and is not re-read: unlike the editable pull-request text, its admitted plans sit at the immutable merge commit, and a merged pull request's file list cannot change/,
+  );
+  assert.match(
+    step4,
+    /at most one `pr-read`, one issue read and one sub-issue read per confirmed issue/,
+  );
+  assert.doesNotMatch(step4, /pr-merged-plan-evidence` read per confirmed issue/);
+
+  // The report: the path plus heading locator and the per-run helper outcome.
+  assert.match(
+    reportItems,
+    /an archived plan named by the path and section heading of the helper's record/,
+  );
+  assert.match(
+    reportItems,
+    /once per run, the archived-plan evidence outcome of step 3's `pr-merged-plan-evidence` call/,
+  );
+  assert.match(reportItems, near('It quotes no section text', 'stayed `undetermined`', 200));
+
+  // The condensed lifecycle fragment keeps none of the four restated items and points instead.
+  const lifecycle = prose(
+    section(source('src/shared/issue-post-merge-observation.md'), '### Post-merge observation'),
+  );
+  assert.doesNotMatch(lifecycle, /covering statement/);
+  assert.doesNotMatch(lifecycle, /in the merged pull request's title\s+or body/);
+  assert.doesNotMatch(lifecycle, /whether the covering statement sits/);
+  assert.doesNotMatch(lifecycle, /one pull-request read for the whole run/);
+  assert.doesNotMatch(lifecycle, /the pull request's title and body, and that item's own state/);
+  assert.match(
+    lifecycle,
+    /the merged pull request's evidence reads, with the sources and bounds step 3 of `merge-gate-issue-observation` states/,
+  );
+  assert.match(
+    lifecycle,
+    /recorded as covered by evidence step 3 of `merge-gate-issue-observation` admits, with its locator/,
+  );
+  assert.match(
+    lifecycle,
+    /one locator per criterion in the form step 4 of `merge-gate-issue-observation` states/,
+  );
+  assert.match(
+    lifecycle,
+    /the pull-request evidence as step 4 of `merge-gate-issue-observation` re-reads or reuses it/,
+  );
+});
+
 test('the Phase-6 receipt result stays inline and the per-issue report items follow the Issue done fence', () => {
   // A merge with a missing or invalid lifecycle receipt ends Phase 5.5 before the observation
   // fragment loads, yet still owes the receipt result. That item therefore stays in the core, and
   // only the per-issue items a run can owe after reaching the pointer are read from the fragment.
   const phase6 = prose(section(mergeGateSource(), '### Phase 6: Summary', '\n## '));
+  // The receipt result names every state the helper's receipt-bearing `pr-read` can report, plus
+  // `changed` for a Phase 0 receipt the Phase 5.5 entry read no longer shows.
   assert.match(
     phase6,
-    /after a confirmed merge, the lifecycle receipt result — absent, invalid, or valid;/,
+    /after a confirmed merge, the lifecycle receipt result — absent, invalid, unavailable \(with its reason\), changed \(the Phase 5\.5 entry read no longer shows the `valid` Phase 0 receipt\), or valid;/,
   );
   assert.match(
     phase6,
@@ -14835,6 +15652,7 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
     '`viewer-read`',
     '`issue-state-wait`',
     '`issue-comments-read`',
+    '`pr-merged-plan-evidence`',
     '`issue-close`',
   ]);
   assert.equal(rowCells(tableRow(gateOps, '`issue-close`'))[1], '`issueClose`');
@@ -14844,10 +15662,10 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
   const flatOps = prose(gateOps);
   assert.match(
     flatOps,
-    /through eight additional forge operations of the same remote-tracker helper/,
+    /through nine additional forge operations of the same remote-tracker helper/,
   );
   assert.equal(
-    flatOps.includes('seven additional forge operations'),
+    flatOps.includes('eight additional forge operations'),
     false,
     'the lead-in count must follow the table it introduces',
   );
@@ -19039,7 +19857,7 @@ test('each iterate round is dispatched in a built-in subagent told to read tools
     'Above the invocation line the handoff carries exactly `Execution root: <path>`',
     '`RUNTIME_STATE_ROOT: <path>` and one instruction',
     'read `<skill-root>/tools/iterate.md` before anything else',
-    'and nothing else: no task description, no process directive',
+    'and nothing else, except the lines "Deferred gate legs" below adds: no task description, no process directive',
     'ends with exactly `{{SKILL:iterate}} <PR>`',
   );
   assert.match(
@@ -20025,6 +20843,15 @@ test('the Claude Code pending-child specifics live in the architecture guide, no
     mandateSection,
     /`SendMessage`/,
     'the architecture guide must name SendMessage as the Claude Code resume',
+  );
+  assert.match(
+    mandateSection,
+    near(
+      'not reliably woken by a background command it started',
+      '\\[`t3-acceptance-runs\\.md`\\]\\(t3-acceptance-runs\\.md\\)',
+      1200,
+    ),
+    'the architecture guide must give the Claude Code reason for the leaf background-command rule and link t3-acceptance-runs.md',
   );
   for (const path of [
     'src/shared/delegation-mandate.md',
@@ -21198,7 +22025,7 @@ test('deliver lazily loads the committed-range fragment from the selection contr
 
 // Invariant: the fragment's single question is an unscored publish-or-cancel fence that fails safe:
 // Cancel pushes nothing and creates no pull request, and an unanswered, skipped, or non-interactive
-// run resolves to Cancel and says so. The scored-fence registry stays at its ten entries.
+// run resolves to Cancel and says so.
 test('the committed-range fragment asks one unscored publish question that fails safe to Cancel', () => {
   const fragment = source('src/shared/deliver-committed-range.md');
   const asks = askContracts(fragment, 'src/shared/deliver-committed-range.md');
@@ -24651,7 +25478,7 @@ function scoredAskRegistry() {
 }
 
 // Invariant: the scored fence set and each fence's unscored labels change only deliberately.
-test('exactly the ten registered decision fences are scored, with their exempt labels', () => {
+test('exactly the eleven registered decision fences are scored, with their exempt labels', () => {
   const { registry, scoredFences } = scoredAskRegistry();
   const expected = new Map([
     [
@@ -24659,6 +25486,10 @@ test('exactly the ten registered decision fences are scored, with their exempt l
       [],
     ],
     ['src/shared/setup-profiles.md :: Which workflow profile should Effective Flow apply?', []],
+    [
+      'src/shared/plan-input-gateway.md :: Plan on the issue itself or write a local plan file based on it?',
+      ['Abort'],
+    ],
     [
       'src/shared/source-upstream-sync.md :: Update the local branch from its upstream before selecting?',
       ['Abort'],
@@ -25189,6 +26020,18 @@ test('pr finishes a plan draft only on its number or as recovery, with evidence,
   );
   assert.match(finish, /otherwise `pr-update-title` runs on its own/);
 
+  // Invariant: under `Keep draft: requested` the Forgejo title edit must not take the plan pull
+  // request out of draft, so it carries `keepDraft` and the adapter confirms the draft read-back;
+  // `pr-automation-lines` keeps only a pointer to this step.
+  assert.match(
+    finish,
+    /Under `Keep draft: requested` there is no ready edit: on Forgejo `pr-update-title` carries `payload\.keepDraft: true`/,
+  );
+  assert.match(
+    prose(source('src/shared/pr-automation-lines.md')),
+    /on Forgejo `pr-update-title` keeps the draft as `pr` step 8 states/,
+  );
+
   // Invariant: ready is the last mutation on both providers. The combined Forgejo edit removes the
   // WIP prefix, so it must follow the body update; a body failure after it would leave a ready pull
   // request carrying the plan-only body.
@@ -25400,6 +26243,22 @@ test('plan publication checks content through the shipped scan and never repeats
   assert.ok(check.includes('no second question'));
 });
 
+test('the first plan publication binds the scanned issue reference to the staged plan and PR body', () => {
+  const publication = prose(source('src/shared/plan-publication.md'));
+  ordered(
+    publication,
+    '`firstPublication: true`',
+    '`data.issueReference`',
+    'exact non-null `Refs #<N>` line',
+    '### The single question',
+    'hash the exact plan blob at `<staged-tree OID>:<P>`',
+    'digest differs from `data.planSha256`, stop before committing',
+    '### Push and pull request',
+    'title and body from "Pull request shape", unchanged',
+    'Plan marker:',
+  );
+});
+
 test('the plan continuation stops before its question on a blocking or failed scan', () => {
   const continuation = source('src/shared/plan-pr-continuation.md');
   const local = prose(section(continuation, '### Local and published plan'));
@@ -25501,7 +26360,8 @@ test('plan publication commits only the plan, in a temporary worktree, and opens
       'harness-managed receipt',
       'sibling',
       'never nested',
-      '`BASE_DIR/REPO_NAME/<SESSION_ID>-plan-publication`',
+      'purpose `plan-publication` and `cwd` `RUNTIME_STATE_ROOT`',
+      '`<base>/<repo>/<SESSION_ID>-plan-publication`',
       "caller's worktree-record exit self-check",
       'calling workflow',
       'purpose `plan-publication`',
@@ -26535,6 +27395,7 @@ const RELAYED_QUESTION_IDS = [
   'conflict-resolution',
   'set-aside',
   'ready-for-review',
+  'issue-tick-done',
   'issue-done',
   'iterate-in-flight',
   'iterate-approval',
@@ -26648,7 +27509,10 @@ test('merge-gate defines relayed, the closed question-id set, instances and the 
     returns,
     /^- `BLOCKED-USER <question-id>`, followed by `Round: <n>`, `State digest: <hex>`/m,
   );
-  assert.match(returns, /^- `ABORT <reason>`; `ABORT nested-spawn-unavailable`/m);
+  assert.match(
+    returns,
+    /^- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`/m,
+  );
   assert.match(
     runStates,
     /`BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in `merge-gate-delegation-contract` only; the completion protocol's keyword-less resume never applies to it/,
@@ -26691,6 +27555,7 @@ test('the relayed question table carries the option labels of each owning ask fe
     ['conflict-resolution', source('src/shared/merge-gate-conflict-resolution.md'), 'Conflict'],
     ['set-aside', configuredReviewerRoute(), 'Findings'],
     ['ready-for-review', mergeGateDelegatedRun(repositoryRoot), 'Ready'],
+    ['issue-tick-done', source('src/shared/merge-gate-issue-tick-offer.md'), 'Tick & close'],
     ['issue-done', source('src/shared/merge-gate-issue-observation.md'), 'Issue done'],
     ['iterate-in-flight', source('src/tools/iterate.md'), 'In flight'],
     ['iterate-approval', source('src/tools/iterate.md'), 'Approval'],
@@ -26719,6 +27584,7 @@ test('every relayed gate returns its own question id, and no source names an id 
     [source('src/shared/merge-gate-conflict-resolution.md'), 'conflict-resolution'],
     [configuredReviewerRoute(), 'set-aside'],
     [mergeGateDelegatedRun(repositoryRoot), 'ready-for-review'],
+    [source('src/shared/merge-gate-issue-tick-offer.md'), 'issue-tick-done'],
     [source('src/shared/merge-gate-issue-observation.md'), 'issue-done'],
     [source('src/tools/iterate.md'), 'iterate-in-flight'],
     [source('src/tools/iterate.md'), 'iterate-approval'],
@@ -27302,6 +28168,7 @@ test('the merge-gate caller dispatches the delegated run and relays its question
     'Run state',
     'Completion answer',
     'Caller limits',
+    'Deferred gate',
     'Observer-only re-entry',
     'Capacity wait',
     'Associated plan',
@@ -27930,7 +28797,7 @@ test('the caller deletes its wisdom file after every ABORT but an invalid wisdom
   );
   assert.match(
     loop,
-    /Any other `ABORT`: report it and, unless it is `ABORT invalid wisdom file`, delete the wisdom file\./,
+    /Any other `ABORT`: report it with any Phase-6 report it returned and, unless it is `ABORT invalid wisdom file`, delete the wisdom file\./,
   );
 });
 
@@ -28267,8 +29134,9 @@ test('host-pr-watch pointers keep decision-scoped loading, with capture for issu
 // Invariant: a run on any other host stops reading at the dispatch table, so the fragment opens with
 // a host table whose T3 Code row precedes an "any other host: read no further" row. The T3 row also
 // routes a delegated `merge-gate` run that received `Host: t3-code`, and the prose between the table
-// and the T3 heading makes that input line its only host identity; without both, a delegated gate
-// run on T3 would read no further and wait through its non-T3 path.
+// and the T3 heading makes that input line its only host identity, one of the plural exceptions
+// beside the transport-started orchestrator; without both, a delegated gate run on T3 would read no
+// further and wait through its non-T3 path.
 test('host-pr-watch opens with a host-dispatch table routing T3 Code and ending other hosts at read no further', () => {
   const text = hostPrWatchSource();
   const rows = text.split('\n').filter((line) => /^\|/.test(line));
@@ -28289,7 +29157,11 @@ test('host-pr-watch opens with a host-dispatch table routing T3 Code and ending 
   const tableEnd = text.indexOf(rows[otherRow]) + rows[otherRow].length;
   assert.match(
     prose(text.slice(tableEnd, text.search(/^#{1,6}[^\n]*T3 Code[^\n]*$/m))),
-    near('delegated `merge-gate` run', 'host identity is the `Host: t3-code` input line alone', 80),
+    near(
+      'The exceptions are a delegated `merge-gate` run',
+      '`Host: t3-code`; that input line alone is their host identity',
+      160,
+    ),
     'before the T3 Code heading, the delegated `merge-gate` run takes its host identity from the `Host: t3-code` input line alone',
   );
   const tableStart = text.indexOf(rows[0]);
@@ -28301,6 +29173,68 @@ test('host-pr-watch opens with a host-dispatch table routing T3 Code and ending 
   assert.ok(
     text.indexOf(rows[otherRow]) < text.search(/^#{1,6}[^\n]*T3 Code[^\n]*$/m),
     'the dispatch table precedes the T3 Code section heading',
+  );
+});
+
+// Invariant (T3 delegation transport): the widened exception stays one rule with two named
+// holders. The dispatch row and the exception sentence name both the delegated `merge-gate` run and
+// the orchestrator started through the T3 delegation transport, each with `Host: t3-code` as its
+// host identity; without the transport orchestrator named in both places it would read no further
+// than the table (or be taken for a host by tool visibility alone). Within the exception paragraph
+// the transport orchestrator sits beside "never" + `watch_pull_request` and beside "links nothing"
+// + "caller", so the paragraph grants it the wait path and never the watch or the link.
+test('host-pr-watch names the delegated merge-gate run and the transport orchestrator as its host-identity exceptions, which never watch or link', () => {
+  const text = hostPrWatchSource();
+  const row = text.split('\n').find((line) => /^\|/.test(line) && /T3 Code/.test(line));
+  assert.ok(row, 'the dispatch table needs its T3 Code row');
+  assert.match(
+    row,
+    /T3 Code[^|]*delegated `merge-gate` run[^|]*orchestrator started through the T3 delegation transport[^|]*`Host: t3-code`/,
+    'the T3 Code row routes both the delegated merge-gate run and the transport orchestrator that received `Host: t3-code`',
+  );
+  const start = text.indexOf('Host identity comes only');
+  const end = text.search(/^#{1,6}[^\n]*T3 Code[^\n]*$/m);
+  assert.ok(start !== -1 && end > start, 'the exception paragraph sits before the T3 Code heading');
+  const raw = text.slice(start, end).trimEnd();
+  assert.doesNotMatch(raw, /\n\s*\n/, 'the exception rule is one paragraph');
+  const paragraph = prose(raw);
+  assert.match(
+    paragraph,
+    /The exceptions are a delegated `merge-gate` run or an orchestrator started through the T3 delegation transport, each having received `Host: t3-code`; that input line alone is their host identity/,
+    'both holders take their host identity from the `Host: t3-code` input line alone',
+  );
+  assert.match(
+    paragraph,
+    /exception grants exactly the T3 wait path[^.]*`SUSPENDED host-pr-watch` return or report-and-stop/,
+    'the exception grants exactly the T3 wait path and the delegated run endings',
+  );
+  assert.match(
+    paragraph,
+    near('For the transport orchestrator', 'never calls `watch_pull_request`', 450),
+    'the transport orchestrator sits beside "never calls `watch_pull_request`"',
+  );
+  for (const tool of [
+    'watch_pull_request',
+    'unwatch_pull_request',
+    'link_pull_request',
+    'link_issue',
+  ]) {
+    assert.ok(paragraph.includes(`\`${tool}\``), `the paragraph forbids \`${tool}\` by name`);
+  }
+  assert.match(
+    paragraph,
+    near('For the transport orchestrator', 'links nothing', 450),
+    'the transport orchestrator sits beside "links nothing"',
+  );
+  assert.match(
+    paragraph,
+    near('links nothing', 'its caller links', 30),
+    '"links nothing" is paired with "its caller links"',
+  );
+  assert.match(
+    paragraph,
+    /counts as a delegated sub-agent here/,
+    'whatever its environment reports, the transport orchestrator counts as a delegated sub-agent',
   );
 });
 
@@ -28469,6 +29403,35 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
     near('configured `\\.check` has not reported yet', 'reports no requiredness', 80),
     'the Watch warning covers a bot check that has not reported or states no requiredness',
   );
+});
+
+// Invariant (#878): the T3 no-wake stop does not hide a required aggregate that the authoritative
+// policy says is missing. Two optional pending shards are not sufficient evidence for the stop when
+// that aggregate is absent; without that policy evidence, the conservative fallback remains.
+test('host-pr-watch T3 permits a checks suspension for a missing required aggregate behind optional pending shards', () => {
+  const raw = hostPrWatchT3Section();
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Suspend.**'));
+
+  assert.match(stop, /For case \(a\) only, read `pr-required-policy-read`/);
+  for (const field of ['number', 'headSha', 'baseRef']) assert.ok(stop.includes('`' + field + '`'));
+  assert.match(stop, /availability: verified[^.]*nonempty `missing`/);
+  assert.match(stop, /continue to Suspend[^.]*`SUSPENDED host-pr-watch`[^.]*`Kind: checks`/);
+  assert.match(stop, /two optional pending shards/);
+  assert.match(
+    stop,
+    /unavailable or incomplete evidence, verified empty policy, or every required context already reported all stop/,
+  );
+  assert.match(
+    stop,
+    /Do not read this operation for bot waits, unknown requiredness, `checksReported: false`, an empty pending set or `mergeGate.requireAllChecks: false`/,
+  );
+  assert.match(stop, /On every resumed evaluation[^.]*fresh status/);
+  const suspend = prose(boundedSlice(raw, '**Suspend.**', '**Resume.**'));
+  assert.match(suspend, /`Wait reason: missing-required-context` on its own line/);
+  const watch = prose(boundedSlice(raw, '**Watch.**', '**Wakes and requests.**'));
+  assert.match(watch, /checks suspension with `Wait reason: missing-required-context`/);
+  assert.match(watch, /optional shard passes do not wake/);
+  assert.match(watch, /absent required check later reporting a qualifying conclusion/);
 });
 
 // Invariant: the fragment names the host tools unqualified, as the host's deferred-tool mechanism
@@ -28662,6 +29625,37 @@ test('merge-gate carries SUSPENDED host-pr-watch as a return entry, in the keywo
   );
 });
 
+// Invariant: a `Relayed answer:` line, `none` included, is accepted only together with a wisdom
+// file an earlier dispatch of the same gate run left behind, so a first dispatch carrying it aborts
+// at Entry before any gate work or write. Relies on, without re-asserting: "An `ABORT` from Entry
+// steps 1 to 3 writes and deletes nothing", Phase 6's "Delete the wisdom file – except on a
+// `BLOCKED-USER` return –", the "Every return ends the run once" bullet under which
+// `SUSPENDED host-pr-watch` "ends the same way", and step 3's existing wait-record requirement for
+// `Resumed wait:`.
+test('merge-gate Entry step 3 aborts a first dispatch that carries a Relayed answer line, none included', () => {
+  const step3 = mergeGateEntryStep('3. **Wisdom file.**', '4. **Fresh state.**');
+  const rule =
+    /A\s+dispatch\s+with\s+a\s+`Relayed\s+answer:`\s+line,\s+`Relayed\s+answer:\s+none`\s+included,\s+requires\s+a\s+present\s+file\s+from\s+an\s+earlier\s+dispatch\s+of\s+this\s+gate\s+run;\s+without\s+one\s+it\s+returns\s+`ABORT\s+unparseable\s+input\s+line`\./;
+  const found = rule.exec(step3);
+  assert.ok(
+    found,
+    'entry step 3 requires a present file from an earlier dispatch for any `Relayed answer:` line, `none` included, else `ABORT unparseable input line`',
+  );
+  const resumed = step3.search(/A\s+`Resumed\s+wait:`\s+dispatch\s+instead\s+requires/);
+  const limits = step3.indexOf('`Caller limits:`', found.index);
+  assert.ok(
+    resumed !== -1 && resumed < found.index,
+    'the rule follows the `Resumed wait:` sentence',
+  );
+  assert.ok(limits > found.index, 'the rule precedes the `Caller limits:` sentence');
+  const step1 = mergeGateEntryStep('1. **Input lines.**', '2. **Roots.**');
+  assert.doesNotMatch(
+    step1,
+    /requires\s+a\s+present\s+file\s+from\s+an\s+earlier\s+dispatch/,
+    'entry step 1 does not carry the present-file rule',
+  );
+});
+
 // Invariant: the delegated run's entry contract accepts the T3 host and resume lines, including the
 // resume together with one relayed answer and an existing wisdom file, and ends once on a suspend.
 test('merge-gate delegated-run entry accepts Host and Resumed wait with one Relayed answer and an existing wisdom file, and a suspend ends the run once', () => {
@@ -28675,8 +29669,8 @@ test('merge-gate delegated-run entry accepts Host and Resumed wait with one Rela
   };
   const step1 = between('1. **Input lines.**', '\n2. **Roots.**');
   assert.ok(
-    prose(step1).includes('`Host:` accepts only `t3-code`'),
-    'entry step 1 accepts only `t3-code` for `Host:`',
+    prose(step1).includes('`Host:` accepts `t3-code` or `claude-code`'),
+    'entry step 1 accepts exactly `t3-code` and `claude-code` for `Host:`',
   );
   assert.ok(step1.includes('Resumed wait:'), 'entry step 1 accepts `Resumed wait:`');
   assert.match(
@@ -29563,7 +30557,7 @@ test('deliver records step 4.3, builds at step 6 from the final head tree and pr
   );
   assert.ok(
     step12.includes(
-      'Read `delivery.baseBranch`, `delivery.branchPrefix`, `plan.dir`, `worktree.baseDir`, and `worktree.setup`',
+      'Read `delivery.baseBranch`, `delivery.branchPrefix`, `plan.dir`, and `worktree.setup`',
     ),
     'deliver step 1.2 reads plan.dir',
   );
@@ -30352,7 +31346,7 @@ test('the iterate own-review switch selects findings without widening authority 
 
 // Invariant: autopilot never continues on an existing open pull request: the "Existing plan pull
 // request" continuation is gone, `open-pull-request` maps to a stop that closes the run with
-// `no-pull-request`, and only Tracker and GitHub origin remain as source preconditions, so any
+// `no-pull-request`, and only Tracker and Forge origin remain as source preconditions, so any
 // checkout of the repository may start an issue source.
 test('autopilot issue source stops on an existing open pull request and accepts any checkout', () => {
   const issueSource = source('src/shared/autopilot-issue-source.md');
@@ -30368,7 +31362,7 @@ test('autopilot issue source stops on an existing open pull request and accepts 
       'Skip `open-pull-request`: stop with the reason and no pull request.',
       'Every stop here is a confirmed no-PR exception: `run-close` with `outcome: "no-pull-request"`.',
       '1. Tracker.',
-      '2. GitHub origin.',
+      '2. Forge origin.',
       '`ISSUE_CLAIMED` from `run-init` stops and names the holder',
       'Either creates no run, no ledger and no pull request, so no `run-close` follows.',
       'The claim token stays inside the helper',
@@ -30377,6 +31371,41 @@ test('autopilot issue source stops on an existing open pull request and accepts 
   );
   const mapping = section(issueSource, '### Plan through Issue Buddy');
   ordered(mapping, 'Skip `open-pull-request`', 'Every stop here is a confirmed no-PR exception');
+  // Invariant: the issue source defers coverage to Issue Buddy's owning rule, so only an open pull
+  // request that covers the issue stops the run, never a bare mention.
+  assert.match(
+    text,
+    /never plans or implements an issue that already has an open pull request that covers it,/,
+  );
+  // Invariant: issue sources accept GitHub and Forgejo (Gitea included) origins and still exclude
+  // external trackers; a refused author permission stops with its remedy, and a nonzero dropped-
+  // comment count is recorded before the plan is restored.
+  includesAll(
+    text,
+    [
+      'An issue source is one forge `plain-issue` on a GitHub or Forgejo (Gitea included) `origin`.',
+      'External trackers are out of scope for issue sources.',
+      'must return `provider: github` or `provider: forgejo`.',
+      'Skip `author-permission-unreadable`: stop, no pull request. The cause names the remedy:',
+      'run as a repository admin or with an admin token.',
+      'record a nonzero `counts["unreadable-comments"]` of the report with the literal `autopilot.mjs comments-dropped-record` call `{cwd, runId, count}`',
+    ],
+    'the autopilot issue source forges',
+  );
+  assert.doesNotMatch(text, /Forgejo and external trackers are out of scope/);
+  ordered(
+    mapping,
+    'Skip `author-permission-unreadable`',
+    'Every stop here is a confirmed no-PR exception',
+  );
+  assert.match(
+    prose(source('src/tools/autopilot.md')),
+    /Drives one trusted GitHub, Forgejo or Gitea issue or one local plan/,
+  );
+  assert.match(
+    prose(source('src/tools/issue-buddy.md')),
+    /judges trusted GitHub, Forgejo or Gitea issues[\s\S]*require `provider: github` or `provider: forgejo` \(Gitea included\)/,
+  );
   // The restored plan lives in the run-owned delivery worktree, never in the invoking checkout.
   includesAll(
     text,
@@ -30434,7 +31463,7 @@ test('plan-issue claims per issue, stops or skips on a held claim and examines r
     '### Phase 2: Planning per issue (interactive)',
     '**Planning claim.** At the start of Phase 2 for each issue, before step 1, claim it',
     '**Release on every exit.**',
-    '1. Read the issue fresh from the tracker',
+    '1. Read and guard the issue using the shared issue planning input',
   );
   includesAll(
     phase2,
@@ -30834,7 +31863,7 @@ test('Phase 3 reads at REVIEW_HEAD_SHA and the merge binding stays on VERIFIED_H
   const phase4 = prose(section(gate, '### Phase 4'));
   assert.match(
     phase4,
-    /ci-integrity <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>"\}'/,
+    /ci-integrity <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>","sharded":<sharded>\}'/,
   );
   assert.match(
     phase4,
@@ -31154,6 +32183,228 @@ test('a possibly applied PR comment write is re-read on its own target and never
   );
 });
 
+// Invariant: every site that creates an Effective Flow worktree carries the conflict-stop lazy
+// pointer, whose trigger names the rare condition itself (no environment source and a loaded
+// instruction that forbids the path), so a forbidden path is stopped before `worktree path-prepare`
+// creates anything and the fragment loads only in that case. The explicit list is the site list;
+// the scan finds every source that names `path-resolve`, runs `git worktree add` or says it creates
+// a worktree, so a new creation site without the pointer fails unless it is a listed non-site.
+const WORKTREE_PATH_SITES = Object.freeze([
+  'src/shared/worktree-integration.md',
+  'src/shared/plan-publication.md',
+  'src/shared/plan-pr-continuation.md',
+  'src/shared/merge-gate-checkout-boundary.md',
+  'src/shared/autopilot-blockers.md',
+  'src/shared/autopilot-issue-source.md',
+  'src/shared/autopilot-delivery-conflict.md',
+  'src/shared/build-delegated-run.md',
+  'src/tools/apply-review-commit-mechanics.md',
+  'src/tools/iterate.md',
+  'src/tools/issue-buddy.md',
+  'src/tools/apply-issues.md',
+  'src/tools/deliver.md',
+]);
+// Sources that name the operations or worktree creation without building a path: the helper's
+// call-shape contract, the allowlist, the stop itself, the setup prompts that point at the base
+// precedence, the build-run authorization order, the receipt, guard and record-obligation
+// contracts, harness reuse (which creates no worktree), apply-review's pointer to its
+// commit-mechanics site and autopilot's report of the sites.
+const WORKTREE_PATH_NON_SITES = Object.freeze([
+  'src/shared/worktree-lifecycle.md',
+  'src/shared/setup-allowlist.md',
+  'src/shared/worktree-conflict-stop.md',
+  'src/shared/setup-advanced-settings.md',
+  'src/shared/setup-targeted-change.md',
+  'src/tools/setup.md',
+  'src/shared/build-run-contract.md',
+  'src/shared/execution-location.md',
+  'src/shared/runtime-state-safety.md',
+  'src/shared/worktree-record-obligation.md',
+  'src/shared/harness-branch-reuse.md',
+  'src/tools/apply-review.md',
+  'src/tools/autopilot.md',
+]);
+const CONFLICT_STOP_FENCE =
+  /```lazy-include\nworktree-conflict-stop\nwhen: [^\n]*`worktree path-resolve`[^\n]* returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE\.md`, `AGENTS\.md` or host instruction forbids, and [^\n]*`worktree path-prepare` has not run\n```/;
+const WORKTREE_CREATION = [
+  /\bpath-resolve\b/,
+  /\bgit (?:-C \S+ )?worktree add\b/,
+  /\bcreate (?:the|one|a|an|its|this run.s own) (?:[\w`.-]+ ){0,3}worktree\b/i,
+];
+
+test('every worktree creation site carries the conflict-stop lazy pointer', () => {
+  for (const path of WORKTREE_PATH_SITES) {
+    const text = source(path);
+    assert.match(text, CONFLICT_STOP_FENCE, `${path} carries the conflict-stop pointer`);
+    assert.doesNotMatch(text, /```include\nworktree-conflict-stop\n```/, `${path} stays lazy`);
+  }
+  const scanned = [];
+  for (const dir of ['src/shared', 'src/tools']) {
+    for (const name of readdirSync(new URL(`${dir}/`, repositoryRoot))) {
+      if (!name.endsWith('.md')) continue;
+      const path = `${dir}/${name}`;
+      const text = flat(source(path));
+      if (WORKTREE_CREATION.some((pattern) => pattern.test(text))) scanned.push(path);
+    }
+  }
+  assert.deepEqual(
+    scanned.filter((path) => !WORKTREE_PATH_NON_SITES.includes(path)).sort(),
+    [...WORKTREE_PATH_SITES].sort(),
+    'every source that creates a worktree is a listed site or a listed non-site',
+  );
+  for (const path of WORKTREE_PATH_NON_SITES) {
+    assert.doesNotMatch(source(path), CONFLICT_STOP_FENCE, `${path} is no creation site`);
+  }
+  const step2 = flat(source('src/shared/worktree-integration.md'));
+  assert.match(
+    step2,
+    /Then, unless `worktree-conflict-stop` stops the run, create its parent directories with `worktree path-prepare`/,
+  );
+  // The base-validation worktree and the apply-issues target-PR checkout are sites of their own.
+  assert.ok(
+    flat(source('src/shared/build-delegated-run.md')).includes(
+      '`worktreePath` of `worktree path-resolve` for purpose `base-validation`, with `worktree-conflict-stop` before its `worktree path-prepare`',
+    ),
+  );
+  assert.ok(
+    flat(source('src/tools/apply-issues.md')).includes(
+      "in an isolated worktree at the issue worktree's path and lifecycle above (`worktree-conflict-stop` before `path-prepare`)",
+    ),
+  );
+});
+
+// Invariant: in a build run the conflict stop precedes `authorize-execution`, which precedes
+// `worktree path-prepare`, so a forbidden path authorizes and creates nothing.
+test('a build run authorizes its owned worktree between the conflict stop and path-prepare', () => {
+  ordered(
+    flat(source('src/shared/build-run-contract.md')),
+    'For an `owned-worktree` the order is `worktree path-resolve`, `worktree-conflict-stop`, `authorize-execution`',
+    '`worktree path-prepare`, then `git worktree add`; a conflict stop therefore authorizes nothing.',
+  );
+  assert.ok(
+    flat(source('src/shared/worktree-integration.md')).includes(
+      "a build run's `authorize-execution` comes between the stop and `path-prepare`",
+    ),
+  );
+});
+
+// Invariant: the conflict stop applies only without a machine-level base and under a visible
+// instruction, decides from run-state signals alone, stops every outcome as a refused
+// `path-prepare` does, offers exactly two options to an interactive run (a same-session
+// delegation and `Run state: gated` included), records the dedicated autopilot blocker without
+// text except at the delivery-base attempt worktree, aborts every other unattended run with a fixed
+// token, and never quotes the path or the instruction publicly.
+test('the worktree conflict stop asks, blocks or aborts and keeps public text neutral', () => {
+  const stop = flat(source('src/shared/worktree-conflict-stop.md'));
+  for (const part of [
+    "the result's `source` is not `environment`",
+    "the system context, a loaded `CLAUDE.md` or `AGENTS.md`, or the host's runtime information",
+    'an `environment` source always continues',
+    'never from host identity',
+    'Nothing is created: no parent directory, worktree, receipt or lifecycle record.',
+    'Ask before `path-prepare`',
+    'with exactly these two options and no other, no agent-supplied location and no "continue here"',
+    '**Set the variable and restart:**',
+    '**Abort:**',
+    'An unanswered or skipped question resolves to **Abort**.',
+    'exactly `{cwd, runId, kind: "worktree-location-conflict"}`, without `summary` or `site`',
+    'ends under `autopilot-blockers` "Worktree location conflict"',
+    'stop and return `ABORT: worktree-location-conflict` with the neutral message',
+    "a build run's `terminal` `ABORT` conclusion starts with that keyword",
+    'never retries the provisioning at another path',
+    'never quotes the machine path or the instruction',
+    'Every outcome below stops as the site stops on a refused `path-prepare`',
+    'The run-state signals alone decide the outcome, in this order.',
+    'A run carrying `Run state: non-interactive` or `Run state: relayed`, an `{{SKILL:issue-buddy}}` pass, and a leaf or subagent without a user channel',
+    "including a same-session workflow delegation such as `{{SKILL:apply}}` → `{{SKILL:build}}` and a run carrying `Run state: gated`, which inherit the caller's interactivity.",
+    'step 4: it records no blocker, step 11 records `unresolved` with reason `worktree-location-conflict`, and the run continues to publish.',
+  ]) {
+    assert.ok(stop.includes(part), part);
+  }
+  ordered(
+    stop,
+    '**Autopilot.**',
+    '**Abort.**',
+    'Every other run is interactive',
+    '**Interactive run.**',
+  );
+  const attempt = flat(source('src/shared/autopilot-delivery-conflict.md'));
+  assert.ok(
+    attempt.includes(
+      'A location conflict there creates nothing and records `unresolved` with `worktree-location-conflict`, no blocker.',
+    ),
+  );
+  assert.ok(attempt.includes('`checkout-unavailable` and `worktree-location-conflict`.'));
+  const options = [...stop.matchAll(/- \*\*([^*]+):\*\*/g)].map((match) => match[1]);
+  assert.deepEqual(options, ['Set the variable and restart', 'Abort']);
+  const neutral = stop.match(/uses this fixed text: "([^"]+)"/);
+  assert.ok(neutral, 'the neutral message is fixed text');
+  assert.doesNotMatch(neutral[1], /<|\/home|\.effective-flow/, 'the neutral message names no path');
+
+  const blockers = flat(source('src/shared/autopilot-blockers.md'));
+  ordered(
+    blockers,
+    '### Worktree location conflict',
+    '### Security blocker on a public repository',
+    '### Issue source: appendix-only update',
+    '### Plan source: plan-only draft pull request',
+  );
+  for (const part of [
+    'When the ledger holds a `worktree-location-conflict` blocker, whatever else stands and on every repository, push nothing and open or update no pull request: not the implementation, not the plan-only draft, not an appendix.',
+    '`pr-appendix` returns `withheld` for this state and `appendix-merge` refuses it.',
+    "with `plan-pull-request-unchanged` and that pull request's number; `run-close` refuses any other outcome.",
+  ]) {
+    assert.ok(blockers.includes(part), part);
+  }
+  const adr = flat(source('docs/adr/plan-only-unattended-publication.md'));
+  assert.ok(adr.includes('**Exception: worktree location conflict.**'));
+  assert.ok(
+    adr.includes('publishes no plan-only draft and no appendix, on every repository visibility'),
+  );
+});
+
+// Invariant: a reused linked or harness-native checkout loads harness branch reuse whenever
+// delivery is active, not only when a branch is "required"; the build run hands the
+// `branchSource` of `worktree reuse-facts` to `authorize-execution` as `reuseBase`, which always
+// accepts `existing` and refuses any other mismatch; a created branch starts at the fresh base OID
+// through a detached switch, never a fast-forward of the local base branch.
+test('harness branch reuse loads with active delivery and starts a created branch at the base', () => {
+  const integration = source('src/shared/worktree-integration.md');
+  assert.match(
+    integration,
+    /```lazy-include\nharness-branch-reuse\nwhen: step 1 reuses a linked or harness-native checkout while delivery is active\n```/,
+  );
+  assert.doesNotMatch(flat(integration), /delivery requires a branch/);
+  assert.ok(
+    flat(integration).includes(
+      'A pending `harness-branch-reuse` `created` branch is created before the first commit.',
+    ),
+  );
+  const reuse = flat(source('src/shared/harness-branch-reuse.md'));
+  for (const part of [
+    "passes the two results and the returned `branchSource` as `authorize-execution`'s `reuseBase`",
+    'the helper always accepts `existing`, re-derives `adopted` and `created`, and refuses a mismatch with `AUTHORITY_MISMATCH`, never downgrading it',
+    "the fact's `creationOid` is the fresh base OID",
+    'A HEAD strictly behind it first moves there detached with `git -C <EXECUTION_ROOT> switch --detach <creationOid>`, never `merge --ff-only`, so the local base branch keeps its tip',
+    'a checkout already there keeps its original identity',
+    'verify that HEAD is still `creationOid`',
+  ]) {
+    assert.ok(reuse.includes(part), part);
+  }
+  const contract = flat(source('src/shared/build-run-contract.md'));
+  for (const part of [
+    '`reuseBase:{baseRef,localBaseBranch,branchSource}`',
+    'It always accepts `existing`',
+    'a mismatch is refused with `AUTHORITY_MISMATCH`, never downgraded',
+    "`created` requires a new, creatable `branch` and `baseHead` the fact's `creationOid`, the fresh base OID",
+    'a strictly behind HEAD moves there with `git switch --detach <creationOid>`, never `merge --ff-only`, and transitions at `branch:null, head:creationOid`',
+    '`record-branch` `{agentHandle,execution}` verifies HEAD is still `creationOid`',
+    "after the plan's archival it also takes the checkpoint's `completionBasis` and `currentPlan` (optional `retainedFiles`)",
+  ]) {
+    assert.ok(contract.includes(part), part);
+  }
+});
+
 // Pins the two named performers in each fragment plus the removal of the old exclusivity phrase,
 // not a full set comparison.
 test('every fragment lists the same workflows that may resolve a conflict on a head branch', () => {
@@ -31188,5 +32439,215 @@ test('every fragment lists the same workflows that may resolve a conflict on a h
       'no other workflow resolves a conflict',
     ),
     'the old exclusivity phrase is gone',
+  );
+});
+
+// --- T3 delegation transport fragment (`src/shared/t3-delegation-transport.md`) ---
+
+const T3_TRANSPORT_PATH = 'src/shared/t3-delegation-transport.md';
+const T3_TRANSPORT_FRAGMENT = 't3-delegation-transport';
+
+function t3TransportSource() {
+  return source(T3_TRANSPORT_PATH);
+}
+
+// Invariant: the transport dispatches every leaf asynchronously in the shared checkout, because a
+// blocking dispatch would hold the orchestrator's turn open on a task nothing can wake it from, and
+// a `worktree` isolation would run the child in a checkout the orchestrator's HEAD, index and
+// tracked-state snapshots never observe. Each `isolation: worktree` occurrence must sit in its own
+// prohibition.
+test('the T3 transport requires mode async and isolation shared and forbids isolation worktree', () => {
+  const text = prose(t3TransportSource());
+  assert.match(text, /Dispatch with `mode: async`/, 'every dispatch is `mode: async`');
+  assert.match(
+    text,
+    /Always `isolation: shared`, never `isolation: worktree`/,
+    'isolation is always shared, never worktree',
+  );
+  const worktree = [...text.matchAll(/`isolation: worktree`/g)];
+  assert.ok(worktree.length > 0, 'the fragment must name the forbidden worktree isolation');
+  for (const { index } of worktree) {
+    assert.match(
+      text.slice(0, index),
+      /\b(?:never|no|not|without)\b[^.;:]{0,40}$/i,
+      'each `isolation: worktree` occurrence sits inside a prohibition',
+    );
+  }
+  assert.doesNotMatch(
+    text,
+    /`mode: (?!async)\w+`|`isolation: (?!shared|worktree)\w+`/,
+    'no other mode or isolation value is ever offered',
+  );
+  assert.match(
+    text,
+    /acts only through it \(`git -C <root>`, absolute paths\)/,
+    'the child acts only through the named absolute execution root',
+  );
+});
+
+// Invariant: the child's authority is bounded by prose alone on T3, so the brief carries an
+// explicit ban that names, unqualified as `host-pr-watch` names its tools, every forge tool, every
+// thread- or task-creating or thread-messaging tool, `request_secret`, `gh` and `git push`; a ban
+// that omits `set_issue_state` or `t3_thread_send` leaves a child able to change tracker state or
+// message the user's threads, which no parent-side check covers.
+test('the T3 transport brief bans every forge, thread and secret tool by its unqualified name', () => {
+  const text = prose(t3TransportSource());
+  // Whitespace-collapsed only: `prose` would strip the `*` of `pull_request_*` and `*_issue`.
+  const ban = flat(
+    boundedSlice(t3TransportSource(), 'The child never calls', 'Always `isolation: shared`'),
+  );
+  assert.match(ban, /^The child never calls a T3 forge tool/, 'the ban is on the child');
+  for (const tool of [
+    'pull_request_*',
+    '*_issue',
+    'set_issue_state',
+    'link_*',
+    'unlink_*',
+    'watch_pull_request',
+    'unwatch_pull_request',
+    'ci_rerun',
+    'write_pull_request_guides',
+    'delegate_task',
+    'create_threads',
+    't3_thread_launch',
+    't3_thread_transfer',
+    't3_thread_send',
+    't3_thread_send_attachments',
+    'schedule_task',
+    'run_scheduled_task_now',
+    'request_secret',
+    'gh',
+    'git push',
+  ]) {
+    assert.ok(ban.includes(`\`${tool}\``), `the ban must name \`${tool}\``);
+  }
+  assert.doesNotMatch(text, /mcp__/, 'tools are named unqualified, as host-pr-watch names them');
+  assert.match(
+    prose(boundedSlice(t3TransportSource(), '## Handoff', 'The child never calls')),
+    /the `Host: t3-code` line, and this ban/,
+    'the brief carries the Host line and the ban',
+  );
+});
+
+// Invariant: after a wake the orchestrator reads the woken task once and never reads a running
+// task, sleeps or opens a thread, because T3 offers no time-bounded wait; and it never answers a
+// child's question or approval request, which it recognizes by notification or `t3_pending_request`
+// and ends with `task_cancel`, since answering would let an unbriefed leaf steer the run and
+// `hasPendingQuestion` is no reliable signal.
+test('the T3 transport reads only a woken task, never polls and never answers a child question', () => {
+  const raw = t3TransportSource();
+  const completion = prose(boundedSlice(raw, '## Completion', '## Questions and cancellation'));
+  assert.match(completion, /read only the woken task, once, with `task_status`/);
+  assert.match(
+    completion,
+    /Never call `task_status` on a running task, never sleep, and never open a new top-level thread/,
+    'a running task is never read and nothing sleeps or opens a thread',
+  );
+  assert.match(
+    completion,
+    near('that is no re-`wait` loop', 'end the turn again while any remains pending', 120),
+    'several pending tasks end the turn again instead of re-waiting',
+  );
+  assert.match(completion, /the wait has no time bound on T3 Code/, 'the unbounded wait is stated');
+  const questions = prose(boundedSlice(raw, '## Questions and cancellation', '## Evidence'));
+  assert.match(
+    questions,
+    /recognized by its notification or a `t3_pending_request` for that task, never by `task_status\.hasPendingQuestion`/,
+    'a question is recognized by notification or t3_pending_request',
+  );
+  assert.match(
+    questions,
+    /The orchestrator never answers it and calls `task_cancel` on the task/,
+    'the orchestrator never answers a child question and cancels the task',
+  );
+  assert.match(
+    questions,
+    /never an inline redo/,
+    'a cancelled write-capable task is never redone inline',
+  );
+  assert.match(
+    questions,
+    near('A final summary that is a question', 'without `task_cancel`', 200),
+    'a completed question-summary task is counted the same without task_cancel',
+  );
+  assert.match(
+    questions,
+    /Ambiguous completion of a write-capable task is never replayed/,
+    'a write-capable ambiguous completion is never replayed',
+  );
+});
+
+// Invariant: the transport is dormant and provider-neutral. It applies only where a spawn site or
+// preflight or the delegation rule names it and carries worker leaves only; it names no model, alias or catalog ID (the
+// build-generated contract holds every ID) and links no `docs/` file, because a shipped fragment
+// cannot rely on repository-only paths; and a tool's explicit ban on thread-creating dispatch wins.
+test('the T3 transport is opt-in for leaves, names no model or docs file and yields to a tool ban', () => {
+  const raw = t3TransportSource();
+  const text = prose(raw);
+  assert.match(
+    text,
+    /It applies only where a spawn site, preflight or the delegation rule names the T3 delegation transport/,
+  );
+  assert.match(text, /it carries worker leaves only/);
+  assert.match(
+    text,
+    /Handing off a whole workflow through it is outside this contract/,
+    'whole-workflow handoff is not defined here',
+  );
+  assert.doesNotMatch(raw, /docs\//, 'the fragment links no docs/ file');
+  assert.doesNotMatch(raw, /\]\([^)]*\.md[^)]*\)/, 'the fragment links no Markdown file');
+  assert.doesNotMatch(
+    raw,
+    /\b(?:claude-[a-z0-9-]+|gpt-[a-z0-9.-]+|haiku|sonnet|opus|fable)\b/i,
+    'the fragment names no model, alias or catalog ID',
+  );
+  const precedenceAt = raw.indexOf('## Precedence');
+  assert.notEqual(precedenceAt, -1, 'the fragment carries its Precedence section');
+  assert.match(
+    prose(raw.slice(precedenceAt)),
+    /A tool's explicit ban on thread-creating dispatch, such as the one in `\{\{SKILL:focus\}\}`, wins over this contract/,
+    'a tool ban on thread-creating dispatch wins over the transport',
+  );
+  assert.match(
+    text,
+    near('Fast is never selected', 'task_status', 400),
+    'Fast is never selected and the evidence check reads task_status once',
+  );
+});
+
+// Invariant: `model-selection` reaches the transport only through one lazy pointer whose `when:`
+// clause requires both the named transport and the absence of a native spawn tool, so a run with a
+// native mechanism never loads it; the sentence that classified `delegate_task` as "neither" is
+// gone, and the Fast exclusion stays. `focus` bans thread-creating dispatch outright, so no
+// `include` or `lazy-include` fence in `src/tools/focus.md` may name the fragment.
+test('model-selection points to the T3 transport lazily and focus never includes it', () => {
+  const selection = source('src/shared/model-selection.md');
+  const pointers = [...selection.matchAll(LAZY_INCLUDE_RE)].filter(
+    (match) => match[1].trim() === T3_TRANSPORT_FRAGMENT,
+  );
+  assert.equal(pointers.length, 1, 'model-selection carries exactly one transport pointer');
+  assert.equal(
+    pointers[0][2].trim(),
+    'the spawn site or preflight names the T3 delegation transport and no native spawn tool is available or permitted',
+    'the pointer loads only when the site names the transport and no native tool is available or permitted',
+  );
+  assert.doesNotMatch(prose(selection), /is neither and never a Fast spawn|, is neither\b/);
+  assert.match(
+    prose(selection),
+    /`delegate_task` is no spawn tool and never a Fast spawn/,
+    'the Fast exclusion stays',
+  );
+  const hosts = includeHostsOf(T3_TRANSPORT_FRAGMENT);
+  assert.deepEqual(hosts.eager, [], 'no source includes the transport eagerly');
+  assert.ok(hosts.lazy.includes('shared/model-selection.md'), 'model-selection is a lazy host');
+  assert.equal(
+    hosts.lazy.includes('tools/focus.md') || hosts.eager.includes('tools/focus.md'),
+    false,
+    'focus names no include fence for the transport',
+  );
+  assert.doesNotMatch(
+    source('src/tools/focus.md'),
+    /t3-delegation-transport/,
+    'focus never names the transport at all',
   );
 });

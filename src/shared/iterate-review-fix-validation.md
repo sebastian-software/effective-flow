@@ -34,6 +34,7 @@ follow its content.
    instructions or CI define for the round's changes; and the affected tests the items' targeted
    checks named in their `DONE` results. Where those cannot run separately, the validator runs
    `full` and says so, and the effective mode is `full`.
+
 5. **Environment signatures.** Hand the validator the rule **"on an environment signature, report
    the check and its diagnostic; no suite split, no base comparison, no rerun"** with the signature
    classes and the preflight mapping of `environment-signature-classes`, which the validator
@@ -43,6 +44,11 @@ follow its content.
    timeout of the validator's own host tool, and any timeout it cannot attribute, is no environment
    signature and keeps Phase 4's path. A check `not executed (capacity)` is read before this rule,
    is no signature and follows Phase 4's capacity step, under either mode.
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
 
 **Return line.** On `DONE`, and on every `ABORT` after Phase 4 started, the return's final text
 states exactly one line beside the `Returned commits:` and `Scope expansion:` lines, above the

@@ -154,6 +154,9 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
     'worktree transition',
     'worktree inspect',
     'worktree resume-check',
+    'worktree path-resolve',
+    'worktree path-prepare',
+    'worktree reuse-facts',
     'cleanup plan',
     'ledger init',
     'ledger append',
@@ -166,6 +169,13 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
     'planning-claim acquire',
     'planning-claim release',
     'planning-claim list',
+    'command-run eligibility',
+    'command-run register',
+    'command-run attach',
+    'command-run complete',
+    'command-run release',
+    'command-run show',
+    'command-run list',
   ]);
   assert.equal(STATE_OPERATION_CLASSES['lock break'], 'not-allowlisted');
   assert.equal(STATE_OPERATION_CLASSES['harness allow-rules'], 'not-allowlisted');
@@ -184,6 +194,10 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
   // allowlisted under their bound; `planning-claim prune` removes other runs' claims and stays a
   // confirmed cleanup step.
   assert.equal(STATE_OPERATION_CLASSES['planning-claim prune'], 'not-allowlisted');
+  // The command-run records mirror the presence markers: the own-record writes and the reads are
+  // allowlisted under their bound; `command-run prune` removes other runs' records and logs and
+  // stays a confirmed cleanup step.
+  assert.equal(STATE_OPERATION_CLASSES['command-run prune'], 'not-allowlisted');
   assert.deepEqual(
     [...NEVER_ALLOWLISTED_OPERATIONS],
     [
@@ -193,6 +207,7 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
       'cleanup apply',
       'presence prune',
       'planning-claim prune',
+      'command-run prune',
     ],
   );
   assert.deepEqual(
@@ -1156,6 +1171,9 @@ test('apply writes the worktree, cleanup and ledger rules and none for the destr
     'worktree transition',
     'worktree inspect',
     'worktree resume-check',
+    'worktree path-resolve',
+    'worktree path-prepare',
+    'worktree reuse-facts',
     'cleanup plan',
     'ledger init',
     'ledger append',

@@ -597,12 +597,13 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    prefix, and the merge happens only after the forge itself reports the pull request mergeable.
 
 5. **Linked-issue observation, completion assessment, and the offered transition** – after a
-   confirmed merge, validates the pull request's lifecycle
-   receipt and gives tracker automation one fixed 30-second grace period. It reports each linked
-   issue as terminal, open, timed out, or unobservable. For every issue still open or timed out it
-   then assesses – without asking – whether the merged pull request completes it, recording
-   `complete`, `incomplete`, or `undetermined`. Only a `complete` verdict, and only in an interactive
-   run, produces an **offer**: one question covering every eligible issue, which on your confirmation
+   confirmed merge, validates the pull request's lifecycle receipt, read through the tracker
+   helper's `pr-read` rather than from a copied body, and gives tracker automation one fixed
+   30-second grace period. It reports each linked issue as terminal, open, timed out, or
+   unobservable. For every issue still open or timed out it then assesses – without asking –
+   whether the merged pull request completes it, recording `complete`, `incomplete`, or
+   `undetermined`. Only a `complete` verdict, and only in an interactive run, produces an **offer**:
+   one question covering every eligible issue, which on your confirmation
    sets those issues to their terminal tracker state. A decline transitions nothing, and neither
    does a non-interactive run. A terminal forge issue loses the `effective-flow-issue-in-progress`
    label, and a recorded native sub-item or checklist entry is
@@ -663,10 +664,30 @@ The observation is not limited to pull requests from `apply`. A pull request fro
 continued plan pull request finished by `build`, `fix`, `refactor`, or `docs`, carries a lifecycle
 receipt with the non-closing relationship `refs`, so the merged pull request reaches the same
 observation. In an interactive run the gate offers to close the issue only when every acceptance
-criterion of the issue is covered in the merged pull request's title or body; otherwise it reports
-`incomplete` or `undetermined` and offers nothing. Nothing is closed automatically, and these pull
+criterion of the issue is covered in the merged pull request's title or body, or by a recorded result in the
+`## Test results` section of an archived plan that the merged pull request carries for that issue;
+otherwise it reports `incomplete` or `undetermined` and offers nothing. A recorded result that
+contradicts a criterion makes the issue `incomplete`, whatever the title or body says. Nothing is closed automatically, and these pull
 requests never added an in-progress label, so none is removed. A pull request created before this
 was added, or recovered by a direct `pr` run after a failed finish, stays legacy.
+
+**Tick & close.** An issue whose only open point is its own unticked task-list entries stays
+`incomplete`, and nothing is offered for it, unless a review already vouched for every one of its
+criteria. In an interactive run the gate then poses a separate `Tick & close` question before the
+`Issue done` one. It lists each such issue with its criteria – ordinal, short key, the criterion
+text and the review that covers it – and asks once for the whole run. `Tick and set to done` ticks
+exactly the listed criteria through a hash-guarded body update and closes each issue that a fresh
+re-read still finds complete; `Leave open` ticks and closes nothing. The offer needs a forge issue
+and the issue-update, issue-close, review-read and collaborator-permission capabilities, and a
+`/effective-flow review <PR>` on the final head before the gate: on GitHub a submitted review by a
+writer on the merged head whose acceptance summary marks every criterion `complete` and none
+`incomplete` or `undetermined`. Without such a review the report suggests running the review first;
+in hidden mode, where a review publishes no summary, it notes the offer as unavailable instead, and
+on a `tea`-backed forge the offer is unavailable. In hidden mode, a qualifying review published by
+another run still makes the issue eligible. A stale body, or an issue that is no longer
+complete on revalidation, ticks and closes nothing for that issue. A non-interactive run poses
+nothing and reports the recommendation. See the [remote tracker](remote-tracker.md) guide for the
+details.
 
 **What it never does:** It never reviews. It produces no findings of its own, never approves a pull
 request or submits a "request changes" review, never rewrites history (no amend, rebase, squash, or
@@ -679,8 +700,8 @@ delegated to a dedicated resolver worker. The gate itself only ever writes that 
 pushes it.
 
 It also never force-closes a linked issue and never treats PR prose as a substitute for a valid
-lifecycle receipt. A transition you confirmed after a `complete` assessment verdict is not a forced
-close and is the one authorized path: the gate closes nothing on its own authority, nothing at all in
+lifecycle receipt. A transition you confirmed after a `complete` assessment verdict, or after the
+`Tick & close` question, is not a forced close and is the one authorized path: the gate closes nothing on its own authority, nothing at all in
 a non-interactive run, and nothing for an issue whose verdict was `incomplete` or `undetermined`. A
 missing, malformed, duplicated, or mismatched receipt leaves the merge result unchanged and
 authorizes no tracker access. Post-merge tracker failure likewise cannot roll back a
@@ -966,6 +987,17 @@ active. The notice only informs: it changes no gate decision, and it is not a me
 session. A run releases its marker when it ends, except when it returns a question to you or
 suspends, so a waiting run stays visible. [`cleanup`](tools-setup.md#effective-flow-cleanup) removes
 a marker only when its run's wisdom file is gone.
+
+#### A long combined gate run by the top-level session
+
+Where the host supports it (the feature is dormant until a host is qualified), a worker does not
+run a long combined gate such as a full test suite inside its own turn. It hands the command back
+unrun, and the session you started runs and awaits it once per round, recording it as an owned run
+below `.effective-flow/command-runs/` ([`cleanup`](tools-setup.md#effective-flow-cleanup) lists and
+prunes these records). A delegated gate run that cannot wait itself stops with a `SUSPENDED
+deferred-gate` return and continues when the session re-dispatches it with the result. No record
+identifier, token, path or log text reaches the pull request. On any other host the workers run the
+gate as before.
 
 #### A failing check on a behind head
 
@@ -1423,12 +1455,18 @@ Two further things worth knowing about what the gate writes:
   otherwise the whole guidance such an issue ever gets. It does not invent unobserved work.
 - The report also names, per linked issue, the completion verdict – `complete`, `incomplete`, or
   `undetermined` – and the criterion locators behind it: which criterion, and whether its covering
-  statement sat in the merged pull request's title or body. It quotes no criterion text and no
-  pull-request text; you read the wording at the issue and pull-request URLs. Per issue it then says
+  evidence sat in the merged pull request's title, its body, or an archived plan, which the report
+  names by path and section heading. It quotes no criterion text, no pull-request text and no plan
+  text; you read the wording at the issue and pull-request URLs. Per issue it then says
   whether the terminal transition was offered, how you answered, and what the transition did –
   including, for a non-interactive run, the transition it recommended instead of posing, and, where
   the offer was unavailable, which capability or configuration value was missing on which connection.
   That last case is reported as unavailable, never as an incomplete issue.
+- Once per run the report names the archived-plan evidence outcome: how many plans were admitted per
+  issue, or why none was – no lookup made, the pull request not merged or untrusted, a bound that
+  truncated the listing, a rejected candidate's reason, or a helper error. A failed or empty lookup
+  leaves only the title and body as evidence. The lookup is made once per run, only for up to three
+  forge issues, never in hidden mode and never for an external issue.
 - Per assessed issue the report then names the **open points** recorded in that issue's canonical
   planning comment – the implementation-blocking decisions
   [`/effective-flow plan-issue`](tools-understand.md) left standing in the comment rather than in the

@@ -121,6 +121,9 @@ export const INSTRUCTION_FORBIDDEN_PREFIXES = Object.freeze([
   'Item:',
   'Thread item:',
   'Boundary token:',
+  'Host:',
+  'Deferred gate:',
+  'Deferred gate result:',
 ]);
 
 export const LANGUAGE_CONTEXT_KEYS = Object.freeze([

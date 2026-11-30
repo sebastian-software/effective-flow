@@ -364,7 +364,16 @@ test('portable output contains only base workers and no native profile represent
       const contract = JSON.parse(content);
       assert.deepEqual(
         Object.keys(contract).sort(),
-        ['schemaVersion', 'target', 'mappings', 'panelModels', 'roles', 'sites', 'fast'].sort(),
+        [
+          'schemaVersion',
+          'target',
+          'mappings',
+          'panelModels',
+          'roles',
+          'sites',
+          'fast',
+          't3Pins',
+        ].sort(),
       );
       assert.equal(contract.schemaVersion, 1);
       assert.equal(contract.target, 'portable');
@@ -378,7 +387,13 @@ test('portable output contains only base workers and no native profile represent
           'refactor/initial-implementation',
         ],
       });
-      providerContent = JSON.stringify({ ...contract, mappings: {}, panelModels: {}, fast: {} });
+      providerContent = JSON.stringify({
+        ...contract,
+        mappings: {},
+        panelModels: {},
+        fast: {},
+        t3Pins: {},
+      });
     }
     assert.deepEqual(
       findProviderModelNames(providerContent, {
@@ -509,9 +524,10 @@ test('the pilot fragments render their own build target and measure portable run
 // merge-conflict resolver, and the unsupported-environment pointers and forbidden substitutes in the
 // code validator, test writer and merge-conflict resolver, and build's targeted scope, the shared
 // environment-signature classes and the failure-attribution pointer in the code validator and the
-// merge-conflict resolver, their capacity-refusal classification and reporting, and the
-// project-routing skill-source paragraph in every worker embedding it, and the worker-git-history
-// ban in every write-capable worker except the merge-conflict resolver;
+// merge-conflict resolver, their capacity-refusal classification and reporting, and the project-routing skill-source paragraph in every worker embedding it,
+// and the worker-git-history ban in every write-capable worker except the merge-conflict resolver,
+// and the deferred-gate-return pointers in the code validator, merge-conflict resolver and test
+// writer plus the classify-only pointer in the code validator;
 // any other configuration change or body change fails; the one declared added worker has no
 // base sidecar and any other base-worker membership change fails.
 // The pinned stdout names each delta and exactly the workers showing it.
@@ -541,6 +557,7 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta delegation-mandate-parent-chain-progress: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
       'Expected delta delegation-mandate-conditional-checkpoint: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
       'Expected delta delegation-mandate-triviality-scope: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
+      'Expected delta delegation-mandate-await-commands: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
       'Expected delta generic-product-reviewer-tooling-assignment: effective-flow-generic-product-reviewer\n' +
       'Expected delta generic-product-reviewer-implementation-full-pass: effective-flow-generic-product-reviewer\n' +
       'Expected delta code-validator-conflict-commit-scope: effective-flow-code-validator\n' +
@@ -550,11 +567,15 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta merge-conflict-resolver-forbidden-substitutes: effective-flow-merge-conflict-resolver\n' +
       'Expected delta code-validator-build-validation-budget: effective-flow-code-validator\n' +
       'Expected delta merge-conflict-resolver-environment-signature-classes: effective-flow-merge-conflict-resolver\n' +
+      'Expected delta merge-conflict-resolver-deferred-gate-return: effective-flow-merge-conflict-resolver\n' +
       'Expected delta code-validator-capacity-refusal: effective-flow-code-validator\n' +
       'Expected delta merge-conflict-resolver-capacity-refusal: effective-flow-merge-conflict-resolver\n' +
       'Expected delta project-routing-skill-sources: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-merge-conflict-resolver, effective-flow-test-writer\n' +
       'Expected delta worker-git-history: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-marketing-writer, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
-      'Expected delta code-span-placeholder-pairs: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-merge-conflict-resolver, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n',
+      'Expected delta code-span-placeholder-pairs: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-merge-conflict-resolver, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
+      'Expected delta code-validator-deferred-gate-return: effective-flow-code-validator\n' +
+      'Expected delta code-validator-classify-only: effective-flow-code-validator\n' +
+      'Expected delta test-writer-deferred-gate-return: effective-flow-test-writer\n',
   );
 });
 
@@ -905,6 +926,41 @@ test('model-tier mapping, agent tier and spawn-site errors fail before swap', ()
     'foreign-provider-model-name',
     (checkout) => appendFileSync(join(checkout, 'src/tools/version.md'), '\nPrefer sonnet.\n'),
     /foreign provider-model guard: codex file effective-flow\/tools\/version\.md names sonnet/,
+  );
+});
+
+// Invariant: T3_MODEL_PINS pins exactly the Claude aliases the build derives from the tier mappings
+// and the panel allowlist, so a missing pin, an unused pin and a value that is no catalog ID fail
+// before swap; and a pinned catalog ID is a provider name, so one placed in shipped prose fails the
+// build's provider-name guard like the alias it pins, instead of leaking a model into a tool.
+test('a missing, unused or invalid T3 pin and a pinned catalog ID in prose fail before swap', () => {
+  assertMutatedBuildFails(
+    'missing-t3-pin',
+    (checkout) =>
+      replaceOnce(join(checkout, 'build.mjs'), "  fable: 'claude-fable-5-2',\n});", '});'),
+    /T3 model pins miss the Claude alias "fable" \(in T3_MODEL_PINS \(build\.mjs\)\)/,
+  );
+  assertMutatedBuildFails(
+    'unused-t3-pin',
+    (checkout) =>
+      replaceOnce(
+        join(checkout, 'build.mjs'),
+        "  fable: 'claude-fable-5-2',\n});",
+        "  fable: 'claude-fable-5-2',\n  gpt: 'gpt-catalog-1',\n});",
+      ),
+    /T3 model pin "gpt" names no Claude tier or panel alias/,
+  );
+  assertMutatedBuildFails(
+    'invalid-t3-pin',
+    (checkout) =>
+      replaceOnce(join(checkout, 'build.mjs'), "opus: 'claude-opus-5-5',", "opus: 'claude opus',"),
+    /T3 model pin "opus" holds an invalid catalog ID/,
+  );
+  assertMutatedBuildFails(
+    'pinned-catalog-id-in-prose',
+    (checkout) =>
+      appendFileSync(join(checkout, 'src/tools/version.md'), '\nPrefer claude-sonnet-5-5.\n'),
+    /foreign provider-model guard: codex file effective-flow\/tools\/version\.md names claude-sonnet-5-5/,
   );
 });
 

@@ -112,6 +112,16 @@ when: the handoff carries the line `Failure attribution: base-ci-then-local`
 ```
 
 ```lazy-include
+deferred-gate-return
+when: the handoff carries `Deferred gate: top-level`
+```
+
+```lazy-include
+classify-only-validation
+when: the handoff carries the line `Validation scope: classify-only`
+```
+
+```lazy-include
 validation-environment-unsupported
 when: the project's test entrypoint stopped at its own environment preflight with a report naming a failed check, or a check reported version control unavailable
 ```

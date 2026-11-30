@@ -72,13 +72,17 @@ import {
 import {
   WORK_IN_PROGRESS_PREFIX,
   buildForgejoCommandPlan,
+  normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
 import {
   buildGithubCommandPlan,
+  readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
   buildGithubReviewThreadsPagePlan,
   buildReviewPayload,
+  normalizeGithubChangedFile,
 } from './remote-tracker-github-core.mjs';
+import { classifyPlanText, planSectionsByMeaning, readIssueHeader } from './plan-lint-core.mjs';
 import { lookupThreadLedgerFile, recordThreadLedgerFile } from './remote-tracker-ledger-core.mjs';
 import {
   appendixDigest,
@@ -190,10 +194,13 @@ const REMOTE_OPERATIONS = new Set([
   'pr-read',
   'pr-acceptance-sources',
   'issue-acceptance-criteria',
+  'pr-acceptance-verdicts',
+  'pr-merged-plan-evidence',
   'pr-comments-read',
   'pr-reviews-read',
   'pr-list',
   'pr-status-read',
+  'pr-required-policy-read',
   'pr-checks-wait',
   'pr-draft-classify',
   'pr-create',
@@ -235,6 +242,7 @@ const LOCAL_OPERATIONS = Object.freeze([
   'sf-label-migration-plan',
   'marker-patch',
   'checklist-patch',
+  'task-list-tick',
   'body-hash',
   'issue-lifecycle-receipt-build',
   'issue-lifecycle-receipt-parse',
@@ -327,6 +335,11 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'pr-acceptance-sources': 'pullRequestRead',
   // Its issue reads gate the call; each permission read checks its own capability as it runs.
   'issue-acceptance-criteria': 'issueRead',
+  // Its review read gates the call; its `pr-read` and permission reads check their own.
+  'pr-acceptance-verdicts': 'prReviewsRead',
+  // The composite merged-plan read starts with `pr-read` and pages the pull request's file list
+  // under the same capability; each permission read checks its own capability as it runs.
+  'pr-merged-plan-evidence': 'pullRequestRead',
   'pr-comments-read': 'prCommentsRead',
   // A named entry, never an absent one. The operation gate tests `capabilities[key] === false`, so
   // an operation missing from this table is waved through unprobed on every provider — which for a
@@ -596,6 +609,72 @@ export function parseIssueLifecycleReceipt(body, context = {}) {
   }
   const receipt = normalizeIssueLifecycleReceipt(raw, context);
   return { found: true, version: ISSUE_LIFECYCLE_RECEIPT_VERSION, receipt };
+}
+
+const PR_READ_RECEIPT_CONTEXT_KEYS = Object.freeze(['expectedTarget', 'expectedExternalTool']);
+
+// `pr-read`'s opt-in `receiptContext`: closed, every check optional. It is validated before
+// repository resolution, so a malformed context never costs a runner call. The read repository is
+// always bound, whatever the context says, which is why the context has no repository key.
+function validatePrReadReceiptContext(value) {
+  requireObject(value, 'receiptContext');
+  for (const key of Object.keys(value)) {
+    if (!PR_READ_RECEIPT_CONTEXT_KEYS.includes(key)) {
+      fail('INVALID_PAYLOAD', 'receiptContext carries an unknown key', {
+        field: `receiptContext.${key}`,
+      });
+    }
+  }
+  const { expectedTarget, expectedExternalTool } = value;
+  if (expectedTarget !== undefined && !ISSUE_LIFECYCLE_TARGETS.has(expectedTarget)) {
+    fail('INVALID_PAYLOAD', 'receiptContext.expectedTarget must be forge or external', {
+      field: 'receiptContext.expectedTarget',
+    });
+  }
+  if (expectedExternalTool !== undefined) {
+    if (expectedTarget === 'forge') {
+      fail('INVALID_PAYLOAD', 'receiptContext.expectedExternalTool is not allowed for forge', {
+        field: 'receiptContext.expectedExternalTool',
+      });
+    }
+    lifecycleExternalTool(expectedExternalTool, 'receiptContext.expectedExternalTool');
+  }
+}
+
+// The receipt fields a `pr-read` with `receiptContext` adds, taken from the same raw provider
+// object its record was normalized from, so the body never travels through a caller to the parser.
+// Only the raw statement counts: `normalizeIssue` maps a missing body to `''`, which would turn an
+// unstated body into an empty one. A stated `null` (GitHub's empty description) and `""`
+// (Forgejo's) are both empty; a missing or non-string body, including the `output`-flattened
+// shape, is `unavailable` and carries no hash. A parse failure is a receipt state, never a failed
+// read.
+function prReadReceiptFields(raw, repository, receiptContext) {
+  const stated =
+    raw !== null &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    raw.output === undefined &&
+    Object.hasOwn(raw, 'body') &&
+    (raw.body === null || typeof raw.body === 'string');
+  if (!stated) {
+    return { issueLifecycleReceipt: { state: 'unavailable', reason: 'body-not-stated' } };
+  }
+  const text = raw.body ?? '';
+  const bodySha256 = bodyHash(text);
+  let issueLifecycleReceipt;
+  try {
+    const parsed = parseIssueLifecycleReceipt(text, {
+      ...receiptContext,
+      expectedRepository: repository,
+    });
+    issueLifecycleReceipt = parsed.found
+      ? { state: 'valid', version: parsed.version, receipt: parsed.receipt }
+      : { state: 'absent' };
+  } catch (error) {
+    if (!(error instanceof RemoteTrackerError)) throw error;
+    issueLifecycleReceipt = { state: 'invalid', code: error.code };
+  }
+  return { bodySha256, issueLifecycleReceipt };
 }
 
 export function buildIssueLifecycleReceipt(input, context = {}) {
@@ -1333,7 +1412,11 @@ function repositoryFromInput(input) {
 }
 
 async function resolveRepositoryInput(input, runner) {
-  if (input.repository || input.remote) return repositoryFromInput(input);
+  if (input.repository) return repositoryFromInput(input);
+  // An explicit origin URL classifies exactly as one read from `cwd`: an ambiguous host falls back
+  // to the configured tea logins below, so a caller that already holds the URL (Issue Buddy, plan
+  // publication) resolves a Forgejo origin too.
+  if (input.remote) return classifyOrigin(requireString(input.remote, 'remote'), input, runner);
   const inside = await runner({
     executable: 'git',
     args: ['rev-parse', '--is-inside-work-tree'],
@@ -1356,8 +1439,14 @@ async function resolveRepositoryInput(input, runner) {
   if (origin?.status !== 0 || origin?.stdout.trim() === '') {
     fail('NO_ORIGIN', 'Git repository has no origin remote', { cwd: input.cwd });
   }
+  return classifyOrigin(origin.stdout.trim(), input, runner);
+}
+
+// Only `AMBIGUOUS_HOST` without an explicit provider consults `tea logins list`, a local read of
+// the configured logins that contacts no forge. A failed or missing tea keeps the original error.
+async function classifyOrigin(remote, input, runner) {
   try {
-    return parseRemote(origin.stdout.trim(), input);
+    return parseRemote(remote, input);
   } catch (error) {
     if (
       error.code !== 'AMBIGUOUS_HOST' ||
@@ -1365,13 +1454,18 @@ async function resolveRepositoryInput(input, runner) {
     ) {
       throw error;
     }
-    const logins = await runner({
-      executable: 'tea',
-      args: ['logins', 'list', '--output', 'json'],
-    });
+    let logins;
+    try {
+      logins = await runner({
+        executable: 'tea',
+        args: ['logins', 'list', '--output', 'json'],
+      });
+    } catch {
+      throw error;
+    }
     if (logins?.status !== 0) throw error;
     const parsed = parseJsonOutput(logins, 'tea logins');
-    return parseRemote(origin.stdout.trim(), {
+    return parseRemote(remote, {
       ...input,
       teaLogins: Array.isArray(parsed) ? parsed : (parsed?.logins ?? []),
     });
@@ -2757,6 +2851,9 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     executable,
     version,
     login: login.name,
+    // The matched login's own URL, the only base the anonymous visibility proof addresses (see
+    // `proveForgejoPublic`). Absent when the login states none, which leaves that proof `unknown`.
+    ...(typeof login.url === 'string' ? { loginUrl: login.url } : {}),
     // `null` when the description was not requested, `unknown` when it could not be read.
     flavor: readsSwagger ? (swagger === undefined ? 'unknown' : teaForgeFlavor(swagger)) : null,
     authenticated: true,
@@ -3496,6 +3593,9 @@ function checkIdentity(node, rollupHeadSha) {
     appSlug: statedIdentityField(suite?.app?.slug),
     event: statedIdentityField(run?.event),
     workflowPath: statedIdentityField(run?.file?.path),
+    ...(Number.isSafeInteger(run?.databaseId) && run.databaseId > 0
+      ? { workflowRunId: run.databaseId }
+      : {}),
     headSha: statedIdentityField(rollupHeadSha),
   };
 }
@@ -4172,8 +4272,9 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         .map((item) => normalizePullRequestRecord(item, repository))
         .filter((pullRequest) => {
           if (!input.head) return true;
-          if (repository.provider !== 'github' || !input.head.includes(':'))
-            return pullRequest.head === input.head;
+          // `owner:branch` narrows to that owner's head repository on both providers; a Git
+          // branch name cannot contain `:`, so the split is unambiguous.
+          if (!input.head.includes(':')) return pullRequest.head === input.head;
           const [owner, ...parts] = input.head.split(':');
           return (
             pullRequest.head === parts.join(':') &&
@@ -4489,6 +4590,8 @@ function localOperation(operation, input, options) {
       return () => patchMarkedBlock(input.body, input.patch ?? input);
     case 'checklist-patch':
       return () => patchChecklistEntry(input.body, input.patch ?? input);
+    case 'task-list-tick':
+      return () => tickTaskListCriteria(input.body, input.keys);
     case 'body-hash':
       return () => ({ hash: bodyHash(input.body) });
     case 'issue-lifecycle-receipt-build':
@@ -4692,6 +4795,189 @@ async function staleWriteGuard(operation, input, repository, runner, conditional
 // falling back to a branch name: a branch resolves to whatever it points at now, which is a
 // different commit from the one this read is about.
 const FULL_OBJECT_NAME = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+// Forgejo `repository-visibility-read` in two parts, both of which must hold before a repository is
+// `public` (plan-only unattended publication must never publish where anonymous visitors cannot
+// read, nor call a hidden repository public).
+//
+// Part (a) is the authenticated raw read (`modules/structs.Repository`). `private` when the forge
+// says so through any of its three fields; a public **candidate** only for `private: false`,
+// `internal` false or absent, and an owner whose visibility is `public`; `unknown` for every other
+// combination, so a missing or malformed field is never read as public.
+export function forgejoAuthenticatedVisibility(repository) {
+  requireObject(repository, 'provider repository');
+  const ownerVisibility =
+    repository.owner !== null && typeof repository.owner === 'object'
+      ? repository.owner.visibility
+      : undefined;
+  if (
+    repository.private === true ||
+    repository.internal === true ||
+    ownerVisibility === 'limited' ||
+    ownerVisibility === 'private'
+  )
+    return 'private';
+  if (
+    repository.private === false &&
+    (repository.internal === undefined || repository.internal === false) &&
+    ownerVisibility === 'public'
+  )
+    return 'public';
+  return 'unknown';
+}
+
+// The bound of one anonymous `curl` request, in seconds, and the runner's own bound above it.
+export const ANONYMOUS_PROOF_MAX_TIME_SECONDS = 15;
+const ANONYMOUS_PROOF_TIMEOUT_MS = (ANONYMOUS_PROOF_MAX_TIME_SECONDS + 5) * 1000;
+
+// One credential-free HTTPS GET. `-q` must stay the first argument: it is the only spelling that
+// stops curl from reading a `.curlrc`, which could otherwise add a header, a cookie jar, `--netrc`
+// or `--location`. No header, cookie, netrc or user option is passed; `--proto =https` refuses any
+// other scheme, `--max-redirs 0` with no `--location` follows nothing, and `--max-time` bounds the
+// request. Proxy variables and the system CA apply exactly as they do to `tea`. `--write-out`
+// appends the final status code on a line of its own after the body.
+export function anonymousCurlPlan(url) {
+  return {
+    executable: 'curl',
+    args: [
+      '-q',
+      '--silent',
+      '--show-error',
+      '--proto',
+      '=https',
+      '--max-redirs',
+      '0',
+      '--max-time',
+      String(ANONYMOUS_PROOF_MAX_TIME_SECONDS),
+      '--write-out',
+      '\\n%{http_code}',
+      '--url',
+      url,
+    ],
+    timeoutMs: ANONYMOUS_PROOF_TIMEOUT_MS,
+  };
+}
+
+// The anonymous base: the matched tea login's URL, never the Git origin, so a custom port, a
+// subpath and an SSH origin all resolve to the instance tea itself talks to. Only plain `https:`
+// without userinfo, query or fragment qualifies.
+function anonymousProofBase(loginUrl) {
+  if (typeof loginUrl !== 'string' || loginUrl.trim() === '')
+    return { reason: 'login-url-missing' };
+  let url;
+  try {
+    url = new URL(loginUrl.trim());
+  } catch {
+    return { reason: 'login-url-invalid' };
+  }
+  if (url.protocol !== 'https:') return { reason: 'login-url-not-https' };
+  if (url.username || url.password || url.search || url.hash)
+    return { reason: 'login-url-invalid' };
+  return { base: `${url.origin}${url.pathname.replace(/\/+$/, '')}` };
+}
+
+// The error body Forgejo and Gitea answer with: a JSON object carrying a string `message`.
+function forgeShapedError(body) {
+  return (
+    body !== null &&
+    typeof body === 'object' &&
+    !Array.isArray(body) &&
+    typeof body.message === 'string'
+  );
+}
+
+// The status and body of one anonymous request, or the reason it produced none.
+async function anonymousGet(runner, url) {
+  const plan = anonymousCurlPlan(url);
+  const result = await runner(plan);
+  const command = redact(plan);
+  if (result?.error?.code === 'ENOENT') return { command, reason: 'curl-missing' };
+  // curl's own `--max-time` ends the request first and exits 28; the runner's bound above it ends
+  // the process by signal, which leaves a null status.
+  if (
+    result?.timedOut === true ||
+    result?.status === 28 ||
+    (result?.status === null && typeof result?.signal === 'string')
+  )
+    return { command, reason: 'timeout' };
+  if (!result || result.status !== 0) return { command, reason: 'request-failed' };
+  const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+  const split = stdout.lastIndexOf('\n');
+  const code = stdout.slice(split + 1).trim();
+  if (split < 0 || !/^\d{3}$/.test(code)) return { command, reason: 'request-failed' };
+  const status = Number(code);
+  let body;
+  try {
+    body = JSON.parse(stdout.slice(0, split));
+  } catch {
+    body = undefined;
+  }
+  return { command, status, body };
+}
+
+// Part (b), run only for a public candidate, against the tea login URL whose authenticated read
+// just succeeded. The forge check `GET <base>/api/v1/version` comes first, since against a wrong
+// base every repository URL is a 404 and would read as `private`. A 401 or 403 with forge-shaped
+// JSON (an object with a string `message`) is an instance that requires sign-in even to view, so
+// the repository is `private` (`sign-in-required`). Any other answer than 200 with a version string
+// is `unknown`. Then `GET <base>/api/v1/repos/{owner}/{repo}`: 200 with the authenticated
+// `full_name` (case-insensitive) confirms `public`; 401, 403 or 404 is `private` (`hidden`); a
+// redirect, any other status, a timeout, a network failure or a missing `curl` is `unknown`.
+// `anonymousProof` names the outcome.
+async function proveForgejoPublic(runner, loginUrl, repository, fullName) {
+  const steps = [];
+  const outcome = (visibility, anonymousProof) => ({
+    result: { visibility, anonymousProof },
+    steps,
+  });
+  const { base, reason } = anonymousProofBase(loginUrl);
+  if (base === undefined) return outcome('unknown', reason);
+  const version = await anonymousGet(runner, `${base}/api/v1/version`);
+  steps.push({ step: 'forge-check', command: version.command });
+  if (version.reason) return outcome('unknown', version.reason);
+  if (version.status >= 300 && version.status < 400) return outcome('unknown', 'redirect');
+  if ([401, 403].includes(version.status) && forgeShapedError(version.body))
+    return outcome('private', 'sign-in-required');
+  if (version.status !== 200 || typeof version.body?.version !== 'string')
+    return outcome('unknown', 'forge-check-failed');
+  const path = `${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repository)}`;
+  const read = await anonymousGet(runner, `${base}/api/v1/repos/${path}`);
+  steps.push({ step: 'anonymous-read', command: read.command });
+  if (read.reason) return outcome('unknown', read.reason);
+  if ([401, 403, 404].includes(read.status)) return outcome('private', 'hidden');
+  if (read.status >= 300 && read.status < 400) return outcome('unknown', 'redirect');
+  if (read.status !== 200) return outcome('unknown', 'unexpected-status');
+  const anonymousName = read.body?.full_name;
+  if (
+    typeof anonymousName !== 'string' ||
+    asciiLowerCase(anonymousName) !== asciiLowerCase(fullName)
+  )
+    return outcome('unknown', 'name-mismatch');
+  return outcome('public', 'confirmed');
+}
+
+async function readForgejoVisibility(plan, repository, runner, loginUrl) {
+  const authenticated = teaApiSuccess(
+    await runChecked(runner, plan, 'repository-visibility-read'),
+    'repository-visibility-read',
+  ).body;
+  const candidate = forgejoAuthenticatedVisibility(authenticated);
+  const authenticatedStep = { step: 'authenticated-read', command: redact(plan) };
+  if (candidate !== 'public') {
+    return {
+      result: { visibility: candidate, anonymousProof: 'not-run' },
+      steps: [authenticatedStep],
+    };
+  }
+  if (typeof authenticated.full_name !== 'string' || authenticated.full_name.trim() === '') {
+    return {
+      result: { visibility: 'unknown', anonymousProof: 'name-mismatch' },
+      steps: [authenticatedStep],
+    };
+  }
+  const proven = await proveForgejoPublic(runner, loginUrl, repository, authenticated.full_name);
+  return { result: proven.result, steps: [authenticatedStep, ...proven.steps] };
+}
 
 // The Forgejo status read is three `tea api` calls where GitHub's is one GraphQL query. It has to
 // be: the pull-request object supplies the merge state, the draft flag, `mergeable` and the head
@@ -5457,27 +5743,32 @@ function headingText(raw) {
 // indentation) is not supported: it ends the open item instead of extending it. `positions[i]` is
 // item `i`'s 1-based section (one per matching heading) and its 1-based raw ordinal within that
 // section, counted before any empty or duplicate item is dropped, as Merge Gate's locator counts.
+// `lineIndices[i]` is the 0-based index of item `i`'s first line among the body's lines split at
+// every `\r\n`, `\r` or `\n`, which is what lets `task-list-tick` edit that one raw line.
 function sectionListItems(text, { headings, level }) {
   const lines = String(text ?? '')
     .replace(/\r\n?/g, '\n')
     .split('\n');
   const items = [];
   const positions = [];
+  const lineIndices = [];
   let headingFound = false;
   let sectionLevel = null;
   let section = 0;
   let ordinal = 0;
   let fence = null;
   let open = null;
+  let openLine = null;
   const close = () => {
     if (open !== null) {
       items.push(open);
       ordinal += 1;
       positions.push({ section, ordinal });
+      lineIndices.push(openLine);
     }
     open = null;
   };
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const fenceMatch = line.match(MARKDOWN_FENCE);
     if (fence !== null) {
       if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) {
@@ -5513,6 +5804,7 @@ function sectionListItems(text, { headings, level }) {
     if (item && !item[1].includes('\t') && item[1].length < 2) {
       close();
       open = item[2];
+      openLine = index;
       continue;
     }
     if (line.trim() === '') continue;
@@ -5523,7 +5815,7 @@ function sectionListItems(text, { headings, level }) {
     close();
   }
   close();
-  return { items, positions, headingFound };
+  return { items, positions, lineIndices, headingFound };
 }
 
 // `outcomes[i]` says what became of `texts[i]`: `kept` (with its criterion), `empty`, or
@@ -5591,9 +5883,10 @@ export function extractIssueAcceptanceCriteria(
 }
 
 // The `issue-acceptance-criteria` projection of one walk: every item up to the bound at its raw
-// section and ordinal. An empty or repeated item stays as `dropped: true` without display text; a
-// repeat names its kept first occurrence's ordinal in `duplicateOf`, plus that occurrence's section
-// in `duplicateOfSection` when it lies in an earlier section. An empty item names neither.
+// section and ordinal, a kept one with its `key8`. An empty or repeated item stays as
+// `dropped: true` without display text; a repeat names its kept first occurrence's ordinal in
+// `duplicateOf`, plus that occurrence's section in `duplicateOfSection` when it lies in an earlier
+// section. An empty item names neither.
 function issueCriteriaProjection(positions, outcomes) {
   return outcomes.map((outcome, index) => {
     const { section, ordinal } = positions[index];
@@ -5601,6 +5894,7 @@ function issueCriteriaProjection(positions, outcomes) {
       return {
         section,
         ordinal,
+        key8: outcome.criterion.key8,
         displayText: outcome.criterion.displayText,
         displayTruncated: outcome.criterion.displayTruncated,
         dropped: false,
@@ -5614,6 +5908,214 @@ function issueCriteriaProjection(positions, outcomes) {
     }
     return entry;
   });
+}
+
+// `task-list-tick`: a pure local transform for Merge Gate's confirmed tick offer. `keys` are all of
+// an issue's criterion `key8`s; each must name exactly one top-level item across every criteria
+// section of `body`, found by the same walk and key the acceptance lens uses, or the operation fails
+// and returns no body. An unchecked item gets `[x]` on its first line only; an `[x]`/`[X]` item is
+// `alreadyTicked` and a plain item `notTask`, both untouched, and every other byte survives, line
+// endings included. `remainingUnchecked` counts every unchecked task item left anywhere in the
+// result outside fenced code, at any indentation and inside a blockquote or an HTML comment too.
+// `inputHash` is the `body-hash` of the exact input, the `expectedBodyHash` of the write.
+//
+// The count is a safety bound, so it may over-count but must never skip a rendered item. A skipped
+// line is the only way to under-count, so the counter skips only a fence it can prove: one opened at
+// column 0, which no list item or blockquote can contain, by CommonMark's opener rule (a backtick
+// opener's info string holds no backtick, otherwise the line is inline code), outside an HTML block
+// of any of CommonMark's seven types, where a fence line is not a fence, until that block's end
+// condition (its end marker for types 1-5, a blank line for types 6 and 7), and closed by
+// CommonMark's closer rule (only spaces or tabs after the run). Lines inside an HTML block are
+// counted through. An indented fence is a fence in only some walks: a top-level one closes at a column-0 run, which
+// would otherwise open a fence that hides the items after it, while one inside a list item ends with
+// the item, so the count unions the walks with and without indented openers. Not modelled:
+// containers (an HTML block starts at up to three spaces even inside a list item or behind a `>`,
+// and the end of the item that holds it does not close it), an HTML-looking line inside an indented
+// fence, and the paragraph state type 7 reads, taken from the raw previous line, container markers
+// included. Each can misplace an HTML block and so hide the fence after it, so the count is the
+// number of lines any walk (with or without HTML blocks, with or without indented fence openers)
+// counts, each line once: an item is skipped only if every model is wrong at its line.
+const TASK_LIST_KEY8 = /^[0-9a-f]{8}$/;
+const UNCHECKED_TASK_ITEM = /^\[ \](?:[ \t]|$)/;
+const TICKABLE_ITEM_LINE = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[ \]/;
+
+function requireTaskListKeys(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    fail('INVALID_PAYLOAD', 'keys must be a non-empty array', { field: 'keys' });
+  }
+  for (const key of value) {
+    if (typeof key !== 'string' || !TASK_LIST_KEY8.test(key)) {
+      fail('INVALID_PAYLOAD', 'keys must contain eight-character lowercase hex keys', {
+        field: 'keys',
+      });
+    }
+  }
+  if (new Set(value).size !== value.length) {
+    fail('INVALID_PAYLOAD', 'keys must be distinct', { field: 'keys' });
+  }
+  return value;
+}
+
+const COMMONMARK_FENCE_LINE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+const BLANK_LINE = /^[ \t]*$/;
+const HTML_BLOCK_TYPE6_TAGS =
+  'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|' +
+  'dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|' +
+  'hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|' +
+  'search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
+const HTML_ATTRIBUTE = String.raw`[ \t]+[A-Za-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:[^\s"'=<>\x60]+|'[^']*'|"[^"]*"))?`;
+const HTML_TYPE1_TAG = '(?:pre|script|style|textarea)(?![A-Za-z0-9-])';
+// CommonMark's HTML block start conditions (type 6 names the tags of 0.29 and 0.31 alike); `end` is
+// the marker types 1-5 close on, searched after the start, and `null` the blank line of 6 and 7.
+const HTML_BLOCK_STARTS = [
+  {
+    start: /^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/i,
+    end: /<\/(?:pre|script|style|textarea)>/i,
+  },
+  { start: /^ {0,3}<!--/, end: /-->/ },
+  { start: /^ {0,3}<\?/, end: /\?>/ },
+  { start: /^ {0,3}<![A-Za-z]/, end: />/ },
+  { start: /^ {0,3}<!\[CDATA\[/, end: /\]\]>/ },
+  { start: new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_TYPE6_TAGS})(?:[ \\t>]|/>|$)`, 'i'), end: null },
+  {
+    start: new RegExp(
+      `^ {0,3}(?:<(?!${HTML_TYPE1_TAG})[A-Za-z][A-Za-z0-9-]*(?:${HTML_ATTRIBUTE})*[ \\t]*/?>|</(?!${HTML_TYPE1_TAG})[A-Za-z][A-Za-z0-9-]*[ \\t]*>)[ \\t]*$`,
+      'i',
+    ),
+    end: null,
+    interruptsParagraph: false,
+  },
+];
+// A line after which no paragraph continues, beside a blank one and an indented code line: a heading,
+// a thematic break or a setext underline. Only type 7 reads it, since only type 7 cannot interrupt one.
+const NO_PARAGRAPH_LINE = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_=][ \t]*)+$)/;
+const INDENTED_CODE_LINE = /^(?: {4}|\t)/;
+
+// The open block's end condition, `closed` for a type 1-5 block ending on its own start line, or
+// `null` when the line starts no HTML block.
+function htmlBlockStart(raw, paragraph) {
+  for (const type of HTML_BLOCK_STARTS) {
+    const match = raw.match(type.start);
+    if (!match || (paragraph && type.interruptsParagraph === false)) continue;
+    if (type.end === null) return { end: null };
+    return type.end.test(raw.slice(match[0].length)) ? 'closed' : { end: type.end };
+  }
+  return null;
+}
+
+function countUncheckedTaskItems(text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const counted = new Set();
+  for (const htmlBlocks of [true, false]) {
+    for (const indentedFences of [false, true]) {
+      for (const index of walkUncheckedTaskItems(lines, htmlBlocks, indentedFences)) {
+        counted.add(index);
+      }
+    }
+  }
+  return counted.size;
+}
+
+// The indices of the lines one walk counts as unchecked task items.
+function walkUncheckedTaskItems(lines, htmlBlocks, indentedFences) {
+  let fence = null;
+  let html = null;
+  let paragraph = false;
+  const counted = new Set();
+  for (const [index, raw] of lines.entries()) {
+    const fenceLine = raw.match(COMMONMARK_FENCE_LINE);
+    if (fence !== null) {
+      if (
+        fenceLine &&
+        fenceLine[2][0] === fence[0] &&
+        fenceLine[2].length >= fence.length &&
+        BLANK_LINE.test(fenceLine[3])
+      ) {
+        fence = null;
+        paragraph = false;
+      }
+      continue;
+    }
+    const blank = BLANK_LINE.test(raw);
+    if (html !== null) {
+      if (html.end === null ? blank : html.end.test(raw)) html = null;
+      paragraph = false;
+    } else if (htmlBlocks && (html = htmlBlockStart(raw, paragraph)) !== null) {
+      if (html === 'closed') html = null;
+      paragraph = false;
+    } else if (
+      fenceLine &&
+      (indentedFences || fenceLine[1] === '') &&
+      !(fenceLine[2][0] === '`' && fenceLine[3].includes('`'))
+    ) {
+      fence = fenceLine[2];
+      paragraph = false;
+      continue;
+    } else {
+      paragraph =
+        !blank && !NO_PARAGRAPH_LINE.test(raw) && (paragraph || !INDENTED_CODE_LINE.test(raw));
+    }
+    const item = raw.replace(/^(?:[ \t]*>)+/, '').match(MARKDOWN_LIST_ITEM);
+    if (item && UNCHECKED_TASK_ITEM.test(item[2])) counted.add(index);
+  }
+  return counted;
+}
+
+export function tickTaskListCriteria(body, keys) {
+  const text = requireString(body, 'body', { allowEmpty: true });
+  const wanted = requireTaskListKeys(keys);
+  const inputHash = bodyHash(text);
+  const { items, lineIndices } = sectionListItems(text, { headings: ISSUE_CRITERIA_HEADINGS });
+  const matches = new Map(wanted.map((key) => [key, []]));
+  for (const [index, item] of items.entries()) {
+    const criterion = normalizeCriterionText(item.match(MARKDOWN_CHECKBOX)?.[2] ?? item);
+    if (criterion === '') continue;
+    matches.get(criterionKey(criterion).key8)?.push(index);
+  }
+  for (const [key, found] of matches) {
+    if (found.length === 0) {
+      fail('TARGET_NOT_FOUND', 'no criterion item matches the key', { key8: key });
+    }
+    if (found.length > 1) {
+      fail('AMBIGUOUS_TARGET', 'more than one criterion item matches the key', {
+        key8: key,
+        matches: found.length,
+      });
+    }
+  }
+  // The split keeps each line ending as its own element, so joining restores the input exactly.
+  const parts = text.split(/(\r\n|\r|\n)/);
+  const ticked = [];
+  const alreadyTicked = [];
+  const notTask = [];
+  for (const [key, [index]] of matches) {
+    const box = items[index].match(MARKDOWN_CHECKBOX)?.[1];
+    if (box === undefined) {
+      notTask.push(key);
+      continue;
+    }
+    if (box !== ' ') {
+      alreadyTicked.push(key);
+      continue;
+    }
+    const part = lineIndices[index] * 2;
+    const replaced = parts[part].replace(TICKABLE_ITEM_LINE, '$1[x]');
+    if (replaced === parts[part]) {
+      fail('INVALID_PAYLOAD', 'criterion checkbox is not on its first line', { key8: key });
+    }
+    parts[part] = replaced;
+    ticked.push(key);
+  }
+  const result = parts.join('');
+  return {
+    body: result,
+    changed: result !== text,
+    ticked,
+    alreadyTicked,
+    notTask,
+    remainingUnchecked: countUncheckedTaskItems(result),
+    inputHash,
+  };
 }
 
 // A plan's criteria: the top-level checkbox items under `## Acceptance criteria` or
@@ -7129,6 +7631,221 @@ async function executeIssueAcceptanceCriteria(input, repository, runner, probe) 
   return { result: { issues, truncated: context.truncated }, commands: context.commands };
 }
 
+// ---------------------------------------------------------------------------------------------
+// pr-acceptance-verdicts: Merge Gate's read-only evidence for its tick offer
+//
+// The per-criterion verdicts a trusted `review <PR>` published on the merged head, read from the
+// pinned acceptance-summary lines of `review-acceptance-lens.md` and never from other prose. One
+// `pr-read` states the merged head (`raw.head.sha`; a caller `headSha` must equal it, `HEAD_MOVED`
+// otherwise) and whether the pull request is merged; only then, and only on GitHub, is
+// `pr-reviews-read` read. A review qualifies only when its body opens with the review marker, its
+// `commitSha` and its one `reviewed-head:` line both equal the merged head, it is submitted and
+// neither pending nor dismissed, and its author holds write permission. Every other review is named
+// in `excludedReviews` with its reason. A tea-backed forge binds no review to a head, so there
+// `reviewEvidence` is `unsupported-provider` and no review is read.
+
+const ACCEPTANCE_VERDICT_LINE =
+  /^- issue-(\d+)#criterion-([0-9a-f]{8}): (complete|incomplete|undetermined)(?: — (.+))?$/;
+const ACCEPTANCE_VERDICT_TOKEN = /issue-(\d+)#criterion-([0-9a-f]{8})/gi;
+const ACCEPTANCE_REVIEWED_HEAD_LINE = /^reviewed-head: (.*)$/;
+const QUALIFYING_REVIEW_STATES = new Set(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED']);
+const ACCEPTANCE_VERDICTS_INPUT_KEYS = Object.freeze([
+  'cwd',
+  'number',
+  'pullRequest',
+  'issues',
+  'headSha',
+  'repository',
+  'remote',
+  'provider',
+  'teaLogins',
+  'probe',
+]);
+
+// Validated before the first provider call, so a malformed request never costs a probe or a read.
+function validatePrAcceptanceVerdictsInput(input) {
+  const unknown = Object.keys(input).filter((key) => !ACCEPTANCE_VERDICTS_INPUT_KEYS.includes(key));
+  if (unknown.length > 0) {
+    fail(
+      'INVALID_PAYLOAD',
+      `pr-acceptance-verdicts accepts only ${ACCEPTANCE_VERDICTS_INPUT_KEYS.join(', ')}`,
+      { keys: unknown },
+    );
+  }
+  requireString(input.cwd, 'cwd');
+  prNumber(input);
+  const { issues } = input;
+  if (!Array.isArray(issues) || issues.length === 0) {
+    fail('INVALID_PAYLOAD', 'issues must be a non-empty array', { field: 'issues' });
+  }
+  for (const number of issues) {
+    if (!Number.isSafeInteger(number) || number <= 0) {
+      fail('INVALID_PAYLOAD', 'issues must contain positive integers', { field: 'issues' });
+    }
+  }
+  if (new Set(issues).size !== issues.length) {
+    fail('INVALID_PAYLOAD', 'issues must be distinct', { field: 'issues' });
+  }
+  if (input.headSha !== undefined) requireAcceptanceHeadSha(input.headSha);
+}
+
+// The lines a reader of the rendered summary sees as its own: outside fenced code and not quoted.
+function acceptanceSummaryLines(body) {
+  const lines = [];
+  let fence = null;
+  for (const line of String(body).replace(/\r\n?/g, '\n').split('\n')) {
+    const fenceMatch = line.match(MARKDOWN_FENCE);
+    if (fence !== null) {
+      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fenceMatch) {
+      fence = fenceMatch[1];
+      continue;
+    }
+    if (/^[ \t]*>/.test(line)) continue;
+    lines.push(line);
+  }
+  return lines;
+}
+
+// The reviewed head the summary states, or why it states none usable: exactly one line, a full SHA.
+function reviewedHeadOf(lines) {
+  const stated = lines
+    .map((line) => line.match(ACCEPTANCE_REVIEWED_HEAD_LINE)?.[1])
+    .filter((value) => value !== undefined);
+  if (stated.length === 0) return { reason: 'reviewed-head-missing' };
+  if (stated.length > 1 || !GIT_OBJECT_NAME.test(stated[0])) {
+    return { reason: 'reviewed-head-invalid' };
+  }
+  return { sha: stated[0] };
+}
+
+// One review's verdict per requested `issue`/`key8`. An exact line gives its verdict, except that a
+// `complete` with a suffix reads `undetermined`; a line naming a requested key without matching the
+// grammar, in any letter case, or lines that disagree on one key, read `undetermined` too.
+function reviewVerdicts(lines, requested) {
+  const seen = new Map();
+  const note = (issue, key8, verdict) => {
+    if (!requested.has(issue)) return;
+    const id = `${issue}#${key8}`;
+    const previous = seen.get(id);
+    seen.set(id, {
+      issue,
+      key8,
+      verdict: previous === undefined || previous.verdict === verdict ? verdict : 'undetermined',
+    });
+  };
+  for (const line of lines) {
+    const exact = line.match(ACCEPTANCE_VERDICT_LINE);
+    if (exact) {
+      const verdict = exact[3] === 'complete' && exact[4] !== undefined ? 'undetermined' : exact[3];
+      note(Number(exact[1]), exact[2], verdict);
+      continue;
+    }
+    for (const token of line.matchAll(ACCEPTANCE_VERDICT_TOKEN)) {
+      note(Number(token[1]), token[2].toLowerCase(), 'undetermined');
+    }
+  }
+  return [...seen.values()];
+}
+
+async function executePrAcceptanceVerdicts(input, repository, runner, probe) {
+  const context = {
+    repository,
+    runner,
+    probe,
+    commands: [],
+    permissions: new Map(),
+    truncated: [],
+  };
+  const number = prNumber(input);
+  const numbers = input.issues.slice(0, ACCEPTANCE_SOURCE_BOUNDS.issues);
+  if (input.issues.length > numbers.length) {
+    context.truncated.push({
+      source: 'issues',
+      bound: 'issues',
+      limit: ACCEPTANCE_SOURCE_BOUNDS.issues,
+    });
+  }
+  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  const headSha = typeof raw?.head?.sha === 'string' ? raw.head.sha.trim().toLowerCase() : '';
+  if (!GIT_OBJECT_NAME.test(headSha)) {
+    fail('INVALID_PAYLOAD', 'pull request states no head commit', { number });
+  }
+  if (input.headSha !== undefined) {
+    const expected = requireAcceptanceHeadSha(input.headSha);
+    if (expected !== headSha) headMoved(expected, headSha, 'pr-read');
+  }
+  const merged = raw?.merged === true || record.state === 'merged' || record.mergedAt !== undefined;
+  const reviews = [];
+  const excludedReviews = [];
+  let reviewEvidence = 'read';
+  if (!merged) reviewEvidence = 'not-merged';
+  else if (repository.provider !== 'github') reviewEvidence = 'unsupported-provider';
+  else {
+    const { record: listed } = await acceptanceForgeRead(context, 'pr-reviews-read', { number });
+    const marker = `<!-- ${commentMarker('pr-review')} -->`;
+    const requested = new Set(numbers);
+    for (const review of Array.isArray(listed) ? listed : []) {
+      const body = typeof review.body === 'string' ? review.body : '';
+      const lines = acceptanceSummaryLines(body);
+      const reviewedHead = reviewedHeadOf(lines);
+      // The cheap filters run first, so a permission read is spent only on an otherwise
+      // qualifying review.
+      let reason = null;
+      if (body.replace(/\r\n?/g, '\n').split('\n')[0] !== marker) reason = 'no-marker';
+      else if (review.state === 'PENDING') reason = 'pending';
+      else if (review.state === 'DISMISSED') reason = 'dismissed';
+      else if (!QUALIFYING_REVIEW_STATES.has(review.state)) reason = 'state-unknown';
+      else if (review.submittedAt === undefined) reason = 'not-submitted';
+      else if (String(review.commitSha ?? '').toLowerCase() !== headSha) reason = 'other-head';
+      else if (reviewedHead.sha === undefined) reason = reviewedHead.reason;
+      else if (reviewedHead.sha !== headSha) reason = 'reviewed-head-mismatch';
+      else {
+        const permission = await acceptanceAuthorPermission(context, review.author?.login);
+        if (permission === null) reason = 'author-permission-unavailable';
+        else if (!isSourceTrustPermission(permission)) reason = 'author-without-write-permission';
+      }
+      if (reason !== null) {
+        excludedReviews.push({ id: review.id ?? null, reason });
+        continue;
+      }
+      reviews.push({
+        id: review.id ?? null,
+        ...(typeof review.url === 'string' ? { url: review.url } : {}),
+        commitSha: headSha,
+        author: review.author?.login ?? null,
+        submittedAt: review.submittedAt,
+        verdicts: reviewVerdicts(lines, requested),
+      });
+    }
+  }
+  const issues = numbers.map((issue) => ({
+    number: issue,
+    reviews: reviews.map(({ verdicts, ...review }) => ({
+      ...review,
+      verdicts: Object.fromEntries(
+        verdicts
+          .filter((entry) => entry.issue === issue)
+          .map((entry) => [entry.key8, entry.verdict]),
+      ),
+    })),
+  }));
+  return {
+    result: {
+      pullRequest: { number, headSha, merged },
+      reviewEvidence,
+      issues,
+      excludedReviews,
+      truncated: context.truncated,
+    },
+    commands: context.commands,
+  };
+}
+
 // The pull request head changed since the review started: the whole operation fails closed.
 function headMoved(expected, actual, step) {
   fail('HEAD_MOVED', 'pull-request head differs from the reviewed head', {
@@ -7381,6 +8098,351 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
   return { result, commands: context.commands };
 }
 
+// ---------------------------------------------------------------------------------------------
+// pr-merged-plan-evidence: the archived plans a merged pull request carries as issue evidence
+//
+// Read-only and writes nothing; its Git fetch may add objects to the local store, as
+// `pr-acceptance-sources` does. It decides mechanically which archived plans of a merged pull
+// request count as evidence for the observed forge issues and returns their test-results sections
+// as data; matching a criterion to a recorded result stays the post-merge observation's judgment.
+// A plan is admitted only when the pull request is merged and passes `pullRequestSourceTrust`, its
+// listed path lies directly under `<plan.dir>/archive/` and passes the plan-path rules, this pull
+// request archived it (`added`, or `renamed` from the plan path `planArchivePath` maps onto it),
+// its blob at the merge commit is within `planBytes`, and the text carries one implemented status,
+// one `**Issue:** #<N>` header naming an observed issue and one non-blank test-results section
+// within `sectionBytes`. Only a listed `.md` path under `<plan.dir>/archive/` is a candidate; every
+// other listed path is ignored, never echoed and never counted. Every candidate that fails is
+// rejected once with a closed `reason`. A file list that is truncated by a bound or by a count
+// below the stated `changed_files`, or more candidates than `candidates`, admits nothing. Every limit that rejects or truncates is named in
+// `truncated`, and any forge or Git failure outside these closed outcomes fails closed.
+
+export const MERGED_PLAN_EVIDENCE_BOUNDS = Object.freeze({
+  // GitHub lists at most 3000 changed files and stops there without an error.
+  listedFiles: 3000,
+  // Forgejo clamps a page to `MAX_RESPONSE_ITEMS` (default 50), so 3000 files need 60 pages there.
+  listingPages: 60,
+  candidates: 20,
+  sectionBytes: 32 * 1024,
+});
+
+export const MERGED_PLAN_REJECTION_REASONS = Object.freeze([
+  'unsafe-path',
+  'outside-archive',
+  'removed',
+  'unsupported-status',
+  'not-archived-here',
+  'oversized',
+  'section-oversized',
+  'blob-missing',
+  'status-not-implemented',
+  'issue-header-missing',
+  'issue-header-ambiguous',
+  'issue-header-invalid',
+  'other-issue',
+  'no-test-results',
+  'test-results-ambiguous',
+]);
+
+// Validated before the first provider call, so a malformed request never costs a probe or a read.
+function validateMergedPlanEvidenceInput(input) {
+  requireString(input.cwd, 'cwd');
+  prNumber(input);
+  const { issues } = input;
+  if (!Array.isArray(issues)) {
+    fail('INVALID_PAYLOAD', 'issues must be an array of forge issue numbers', { field: 'issues' });
+  }
+  if (issues.some((number) => !Number.isSafeInteger(number) || number <= 0)) {
+    fail('INVALID_PAYLOAD', 'issues must contain positive integers', { field: 'issues' });
+  }
+  if (new Set(issues).size !== issues.length) {
+    fail('INVALID_PAYLOAD', 'issues must be distinct', { field: 'issues' });
+  }
+  if (issues.length > ACCEPTANCE_SOURCE_BOUNDS.issues) {
+    fail('INVALID_PAYLOAD', `issues must name at most ${ACCEPTANCE_SOURCE_BOUNDS.issues} issues`, {
+      field: 'issues',
+      limit: ACCEPTANCE_SOURCE_BOUNDS.issues,
+    });
+  }
+  if (input.planDir !== undefined) normalizeAcceptancePlanDir(input.planDir);
+  if (input.hiddenMode !== undefined && typeof input.hiddenMode !== 'boolean') {
+    fail('INVALID_PAYLOAD', 'hiddenMode must be a boolean', { field: 'hiddenMode' });
+  }
+}
+
+function mergedPlanEvidenceResult(outcome, issues, extra = {}) {
+  return {
+    outcome,
+    pullRequest: null,
+    trust: null,
+    issues: issues.map((number) => ({ number, plans: [] })),
+    rejected: [],
+    truncated: [],
+    ...extra,
+  };
+}
+
+// Hidden-mode plans never sit in a pull-request diff, and no observed issue needs no evidence.
+function mergedPlanEvidenceSkip(input) {
+  if (input.hiddenMode === true) return mergedPlanEvidenceResult('hidden-mode', input.issues);
+  if (input.issues.length === 0) return mergedPlanEvidenceResult('no-issues', []);
+  return null;
+}
+
+// One page of the pull request's changed files through the adapter's `pr-files-read` plan,
+// normalized to `{ path, previousPath?, status }` by the provider's own mapping.
+async function mergedPlanFilesPage(context, number, page) {
+  const label = 'pr-merged-plan-evidence';
+  const plan = buildCommandPlan('pr-files-read', { number, page }, context.repository);
+  context.commands.push(redact(plan));
+  const result = await runChecked(context.runner, plan, label);
+  const raw = isTeaApiIncludePlan(plan)
+    ? teaApiSuccess(result, label).body
+    : parseCommandOutput(result, plan, label).raw;
+  if (!Array.isArray(raw)) fail('INVALID_PAYLOAD', 'provider returned no changed-file list');
+  const normalize =
+    context.repository.provider === 'github'
+      ? normalizeGithubChangedFile
+      : normalizeForgejoChangedFile;
+  return raw.map(normalize);
+}
+
+// The complete changed-file list, or `null` with the bound named in `truncated` when the list is
+// not provably complete: a stated count that is missing, above `listedFiles` or not met by the
+// listing, or a listing that needs more than `listingPages` pages.
+async function mergedPlanFileListing(context, number, stated) {
+  const bounds = MERGED_PLAN_EVIDENCE_BOUNDS;
+  const truncate = (entry) => {
+    context.truncated.push({ source: 'file-listing', ...entry });
+    return null;
+  };
+  if (!Number.isSafeInteger(stated) || stated < 0) {
+    return truncate({ bound: 'changedFiles', stated: null });
+  }
+  if (stated > bounds.listedFiles) {
+    return truncate({ bound: 'listedFiles', limit: bounds.listedFiles, stated });
+  }
+  const files = [];
+  for (let page = 1; files.length < stated; page += 1) {
+    if (page > bounds.listingPages) {
+      return truncate({ bound: 'listingPages', limit: bounds.listingPages, stated });
+    }
+    const entries = await mergedPlanFilesPage(context, number, page);
+    if (entries.length === 0) break;
+    files.push(...entries);
+  }
+  if (files.length !== stated) {
+    return truncate({ bound: 'changedFiles', stated, listed: files.length });
+  }
+  return files;
+}
+
+// The structural half of admission, decided from the listing alone before any Git read. An
+// `unsafe-path` rejection never carries the path.
+function mergedPlanCandidate(file, planDir) {
+  const { path } = file;
+  if (!isSafePlanPath(path) || PATH_UNSAFE_CHARACTERS.test(path)) {
+    return { rejected: { reason: 'unsafe-path' } };
+  }
+  if (path.slice(`${planDir}/archive/`.length).includes('/')) {
+    return { rejected: { path, reason: 'outside-archive' } };
+  }
+  if (file.status === 'removed') return { rejected: { path, reason: 'removed' } };
+  if (file.status === 'unsupported') return { rejected: { path, reason: 'unsupported-status' } };
+  const archivedHere =
+    file.status === 'added' ||
+    (file.status === 'renamed' && planArchivePath(file.previousPath, planDir) === path);
+  if (!archivedHere) return { rejected: { path, reason: 'not-archived-here' } };
+  return { path };
+}
+
+// The textual half of admission: one implemented status, one `**Issue:**` header naming an
+// observed issue, and one non-blank test-results section within `sectionBytes`, taken whole.
+function mergedPlanAdmission(context, path, text, observed) {
+  if (classifyPlanText(text).status !== 'implemented') {
+    return { rejected: { path, reason: 'status-not-implemented' } };
+  }
+  const header = readIssueHeader(text);
+  if (header.error !== null) return { rejected: { path, reason: `issue-header-${header.error}` } };
+  if (header.issue === null) return { rejected: { path, reason: 'issue-header-missing' } };
+  if (!observed.includes(header.issue)) return { rejected: { path, reason: 'other-issue' } };
+  const sections = planSectionsByMeaning(text, 'Test results');
+  if (sections.length > 1) return { rejected: { path, reason: 'test-results-ambiguous' } };
+  const [section] = sections;
+  const body = section?.body ?? [];
+  const first = body.findIndex((line) => line.trim() !== '');
+  if (first === -1) return { rejected: { path, reason: 'no-test-results' } };
+  const last = body.findLastIndex((line) => line.trim() !== '');
+  const sectionText = body.slice(first, last + 1).join('\n');
+  const size = Buffer.byteLength(sectionText, 'utf8');
+  if (size > MERGED_PLAN_EVIDENCE_BOUNDS.sectionBytes) {
+    context.truncated.push({
+      source: 'plan',
+      bound: 'sectionBytes',
+      limit: MERGED_PLAN_EVIDENCE_BOUNDS.sectionBytes,
+      path,
+      size,
+    });
+    return { rejected: { path, reason: 'section-oversized' } };
+  }
+  return {
+    issue: header.issue,
+    plan: { path, section: section.heading, sectionLine: section.line, text: sectionText },
+  };
+}
+
+// Sizes every candidate blob at the merge commit in one `--batch-check` call, then reads the ones
+// within `planBytes` in one `--batch` call. Returns `{ texts, rejected }`.
+async function mergedPlanBlobs(context, mergeCommit, paths) {
+  const objectNames = (list) => `${list.map((path) => `${mergeCommit}:${path}`).join('\n')}\n`;
+  const checked = await acceptanceGit(
+    context,
+    'cat-file plan sizes',
+    ['cat-file', '--batch-check'],
+    { stdin: objectNames(paths) },
+  );
+  const sizes = parseCatFileBatchCheck(gitStdoutText(checked), paths.length);
+  const readable = [];
+  const rejected = [];
+  for (const [index, path] of paths.entries()) {
+    const entry = sizes[index];
+    if (entry === null || entry.type !== 'blob') {
+      rejected.push({ path, reason: 'blob-missing' });
+    } else if (entry.size > ACCEPTANCE_SOURCE_BOUNDS.planBytes) {
+      context.truncated.push({
+        source: 'plan',
+        bound: 'planBytes',
+        limit: ACCEPTANCE_SOURCE_BOUNDS.planBytes,
+        path,
+        size: entry.size,
+      });
+      rejected.push({ path, reason: 'oversized' });
+    } else {
+      readable.push(path);
+    }
+  }
+  const texts = new Map();
+  if (readable.length > 0) {
+    const batch = await acceptanceGit(context, 'cat-file plans', ['cat-file', '--batch'], {
+      stdin: objectNames(readable),
+      buffer: true,
+    });
+    const contents = parseCatFileBatch(gitStdoutBuffer(batch), readable.length);
+    for (const [index, path] of readable.entries()) {
+      if (contents[index] === null) rejected.push({ path, reason: 'blob-missing' });
+      else texts.set(path, contents[index]);
+    }
+  }
+  return { texts, rejected };
+}
+
+// Runs the admission pipeline described above and returns `{ result, commands }`; `result.outcome`
+// is `evaluated`, `not-merged`, `untrusted` or `truncated` (`hidden-mode` and `no-issues` return
+// earlier, from `mergedPlanEvidenceSkip`).
+async function executePrMergedPlanEvidence(input, repository, runner, probe) {
+  const number = prNumber(input);
+  const observed = [...input.issues];
+  const planDir = normalizeAcceptancePlanDir(input.planDir ?? DEFAULT_ACCEPTANCE_PLAN_DIR);
+  const context = {
+    repository,
+    runner,
+    probe,
+    commands: [],
+    gitEnv: acceptanceGitEnv(process.env),
+    permissions: new Map(),
+    truncated: [],
+  };
+  const result = mergedPlanEvidenceResult('evaluated', observed, { truncated: context.truncated });
+
+  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
+  const author = record.author?.login ?? null;
+  result.pullRequest = {
+    number,
+    mergeCommit: null,
+    base: record.base ?? null,
+    sameRepository,
+    author,
+    changedFiles: Number.isSafeInteger(raw?.changed_files) ? raw.changed_files : null,
+  };
+  if (raw?.merged !== true) {
+    result.outcome = 'not-merged';
+    return { result, commands: context.commands };
+  }
+  const mergeCommit =
+    typeof raw.merge_commit_sha === 'string' ? raw.merge_commit_sha.trim().toLowerCase() : '';
+  if (!GIT_OBJECT_NAME.test(mergeCommit)) {
+    fail('INVALID_PAYLOAD', 'merged pull request states no merge commit', { number });
+  }
+  result.pullRequest.mergeCommit = mergeCommit;
+
+  // A pull request that is not stated to be this repository's own is untrusted whatever its
+  // author may do, so its author's permission is not read at all.
+  const permission =
+    sameRepository === true ? await acceptanceAuthorPermission(context, author) : null;
+  const trust = pullRequestSourceTrust({ sameRepository, authorPermission: permission });
+  result.trust = { ...trust, authorPermission: permission };
+  if (!trust.trusted) {
+    result.outcome = 'untrusted';
+    return { result, commands: context.commands };
+  }
+
+  const files = await mergedPlanFileListing(context, number, raw.changed_files);
+  if (files === null) {
+    result.outcome = 'truncated';
+    return { result, commands: context.commands };
+  }
+  // Only a `.md` path under the archive is a candidate, so `unsafe-path` names a genuinely unsafe
+  // archived plan path rather than an archived image or other non-plan file.
+  const prefix = `${planDir}/archive/`;
+  const listed = files
+    .filter((file) => file.path.startsWith(prefix) && file.path.endsWith('.md'))
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  if (listed.length > MERGED_PLAN_EVIDENCE_BOUNDS.candidates) {
+    context.truncated.push({
+      source: 'candidates',
+      bound: 'candidates',
+      limit: MERGED_PLAN_EVIDENCE_BOUNDS.candidates,
+      listed: listed.length,
+    });
+    result.outcome = 'truncated';
+    return { result, commands: context.commands };
+  }
+
+  const candidates = [];
+  for (const file of listed) {
+    const judged = mergedPlanCandidate(file, planDir);
+    if (judged.rejected) result.rejected.push(judged.rejected);
+    else candidates.push(judged.path);
+  }
+  if (candidates.length === 0) return { result, commands: context.commands };
+
+  await requireAcceptanceBranch(context, result.pullRequest.base, 'merge');
+  if (!(await acceptanceEnsureCommit(context, mergeCommit, result.pullRequest.base, 'merge'))) {
+    fail('COMMAND_FAILED', 'the merge commit is not available after the fetch', {
+      step: 'fetch merge',
+      reason: 'merge-commit-missing',
+      mergeCommit,
+    });
+  }
+  const blobs = await mergedPlanBlobs(context, mergeCommit, candidates);
+  const byPath = new Map(blobs.rejected.map((entry) => [entry.path, entry]));
+  const admitted = new Map(observed.map((issue) => [issue, []]));
+  for (const path of candidates) {
+    if (byPath.has(path)) {
+      result.rejected.push(byPath.get(path));
+      continue;
+    }
+    const judged = mergedPlanAdmission(context, path, blobs.texts.get(path), observed);
+    if (judged.rejected) result.rejected.push(judged.rejected);
+    else admitted.get(judged.issue).push(judged.plan);
+  }
+  result.issues = observed.map((issue) => ({
+    number: issue,
+    plans: admitted.get(issue).map((plan, index) => ({ ordinal: index + 1, ...plan })),
+  }));
+  return { result, commands: context.commands };
+}
+
 export async function executeOperation(operation, input = {}, options = {}) {
   requireString(operation, 'operation');
   requireObject(input);
@@ -7417,8 +8479,27 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // Validated before the first provider call, so a malformed filter never costs a probe or a read
     // and never reaches the list with the filter silently dropped.
     if (operation === 'pr-list' && input.planPath !== undefined) requirePlanPath(input.planPath);
+    if (operation === 'pr-read' && input.receiptContext !== undefined) {
+      validatePrReadReceiptContext(input.receiptContext);
+    }
     if (operation === 'pr-acceptance-sources') validatePrAcceptanceInput(input);
     if (operation === 'issue-acceptance-criteria') validateIssueAcceptanceCriteriaInput(input);
+    if (operation === 'pr-acceptance-verdicts') validatePrAcceptanceVerdictsInput(input);
+    // Hidden mode and an empty issue list admit nothing, so they return before any forge or Git
+    // read, repository resolution and probe included.
+    if (operation === 'pr-merged-plan-evidence') {
+      validateMergedPlanEvidenceInput(input);
+      const skipped = mergedPlanEvidenceSkip(input);
+      if (skipped !== null) {
+        return {
+          ok: true,
+          operation,
+          provider: null,
+          data: { result: skipped, commands: [] },
+          dryRun: false,
+        };
+      }
+    }
     if (
       operation === 'pr-status-read' &&
       input.includeCheckIdentity !== undefined &&
@@ -7427,6 +8508,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
       fail('INVALID_PAYLOAD', 'includeCheckIdentity must be a boolean', {
         field: 'includeCheckIdentity',
       });
+    }
+    if (operation === 'pr-required-policy-read') {
+      prNumber(input);
+      requireString(input.baseRef, 'baseRef');
+      requireString(input.headSha, 'headSha');
+      if (!/^[a-f0-9]{40}$/i.test(input.headSha))
+        fail('INVALID_PAYLOAD', 'headSha must be a full SHA', { field: 'headSha' });
+      if (options.apply === true)
+        fail('INVALID_PAYLOAD', 'pr-required-policy-read rejects --apply');
     }
     const repository = await resolveRepositoryInput(input, runner);
     if (operation === 'repository-resolve') {
@@ -7437,6 +8527,16 @@ export async function executeOperation(operation, input = {}, options = {}) {
         data: repository,
         dryRun: false,
       };
+    }
+    if (operation === 'pr-required-policy-read') {
+      const evidence =
+        repository.provider === 'github'
+          ? await readGithubRequiredPolicy(input, repository, runner)
+          : {
+              result: { availability: 'unavailable', reason: 'unsupported-provider' },
+              commands: [],
+            };
+      return { ok: true, operation, provider: repository.provider, data: evidence, dryRun: false };
     }
     const forgejoWait = operation === 'pr-checks-wait' && repository.provider === 'forgejo';
     const waitSettings = forgejoWait ? checksWaitSettings(input.payload ?? input) : undefined;
@@ -7475,11 +8575,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
       throw error;
     }
     if (operation === 'probe') {
+      // The matched login URL is the raw configured value and may carry userinfo or a token query
+      // parameter. It serves the anonymous visibility proof inside this process only, so the
+      // public probe result, which is written to stdout unredacted, never states it.
+      const { loginUrl: _internalLoginUrl, ...publicProbe } = probe;
       return {
         ok: true,
         operation,
         provider: repository.provider,
-        data: { repository, ...probe },
+        data: { repository, ...publicProbe },
         dryRun: false,
       };
     }
@@ -7561,6 +8665,29 @@ export async function executeOperation(operation, input = {}, options = {}) {
         runner,
         probe,
       );
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: collected.result, commands: collected.commands },
+        dryRun: false,
+      };
+    }
+    // The pull request, its reviews and their authors' permissions, listed as above.
+    if (operation === 'pr-acceptance-verdicts') {
+      const collected = await executePrAcceptanceVerdicts(input, activeRepository, runner, probe);
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: collected.result, commands: collected.commands },
+        dryRun: false,
+      };
+    }
+    // A pull-request read, its author's permission, its paged file list and Git reads at the merge
+    // commit, so it lists every forge and Git command it ran, as above.
+    if (operation === 'pr-merged-plan-evidence') {
+      const collected = await executePrMergedPlanEvidence(input, activeRepository, runner, probe);
       return {
         ok: true,
         operation,
@@ -7772,6 +8899,24 @@ export async function executeOperation(operation, input = {}, options = {}) {
         dryRun: false,
       };
     }
+    // Forgejo visibility is the authenticated read plus, for a public candidate, the anonymous
+    // proof (`readForgejoVisibility`). `data.command` keeps naming the authenticated read, which is
+    // the preview; `steps` lists every request in order.
+    if (operation === 'repository-visibility-read' && activeRepository.provider === 'forgejo') {
+      const read = await readForgejoVisibility(plan, activeRepository, runner, probe.loginUrl);
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: {
+          result: read.result,
+          command: preview,
+          steps: read.steps,
+          conditionalWriteAvailable: false,
+        },
+        dryRun: false,
+      };
+    }
     // Both providers read the status through the same reader, so `mergeHeadGuard` and this branch
     // can never diverge. What differs is only how many commands that took: GitHub's one GraphQL
     // query is reported as `data.command`, Forgejo's three `tea api` calls as `data.commands`,
@@ -7905,6 +9050,84 @@ export async function executeOperation(operation, input = {}, options = {}) {
           steps: [
             { step: 'merge', command: preview },
             { step: 'head-read-back', command: redact(readBackPlan) },
+          ],
+          conditionalWriteAvailable: false,
+        },
+        dryRun: false,
+      };
+    }
+    // Forgejo's `pr-update-title` under `keepDraft` writes a `WIP: ` title (see the adapter), and a
+    // title is not proof that the pull request stayed a draft: an operator may have removed the
+    // default from `WORK_IN_PROGRESS_PREFIXES`. So the edit is followed by exactly one `pr-read`,
+    // the way `pr-mark-ready` below confirms its edit, and only the raw object's boolean
+    // `draft: true` confirms it. A read that states no boolean, or `draft: false`, fails the
+    // operation non-retryably with `titleEdited: true`, so a caller reports the pull request as no
+    // longer proven a draft instead of retrying blind.
+    if (
+      operation === 'pr-update-title' &&
+      activeRepository.provider === 'forgejo' &&
+      (input.payload ?? input).keepDraft === true
+    ) {
+      let edited;
+      try {
+        edited = parseCommandOutput(await runChecked(runner, plan, operation), plan, operation);
+      } catch (error) {
+        if (!(error instanceof RemoteTrackerError)) throw error;
+        throw new RemoteTrackerError(
+          error.code,
+          error.message,
+          { ...error.details, step: 'title-edit', titleEdited: false },
+          error.retryable,
+        );
+      }
+      const readBackPlan = buildCommandPlan('pr-read', input, activeRepository);
+      let draft;
+      try {
+        draft = teaApiSuccess(
+          await runChecked(runner, readBackPlan, 'pr-update-title read-back'),
+          'pr-update-title read-back',
+        ).body?.draft;
+      } catch (error) {
+        fail(
+          'COMMAND_FAILED',
+          'pr-update-title edited the title but could not confirm the draft state',
+          {
+            number: prNumber(input),
+            step: 'draft-read-back',
+            titleEdited: true,
+            cause: {
+              code: error?.code ?? 'COMMAND_FAILED',
+              message: error?.message ?? 'unexpected failure',
+            },
+          },
+          false,
+        );
+      }
+      if (draft !== true) {
+        fail(
+          typeof draft === 'boolean' ? 'COMMAND_FAILED' : 'INVALID_PAYLOAD',
+          typeof draft === 'boolean'
+            ? 'pr-update-title edited the title but the pull request is no longer a draft'
+            : 'pr-update-title read-back states no draft flag',
+          {
+            number: prNumber(input),
+            step: 'draft-read-back',
+            titleEdited: true,
+            ...(typeof draft === 'boolean' ? { draft } : {}),
+          },
+          false,
+        );
+      }
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: {
+          result: { ...normalizeRemoteData(operation, edited.raw, activeRepository, input), draft },
+          command: preview,
+          steps: [
+            { step: 'title-edit', command: preview },
+            { step: 'draft-read-back', command: redact(readBackPlan) },
           ],
           conditionalWriteAvailable: false,
         },
@@ -8053,12 +9276,21 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // separately from a clean one: it means the provider ignored SIGTERM, which is worth seeing.
     if (result.timedOut === true) parsed.timedOut = true;
     if (result.forcedKill === true) parsed.forcedKill = true;
+    const normalized = normalizeRemoteData(operation, parsed.raw, activeRepository, input, parsed);
     return {
       ok: true,
       operation,
       provider: activeRepository.provider,
       data: {
-        result: normalizeRemoteData(operation, parsed.raw, activeRepository, input, parsed),
+        // Attached here, not in the shared normalizer, so the internal `pr-read`s of other
+        // operations can never emit or drop receipt fields.
+        result:
+          operation === 'pr-read' && input.receiptContext !== undefined
+            ? {
+                ...normalized,
+                ...prReadReceiptFields(parsed.raw, activeRepository, input.receiptContext),
+              }
+            : normalized,
         command: preview,
         conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
       },

@@ -87,3 +87,8 @@ dependency-version-policy
 validation-environment-unsupported
 when: a test run you start stops at the project's own environment preflight with a report naming a failed check, or a check reports version control unavailable
 ```
+
+```lazy-include
+deferred-gate-return
+when: the handoff carries `Deferred gate: top-level`
+```

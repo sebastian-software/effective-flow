@@ -116,6 +116,14 @@ last one the report lists the observed terminal candidates; check the displayed 
 and persist it with `/effective-flow setup`, exactly as for the started state. An unresolvable
 `externalDoneState` never fails a run – the merge already succeeded – it only leaves the issue open.
 
+An `incomplete` issue whose only gap is unticked task-list entries can carry one more note, about
+the `Tick & close` offer. It appears only when the missing qualifying review is the sole condition
+the issue failed, and it is advice for the next run, since this one has already passed the offer.
+On GitHub the report suggests running `/effective-flow review <PR>` on the final head before the
+next `merge-gate` run. On a `tea`-backed forge it says the offer is unavailable on this forge, and in
+hidden mode that it is unavailable in hidden mode, because a hidden review publishes no summary the
+gate could read.
+
 The row also gives you what the issue's canonical planning comment recorded as **open points** – the
 implementation-blocking decisions `/effective-flow plan-issue` left standing there rather than in the
 issue body. You get them for every issue the run assessed, whichever next action it named, and their
@@ -152,7 +160,11 @@ and use the same re-entry command. If it says the lifecycle receipt is missing, 
 malformed, or mismatched, the pull request still remains merged, but Effective Flow will not infer
 issue identities from its prose. Restore the single valid receipt through the issue-owning workflow
 or verify and close the issue manually. A native sub-item or checklist entry remains open until its
-linked issue is freshly observed terminal.
+linked issue is freshly observed terminal. A receipt result of `unavailable (body-not-stated)` means
+the forge read stated no body to validate, and `changed` means the read after the merge no longer
+showed the receipt the run started with. The merge stands in both cases: run
+`/effective-flow merge-gate <PR>` again on the merged pull request, and observer-only mode observes
+its issues through the current receipt, provided that receipt reads as valid.
 
 A report of a missing receipt is also expected for two kinds of pull request. One is a pull request
 created before `autopilot` and the plan-pull-request continuation began to write a receipt. The other
@@ -187,6 +199,31 @@ conflict between an open pull request's head branch and its base, and
 its delivery branch and the base before it opens the draft pull request and publishes the draft
 unchanged if that attempt fails. Both resolve in a delegated worker whose result is verified before
 anything is committed. `mergeGate.conflictResolution: off` switches both off.
+
+## Worktree provisioning stopped: location conflict
+
+Effective Flow stops with the message "Worktree provisioning stopped: the resolved worktree location
+conflicts with a location rule of this environment" when your loaded instructions (system context,
+`CLAUDE.md`, `AGENTS.md` or host runtime information) forbid the location it would use for a new
+worktree and you have not declared another one. Nothing is created. Set
+`EFFECTIVE_FLOW_WORKTREE_BASE_DIR` to an allowed directory in the user-level settings of your host
+and start a new session; see
+[Machine-level worktree location](./worktree-and-delivery.md#machine-level-worktree-location).
+An interactive run offers exactly this or an abort. A non-interactive run ends with
+`ABORT: worktree-location-conflict`, and `autopilot` records a `worktree-location-conflict` blocker
+and publishes nothing, no draft and no appendix, except at its delivery-base attempt, which only
+leaves the base conflict unresolved. The message and every published text omit the path
+and the instruction; both appear only in the local report.
+
+Errors with the variable set stop just as early: `WORKTREE_BASE_INVALID` (relative, missing or not a
+directory), `WORKTREE_PATH_UNTRUSTED` (writable by others or a symbolic link below the base),
+`WORKTREE_PATH_EXISTS` (the target path exists already) and `WORKTREE_SANDBOX_DENIED` (the sandbox
+denies a write in an existing parent directory, which Effective Flow tests with a probe directory it
+removes again, or creating the parent directories below `.effective-flow/`). An external
+`worktree.baseDir` or `applyReview.worktree.baseDir` outside `.effective-flow/` passes the same
+checks without the variable, too: a missing or non-directory one stops with
+`WORKTREE_BASE_INVALID`, whose details name the configuration key, and an untrusted one with
+`WORKTREE_PATH_UNTRUSTED`.
 
 ## Cleanup keeps a linked worktree
 

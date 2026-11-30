@@ -11,8 +11,37 @@ permissions:
   pull-requests: write
 
 jobs:
+  ci-gate:
+    name: CI gate
+    # The release does not run the unit suite itself. It waits for CI's required gate job
+    # `Format, test and build` of the same commit and starts `release` only when that job
+    # concluded `success`; every other result fails this job, and `release` is skipped. The job
+    # reads the Actions API only, so it holds exactly read scopes instead of the write scopes
+    # above. Logic and deadlines: scripts/await-ci-gate-core.mjs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+
+      - name: Wait for the CI gate
+        # A hard backstop above the script's own 30-minute deadline.
+        timeout-minutes: 35
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/await-ci-gate.mjs
+
   release:
     name: Release Please
+    needs: ci-gate
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
@@ -40,9 +69,6 @@ jobs:
 
       - name: Format check
         run: pnpm agent:check
-
-      - name: Unit tests
-        run: pnpm test
 
       - name: Build distribution
         run: node build.mjs
@@ -302,7 +328,7 @@ jobs:
         # release runs (issues #274, #278). A run notification scrolls past; an assigned
         # issue stays in a list that gets worked.
         #
-        # Gated on `release_created` so an ordinary red run — failing unit tests, a bad
+        # Gated on `release_created` so an ordinary red run — a red CI gate, a bad
         # build — raises nothing: no release means no drift, and a signal that cries wolf
         # gets ignored. `failure()` excludes cancellation, where the state is genuinely
         # unknown and a false alarm would be worse than silence.

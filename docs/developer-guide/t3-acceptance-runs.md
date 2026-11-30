@@ -10,12 +10,12 @@ announcement and not linked from the parent thread; only its title was set.
 
 ## When a run needs its own thread
 
-A run needs its own top-level thread when its acceptance requires the executing thread to call
-`watch_pull_request`, end its turn and be woken later (a non-interactive `merge-gate` run, or an
-inline run that watches), or when it must start without the parent thread's watch or approval
-state.
+A run needs its own top-level thread when it must end its turn and be woken later by
+`watch_pull_request` (a non-interactive `merge-gate` run, or an inline run that watches) or by a
+delegate completion (see [classification wait timeout and resume](t3-delegation-transport-acceptance.md#classification-wait-timeout-and-resume)).
+It also needs its own thread when it must start without the observer thread's watch or approval state.
 
-Two other mechanisms cannot do this:
+Two other mechanisms cannot replace a top-level run:
 
 - `delegate_task` children never watch, even if the brief says to babysit.
 - A native sub-agent (Claude `Agent`) cannot end its turn and be woken later by a PR watch.
@@ -34,7 +34,7 @@ Print one visible line in the parent thread before launching. It names the run, 
 top-level thread, and the thread title. This line is required even when the maintainer did not ask
 for a new thread.
 
-The title follows `<tool> run <n> (<mode>) <owner/repo>#<pr>`, for example
+The title follows `<tool> run <n> (<mode>) <owner/repo>#<number>`, for example
 `merge-gate run 3 (non-interactive) sebastian-software/sf-test-repo#14`.
 
 ## Launch prompt
@@ -44,7 +44,7 @@ The launch prompt contains:
 - the parent thread's `link`, verbatim;
 - the skill build under test, as version and commit;
 - the run state and any no-answers instruction (for a non-interactive run);
-- the test PR;
+- the test issue or PR;
 - where the evidence goes (the issue or PR);
 - the request that the launched thread report its own `link` and its result.
 
@@ -99,6 +99,15 @@ work it would have to wait for. It runs bounded work in the foreground, or hands
 thread a command it has not started, together with what to check. The owning thread starts that
 command, registers it and waits, so it is the only waiter and a sub-agent never waits next to it.
 
+The shipped workflows apply that hand-back as a mechanism, not only as a brief rule: a gate-running
+worker whose handoff carries `Deferred gate: top-level` returns the combined gate as a
+`Deferred commands:` entry, and the top-level thread re-derives, starts, records and awaits it
+(`src/shared/top-level-gate-run.md`; rationale in the
+[architecture guide](architecture.md#delegation-mandate) and
+[`top-level-gate-runs.md`](../adr/top-level-gate-runs.md)). The mechanism is active only on a host
+row of `src/scripts/long-check-host-qualification.json` that is `qualified`; a hand-written brief
+for an unqualified host keeps the rule above.
+
 Shell polling loops and detached helper processes are no substitute for a wait: no repeated `sleep`,
 `read -t` or status checks, and no `&`, `nohup` or `tail -f` keep-alive. In one manual run several
 sub-agents polled completion markers with `read -t 10 < <(tail -f /dev/null)`; each timeout left a
@@ -129,12 +138,65 @@ on a branch meant to merge:
 - A wake for the first required check to pass (for example `Shellcheck`, which usually finishes
   first) is an ordinary no-op wake in such runs.
 
+## Long-gate acceptance per host row
+
+Each candidate row of `src/scripts/long-check-host-qualification.json` needs one recorded run
+before it can be `qualified`. The rows are T3 Code with a Claude driver, native Claude Code, and T3
+Code with a Codex driver (the install kinds `native` and `portable` of a row are accepted by the
+same run only where that run used that install kind). A row ships `unproven`, with its `authority`
+value and `acceptance: null`.
+
+**Setup.** Run on a released build, in the host and driver of the row, as an interactive top-level
+session; a non-interactive session is never eligible. Use a fixture whose mandated combined gate
+outlasts the foreground limit, and a trusted pull request (author passing the author-trust rule,
+head repository equal to the base repository). A run that needs a PR-watch wake follows "When a run
+needs its own thread".
+
+**Checks, in order.** Each is recorded with host timestamps (see "Waiting and timing"):
+
+1. **Eligibility.** `command-run eligibility` returns the row's `eligible` verdict for the facts
+   of the run; the handoff of a gate-running leaf carries `Deferred gate: top-level`.
+2. **Leaf returns the gate.** The leaf's result carries `Deferred commands:` naming the combined
+   gate with its `cwd` and `source`, reports it as not run, and the leaf starts no member of it.
+3. **Top-level runs it once.** The top-level thread re-derives the entry, starts one background
+   command, and the log under `.effective-flow/command-runs/logs/` and a `completed` record show one
+   run with its exit code. The wait is the row's own: `t3_background_wait` (T3 Code, Claude driver),
+   T3's notification run after the command ends (T3 Code, Codex driver), or the completion
+   notification (Claude Code). Check that the start set the host's maximum background timeout: on
+   Claude, `run_in_background` with `timeout` 7 200 000 ms. The default of 30 minutes is shorter
+   than the suite, so a start without it fails this check.
+4. **Merge-gate once per round.** For a `merge-gate` run with a conflict, the delegated run returns
+   `SUSPENDED deferred-gate`, the caller runs the combined gate once, re-dispatches with the
+   verified `Deferred gate result:` line, and the round continues; the gate runs once per round.
+5. **Authority.** The run used the sandbox profile of the leaf's role, with no network and no
+   credential environment beyond the leaf's (the `same-sandbox-profile` mapping).
+6. **Release check.** Separately abort the run, hard-interrupt a turn that awaits the gate, and
+   let the host's timeout end a run. In each case `command-run list` shows no `active` record that
+   belongs to the run (`released`, or `orphaned` only with its full proof), the host task is
+   stopped, and the project runner keeps no active run behind. Where the runner keeps one
+   (`t3-project`), the run is recovered with that runner's own recovery command
+   (`t3-project recover --run <id>`) and the recovery is recorded as a deviation.
+
+**Recording.** Record the evidence as for any run (see "Recording evidence") in a subsection of this
+guide, one heading per row, naming the build version and commit, the thread links, the check
+results with UTC timestamps and the deviations. No record id, token, absolute path or log text goes
+into a forge-bound comment or evidence; quote only exit codes and durations.
+
+**Qualifying a row.** A row flips only in a follow-up commit on a released build, never during a
+run of the build under test. The commit sets `outcome` to `qualified` (or `unqualified` when a check
+failed) and fills `acceptance` with `{ "doc": "docs/developer-guide/t3-acceptance-runs.md",
+"anchor": "<the heading anchor of the row's evidence subsection>", "releasedVersion": "<x.y.z of
+the build that was tested>" }`. The build refuses a `qualified` row without `authority` and an
+`acceptance` entry whose document and heading exist and whose `releasedVersion` is not newer than
+the current version. No environment variable, path or CLI argument can supply a qualification
+overlay; only a test passes one as a core-function parameter.
+
 ## Recording evidence
 
 Record the evidence on the issue or PR, as #635 did. For each run:
 
 - the thread link or links;
-- the PR;
+- the fixture issue or PR;
 - the run state (`interactive` or `non-interactive`) and the scenario under test;
 - the skill build (version and commit);
 - UTC timestamps of suspend, turn end, wake and result;

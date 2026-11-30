@@ -1,0 +1,131 @@
+# Top-level gate runs
+
+**Status:** Active
+
+Supersedes the #841 decision "No workflow runs a handed-back command" (archived plan
+`docs/plan/archive/2026-11-27-issue-841-leaf-workers-await-every-command-they-started-before-returning-done-or-abort.md`,
+option "Orchestrator runs it", scored 2 there).
+
+## Context
+
+Leaf workers ran a repository's mandated combined gate inside their own model turn. For this
+repository that is the CI order `pnpm agent:check`, `pnpm test`, `node build.mjs`,
+`pnpm test:distribution`, and `pnpm test` alone takes 15 to 65 minutes under load. The leaf rule of
+#852 (a leaf starts no background command it would have to wait for and runs every command in the
+foreground) did not shorten that turn: on Codex the continuation of an exec session after its yield
+time counts as the same foreground call, so the rule prescribed the long turn instead of preventing
+it.
+
+The #850 incident in `merge-gate` showed the cost. The Codex token expired in the middle of the
+turn, the worker's verdict was lost with two finished conflict resolutions, an already green suite
+was never collected, and the project runner's run stayed `active` with its reservation held until
+the parent released it by hand.
+
+#841 had considered the alternative of letting the orchestrator run a command the leaf handed back
+and rejected it ("Orchestrator runs it", score 2). Its objections were a new duty for the lean
+orchestrator, conflict with the delegation mandate, a broken leaf-only scope, eager length, and a
+delegated orchestrator that hits the same foreground limit anyway. This ADR answers each of them
+with a bounded in-run rule, a handoff-switched leaf contract, lazy fragments, and a hand-up
+channel for the one delegated orchestrator that matters.
+
+## Decision
+
+Where a workflow's leaf would run a combined gate, and the run's top-level thread can reliably
+await a background command, the leaf leaves that gate unstarted and returns it as a structured
+`Deferred commands:` entry. The top-level thread re-derives the entry, starts it, records it as an
+owned run, awaits it through the host, verifies the tree and routes the result into the workflow's
+existing pass and correction paths. Where no qualified wait exists, behavior is exactly as before.
+
+The delegation mandate is not edited. Its leaf sentence already lets a command a leaf does not run
+stay unstarted and be named in its result; a deferred gate is such a command. The new
+`src/shared/top-level-gate-run.md` states that it is a tool's explicit in-run rule in the sense of
+the mandate's lean bullet, and it binds only the eligibility check, re-derivation, start, await and
+release of a deferred gate. It never interprets a failure.
+
+The user confirmed twelve decisions:
+
+1. **Owner:** the top-level thread. Of the delegated orchestrators only `merge-gate`'s delegated
+   run, and the `iterate` rounds it dispatches, hand the pending gate up; other delegated
+   orchestrators, T3 transport children included, keep today's behavior. The hand-up grammar and the
+   `resume` schema are caller-independent so a later channel can reuse them.
+2. **Hosts without a qualified wait:** unchanged behavior; the leaf runs the gate in its own turn.
+3. **Criterion:** every repository-mandated combined or top-level gate and every command of a
+   detected `data.testCommands` is deferred; targeted checks never are.
+4. **Owned run record:** a runtime record under `.effective-flow/command-runs/` with a `cleanup`
+   path.
+5. **Merge-gate hand-up:** the delegated run returns a new `SUSPENDED deferred-gate`.
+6. **Qualification key:** host by harness family (by install kind in the table); T3 Code with Codex
+   gets its own candidate row.
+7. **Sessions:** non-interactive and headless sessions are never eligible. This is session mode,
+   not a tool's forwarded run state.
+8. **`review`** adopts the change.
+9. **Authority and trust:** the top-level thread re-derives every command and runs it with at most
+   the leaf's authority. Deferral requires a trusted head: the pull request author passes the
+   shipped author-trust rule and the head repository is the base repository (no fork).
+10. **One delivery:** all adopting sites ship together, not staged.
+11. **Host line:** merge-gate's `Host:` line gains the value `claude-code`, so the native Claude
+    Code row also covers merge-gate's delegated path. `SUSPENDED deferred-gate` is allowed under both
+    values; `SUSPENDED host-pr-watch` stays `t3-code` only.
+12. **Proof:** behavioral proof of the active path happens in post-release acceptance runs; this
+    delivery proves routing with deterministic unit and contract tests.
+
+Mechanics that follow from these decisions:
+
+- **Handoff-switched leaf contract.** A leaf defers only when its handoff carries the exact line
+  `Deferred gate: top-level`, and the orchestrator adds it whatever the validation mode, so a leaf
+  that escalates to a full gate on its own still defers. The worker side is
+  `src/shared/deferred-gate-return.md`, loaded by `code-validator`, `merge-conflict-resolver` and
+  `test-writer` only under that line.
+- **A proposal, never an instruction.** The orchestrator re-derives each entry from the bound
+  tree's project instructions and CI files, its own `detect` result or its own handoff, and runs
+  only an exact match with `cwd` equal to the recorded execution root, within the row's `authority`
+  mapping.
+- **Eligibility is a table lookup.** `command-run eligibility` checks that the facts are consistent
+  and looks the host by harness family by install kind row up in
+  `src/scripts/long-check-host-qualification.json`; it proves nothing about the environment. A
+  delegated orchestrator is eligible only with its caller's `Deferred gate: eligible`.
+- **Three tree snapshots** (deferral, immediately before start, completion) bind the run to one
+  tree; a change outside the run window means the gate counts as not run. A snapshot's digest
+  covers the raw, unfiltered contents of tracked and untracked files, not only the porcelain status
+  or the diff, because an edit to an already-modified or untracked file, or an eol change Git
+  normalizes, leaves both unchanged.
+- **Failure classification stays with `code-validator`**, in the orchestrator that owns the
+  correction loop, under the new `Validation scope: classify-only` scope that reads a log and runs
+  nothing.
+- **Process lifecycle stays with `effective-delivery`** (terminal states, concurrency, cleanup).
+- **Verification evidence keeps its outcomes:** an observed run is `passed` or `failed` with
+  provenance `executed`, an unrun gate `skipped`/`not-run`. No record id, token, absolute path or
+  log text enters any forge-bound text.
+
+## Consequences
+
+- The mechanism ships dormant. Every row of the qualification table is `unproven`, so no handoff
+  carries a `Deferred gate:` line and every site behaves as before. A row may become `qualified`
+  only with an `authority` value and an `acceptance` entry (`doc`, `anchor`, `releasedVersion`)
+  whose document and heading exist and whose version is not newer than the build; the build checks
+  this. Rows flip in a follow-up commit after a recorded acceptance run on a released build, never
+  during a run of the build under test. The procedure is in
+  [`t3-acceptance-runs.md`](../developer-guide/t3-acceptance-runs.md#long-gate-acceptance-per-host-row).
+- A new runtime record type exists: one JSON file per owned run below
+  `.effective-flow/command-runs/` with its capped log below `.effective-flow/command-runs/logs/`,
+  managed by the `command-run` operations of the runtime-state helper (`eligibility`, `register`,
+  `attach`, `complete`, `release`, `show`, `list`, `prune`). `cleanup` lists and prunes ended records; it
+  never stops a process.
+- The `command-run` operations enter the Claude Code allowlist (96 rules in all), except `prune`,
+  which removes other runs' records and never gets a rule.
+- The delegated `merge-gate` run gains a second suspend channel and a resume state, so its Entry
+  stays fail-closed for any line outside the closed set.
+- Behavioral eval evidence for `merge-gate`, `iterate`, `build-context` and `focus` becomes
+  stale where their loaded sources changed. That is reported as debt, not blocking, under
+  [the pragmatic test and release policy](pragmatic-test-release-policy.md); no eval scenario
+  exercises the active path.
+- No per-target rendering block exists in the sources for a Claude-only parameter, so the Claude
+  parameter `run_in_background` and its timeout live only in the developer guide
+  ([architecture](../developer-guide/architecture.md#delegation-mandate)). The shipped
+  fragments name the host's background command and its maximum background timeout, and the build's
+  harness leak guard keeps the Claude parameter out of Codex and portable output.
+- Deviation: the autopilot delivery-conflict site is not eligible and sends no `Deferred gate:` line
+  until autopilot holds a session id with a liveness marker; it keeps no wisdom file, so its record
+  would carry no session id and the orphan proof would be vacuous.
+- Out of scope: the planned-build delegated runner (dormant, no hand-up channel), transport
+  children, and any host not listed in the table.

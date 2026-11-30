@@ -3,8 +3,9 @@
 // `buildCommandPlan` in `remote-tracker-core.mjs` dispatches here when the resolved provider is
 // `github`, so this file holds one `switch (operation)` plus the helpers whose only code consumer
 // is that switch: the `gh` host arguments, the pull-request status GraphQL query, and the review
-// payload builders. The thread-reply body is built in the shared core, because the Forgejo adapter
-// posts the same body.
+// payload builders, plus `normalizeGithubChangedFile`, the one payload mapping only this provider
+// spells. The thread-reply body is built in the shared core, because the Forgejo adapter posts the
+// same body.
 //
 // It imports from `remote-tracker-shared-core.mjs` and `remote-tracker-decomposition-core.mjs`;
 // the native sub-issue cases are the only plan sites that reach into the decomposition subsystem.
@@ -46,6 +47,31 @@ import {
 } from './remote-tracker-decomposition-core.mjs';
 
 const REVIEW_EVENTS = Object.freeze(['COMMENT']);
+
+// GitHub's `pulls/<n>/files` statuses mapped onto the neutral set `pr-merged-plan-evidence` judges:
+// `added`, `modified`, `renamed` and `removed` keep their name, while `copied`, `changed`,
+// `unchanged` and any other value become `unsupported`, which rejects that candidate.
+const GITHUB_FILE_STATUSES = Object.freeze({
+  added: 'added',
+  modified: 'modified',
+  renamed: 'renamed',
+  removed: 'removed',
+});
+
+// One `pulls/<n>/files` entry as `{ path, previousPath?, status }` with the neutral status above;
+// an entry that is not an object with a string `filename` is a malformed payload.
+export function normalizeGithubChangedFile(item) {
+  if (item === null || typeof item !== 'object' || typeof item.filename !== 'string') {
+    fail('INVALID_PAYLOAD', 'provider returned a malformed changed-file entry');
+  }
+  return {
+    path: item.filename,
+    ...(typeof item.previous_filename === 'string' ? { previousPath: item.previous_filename } : {}),
+    status: Object.hasOwn(GITHUB_FILE_STATUSES, item.status)
+      ? GITHUB_FILE_STATUSES[item.status]
+      : 'unsupported',
+  };
+}
 
 const REVIEW_SIDES = Object.freeze(['LEFT', 'RIGHT']);
 
@@ -178,6 +204,254 @@ const PR_STATUS_IDENTITY_QUERY = PR_STATUS_QUERY.replace(
   'workflowRun{databaseId event workflow{databaseId}}',
   'workflowRun{databaseId event file{path} workflow{databaseId}}',
 );
+
+// Separate from the normal status read: used only to prove an absent required context for
+// T3's optional-pending wait. App database ids preserve REST integration/app identity.
+const REQUIRED_POLICY_QUERY = `query($owner:String!,$repo:String!,$number:Int!,$ref:String!){repository(owner:$owner,name:$repo){nameWithOwner viewerPermission ref(qualifiedName:$ref){name branchProtectionRule{id}} pullRequest(number:$number){number baseRefName headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name checkSuite{app{databaseId}}} ... on StatusContext{context}}}}}}}}}}`;
+const REQUIRED_POLICY_BUDGET_MS = 30_000;
+const REQUIRED_POLICY_REQUEST_TIMEOUT_MS = 10_000;
+
+export function buildGithubRequiredPolicyPlan(input, repository) {
+  return mutationPlan(
+    'gh',
+    ['api', ...ghHostArgs(repository), 'graphql', '--input', '-'],
+    jsonStdin({
+      query: REQUIRED_POLICY_QUERY,
+      variables: {
+        owner: repository.owner,
+        repo: repository.repository,
+        number: prNumber(input),
+        ref: `refs/heads/${requireString(input.baseRef, 'baseRef')}`,
+      },
+    }),
+  );
+}
+
+// Each request is bounded; two identical policy snapshots bracket the reported contexts.
+// Unknown actor exemptions are deliberately unsupported instead of guessing who will merge.
+export async function readGithubRequiredPolicy(input, repository, runner) {
+  const commands = [];
+  const deadline = performance.now() + REQUIRED_POLICY_BUDGET_MS;
+  const unavailable = (reason) => ({ result: { availability: 'unavailable', reason }, commands });
+  const uncertain = (reason) => {
+    throw Object.assign(new Error(reason), { policyUnavailable: true });
+  };
+  const run = async (plan) => {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1) uncertain('policy-read-timeout');
+    const bounded = { ...plan, timeoutMs: Math.min(remaining, REQUIRED_POLICY_REQUEST_TIMEOUT_MS) };
+    commands.push(bounded);
+    const response = await runner(bounded);
+    if (
+      performance.now() >= deadline ||
+      response?.timedOut === true ||
+      response?.error?.code === 'ETIMEDOUT' ||
+      response?.signal === 'SIGTERM' ||
+      response?.signal === 'SIGKILL'
+    )
+      uncertain('policy-read-timeout');
+    return response;
+  };
+  const rest = async (path, allowAbsent = false) => {
+    const response = await run(
+      mutationPlan('gh', ['api', ...ghHostArgs(repository), '--include', path]),
+    );
+    const match = response?.stdout?.match(
+      /^HTTP\/\S+ (\d{3})[^\n]*\r?\n([\s\S]*?)\r?\n\r?\n([\s\S]*)$/,
+    );
+    if (!match) uncertain('policy-response-unreadable');
+    let body;
+    try {
+      body = JSON.parse(match[3]);
+    } catch {
+      uncertain('policy-response-unreadable');
+    }
+    if (allowAbsent && match[1] === '404' && body?.message === 'Branch not protected')
+      return { body: null };
+    if (response.status !== 0 || match[1] !== '200') uncertain('policy-access-unavailable');
+    const hasNext = /^link:[^\r\n]*;\s*rel="next"/im.test(match[2]);
+    return { body, hasNext };
+  };
+  const prefix = `repos/${repository.owner}/${repository.repository}`;
+  const branch = encodeURIComponent(input.baseRef);
+  const context = (name, appId) => {
+    if (
+      typeof name !== 'string' ||
+      !name ||
+      !(appId === null || (Number.isSafeInteger(appId) && appId > 0))
+    )
+      uncertain('policy-identity-unavailable');
+    return { name, appId };
+  };
+  const snapshot = async () => {
+    const rules = [];
+    let complete = false;
+    for (let page = 1; page <= 10; page++) {
+      const { body: items, hasNext } = await rest(
+        `${prefix}/rules/branches/${branch}?per_page=100&page=${page}`,
+      );
+      if (!Array.isArray(items) || items.length > 100) uncertain('policy-page-unreadable');
+      rules.push(...items);
+      if (items.length < 100 && !hasNext) {
+        complete = true;
+        break;
+      }
+    }
+    if (!complete) uncertain('policy-page-limit');
+    const required = [];
+    const details = [];
+    const ids = new Set();
+    for (const rule of rules) {
+      if (typeof rule?.type !== 'string') uncertain('policy-page-unreadable');
+      if (rule.type !== 'required_status_checks') continue;
+      if (
+        !Number.isSafeInteger(rule.ruleset_id) ||
+        rule.ruleset_id < 1 ||
+        !['Repository', 'Organization', 'Enterprise'].includes(rule.ruleset_source_type)
+      )
+        uncertain('policy-enforcement-unavailable');
+      if (!ids.has(rule.ruleset_id)) {
+        if (ids.size >= 100) uncertain('policy-ruleset-limit');
+        ids.add(rule.ruleset_id);
+        const { body: detail } = await rest(
+          `${prefix}/rulesets/${rule.ruleset_id}?includes_parents=true`,
+        );
+        if (
+          detail?.id !== rule.ruleset_id ||
+          detail.enforcement !== 'active' ||
+          !Array.isArray(detail.bypass_actors) ||
+          detail.bypass_actors.length !== 0
+        )
+          uncertain('policy-exemption-unavailable');
+        details.push(detail);
+      }
+      if (!Array.isArray(rule.parameters?.required_status_checks))
+        uncertain('policy-contexts-unreadable');
+      for (const check of rule.parameters.required_status_checks) {
+        // GitHub omits the optional integration_id for a source-independent requirement.
+        required.push(context(check?.context, check?.integration_id ?? null));
+      }
+    }
+    const { body: classic } = await rest(`${prefix}/branches/${branch}/protection`, true);
+    const { body: branchData } = await rest(`${prefix}/branches/${branch}`);
+    if (branchData?.name !== input.baseRef) uncertain('policy-branch-mismatch');
+    if (classic !== null) {
+      if (branchData.protection?.enabled !== true) uncertain('classic-policy-conflict');
+      if (classic.enforce_admins?.enabled !== true) uncertain('policy-exemption-unavailable');
+      const checks = classic.required_status_checks;
+      if (checks !== null) {
+        if (!Array.isArray(checks?.checks) || !Array.isArray(checks.contexts))
+          uncertain('policy-contexts-unreadable');
+        for (const check of checks.checks)
+          required.push(context(check.context, check.app_id === -1 ? null : check.app_id));
+        if (checks.contexts.some((name) => !checks.checks.some((check) => check.context === name)))
+          uncertain('policy-identity-unavailable');
+      }
+    } else if (branchData.protection?.enabled !== false) uncertain('classic-absence-unproven');
+    return { rules, details, classic, required };
+  };
+  const readContexts = async (policy) => {
+    const response = await run(buildGithubRequiredPolicyPlan(input, repository));
+    if (response?.status !== 0) uncertain('policy-snapshot-unreadable');
+    let raw;
+    try {
+      raw = JSON.parse(response.stdout);
+    } catch {
+      uncertain('policy-snapshot-unreadable');
+    }
+    const repo = raw?.data?.repository;
+    const pr = repo?.pullRequest;
+    if (
+      raw.errors ||
+      repo?.nameWithOwner?.toLowerCase() !==
+        `${repository.owner}/${repository.repository}`.toLowerCase() ||
+      pr?.number !== prNumber(input) ||
+      pr.headRefOid !== input.headSha ||
+      pr.baseRefName !== input.baseRef ||
+      repo.ref?.name !== input.baseRef
+    )
+      uncertain('policy-snapshot-changed');
+    if (
+      policy.classic === null &&
+      !(repo.viewerPermission === 'ADMIN' && repo.ref.branchProtectionRule === null)
+    )
+      uncertain('classic-absence-unproven');
+    if (policy.classic !== null && !repo.ref.branchProtectionRule?.id)
+      uncertain('classic-policy-conflict');
+    const commits = pr.commits?.nodes;
+    if (
+      !Array.isArray(commits) ||
+      commits.length !== 1 ||
+      commits[0]?.commit?.oid !== input.headSha
+    )
+      uncertain('policy-snapshot-changed');
+    const connection = commits[0].commit.statusCheckRollup?.contexts;
+    if (!Array.isArray(connection?.nodes) || !Number.isSafeInteger(connection.totalCount))
+      uncertain('policy-checks-incomplete');
+    if (connection.totalCount > connection.nodes.length)
+      fail('INVALID_PAYLOAD', 'provider returned a truncated check rollup', {
+        totalCount: connection.totalCount,
+        received: connection.nodes.length,
+      });
+    if (connection.totalCount !== connection.nodes.length) uncertain('policy-checks-incomplete');
+    return connection.nodes.map((check) => {
+      const name = check?.__typename === 'StatusContext' ? check.context : check?.name;
+      if (typeof name !== 'string' || name.length === 0) uncertain('policy-identity-unavailable');
+      if (check.__typename === 'StatusContext')
+        return { name: check.context, appId: null, kind: 'status' };
+      if (check.__typename === 'CheckRun')
+        return { name: check.name, appId: check.checkSuite?.app?.databaseId, kind: 'check' };
+      uncertain('policy-identity-unavailable');
+    });
+  };
+  try {
+    const before = await snapshot();
+    await readContexts(before);
+    const after = await snapshot();
+    const reported = await readContexts(after);
+    if (JSON.stringify(before) !== JSON.stringify(after))
+      return unavailable('policy-snapshot-changed');
+    const required = [
+      ...new Map(after.required.map((check) => [JSON.stringify(check), check])).values(),
+    ];
+    const missing = [];
+    for (const requirement of required) {
+      const matches = reported.filter((check) => check.name === requirement.name);
+      if (
+        matches.some(
+          (check) =>
+            check.kind === 'check' && !(Number.isSafeInteger(check.appId) && check.appId > 0),
+        )
+      )
+        uncertain('policy-identity-unavailable');
+      if (requirement.appId === null) {
+        if (new Set(matches.map((check) => `${check.kind}:${check.appId}`)).size > 1)
+          uncertain('policy-identity-ambiguous');
+        if (matches.length === 0) missing.push(requirement);
+      } else {
+        // A legacy status has no app identity; it cannot prove coverage of an app-bound name.
+        if (matches.some((check) => check.kind === 'status'))
+          uncertain('policy-identity-ambiguous');
+        if (!matches.some((check) => check.appId === requirement.appId)) missing.push(requirement);
+      }
+    }
+    return {
+      result: {
+        availability: 'verified',
+        repository: `${repository.owner}/${repository.repository}`,
+        number: prNumber(input),
+        headSha: input.headSha,
+        baseRef: input.baseRef,
+        required,
+        missing,
+      },
+      commands,
+    };
+  } catch (error) {
+    if (error?.code === 'INVALID_PAYLOAD') throw error;
+    return unavailable(error?.policyUnavailable ? error.message : 'policy-read-failed');
+  }
+}
 
 // The review-thread read pages two connections: `reviewThreads` and each thread's nested
 // `comments`. It runs its own cursor loop rather than `gh api --paginate` like the REST reads,
@@ -449,6 +723,18 @@ export function buildGithubCommandPlan(operation, input, repository) {
         '--slurp',
         ghEndpoint(`issues/${prNumber(input)}/comments`),
       ]);
+    // One page of a pull request's changed files, the read `pr-merged-plan-evidence` pages itself:
+    // no `--paginate`, so the core counts pages against its own bound. GitHub stops listing at
+    // 3000 files without an error, which the core detects against the payload's `changed_files`.
+    case 'pr-files-read':
+      return mutationPlan('gh', [
+        'api',
+        ...hostArgs,
+        `${ghEndpoint(`pulls/${prNumber(input)}/files`)}?${new URLSearchParams({
+          per_page: '100',
+          page: String(payloadInteger(input.page, 'page')),
+        })}`,
+      ]);
     // `--paginate --slurp` **plus** an explicit `per_page=100`, which is the pairing `label-list`,
     // `issue-list` and `pr-list` use and which `pr-comments-read` omits. `--paginate` follows the
     // `Link` header whatever the page size, so the flag alone is not wrong — it is merely thirty
@@ -543,7 +829,9 @@ export function buildGithubCommandPlan(operation, input, repository) {
         }),
       );
     // The same PATCH `pr-update-body` sends, carrying the title instead, and on stdin for the same
-    // reason: the dry-run preview publishes the argv.
+    // reason: the dry-run preview publishes the argv. `payload.keepDraft` is deliberately ignored:
+    // GitHub's draft state is a real flag that a title edit cannot change, so there is no draft
+    // prefix to keep.
     case 'pr-update-title':
       return mutationPlan(
         'gh',

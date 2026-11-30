@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { planningClaimKey } from '../src/scripts/effective-flow-state-planning-claim-core.mjs';
 import { executeOperation as buddyOperation } from '../src/scripts/issue-buddy-core.mjs';
+import { executeOperation as flatOperation } from '../src/scripts/issue-buddy-flat-planning-core.mjs';
 import { executeOperation as publicationOperation } from '../src/scripts/plan-publication-core.mjs';
 import {
   createWorld,
@@ -33,6 +34,101 @@ const scenarios = JSON.parse(
   fs.readFileSync(new URL('./fixtures/issue-buddy/pass-scenarios.json', import.meta.url), 'utf8'),
 );
 const exists = (world, relative) => fs.existsSync(path.join(world.root, relative));
+
+test('flat Phase 4 joins a real pass claim to one T3 wake without projecting findings', async (t) => {
+  const world = createWorld(t);
+  const { passId } = checked(await world.buddy('pass-open', { delegationRoute: 't3-delegate' }));
+  const { baseOid } = await collect(world, passId);
+  const executionRoot = path.join(path.dirname(world.root), 'planning');
+  world.git(
+    world.root,
+    'worktree',
+    'add',
+    '-b',
+    `issue-planning/${passId}`,
+    executionRoot,
+    baseOid,
+  );
+  const planningRoot = path.join(executionRoot, 'docs/plan');
+  const flat = async (operation, input = {}) => {
+    const envelope = await flatOperation(
+      operation,
+      { runtimeRoot: world.root, passId, issue: 1, ...input },
+      world.options,
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope));
+    return envelope.result;
+  };
+  await flat('open', {
+    executionRoot,
+    planningRoot,
+    scored: false,
+    budget: 0,
+    continuationAuthority: 'record-blocker',
+  });
+  const { phase, site, itemIndex, attempt } = await flat('next');
+  assert.deepEqual(
+    { phase, site, itemIndex, attempt },
+    {
+      phase: 'context',
+      site: 'flat-context',
+      itemIndex: null,
+      attempt: 1,
+    },
+  );
+  const taskId = `node:delegated-task:command%3Amcp%3A${passId}%3Adelegate-task%3A${passId}`;
+  await flat('bind', { taskId });
+  await flat('write-findings', {
+    assignment: { phase, site, itemIndex, attempt },
+    payload: { context: ['Private verified context'], unresolved: [] },
+  });
+  assert.deepEqual(await flat('accept', { taskId, transport: 'completed', terminal: 'DONE' }), {
+    phase: 'clarification',
+    site: 'ready',
+    itemIndex: null,
+    attempt: 0,
+    remainingBudget: 0,
+    progress: 'complete',
+  });
+  assert.deepEqual(await flat('close'), { closed: true, survivors: [] });
+  checked(await world.buddy('pass-close', { passId }));
+});
+
+test('Issue Buddy persists the selected route and rejects corrupt state without blocking cleanup', async (t) => {
+  const world = createWorld(t);
+  const buddy = (operation, input = {}) =>
+    buddyOperation(operation, { cwd: world.root, ...input }, world.options);
+  const passes = path.join(world.root, '.effective-flow/issue-buddy/passes');
+  for (const delegationRoute of [null, 'unexpected']) {
+    const refused = await buddy('pass-open', { delegationRoute });
+    assert.equal(refused.ok, false);
+    assert.equal(fs.existsSync(passes), false);
+  }
+  for (const delegationRoute of [undefined, 'native', 't3-delegate']) {
+    const { passId } = checked(
+      await buddy('pass-open', delegationRoute ? { delegationRoute } : {}),
+    );
+    const target = path.join(passes, `${passId}.json`);
+    const stored = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.equal(stored.delegationRoute, delegationRoute ?? 'native');
+    if (delegationRoute === undefined) {
+      delete stored.delegationRoute;
+      fs.writeFileSync(target, JSON.stringify(stored));
+    }
+    const collected = await collect(world, passId);
+    assert.equal(
+      (await report(world, passId, collected)).delegationRoute,
+      delegationRoute ?? 'native',
+    );
+    for (const invalidRoute of [null, 'unexpected']) {
+      const current = JSON.parse(fs.readFileSync(target, 'utf8'));
+      fs.writeFileSync(target, JSON.stringify({ ...current, delegationRoute: invalidRoute }));
+      const refused = await buddy('pass-collect', collectInput(passId));
+      assert.equal(refused.error.code, 'UNSAFE_RUNTIME_STATE');
+    }
+    checked(await buddy('pass-close', { passId }));
+  }
+});
 const cache = (world) =>
   JSON.parse(fs.readFileSync(path.join(world.runtime, 'verdicts.json'), 'utf8'));
 const passRecord = (world, passId) =>
@@ -108,7 +204,7 @@ test('real WP3/WP4 draft publish records confirmed identity; the unchanged next 
   assert.equal(
     exists(world, PLAN),
     true,
-    'no protected removal proof is available, so the new plan survives',
+    'publication alone never removes the plan; only the Phase 2 exit release does, so it survives',
   );
   await release(world, passId);
   const secondId = await acquire(world);

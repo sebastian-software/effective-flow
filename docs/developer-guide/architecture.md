@@ -127,7 +127,10 @@ test writers, validators, and reviewers next to the include. Delegating to a nam
 mandatory; analysis and exploration delegation is the default at the workflow/tool orchestration
 level, with a narrow triviality exception. Only the orchestrator starts workers or analysis
 fan-out. Each worker is a leaf executor: it starts no child, never re-delegates its assignment or
-a write, and returns missing essential context to the orchestrator. The orchestrator launches a
+a write, and returns missing essential context to the orchestrator. It also starts no background
+command it would have to wait for, runs its commands in the foreground and returns `DONE` or
+`ABORT` only after every foreground call it made has returned; a command it expects to outlast the
+foreground limit stays unstarted and is named in its result as not run. The orchestrator launches a
 worker with zero inherited turns when supported, otherwise the smallest supported history, and
 provides a compact, self-contained handoff containing the objective, relevant artifact paths,
 scoped paths and ownership, execution and runtime-state roots for write-capable work, resolved
@@ -145,6 +148,44 @@ continuing that agent with `SendMessage` — and that resume is not a retry; `me
 Retry 1–3. Its receiver rule reads outcomes only from the resumed turn's final return, never from
 the interim keyword-less text. The shipped fragments name no harness tool or parameter: the build's
 harness leak guard fails the Codex and portable targets on `run_in_background`.
+
+The leaf rule against background commands has the same Claude Code reason: a sub-agent is not
+reliably woken by a background command it started, so it would hand its caller a keyword-less
+interim result. The foreground limit is the longest wait the host's foreground command call allows,
+with its per-call timeout raised to the maximum. A leaf expects a command to outlast it only from
+evidence such as project guidance, CI timings or an earlier cut-off of the same command; queue
+admission cannot be predicted. A call the host's timeout cuts off has returned, and the domain
+owner's states classify any surviving workload (`effective-delivery`'s `TIMEOUT` for a confirmed
+stop, `TERMINATION_UNCONFIRMED` otherwise). On Codex, continuing the same exec session after its
+yield time is the same foreground call: it is neither a background command nor a polling loop, and
+it has not returned while the session still runs. Hand-written sub-agent briefs follow the matching
+rule in [`t3-acceptance-runs.md`](t3-acceptance-runs.md).
+
+A combined gate that would outlast that foreground limit is not run by the leaf at all. Under the
+handoff line `Deferred gate: top-level`, a gate-running worker (`code-validator`,
+`merge-conflict-resolver`, `test-writer`) leaves the repository-mandated combined gate, a
+whole-suite command and the detected `data.testCommands` unstarted and returns them as a
+`Deferred commands:` entry, a provisional pass. The top-level thread, which can await a background
+command reliably where the host qualifies for it, re-derives each entry, starts it as one host
+background command, records it as an owned run under `.effective-flow/command-runs/`, awaits it,
+checks three tree snapshots and routes the result into the site's existing correction loop;
+a fresh `code-validator` classifies a failure from the log in the classify-only scope. The leaf
+rule itself is unchanged: a deferred gate is a command the leaf leaves unstarted and names as not
+run. The mechanism is rendered per host: on Claude the start uses the background parameter
+`run_in_background` with the host's maximum background timeout (currently 7 200 000 ms), the wait
+is `t3_background_wait` on T3 Code with a Claude driver, T3's notification run on T3 Code with a
+Codex driver, and the background command's completion notification on native Claude Code. The
+sources name only the host's background command and its maximum background timeout, no per-target
+rendering block exists for the parameter, and the leak guard keeps `run_in_background` out of the
+Codex and portable targets, so the parameter is named here only. `merge-gate`'s delegated run,
+which cannot await, hands the gate up through `SUSPENDED deferred-gate` and resumes from a stored
+`resume` object when the caller re-dispatches it. Every host row of
+`src/scripts/long-check-host-qualification.json` ships `unproven`, so the mechanism is dormant until
+a recorded acceptance run qualifies a row
+([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)). This supersedes
+the #841 decision that no workflow runs a handed-back command; the ADR
+[`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
+rejected option "Orchestrator runs it".
 
 The mandate also keeps the orchestrator lean: it sends other substantive work to a sub-agent unless
 a tool's in-run rule binds it or the triviality exception applies. Three sites follow from that.
@@ -174,7 +215,14 @@ reachable through the caller, unlike `non-interactive`: every user gate returns
 answer as `Relayed answer:`; a `Stop` (or `Report only`) answer ends the gate at Entry with its
 report. `iterate` accepts `relayed` too, while its per-item runs still receive `non-interactive`;
 the round consuming a relayed `iterate-approval` passes the approved outcomes as the helper-built
-`Approved outcomes:` line, which `iterate` applies as its approval before any write. The caller
+`Approved outcomes:` line, which `iterate` applies as its approval before any write.
+Phase 5.5 of the gate poses two separate post-merge questions, `issue-tick-done` before `issue-done`:
+`issue-tick-done` is the confirmation-gated `Tick & close` offer for an issue that is `incomplete`
+only because of unticked task-list entries. Its eligibility composes `issue-acceptance-criteria`
+(criterion `key8`s), the read-only `pr-acceptance-verdicts` (reviews of the merged head whose
+fixed-format acceptance summary lines, pinned in `review-acceptance-lens`, cover every key) and the
+local `task-list-tick`; the write is a hash-guarded `issue-update-body` followed by the ordinary
+`issue-close`, and a consumed answer is a once-per-run record that survives re-dispatch. The caller
 asks only for an ambiguous provider and the completion mode; every other question comes back
 through it. A restriction the user stated travels as the optional `Caller limits:` line
 (`no-merge`, `no-branch-writes`), which only grows across re-dispatches and takes precedence over
@@ -488,6 +536,19 @@ the dirty or detached harness checkout as immutable and creates a separate Effec
 delivery worktree from the refreshed configured base. The source and delivery receipts remain distinct, and neither may be
 substituted for the other.
 
+Two clean harness checkouts are the exception to "never switch": a harness branch with no commits
+beyond the base is adopted as the delivery branch, and a detached checkout or a clean checkout on
+the base branch gets its delivery branch created right before the first commit. The facts come from
+the read operation `worktree reuse-facts`, whose `branchSource` (`adopted`, `created`, `existing`)
+the caller passes in `reuseBase` and `authorize-execution` re-derives (accepting `existing` as is,
+refusing any other mismatch with `AUTHORITY_MISMATCH`) and records; both start at the fresh base
+OID, an adopted branch behind it through `merge --ff-only`, a created one through
+`switch --detach`; the checkout stays `harness-managed` without a
+lifecycle record. Where Effective Flow-created worktrees live is resolved by one helper, `worktree
+path-resolve`, with the machine-level base `EFFECTIVE_FLOW_WORKTREE_BASE_DIR` winning over the ADR
+keys ([Configuration](configuration.md#machine-level-worktree-base)). Both decisions are recorded in
+[Harness-dictated worktree locations](../adr/harness-dictated-worktree-locations.md).
+
 Effective Flow-created delivery, partial-diff and review-component worktrees have distinct receipts
 and may be cleaned up only after fresh ownership and state verification. Cleanup never targets or
 alters `RUNTIME_STATE_ROOT`, which is why local reports and memory survive component and delivery
@@ -523,13 +584,26 @@ For an `autopilot` plan source, `repository-visibility-read` recognizes private 
 both GitHub and Forgejo. On a private Forgejo repository a security blocker becomes a neutral
 appendix on a draft pull request, just as on private GitHub, instead of withholding the push.
 An unavailable or unknown visibility remains treated as public. The Forgejo capability follows
-the probed `tea api` transport; the shared normalizer reads the boolean `private` field.
+the probed `tea api` transport. A public Forgejo candidate (`private`, `internal` and owner
+visibility all public) is confirmed by an anonymous `curl` proof before the helper reports
+`public`; see the [remote tracker guide](../user-guide/remote-tracker.md#issue-buddy-and-repository-visibility).
+
+## Interactive planning gateway
+
+The [planning gateway](../../src/shared/plan-input-gateway.md) offers the issue/local/abort
+choice after classification and before tracker access for a single forge reference outside
+hidden mode. The local result stays in `plan`; it is not a new canonical source type or a
+workflow handoff. The local path and `plan-issue` share the
+[issue-input read, comment filters and stop rules](../../src/shared/issue-planning-input.md).
+The local path reads code at the fetched base OID and checks for a live planning claim without
+taking one. It writes the plan to the invocation checkout without modifying the issue or its
+labels. The unattended planning entry and ownership boundaries are unchanged.
 
 ## Delivery orchestration boundaries
 
 ## Issue Buddy runtime boundary
 
-Issue Buddy is an unattended workflow edge that judges trusted GitHub issues and delegates plan
+Issue Buddy is an unattended workflow edge that judges trusted GitHub, Forgejo and Gitea issues and delegates plan
 creation to a built-in planning worker. The orchestrator owns the pass, retry budget, report and
 publication authority; it never reads issue, comment, plan, or commit prose itself. Issue-derived
 content is confined to the delegated planning context and publication text is generated from fixed
@@ -541,8 +615,11 @@ whole-pass lock: each pass keeps a record (`passes/<passId>.json`, `pass-open`/`
 plans only issues it holds a per-issue planning claim for. `cleanup` alone removes leftovers of a
 killed pass, from the read-only `pass-list` inventory, through `pass-prune` (a helper-verified
 `process-dead` proof or confirmed staleness) and `trusted-prune` (trusted text no pass record
-lists); a kept `issue-planning` worktree (`aborted`, reason `plan-preserved`) becomes removable
-once its plan is moved or discarded, or while it is there under the helper proof
+lists); a pass whose plans were all published unchanged withdraws its `issue-planning` worktree
+after the helper's protected plan release (`worktree remove` with `publishedPlans`, anchored at
+`refs/effective-flow/released/<RECORD_ID>/<tree>`), and keeps it only while a plan is preserved: a
+kept worktree (`aborted`, reason `plan-preserved`) becomes removable once its plan is moved or
+discarded, or under the helper proof
 `preserved-plan-superseded`: the base's Implemented archive copy of the same name holds every
 preserved byte, so the confirmed `cleanup apply` discards that one plan under the record lock and
 removes the worktree. The claims are the state helper's
@@ -1146,10 +1223,12 @@ Prose no longer replays the protocol, and a build guard rejects a direct write
 ([guard #176](build-system.md#guards)). The same helper owns the worktree lifecycle: `worktree`
 operations write the records and locks below `worktree-runs/`, and `cleanup plan|apply` removes
 worktrees and legacy runtime state, each selected item bound to a per-item digest. A guard rejects
-a prose removal of that state too. `setup` can write 82 non-destructive or bounded rules, in four
-families (twenty-five runtime-state helper operations including `commit create`, `review
-open-report`, `review write-report`, `worktree record-init|transition|inspect|resume-check`, `cleanup plan`, `ledger init|append|reconcile`, `presence register|refresh|list|release` and `planning-claim key|acquire|release|list`, `config-resolve resolve|no-ci-policy|conflict-validation|review-fix-validation`, the 49 read-only `remote-tracker` operations, among them `issue-acceptance-criteria` (`pr-acceptance-sources` also writes its private no-clobber review snapshot; an allow-listed read also removes the input file it names below `.effective-flow/remote-tracker/inputs/`), and `conflict-validation ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan`), into the untracked `.claude/settings.local.json` through `harness allow-rules`
-([Configuration](configuration.md#claude-code-allow-rules)). Stage 1 relies on the rule alone, with
+a prose removal of that state too. `setup` can write one rule for each non-destructive or bounded helper operation, in four
+families (the runtime-state helper operations including `commit create`, `review
+open-report`, `review write-report`, `worktree record-init|transition|inspect|resume-check|path-resolve|path-prepare|reuse-facts`, `cleanup plan`, `ledger init|append|reconcile`, `presence register|refresh|list|release` and `planning-claim key|acquire|release|list`, `config-resolve resolve|no-ci-policy|conflict-validation|review-fix-validation`, the read-only `remote-tracker` operations, among them `issue-acceptance-criteria` and `pr-acceptance-verdicts` (`pr-acceptance-sources` also writes its private no-clobber review snapshot; an allow-listed read also removes the input file it names below `.effective-flow/remote-tracker/inputs/`), and `conflict-validation ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan`), into the untracked `.claude/settings.local.json` through `harness allow-rules`
+([Configuration](configuration.md#claude-code-allow-rules); the full rule list is `RULE_ENTRIES` in
+[`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs), described by family in
+[`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md)). Stage 1 relies on the rule alone, with
 no PreToolUse hook: the helper rejects any argv beyond its two operation tokens, which closes the
 extra-argument gap that the
 [allowlist evidence](claude-code-allowlist-evidence.md) found in a rule's trailing `*`, and
