@@ -20137,7 +20137,7 @@ test('each iterate round is dispatched in a built-in subagent told to read tools
     'Above the invocation line the handoff carries exactly `Execution root: <path>`',
     '`RUNTIME_STATE_ROOT: <path>` and one instruction',
     'read `<skill-root>/tools/iterate.md` before anything else',
-    'and nothing else: no task description, no process directive',
+    'and nothing else, except the lines "Deferred gate legs" below adds: no task description, no process directive',
     'ends with exactly `{{SKILL:iterate}} <PR>`',
   );
   assert.match(
@@ -28447,6 +28447,7 @@ test('the merge-gate caller dispatches the delegated run and relays its question
     'Run state',
     'Completion answer',
     'Caller limits',
+    'Deferred gate',
     'Observer-only re-entry',
     'Issue references digest',
     'Associated plan',
@@ -29968,8 +29969,8 @@ test('merge-gate delegated-run entry accepts Host and Resumed wait with one Rela
   };
   const step1 = between('1. **Input lines.**', '\n2. **Roots.**');
   assert.ok(
-    prose(step1).includes('`Host:` accepts only `t3-code`'),
-    'entry step 1 accepts only `t3-code` for `Host:`',
+    prose(step1).includes('`Host:` accepts `t3-code` or `claude-code`'),
+    'entry step 1 accepts exactly `t3-code` and `claude-code` for `Host:`',
   );
   assert.ok(step1.includes('Resumed wait:'), 'entry step 1 accepts `Resumed wait:`');
   assert.match(
@@ -31669,6 +31670,12 @@ test('autopilot issue source stops on an existing open pull request and accepts 
   );
   const mapping = section(issueSource, '### Plan through Issue Buddy');
   ordered(mapping, 'Skip `open-pull-request`', 'Every stop here is a confirmed no-PR exception');
+  // Invariant: the issue source defers coverage to Issue Buddy's owning rule, so only an open pull
+  // request that covers the issue stops the run, never a bare mention.
+  assert.match(
+    text,
+    /never plans or implements an issue that already has an open pull request that covers it,/,
+  );
   // Invariant: issue sources accept GitHub and Forgejo (Gitea included) origins and still exclude
   // external trackers; a refused author permission stops with its remedy, and a nonzero dropped-
   // comment count is recorded before the plan is restored.

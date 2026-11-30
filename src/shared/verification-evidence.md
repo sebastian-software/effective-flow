@@ -21,7 +21,8 @@ through `iterate`) passes no such line. Never edit, re-encode, or persist a reco
 
 A producer maps only checks it observed in this run, each with required `check` (what ran, such as
 `pnpm test`), `outcome` and `provenance` from the bullets below, `scope` (what it covered), optional
-`limitation` omitted, never left empty, `comparison` only with `baseline-failure`, no other key:
+`limitation` omitted, never left empty, `comparison` only with `baseline-failure`, `source` only as
+below, no other key:
 
 - a check this run executed and whose outcome it observed: `passed` or `failed`, provenance
   `executed`;
@@ -33,10 +34,13 @@ A producer maps only checks it observed in this run, each with required `check` 
   comparison the failure is `failed`.
 
 Its only source is the per-command outcomes that this run's `{{AGENT:code-validator}}` and
-`{{AGENT:test-writer}}` reported (for deliver, its own step 4.3 commands); qualitative reviewer
-output and review findings are never mapped. A plan, a command named only in prose, CI that has
+`{{AGENT:test-writer}}` reported (for deliver, its own step 4.3 commands), and a gate the top-level
+thread ran and awaited itself under `top-level-gate-run`, mapped with `source` `orchestrator`: an
+observed run `passed` or `failed`, provenance `executed`; a gate not run `skipped`, provenance
+`not-run`; qualitative reviewer output and review findings are never mapped. A plan, a command named only in prose, CI that has
 not run, and a zero exit of an evidence-reporting tool without an observed outcome are never
-`executed`. Keep text fields to short single-line command and scope names, never log output. The
+`executed`. Keep text fields to short single-line command and scope names, never log output, a
+record id or a token. The
 helper rejects, never redacts, a field carrying among others an absolute, home-relative or `file:`
 path, a URL with credentials, a mention, an issue-closing keyword, HTML, a backtick, `|`, a secret-
 or log-shaped value or an invisible character, and in hidden mode a workflow name or plan path.

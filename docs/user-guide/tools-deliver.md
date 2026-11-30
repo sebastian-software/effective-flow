@@ -994,6 +994,17 @@ session. A run releases its marker when it ends, except when it returns a questi
 suspends, so a waiting run stays visible. [`cleanup`](tools-setup.md#effective-flow-cleanup) removes
 a marker only when its run's wisdom file is gone.
 
+#### A long combined gate run by the top-level session
+
+Where the host supports it (the feature is dormant until a host is qualified), a worker does not
+run a long combined gate such as a full test suite inside its own turn. It hands the command back
+unrun, and the session you started runs and awaits it once per round, recording it as an owned run
+below `.effective-flow/command-runs/` ([`cleanup`](tools-setup.md#effective-flow-cleanup) lists and
+prunes these records). A delegated gate run that cannot wait itself stops with a `SUSPENDED
+deferred-gate` return and continues when the session re-dispatches it with the result. No record
+identifier, token, path or log text reaches the pull request. On any other host the workers run the
+gate as before.
+
 #### A failing check on a behind head
 
 On a base that does not require branches to be up to date, the forge does not report a head that

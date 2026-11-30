@@ -96,8 +96,8 @@ report, the successful `pass-report` envelope of this same-session pass, never b
 - **Verdict `not-ready` or `failed`** for `#<N>`: stop, no pull request.
 - **Skip `plan-on-base`:** continue under "Plan on the base".
 - **Skip `open-pull-request`:** stop with the reason and no pull request. This run never plans or
-  implements an issue that already has an open pull request, a plan pull request from an earlier
-  pass or run included; such a plan is implemented by hand from its plan.
+  implements an issue that already has an open pull request that covers it, a plan pull request
+  from an earlier pass or run included; such a plan is implemented by hand from its plan.
 - **Skip `author-permission-unreadable`:** stop, no pull request. The cause names the remedy: the
   forge refused to state the issue author's permission to this runner, so run as a repository admin
   or with an admin token.

@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1018
+contextBudget: 1031
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -139,6 +139,9 @@ The delegated run returns exactly one of:
 - `SUSPENDED host-pr-watch`, only under `Host: t3-code`, followed by `Kind: <checks|bot>`,
   `Round: <n>`, the pending checks or bots and what this dispatch has done so far, including one
   line per ignored handoff request;
+- `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
+  `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
+  `SUSPENDED host-pr-watch`, a keyword of this channel only;
 - `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which means it can start no child; an Entry abort adds the line `Entry abort: yes`.
 
 `BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in
@@ -294,9 +297,11 @@ each line once:
 - on a re-dispatch only, `Relayed answer: <question-id>; round=<n>; digest=<hex>; option=<label>`,
   with `; deselect=<durable key>,…` for an `Adjust`, or `Relayed answer: none`;
 - only from a caller whose running environment identifies T3 Code, also when that caller is itself
-  delegated, `Host: t3-code`;
+  delegated, `Host: t3-code`, and from a native Claude Code caller `Host: claude-code`;
 - on a re-dispatch after `SUSPENDED host-pr-watch` only,
   `Resumed wait: host-pr-watch; kind=<checks|bot>; round=<n>` per `host-pr-watch`;
+- `Deferred gate: eligible`, only with a `Host:` line and this caller's own `eligible` verdict;
+- on a re-dispatch after `SUSPENDED deferred-gate` only, the `Deferred gate result:` line;
 - `Observer-only re-entry: <yes|no>`;
 - `Issue references digest: <hex|none>`, from Phase 0 step 1 per `merge-gate-issue-references`,
   `none` without a fallback result;
@@ -357,6 +362,9 @@ basis only from that report's retrospective-slot fact line.
 - `SUSPENDED host-pr-watch`: valid only from a dispatch that carried `Host: t3-code`; handle it per
   the caller section of `host-pr-watch`. Otherwise report it, dispatch nothing more and delete the
   wisdom file.
+- `SUSPENDED deferred-gate`: valid only from a dispatch that carried `Deferred gate: eligible`; run
+  the gate and re-dispatch per the caller section of `deferred-gate-continuation`. Otherwise report
+  it, dispatch nothing more and delete the wisdom file.
 - `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it
   here per the delegated-run section with this run's own run state and caller limits.
 - Any other `ABORT`: report it with any Phase-6 report it returned and, unless it is
@@ -370,6 +378,16 @@ observation handle first finalizes it per "Suspended observation" in `shared/pil
 A non-interactive caller dispatches `Run state: non-interactive` with no completion answer and never
 receives `BLOCKED-USER`; one it receives is invalid. A caller without a spawn mechanism, or whose
 dispatch is declined, runs the gate inline the same way, with its own caller limits, and says so once.
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
+```lazy-include
+deferred-gate-continuation
+when: this caller is about to send `Deferred gate: eligible`, or a dispatch returned `SUSPENDED deferred-gate`
+```
 
 ```lazy-include
 merge-gate-delegated-run
