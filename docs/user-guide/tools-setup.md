@@ -279,7 +279,9 @@ for each non-destructive operation of the runtime-state helper (`lock acquire`, 
 `worktree inspect`, `worktree resume-check`, `worktree path-resolve`, `worktree path-prepare`,
 `worktree reuse-facts`, `cleanup plan`, `ledger init`, `ledger append`,
 `ledger reconcile`, `presence register`, `presence refresh`, `presence list`, `presence release`,
-`planning-claim key`, `planning-claim acquire`, `planning-claim release`, `planning-claim list`),
+`planning-claim key`, `planning-claim acquire`, `planning-claim release`, `planning-claim list`,
+`command-run eligibility`, `command-run register`, `command-run attach`, `command-run complete`,
+`command-run release`, `command-run show`, `command-run list`),
 one each for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation` and `review-fix-validation`), one for each of the remote tracker's read-only operations:
 its forge reads, its pure local computations and `thread-ledger-lookup` (`pr-acceptance-sources` also
 writes its private review snapshot, two no-clobber files below `.effective-flow/`, never the forge), and one each for
@@ -296,7 +298,7 @@ alone without an existing configuration. The rules go into the untracked
 installation. Setup shows a preview of the change and writes it only after your explicit
 confirmation; if the file is not ignored, it asks whether to add it to `.gitignore` (in hidden
 mode or in a linked worktree, to `info/exclude`, so the main checkout's `.gitignore` stays untouched)
-and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove` and `cleanup apply` never get a rule.
+and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply` and `command-run prune` never get a rule. In all, the step writes 96 rules.
 
 The `commit create` rule lets `iterate` commit an item, running the repository's own hooks, without a
 prompt. It commits only the item's listed paths. When the head is a fork or the hook configuration
@@ -749,6 +751,16 @@ base. Each proof runs again under the record lock right before the discard, and 
 discard leaves the worktree kept with its plan. A kept worktree that fails the proof, for example
 because the base has no archive copy yet, the plan was revised before archiving, or the worktree
 holds more than the plan, stays listed with the reason and a next step.
+
+Some hosts can let the top-level thread run and await a long combined gate itself instead of a
+worker (the feature is dormant until a host is qualified). Each such gate run keeps a small record
+below `.effective-flow/command-runs/` with its capped log. Cleanup lists these records, with their
+state and log size, as a further class. It offers to remove only records that have ended
+(`completed`, `released` or `orphaned`) together with their logs, in one confirmation. An `active`
+record whose run is proven gone only becomes `orphaned`; a later confirmed cleanup removes it.
+Cleanup never stops a process. If a project runner
+such as `t3-project` still holds a run of its own, cleanup names that runner's recovery command for
+you and never runs it.
 
 **Interplay:** `cleanup` does not adopt config values from a legacy `config.json` itself – it
 points to [`/effective-flow setup`](#effective-flow-setup) for that, the owner of the

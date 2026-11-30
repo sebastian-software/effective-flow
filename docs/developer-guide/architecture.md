@@ -161,6 +161,32 @@ yield time is the same foreground call: it is neither a background command nor a
 it has not returned while the session still runs. Hand-written sub-agent briefs follow the matching
 rule in [`t3-acceptance-runs.md`](t3-acceptance-runs.md).
 
+A combined gate that would outlast that foreground limit is not run by the leaf at all. Under the
+handoff line `Deferred gate: top-level`, a gate-running worker (`code-validator`,
+`merge-conflict-resolver`, `test-writer`) leaves the repository-mandated combined gate, a
+whole-suite command and the detected `data.testCommands` unstarted and returns them as a
+`Deferred commands:` entry, a provisional pass. The top-level thread, which can await a background
+command reliably where the host qualifies for it, re-derives each entry, starts it as one host
+background command, records it as an owned run under `.effective-flow/command-runs/`, awaits it,
+checks three tree snapshots and routes the result into the site's existing correction loop;
+a fresh `code-validator` classifies a failure from the log in the classify-only scope. The leaf
+rule itself is unchanged: a deferred gate is a command the leaf leaves unstarted and names as not
+run. The mechanism is rendered per host: on Claude the start uses the background parameter
+`run_in_background` with the host's maximum background timeout (currently 7 200 000 ms), the wait
+is `t3_background_wait` on T3 Code with a Claude driver, T3's notification run on T3 Code with a
+Codex driver, and the background command's completion notification on native Claude Code. The
+sources name only the host's background command and its maximum background timeout, no per-target
+rendering block exists for the parameter, and the leak guard keeps `run_in_background` out of the
+Codex and portable targets, so the parameter is named here only. `merge-gate`'s delegated run,
+which cannot await, hands the gate up through `SUSPENDED deferred-gate` and resumes from a stored
+`resume` object when the caller re-dispatches it. Every host row of
+`src/scripts/long-check-host-qualification.json` ships `unproven`, so the mechanism is dormant until
+a recorded acceptance run qualifies a row
+([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)). This supersedes
+the #841 decision that no workflow runs a handed-back command; the ADR
+[`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
+rejected option "Orchestrator runs it".
+
 The mandate also keeps the orchestrator lean: it sends other substantive work to a sub-agent unless
 a tool's in-run rule binds it or the triviality exception applies. Three sites follow from that.
 Judgment for `plan`, `plan-review`, `plan-issue`, `concept` and `concept-review` runs in one

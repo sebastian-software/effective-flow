@@ -157,6 +157,10 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'project-routing-skill-sources',
       'worker-git-history',
       'code-span-placeholder-pairs',
+      'code-validator-deferred-gate-return',
+      'code-validator-classify-only',
+      'merge-conflict-resolver-deferred-gate-return',
+      'test-writer-deferred-gate-return',
     ],
   );
 });
@@ -786,4 +790,81 @@ test('a no-match over twelve applicable body deltas stays bounded', { timeout: 1
   );
   assert.match(error?.message ?? '', /body drift outside the expected deltas/);
   assert.ok(elapsed < 500, `12 applicable deltas took ${elapsed.toFixed(1)} ms, bound 500 ms`);
+});
+
+// Invariant: the top-level gate-run deltas add exactly one load pointer per gate-running worker
+// (two in the code validator) at their declared position; a pointer placed elsewhere is drift.
+test('the deferred-gate and classify-only pointer deltas compose and reject relocation', () => {
+  const attribution =
+    '**Load on demand:** Read `shared/build-failure-attribution.md`, when the handoff carries the line `Failure attribution: base-ci-then-local`.';
+  const environment =
+    "**Load on demand:** Read `shared/validation-environment-unsupported.md`, when the project's test entrypoint stopped at its own preflight.";
+  const deferred =
+    '**Load on demand:** Read `shared/deferred-gate-return.md`, when the handoff carries `Deferred gate: top-level`.';
+  const classify =
+    '**Load on demand:** Read `shared/classify-only-validation.md`, when the handoff carries the line `Validation scope: classify-only`.';
+  const base = `\n${attribution}\n\n${environment}\n`;
+  assert.deepEqual(
+    compareNativeSidecar(
+      'codex',
+      'effective-flow-code-validator',
+      codex({ worker: 'effective-flow-code-validator', body: base }),
+      codex({
+        worker: 'effective-flow-code-validator',
+        body: `\n${attribution}\n\n${deferred}\n\n${classify}\n\n${environment}\n`,
+      }),
+    ),
+    ['code-validator-deferred-gate-return', 'code-validator-classify-only'],
+  );
+  assert.throws(
+    () =>
+      compareNativeSidecar(
+        'codex',
+        'effective-flow-code-validator',
+        codex({ worker: 'effective-flow-code-validator', body: base }),
+        codex({
+          worker: 'effective-flow-code-validator',
+          body: `\n${attribution}\n\n${environment}\n\n${deferred}\n`,
+        }),
+      ),
+    /body drift outside the expected deltas/,
+  );
+  const writerEnvironment =
+    "**Load on demand:** Read `shared/validation-environment-unsupported.md`, when a test run you start stops at the project's own environment preflight with a report naming a failed check, or a check reports version control unavailable.";
+  assert.deepEqual(
+    compareNativeSidecar(
+      'claude',
+      'effective-flow-test-writer',
+      claude({
+        worker: 'effective-flow-test-writer',
+        effort: 'medium',
+        body: `${writerEnvironment}\n`,
+      }),
+      claude({
+        worker: 'effective-flow-test-writer',
+        effort: 'medium',
+        body: `${writerEnvironment}\n\n${deferred}\n`,
+      }),
+    ),
+    ['test-writer-deferred-gate-return'],
+  );
+  const resolverTail =
+    'temporary space, is a failing check, reported `FAILED` and never skipped.\n\nCarry the exact commands';
+  assert.deepEqual(
+    compareNativeSidecar(
+      'claude',
+      'effective-flow-merge-conflict-resolver',
+      claude({
+        worker: 'effective-flow-merge-conflict-resolver',
+        effort: 'high',
+        body: resolverTail,
+      }),
+      claude({
+        worker: 'effective-flow-merge-conflict-resolver',
+        effort: 'high',
+        body: resolverTail.replace('\n\nCarry', `\n\n${deferred}\n\nCarry`),
+      }),
+    ),
+    ['merge-conflict-resolver-deferred-gate-return'],
+  );
 });

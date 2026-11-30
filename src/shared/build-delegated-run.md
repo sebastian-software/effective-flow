@@ -277,6 +277,11 @@ run's one full-suite point:
    remove the worktree. The report states why step 2 ran.
 
 ```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
+```lazy-include
 worktree-conflict-stop
 when: the `base-validation` worktree's `worktree path-resolve` returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run
 ```
@@ -375,6 +380,11 @@ severity. An admitted Critical residual also requires the existing explicit comp
 - begin the note with `✅` and name at least the date and workflow
 
 ### Phase 7: Completion
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
 
 1. Render the diff baseline and hand the path list to `{{AGENT:code-validator}}` per "Diff baseline" one last time as a final check; repair a failure through the routed Quality implementer.
    <!-- spawn-site:build-delegated-run/final-validation -->
