@@ -429,3 +429,37 @@ were unchanged.
 **Re-run trigger:** Qualify the integrated candidate against the current `develop` before enabling
 resume. #828 changed the issue-source path after the traced base. Re-run on any further change to
 the classification dispatch site, T3 `delegate_task`, or the parent provider's wake handling.
+
+## Issue Buddy flat Phase 4
+
+**2026-11-29, #837: passed through Phase 4.** Pass
+`4696b1f0-2837-4d36-bb44-fcc421da41db` ran from 23:24:55 to 23:48:15 CET
+(Europe/Berlin), using Effective Flow Portable 1.83.0 at
+`9b97ec1df18e32b4f68c6e9cab6a20ea78f28d5b` and fixture
+[`sebastian-software/sf-test-repo#6`](https://github.com/sebastian-software/sf-test-repo/issues/6).
+This was a non-interactive top-level run on T3 Code 0.1.11, with Codex subscription sharing
+and native multi-agent features disabled. The selected route was `t3-delegate`.
+
+- The parent dispatched 11 leaves directly. Each `bind` used the full ID from the structured
+  start response. Each completion wake led to one status read, an exact ID match and an accepted
+  join. The parent used the typed scheduling projection, terminal keywords and metadata.
+- Context, clarification, draft, gap review and integration, internal review and integration,
+  deep normalization, independent deep review, queue sealing and final integration completed.
+  All writers used the same canonical plan. The trusted input identity and the expected
+  worktree changes were verified at the joins.
+- The final writer passed plan lint, the regular publication scan (`blocking: []`) and the
+  metadata check. The plan was `approved` with zero open points. Flat cleanup found no temporary
+  survivors, the pass closed and its claim was released. The finished plan was retained locally.
+- The fixture did not exercise scoring or tie rescoring live. Those branches have deterministic
+  scheduler tests. The trace did not establish which leaves used `effective-delivery` or its
+  fallback. The run stopped before publication and made no forge writes.
+
+[PR #859](https://github.com/sebastian-software/effective-flow/pull/859) subsequently added two
+review fixes for retaining state when remote completion is uncertain and reviewing plan changes
+after batch integration. The final PR head `1e9b0f3a` passed CI and Recensor. The live evidence
+above applies to `9b97ec1d`.
+
+The native-package comparison built the squash commit `1dfa7650` and its parent `9bdcc5db`
+with the same runner and checked every output path and SHA-256 hash. All 265 Claude files
+and 277 Codex files matched after normalizing the generated commit stamp in `SKILL.md` and
+`tools/version.md`. No other content was normalized.
