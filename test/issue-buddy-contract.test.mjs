@@ -231,6 +231,16 @@ test('Issue Buddy binds leftovers, readiness, nested planning and report state',
   assert.match(prose, /never inline judgment\/planning or an issue retry/);
 });
 
+// Invariant: a bare mention never causes `open-pull-request`; the owning sentence ties coverage
+// to the plan-branch head or a keyword directly before the reference, stated once.
+test('Issue Buddy states that a bare mention never covers an issue for open-pull-request', () => {
+  assert.match(
+    prose,
+    /An open pull request covers `#<N>` for `open-pull-request` when its head is the plan branch of `#<N>` or its title or body puts a linking keyword such as `Refs` or a GitHub closing keyword, optional colon, directly before a reference to `#<N>`[^.;]*; a bare mention never counts\./,
+  );
+  assert.equal(prose.match(/a bare mention never counts/g).length, 1);
+});
+
 test('the readiness brief binds Reason to the resolved workflow language before spawn', () => {
   const brief = source.match(
     /## Phase 3: Readiness\n([\s\S]*?)<!-- spawn-site:issue-buddy\/readiness -->/,

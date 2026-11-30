@@ -31050,6 +31050,12 @@ test('autopilot issue source stops on an existing open pull request and accepts 
   );
   const mapping = section(issueSource, '### Plan through Issue Buddy');
   ordered(mapping, 'Skip `open-pull-request`', 'Every stop here is a confirmed no-PR exception');
+  // Invariant: the issue source defers coverage to Issue Buddy's owning rule, so only an open pull
+  // request that covers the issue stops the run, never a bare mention.
+  assert.match(
+    text,
+    /never plans or implements an issue that already has an open pull request that covers it,/,
+  );
   // Invariant: issue sources accept GitHub and Forgejo (Gitea included) origins and still exclude
   // external trackers; a refused author permission stops with its remedy, and a nonzero dropped-
   // comment count is recorded before the plan is restored.
