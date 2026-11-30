@@ -305,7 +305,8 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree remove <<< '{"cwd":"
   branch policy and deletes the record, its ledger first; a failed removal persists `cleanup-failed`
   with Git's error, and an already absent worktree is reconciled only under the call's own claim. Give the call an
   explicit Bash timeout of 120000 ms, above its 90 s deadline; in Codex, request sandbox escalation
-  for it up front. `executionRoot` is never one of the listed worktrees.
+  for it up front. `executionRoot` is never one of the listed worktrees. Its `publishedPlans`
+  input, Issue Buddy's release of published plans before the removal, is `worktree-plan-release`'s.
 
 **Load on demand:** Read `shared/worktree-partial-diff-recovery.md`, when a `partial-diff` record's delivery ledger, `ledger init`, `ledger append`, `ledger reconcile`, `worktree resume-check`, or a `worktree transition` with `adoption`, `visibility` or `release` is used: that fragment owns them.
 
@@ -340,6 +341,7 @@ envelope or an `error` is handled as not `ok`. `worktree remove` exits 0 with `r
 | item `NOT_ELIGIBLE`, `LOCK_HELD`, `NOT_OWNER`, `RECORD_NOT_FOUND`, `INVALID_STATE`           | Nothing changed: report the failed conditions and `blockers`, owner or reason; the record keeps its status.                                                                                                                                                                                                                                 |
 | item `PREVIEW_MISMATCH` (`cleanup apply`)                                                    | The record changed after the dry run; nothing changed. Plan again.                                                                                                                                                                                                                                                                          |
 | item `REMOVE_FAILED`                                                                         | The record is `cleanup-failed` with Git's error (or `persisted: false`): report partial cleanup.                                                                                                                                                                                                                                            |
+| item `PLAN_NOT_RELEASED` (`publishedPlans`)                                                  | Nothing released, the record stays `active`; report `reason`, `path` and any `quarantinePath`, then follow `worktree-plan-release`.                                                                                                                                                                                                         |
 | item `UNSAFE_TARGET`, `WRITE_FAILED`, `GIT_FAILED`                                           | That item stopped; an in-flight claim or Git timeout is reconciled to `cleanup-failed`. Report the code and the status `worktree inspect` shows.                                                                                                                                                                                            |
 | item `restored: true` (`PLAN_CHANGED`, `INTERRUPTED`, `GIT_FAILED`, …; `cleanup apply`)      | A superseded-plan discard refused before its quarantine: the record is back at `aborted`/`plan-preserved`, nothing removed. Plan again. With `restored: false` the restore write failed and the record is `cleanup-failed` (or, with `persisted: false`, still claimed): report it.                                                         |
 | item `SANDBOX_DENIED`                                                                        | Nothing touched: rerun once with sandbox escalation, listing only the denied `recordIds`; otherwise report.                                                                                                                                                                                                                                 |
@@ -867,7 +869,7 @@ Execute per class:
   `possibly-suspended`, `missing`, `not-regular`, `wisdom-unreadable` and `changed` markers stay.
 - **Autopilot ledgers:** confirm and prune as `cleanup-autopilot-ledgers` defines.
 - **Triage reports:** confirm and prune as `cleanup-triage-reports` defines.
-- **Pass records and planning claims:** ask "Claim" above once per listed item, never for all at
+- **Pass records and planning claims:** For portable cleanup, load shared/issue-buddy-flat-planning.md and follow its guarded stale-findings prune contract; preserve every survivor whose ownership or inactive-process proof is incomplete. ask "Claim" above once per listed item, never for all at
   once. First prune each confirmed pass record with
   `node <skill-root>/scripts/issue-buddy.mjs pass-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","passId":"<passId>","acquiredAt":"<acquiredAt from pass-list>","proof":"process-dead"}'`,
   with `"confirmStale":true` in place of `proof` for a confirmed stale record; never `pass-close`,
@@ -961,7 +963,9 @@ Retention reasons and their safe next steps:
   `issue-planning` record with reason `plan-preserved` fails condition 7 while its plan is there:
   without a `supersededPlan.reason` or with `archive-missing` (not archived yet), move the plan out
   of the worktree or discard it, then rerun cleanup, which offers the worktree for removal; for any
-  other reason follow `cleanup-superseded-plans`
+  other reason follow `cleanup-superseded-plans`; a kept `.effective-flow-release-*` quarantine or an ignored entry
+  in an `issue-planning` worktree blocks removal too: move the held file out or remove the empty
+  quarantine
 - `cleanup-in-progress` or an existing lock: cleanup is claimed, active, or may have been
   interrupted; include known owner and timestamp and let the owner finish
 - dirty: clean the checkout before rerunning cleanup; locked: ask the known owner before unlocking

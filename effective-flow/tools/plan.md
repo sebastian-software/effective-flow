@@ -14,9 +14,8 @@ You are the orchestrator for pure implementation planning.
 
 ## Goal
 
-This gateway delegates explicit issue references to `effective-flow plan-issue`; otherwise it creates an
-actionable, validated implementation plan in `<plan.dir>/` without code or implementation and
-recommends the appropriate follow-up workflow.
+Create an actionable, validated plan in `<plan.dir>/` without implementation, or hand off to
+`effective-flow plan-issue` according to the planning gateway. Recommend the follow-up workflow.
 
 **Load on demand:** Read `shared/language-rules.md`, when an artifact output language or delegated language context must be resolved.
 
@@ -103,7 +102,17 @@ The gateway's handoff to `effective-flow plan-issue` deliberately carries **no**
 line: the gateway ends this run immediately, so the receiving run owns the rest of the work and is
 the one that closes in front of the user. It emits its own next-step block.
 
-**Load on demand:** Read `shared/plan-reference-routing.md`, when the gateway classified the argument as an existing plan file and this run revises it.
+**Load on demand:** Read `shared/plan-reference-routing.md`, when the gateway classified the argument as an existing plan file, or the local issue path found one open local plan to offer for revision.
+
+**Load on demand:** Read `shared/plan-issue-local-source.md`, when the gateway returned `issue` after the user chose Local plan file.
+
+**Load on demand:** Read `shared/issue-tracker.md`, when the local issue source resolves the forge target.
+
+This forge-only read deliberately carries **no** deferred `tracker-target` pointer; external targets go to `effective-flow plan-issue`.
+
+**Load on demand:** Read `shared/issue-tracker-forge.md`, when the local issue source needs the forge read operations.
+
+**Load on demand:** Read `shared/issue-planning-input.md`, when the local issue source reads the issue and comments.
 
 ## Plan status convention
 
@@ -341,10 +350,15 @@ channel and preserve this analysis's exact terminal output and read-only authori
 
 ### Phase 1: Scope and context
 
+If the gateway returned `issue`, run `plan-issue-local-source` before the steps below. Keep its
+parsed issue number and base OID; continue only if it returns usable planning input.
+
 1. Analyze the requirement thoroughly.
 2. Review existing plan files in `<plan.dir>/` to adopt structure and existing architecture decisions.
-3. Check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
-4. **Revision mode.** If the gateway returned source type `plan`, this run revises that existing
+3. Except for an `issue` source, check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
+4. **Revision mode.** If the local issue path found one open working-tree plan, use its exact path
+   and status and always send it through the Revision question below. Otherwise enter this step
+   only if the gateway returned source type `plan`: this run revises that existing
    plan file instead of writing a new one. Resolve the reference **after** the bulk migration of
    step 3 and against the post-migration file name — the gateway runs before that migration, so an
    earlier resolution would already be stale by the time Phase 3 writes.
@@ -356,18 +370,21 @@ channel and preserve this analysis's exact terminal output and read-only authori
    plan is not implementing it, so a recommendation pointing at another workflow is expected here
    and must trigger neither a warning nor a confirmation round.
 
-   Enter revision mode **without asking** only when both hold: the reference was **exact**
+   Outside the local issue path, enter revision mode **without asking** only when both hold: the reference was **exact**
    (`data.exact`: a path or a file name) and the resolved plan carries the canonical open status.
    A legacy number or a title slug is a fuzzy match that can land far from the requirement at hand
    (`effective-flow plan caching` resolves to an unrelated `2026-01-01-caching.md`), and a plan that is
    not open is the case the fragment would otherwise ask about. In either case, report the resolved
    path with the plan's title and status first, then ask exactly once:
 
-If the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status: Ask the user: **Revise the resolved plan file in place, start a new plan, or stop?**
+If an open working-tree plan matched the issue, the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status: Ask the user: **Revise the resolved plan file in place, start a new plan, or stop?**
 Before asking, score each option except "Abort" for this context: start its description with "n/10 – <short reason>; " before the original text (1–2 not recommended, 3–4 weak, 5–6 viable with trade-offs, 7–8 good fit, 9–10 clearly right; a 9–10 names its edge over the next-best option unless the two are tied; equal fit gets equal scores); keep the listed options in order, leave labels unchanged except for chat-language translation, and add neither a "(Recommended)" marker nor a translated equivalent.
 - Revise in place -- Reuse the reported file, reset its status to the canonical open value of its plan language, and move an archived plan file back to <plan.dir>/ without staging that move
 - New plan -- Leave the resolved plan untouched and write a new dated plan file for this requirement
 - Abort -- End the run without changing any plan file
+
+For an open working-tree plan found by issue, explain before asking that only `Revise in place`
+continues; `New plan` also stops without writing, to avoid a second open plan for that issue.
 
 On a revision run:
 
@@ -454,6 +471,8 @@ On a revision run:
 5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception:
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `plan/codebase-examination` (`shared/model-selection.md`).
+   For an `issue` source use only the retained base OID, with `git ls-tree`,
+   `git show '<oid>:<path>'` and `git grep <pattern> <oid>`; never examine the working tree as code context.
    - project structure
    - affected modules and files
    - existing architecture decisions
@@ -514,7 +533,7 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 <!-- Only for Recommended workflow: Documentation: -->
 **Doc category:** user-guide | developer-guide | operations | runbooks
 **Target path:** docs/<category>/<topic-slug>.md
-<!-- Only for plans written from one issue: -->
+<!-- For the local issue source or the unattended single-issue path: -->
 **Issue:** #<N>
 
 ## Requirement
@@ -625,7 +644,10 @@ Rules:
   Feature, Bugfix, Refactoring, or Documentation and name the appropriate skill in parentheses.
 - For a Documentation recommendation, place the matching German or English doc-category and
   target-path fields directly below it per `Doc categories`. Omit the HTML comment and the two
-  fields for the other workflows. Interactive runs also omit the Issue field and its comment.
+  fields for the other workflows. For an `issue` source, write exactly `**Issue:** #<N>` with the
+  retained issue number as the last header line. Do not start the file slug with `issue-<M>-` for
+  another issue. Other interactive runs add no Issue field and preserve any existing one on
+  revision. Omit the Issue template comment in all output.
 
 ### Phase 4: Gap analysis
 

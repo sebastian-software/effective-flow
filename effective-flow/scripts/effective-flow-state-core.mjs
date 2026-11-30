@@ -404,6 +404,7 @@ export const OPERATION_KEYS = Object.freeze({
     'sessionId',
     'recordIds',
     'integrationRoot',
+    'publishedPlans',
   ]),
   'worktree resume-check': Object.freeze(['cwd', 'executionRoot', 'recordId', 'visibility']),
   'worktree path-resolve': Object.freeze(['cwd', 'purpose', 'sessionId', 'group']),

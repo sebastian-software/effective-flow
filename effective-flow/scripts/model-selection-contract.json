@@ -578,6 +578,83 @@
       ]
     },
     {
+      "id": "issue-buddy-flat-planning/context",
+      "downAllowed": true,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "standard"
+        }
+      ]
+    },
+    {
+      "id": "issue-buddy-flat-planning/reader",
+      "downAllowed": true,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "standard"
+        }
+      ]
+    },
+    {
+      "id": "issue-buddy-flat-planning/writer",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "standard"
+        }
+      ]
+    },
+    {
+      "id": "issue-buddy-flat-planning/judgment",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "deep"
+        }
+      ]
+    },
+    {
+      "id": "issue-buddy-flat-planning/analysis",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "deep"
+        }
+      ]
+    },
+    {
+      "id": "issue-buddy-flat-planning/score",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "deep"
+        }
+      ]
+    },
+    {
+      "id": "issue-buddy-flat-planning/tie-rescore",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "deep"
+        }
+      ]
+    },
+    {
       "id": "issue-buddy/readiness",
       "downAllowed": false,
       "panel": false,

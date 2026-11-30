@@ -76,6 +76,7 @@ import {
 } from './remote-tracker-forgejo-core.mjs';
 import {
   buildGithubCommandPlan,
+  readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
   buildGithubReviewThreadsPagePlan,
   buildReviewPayload,
@@ -198,6 +199,7 @@ const REMOTE_OPERATIONS = new Set([
   'pr-reviews-read',
   'pr-list',
   'pr-status-read',
+  'pr-required-policy-read',
   'pr-checks-wait',
   'pr-draft-classify',
   'pr-create',
@@ -603,6 +605,72 @@ export function parseIssueLifecycleReceipt(body, context = {}) {
   }
   const receipt = normalizeIssueLifecycleReceipt(raw, context);
   return { found: true, version: ISSUE_LIFECYCLE_RECEIPT_VERSION, receipt };
+}
+
+const PR_READ_RECEIPT_CONTEXT_KEYS = Object.freeze(['expectedTarget', 'expectedExternalTool']);
+
+// `pr-read`'s opt-in `receiptContext`: closed, every check optional. It is validated before
+// repository resolution, so a malformed context never costs a runner call. The read repository is
+// always bound, whatever the context says, which is why the context has no repository key.
+function validatePrReadReceiptContext(value) {
+  requireObject(value, 'receiptContext');
+  for (const key of Object.keys(value)) {
+    if (!PR_READ_RECEIPT_CONTEXT_KEYS.includes(key)) {
+      fail('INVALID_PAYLOAD', 'receiptContext carries an unknown key', {
+        field: `receiptContext.${key}`,
+      });
+    }
+  }
+  const { expectedTarget, expectedExternalTool } = value;
+  if (expectedTarget !== undefined && !ISSUE_LIFECYCLE_TARGETS.has(expectedTarget)) {
+    fail('INVALID_PAYLOAD', 'receiptContext.expectedTarget must be forge or external', {
+      field: 'receiptContext.expectedTarget',
+    });
+  }
+  if (expectedExternalTool !== undefined) {
+    if (expectedTarget === 'forge') {
+      fail('INVALID_PAYLOAD', 'receiptContext.expectedExternalTool is not allowed for forge', {
+        field: 'receiptContext.expectedExternalTool',
+      });
+    }
+    lifecycleExternalTool(expectedExternalTool, 'receiptContext.expectedExternalTool');
+  }
+}
+
+// The receipt fields a `pr-read` with `receiptContext` adds, taken from the same raw provider
+// object its record was normalized from, so the body never travels through a caller to the parser.
+// Only the raw statement counts: `normalizeIssue` maps a missing body to `''`, which would turn an
+// unstated body into an empty one. A stated `null` (GitHub's empty description) and `""`
+// (Forgejo's) are both empty; a missing or non-string body, including the `output`-flattened
+// shape, is `unavailable` and carries no hash. A parse failure is a receipt state, never a failed
+// read.
+function prReadReceiptFields(raw, repository, receiptContext) {
+  const stated =
+    raw !== null &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    raw.output === undefined &&
+    Object.hasOwn(raw, 'body') &&
+    (raw.body === null || typeof raw.body === 'string');
+  if (!stated) {
+    return { issueLifecycleReceipt: { state: 'unavailable', reason: 'body-not-stated' } };
+  }
+  const text = raw.body ?? '';
+  const bodySha256 = bodyHash(text);
+  let issueLifecycleReceipt;
+  try {
+    const parsed = parseIssueLifecycleReceipt(text, {
+      ...receiptContext,
+      expectedRepository: repository,
+    });
+    issueLifecycleReceipt = parsed.found
+      ? { state: 'valid', version: parsed.version, receipt: parsed.receipt }
+      : { state: 'absent' };
+  } catch (error) {
+    if (!(error instanceof RemoteTrackerError)) throw error;
+    issueLifecycleReceipt = { state: 'invalid', code: error.code };
+  }
+  return { bodySha256, issueLifecycleReceipt };
 }
 
 export function buildIssueLifecycleReceipt(input, context = {}) {
@@ -3521,6 +3589,9 @@ function checkIdentity(node, rollupHeadSha) {
     appSlug: statedIdentityField(suite?.app?.slug),
     event: statedIdentityField(run?.event),
     workflowPath: statedIdentityField(run?.file?.path),
+    ...(Number.isSafeInteger(run?.databaseId) && run.databaseId > 0
+      ? { workflowRunId: run.databaseId }
+      : {}),
     headSha: statedIdentityField(rollupHeadSha),
   };
 }
@@ -7971,6 +8042,9 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // Validated before the first provider call, so a malformed filter never costs a probe or a read
     // and never reaches the list with the filter silently dropped.
     if (operation === 'pr-list' && input.planPath !== undefined) requirePlanPath(input.planPath);
+    if (operation === 'pr-read' && input.receiptContext !== undefined) {
+      validatePrReadReceiptContext(input.receiptContext);
+    }
     if (operation === 'pr-acceptance-sources') validatePrAcceptanceInput(input);
     if (operation === 'issue-acceptance-criteria') validateIssueAcceptanceCriteriaInput(input);
     // Hidden mode and an empty issue list admit nothing, so they return before any forge or Git
@@ -7997,6 +8071,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
         field: 'includeCheckIdentity',
       });
     }
+    if (operation === 'pr-required-policy-read') {
+      prNumber(input);
+      requireString(input.baseRef, 'baseRef');
+      requireString(input.headSha, 'headSha');
+      if (!/^[a-f0-9]{40}$/i.test(input.headSha))
+        fail('INVALID_PAYLOAD', 'headSha must be a full SHA', { field: 'headSha' });
+      if (options.apply === true)
+        fail('INVALID_PAYLOAD', 'pr-required-policy-read rejects --apply');
+    }
     const repository = await resolveRepositoryInput(input, runner);
     if (operation === 'repository-resolve') {
       return {
@@ -8006,6 +8089,16 @@ export async function executeOperation(operation, input = {}, options = {}) {
         data: repository,
         dryRun: false,
       };
+    }
+    if (operation === 'pr-required-policy-read') {
+      const evidence =
+        repository.provider === 'github'
+          ? await readGithubRequiredPolicy(input, repository, runner)
+          : {
+              result: { availability: 'unavailable', reason: 'unsupported-provider' },
+              commands: [],
+            };
+      return { ok: true, operation, provider: repository.provider, data: evidence, dryRun: false };
     }
     const forgejoWait = operation === 'pr-checks-wait' && repository.provider === 'forgejo';
     const waitSettings = forgejoWait ? checksWaitSettings(input.payload ?? input) : undefined;
@@ -8734,12 +8827,21 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // separately from a clean one: it means the provider ignored SIGTERM, which is worth seeing.
     if (result.timedOut === true) parsed.timedOut = true;
     if (result.forcedKill === true) parsed.forcedKill = true;
+    const normalized = normalizeRemoteData(operation, parsed.raw, activeRepository, input, parsed);
     return {
       ok: true,
       operation,
       provider: activeRepository.provider,
       data: {
-        result: normalizeRemoteData(operation, parsed.raw, activeRepository, input, parsed),
+        // Attached here, not in the shared normalizer, so the internal `pr-read`s of other
+        // operations can never emit or drop receipt fields.
+        result:
+          operation === 'pr-read' && input.receiptContext !== undefined
+            ? {
+                ...normalized,
+                ...prReadReceiptFields(parsed.raw, activeRepository, input.receiptContext),
+              }
+            : normalized,
         command: preview,
         conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
       },

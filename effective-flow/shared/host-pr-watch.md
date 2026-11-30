@@ -111,13 +111,28 @@ after its three exclusion rules, without its stop check or repair evaluation, by
 their count (unresolved threads plus one per pending changes-requested review), never their
 text; re-entry helps once the no-wake checks or bots have completed.
 
+For case (a) only, read `pr-required-policy-read` with the current PR `number`, `headSha`
+and `baseRef` from the fresh `pr-status-read`. Require `ok: true` and inspect `data.result`.
+Only `availability: verified` with a nonempty
+`missing` list bound to that same repository, PR, head and base overrides the stop: continue to
+**Suspend**, returning `SUSPENDED host-pr-watch` with `Kind: checks`. For example, an authoritative
+policy can prove a missing required aggregate behind two optional pending shards. Otherwise keep
+the conservative Report-and-stop fallback: unavailable or incomplete evidence, verified empty
+policy, or every required context already reported all stop. Do not read this operation for bot
+waits, unknown requiredness, `checksReported: false`, an empty pending set or
+`mergeGate.requireAllChecks: false`. This exception changes suspension only, never merge
+eligibility, early-review order or bot order. On every resumed evaluation of case (a), read the
+policy again with fresh status; discard prior evidence on a head or base change.
+
 **Suspend.** After finishing any push of the round, append a **wait record** to the wisdom file:
 kind `checks` or `bot`; the pending check names or bot logins; the observed head SHA; the round; the
 consecutive-unchanged count; for a stale-verdict re-trigger, its `createdAt`; for an unconfirmed re-trigger, in place of
 `createdAt`, the review-id baseline of its pre-post `pr-reviews-read`; and `unconsumed`. A
 reserved pilot observation also writes its handle per "Suspended observation" of
 `pilot-measurement`. Then return `SUSPENDED host-pr-watch` followed by `Kind: <checks|bot>`, `Round: <n>`, the pending
-check names or bot logins quoted as data, and what this dispatch did.
+check names or bot logins quoted as data, and what this dispatch did. On the missing-required
+exception, include `Wait reason: missing-required-context` on its own line so the caller can
+apply the corresponding Watch warning.
 
 **Resume.** A `Resumed wait:` dispatch marks its wait record consumed and decides only from its
 fresh reads; the caller passes no wake content. Its fresh entry read comes first: a pull request
@@ -169,7 +184,10 @@ of that gate run call nothing, because the watch stays on. Before ending the tur
 line naming the pending wait, stating that the suspension has no time bound on T3 Code and that the
 user can continue or stop. It also warns, where no pending check is required but at least one is
 of unstated requiredness, or for kind `bot` where a pending bot's configured `.check` has not
-reported yet or reports no requiredness, that such a pass may not wake the gate. Then end the turn.
+reported yet or reports no requiredness, that such a pass may not wake the gate. On an accepted
+checks suspension with `Wait reason: missing-required-context`, also warn that optional shard passes do not
+wake the gate: continuation depends on the absent required check later reporting a qualifying
+conclusion. Then end the turn.
 
 **Wakes and requests.** Route each wake to the suspended gate run of the pull request it names. A
 wake for a pull request with no suspended gate run, or while no suspension awaits re-dispatch, such

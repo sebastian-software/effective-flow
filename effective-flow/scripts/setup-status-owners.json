@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "1.83.0",
+  "version": "1.84.0",
   "exposedTools": [
     "capture",
     "concept",
@@ -1123,6 +1123,35 @@
         {
           "tool": "refactor",
           "scope": "tools.refactor"
+        }
+      ]
+    },
+    {
+      "skill": "effective-delivery",
+      "consumer": "issue-buddy-flat-planning",
+      "consumerKind": "shared",
+      "classification": "delegate",
+      "tools": [
+        "autopilot",
+        "cleanup",
+        "issue-buddy"
+      ],
+      "reach": [
+        {
+          "tool": "autopilot",
+          "scope": "tools.autopilot"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.issue-buddy"
+        },
+        {
+          "tool": "cleanup",
+          "scope": "tools.cleanup"
+        },
+        {
+          "tool": "issue-buddy",
+          "scope": "tools.issue-buddy"
         }
       ]
     },

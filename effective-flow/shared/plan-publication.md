@@ -173,9 +173,14 @@ Before the question, scan the plan file and, on a first publication, the pull-re
 body rendered once under "Pull request shape", including its `Requirement` summary: run
 `node <skill-root>/scripts/plan-publication.mjs scan` with one JSON object on standard input —
 `cwd` the invocation checkout's root, `runState` `interactive`, `planFile` `P`, and on a first
-publication `title` and `body`. Pass that object through a here-document with a quoted delimiter
+publication `title` and `body`, with `firstPublication: true`. Pass that object through a here-document with a quoted delimiter
 (`<<'JSON'`) or a file, never inside `echo` or a double-quoted string. The script owns the finding
 classes and their confidence; this fragment lists none.
+
+For the first publication, the helper refuses closing keywords and derives `data.issueReference`
+from the scanned plan header. Append that exact non-null `Refs #<N>` line to the supplied body
+with two newlines, exactly as scanned; if null, keep the body unchanged. Retain `data.planSha256`
+to bind this result to the staged plan. A missing or malformed result stops publication.
 
 `data.blocking` and `data.acknowledgeable` are arrays of finding ids `<class>:<field>:<line>`. A
 high-confidence finding, listed in `blocking`, makes publication unavailable before the
@@ -275,6 +280,10 @@ exit `1` fails, and any other exit stops the run.
    naming `P`, or that entry plus the deletion (`D`) of `A`: that pair is the `A` → `P` rename. Any
    other path, a nonzero exit, or an empty staged diff stops before the commit. Record the
    staged-tree OID from `git -C <WORKTREE_PATH> write-tree` and the pre-commit `HEAD`.
+6. For a first publication, hash the exact plan blob at `<staged-tree OID>:<P>` with SHA-256
+   (read the bytes with `git cat-file blob`, not a text capture). If reading or hashing fails or
+   the digest differs from `data.planSha256`, stop before committing; rerun publication from the
+   content check instead of reusing consent for changed bytes.
 
 The invocation checkout keeps its state: the plan stays untracked there, and a revision's unstaged
 move back from the archive stays unstaged.
@@ -341,8 +350,9 @@ after a controlled stop, or to `failed` after an error, and retains the worktree
   draft prefix may precede it.
 - **Body at publication**, in `language.forge` and with no AI attribution: one sentence saying that
   the implementation follows as further commits on this branch, the plan path `P`, and the checked
-  `Requirement` summary. `effective-flow pr` places the marker line from `Plan marker:` as the body's own
-  line after that prose.
+  `Requirement` summary. A plan with an `**Issue:** #<N>` header adds the non-closing `Refs #<N>`
+  line from the content check, not a closing keyword. `effective-flow pr` places the marker line from
+  `Plan marker:` as the body's own line after that checked body.
 - **At delivery**, the implementing run's `effective-flow pr` derives the final title and body in its
   step 9 and keeps the marker line.
 - **Unattended Issue Buddy plans** get the same title and body shape, plus the recommended workflow

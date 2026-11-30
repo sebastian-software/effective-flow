@@ -12,8 +12,8 @@ This shared building block is the single source of truth for **which
 apply source type** a given argument is. It is used by `effective-flow apply`
 (router) as well as by `tools/apply-plan.md`, `tools/apply-review.md`, and
 `tools/apply-issues.md` for the upstream argument classification. `effective-flow plan` uses only
-Stage A as a planning gateway: it delegates an unambiguous `issue-reference` to
-`effective-flow plan-issue` and never performs Stage B itself.
+Stage A as a planning gateway: the gateway decides how to plan an `issue-reference`; it never
+performs Stage B.
 
 The building block only classifies and resolves the reference to a handle (file path or
 issue number(s)). It makes **no** implementation decision, changes nothing, and
@@ -191,11 +191,10 @@ argument type; report which target the argument selected.
   original argument plus the retained runtime root and, for a local report, its absolute report
   handle. On `none`/`ambiguous`/mixed list: ask.
 - **Planning gateway (`effective-flow plan`):** after read-only configuration resolution has supplied
-  `<plan.dir>`, runs Stage A only when an argument exists. On `issue-reference`, it passes the
-  complete original argument unchanged to `effective-flow plan-issue` and ends before plan inventory,
-  migration, questions, or artifact creation. Every other result stays in the existing local plan
-  workflow. A bare four-digit value therefore keeps the legacy-plan precedence and is not routed
-  as an issue.
+  `<plan.dir>`, runs Stage A only when an argument exists. The planning gateway owns the
+  `issue-reference` decision before tracker access or artifact creation. Every other result stays
+  in the existing local plan workflow. A bare four-digit value therefore keeps the legacy-plan
+  precedence and is not routed as an issue.
 - **Responsibility skill (each of the three apply skills):** classifies the argument
   early via this building block. If the type matches its own responsibility → continue with its
   own depth logic. If it does not match:
@@ -208,14 +207,27 @@ argument type; report which target the argument selected.
    `<plan.dir>` without changing configuration or runtime state.
 2. Use the included source-detection contract and execute **Stage A only** with the resolved
    `<plan.dir>`. Preserve its precedence exactly: in particular, a bare four-digit value is a legacy
-   plan reference, never an issue reference.
-3. If Stage A returns `issue-reference`, delegate to `effective-flow plan-issue` with the complete
-   original argument unchanged, including a list of multiple references, and end the local
-   `effective-flow plan` workflow immediately. Do not inspect tracker state, create or migrate a plan
-   file, or perform any other write before the handoff. `plan-issue` owns all fresh tracker reads
-   and decides whether each issue needs initial planning, an update, or a resumed review. Any later
-   native-child decision is based on `issue-sub-issues-read` (or the external connection's proven
-   equivalent), never on this Stage-A gateway or a checklist inference.
+   plan reference, never an issue reference. If issue classification outside hidden mode encounters
+   an invalid `tracker.mode`, name the key and stop rather than guessing the reference kind.
+3. If Stage A returns `issue-reference`, ask below only for exactly one parsed forge reference
+   outside hidden mode. A forge reference forces `remote` for the run regardless of configured
+   tracker mode; hidden mode still cannot access the tracker. Do not inspect tracker state, check
+   claims, create or migrate a plan file, or perform any other write before the answer or handoff.
+
+If Stage A returned exactly one forge issue reference and hidden mode is not active: Ask the user: **Plan on the issue itself or write a local plan file based on it?**
+Before asking, score each option except "Abort" for this context: start its description with "n/10 – <short reason>; " before the original text (1–2 not recommended, 3–4 weak, 5–6 viable with trade-offs, 7–8 good fit, 9–10 clearly right; a 9–10 names its edge over the next-best option unless the two are tied; equal fit gets equal scores); keep the listed options in order, leave labels unchanged except for chat-language translation, and add neither a "(Recommended)" marker nor a translated equivalent.
+- Plan on the issue -- Hand off to issue planning to prepare or update the plan on the issue
+- Local plan file -- Use the issue as input for a local plan file without writing to the issue
+- Abort -- End without reading or writing tracker state or changing plan files
+
+`Abort` or no answer ends the run unchanged. `Local plan file` returns the gateway-only result
+`issue` with the parsed positive forge issue number to `effective-flow plan`. Otherwise —
+`Plan on the issue`, hidden mode, multiple references or an external reference — delegate to
+`effective-flow plan-issue` with the complete original argument unchanged and end the local
+`effective-flow plan` workflow immediately. On that handoff `plan-issue` owns all fresh tracker reads;
+any native-child decision uses `issue-sub-issues-read` or the external connection's proven
+equivalent, never Stage A or a checklist inference.
+
 4. For `none`, `plan`, `review-report`, or `ambiguous`, do not infer an issue. Return the complete
    argument to the existing local planning workflow. Natural-language requirement text therefore
    retains the existing local-plan behavior.

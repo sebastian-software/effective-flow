@@ -284,7 +284,7 @@ Any failure stops with its cause and creates no run. In this order:
    `none`, `review-report` and `ambiguous` are a usage error. An outcome that would ask the user
    is a usage error here.
 4. **Sub-agents.** Require a built-in sub-agent mechanism, as Issue Buddy's Phase 0 step 10 does.
-   Without one, stop: scored mode never scores inline. A spawn declined later is a blocker. For the portable build, replace the native-only requirement above with the delegation mandate's route check and shared/t3-delegation-transport.md; if neither route is available, stop naming both checks. With T3, stop on an issue source before run-init and name #837. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.
+   Without one, stop: scored mode never scores inline. A spawn declined later is a blocker. For the portable build, replace the native-only requirement above with the delegation mandate's route check and shared/t3-delegation-transport.md; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.
 5. **Languages.** Resolve the six concrete artifact languages once through `language-rules`
    (`source`, `documentation.user`, `documentation.technical`, `workflow`, `forge`, `git`).
 6. **Repository visibility.** Make the literal `remote-tracker.mjs repository-visibility-read`

@@ -305,6 +305,8 @@ The complete external contract — connection discovery with its fail-closed rul
 
 **Load on demand:** Read `shared/outcome-continuation.md`, when issue planning continues an existing outcome, prior continuation history is unknown, or the proposed approach/decomposition materially expands.
 
+**Load on demand:** Read `shared/issue-planning-input.md`, when Phase 2 step 1 reads the selected issue as planning input.
+
 ## Comment convention
 
 Write the planning result as an issue comment (operation "Add comment" from the mapping). Resolve
@@ -615,10 +617,9 @@ a skip, a stop, failed persistence, an abort or the user ending the run. Report 
 not `ok` or answers `NOT_OWNER`; never prune instead. A killed session leaves only its claim, which
 `effective-flow cleanup` shows as stale after 2 h or orphaned once its process is gone.
 
-1. Read the issue fresh from the tracker – **including comments** (operation
-   `issue-comments-read`) – and delegate the read-only examination of the relevant codebase to an
-   internal analysis sub-agent; examine it inline only under the delegation mandate's triviality
-   exception. The examination reads the code at the fetched resolved base, never a working tree,
+1. Read and guard the issue using the shared issue planning input.
+   Delegate the read-only examination of the relevant codebase to an internal analysis sub-agent; examine it inline only
+   under the delegation mandate's triviality exception. The examination reads the code at the fetched resolved base, never a working tree,
    and creates no worktree: resolve the base (the configured `delivery.baseBranch`, else
    `origin/HEAD`, else `origin/main`) and normalize it exactly as Issue Buddy does (a configured
    remote ref only on `origin`, `origin/` stripped; `origin/HEAD` resolved to the branch it names;
@@ -626,17 +627,7 @@ not `ok` or answers `NOT_OWNER`; never prune instead. A killed session leaves on
    `git -C <RUNTIME_STATE_ROOT> fetch origin 'refs/heads/<base>:refs/remotes/origin/<base>'`
    (an invalid base or a failed fetch stops this issue and releases its claim), resolve its commit
    OID once, and hand the sub-agent only that OID; it reads with
-   `git ls-tree`, `git show '<oid>:<path>'` and `git grep <pattern> <oid>`. Take maintainer clarifications from comments into account. Find the newest comment
-   carrying `<!-- effective-flow-plan-issues -->` or the backward-compatible
-   `<!-- firmo-plan-issues -->`; retain its normalized positive comment ID, exact body, and body
-   hash. Treat it as the canonical update basis. Never create a second planning comment while such
-   a comment exists. An issue labeled `effective-flow-goal-obsolete` is reported with that mark and
-   planned only after the user explicitly overrides it in this run; otherwise, and in a
-   non-interactive delegation, skip it unchanged. `effective-flow-triage-reject` or a
-   write-permitted `<!-- effective-flow-triage security ` notice gets the same guard. Drop every comment whose first line starts with `<!-- effective-flow-triage ` (the
-   security notice included) and whose author has write permission (`collaborator-permission-read`,
-   on an external target the permission the connection states) from the issue context any analysis
-   receives.
+   `git ls-tree`, `git show '<oid>:<path>'` and `git grep <pattern> <oid>`.
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `plan-issue/codebase-examination` (`shared/model-selection.md`).
 2. Apply the clarification methodology from `effective-flow plan` (Phase 1/2): identify the genuinely relevant ambiguities — target behavior, domain rules, technical requirements, dependencies, edge cases, acceptance criteria — and ask the user about them specifically.

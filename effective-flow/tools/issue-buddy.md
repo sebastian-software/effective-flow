@@ -285,7 +285,7 @@ Perform these checks in this exact order:
    isolation or branch-rule guarantee; scheduled publication waits for WP6b/WP7.
 10. **Subagent capability.** Require a built-in subagent mechanism. No mechanism or a later
     declined spawn is a pass-level environment stop, never inline judgment/planning or an issue
-    retry. This deliberately overrides the delegation mandate's inline fallback. For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with shared/t3-delegation-transport.md. With neither, stop naming both checks. For a publishing pass without native dispatch, apply the plan-run stop now; otherwise include the selected delegationRoute in pass-open and use it throughout the pass.
+    retry. This deliberately overrides the delegation mandate's inline fallback. For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with shared/t3-delegation-transport.md. With neither, stop naming both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.
 
 Before `pass-open` a stop writes nothing except the authorized migration. After it every
 controlled stop reaches Phase 6 with one pass failure, then attempts `pass-close`. Initialize visibility
@@ -359,9 +359,18 @@ Issue the `effective-flow-created` receipt and run `worktree record-init` (workf
 purpose `issue-planning`, `sessionId`: `passId`, `creationOid`: `collect.baseOid`). Stop on any failed step.
 Require `git -C <PLANNING_ROOT> rev-parse HEAD == collect.baseOid`; then run the caller contract's
 `consent-check` when it applies. Every plan file, lint and publication of this pass uses
-`PLANNING_ROOT`. On every exit withdraw it with one `worktree remove` call, unless Phase 4 or
-Phase 5 preserves a plan in it: then transition its record `active` → `aborted` with reason
-`plan-preserved`, keep it and report its path and issue. The claim is released either way.
+`PLANNING_ROOT`. On every exit, before Phase 6's `pass-report`, withdraw or keep it once. When
+every plan this pass wrote into it is on the published-plan list (Phase 5), or it wrote none,
+withdraw it with one `worktree remove` call, passing a non-empty list as `publishedPlans`. When at
+least one written plan is not listed, make no remove call: transition its record `active` →
+`aborted` with reason `plan-preserved`, keep it and report its path and issues. A call with
+`publishedPlans` that is not fully `ok` follows `worktree-plan-release`, which overrides the
+generic denial fallback for this record; a call without it that is not fully `ok` applies the
+denial fallback and reports the kept path for `effective-flow cleanup`. The claim is released either
+way.
+
+**Load on demand:** Read `shared/worktree-plan-release.md`, when the pass withdraws its planning worktree with `publishedPlans`.
+
 Run no raw fetch or plan-branch read; WP3/WP4 own bounded Git reads.
 
 **Formatter preflight.** In publishing mode, after `consent-check` and before recovery or
@@ -434,7 +443,7 @@ If plan capacity remains after the selected slice, use `judgment-limit` only whe
 
 ## Phase 4: Planning and review
 
-Publishing only. At step 10 before pass-open, stop a publishing pass on t3-delegate: shared/t3-delegation-transport.md does not carry this whole-workflow hand-off (see #837). This is a pass-level environment stop, not a child-returned NESTED_SPAWN_UNAVAILABLE. Snapshot `PLANNING_ROOT`'s HEAD, index, tracked state and all relevant path
+Publishing only. At Phase 0 step 10 before pass-open, require shared/issue-buddy-flat-planning.md preflight for the fixed t3-delegate route. In Phase 4 on that route, follow that fragment instead of the nested plan-run handoff and probe; Issue Buddy dispatches every leaf directly. Keep the issue-buddy/readiness route fixed and all existing artifact and publication checks. With native dispatch, retain the existing plan-run and nested-probe behavior. Snapshot `PLANNING_ROOT`'s HEAD, index, tracked state and all relevant path
 identities/types, including ignored/nonregular entries, without bringing contents into the parent.
 Start a foreground built-in general-purpose workflow orchestrator, not a named leaf. Supply the
 verified receipt/roots with `PLANNING_ROOT` as its execution root, concrete languages, authority
@@ -546,18 +555,17 @@ Do not implement those mechanics here or retry an ambiguous create. A `BASE_CHAN
 
 Record `published` only
 from confirmed success, with the Phase-2 verdict-record shape; append its confirmed
-`{issue, number, headRef, url}` to `pullRequestsOpened` and consume one plan slot.
-When no slot remains, set `cutOff: publish-limit` and proceed to Phase 6.
-
-Only after confirmed publication may this pass remove its exact newly created plan, with proven
-creation ownership by the retained creation identity, unchanged current blob equal to WP4's
-`blobOid` (the formatted blob when Phase 4 formatted), and protection against
-replacement through the check/removal interval. A hash check followed by ordinary pathname unlink
-is insufficient. If the filesystem/harness cannot prove ownership and protected removal, preserve
-and report it. Changed, ambiguous, earlier, failed or push/create-uncertain artifacts are always
-preserved, and so is the planning worktree that holds them (Phase 2). Append preserved new plans as
-validated leftover report diagnostics, deduplicate by path without changing initial metadata or
-selection, and report the bounded blob diagnostic with the worktree path.
+`{issue, number, headRef, url}` to `pullRequestsOpened`, and, from that same confirmed
+`publish --apply` success envelope only, append `{path: planFile, blobOid, commitOid, baseOid}`
+to this pass's published-plan list before any publish-limit check; the plan is removed only
+through the protected release at the Phase 2 exit, never by a hash check and an unlink. Changed,
+ambiguous, earlier, failed, unpublished or push/create-uncertain plans are never listed: they are
+preserved, and so is the planning worktree that holds them. Then consume one plan slot; when no
+slot remains, set `cutOff: publish-limit` and proceed to Phase 6, whose release still runs.
+Release proceeds with proven creation ownership by the retained creation identity, unchanged current
+blob equal to WP4's `blobOid` (the formatted blob when Phase 4 formatted), and protection against
+replacement through the check/removal interval. Plans preserved by Phase 4 or Phase 5 are never
+listed and keep their planning worktree.
 Never force-push, force-clean or delete an earlier survivor.
 
 ## Ordered outcome mapping
@@ -592,15 +600,20 @@ Apply this order with operation, phase and safe details, not a code-only allowli
 
 ## Phase 6: Report and release
 
-Always reach this phase on a controlled ending after `pass-open`. Request `issue-buddy.mjs
-pass-report` with `{cwd, passId, reportVersion: 2, outcome, cutOff, verdicts,
-pullRequestsOpened, pullRequestsRecovered, failures, repositoryVisibility, leftoverPlanFiles}`,
+Always reach this phase on a controlled ending after `pass-open`. First withdraw or keep the
+planning worktree as Phase 2 says, then request `issue-buddy.mjs pass-report` with
+`{cwd, passId, reportVersion: 2, outcome, cutOff, verdicts, pullRequestsOpened,
+pullRequestsRecovered, failures, repositoryVisibility, leftoverPlanFiles}`,
 plus `baseMoves` when `issue-buddy-base-move` added an entry. After successful collection also pass
 `collect: <exact persisted returned result>`; before it, pass `mode` and `limits`. Use only reconciled successfully recorded verdicts/PR identities.
 Project each `verdicts` entry to exactly `{issue, verdict, reason}`, e.g.
 `[{"issue": 858, "verdict": "not-ready", "reason": "Needs acceptance criteria"}]`.
 Omit `fingerprint`; do not forward the whole `verdict-record` result.
-Initial leftovers are bound by collection; append only validated preserved new-file diagnostics.
+Initial leftovers are bound by collection; append only validated preserved new-file diagnostics:
+every plan this pass wrote, minus the `releasedPaths` and `absentPaths` of any item reporting
+`planReleased: true`, even if removal or a fallback transition failed. Deduplicate by path without
+changing initial metadata or selection; each names its bounded blob diagnostic, the worktree path
+and any `quarantinePath`.
 No `ready`, `passFailure` or extra cache field is admitted. Never rewrite a v1 report.
 
 A normal pass, including numerical issue failures, uses `outcome: completed`. A preflight or
@@ -611,10 +624,9 @@ numerical issue failures matching persisted `failed` verdicts. Keep all earlier 
 the null failure consumes no retry, failure count or plan budget. Let the runtime reconcile the
 journal and validate the report; do not synthesize retained outcomes after persistence failure.
 
-Withdraw or keep the planning worktree as Phase 2 says, then attempt `pass-close` with
-`{cwd, passId}` after report handling, including after a failed report. It releases every claim the
-pass still holds (never an adopted autopilot claim), deletes the pass record and returns
-`{passId, closed, releasedClaims}`; `PASS_NOT_FOUND` means no open record for this `passId`. A
+Finally attempt `pass-close` with `{cwd, passId}` after report handling, including after a failed
+report. It releases every claim the pass still holds (never an adopted autopilot claim), deletes
+the pass record and returns `{passId, closed, releasedClaims}`; `PASS_NOT_FOUND` means no open record for this `passId`. A
 killed process leaves its pass record, claims and possibly its worktree, which block only its own
 issues until `effective-flow cleanup` prunes them. If runtime safety/bind or journal failure prevents
 report/close, name the primary error and retained state; never claim success for either operation

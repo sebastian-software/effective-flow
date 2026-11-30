@@ -179,8 +179,8 @@ This shared building block is the single source of truth for **which
 apply source type** a given argument is. It is used by `effective-flow apply`
 (router) as well as by `tools/apply-plan.md`, `tools/apply-review.md`, and
 `tools/apply-issues.md` for the upstream argument classification. `effective-flow plan` uses only
-Stage A as a planning gateway: it delegates an unambiguous `issue-reference` to
-`effective-flow plan-issue` and never performs Stage B itself.
+Stage A as a planning gateway: the gateway decides how to plan an `issue-reference`; it never
+performs Stage B.
 
 The building block only classifies and resolves the reference to a handle (file path or
 issue number(s)). It makes **no** implementation decision, changes nothing, and
@@ -358,11 +358,10 @@ argument type; report which target the argument selected.
   original argument plus the retained runtime root and, for a local report, its absolute report
   handle. On `none`/`ambiguous`/mixed list: ask.
 - **Planning gateway (`effective-flow plan`):** after read-only configuration resolution has supplied
-  `<plan.dir>`, runs Stage A only when an argument exists. On `issue-reference`, it passes the
-  complete original argument unchanged to `effective-flow plan-issue` and ends before plan inventory,
-  migration, questions, or artifact creation. Every other result stays in the existing local plan
-  workflow. A bare four-digit value therefore keeps the legacy-plan precedence and is not routed
-  as an issue.
+  `<plan.dir>`, runs Stage A only when an argument exists. The planning gateway owns the
+  `issue-reference` decision before tracker access or artifact creation. Every other result stays
+  in the existing local plan workflow. A bare four-digit value therefore keeps the legacy-plan
+  precedence and is not routed as an issue.
 - **Responsibility skill (each of the three apply skills):** classifies the argument
   early via this building block. If the type matches its own responsibility → continue with its
   own depth logic. If it does not match:
