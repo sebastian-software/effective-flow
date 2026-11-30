@@ -1520,17 +1520,23 @@ function validOrdering(issue) {
     fail('FORGE_READ_FAILED', 'invalid issue identity or ordering metadata');
   }
 }
+// Coverage rule for `open-pull-request`: see the collection section of tools/issue-buddy.md.
 function prReference(pr, issue, repository, headRef) {
   if (pr.head === headRef) return true;
-  const escaped = `${repository.owner}/${repository.repository}`.replace(
-    /[.*+?^${}()|[\]\\]/g,
-    '\\$&',
-  );
-  const content = `${pr.title}\n${pr.body}`;
-  return new RegExp(
-    `(?:^|[^a-zA-Z0-9_/#])#${issue}(?![a-zA-Z0-9_])|(?:^|[^a-zA-Z0-9_/-])${escaped}#${issue}(?![a-zA-Z0-9_])|https://${repository.host}/${escaped}/issues/${issue}(?![a-zA-Z0-9_])`,
+  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escape(`${repository.owner}/${repository.repository}`);
+  const host = escape(repository.host);
+  const reference = (number) =>
+    `(?:#${number}|${escaped}#${number}|https://${host}/${escaped}/issues/${number})(?![a-zA-Z0-9_])`;
+  // Linear by construction: every list separator holds a required `,` or `and`, and no two
+  // optional whitespace groups are adjacent, so no whitespace run splits between two quantifiers.
+  const separator = String.raw`\s*(?:,\s*(?:and\b\s*)?|and\b\s*)`;
+  const pattern = new RegExp(
+    String.raw`(?<![\w./:-])(?:ref(?:s|erences)?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*(?::\s*)?` +
+      `(?:${reference('[1-9]\\d{0,9}')}${separator}){0,9}${reference(issue)}`,
     'i',
-  ).test(content);
+  );
+  return pattern.test(pr.title) || pattern.test(pr.body);
 }
 function prIdentity(pr, issue, headRef, repository) {
   positive(pr.number);

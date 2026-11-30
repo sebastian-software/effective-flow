@@ -1,7 +1,7 @@
 ---
 description: "Runs one bounded, unattended Issue Buddy pass from any checkout of the repository: judges trusted GitHub, Forgejo or Gitea issues, defaults to a local dry run, and with --publish creates only draft plan pull requests, on public repositories or, under an autopilot run's per-run consent, on a private one."
 catalogHint: "Checks trusted issues and optionally publishes draft plans."
-contextBudget: 651
+contextBudget: 654
 ---
 
 # Effective Flow Issue Buddy
@@ -207,6 +207,9 @@ is its own stop result, distinct from every skip reason.
 Retain the exact result as `collect`, including `baseOid`, `eligible`, `eligibleCount`, `skipped`,
 `recovery` and `authorizedRecovery`. The helper persists authorization and excludes leftover issues
 before judgment counting/slicing and recovery authorization; preserve its thirteen skip reasons.
+An open pull request covers `#<N>` for `open-pull-request` when its head is the plan branch of
+`#<N>` or its title or body puts a linking keyword such as `Refs` or a GitHub closing keyword,
+optional colon, directly before a reference to `#<N>` or a list with it; a bare mention never counts.
 `author-permission-unreadable` is an author whose permission the forge refused (403) to state to
 this runner, as Forgejo does for a non-admin; it is never trusted, and its remedy is a run as a
 repository admin. A comment whose author's permission is refused is dropped like an untrusted one
