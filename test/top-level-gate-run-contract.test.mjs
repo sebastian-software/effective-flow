@@ -303,6 +303,30 @@ test('a resume re-evaluates the stored tree binding and requires a passed gate',
   );
 });
 
+// Invariant: a continuation `iterate` round never reads the command-run record, whose session is the
+// dispatching merge-gate run's own wisdom session; that run verifies the result line under its
+// session before it forwards it, and forwards `exit` `null` for a gate the replay reports not run.
+test('a continuation round gets no gate-owner session and relies on the sender verification', () => {
+  const text = prose(readSource('shared', 'deferred-gate-continuation.md'));
+  assert.match(
+    text,
+    /only because the dispatching `merge-gate` run verified that line first, under its own `Wisdom file:` session/,
+  );
+  assert.match(
+    text,
+    /the round, whose own wisdom file carries another one, never calls `command-run`, and its handoff carries no session/,
+  );
+  assert.match(text, /`null` for `not-run`/);
+  assert.match(
+    text,
+    /a `null` exit enters neither, pushes nothing and reports the gate as not run/,
+  );
+  assert.match(
+    prose(readSource('shared', 'merge-gate-delegation-contract.md')),
+    /the `Deferred gate result:` line this run verified, per the Resume of `deferred-gate-continuation`, under the session of its own `Wisdom file:`; the round gets no session and makes no `command-run` call/,
+  );
+});
+
 // Invariant: the deferral relies on the unchanged mandate's leaf sentence instead of editing it.
 test('the delegation mandate keeps the leaf sentence the deferral relies on', () => {
   assert.ok(

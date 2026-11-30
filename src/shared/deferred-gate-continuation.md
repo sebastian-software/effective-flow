@@ -88,10 +88,16 @@ not run as a `null` exit, whatever `exit` says, and never reaches delivery.
 Restore `resume` by token, never recomputing the stored scope, and continue at the step that
 requested the gate. A `null` exit is a gate not run under that step's existing handling.
 
-An `iterate` round dispatched with a result line that run verified is a continuation: it skips
-Phases 1–3, re-verifies the worktree, the in-progress merge and `tree` against its checkout,
-recomputing `tree` there by the snapshot recipe of `top-level-gate-run` (file contents included,
-never the status alone), and enters Phase 4 step 2 (correction loop) on a nonzero exit or Phase 5 (push) on exit `0`.
+An `iterate` round dispatched with a result line is a continuation only because the dispatching
+`merge-gate` run verified that line first, under its own `Wisdom file:` session and by the rules
+above: the record belongs to that session, so the round, whose own wisdom file carries another one,
+never calls `command-run`, and its handoff carries no session. The run forwards `exit` only as the
+replay's `gate` supports it: the record's exit for `passed` or `failed`, `null` for `not-run`. The
+round skips Phases 1–3, re-verifies the worktree, the in-progress merge and `tree` against its
+checkout, recomputing `tree` there by the snapshot recipe of `top-level-gate-run` (file contents
+included, never the status alone), and enters Phase 4 step 2 (correction loop) on a nonzero exit or
+Phase 5 (push) on exit `0`; a `null` exit enters neither, pushes nothing and reports the gate as
+not run.
 
 **Legs.** A correction after a failed gate defers again and registers one more leg of the same
 dispatch with `previous`; the helper refuses a leg beyond the bound, `iterate`'s correction-loop
