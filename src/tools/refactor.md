@@ -265,8 +265,8 @@ when: this site is about to start a gate-running worker in any validation mode, 
 Under `Validation: targeted` (`caller-owned-commit`) both runs cover only the targeted scope.
 Document the baseline for the later comparison. Mark each check the approved acceptance criteria
 require for that comparison. A capacity refusal first takes **Capacity pause**, bound as
-`refactor-baseline`, before any terminal transition. Otherwise a required check that cannot be established is a controlled stop
-before Phase 3: report it, reserve no pilot record, and move an owned worktree to `aborted`. A
+`refactor-baseline`, before any terminal transition. A required check that cannot be established
+is a controlled stop before Phase 3: report it, reserve no pilot record, and move an owned worktree to `aborted`. A
 reproducible pre-existing failure of one blocks nothing while its exact result stays comparable,
 and unavailable optional evidence is recorded as unavailable. Then capture the diff baseline per
 "Diff baseline", so files the baseline checks generate never count as the refactoring's change.
@@ -394,7 +394,7 @@ when: this site is about to start a gate-running worker in any validation mode, 
 ### Phase 6: Before/after comparison and completion
 
 **Pilot record.** A pilot record reserved in Phase 3 is finalized exactly once on every terminal
-exit (never a capacity pause) – success, the replanning stop, an abort, an exhausted regression loop, an unrepeatable
+exit – success, the replanning stop, an abort, an exhausted regression loop, an unrepeatable
 required check, an incident that ends the run, or a missing outcome – per the loaded `pilot-measurement-workflow` fragment, independently of the
 external review state below. Its `validation` comes from the last Phase 5 run alone: Phase 2 only
 proves the comparator available, an unchanged pre-existing failure stays `failed`, and a required
@@ -411,8 +411,8 @@ repeat. An incident the run survives leaves the status to the comparison.
    - build
    - an exactly unchanged pre-existing failure is no regression but is reported as unsuccessful,
      never as success
-2. First route a capacity refusal through **Capacity pause**, bound as `refactor-post-validation`,
-   before pilot finalization or a terminal worktree transition. Otherwise, if a required check Phase 5 could not repeat, completion is blocked: report it, finalize no
+   - route a capacity refusal through **Capacity pause**, bound as `refactor-post-validation`, before finalizing the pilot or worktree
+2. If a required check Phase 5 could not repeat, completion is blocked: report it, finalize no
    external review state, finalize a reserved pilot record per "Pilot record", move an owned
    worktree to `failed` as a validation error, and stop.
 3. If regressions are found:
