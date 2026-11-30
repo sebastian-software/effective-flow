@@ -298,7 +298,7 @@ alone without an existing configuration. The rules go into the untracked
 installation. Setup shows a preview of the change and writes it only after your explicit
 confirmation; if the file is not ignored, it asks whether to add it to `.gitignore` (in hidden
 mode or in a linked worktree, to `info/exclude`, so the main checkout's `.gitignore` stays untouched)
-and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply` and `command-run prune` never get a rule. In all, the step writes 93 rules.
+and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply` and `command-run prune` never get a rule. In all, the step writes 96 rules.
 
 The `commit create` rule lets `iterate` commit an item, running the repository's own hooks, without a
 prompt. It commits only the item's listed paths. When the head is a fork or the hook configuration

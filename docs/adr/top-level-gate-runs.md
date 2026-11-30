@@ -111,7 +111,7 @@ Mechanics that follow from these decisions:
   managed by the `command-run` operations of the runtime-state helper (`eligibility`, `register`,
   `attach`, `complete`, `release`, `show`, `list`, `prune`). `cleanup` lists and prunes ended records; it
   never stops a process.
-- The `command-run` operations enter the Claude Code allowlist (93 rules in all), except `prune`,
+- The `command-run` operations enter the Claude Code allowlist (96 rules in all), except `prune`,
   which removes other runs' records and never gets a rule.
 - The delegated `merge-gate` run gains a second suspend channel and a resume state, so its Entry
   stays fail-closed for any line outside the closed set.
