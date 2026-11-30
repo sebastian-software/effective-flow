@@ -84,9 +84,15 @@ network and no credential environment beyond the leaf's. An unknown value is ine
 
 ### Snapshots and record
 
-Each snapshot holds `HEAD`, the index tree and the SHA-256 of `git status --porcelain=v2
---untracked-files=all` in the execution root. Take one at deferral, one immediately before start
-and one at completion. A change between deferral and start, or after completion before acceptance,
+Each snapshot holds `HEAD`, the index tree and a content digest of the execution root. The digest
+is the SHA-256 of these in order: the output of `git status --porcelain=v2 --untracked-files=all
+-z`, the output of `git diff HEAD --binary --no-ext-diff --no-textconv`, and for every path
+`git ls-files --others --exclude-standard -z` lists, its path, a NUL byte and its content hash
+(`git hash-object --no-filters --`, a symlink's link text for a symlink). Status alone is not
+enough: editing an already-modified tracked file or an existing untracked file leaves it unchanged,
+so the digest, still keyed `statusDigest`, covers file contents too. Every check that compares a
+snapshot recomputes all three values by this recipe and compares all three. Take one at deferral,
+one immediately before start and one at completion. A change between deferral and start, or after completion before acceptance,
 is a mismatch: record it, report it, and the gate counts as not run. A change between start and
 completion is the gate's own output, reported as validation-generated changes.
 
@@ -128,7 +134,7 @@ entry once, never install missing tooling, preserve generated changes, and repor
 
 On a nonzero exit, hand `{{AGENT:code-validator}}`, freshly started, the line
 `Validation scope: classify-only` with the commands, `cwd`, log path, exit code, completion
-snapshot and the site's attribution inputs; its result feeds the site's existing correction loop.
+snapshot, the digest recipe above and the site's attribution inputs; its result feeds the site's existing correction loop.
 <!-- spawn-site:top-level-gate-run/classify -->
 
 ### Site bindings

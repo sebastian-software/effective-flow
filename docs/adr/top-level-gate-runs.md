@@ -85,7 +85,9 @@ Mechanics that follow from these decisions:
   `src/scripts/long-check-host-qualification.json`; it proves nothing about the environment. A
   delegated orchestrator is eligible only with its caller's `Deferred gate: eligible`.
 - **Three tree snapshots** (deferral, immediately before start, completion) bind the run to one
-  tree; a change outside the run window means the gate counts as not run.
+  tree; a change outside the run window means the gate counts as not run. A snapshot's digest
+  covers tracked and untracked file contents, not only the porcelain status, because an edit to an
+  already-modified or untracked file leaves the status unchanged.
 - **Failure classification stays with `code-validator`**, in the orchestrator that owns the
   correction loop, under the new `Validation scope: classify-only` scope that reads a log and runs
   nothing.

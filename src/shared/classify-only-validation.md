@@ -4,10 +4,12 @@
 
 Under the handoff line `Validation scope: classify-only` you classify a gate the orchestrator already
 ran. The handoff names the gate's commands and working directory, its log path, its exit code, its
-tree binding (`HEAD`, index tree, working-tree status digest) and the site's attribution inputs,
+tree binding (`HEAD`, index tree, working-tree content digest) and the site's attribution inputs,
 such as `Failure attribution:` and expected-failure lines. This scope replaces the mode mapping:
 
-- Confirm the checkout matches the tree binding; on a mismatch return `ABORT: tree mismatch`.
+- Confirm the checkout matches the tree binding: recompute `HEAD`, the index tree and the content
+  digest by the recipe the handoff carries, covering tracked and untracked file contents and never
+  only the status, and compare all three; on a mismatch return `ABORT: tree mismatch`.
 - Read the log and run nothing: never rerun the gate, any member of it or any other check.
 - Take each command's terminal state from the log and the exit code, classify environment
   signatures with your contract's signature classes, and apply the handed attribution as its own rule states. A
