@@ -184,6 +184,26 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
       ['P-CLR', 'or missing authority; an unattended run returns a blocker and asks nothing.'],
     ],
+    'shared/issue-tracker.md': [
+      ['P-TRK', '```ask'],
+      ['P-TRK', 'header: Tracker'],
+    ],
+    'shared/plan-input-gateway.md': [
+      ['P-GW', '```ask'],
+      [
+        'P-GW',
+        '3. If Stage A returns `issue-reference`, ask below only for exactly one parsed forge reference',
+      ],
+      ['P-GW', 'header: Plan target'],
+    ],
+    'shared/plan-issue-local-source.md': [
+      [
+        'P-LOC',
+        '- An archive-only match is already implemented; report its location and ask below. A non-archived',
+      ],
+      ['P-LOC', '```ask'],
+      ['P-LOC', 'header: Archive plan'],
+    ],
     'shared/plan-lint.md': [
       [
         'P-VAL',
@@ -327,6 +347,12 @@ const QUESTION_INVENTORY = Object.freeze(
         'path the host owns consent instead: it replaces a user-set title only after the app asks, and an unattended',
       ],
     ],
+    'shared/worktree-conflict-stop.md': [
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        '**Interactive run.** Ask before `path-prepare`, quoting the computed path and the forbidding',
+      ],
+    ],
     'shared/worktree-integration.md': [
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
@@ -396,6 +422,10 @@ const QUESTION_INVENTORY = Object.freeze(
       ['R-RUL', '- Ask instead of guessing when a decision significantly affects the later'],
     ],
     'tools/plan.md': [
+      [
+        'P-GW',
+        'description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it. Records the recommended implementation workflow in the plan header."',
+      ],
       [
         'P-RUL',
         'Recognize the unattended envelope before the gateway; its contract overrides interactive asks and the ordinary argument path.',
@@ -526,6 +556,8 @@ test('every mapped site has a stable row and literal anchor in the contract tabl
   }
   for (const required of [
     'P-GW',
+    'P-LOC',
+    'P-TRK',
     'P-MIG',
     'P-REV',
     'P-DOC',
@@ -811,7 +843,10 @@ test('readiness requires all R1-R4, treats doubt and labels correctly, and tags 
 test('Issue metadata is bilingual-neutral, conditional and the last header field', () => {
   const plan = toolBody('plan');
   assert.match(plan, /\*\*Issue:\*\* #<N>/);
-  assert.match(plan, /<!-- Only for plans written from one issue: -->\n\*\*Issue:\*\* #<N>/);
+  assert.match(
+    plan,
+    /<!-- For the local issue source or the unattended single-issue path: -->\n\*\*Issue:\*\* #<N>/,
+  );
   assert.match(
     shared('plan-contract'),
     /^\| Issue\s*\| `\*\*Issue:\*\*`\s*\| `\*\*Issue:\*\*`\s*\|$/m,

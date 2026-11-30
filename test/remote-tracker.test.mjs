@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +21,8 @@ import {
   ACCEPTANCE_CRITERION_TRUNCATION_MARKER,
   ACCEPTANCE_SOURCE_BOUNDS,
   DEFAULT_ACCEPTANCE_PLAN_DIR,
+  MERGED_PLAN_EVIDENCE_BOUNDS,
+  MERGED_PLAN_REJECTION_REASONS,
   adrCandidateKey8,
   classifyAdrCandidate,
   classifyFirstParentCommit,
@@ -8600,6 +8603,12 @@ test('pr-status-read states the check identity of every entry with includeCheckI
   ];
   const { envelope } = await readStatusEnvelope(rollup, { includeCheckIdentity: true });
   const result = envelope.data.result;
+  assert.deepEqual(
+    result.checks.map((check) => check.workflowRunId),
+    [11, 12, 13]
+      .map((id) => rollup.find((node) => node.databaseId === id).checkSuite.workflowRun.databaseId)
+      .concat([undefined, undefined]),
+  );
   // The identity sits before `supersededRuns`, which `supersededRunsOf` pins as the last key.
   assert.deepEqual(supersededRunsOf(result), [1, 0, 0, 0, 0]);
   assert.deepEqual(
@@ -8662,7 +8671,7 @@ test('pr-status-read without includeCheckIdentity reports byte-for-byte what it 
     buildCommandPlan('pr-status-read', { number: 12 }, githubRepository).stdin,
   );
   for (const check of absent.envelope.data.result.checks) {
-    for (const key of CHECK_IDENTITY_KEYS) {
+    for (const key of [...CHECK_IDENTITY_KEYS, 'workflowRunId']) {
       assert.equal(Object.hasOwn(check, key), false, `${check.name} carries ${key}`);
     }
   }
@@ -8672,7 +8681,9 @@ test('pr-status-read without includeCheckIdentity reports byte-for-byte what it 
     ...enabled.envelope.data.result,
     checks: enabled.envelope.data.result.checks.map((check) =>
       Object.fromEntries(
-        Object.entries(check).filter(([key]) => !CHECK_IDENTITY_KEYS.includes(key)),
+        Object.entries(check).filter(
+          ([key]) => !CHECK_IDENTITY_KEYS.includes(key) && key !== 'workflowRunId',
+        ),
       ),
     ),
   };
@@ -10020,6 +10031,32 @@ test('a probe that does not request thread writes reads no API description', asy
     assert.equal(probe.capabilities.reviewThreadReplies, false);
     assert.equal(probe.capabilities.reviewThreadResolution, false);
   }
+});
+
+test('the probe result never states the matched tea login URL or its credentials', async () => {
+  // Invariant: the login URL is internal input to the anonymous visibility proof. It is the raw
+  // configured value, so userinfo or a token query parameter in it must not reach the probe
+  // envelope that `remote-tracker.mjs` writes to stdout.
+  const loginUrl = 'https://user:s3cretpass@code.example.test/?token=s3crettoken';
+  const envelope = await executeOperation(
+    'probe',
+    { repository: forgejoRepository },
+    {
+      runner: fakeRunner(teaProbeResults({ logins: [{ name: 'work', url: loginUrl }] })),
+    },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+  assert.equal(envelope.data.login, 'work');
+  assert.equal('loginUrl' in envelope.data, false);
+  const serialized = JSON.stringify(envelope);
+  assert.equal(serialized.includes('s3cretpass'), false);
+  assert.equal(serialized.includes('s3crettoken'), false);
+  // The internal probe still carries it for the anonymous proof.
+  const internal = await probeProvider(
+    forgejoRepository,
+    fakeRunner(teaProbeResults({ logins: [{ name: 'work', url: loginUrl }] })),
+  );
+  assert.equal(internal.loginUrl, loginUrl);
 });
 
 test('only probe and the two thread writes request the API description', async () => {
@@ -13523,6 +13560,229 @@ test('Forgejo pr-read reads the raw API object, which states the head repository
   assert.equal(missing.error.details.status, 404);
 });
 
+// `pr-read` with `receiptContext` (issue observation): the helper parses the receipt from the same
+// raw provider object its record comes from, so no model ever copies the PR body into the parser.
+const RECEIPT_READ_PROVIDERS = [
+  {
+    name: 'GitHub',
+    repository: githubRepository,
+    slug: 'example/flow',
+    otherHostUrl: 'https://code.example.test/example/flow/issues/17',
+    pull: githubPlanPull,
+    stderr: '',
+    emptyBody: null,
+  },
+  {
+    name: 'Forgejo',
+    repository: forgejoRepository,
+    slug: 'team/flow',
+    otherHostUrl: 'https://github.com/team/flow/issues/17',
+    pull: forgejoPlanPull,
+    stderr: TEA_OK,
+    emptyBody: '',
+  },
+];
+
+function receiptFor(slug, issue = '#17') {
+  return {
+    target: 'forge',
+    repository: slug,
+    externalTool: null,
+    items: [lifecycleItem(issue, 'refs')],
+  };
+}
+
+// Multiline Markdown, double and single quotes and backslashes (including `\\` and `\"`): the
+// characters a model transcription mangles, around one complete receipt line.
+function specialCharacterBody(marker) {
+  return [
+    '## Summary',
+    '',
+    'Quotes "double" and \'single\', a path C:\\temp\\x, an escaped \\\\ and an escaped \\" here.',
+    '',
+    '```json',
+    '{"a": "b\\"c", "d": "e\\\\f"}',
+    '```',
+    '',
+    marker,
+    '',
+    'Trailing text.',
+  ].join('\n');
+}
+
+function omitKey(pull, key) {
+  const { [key]: _omitted, ...rest } = pull;
+  return rest;
+}
+
+async function readWithReceipt(provider, pull, extra = {}) {
+  const runner = fakeRunner([{ status: 0, stdout: JSON.stringify(pull), stderr: provider.stderr }]);
+  const envelope = await executeOperation(
+    'pr-read',
+    { repository: provider.repository, number: 7, ...extra },
+    { runner, skipProbe: true },
+  );
+  return { envelope, runner };
+}
+
+for (const provider of RECEIPT_READ_PROVIDERS) {
+  test(`${provider.name} pr-read with receiptContext returns the valid receipt and the hash of the exact payload body`, async () => {
+    const built = buildIssueLifecycleReceipt(receiptFor(provider.slug));
+    const body = specialCharacterBody(built.marker);
+    const { envelope } = await readWithReceipt(provider, provider.pull({ body }), {
+      receiptContext: {},
+    });
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.data.result.bodySha256, createHash('sha256').update(body).digest('hex'));
+    assert.equal(envelope.data.result.issueLifecycleReceipt.state, 'valid');
+    assert.equal(envelope.data.result.issueLifecycleReceipt.version, 'v1');
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt.receipt, built.receipt);
+  });
+
+  test(`${provider.name} pr-read with receiptContext reports an empty stated body as absent with the hash of the empty string`, async () => {
+    const { envelope } = await readWithReceipt(
+      provider,
+      provider.pull({ body: provider.emptyBody }),
+      { receiptContext: {} },
+    );
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, { state: 'absent' });
+    assert.equal(envelope.data.result.bodySha256, createHash('sha256').update('').digest('hex'));
+  });
+
+  test(`${provider.name} pr-read with receiptContext treats a payload without a body key as unavailable and carries no hash`, async () => {
+    const { envelope } = await readWithReceipt(provider, omitKey(provider.pull(), 'body'), {
+      receiptContext: {},
+    });
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, {
+      state: 'unavailable',
+      reason: 'body-not-stated',
+    });
+    assert.equal(Object.hasOwn(envelope.data.result, 'bodySha256'), false);
+  });
+
+  test(`${provider.name} pr-read with receiptContext reports a rejected receipt as a state, never as a failed read`, async () => {
+    const marker = buildIssueLifecycleReceipt(receiptFor(provider.slug)).marker;
+    const foreign = buildIssueLifecycleReceipt(receiptFor('other/repo')).marker;
+    // A URL item cannot be built without its host, so the marker is edited after the build.
+    const crossHost = marker.replace('"#17"', JSON.stringify(provider.otherHostUrl));
+    assert.notEqual(crossHost, marker);
+    const cases = [
+      ['duplicate receipt lines', `${marker}\n${marker}`, 'INVALID_PAYLOAD'],
+      ['a receipt for another repository', foreign, 'REFERENCE_REPOSITORY_MISMATCH'],
+      ['the same slug on another host', crossHost, 'REFERENCE_REPOSITORY_MISMATCH'],
+    ];
+    for (const [label, body, code] of cases) {
+      const { envelope } = await readWithReceipt(provider, provider.pull({ body }), {
+        receiptContext: {},
+      });
+      assert.equal(envelope.ok, true, label);
+      assert.deepEqual(
+        envelope.data.result.issueLifecycleReceipt,
+        { state: 'invalid', code },
+        label,
+      );
+      assert.equal(
+        envelope.data.result.bodySha256,
+        createHash('sha256').update(body).digest('hex'),
+      );
+    }
+  });
+
+  test(`${provider.name} pr-read binds the read repository whatever a stray top-level expectedRepository says`, async () => {
+    const foreign = buildIssueLifecycleReceipt(receiptFor('other/repo')).marker;
+    const { envelope } = await readWithReceipt(provider, provider.pull({ body: foreign }), {
+      receiptContext: {},
+      expectedRepository: 'other/repo',
+    });
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, {
+      state: 'invalid',
+      code: 'REFERENCE_REPOSITORY_MISMATCH',
+    });
+  });
+
+  test(`${provider.name} pr-read with receiptContext reports an output-flattened payload as unavailable`, async () => {
+    const { envelope } = await readWithReceipt(
+      provider,
+      { output: 'rendered text' },
+      { receiptContext: {} },
+    );
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.data.result.issueLifecycleReceipt, {
+      state: 'unavailable',
+      reason: 'body-not-stated',
+    });
+    assert.equal(Object.hasOwn(envelope.data.result, 'bodySha256'), false);
+  });
+
+  test(`${provider.name} pr-read without receiptContext carries no receipt field and is otherwise unchanged`, async () => {
+    const pull = provider.pull({
+      body: buildIssueLifecycleReceipt(receiptFor(provider.slug)).marker,
+    });
+    const { envelope: plain } = await readWithReceipt(provider, pull);
+    const { envelope: withContext } = await readWithReceipt(provider, pull, {
+      receiptContext: {},
+    });
+    assert.equal(Object.hasOwn(plain.data.result, 'bodySha256'), false);
+    assert.equal(Object.hasOwn(plain.data.result, 'issueLifecycleReceipt'), false);
+    const { bodySha256: _hash, issueLifecycleReceipt: _receipt, ...rest } = withContext.data.result;
+    assert.deepEqual(rest, plain.data.result);
+  });
+}
+
+test('pr-read applies a given expectedExternalTool and accepts an empty receiptContext', async () => {
+  const provider = RECEIPT_READ_PROVIDERS[0];
+  const external = buildIssueLifecycleReceipt(externalLifecycleReceipt('ENG-17'));
+  const body = `Intro\n\n${external.marker}\n`;
+  const pull = provider.pull({ body });
+
+  const open = await readWithReceipt(provider, pull, { receiptContext: {} });
+  assert.equal(open.envelope.data.result.issueLifecycleReceipt.state, 'valid');
+  assert.deepEqual(open.envelope.data.result.issueLifecycleReceipt.receipt, external.receipt);
+
+  const same = await readWithReceipt(provider, pull, {
+    receiptContext: { expectedTarget: 'external', expectedExternalTool: 'linear' },
+  });
+  assert.equal(same.envelope.data.result.issueLifecycleReceipt.state, 'valid');
+
+  const other = await readWithReceipt(provider, pull, {
+    receiptContext: { expectedExternalTool: 'jira' },
+  });
+  assert.equal(other.envelope.ok, true);
+  assert.deepEqual(other.envelope.data.result.issueLifecycleReceipt, {
+    state: 'invalid',
+    code: 'INVALID_PAYLOAD',
+  });
+});
+
+test('pr-read rejects an invalid receiptContext before any runner call, without a caller-supplied repository', async () => {
+  const invalidContexts = [
+    'forge',
+    ['forge'],
+    null,
+    { unknown: true },
+    { repository: 'example/flow' },
+    { expectedTarget: 'bogus' },
+    { expectedTarget: 7 },
+    { expectedExternalTool: '' },
+    { expectedExternalTool: 'not a tool!' },
+    { expectedExternalTool: 7 },
+    { expectedTarget: 'forge', expectedExternalTool: 'linear' },
+  ];
+  for (const receiptContext of invalidContexts) {
+    const runner = fakeRunner([]);
+    const envelope = await executeOperation(
+      'pr-read',
+      { number: 7, receiptContext },
+      { runner, skipProbe: true },
+    );
+    assert.equal(envelope.ok, false, JSON.stringify(receiptContext));
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD', JSON.stringify(receiptContext));
+    assert.equal(runner.calls.length, 0, JSON.stringify(receiptContext));
+  }
+});
+
 test('the Forgejo pr-update-body guard reads the raw pull request through its status line', async () => {
   const current = 'Old body';
   const input = {
@@ -13615,6 +13875,61 @@ test('pr-list reports the head repository on both providers', async () => {
     forgejo.data.result.map((item) => item.headRepository),
     ['team/flow', null],
   );
+});
+
+// Invariant: an owner-qualified `head` narrows a Forgejo listing to that owner's head repository,
+// as it does on GitHub, so Issue Buddy's plan-branch history is not empty on every Forgejo issue.
+test('Forgejo pr-list narrows an owner-qualified head to that owner', async () => {
+  const forked = forgejoPlanPull({
+    number: 8,
+    head: {
+      label: 'effective-flow/build/plan',
+      ref: 'effective-flow/build/plan',
+      repo: { full_name: 'fork/flow', name: 'flow', owner: { login: 'fork' } },
+    },
+  });
+  const list = async (head) =>
+    executeOperation(
+      'pr-list',
+      { repository: forgejoRepository, state: 'all', head },
+      {
+        runner: fakeRunner([
+          { status: 0, stdout: JSON.stringify([forgejoPlanPull(), forked]), stderr: TEA_OK },
+          { status: 0, stdout: '[]', stderr: TEA_OK },
+        ]),
+        skipProbe: true,
+      },
+    );
+  const owned = await list('Team:effective-flow/build/plan');
+  assert.equal(owned.ok, true, JSON.stringify(owned));
+  assert.deepEqual(
+    owned.data.result.map((item) => item.number),
+    [7],
+  );
+  const bare = await list('effective-flow/build/plan');
+  assert.deepEqual(
+    bare.data.result.map((item) => item.number),
+    [7, 8],
+  );
+});
+
+// Invariant: a Forgejo pull request whose JSON states no `draft` is never a draft, whatever its
+// title says, so plan publication's read-back gives DRAFT_UNCONFIRMED instead of inferring one.
+test('a Forgejo pull request without a draft field is never inferred a draft from its title', async () => {
+  const { draft: _draft, ...withoutDraft } = forgejoPlanPull({ title: 'WIP: docs: plan x' });
+  const listed = await executeOperation(
+    'pr-list',
+    { repository: forgejoRepository },
+    {
+      runner: fakeRunner([
+        { status: 0, stdout: JSON.stringify([withoutDraft]), stderr: TEA_OK },
+        { status: 0, stdout: '[]', stderr: TEA_OK },
+      ]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(listed.ok, true, JSON.stringify(listed));
+  assert.notEqual(listed.data.result[0].draft, true);
 });
 
 test('the planPath filter keeps only exact marker matches and never returns a body', async () => {
@@ -14423,6 +14738,96 @@ test('Forgejo pr-mark-ready fails, naming the step, when the read-back is not re
   assert.equal(missingCli.error.code, 'CLI_MISSING');
   assert.equal(missingCli.error.details.step, 'title-edit');
   assert.equal(missingCli.error.details.titleEdited, false);
+});
+
+// Invariant: on Forgejo the title is the draft state, so a retitle under `keepDraft` writes exactly
+// one `WIP: ` prefix and succeeds only when the forge's own read-back states `draft: true`.
+test('Forgejo pr-update-title keepDraft writes a WIP title and confirms the draft', async () => {
+  const input = (title, extra = {}) => ({
+    repository: forgejoRepository,
+    number: 7,
+    payload: { title, keepDraft: true, ...extra },
+  });
+  for (const [title, written] of [
+    ['docs: plan x', 'WIP: docs: plan x'],
+    ['WIP: docs: plan x', 'WIP: docs: plan x'],
+    ['  wip:[WIP] docs: plan x', 'WIP: docs: plan x'],
+  ]) {
+    const dryRun = await executeOperation('pr-update-title', input(title), { skipProbe: true });
+    assert.equal(dryRun.dryRun, true);
+    assert.equal(dryRun.data.command.args.at(-1), written, title);
+  }
+  for (const payload of [
+    { title: 'WIP:', keepDraft: true },
+    { title: 'docs: plan x', keepDraft: 'yes' },
+  ]) {
+    const refused = await executeOperation(
+      'pr-update-title',
+      { repository: forgejoRepository, number: 7, payload },
+      { skipProbe: true, apply: true, runner: fakeRunner([]) },
+    );
+    assert.equal(refused.error.code, 'INVALID_PAYLOAD', JSON.stringify(payload));
+  }
+
+  const apply = (readBack) => {
+    const runner = fakeRunner([{ status: 0, stdout: 'edited', stderr: '' }, readBack]);
+    return executeOperation('pr-update-title', input('docs: plan x'), {
+      runner,
+      skipProbe: true,
+      apply: true,
+    }).then((envelope) => ({ envelope, runner }));
+  };
+  const kept = await apply({
+    status: 0,
+    stdout: JSON.stringify(forgejoPlanPull({ title: 'WIP: docs: plan x', draft: true })),
+    stderr: TEA_OK,
+  });
+  assert.equal(kept.envelope.ok, true, JSON.stringify(kept.envelope));
+  assert.equal(kept.envelope.data.result.draft, true);
+  assert.deepEqual(kept.runner.calls[1].args.slice(0, 3), [
+    'api',
+    'repos/team/flow/pulls/7',
+    '--include',
+  ]);
+  assert.deepEqual(
+    kept.envelope.data.steps.map((step) => step.step),
+    ['title-edit', 'draft-read-back'],
+  );
+
+  // A read-back that is no longer a draft fails the operation after the edit.
+  const ready = await apply({
+    status: 0,
+    stdout: JSON.stringify(forgejoPlanPull({ title: 'WIP: docs: plan x', draft: false })),
+    stderr: TEA_OK,
+  });
+  assert.equal(ready.envelope.ok, false);
+  assert.equal(ready.envelope.error.code, 'COMMAND_FAILED');
+  assert.equal(ready.envelope.error.retryable, false);
+  assert.deepEqual(ready.envelope.error.details, {
+    number: 7,
+    step: 'draft-read-back',
+    titleEdited: true,
+    draft: false,
+  });
+
+  // A read-back without a boolean `draft` is never inferred from the title.
+  const { draft: _draft, ...withoutDraft } = forgejoPlanPull({ title: 'WIP: docs: plan x' });
+  const silent = await apply({ status: 0, stdout: JSON.stringify(withoutDraft), stderr: TEA_OK });
+  assert.equal(silent.envelope.error.code, 'INVALID_PAYLOAD');
+  assert.equal(silent.envelope.error.details.step, 'draft-read-back');
+
+  // Without `keepDraft` the edit stays a single command, exactly as before.
+  const plain = await executeOperation(
+    'pr-update-title',
+    { repository: forgejoRepository, number: 7, payload: { title: 'docs: plan x' } },
+    {
+      runner: fakeRunner([{ status: 0, stdout: 'edited', stderr: '' }]),
+      skipProbe: true,
+      apply: true,
+    },
+  );
+  assert.equal(plain.ok, true);
+  assert.equal(plain.data.command.args.at(-1), 'docs: plan x');
 });
 
 test('Forgejo pr-mark-ready reports its title redacted', async () => {
@@ -18034,10 +18439,21 @@ test('the review-thread request bound stops the read before one more request is 
   assert.equal(runner.calls.length, 2);
 });
 
-test('Forgejo repository visibility shares the normalizer and fails on non-2xx', async () => {
+// Invariant: Forgejo `public` needs both a public candidate from the authenticated read and the
+// anonymous proof; every contradictory or missing field reads as `unknown`, never `public`.
+test('Forgejo repository visibility classifies the authenticated read and fails on non-2xx', async () => {
+  const owner = (visibility) => ({ login: 'team', visibility });
   for (const [body, visibility] of [
     [{ private: true }, 'private'],
-    [{ private: false }, 'public'],
+    [{ private: true, owner: owner('public') }, 'private'],
+    [{ private: false, internal: true, owner: owner('public') }, 'private'],
+    [{ private: false, owner: owner('limited') }, 'private'],
+    [{ private: false, owner: owner('private') }, 'private'],
+    [{ private: false }, 'unknown'],
+    [{ private: false, owner: owner('secret') }, 'unknown'],
+    [{ private: 'false', owner: owner('public') }, 'unknown'],
+    [{ private: false, internal: 'no', owner: owner('public') }, 'unknown'],
+    [{ private: false, owner: 'team' }, 'unknown'],
     [{}, 'unknown'],
   ]) {
     const runner = fakeRunner([teaApiResult(200, body)]);
@@ -18045,12 +18461,21 @@ test('Forgejo repository visibility shares the normalizer and fails on non-2xx',
       'repository-visibility-read',
       {
         repository: forgejoRepository,
-        probe: { capabilities: { repositoryVisibilityRead: true } },
+        probe: {
+          capabilities: { repositoryVisibilityRead: true },
+          loginUrl: 'https://code.example.test',
+        },
       },
       { runner, skipProbe: true },
     );
     assert.equal(envelope.ok, true, JSON.stringify(envelope));
-    assert.equal(envelope.data.result.visibility, visibility);
+    assert.deepEqual(
+      envelope.data.result,
+      { visibility, anonymousProof: 'not-run' },
+      JSON.stringify(body),
+    );
+    // No anonymous request runs for anything but a public candidate.
+    assert.equal(runner.calls.length, 1);
     assert.deepEqual(runner.calls[0].args, [
       'api',
       'repos/team/flow',
@@ -18067,6 +18492,255 @@ test('Forgejo repository visibility shares the normalizer and fails on non-2xx',
     { runner: fakeRunner([teaApiResult(403, { message: 'forbidden' })]), skipProbe: true },
   );
   assert.equal(envelope.error.code, 'COMMAND_FAILED');
+});
+
+// The runner result of one anonymous `curl` request: the body, then the status on its own line,
+// exactly as `--write-out '\n%{http_code}'` prints it.
+function curlResult(status, body) {
+  return {
+    status: 0,
+    stdout: `${body === undefined ? '' : JSON.stringify(body)}\n${status}`,
+    stderr: '',
+  };
+}
+
+const PUBLIC_CANDIDATE = {
+  private: false,
+  internal: false,
+  full_name: 'team/flow',
+  owner: { login: 'team', visibility: 'public' },
+};
+const FORGE_VERSION = { version: '15.0.3+gitea-1.22.0' };
+
+// `loginUrl: null` leaves the probe without a login URL.
+async function forgejoVisibility(results, { loginUrl = 'https://code.example.test', input } = {}) {
+  const runner = fakeRunner([teaApiResult(200, PUBLIC_CANDIDATE), ...results]);
+  const envelope = await executeOperation(
+    'repository-visibility-read',
+    {
+      repository: forgejoRepository,
+      ...input,
+      probe: {
+        capabilities: { repositoryVisibilityRead: true },
+        ...(loginUrl === null ? {} : { loginUrl }),
+      },
+    },
+    { runner, skipProbe: true },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+  return { result: envelope.data.result, calls: runner.calls, envelope };
+}
+
+// Invariant: the anonymous proof carries no credential of any kind, refuses every scheme but
+// HTTPS, follows no redirect, is bounded, and addresses the tea login's base rather than the origin.
+test('Forgejo public visibility needs the credential-free anonymous proof to confirm it', async () => {
+  const confirmed = await forgejoVisibility([
+    curlResult(200, FORGE_VERSION),
+    curlResult(200, { full_name: 'Team/Flow' }),
+  ]);
+  assert.deepEqual(confirmed.result, { visibility: 'public', anonymousProof: 'confirmed' });
+  assert.equal(confirmed.calls.length, 3);
+  const [, versionCall, repoCall] = confirmed.calls;
+  for (const call of [versionCall, repoCall]) {
+    assert.equal(call.executable, 'curl');
+    assert.equal(call.args[0], '-q', '-q must be the first argument to skip every .curlrc');
+    assert.equal(call.stdin, undefined);
+    assert.equal(call.env, undefined);
+    for (const flag of [
+      '-H',
+      '--header',
+      '-u',
+      '--user',
+      '-b',
+      '--cookie',
+      '-c',
+      '--cookie-jar',
+      '-n',
+      '--netrc',
+      '--netrc-optional',
+      '--netrc-file',
+      '-K',
+      '--config',
+      '-L',
+      '--location',
+      '--oauth2-bearer',
+      '-E',
+      '--cert',
+    ])
+      assert.equal(call.args.includes(flag), false, `curl argv carries ${flag}`);
+    assert.deepEqual(
+      call.args.slice(call.args.indexOf('--proto'), call.args.indexOf('--proto') + 2),
+      ['--proto', '=https'],
+    );
+    assert.equal(call.args[call.args.indexOf('--max-redirs') + 1], '0');
+    assert.ok(Number(call.args[call.args.indexOf('--max-time') + 1]) > 0);
+    assert.ok(call.timeoutMs > 0);
+  }
+  assert.equal(versionCall.args.at(-1), 'https://code.example.test/api/v1/version');
+  assert.equal(repoCall.args.at(-1), 'https://code.example.test/api/v1/repos/team/flow');
+  assert.deepEqual(
+    confirmed.envelope.data.steps.map((step) => step.step),
+    ['authenticated-read', 'forge-check', 'anonymous-read'],
+  );
+
+  // A refusal after a passing forge check is hidden from anonymous visitors.
+  for (const status of [401, 403, 404]) {
+    const hidden = await forgejoVisibility([
+      curlResult(200, FORGE_VERSION),
+      curlResult(status, { message: 'not found' }),
+    ]);
+    assert.deepEqual(
+      hidden.result,
+      { visibility: 'private', anonymousProof: 'hidden' },
+      `${status}`,
+    );
+  }
+
+  // Against a base that is not the forge the repository read never runs, so a 404 there cannot
+  // become `private`.
+  for (const [version, anonymousProof] of [
+    [curlResult(404, { message: 'not found' }), 'forge-check-failed'],
+    [curlResult(200, '<html>'), 'forge-check-failed'],
+    [curlResult(301), 'redirect'],
+  ]) {
+    const unproven = await forgejoVisibility([version]);
+    assert.deepEqual(unproven.result, { visibility: 'unknown', anonymousProof });
+    assert.equal(unproven.calls.length, 2);
+  }
+
+  for (const [read, anonymousProof] of [
+    [curlResult(302), 'redirect'],
+    [curlResult(500, { message: 'boom' }), 'unexpected-status'],
+    [curlResult(200, { full_name: 'team/other' }), 'name-mismatch'],
+    [curlResult(200), 'name-mismatch'],
+    [{ status: 28, signal: null, stdout: '', stderr: 'curl: (28) Operation timed out' }, 'timeout'],
+    [{ status: null, signal: 'SIGTERM', stdout: '', stderr: '' }, 'timeout'],
+    [{ status: 7, stdout: '', stderr: 'curl: (7) Failed to connect' }, 'request-failed'],
+    [{ status: 0, stdout: 'no status line', stderr: '' }, 'request-failed'],
+  ]) {
+    const unproven = await forgejoVisibility([curlResult(200, FORGE_VERSION), read]);
+    assert.deepEqual(unproven.result, { visibility: 'unknown', anonymousProof });
+  }
+
+  const missing = await forgejoVisibility([{ status: null, error: { code: 'ENOENT' } }]);
+  assert.deepEqual(missing.result, { visibility: 'unknown', anonymousProof: 'curl-missing' });
+
+  // The base comes only from the tea login URL, which must be plain HTTPS.
+  for (const [loginUrl, anonymousProof] of [
+    [null, 'login-url-missing'],
+    ['http://code.example.test', 'login-url-not-https'],
+    ['https://user:secret@code.example.test', 'login-url-invalid'],
+    ['not a url', 'login-url-invalid'],
+  ]) {
+    const refused = await forgejoVisibility([], { loginUrl });
+    assert.deepEqual(refused.result, { visibility: 'unknown', anonymousProof });
+    assert.equal(refused.calls.length, 1);
+  }
+});
+
+test('the anonymous proof keeps the login URL port and subpath, whatever the origin scheme', async () => {
+  const proof = [curlResult(200, FORGE_VERSION), curlResult(200, { full_name: 'team/flow' })];
+  const subpath = await forgejoVisibility(proof, {
+    loginUrl: 'https://code.example.test:3000/forge/',
+  });
+  assert.equal(subpath.result.visibility, 'public');
+  assert.equal(subpath.calls[1].args.at(-1), 'https://code.example.test:3000/forge/api/v1/version');
+  assert.equal(
+    subpath.calls[2].args.at(-1),
+    'https://code.example.test:3000/forge/api/v1/repos/team/flow',
+  );
+
+  const ssh = await forgejoVisibility(proof, {
+    loginUrl: 'https://code.example.test/',
+    input: {
+      repository: undefined,
+      remote: 'ssh://git@code.example.test:2222/team/flow.git',
+      teaLogins: [{ name: 'work', url: 'https://code.example.test/' }],
+    },
+  });
+  assert.equal(ssh.result.visibility, 'public');
+  assert.equal(ssh.calls[1].args.at(-1), 'https://code.example.test/api/v1/version');
+});
+
+test('the Forgejo probe hands the matched login URL to the visibility proof', async () => {
+  const runner = fakeRunner([
+    ...teaProbeResults(),
+    teaApiResult(200, PUBLIC_CANDIDATE),
+    curlResult(200, FORGE_VERSION),
+    curlResult(200, { full_name: 'team/flow' }),
+  ]);
+  const envelope = await executeOperation(
+    'repository-visibility-read',
+    { repository: forgejoRepository },
+    { runner },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+  assert.deepEqual(envelope.data.result, { visibility: 'public', anonymousProof: 'confirmed' });
+  assert.equal(runner.calls.at(-1).args.at(-1), 'https://code.example.test/api/v1/repos/team/flow');
+});
+
+// Invariant: the forge check is part of the proof, so a failed, timed-out or missing `curl` at that
+// first request leaves the visibility `unknown` and never reaches the repository read.
+test('a failing forge check request leaves Forgejo visibility unknown', async () => {
+  for (const [version, anonymousProof] of [
+    [{ status: 28, signal: null, stdout: '', stderr: 'curl: (28) Operation timed out' }, 'timeout'],
+    [{ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }, 'timeout'],
+    [{ status: 7, stdout: '', stderr: 'curl: (7) Failed to connect' }, 'request-failed'],
+    [{ status: null, error: { code: 'ENOENT' } }, 'curl-missing'],
+    [curlResult(500, { message: 'boom' }), 'forge-check-failed'],
+  ]) {
+    const unproven = await forgejoVisibility([version]);
+    assert.deepEqual(unproven.result, { visibility: 'unknown', anonymousProof }, anonymousProof);
+    assert.equal(unproven.calls.length, 2, 'the repository read never runs');
+  }
+});
+
+// Invariant: an instance that requires sign-in even to view answers the anonymous version check
+// with a forge-shaped 401 or 403, which makes the repository non-public; any other refusal of that
+// check proves nothing and stays `unknown`, and the repository read never runs.
+test('a forge-shaped sign-in refusal of the version check makes Forgejo visibility private', async () => {
+  for (const status of [401, 403]) {
+    const signIn = await forgejoVisibility([
+      curlResult(status, { message: 'Only signed in user is allowed to call APIs.', url: '' }),
+    ]);
+    assert.deepEqual(
+      signIn.result,
+      { visibility: 'private', anonymousProof: 'sign-in-required' },
+      `${status}`,
+    );
+    assert.equal(signIn.calls.length, 2, 'the repository read never runs');
+  }
+  for (const version of [
+    { status: 0, stdout: '<html>Sign in</html>\n401', stderr: '' },
+    curlResult(401, { error: 'unauthorized' }),
+    curlResult(401, { message: 42 }),
+    curlResult(401, ['message']),
+    curlResult(401),
+  ]) {
+    const unproven = await forgejoVisibility([version]);
+    assert.deepEqual(
+      unproven.result,
+      { visibility: 'unknown', anonymousProof: 'forge-check-failed' },
+      version.stdout,
+    );
+    assert.equal(unproven.calls.length, 2);
+  }
+});
+
+// Invariant: `keepDraft` is a Forgejo-only convention (the title is the draft state); on GitHub the
+// retitle stays a plain title PATCH and carries no WIP prefix.
+test('GitHub pr-update-title with keepDraft writes the title unchanged', async () => {
+  const dryRun = await executeOperation(
+    'pr-update-title',
+    {
+      repository: githubRepository,
+      number: 7,
+      payload: { title: 'docs: plan x', keepDraft: true },
+    },
+    { skipProbe: true },
+  );
+  assert.equal(dryRun.ok, true, JSON.stringify(dryRun));
+  assert.equal(dryRun.data.command.stdin, `${JSON.stringify({ title: 'docs: plan x' })}\n`);
 });
 
 test('Forgejo visibility capability follows the raw API transport rather than the provider name', async () => {
@@ -18108,4 +18782,842 @@ test('public Forgejo label-list preserves pagination and rejects tea silent labe
     },
   );
   assert.equal(failed.error.code, 'COMMAND_FAILED');
+});
+
+// ---------------------------------------------------------------------------------------------
+// pr-merged-plan-evidence: the archived plans of a merged pull request as issue evidence.
+// Invariants protected: only a plan this merged, trusted pull request archived under
+// `<plan.dir>/archive/`, bound by its `**Issue:**` header to an observed issue, with one implemented
+// status and one non-blank test-results section, is admitted, with its path, exact heading and the
+// whole section text; a listed path that is not a `.md` file under the archive is no candidate and
+// is never echoed or counted; every other candidate is rejected once with its closed reason; a listing that
+// is not provably complete admits nothing; hidden mode and an empty issue list read nothing; and
+// every forge or Git failure outside those outcomes fails closed instead of returning a guess.
+// ---------------------------------------------------------------------------------------------
+
+const MPE_MERGE = 'd'.repeat(40);
+const MPE_ARCHIVE = 'docs/plan/archive/2026-11-27-issue-842-docs-check.md';
+const MPE_TOP = 'docs/plan/2026-11-27-issue-842-docs-check.md';
+const MPE_RESULTS =
+  '- `rg -n "foo" docs/`: printed nothing (exit 1, no match)\n- `pnpm agent:check`: passed';
+
+function mpePlan({
+  status = '**Plan status:** Implemented',
+  issue = '**Issue:** #842',
+  results = `## Test results\n\n${MPE_RESULTS}\n`,
+  extra = '',
+} = {}) {
+  return `# Docs check\n\n${status}\n**Source:** effective-flow plan\n${issue}\n\n## Requirement\n\nR.\n\n${results}\n## Open points\n\n- No open points.\n${extra}`;
+}
+
+function mpePull(extra = {}) {
+  return {
+    number: 7,
+    title: 'docs: check',
+    body: 'Docs only.',
+    state: 'closed',
+    merged: true,
+    merge_commit_sha: MPE_MERGE,
+    user: { login: 'alice' },
+    head: { ref: 'docs-check', sha: 'a'.repeat(40), repo: { id: 1 } },
+    base: { ref: 'develop', repo: { id: 1 } },
+    ...extra,
+  };
+}
+
+const mpeAdded = (filename) => ({ filename, status: 'added' });
+
+// A scripted forge and Git for the merged-plan read. `files` are raw provider entries, served
+// `pageSize` per page; `blobs` maps a path to its text at the merge commit, `trees` names paths
+// that are not blobs there.
+function mpeRunner(world = {}) {
+  const w = {
+    files: [],
+    pageSize: 100,
+    blobs: {},
+    trees: new Set(),
+    permissions: { alice: 'write' },
+    remoteObjects: new Set([MPE_MERGE]),
+    localObjects: new Set(),
+    failOn: null,
+    provider: 'github',
+    ...world,
+  };
+  const pull = w.pullRaw ?? mpePull({ changed_files: w.files.length, ...w.pullExtra });
+  const calls = [];
+  const local = new Set(w.localObjects);
+  const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+  const page = (number) => {
+    const start = (number - 1) * w.pageSize;
+    return w.files.slice(start, start + w.pageSize);
+  };
+  const forge = (key) => {
+    let match;
+    if ((match = key.match(/\/pulls\/7\/files\?(\S+)/))) {
+      return JSON.stringify(page(Number(new URLSearchParams(match[1]).get('page'))));
+    }
+    if (/\/pulls\/7(?:\s|$)/.test(key)) return JSON.stringify(pull);
+    if ((match = key.match(/collaborators\/([^/\s]+)\/permission/))) {
+      const permission = w.permissions[match[1].toLowerCase()];
+      return permission === undefined ? null : JSON.stringify({ permission });
+    }
+    return undefined;
+  };
+  const runner = async (call) => {
+    calls.push(call);
+    const key = `${call.executable} ${call.args.join(' ')}`;
+    if (w.failOn?.test(key)) return { status: 1, stdout: '', stderr: 'boom' };
+    if (call.executable === 'gh') {
+      const body = forge(key);
+      if (body === undefined) return { status: 1, stdout: '', stderr: `unhandled gh ${key}` };
+      if (body === null) return { status: 1, stdout: '', stderr: 'HTTP 404' };
+      return ok(/\/pulls\/7(?:\s|$)/.test(key) ? `HTTP/2 200\r\n\r\n${body}` : body);
+    }
+    if (call.executable === 'tea') {
+      const body = forge(key);
+      if (body === undefined || body === null) {
+        return {
+          status: 0,
+          stdout: '{"message":"not found"}',
+          stderr: 'HTTP/1.1 404 Not Found\r\n',
+        };
+      }
+      return { status: 0, stdout: body, stderr: TEA_OK };
+    }
+    const args = call.args;
+    if (args[0] === 'check-ref-format') return ok(`${args[2]}\n`);
+    if (args[0] === 'cat-file' && args[1] === '-e') {
+      return {
+        status: local.has(args[2].replace(/\^\{commit\}$/, '')) ? 0 : 1,
+        stdout: '',
+        stderr: '',
+      };
+    }
+    if (args[0] === 'fetch') {
+      const target = args.at(-1);
+      if (target.startsWith('refs/heads/')) return ok();
+      if (!w.remoteObjects.has(target)) return { status: 128, stdout: '', stderr: 'unadvertised' };
+      local.add(target);
+      return ok();
+    }
+    const objects = () =>
+      call.stdin
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => ({ line, path: line.slice(line.indexOf(':') + 1) }));
+    if (args[0] === 'cat-file' && args[1] === '--batch-check') {
+      const lines = objects().map(({ line, path }) => {
+        if (w.trees.has(path)) return `${'2'.repeat(40)} tree 40\n`;
+        const text = w.blobs[path];
+        return text === undefined
+          ? `${line} missing\n`
+          : `${'1'.repeat(40)} blob ${Buffer.byteLength(text)}\n`;
+      });
+      return ok(lines.join(''));
+    }
+    if (args[0] === 'cat-file' && args[1] === '--batch') {
+      const parts = objects().map(({ path }) => {
+        const text = w.blobs[path];
+        return `${'1'.repeat(40)} blob ${Buffer.byteLength(text)}\n${text}\n`;
+      });
+      return { status: 0, stdout: Buffer.from(parts.join('')), stderr: '' };
+    }
+    return { status: 1, stdout: '', stderr: `unhandled git ${key}` };
+  };
+  runner.calls = calls;
+  runner.keys = () => calls.map((call) => `${call.executable} ${call.args.join(' ')}`);
+  runner.git = () => calls.filter((call) => call.executable === 'git');
+  return runner;
+}
+
+async function mpeRun(world = {}, input = {}) {
+  const runner = mpeRunner(world);
+  const repository = world.provider === 'forgejo' ? forgejoRepository : githubRepository;
+  const envelope = await executeOperation(
+    'pr-merged-plan-evidence',
+    { repository, number: 7, issues: [842], cwd: tmpdir(), ...input },
+    { runner, skipProbe: true },
+  );
+  return { envelope, runner, result: envelope.data?.result };
+}
+
+// The world of one candidate archived plan beside an unrelated docs change.
+function mpeOne(text, entry = mpeAdded(MPE_ARCHIVE), extra = {}) {
+  return {
+    files: [{ filename: 'docs/user-guide/x.md', status: 'modified' }, entry],
+    blobs: { [entry.filename]: text },
+    ...extra,
+  };
+}
+
+test('pr-merged-plan-evidence: a docs pull request admits its archived plan with path, heading and the whole section', async () => {
+  const { envelope, runner, result } = await mpeRun(mpeOne(mpePlan()));
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.outcome, 'evaluated');
+  assert.deepEqual(result.trust, { trusted: true, reason: 'trusted', authorPermission: 'write' });
+  assert.equal(result.pullRequest.mergeCommit, MPE_MERGE);
+  assert.deepEqual(result.issues, [
+    {
+      number: 842,
+      plans: [
+        {
+          ordinal: 1,
+          path: MPE_ARCHIVE,
+          section: '## Test results',
+          sectionLine: 11,
+          text: MPE_RESULTS,
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(result.rejected, []);
+  assert.deepEqual(result.truncated, []);
+  // The non-plan path is never echoed, the blobs are read at the merge commit, and no comment,
+  // review or search surface is read.
+  assert.doesNotMatch(JSON.stringify(result), /user-guide/);
+  assert.ok(runner.git().some((call) => call.stdin?.includes(`${MPE_MERGE}:${MPE_ARCHIVE}`)));
+  for (const key of runner.keys()) assert.doesNotMatch(key, /comments|reviews|timeline|search/);
+  assert.equal(envelope.data.commands.length, runner.calls.length);
+});
+
+test('pr-merged-plan-evidence: a plan renamed from its top-level path into the archive is admitted', async () => {
+  const { result } = await mpeRun(
+    mpeOne(mpePlan(), { filename: MPE_ARCHIVE, previous_filename: MPE_TOP, status: 'renamed' }),
+  );
+  assert.equal(result.issues[0].plans.length, 1);
+  assert.equal(result.issues[0].plans[0].path, MPE_ARCHIVE);
+});
+
+test('pr-merged-plan-evidence: Forgejo statuses map onto the neutral set and the tea transport is read', async () => {
+  const plan = mpePlan();
+  const { envelope, runner, result } = await mpeRun({
+    provider: 'forgejo',
+    files: [
+      { filename: MPE_ARCHIVE, previous_filename: MPE_TOP, status: 'renamed' },
+      { filename: 'docs/plan/archive/changed.md', status: 'changed' },
+      { filename: 'docs/plan/archive/deleted.md', status: 'deleted' },
+      { filename: 'docs/plan/archive/copied.md', status: 'copied' },
+    ],
+    blobs: { [MPE_ARCHIVE]: plan },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.issues[0].plans[0].path, MPE_ARCHIVE);
+  assert.deepEqual(result.rejected, [
+    { path: 'docs/plan/archive/changed.md', reason: 'not-archived-here' },
+    { path: 'docs/plan/archive/copied.md', reason: 'unsupported-status' },
+    { path: 'docs/plan/archive/deleted.md', reason: 'removed' },
+  ]);
+  assert.ok(
+    runner
+      .keys()
+      .some((key) =>
+        /^tea api repos\/team\/flow\/pulls\/7\/files\?limit=100&page=1 --include/.test(key),
+      ),
+  );
+});
+
+test('pr-merged-plan-evidence: no archived plan in the listing admits nothing and reads no Git', async () => {
+  const { result, runner } = await mpeRun({
+    files: [{ filename: 'docs/user-guide/x.md', status: 'modified' }, mpeAdded(MPE_TOP)],
+  });
+  assert.equal(result.outcome, 'evaluated');
+  assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
+  assert.deepEqual(result.rejected, []);
+  assert.deepEqual(runner.git(), []);
+});
+
+test('pr-merged-plan-evidence: an unchanged archived plan is no candidate, since evidence comes from the merged diff', async () => {
+  // The plan sits in the archive at the merge commit, but the pull request did not change it.
+  const { result, runner } = await mpeRun({
+    files: [{ filename: 'docs/user-guide/x.md', status: 'modified' }],
+    blobs: { [MPE_ARCHIVE]: mpePlan() },
+  });
+  assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
+  assert.deepEqual(runner.git(), []);
+});
+
+test('pr-merged-plan-evidence: a non-Markdown archive file is ignored, never echoed and never counted as a candidate', async () => {
+  // More non-Markdown archive files than the candidate bound, one with a character that would make
+  // a plan path unsafe: none is a candidate, so none is rejected, echoed or counted.
+  const assets = Array.from({ length: MERGED_PLAN_EVIDENCE_BOUNDS.candidates + 1 }, (_, index) =>
+    mpeAdded(`docs/plan/archive/figure-${String(index).padStart(2, '0')}.png`),
+  );
+  const { envelope, result } = await mpeRun({
+    files: [...assets, mpeAdded('docs/plan/archive/a\u202eb.txt'), mpeAdded(MPE_ARCHIVE)],
+    blobs: { [MPE_ARCHIVE]: mpePlan() },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.outcome, 'evaluated');
+  assert.deepEqual(
+    result.issues[0].plans.map((plan) => plan.path),
+    [MPE_ARCHIVE],
+  );
+  assert.deepEqual(result.rejected, []);
+  assert.deepEqual(result.truncated, []);
+  assert.doesNotMatch(JSON.stringify(result), /figure-|\.png|\.txt/);
+});
+
+// One fixture per closed rejection reason: the world, the expected rejection, and whether the path
+// is echoed. `unsafe-path` never carries the path.
+const MPE_REJECTIONS = {
+  'unsafe-path': mpeOne(mpePlan(), mpeAdded('docs/plan/archive/a‮b.md')),
+  'outside-archive': mpeOne(mpePlan(), mpeAdded('docs/plan/archive/nested/p.md')),
+  removed: mpeOne(mpePlan(), { filename: MPE_ARCHIVE, status: 'removed' }),
+  'unsupported-status': mpeOne(mpePlan(), { filename: MPE_ARCHIVE, status: 'copied' }),
+  'not-archived-here': mpeOne(mpePlan(), { filename: MPE_ARCHIVE, status: 'modified' }),
+  oversized: {
+    ...mpeOne(mpePlan({ extra: 'x'.repeat(ACCEPTANCE_SOURCE_BOUNDS.planBytes) })),
+  },
+  'section-oversized': mpeOne(
+    mpePlan({
+      results: `## Test results\n\n${'y'.repeat(MERGED_PLAN_EVIDENCE_BOUNDS.sectionBytes + 1)}\n`,
+    }),
+  ),
+  'blob-missing': { files: [mpeAdded(MPE_ARCHIVE)], blobs: {} },
+  'status-not-implemented': mpeOne(mpePlan({ status: '**Plan status:** Not implemented' })),
+  'issue-header-missing': mpeOne(mpePlan({ issue: '' })),
+  'issue-header-ambiguous': mpeOne(mpePlan({ issue: '**Issue:** #842\n**Issue:** #843' })),
+  'issue-header-invalid': mpeOne(mpePlan({ issue: '**Issue:** other/repo#842' })),
+  'other-issue': mpeOne(mpePlan({ issue: '**Issue:** #9' })),
+  'no-test-results': mpeOne(mpePlan({ results: '## Test results\n\n   \n' })),
+  'test-results-ambiguous': mpeOne(mpePlan({ extra: '\n## Testergebnisse\n\n- erneut\n' })),
+};
+
+test('pr-merged-plan-evidence: every closed rejection reason has a fixture that admits nothing', async () => {
+  assert.deepEqual(Object.keys(MPE_REJECTIONS).sort(), [...MERGED_PLAN_REJECTION_REASONS].sort());
+  for (const [reason, world] of Object.entries(MPE_REJECTIONS)) {
+    const { envelope, result } = await mpeRun(world);
+    assert.equal(envelope.ok, true, `${reason}: ${JSON.stringify(envelope.error)}`);
+    assert.equal(result.outcome, 'evaluated', reason);
+    assert.deepEqual(result.issues, [{ number: 842, plans: [] }], reason);
+    assert.equal(result.rejected.length, 1, reason);
+    assert.equal(result.rejected[0].reason, reason);
+    if (reason === 'unsafe-path') assert.deepEqual(result.rejected[0], { reason });
+    else assert.equal(typeof result.rejected[0].path, 'string', reason);
+  }
+});
+
+test('pr-merged-plan-evidence: bound rejections name their bound, and unsafe or unsupported candidates cost no Git read', async () => {
+  const oversized = await mpeRun(MPE_REJECTIONS.oversized);
+  assert.deepEqual(
+    oversized.result.truncated.map((entry) => [entry.bound, entry.limit]),
+    [['planBytes', ACCEPTANCE_SOURCE_BOUNDS.planBytes]],
+  );
+  // An oversized blob is sized and never buffered.
+  assert.ok(!oversized.runner.git().some((call) => call.args.join(' ') === 'cat-file --batch'));
+  const section = await mpeRun(MPE_REJECTIONS['section-oversized']);
+  assert.deepEqual(
+    section.result.truncated.map((entry) => [entry.bound, entry.limit]),
+    [['sectionBytes', MERGED_PLAN_EVIDENCE_BOUNDS.sectionBytes]],
+  );
+  for (const reason of [
+    'unsafe-path',
+    'outside-archive',
+    'removed',
+    'unsupported-status',
+    'not-archived-here',
+  ]) {
+    const { runner } = await mpeRun(MPE_REJECTIONS[reason]);
+    assert.deepEqual(runner.git(), [], `${reason} reads no Git`);
+  }
+  // A path that is not a blob at the merge commit is missing too.
+  const tree = await mpeRun({ files: [mpeAdded(MPE_ARCHIVE)], trees: new Set([MPE_ARCHIVE]) });
+  assert.deepEqual(tree.result.rejected, [{ path: MPE_ARCHIVE, reason: 'blob-missing' }]);
+});
+
+test('pr-merged-plan-evidence: a test-results heading only inside a code fence is no section', async () => {
+  const { result } = await mpeRun(
+    mpeOne(mpePlan({ results: '```text\n## Test results\n- passed\n```\n' })),
+  );
+  assert.deepEqual(result.rejected, [{ path: MPE_ARCHIVE, reason: 'no-test-results' }]);
+});
+
+test('pr-merged-plan-evidence: an archive-to-archive rename was not archived here', async () => {
+  const { result } = await mpeRun(
+    mpeOne(mpePlan(), {
+      filename: MPE_ARCHIVE,
+      previous_filename: 'docs/plan/archive/old.md',
+      status: 'renamed',
+    }),
+  );
+  assert.deepEqual(result.rejected, [{ path: MPE_ARCHIVE, reason: 'not-archived-here' }]);
+});
+
+test('pr-merged-plan-evidence: with two observed issues a plan is admitted for its own issue only', async () => {
+  const other = 'docs/plan/archive/2026-11-27-issue-843-other.md';
+  const { result } = await mpeRun(
+    {
+      files: [mpeAdded(MPE_ARCHIVE), mpeAdded(other)],
+      blobs: { [MPE_ARCHIVE]: mpePlan(), [other]: mpePlan({ issue: '**Issue:** #843' }) },
+    },
+    { issues: [843, 842] },
+  );
+  assert.deepEqual(
+    result.issues.map((issue) => [
+      issue.number,
+      issue.plans.map((plan) => [plan.ordinal, plan.path]),
+    ]),
+    [
+      [843, [[1, other]]],
+      [842, [[1, MPE_ARCHIVE]]],
+    ],
+  );
+  assert.deepEqual(result.rejected, []);
+});
+
+test('pr-merged-plan-evidence: a plan for one of two observed issues is not other-issue for the other', async () => {
+  const { result } = await mpeRun(mpeOne(mpePlan()), { issues: [842, 843] });
+  assert.deepEqual(
+    result.issues.map((issue) => [issue.number, issue.plans.map((plan) => plan.path)]),
+    [
+      [842, [MPE_ARCHIVE]],
+      [843, []],
+    ],
+  );
+  assert.deepEqual(result.rejected, []);
+  // A header naming none of the observed issues is rejected once, as other-issue.
+  const none = await mpeRun(mpeOne(mpePlan({ issue: '**Issue:** #9' })), { issues: [842, 843] });
+  assert.deepEqual(none.result.rejected, [{ path: MPE_ARCHIVE, reason: 'other-issue' }]);
+});
+
+test('pr-merged-plan-evidence: several admitted plans for one issue are ordered by path', async () => {
+  const second = 'docs/plan/archive/2026-11-28-issue-842-follow-up.md';
+  const { result } = await mpeRun({
+    files: [mpeAdded(second), mpeAdded(MPE_ARCHIVE)],
+    blobs: { [MPE_ARCHIVE]: mpePlan(), [second]: mpePlan() },
+  });
+  assert.deepEqual(
+    result.issues[0].plans.map((plan) => [plan.ordinal, plan.path]),
+    [
+      [1, MPE_ARCHIVE],
+      [2, second],
+    ],
+  );
+});
+
+test('pr-merged-plan-evidence: a pull request that is not merged returns not-merged and reads nothing else', async () => {
+  const { result, runner } = await mpeRun({
+    ...mpeOne(mpePlan()),
+    pullRaw: mpePull({ merged: false, state: 'open', changed_files: 2 }),
+  });
+  assert.equal(result.outcome, 'not-merged');
+  assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
+  assert.equal(runner.calls.length, 1);
+});
+
+test('pr-merged-plan-evidence: an untrusted pull request admits nothing and lists no file', async () => {
+  for (const world of [
+    { permissions: { alice: 'read' } },
+    { permissions: {} },
+    { pullExtra: { head: { ref: 'x', sha: 'a'.repeat(40), repo: { id: 2 } } } },
+  ]) {
+    const { result, runner } = await mpeRun({ ...mpeOne(mpePlan()), ...world });
+    assert.equal(result.outcome, 'untrusted');
+    assert.equal(result.trust.trusted, false);
+    assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
+    assert.ok(!runner.keys().some((key) => key.includes('/files')));
+    assert.deepEqual(runner.git(), []);
+  }
+});
+
+test('pr-merged-plan-evidence: a listing truncated by a bound or a count admits nothing', async () => {
+  const world = mpeOne(mpePlan());
+  const cases = [
+    // The stated count exceeds the file bound: nothing is listed at all.
+    [{ pullExtra: { changed_files: MERGED_PLAN_EVIDENCE_BOUNDS.listedFiles + 1 } }, 'listedFiles'],
+    // The listing ends below the stated count (GitHub stops silently at its cap).
+    [{ pullExtra: { changed_files: 3 } }, 'changedFiles'],
+    // A missing or non-integer count cannot prove completeness.
+    [{ pullRaw: mpePull({ changed_files: undefined }) }, 'changedFiles'],
+    [{ pullRaw: mpePull({ changed_files: '2' }) }, 'changedFiles'],
+    // A forge that serves one file per page needs more pages than the page bound.
+    [
+      {
+        files: Array.from({ length: MERGED_PLAN_EVIDENCE_BOUNDS.listingPages + 1 }, (_, index) =>
+          mpeAdded(`docs/x-${index}.md`),
+        ),
+        pageSize: 1,
+      },
+      'listingPages',
+    ],
+  ];
+  for (const [extra, bound] of cases) {
+    const { envelope, result, runner } = await mpeRun({ ...world, ...extra });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(result.outcome, 'truncated', bound);
+    assert.deepEqual(result.issues, [{ number: 842, plans: [] }], bound);
+    assert.equal(result.truncated.length, 1, bound);
+    assert.equal(result.truncated[0].bound, bound);
+    assert.deepEqual(runner.git(), [], bound);
+  }
+});
+
+test('pr-merged-plan-evidence: more archive candidates than the candidate bound admit nothing', async () => {
+  const files = Array.from({ length: MERGED_PLAN_EVIDENCE_BOUNDS.candidates + 1 }, (_, index) =>
+    mpeAdded(`docs/plan/archive/p-${String(index).padStart(2, '0')}.md`),
+  );
+  const { result, runner } = await mpeRun({
+    files,
+    blobs: Object.fromEntries(files.map((file) => [file.filename, mpePlan()])),
+  });
+  assert.equal(result.outcome, 'truncated');
+  assert.deepEqual(result.truncated, [
+    {
+      source: 'candidates',
+      bound: 'candidates',
+      limit: MERGED_PLAN_EVIDENCE_BOUNDS.candidates,
+      listed: files.length,
+    },
+  ]);
+  assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
+  assert.deepEqual(runner.git(), []);
+});
+
+test('pr-merged-plan-evidence: hidden mode and an empty issue list return before any read', async () => {
+  const hidden = await mpeRun(mpeOne(mpePlan()), { hiddenMode: true });
+  assert.equal(hidden.envelope.ok, true);
+  assert.equal(hidden.result.outcome, 'hidden-mode');
+  assert.deepEqual(hidden.result.issues, [{ number: 842, plans: [] }]);
+  assert.equal(hidden.runner.calls.length, 0);
+  // Not even the repository is resolved: no `repository` override and still no runner call.
+  const runner = mpeRunner();
+  const empty = await executeOperation(
+    'pr-merged-plan-evidence',
+    { number: 7, issues: [], cwd: tmpdir() },
+    { runner },
+  );
+  assert.equal(empty.ok, true, JSON.stringify(empty.error));
+  assert.equal(empty.data.result.outcome, 'no-issues');
+  assert.equal(runner.calls.length, 0);
+});
+
+test('pr-merged-plan-evidence: invalid input is rejected before any provider call', async () => {
+  for (const input of [
+    { number: 7, cwd: tmpdir() },
+    { number: 7, issues: [0], cwd: tmpdir() },
+    { number: 7, issues: [5, 5], cwd: tmpdir() },
+    { number: 7, issues: [1, 2, 3, 4], cwd: tmpdir() },
+    { number: 7, issues: ['842'], cwd: tmpdir() },
+    { number: 7, issues: [842], cwd: tmpdir(), hiddenMode: 'no' },
+    { number: 7, issues: [842], cwd: tmpdir(), planDir: '../x' },
+    { issues: [842], cwd: tmpdir() },
+  ]) {
+    const runner = mpeRunner();
+    const envelope = await executeOperation(
+      'pr-merged-plan-evidence',
+      { repository: githubRepository, ...input },
+      { runner, skipProbe: true },
+    );
+    assert.equal(envelope.ok, false, JSON.stringify(input));
+    assert.match(envelope.error.code, /^INVALID_(?:PAYLOAD|REFERENCE)$/);
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
+test('pr-merged-plan-evidence: an unsafe base, a malformed merge commit, a missing merge commit or a failing step fails closed', async () => {
+  const world = mpeOne(mpePlan());
+  const unsafeBase = await mpeRun({
+    ...world,
+    pullExtra: { base: { ref: '-x', repo: { id: 1 } } },
+  });
+  assert.equal(unsafeBase.envelope.error.code, 'UNSAFE_TARGET');
+  const malformed = await mpeRun({ ...world, pullExtra: { merge_commit_sha: 'main' } });
+  assert.equal(malformed.envelope.error.code, 'INVALID_PAYLOAD');
+  const absent = await mpeRun({ ...world, remoteObjects: new Set() });
+  assert.equal(absent.envelope.error.code, 'COMMAND_FAILED');
+  assert.equal(absent.envelope.error.details.reason, 'merge-commit-missing');
+  for (const failOn of [/\/files/, /--batch-check/, /cat-file --batch$/]) {
+    const failed = await mpeRun({ ...world, failOn });
+    assert.equal(failed.envelope.ok, false, String(failOn));
+    // An error envelope carries no partial result.
+    assert.equal(failed.envelope.data ?? null, null, String(failOn));
+  }
+  // A malformed changed-file entry is no partial listing either.
+  const entry = await mpeRun({ ...world, files: [{ status: 'added' }, mpeAdded(MPE_ARCHIVE)] });
+  assert.equal(entry.envelope.error.code, 'INVALID_PAYLOAD');
+});
+
+// Invariant (#878): optional pending shards can wait only on complete, snapshot-bound evidence
+// that a required context is absent. These fixtures exercise actual provider read plans.
+function requiredPolicyFixture(options = {}) {
+  const headSha = 'a'.repeat(40);
+  const input = { repository: githubRepository, number: 12, headSha, baseRef: 'develop' };
+  const check = {
+    context: 'aggregate',
+    ...(options.appId === undefined ? {} : { integration_id: options.appId }),
+  };
+  const rule = {
+    type: 'required_status_checks',
+    ruleset_source_type: options.source ?? 'Repository',
+    ruleset_id: 42,
+    parameters: { required_status_checks: [check] },
+  };
+  const rules = options.empty ? [] : [rule];
+  const detail = { id: 42, enforcement: 'active', bypass_actors: [] };
+  const reported = options.reported ?? [
+    { __typename: 'CheckRun', name: 'shard 1', checkSuite: { app: { databaseId: 1 } } },
+    { __typename: 'CheckRun', name: 'shard 2', checkSuite: { app: { databaseId: 1 } } },
+  ];
+  let graphReads = 0;
+  let policyReads = 0;
+  const calls = [];
+  const http = (body, code = 200, headers = '') => ({
+    status: code === 200 ? 0 : 1,
+    stdout: `HTTP/2 ${code}\r\ncontent-type: application/json\r\n${headers}\r\n${JSON.stringify(body)}`,
+    stderr: '',
+  });
+  const runner = async (plan) => {
+    calls.push(plan);
+    if (plan.args.includes('graphql')) {
+      graphReads++;
+      const commit = {
+        oid: headSha,
+        statusCheckRollup: { contexts: { totalCount: reported.length, nodes: reported } },
+      };
+      const repo = {
+        nameWithOwner: 'example/flow',
+        viewerPermission: 'ADMIN',
+        ref: { name: 'develop', branchProtectionRule: options.classic ? { id: 'rule' } : null },
+        pullRequest: {
+          number: 12,
+          baseRefName: 'develop',
+          headRefOid: headSha,
+          commits: { nodes: [{ commit }] },
+        },
+      };
+      options.graph?.(repo, graphReads);
+      return { status: 0, stdout: JSON.stringify({ data: { repository: repo } }), stderr: '' };
+    }
+    const endpoint = plan.args.at(-1);
+    if (options.response) {
+      const override = options.response(endpoint, http);
+      if (override) return override;
+    }
+    if (endpoint.includes('/rules/branches/')) {
+      policyReads++;
+      return http(options.changed && policyReads > 1 ? [] : rules);
+    }
+    if (endpoint.includes('/rulesets/42')) return http({ ...detail, ...options.detail });
+    if (endpoint.endsWith('/protection'))
+      return options.classic
+        ? http(options.classic)
+        : http({ message: options.absentMessage ?? 'Branch not protected' }, 404);
+    if (endpoint.endsWith('/branches/develop'))
+      return http({
+        name: 'develop',
+        protection: { enabled: options.enabled ?? Boolean(options.classic) },
+      });
+    assert.fail(`unexpected policy request ${endpoint}`);
+  };
+  return { input, runner, calls };
+}
+
+async function runRequiredPolicy(options = {}) {
+  const fixture = requiredPolicyFixture(options);
+  const envelope = await executeOperation('pr-required-policy-read', fixture.input, {
+    runner: fixture.runner,
+    skipProbe: true,
+  });
+  return { ...fixture, envelope, result: envelope.data?.result };
+}
+
+test('required policy proves the absent aggregate behind two optional shards, including inherited active rules', async () => {
+  for (const source of ['Repository', 'Organization', 'Enterprise']) {
+    const { envelope, result, calls } = await runRequiredPolicy({ source });
+    assert.equal(envelope.ok, true);
+    assert.equal(result.availability, 'verified');
+    assert.deepEqual(result.missing, [{ name: 'aggregate', appId: null }]);
+    assert.equal(result.headSha, 'a'.repeat(40));
+    assert.equal(result.baseRef, 'develop');
+    assert.equal(calls.filter((call) => call.args.includes('graphql')).length, 2);
+    assert.ok(calls.every((call) => !call.args.includes('POST') && !call.args.includes('PATCH')));
+  }
+});
+
+test('required policy distinguishes verified empty policy and already reported completed required checks', async () => {
+  const empty = await runRequiredPolicy({ empty: true });
+  assert.equal(empty.result.availability, 'verified');
+  assert.deepEqual(empty.result.required, []);
+  assert.deepEqual(empty.result.missing, []);
+  const complete = await runRequiredPolicy({
+    appId: 7,
+    reported: [
+      {
+        __typename: 'CheckRun',
+        name: 'aggregate',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        checkSuite: { app: { databaseId: 7 } },
+      },
+    ],
+  });
+  assert.equal(complete.result.availability, 'verified');
+  assert.deepEqual(complete.result.missing, []);
+});
+
+test('required policy preserves exact names and app binding and rejects unknown or ambiguous same-name sources', async () => {
+  const run = (name, id) => ({
+    __typename: 'CheckRun',
+    name,
+    checkSuite: { app: { databaseId: id } },
+  });
+  for (const reported of [[run('aggregate', 9)], [run('Aggregate', 7)]]) {
+    const { result } = await runRequiredPolicy({ appId: 7, reported });
+    assert.equal(result.availability, 'verified');
+    assert.deepEqual(result.missing, [{ name: 'aggregate', appId: 7 }]);
+  }
+  for (const options of [
+    { appId: 7, reported: [run('aggregate', null)] },
+    { appId: 7, reported: [{ __typename: 'StatusContext', context: 'aggregate' }] },
+    { reported: [run('aggregate', 7), run('aggregate', 9)] },
+  ])
+    assert.equal((await runRequiredPolicy(options)).result.availability, 'unavailable');
+});
+
+test('required policy rejects access failures, ambiguous classic absence, exemptions and changed policy snapshots', async () => {
+  for (const options of [
+    { absentMessage: 'Not Found' },
+    { enabled: true },
+    {
+      graph: (repo) => {
+        repo.viewerPermission = 'WRITE';
+      },
+    },
+    {
+      graph: (repo) => {
+        repo.ref.branchProtectionRule = { id: 'hidden' };
+      },
+    },
+    { detail: { bypass_actors: undefined } },
+    { detail: { bypass_actors: [{ actor_type: 'RepositoryRole', actor_id: 5 }] } },
+    { detail: { enforcement: 'evaluate' } },
+    {
+      response: (path, http) =>
+        path.includes('/rulesets/') ? http({ message: 'Forbidden' }, 403) : null,
+    },
+    { changed: true },
+  ]) {
+    const { result, envelope } = await runRequiredPolicy(options);
+    assert.equal(envelope.ok, true);
+    assert.equal(result.availability, 'unavailable');
+    assert.equal(result.missing, undefined);
+  }
+});
+
+test('required policy bounds every provider process and discards timed-out responses', async () => {
+  const { calls } = await runRequiredPolicy();
+  assert.ok(calls.some((call) => call.args.includes('graphql')));
+  for (const { timeoutMs } of calls) assert.ok(timeoutMs > 0 && timeoutMs <= 10_000);
+  const stopped = await runRequiredPolicy({
+    response: (path, http) =>
+      path.endsWith('/protection')
+        ? { ...http({ message: 'Branch not protected' }, 404), status: null, signal: 'SIGTERM' }
+        : null,
+  });
+  assert.deepEqual(stopped.result, { availability: 'unavailable', reason: 'policy-read-timeout' });
+});
+
+test('required policy requires exact PR repository, head and base on both snapshot reads', async () => {
+  for (const mutate of [
+    (repo) => {
+      repo.nameWithOwner = 'other/repo';
+    },
+    (repo) => {
+      repo.pullRequest.headRefOid = 'b'.repeat(40);
+    },
+    (repo) => {
+      repo.pullRequest.baseRefName = 'main';
+    },
+    (repo) => {
+      repo.ref.name = 'main';
+    },
+    (repo) => {
+      repo.pullRequest.commits.nodes[0].commit.oid = 'b'.repeat(40);
+    },
+  ])
+    for (const read of [1, 2]) {
+      const { result } = await runRequiredPolicy({
+        graph: (repo, index) => {
+          if (index === read) mutate(repo);
+        },
+      });
+      assert.equal(result.availability, 'unavailable');
+    }
+});
+
+test('required policy reads classic protection only with proven admin enforcement and complete app identities', async () => {
+  const classic = {
+    enforce_admins: { enabled: true },
+    required_status_checks: { contexts: ['classic'], checks: [{ context: 'classic', app_id: 7 }] },
+  };
+  const { result } = await runRequiredPolicy({ classic });
+  assert.equal(result.availability, 'verified');
+  assert.ok(result.missing.some((check) => check.name === 'classic' && check.appId === 7));
+  for (const invalid of [
+    { ...classic, enforce_admins: { enabled: false } },
+    { ...classic, required_status_checks: { contexts: ['classic'], checks: [] } },
+  ])
+    assert.equal(
+      (await runRequiredPolicy({ classic: invalid })).result.availability,
+      'unavailable',
+    );
+});
+
+test('required policy pagination refuses an unreadable later page and a full bounded last page', async () => {
+  const full = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
+  const success = await runRequiredPolicy({
+    response: (path, http) =>
+      path.includes('/rules/branches/') ? http(path.endsWith('page=1') ? full : []) : null,
+  });
+  assert.equal(success.result.availability, 'verified');
+  assert.deepEqual(success.result.required, []);
+  for (const response of [
+    (path, http) =>
+      path.includes('/rules/branches/')
+        ? path.endsWith('page=1')
+          ? http([], 200, 'Link: <https://api.github.com/next>; rel="next"\r\n')
+          : http({ message: 'denied' }, 403)
+        : null,
+    (path, http) =>
+      path.includes('/rules/branches/')
+        ? http(
+            path.endsWith('page=1') ? full : { message: 'denied' },
+            path.endsWith('page=1') ? 200 : 403,
+          )
+        : null,
+    (path, http) => (path.includes('/rules/branches/') ? http(full) : null),
+  ])
+    assert.equal((await runRequiredPolicy({ response })).result.availability, 'unavailable');
+});
+
+test('required policy retains truncated rollup errors instead of proving absence from partial checks', async () => {
+  const { envelope } = await runRequiredPolicy({
+    graph: (repo) => {
+      repo.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.totalCount = 101;
+    },
+  });
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  assert.match(envelope.error.message, /truncated check rollup/);
+});
+
+test('required policy is a registered read, rejects apply and preserves unsupported Forgejo fallback without calls', async () => {
+  const fixture = requiredPolicyFixture();
+  const applied = await executeOperation('pr-required-policy-read', fixture.input, {
+    runner: fixture.runner,
+    apply: true,
+  });
+  assert.equal(applied.ok, false);
+  assert.equal(fixture.calls.length, 0);
+  const forgejo = await executeOperation(
+    'pr-required-policy-read',
+    { ...fixture.input, repository: forgejoRepository },
+    { runner: fixture.runner },
+  );
+  assert.equal(forgejo.ok, true);
+  assert.deepEqual(forgejo.data.result, {
+    availability: 'unavailable',
+    reason: 'unsupported-provider',
+  });
+  assert.equal(fixture.calls.length, 0);
 });

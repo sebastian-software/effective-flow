@@ -12,13 +12,18 @@ import {
   parseSpawnSiteTable,
   resolveAgentTier,
 } from '../build-lib.mjs';
-import { MODEL_TIER_MAPPINGS, PANEL_MODEL_ALLOWLIST } from './support/native-profile-config.mjs';
+import {
+  MODEL_TIER_MAPPINGS,
+  PANEL_MODEL_ALLOWLIST,
+  T3_MODEL_PINS,
+} from './support/native-profile-config.mjs';
 import { executeOperation } from '../src/scripts/model-selection-core.mjs';
 
 const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const SRC_DIR = join(ROOT_DIR, 'src');
 const MODEL_TIERS_PATH = 'shared/model-tiers.md';
 const readSource = (path) => readFileSync(join(SRC_DIR, path), 'utf8');
+const isPortableOnlySite = ({ id }) => id.startsWith('issue-buddy-flat-planning/');
 
 // --- Detection rule ----------------------------------------------------------------------------
 //
@@ -110,6 +115,11 @@ function isSpawnCandidate(text) {
 // Candidate paragraphs that are not spawn instructions, keyed by source and a substring unique to
 // the block among that source's candidates. A stale entry fails as loudly as a missing one.
 const SPAWN_MENTION_ALLOWLIST = [
+  [
+    'shared/issue-buddy-flat-planning.md',
+    '| Unattended site',
+    'maps existing sites to assignments; the actual dispatch sites are marked below the table',
+  ],
   [
     'shared/execution-profiles.md',
     'The harness family is the `model-selection` harness.',
@@ -612,6 +622,11 @@ const SPAWN_MENTION_ALLOWLIST = [
     'existing returning delivery ownership; no new spawn',
   ],
   [
+    'shared/worktree-conflict-stop.md',
+    'a leaf or subagent without a user channel stop and return',
+    'aborts an already running worker without a user channel; no spawn',
+  ],
+  [
     'shared/host-pr-watch.md',
     '**The host owns every pull-request wait.**',
     'host-pr-watch: no-watch rule for a delegated context; no spawn',
@@ -630,6 +645,11 @@ const SPAWN_MENTION_ALLOWLIST = [
     'shared/host-pr-watch.md',
     '**Inline run.**',
     'host-pr-watch: no-watch rule for a delegated inline run; no spawn',
+  ],
+  [
+    'shared/host-pr-watch.md',
+    'The exceptions are a delegated `merge-gate` run',
+    'host-identity rule for a transport-started orchestrator whose spawn is marked at its own site; starts nothing',
   ],
   [
     'shared/next-steps.md',
@@ -1182,7 +1202,10 @@ test('every shipped selector resolves every generated site from the canonical bu
       mappings: MODEL_TIER_MAPPINGS,
       panelModels: PANEL_MODEL_ALLOWLIST,
       roles: expectedRoles,
-      sites: expectedSites,
+      sites:
+        target === 'portable'
+          ? expectedSites
+          : expectedSites.filter((site) => !isPortableOnlySite(site)),
       ...(target === 'portable'
         ? {
             fast: {
@@ -1196,6 +1219,7 @@ test('every shipped selector resolves every generated site from the canonical bu
                 'refactor/initial-implementation',
               ],
             },
+            t3Pins: T3_MODEL_PINS,
           }
         : {}),
     });
@@ -1269,6 +1293,87 @@ test('every shipped selector resolves every generated site from the canonical bu
   }
 });
 
+// Invariant (T3 delegation transport): the pins live only in the portable contract, so the native
+// Claude and Codex contracts stay free of any T3 catalog ID and a native helper answers a transport
+// request with `no-t3-pins`; the lazy fragment the `model-selection` pointer names ships in every
+// target, since a pointer that resolves on one harness only would strand a portable or native run.
+test('only the portable contract carries the T3 pins and every target ships the transport fragment', () => {
+  const aliases = new Set([
+    ...Object.values(MODEL_TIER_MAPPINGS).map(({ claude }) => claude.model),
+    ...PANEL_MODEL_ALLOWLIST.claude,
+  ]);
+  for (const target of TARGETS) {
+    const root = join(distRoot, target, 'effective-flow');
+    const raw = readFileSync(join(root, 'scripts/model-selection-contract.json'), 'utf8');
+    const contract = JSON.parse(raw);
+    if (target === 'portable') {
+      assert.deepEqual(contract.t3Pins, T3_MODEL_PINS, 'portable carries the build pins');
+      assert.deepEqual(new Set(Object.keys(contract.t3Pins)), aliases, 'one pin per Claude alias');
+    } else {
+      assert.equal(Object.hasOwn(contract, 't3Pins'), false, `${target} carries no t3Pins`);
+      for (const id of Object.values(T3_MODEL_PINS)) {
+        assert.equal(raw.includes(id), false, `${target} contract names no T3 catalog ID ${id}`);
+      }
+    }
+    const fragment = readFileSync(join(root, 'shared/t3-delegation-transport.md'), 'utf8');
+    assert.match(fragment, /^# T3 delegation transport$/m, `${target} ships the fragment`);
+    assert.doesNotMatch(fragment, /\{\{/, `${target} fragment keeps no unresolved placeholder`);
+    assert.match(
+      readFileSync(join(root, 'shared/model-selection.md'), 'utf8'),
+      /Read `shared\/t3-delegation-transport\.md`/,
+      `${target} model-selection points to the shipped fragment`,
+    );
+  }
+});
+
+// Invariant (T3 delegation transport): the installed helper of each target answers a transport
+// request as its contract allows: a native build has no pins, so it is unavailable with exit code 3
+// and `no-t3-pins` and the mandate's no-mechanism path applies, while the portable build resolves
+// the tier's alias to the pinned catalog ID on the inherited instance.
+test('the installed helper of each target resolves or refuses a transport selection by its contract', () => {
+  const standard = MODEL_TIER_MAPPINGS.standard.claude;
+  const pinned = T3_MODEL_PINS[standard.model];
+  const input = {
+    transport: 't3-delegate',
+    site: 'apply-issues/issue-analysis',
+    capabilities: {
+      inheritedProviderInstanceId: 'claudeAgent',
+      providers: [{ providerInstanceId: 'claudeAgent', driverKind: 'claudeAgent' }],
+      models: [
+        {
+          id: pinned,
+          providerInstanceId: 'claudeAgent',
+          options: [{ id: 'effort', values: [standard.effort] }],
+        },
+      ],
+    },
+  };
+  for (const target of TARGETS) {
+    const run = spawnSync(
+      process.execPath,
+      [join(distRoot, target, 'effective-flow/scripts/model-selection.mjs'), 'select'],
+      { input: JSON.stringify(input), encoding: 'utf8' },
+    );
+    const envelope = JSON.parse(run.stdout);
+    if (target === 'portable') {
+      assert.equal(run.status, 0, run.stderr || run.stdout);
+      assert.equal(envelope.ok, true);
+      assert.deepEqual(envelope.data.spawn, {
+        target: {
+          providerInstanceId: 'claudeAgent',
+          model: pinned,
+          options: { effort: standard.effort },
+        },
+      });
+      assert.equal(envelope.data.expected.model, pinned);
+    } else {
+      assert.equal(run.status, 3, `${target}: ${run.stderr}`);
+      assert.equal(envelope.error.code, 'TRANSPORT_UNAVAILABLE');
+      assert.deepEqual(envelope.data, { reason: 'no-t3-pins' });
+    }
+  }
+});
+
 // The lean-orchestrator sentence ships into every worker body with the mandate, so it binds the
 // orchestrator by name and leaves the leaf rule beside it untouched in every target; the judgment
 // handoff it motivates is a spawn site, so no worker body may carry that fragment's tier line.
@@ -1289,6 +1394,23 @@ test('built worker bodies carry the lean sentence for the orchestrator and keep 
       assert.ok(leaf, `${where}: leaf rule missing`);
       assert.doesNotMatch(leaf, /substantive|unless/, `${where}: leaf rule qualified`);
       assert.doesNotMatch(body, /Judgment handoff/, `${where}: workers carry no judgment handoff`);
+    }
+  }
+});
+
+// Invariant: every built worker in every target carries the foreground-first await rule exactly
+// once, so no leaf returns DONE or ABORT while a command it started is still running. The span is
+// taken from the source mandate, so the pin follows its wording instead of a second copy.
+test('built worker bodies carry the leaf await-commands rule exactly once in every target', () => {
+  const mandate = readSource('shared/delegation-mandate.md');
+  const span = mandate.match(/child delegation\. ([^\n]+?) Start each worker/)?.[1];
+  assert.ok(span, 'the mandate carries an insertion between the leaf definition and the handoff');
+  assert.match(span, /background command/, 'the extracted span is the await-commands rule');
+  for (const target of TARGETS) {
+    for (const artifact of workerArtifacts(target)) {
+      const body = readFileSync(artifact, 'utf8');
+      const where = relative(distRoot, artifact);
+      assert.equal(body.split(span).length, 2, `${where}: await-commands rule not exactly once`);
     }
   }
 });
@@ -1437,6 +1559,7 @@ test('built merge-gate dispatches render the standard tier line with no downward
 
 test('rendered tier text carries only its own provider in native targets and both in portable', () => {
   const counts = {};
+  const portableOnlyCount = spawnSites().filter(isPortableOnlySite).length;
   for (const target of TARGETS) {
     const files = walk(join(distRoot, target));
     let rendered = 0;
@@ -1485,11 +1608,14 @@ test('rendered tier text carries only its own provider in native targets and bot
       `${target}: Codex values in model-tiers`,
     );
   }
-  assert.ok(counts.claude >= spawnSites().length, 'every spawn site renders at least once');
+  assert.ok(
+    counts.claude >= spawnSites().length - portableOnlyCount,
+    'every native spawn site renders at least once',
+  );
   assert.deepEqual(
     { codex: counts.codex, portable: counts.portable },
-    { codex: counts.claude, portable: counts.claude },
-    'every target renders the same spawn-site lines',
+    { codex: counts.claude, portable: counts.claude + portableOnlyCount },
+    'only the portable target adds the flat planning spawn-site lines',
   );
 });
 

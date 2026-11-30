@@ -135,6 +135,7 @@ string) and use the Mustache syntax `{{…}}`:
 | `{{AGENT:X}}`                   | Base worker reference            | `` `effective-flow-X` `` in all targets; native role or portable contract identifier                                                                                                                                                                              |
 | `{{AGENT_PROFILE:X:fast}}`      | Fast implementation reference    | Claude and Codex `` `effective-flow-X-fast` ``; portable `` `effective-flow-X` at the Fast tier ``                                                                                                                                                                |
 | `{{BUILD_TARGET}}`              | Rendered consumer target         | `claude`, `codex`, or `portable`; lets a shared fragment tell a portable installation from a native one                                                                                                                                                           |
+| `{{PORTABLE_ROUTE:key}}`        | Portable dispatch wording        | Appends one keyed inline sentence in portable orchestrator instructions; empty in native targets and worker contracts. The build checks the key, its unique source owner and its inline length.                                                                   |
 | `{{VERSION}}`                   | Version including git short hash | Manifest version + `git rev-parse --short HEAD`                                                                                                                                                                                                                   |
 | `{{TOOL_LIST}}`                 | Router tool list                 | The `EXPOSED_TOOLS` names joined with `, ` in catalog order                                                                                                                                                                                                       |
 | `{{MODEL_TIER_ROLE_DEFAULTS}}`  | Role default tiers               | A Role / Tier table built from every `src/agents/*.md` `tier:`; allowed once, in `src/shared/model-tiers.md` only                                                                                                                                                 |
@@ -171,10 +172,12 @@ For a resolved source body, `renderGeneratedBody` first expands the model-tier d
 markers and the two `{{MODEL_TIER_*}}` placeholders, so a multi-role line's `{{AGENT:X}}` references
 still receive their target syntax), then `renderBody` applies the harness-specific transforms in this order:
 `ask` blocks, portable worker-delegation preparation when required, then `{{FLOW}}`,
-`{{BUILD_TARGET}}`, `{{SKILL:X}}`, `{{AGENT:X}}`, and `{{AGENT_PROFILE:X:fast}}` references. Eager includes,
+`{{BUILD_TARGET}}`, `{{PORTABLE_ROUTE:key}}`, `{{SKILL:X}}`, `{{AGENT:X}}`, and `{{AGENT_PROFILE:X:fast}}` references. Eager includes,
 lazy-include pointers, and `{{VERSION}}` are resolved before that body enters `renderBody`. This ordering ensures the
 interaction syntax is target-specific before worker and tool references receive their final
 target syntax.
+The generic portable route sentence also renders empty in `tools/focus.md`, preserving the
+qualified observer's own delegation boundary and output bytes.
 
 `{{TOOL_LIST}}` is not a body placeholder: it appears only in the router's frontmatter
 `description` and is resolved once from `EXPOSED_TOOLS` before the per-harness description
@@ -1116,7 +1119,7 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
   [model-tiering pilot protocol guide](model-tiering-pilot-protocol.md).
 - **Build-run.** Invoke it as `node <skill-root>/scripts/build-run.mjs <operation>` with one
   JSON object on standard input. The supported operations are `create`, `validate`, `bind-agent`,
-  `authorize-execution`, `transition-execution`, `prepare-completion`, `seal-delivery`, `handoff`,
+  `authorize-execution`, `transition-execution`, `record-branch`, `prepare-completion`, `seal-delivery`, `handoff`,
   `record-return`, `retain-evidence`, `checkpoint`, `question`, `reply`, `resume`, `receipt`, `terminal`,
   `verify-terminal`, `continuation`, and `verify-continuation`; the operation name is the only argv
   value. The
@@ -1176,7 +1179,14 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
 
   `authorize-execution` records an already resolved delivery mode and owning agent before setup;
   `transition-execution` binds the fresh receipt and lifecycle proof before baseline capture or
-  worker writes. `prepare-completion` binds the existing independent-review and final-validation
+  worker writes. For a reused harness checkout, `authorize-execution` takes the caller's
+  `reuseBase.branchSource`, accepts `existing` as is, re-derives `adopted` or `created` from the reuse
+  facts of `worktree-reuse-facts-core.mjs`, refuses a mismatch with `AUTHORITY_MISMATCH` and records
+  `branchSource`. Both start at the fresh base OID: an adopted branch behind it is fast-forwarded
+  with `merge --ff-only`, a created checkout behind it moves there with `switch --detach` and its
+  `creationOid` is that OID. `record-branch` verifies HEAD is still `creationOid` and issues the
+  branch receipt once, right before its first commit, taking the checkpoint's `completionBasis` and
+  `currentPlan` (optional `retainedFiles`) after the plan's archival. `prepare-completion` binds the existing independent-review and final-validation
   receipts before the approved plan receives its deterministic completion section and status/archive
   transformation. `seal-delivery` proves that staged paths and modes match that basis; changed
   product bytes require the independent marked `code-validator` formatting-only proof or renewed
@@ -1357,7 +1367,15 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
     `not-found` or `outside-plan-dir` (a path reference outside `<plan.dir>/` and its archive), by
     exact match only; unsafe plan-directory or plan-file state is `UNSAFE_PATH`, while an unusable
     archive answers an archive reference in name or path form with `not-found` and
-    `archiveIgnored: true`.
+    `archiveIgnored: true`. An optional `headSha` (a full lower-case object ID, 40 or 64 hex
+    characters) applies to the path form only; with any other form it is `INVALID_INPUT`. Only when
+    the checkout answers `not-found` does the helper look up the same exact path in that commit
+    from local objects only, every Git call under `GIT_NO_LAZY_FETCH=1`: the commit must exist
+    locally, the `:(literal)` tree entry must be a regular blob (`100644` or `100755`) whose name
+    matches byte for byte, and the blob must not exceed `MAX_PLAN_BYTES` (512 KiB, owned by
+    `plan-lint-core.mjs`); anything else is `not-found`. Such a resolution adds `source: "head"`
+    and `headSha`; its `archiveIgnored` describes the checkout only. It fetches nothing and
+    changes no checkout, index or ref; `merge-gate` fetches the pull-request head before it calls.
 
   The owning fragments (`base-branch-resolution`, `worktree-integration`, `plan-numbering`,
   `concept-contract`, `unresolved-review-report`, `security-disclosure-gate`, `project-adr-convention`,
@@ -1377,13 +1395,13 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   argv is rejected before stdin is read, so an allowlisted prefix cannot be widened by an extra
   argument. The operations are `lock acquire|release|inspect|break`, `memory
 reserve|set-marker|migrate-directory`, `commit create`, `review open-report`, `review write-report`, `harness
-allow-rules`, `worktree record-init|transition|inspect|resume-check|remove`, `ledger
+allow-rules`, `worktree record-init|transition|inspect|resume-check|path-resolve|path-prepare|reuse-facts|remove`, `ledger
 init|append|reconcile`, `cleanup plan|apply`, `presence register|refresh|list|release|prune` and
   `planning-claim key|acquire|release|list|prune`. The
-  twenty-five allowlisted ones, `lock acquire`, `lock release`, `lock inspect`, `memory
+  allowlisted ones, `lock acquire`, `lock release`, `lock inspect`, `memory
 reserve`, `memory set-marker`, `memory migrate-directory`, `commit create`, `review
 open-report`, `review write-report`, `worktree record-init`, `worktree transition`, `worktree
-inspect`, `worktree resume-check`, `cleanup plan`, `ledger init`, `ledger append`, `ledger reconcile`,
+inspect`, `worktree resume-check`, `worktree path-resolve`, `worktree path-prepare`, `worktree reuse-facts`, `cleanup plan`, `ledger init`, `ledger append`, `ledger reconcile`,
   `presence register`, `presence refresh`, `presence list`, `presence release`, `planning-claim
 key`, `planning-claim acquire`, `planning-claim release` and `planning-claim list`, are non-destructive,
   bounded or read-only (`commit create` writes Git history; see below). The `presence` group
@@ -1495,7 +1513,15 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   The `worktree` and `cleanup` operations (`effective-flow-state-worktree-core.mjs`, contract in
   `src/shared/worktree-lifecycle.md`) own the lifecycle records below `worktree-runs/`, their
   per-record `<RECORD_ID>.lock` locks, removal eligibility and the claim, remove and reconcile
-  sequence. `worktree record-init`, `transition` and `inspect` create, change and read records;
+  sequence. `worktree path-resolve` and `path-prepare` (the same module) resolve and prepare the
+  one location of a worktree to create: the base from `EFFECTIVE_FLOW_WORKTREE_BASE_DIR`, else the
+  ADR key, else the default, the leaf `<base>/<repo>/<SESSION_ID>…`, and the missing parent segments,
+  with the errors `WORKTREE_BASE_INVALID` (also a missing or non-directory configured base outside
+  `.effective-flow/`, its details naming `key` or `variable`), `WORKTREE_PATH_UNTRUSTED`,
+  `WORKTREE_PATH_EXISTS` and `WORKTREE_SANDBOX_DENIED` (a denied write in an existing parent, which
+  `path-prepare` probes with a directory it removes, or while creating parents below
+  `.effective-flow/`); `reuse-facts` reads the Git facts of a reused harness checkout.
+  `worktree record-init`, `transition` and `inspect` create, change and read records;
   `worktree remove` withdraws the listed records of one session. `cleanup plan` is read-only: it
   classifies every record and returns actionable `items` (`worktree:<RECORD_ID>`,
   `invalid-record:<RECORD_ID>`, `legacy:.firmo`, `legacy:.sf-plugin`,
@@ -1534,7 +1560,10 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
 
   `harness allow-rules` (`effective-flow-state-harness-core.mjs` over `claude-settings-core.mjs`)
   is the only writer of `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`. A `preview` returns
-  the 84 rules for the absolute `<skill-root>` path, what would be added, removed and kept for
+  every rule of `RULE_ENTRIES` in
+  [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs), described
+  by family in [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md), for the
+  absolute `<skill-root>` path, what would be added, removed and kept for
   another install, warnings for widened rules, and a digest; an `apply` must present that digest
   and fails with `PREVIEW_MISMATCH` when the file changed. It runs only under Claude Code
   (`UNSUPPORTED_HARNESS` otherwise), rejects with `UNSUPPORTED_PATH` a path it cannot write as a
@@ -1604,7 +1633,10 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   `branch`, set exactly when `checkout` is), a `resolved` tip is exactly one merge commit with
   parents `[headOid, baseOid]`, an `unresolved` branch is still at `headOid` with no merge in
   progress; `pr-appendix` renders it as the "Delivery base" section. `run-close` returns the
-  recorded fit, `baseMove` and `deliveryBase` without their timestamps, or `null`. `plan-copy-restore` (`{cwd, runId, sourceRoot}`) is
+  recorded fit, `baseMove` and `deliveryBase` without their timestamps, or `null`. A
+  `worktree-location-conflict` blocker (`{cwd, runId, kind}`, no `summary` or `site`) makes
+  `pr-appendix` return `withheld` on every repository, and `run-close` then accepts only
+  `no-pull-request` or, on an issue source, `plan-pull-request-unchanged`. `plan-copy-restore` (`{cwd, runId, sourceRoot}`) is
   the helper's one project-file write: only after a confirmed delivery whose head carries the
   recorded archive path, with `HEAD:<P>` unchanged since preflight, nothing staged and the working
   copy still at `reviewedPlanSha256`, it moves the reviewed copy aside, re-hashes it, retains it as
@@ -1619,7 +1651,8 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   the appendix path from the run directory, and refuses with `APPENDIX_MISMATCH` unless
   `appendixSha256` equals the digest `pr-appendix` returned and recorded in the ledger and the
   file still has it, and with `APPENDIX_WITHHELD` while a security blocker stands on a repository
-  whose recorded visibility is not `private`; it replaces the one appendix block of a pull-request
+  whose recorded visibility is not `private` or a `worktree-location-conflict` blocker stands at
+  all; it replaces the one appendix block of a pull-request
   body, or appends it, for `pr`'s `Appendix:` input. A `blocked` or `withheld` render and every
   later `decision-record`, `blocker-record`, `fit-record`, `base-move-record`, `delivery-base-record`, `plan-reviewed` and `delivery-record`
   withdraw the recorded digest; `delivery-confirm` does not. `ledger-list` reads every run ledger for `cleanup`, and `ledger-prune`
@@ -1729,7 +1762,7 @@ and directive syntax").
 - **Mode-gated blocks are lazy** – needed only when the branch is reached: `language-rules`,
   `project-routing`, `commit-message-rules`, `doc-categories`, `plan-contract`,
   `initial-state-documentation`, `review-state`, `review-report-format`, `config-migration`,
-  `config-migration-edge-cases`, `worktree-integration`, `worktree-lifecycle`, `issue-tracker`, `issue-tracker-forge`,
+  `config-migration-edge-cases`, `worktree-integration`, `worktree-lifecycle`, `worktree-conflict-stop`, `harness-branch-reuse`, `issue-tracker`, `issue-tracker-forge`,
   `issue-lifecycle-receipt`,
   `review-report-backlinks`, `unresolved-review-report`, `plan-numbering`,
   `plan-reference-routing`, `plan-lint`, `plan-archival`,
@@ -1742,7 +1775,8 @@ and directive syntax").
   `setup-hidden-mode`, `setup-guided-core-switches`, `setup-advanced-settings`,
   `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `adr-convention`, `plan-publication`,
   `plan-pr-continuation`, `outcome-continuation`, `focus-follow-up`, `verification-evidence`,
-  `build-failure-attribution`.
+  `build-failure-attribution`, `t3-delegation-transport` (dormant on every target until a spawn site or
+  preflight names it, pointed to from `model-selection`).
   The load trigger (`when:`) sits
   at the decision point where the mode/branch is determined.
   `subagent-progress` is orchestrator-only: active overview owners and returning relays reach its
@@ -1940,8 +1974,9 @@ Each `src/agents/<name>.md` body remains the only worker contract. The native re
 it with harness-specific frontmatter to produce registered `effective-flow-<name>` sidecars.
 The portable renderer writes the same body to `workers/effective-flow-<name>.md`; instructions
 that reference a worker receive a short delegation protocol telling the harness to load only
-the selected contract and pass it to a built-in general-purpose subagent with zero inherited
-turns when supported, otherwise the smallest supported history. The protocol adds a compact,
+the selected contract and use built-in general-purpose subagent dispatch when permitted and
+available, otherwise the eligible leaf transport in `shared/t3-delegation-transport.md`.
+The handoff starts with zero inherited turns when supported, otherwise the smallest history. The protocol adds a compact,
 self-contained handoff and reserves worker starts and analysis fan-out for the workflow/tool
 orchestrator; the selected worker is always a leaf. This is orchestration metadata, not a
 duplicate domain playbook: centrally discovered skills remain authoritative for their declared
@@ -2068,6 +2103,18 @@ rejects a repeated or invalid name and a model equal to that harness's `deep` mo
 provider-name guard treats allowlisted names like mapped ones. `select` requires `panelModel` at a
 panel site, rejects it elsewhere, and takes the effort from the `deep` mapping. See the
 [scoped exception](../adr/per-spawn-model-tiers.md).
+
+The portable contract alone also carries `t3Pins`, the T3 Code catalog ID of each Claude alias, for
+the [T3 delegation transport](../adr/t3-delegate-task-transport.md). `T3_MODEL_PINS` in `build.mjs`
+is the one source. `validateT3ModelPins` derives the alias set from `MODEL_TIER_MAPPINGS[*].claude.model`
+and `PANEL_MODEL_ALLOWLIST.claude`, and rejects a missing pin, a pin no alias uses and a value that is
+not one bounded catalog-ID token. `validateContract` requires `t3Pins` exactly on a `portable`
+contract, so the native Claude and Codex contracts stay byte-identical to their previous form, and
+the pinned IDs join the provider-name guard lists, so shipped prose never names one. `select` takes
+`transport: "t3-delegate"` as a separate path, not a harness classification: it resolves the spawn
+target from a bounded projection of `orchestrator_capabilities`, returns `TRANSPORT_UNAVAILABLE`
+(exit code 3, with a `data.reason`) where the host offers no match, and `verify` on such a
+selection always returns `UNVERIFIED`.
 
 `select` emits the role/parameters, normalized expected model/effort and contract digest. `verify`
 recomputes that selection and reads a supported independent execution source. The Codex adapter
@@ -2238,3 +2285,19 @@ actually occurs.
   lists, no AI attribution); the build **mechanics** those rules refer to are canonical here.
   Language, delegation, commit, and plan contracts are the shipped fragments under
   [`src/shared/`](../../src/shared/).
+
+### Portable flat-planning target graph
+
+`projectTargetGraph` in `build-lib.mjs` projects one target from the ordinary include/workflow
+edges and explicit shared-fragment dependencies beside the owning `PORTABLE_ROUTE` entries.
+Issue Buddy preflight and plan-run, Autopilot issue-source preflight, and `flat-planning-cleanup`
+reach `shared/issue-buddy-flat-planning.md` only in portable output. The owner binds its helper pair
+`issue-buddy-flat-planning.mjs` and `issue-buddy-flat-planning-core.mjs`; these ship only in portable.
+Common runtime helpers remain byte-identical across targets.
+
+The same applicability projection controls closure checks and shipment, the ownership manifest and
+setup-status reachability, Autopilot site classification, the rendered site table and the executable
+model-selection site inventory. Global source marker/row reconciliation still checks every site.
+Native projections retain their original site order, helper set, manifest and bytes; the flat owner,
+its helpers and its site rows never ship there. Portable native delegation keeps the existing nested
+plan-run path; only the already-fixed `t3-delegate` route selects the flat entry.

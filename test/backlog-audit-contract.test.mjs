@@ -11,6 +11,7 @@ const flat = (text) => text.replace(/\s+/g, ' ');
 const tool = read('tools/backlog-audit.md');
 const prose = flat(tool);
 const planIssue = flat(read('tools/plan-issue.md'));
+const issuePlanningInput = flat(read('shared/issue-planning-input.md'));
 const applyIssues = flat(read('tools/apply-issues.md'));
 const split = flat(read('shared/backlog-audit-split.md'));
 const SPLIT_MARKER_PREFIX = '<!-- effective-flow-backlog-audit-split ';
@@ -155,16 +156,15 @@ test('plan-issue grants primary scope only to a valid backlog-audit split marker
 // Invariant: an obsolete mark is respected downstream; plan-issue and apply-issues plan or
 // implement such an issue only on an explicit user override in the same run.
 test('plan-issue and apply-issues require an explicit override for an obsolete issue', () => {
-  for (const [name, text] of [
-    ['plan-issue', planIssue],
-    ['apply-issues', applyIssues],
-  ]) {
-    assert.match(
-      text,
-      /An issue labeled `effective-flow-goal-obsolete` is reported with that mark and (?:planned|implemented) only after the user explicitly overrides it in this run/,
-      `${name} requires an explicit override`,
-    );
-  }
+  assert.match(planIssue, /```lazy-include issue-planning-input when:/);
+  assert.match(
+    issuePlanningInput,
+    /Check `effective-flow-goal-obsolete`.*Report a match and stop unchanged\. Only interactive `\{\{SKILL:plan-issue\}\}` may continue after an explicit override in this run/,
+  );
+  assert.match(
+    applyIssues,
+    /An issue labeled `effective-flow-goal-obsolete` is reported with that mark and implemented only after the user explicitly overrides it in this run/,
+  );
   assert.match(applyIssues, /otherwise, and in a non-interactive delegation, skip it/);
 });
 
@@ -173,21 +173,22 @@ test('plan-issue and apply-issues require an explicit override for an obsolete i
 // the analysis of either tool, because it carries text derived from unvetted authors under the
 // runner's identity.
 test('plan-issue and apply-issues guard a triage reject and drop trusted triage comments', () => {
-  for (const [name, text] of [
-    ['plan-issue', planIssue],
-    ['apply-issues', applyIssues],
-  ]) {
-    assert.match(
-      text,
-      /otherwise, and in a non-interactive delegation, skip it[^.]*\. `effective-flow-triage-reject` or a write-permitted `<!-- effective-flow-triage security ` notice gets the same guard\./,
-      `${name} guards a triage reject like an obsolete mark`,
-    );
-    assert.match(
-      text,
-      /Drop every comment whose first line starts with `<!-- effective-flow-triage ` \(the security notice included\) and whose author has write permission \(`collaborator-permission-read`, on an external target the permission the connection states\) from the issue context any analysis receives\./,
-      `${name} drops trusted triage comments from analysis context`,
-    );
-  }
+  assert.match(
+    issuePlanningInput,
+    /`effective-flow-triage-reject` and a comment whose first line starts with `<!-- effective-flow-triage security ` and whose author has write permission\. Report a match and stop unchanged\./,
+  );
+  assert.match(
+    issuePlanningInput,
+    /Use `collaborator-permission-read` on the forge or the permission from the external connection\. Drop every comment whose first line starts with `<!-- effective-flow-triage ` and whose author has write permission \(including the security notice\) from the analysis context\./,
+  );
+  assert.match(
+    applyIssues,
+    /otherwise, and in a non-interactive delegation, skip it[^.]*\. `effective-flow-triage-reject` or a write-permitted `<!-- effective-flow-triage security ` notice gets the same guard\./,
+  );
+  assert.match(
+    applyIssues,
+    /Drop every comment whose first line starts with `<!-- effective-flow-triage ` \(the security notice included\) and whose author has write permission \(`collaborator-permission-read`, on an external target the permission the connection states\) from the issue context any analysis receives\./,
+  );
 });
 
 // Invariant: the resolved/pending split rule is stated once, in `backlog-audit-split`, matches the
@@ -339,8 +340,8 @@ test('backlog-audit passes hash-bearing results by reference and sends agent-aut
 // so its stated count stays the helper's count.
 test('issue-buddy documents the backlog-audit skips under its existing reasons', () => {
   const buddy = flat(read('tools/issue-buddy.md'));
-  assert.equal(SKIP_REASONS.length, 12);
-  assert.match(buddy, /preserve its twelve skip reasons/);
+  assert.equal(SKIP_REASONS.length, 13);
+  assert.match(buddy, /preserve its thirteen skip reasons/);
   assert.match(
     buddy,
     /\(`effective-flow-goal-epic`, `effective-flow-goal-obsolete`\) skip as `lifecycle-label`, an issue with a backlog-audit split-marker comment as `plan-issue-comment`/,

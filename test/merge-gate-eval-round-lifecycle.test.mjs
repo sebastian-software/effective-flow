@@ -30,7 +30,7 @@ import {
   sealAttempt,
 } from '../evals/_scaffold/round-core.mjs';
 import { sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
-import { REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { discoverSuite, REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import { waitForMarker } from './support/marker-wait.mjs';
 import {
@@ -49,6 +49,12 @@ const ROUND_CORE_URL = pathToFileURL(
 const SUITE_CONFIG_URL = pathToFileURL(
   resolve(import.meta.dirname, '..', 'evals', 'merge-gate', 'suite.config.mjs'),
 ).href;
+
+// One budget for anything that may span a whole publication: a lock wait that sits out another
+// publisher's in-lock publication, and a marker whose `publishRound` writer reaches it only after
+// at least one full `buildPortableSkill` and identity pass. The marker backstop only catches a
+// writer that neither writes nor settles; `settled` still ends a wait early when the child exits.
+const WHOLE_PUBLICATION_MS = 180_000;
 
 function runCoreChild(exportName, argumentsValue, { env = {} } = {}) {
   const script = `import { ${exportName} } from ${JSON.stringify(ROUND_CORE_URL)}; import suite from ${JSON.stringify(SUITE_CONFIG_URL)}; const result = ${exportName}(suite, JSON.parse(process.argv[1])); if (result !== undefined) process.stdout.write(JSON.stringify(result));`;
@@ -69,20 +75,41 @@ function describeChild({ code, signal, error, stderr }) {
   return `code ${code}, signal ${signal}${failure}; stderr: ${stderr.slice(-4096)}`;
 }
 
-// The limit is twice its siblings' because the time is spent in the subject, not in the harness,
-// and it grows with the corpus. The test runs `node build.mjs` 31 times, almost all of them
-// serially: `createRound`, the restamp, and the up to two builds — current and final — that each
-// publication makes to prove nothing drifted. Each build is followed by an identity pass over every
-// discovered scenario, and a scenario that takes the `iterate` echo hashes its own full copy of the
-// built tree, so every added scenario, an overlaid one about five times more, lengthens all 31
-// passes. There is no fixed hold to cut: every pause ends on a marker, recovery refuses a live lock
-// without waiting, and the lock-wait values set below are ceilings rather than sleeps. Alone in a
-// two-CPU container the run takes 110–120 s, 79 s of it in the builds; shared CI runners took
-// 64–113 s at 15 scenarios, one of them overlaid, and timed out at 120 s at 17, three overlaid. At
-// 30 scenarios, six overlaid, it took 146 s alone and passed 240 s beside the rest of `pnpm test`.
+// The limit is derived from the discovered corpus because the time is spent in the subject, not in
+// the harness, and it grows with the corpus. The test runs `node build.mjs` 31 times, almost all
+// of them serially: `createRound`, the restamp, and the up to two builds — current and final —
+// that each publication makes to prove nothing drifted. Each build is followed by an identity pass
+// over every discovered scenario, and a scenario that takes the `iterate` echo hashes its own full
+// copy of the built tree, so every added scenario, an overlaid one about five times more,
+// lengthens all 31 passes. There is no fixed hold to cut: every pause ends on a marker, recovery
+// refuses a live lock without waiting, and the lock-wait values set below are ceilings rather than
+// sleeps. Alone in a two-CPU container the run takes 110–120 s, 79 s of it in the builds; shared
+// CI runners took 64–113 s at 15 scenarios, one of them overlaid, and timed out at 120 s at 17,
+// three overlaid. At 30 scenarios, six overlaid, it took 146 s alone and passed in 240 s beside
+// the rest of `pnpm test`. On 2026-11-28, under heavier full-suite load in the T3 project
+// container, two runs failed at 215 s and 311 s with at least five publications still ahead. Their
+// worst case, about 400 s, is a projection from those two failed runs, not a full measurement. The
+// limit is `max(360 s, perUnit × (scenarios + 4 × overlaid))`: the weight 4 comes from the "about
+// five times" cost above, and perUnit is that 400 s over today's weighted count of 54 (30 + 4 × 6),
+// times a safety factor of 1.5, so about 11 s and 594 s in all. A discovery failure falls back to
+// the 360 s floor so the file still loads; corpus parity has its own test.
+const LIFECYCLE_FLOOR_MS = 360_000;
+const LIFECYCLE_MS_PER_WEIGHTED_SCENARIO = 11_000;
+const OVERLAY_EXTRA_WEIGHT = 4;
+function lifecycleTimeoutMs() {
+  let weighted;
+  try {
+    const { scenarios } = discoverSuite(suite);
+    const overlaid = scenarios.filter((scenario) => suite.overlay.applies(scenario)).length;
+    weighted = scenarios.length + OVERLAY_EXTRA_WEIGHT * overlaid;
+  } catch {
+    return LIFECYCLE_FLOOR_MS;
+  }
+  return Math.max(LIFECYCLE_FLOOR_MS, LIFECYCLE_MS_PER_WEIGHTED_SCENARIO * weighted);
+}
 test(
   'one immutable round provisions, seals, retries, and publishes isolated slots',
-  { timeout: 360_000 },
+  { timeout: lifecycleTimeoutMs() },
   async () => {
     const temporary = mkdtempSync(join(tmpdir(), 'effective-flow-round-test-'));
     // Release sentinels live beside `temporary`, never inside it: the `finally` removes `temporary`
@@ -548,6 +575,7 @@ test(
       await waitForMarker(waitingPublisherMarker, {
         settled: waitingPublisherResultPromise,
         describe: describeChild,
+        timeoutMs: WHOLE_PUBLICATION_MS,
       });
       const sealedLog = readFileSync(slot(5).callLog);
       appendFileSync(slot(5).callLog, '\nmutation while publication waits\n');
@@ -578,6 +606,7 @@ test(
       await waitForMarker(releaseMarker, {
         settled: predecessorResultPromise,
         describe: describeChild,
+        timeoutMs: WHOLE_PUBLICATION_MS,
       });
       assert.equal(existsSync(displacedLock), false);
       renameSync(publicationLock, displacedLock);
@@ -606,7 +635,9 @@ test(
       // in-lock publication, a full `buildPortableSkill` among the rest. Under full-suite load that
       // exceeds the 10 s default sized for a parked hold, so each gets a budget for a whole
       // publication; the explicit value also wins over any inherited override.
-      const contenderEnv = { env: { EFFECTIVE_FLOW_EVAL_PUBLICATION_LOCK_WAIT_MS: '180000' } };
+      const contenderEnv = {
+        env: { EFFECTIVE_FLOW_EVAL_PUBLICATION_LOCK_WAIT_MS: String(WHOLE_PUBLICATION_MS) },
+      };
       const staleContenders = [
         runCoreChild('publishRound', publicationArguments, contenderEnv),
         runCoreChild('publishRound', publicationArguments, contenderEnv),
@@ -637,6 +668,7 @@ test(
       await waitForMarker(serializationMarker, {
         settled: firstPublisherResult,
         describe: describeChild,
+        timeoutMs: WHOLE_PUBLICATION_MS,
       });
       const refusedLiveRecovery = runCoreChild('recoverPublication', {
         resultsDir,
@@ -656,7 +688,7 @@ test(
       const secondPublisher = runCoreChild('publishRound', publicationArguments, {
         env: {
           EFFECTIVE_FLOW_EVAL_LOCK_WAIT_MARKER: secondPublisherMarker,
-          EFFECTIVE_FLOW_EVAL_PUBLICATION_LOCK_WAIT_MS: '180000',
+          EFFECTIVE_FLOW_EVAL_PUBLICATION_LOCK_WAIT_MS: String(WHOLE_PUBLICATION_MS),
         },
       });
       const secondPublisherResult = childResult(secondPublisher);
@@ -664,6 +696,7 @@ test(
       await waitForMarker(secondPublisherMarker, {
         settled: secondPublisherResult,
         describe: describeChild,
+        timeoutMs: WHOLE_PUBLICATION_MS,
       });
       writeFileSync(serializationRelease, 'release');
       const serializedResults = await Promise.all([firstPublisherResult, secondPublisherResult]);
@@ -721,6 +754,7 @@ test(
       await waitForMarker(finalBuildMarker, {
         settled: finalBuildPublisherResultPromise,
         describe: describeChild,
+        timeoutMs: WHOLE_PUBLICATION_MS,
       });
       const finalBuildSealedLog = readFileSync(slot(5).callLog);
       appendFileSync(slot(5).callLog, '\nmutation after final build\n');
@@ -789,7 +823,11 @@ test(
         // from stranding the run when an assertion below its marker fails.
         const publisherResult = childResult(publisher);
         parked.push({ child: publisher, release: null, result: publisherResult });
-        await waitForMarker(pauseMarker, { settled: publisherResult, describe: describeChild });
+        await waitForMarker(pauseMarker, {
+          settled: publisherResult,
+          describe: describeChild,
+          timeoutMs: WHOLE_PUBLICATION_MS,
+        });
         if (phase === 'candidate-ready') {
           const competing = runCoreChild('publishRound', publicationArguments, {
             env: { EFFECTIVE_FLOW_EVAL_PUBLICATION_LOCK_WAIT_MS: '100' },
@@ -821,6 +859,7 @@ test(
       await waitForMarker(corruptMarker, {
         settled: corruptPublisherResult,
         describe: describeChild,
+        timeoutMs: WHOLE_PUBLICATION_MS,
       });
       const journalPath = resolve(publicationRoot, '.results-publication.json');
       const corruptJournal = JSON.parse(readFileSync(journalPath, 'utf8'));

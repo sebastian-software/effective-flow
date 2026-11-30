@@ -26,6 +26,7 @@ Out of scope:
 - test removals and merges;
 - shared build and git fixtures (investigation option 5);
 - the duplicate suite run in `release.yml` (option 7), and any change to `release.yml`.
+  - **2026-11-29: superseded in part by `docs/plan/2026-11-28-let-the-release-workflow-wait-for-the-green-ci-gate-instead-of-rerunning-the.md`:** `release.yml` no longer runs its own unit suite; its `ci-gate` job waits for CI's `Format, test and build` result for the same commit.
 
 **Workflow rationale:** Refactoring. Nothing changes in product behaviour or test semantics; the goal is runtime. Measure 1 removes a performance defect while preserving the function's exact results, which is a performance-only refactoring of a repo-only script.
 
@@ -57,6 +58,7 @@ Out of scope:
   - Locally `node --test` keeps its default (cores − 1). On a 12-core machine a fixed `4` would slow local runs.
   - CI passes the flags as `pnpm test --test-shard=<i>/3 --test-concurrency=4`, **without** a `--` separator. The pinned pnpm 12.5.1 forwards `--` to the script, and `node --test -- <flags>` treats the flags as file patterns and exits 1.
   - `release.yml` stays unchanged. A load flake there would block the release and delivery job, and release latency is not the target.
+    - **2026-11-29: superseded in part by `docs/plan/2026-11-28-let-the-release-workflow-wait-for-the-green-ci-gate-instead-of-rerunning-the.md`:** `release.yml` no longer runs its own unit suite; its `ci-gate` job waits for CI's `Format, test and build` result for the same commit.
 - **Splits are pure moves.**
   - Test titles, bodies, timeouts and assertions stay byte-identical. Only file membership changes, plus imports of the shared helpers moved to `test/support/`.
   - The 167 s merge-gate round test is one mutating state machine (`test/merge-gate-eval-round.test.mjs:1525-2316`). It moves whole into its own file, together with its timing comment at `:1515-1524`, and is not broken into phases (user decision). Phase files would rebuild state per phase and drop the end-to-end check of the phase transitions.
@@ -202,6 +204,7 @@ Not relevant.
 - [ ] `test/compare-native-agent-baseline.test.mjs` passes, including the three new tests.
 - [ ] The contract tests in `test/workflow-contracts.test.mjs` and `test/conflict-validation.test.mjs` pass and enforce every invariant listed in Approach step 4, and the pinned per-job detector reason lists.
 - [ ] The multiset of timeout, deadline and budget literals across `test/`, `scripts/host-driver-tests.mjs` and `evals/host-driver/` is identical before and after (moved lines count as unchanged). `release.yml` is unchanged.
+  - **2026-11-29: superseded in part by `docs/plan/2026-11-28-let-the-release-workflow-wait-for-the-green-ci-gate-instead-of-rerunning-the.md`:** `release.yml` no longer runs its own unit suite; its `ci-gate` job waits for CI's `Format, test and build` result for the same commit.
 - [ ] The final stage's measurement round (step 8) has three green attempts with no failed-job re-run. A measure reverted under the attribution rule counts as implemented with a negative result, documented in the PR description.
 - [ ] The PR description records, per stage, the measured wall times and the median of the final round against the baseline median and the 12-minute goal. The time is documented, not gated (user decision).
 
@@ -285,6 +288,7 @@ The internal review on 2026-11-25 found 12 findings. All were incorporated; no f
 - **Scope, Note:** the shard assignment is verified, and the outcome estimate now includes the time of the gated `build` job.
 - **Scope, Note:** two scope decisions and two additions:
   - `release.yml` stays unchanged (decided in the plan: release stability before latency);
+    - **2026-11-29: superseded in part by `docs/plan/2026-11-28-let-the-release-workflow-wait-for-the-green-ci-gate-instead-of-rerunning-the.md`:** `release.yml` no longer runs its own unit suite; its `ci-gate` job waits for CI's `Format, test and build` result for the same commit.
   - the round test moves whole (user decision);
   - the plan now gives the title-diff method;
   - the docs now cover re-running a failed shard.

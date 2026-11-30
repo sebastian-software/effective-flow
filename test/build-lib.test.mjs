@@ -27,6 +27,7 @@ import {
   collectSpawnSiteMarkers,
   parseSpawnSiteTable,
   validatePanelModelAllowlist,
+  validateT3ModelPins,
   reconcileSpawnSites,
   renderSpawnSiteLine,
   findRenderedSpawnSiteLines,
@@ -42,6 +43,10 @@ import {
   validateRefs,
   assertQuotedDescription,
   transformRefs,
+  assertPortableRouteSources,
+  projectTargetGraph,
+  portableRouteDependencies,
+  assertAutopilotSpawnRoutes,
   invocationGuidanceForHarness,
   assertRouterInvocationGuidance,
   RENDERED_TARGETS,
@@ -145,6 +150,8 @@ import {
   AGENT_PROFILE_MAPPINGS,
   FAST_PROFILE_AGENTS,
   MODEL_TIER_MAPPINGS,
+  PANEL_MODEL_ALLOWLIST,
+  T3_MODEL_PINS,
 } from './support/native-profile-config.mjs';
 
 const DELIVERY = { repo: 'sebastian-software/effective-flow', sourceBranch: 'develop' };
@@ -4172,7 +4179,7 @@ test('renderBody gives portable worker refs an explicit one-contract delegation 
     /only the workflow\/tool orchestrator starts workers or analysis fan-out/i,
   );
   assert.match(rendered, /zero inherited turns when supported/i);
-  assert.match(rendered, /otherwise its smallest supported history/i);
+  assert.match(rendered, /otherwise the smallest supported history/i);
   assert.match(rendered, /compact, self-contained handoff/i);
   for (const field of [
     'objective',
@@ -4188,15 +4195,206 @@ test('renderBody gives portable worker refs an explicit one-contract delegation 
   assert.match(rendered, /worker is a leaf executor/i);
   assert.match(rendered, /starts no child/i);
   assert.match(rendered, /returns missing essential context to the orchestrator/i);
-  // A host without built-in delegation still stops, but one spawn refused at run time (e.g. at
-  // the host's depth limit) must take the mandate's inline fallback instead of stopping the run.
+  // A missing route stops; a refused spawn is distinct and follows the site's failure policy.
   assert.match(
     rendered,
-    /If the host offers no built-in subagent delegation, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the delegation mandate's inline fallback\./,
+    /If neither route is available, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the site's existing handling\./,
   );
+  assert.match(rendered, /eligible T3 transport in shared\/t3-delegation-transport\.md/);
   assert.match(rendered, /Never claim that an undiscoverable worker ran\./);
   assert.match(rendered, /Start `effective-flow-code-validator`\./);
   assert.equal(rendered.match(/## Portable worker delegation/g)?.length, 1);
+});
+
+test('portable route placeholders add one inline sentence without changing native, worker or qualified Focus text', () => {
+  const body = 'Dispatch.{{PORTABLE_ROUTE:delegation-mandate}}\n';
+  for (const harness of ['claude', 'codex'])
+    assert.equal(transformRefs(body, harness, refConfig), 'Dispatch.\n');
+  for (const context of ['agents/example.md', 'tools/focus.md'])
+    assert.equal(transformRefs(body, 'portable', { ...refConfig, context }), 'Dispatch.\n');
+  const portable = transformRefs(body, 'portable', refConfig);
+  assert.match(portable, /^Dispatch\. For portable worker leaves .*t3-delegation-transport\.md/);
+  assert.equal(portable.split('\n').length, body.split('\n').length);
+  assert.throws(
+    () => transformRefs('{{PORTABLE_ROUTE:unknown}}', 'portable', refConfig),
+    /Unknown portable route/,
+  );
+  assert.throws(() => assertPortableRouteSources([]), /Unused portable route/);
+  assert.throws(
+    () => assertPortableRouteSources([{ context: 'tools/pr.md', text: body }]),
+    /Unexpected portable route/,
+  );
+});
+
+// Invariant: a route's explicit target edge governs shipment, model selection, setup reachability
+// and Autopilot classification together, while native data and source order stay unchanged.
+test('flat planning target graph isolates portable owners, helpers, site rows and ownership', () => {
+  const owner = 'issue-buddy-flat-planning';
+  const siteIds = [
+    'context',
+    'reader',
+    'writer',
+    'judgment',
+    'analysis',
+    'score',
+    'tie-rescore',
+  ].map((id) => `${owner}/${id}`);
+  const common = { id: 'issue-buddy/readiness', clauses: [] };
+  const sites = [common, ...siteIds.map((id) => ({ id, clauses: [] }))];
+  const table = [
+    '| `issue-buddy/readiness` | existing |',
+    ...siteIds.map((id) => `| \`${id}\` | portable |`),
+    'after',
+  ].join('\n');
+  const sources = new Map([
+    ['tools/autopilot.md', '{{PORTABLE_ROUTE:autopilot-preflight}}'],
+    ['tools/issue-buddy.md', '{{PORTABLE_ROUTE:issue-buddy-plan-run}}'],
+    ['tools/cleanup.md', '{{PORTABLE_ROUTE:flat-planning-cleanup}}'],
+    [`shared/${owner}.md`, siteIds.map((id) => `<!-- spawn-site:${id} -->`).join('\n')],
+    ['shared/model-tiers.md', table],
+  ]);
+  const manifest = {
+    relationships: [
+      {
+        skill: 'effective-delivery',
+        consumers: [
+          { consumer: 'plan', classification: 'route-when-relevant' },
+          { consumer: owner, classification: 'delegate' },
+        ],
+      },
+    ],
+  };
+  for (const target of ['claude', 'codex', 'portable']) {
+    const graph = projectTargetGraph({
+      target,
+      sources,
+      spawnSites: sites,
+      runtimeScriptFiles: ['existing.mjs'],
+      manifest,
+    });
+    assert.doesNotThrow(() =>
+      assertAutopilotSpawnRoutes(
+        [...graph.sources].map(([context, text]) => ({ context, text })),
+        [],
+        graph,
+      ),
+    );
+    if (target === 'portable') {
+      assert.deepEqual(graph.spawnSites, sites);
+      assert.deepEqual(graph.manifest, manifest);
+      assert.equal(graph.sources.get('shared/model-tiers.md'), table);
+      assert.deepEqual(graph.runtimeScriptFiles, [
+        'existing.mjs',
+        `${owner}.mjs`,
+        `${owner}-core.mjs`,
+      ]);
+      for (const path of ['tools/autopilot.md', 'tools/issue-buddy.md', 'tools/cleanup.md'])
+        assert.deepEqual([...graph.includeNames(sources.get(path)).lazy], [owner]);
+      const projection = deriveSetupStatusProjection({
+        manifest: { relationships: [manifest.relationships[0]] },
+        toolSources: new Map([['issue-buddy', sources.get('tools/issue-buddy.md')]]),
+        agentSources: new Map(),
+        sharedSources: new Map([[owner, 'No worker needed.']]),
+        exposedTools: ['issue-buddy'],
+        workflowEdges: [],
+        spawnSites: sites,
+        targetGraph: graph,
+        version: '1.0.0',
+      });
+      assert.deepEqual(projection.owners[0].tools, ['issue-buddy']);
+      assert.deepEqual(projection.owners[0].reach, [
+        { tool: 'issue-buddy', scope: 'tools.issue-buddy' },
+      ]);
+      const broken = new Map(graph.sources);
+      broken.set(`shared/${owner}.md`, '<!-- spawn-site:issue-buddy-flat-planning/unassigned -->');
+      assert.throws(
+        () =>
+          assertAutopilotSpawnRoutes(
+            [...broken].map(([context, text]) => ({ context, text })),
+            [],
+            graph,
+          ),
+        /Unclassified Autopilot spawn site/,
+      );
+    } else {
+      assert.deepEqual(graph.spawnSites, [common]);
+      assert.deepEqual(graph.runtimeScriptFiles, ['existing.mjs']);
+      assert.deepEqual(graph.manifest.relationships[0].consumers, [
+        { consumer: 'plan', classification: 'route-when-relevant' },
+      ]);
+      assert.equal(graph.sources.has(`shared/${owner}.md`), false);
+      assert.equal(
+        graph.sources.get('shared/model-tiers.md'),
+        '| `issue-buddy/readiness` | existing |\nafter',
+      );
+      assert.equal(graph.includeNames(sources.get('tools/issue-buddy.md')).lazy.size, 0);
+    }
+  }
+  assert.deepEqual(
+    [...portableRouteDependencies('{{PORTABLE_ROUTE:issue-buddy-plan-run}}')],
+    [owner],
+  );
+});
+
+// Invariant: every shipped portable entry has one source-owned, bounded expansion.
+test('checked-in portable route entries stay owned and within the inline budget', () => {
+  const sources = ['tools', 'shared'].flatMap((directory) => {
+    const root = new URL(`../src/${directory}/`, import.meta.url);
+    return readdirSync(root)
+      .filter((file) => file.endsWith('.md'))
+      .map((file) => ({
+        context: `${directory}/${file}`,
+        text: readFileSync(new URL(file, root), 'utf8'),
+      }));
+  });
+  assert.doesNotThrow(() => assertPortableRouteSources(sources));
+});
+
+// Invariant: portable-native keeps nested planning, and only a fixed T3 route enters flat planning.
+test('portable issue-source admission and plan-run routing require the flat preflight', () => {
+  const body =
+    '{{PORTABLE_ROUTE:autopilot-preflight}} {{PORTABLE_ROUTE:issue-buddy-preflight}} {{PORTABLE_ROUTE:issue-buddy-plan-run}}';
+  const portable = transformRefs(body, 'portable', refConfig);
+  assert.match(portable, /flat-planning preflight.*before run-init/);
+  assert.match(portable, /Phase 0 step 10 before pass-open/);
+  assert.match(portable, /fixed t3-delegate route/);
+  assert.match(
+    portable,
+    /With native dispatch, retain the existing plan-run and nested-probe behavior/,
+  );
+  assert.doesNotMatch(portable, /name #837|stop a publishing pass on t3-delegate/);
+  for (const target of ['claude', 'codex'])
+    assert.equal(transformRefs(body, target, refConfig), '  ');
+});
+
+test('Autopilot spawn coverage follows tool edges and lazy includes and rejects unknown sites', () => {
+  const sources = [
+    { context: 'tools/autopilot.md', text: '<!-- spawn-site:autopilot/architecture-fit -->' },
+    {
+      context: 'tools/plan-review.md',
+      text: '```lazy-include\nscored-decisions\nwhen: reviewing\n```',
+    },
+    { context: 'shared/scored-decisions.md', text: '<!-- spawn-site:scored-decisions/score -->' },
+  ];
+  const edges = [{ from: 'autopilot', to: 'plan-review' }];
+  assert.doesNotThrow(() => assertAutopilotSpawnRoutes(sources, edges));
+  const [root, review, scores] = sources;
+  assert.throws(
+    () =>
+      assertAutopilotSpawnRoutes(
+        [root, review, { ...scores, text: '<!-- spawn-site:scored-decisions/new -->' }],
+        edges,
+      ),
+    /Unclassified Autopilot spawn site scored-decisions\/new/,
+  );
+  assert.throws(
+    () =>
+      assertAutopilotSpawnRoutes(
+        [root, review, { ...scores, text: `Use a built-in sub-agent.\n${scores.text}` }],
+        edges,
+      ),
+    /native-only dispatch wording/,
+  );
 });
 
 test('renderBody adds the portable bootstrap for a profile-only worker reference', () => {
@@ -7606,6 +7804,88 @@ test('validatePanelModelAllowlist requires both harnesses and rejects the primar
   assert.throws(
     () => validatePanelModelAllowlist({ claude: ['Bad Name'], codex: [] }, MODEL_TIER_MAPPINGS),
     /invalid model name/,
+  );
+});
+
+// Invariant: T3_MODEL_PINS is the single source of the T3 catalog ID of every Claude alias, so the
+// build derives the alias set (every tier's Claude model plus every Claude panel model) and
+// rejects a pin missing for an alias, a pin no alias uses and a value that is no bounded catalog
+// ID; a half-pinned alias would otherwise surface only as a transport selection that never resolves.
+test('validateT3ModelPins accepts exactly one catalog ID per derived Claude alias', () => {
+  assert.equal(
+    validateT3ModelPins(T3_MODEL_PINS, MODEL_TIER_MAPPINGS, PANEL_MODEL_ALLOWLIST),
+    T3_MODEL_PINS,
+  );
+  const aliases = new Set([
+    ...Object.values(MODEL_TIER_MAPPINGS).map(({ claude }) => claude.model),
+    ...PANEL_MODEL_ALLOWLIST.claude,
+  ]);
+  assert.deepEqual(new Set(Object.keys(T3_MODEL_PINS)), aliases);
+  assert.ok(aliases.size >= 4, 'the panel alias is pinned beside the three tier aliases');
+});
+
+test('validateT3ModelPins rejects a missing pin, an unused pin and an invalid catalog ID', () => {
+  const pins = (mutate) => mutate({ ...T3_MODEL_PINS });
+  const check = (candidate) =>
+    validateT3ModelPins(candidate, MODEL_TIER_MAPPINGS, PANEL_MODEL_ALLOWLIST, {
+      context: 'probe',
+    });
+  assert.throws(
+    () => check(pins(({ sonnet: _sonnet, ...rest }) => rest)),
+    /T3 model pins miss the Claude alias "sonnet" \(in probe\)/,
+  );
+  // The panel alias comes from the allowlist, not from a tier.
+  assert.throws(
+    () => check(pins(({ fable: _fable, ...rest }) => rest)),
+    /T3 model pins miss the Claude alias "fable"/,
+  );
+  // An alias that only the allowlist names is required, and one nothing names is unused.
+  assert.throws(
+    () => validateT3ModelPins(T3_MODEL_PINS, MODEL_TIER_MAPPINGS, { claude: [], codex: [] }),
+    /T3 model pin "fable" names no Claude tier or panel alias/,
+  );
+  assert.throws(
+    () => check({ ...T3_MODEL_PINS, gpt: 'gpt-catalog-1' }),
+    /T3 model pin "gpt" names no Claude tier or panel alias \(in probe\)/,
+  );
+  for (const value of ['', 'two words', '-leading-dash', 'a'.repeat(129), 5, null]) {
+    assert.throws(
+      () => check({ ...T3_MODEL_PINS, opus: value }),
+      /T3 model pin "opus" holds an invalid catalog ID/,
+      JSON.stringify(value),
+    );
+  }
+  assert.throws(() => check(null), /T3 model pins/);
+  assert.throws(() => check([]), /T3 model pins/);
+});
+
+// Invariant: a T3 catalog ID is a provider model name like the alias it pins, so rendered prose
+// that names one is a finding wherever the build scans for provider names (the portable alias guard
+// and each native target's foreign-name guard take the pins into their name lists); the pins live
+// only in the portable contract JSON, never in prose.
+test('findProviderModelNames flags a pinned T3 catalog ID in prose once the pins join the name list', () => {
+  const pinNames = Object.values(T3_MODEL_PINS);
+  const prose = 'Use claude-sonnet-5-5 for the worker.\nThen claude-fable-5-2.';
+  assert.deepEqual(findProviderModelNames(prose, { modelNames: ['sonnet', 'fable'] }), []);
+  assert.deepEqual(findProviderModelNames(prose, { modelNames: ['sonnet', ...pinNames] }), [
+    { line: 1, name: 'claude-sonnet-5-5' },
+    { line: 2, name: 'claude-fable-5-2' },
+  ]);
+  assert.deepEqual(
+    findProviderModelNames(prose, {
+      modelNames: pinNames,
+      allowGenerated: true,
+      mappings: MODEL_TIER_MAPPINGS,
+    }),
+    [
+      { line: 1, name: 'claude-sonnet-5-5' },
+      { line: 2, name: 'claude-fable-5-2' },
+    ],
+  );
+  // Only a whole catalog ID counts: a longer ID that merely starts with a pin is another name.
+  assert.deepEqual(
+    findProviderModelNames('claude-sonnet-5-5-preview', { modelNames: pinNames }),
+    [],
   );
 });
 

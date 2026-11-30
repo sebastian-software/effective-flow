@@ -25,6 +25,7 @@ import {
   getField,
   parseNativeAgentInventory,
   reconcileNativeAgentInventories,
+  projectTargetGraph,
 } from '../build-lib.mjs';
 import { stageDelivery } from './stage-delivery.mjs';
 
@@ -57,6 +58,8 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-state-planning-claim-core.mjs',
   'dated-name-allocation.mjs',
   'claude-settings-core.mjs',
+  'path-trust-core.mjs',
+  'worktree-reuse-facts-core.mjs',
   'runtime-file-primitives.mjs',
   'runtime-state-guard.mjs',
   'delivery-selection.mjs',
@@ -495,6 +498,15 @@ function assertSetupStatusSmoke(target, scripts) {
   ) {
     fail(`${target} ${SETUP_STATUS_PROJECTION_FILE} is not a valid ownership projection`);
   }
+  const flatOwners = projection.owners.filter(
+    ({ consumer }) => consumer === 'issue-buddy-flat-planning',
+  );
+  if (
+    target === 'portable'
+      ? flatOwners.length !== 1 || !flatOwners[0].tools.includes('issue-buddy')
+      : flatOwners.length !== 0
+  )
+    fail(`${target} flat planning ownership applicability differs`);
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-setup-status-smoke-')));
   try {
     const result = spawnSync(
@@ -589,6 +601,80 @@ function assertDelegationEnvelopeRoundTrip(target, helper) {
 export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
   assertCanonicalLicense();
 
+  const nativeTransportText = new Map([
+    ['effective-flow/tools/focus.md', [1, 0, 0]],
+    ['effective-flow/shared/model-selection.md', [1, 0, 1]],
+    ['effective-flow/shared/t3-delegation-transport.md', [3, 1, 0]],
+  ]);
+  for (const target of ['claude', 'codex']) {
+    const root = join(distRoot, target);
+    for (const file of walkFiles(root, (path) => path.endsWith('.md'))) {
+      const text = readFileSync(file, 'utf8');
+      const counts = ['delegate_task', 't3-delegate', 't3-delegation-transport'].map(
+        (token) => text.split(token).length - 1,
+      );
+      const expected = nativeTransportText.get(relative(root, file)) ?? [0, 0, 0];
+      if (counts.some((count, index) => count !== expected[index]))
+        fail(`${file} changes the native T3 transport-text baseline: ${counts} vs ${expected}`);
+    }
+  }
+  const portableRoot = join(distRoot, 'portable', 'effective-flow');
+  for (const [path, phrase, count] of [
+    [
+      'tools/autopilot.md',
+      'admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init',
+      1,
+    ],
+    [
+      'tools/issue-buddy.md',
+      'Before a publishing pass on t3-delegate, require the flat-planning preflight',
+      1,
+    ],
+    [
+      'tools/issue-buddy.md',
+      'follow that fragment instead of the nested plan-run handoff and probe; Issue Buddy dispatches every leaf directly',
+      1,
+    ],
+    ['tools/cleanup.md', 'follow its guarded stale-findings prune contract', 1],
+    ['tools/issue-buddy.md', "pass's fixed worker-leaf route", 1],
+    ['shared/issue-buddy-autopilot.md', "run-check result's delegationRoute unchanged", 1],
+    ['tools/fix.md', "investigation method's worker-leaf route", 1],
+    ['tools/pr.md', 'instead of the native-only mechanism', 1],
+    ['tools/fix.md', 'not a requirement for a native Explore role', 1],
+    ['shared/scored-decisions.md', 'resume the same run, phase and task', 1],
+    ['tools/plan-review.md', 'including unnamed leaves', 1],
+    ['SKILL.md', 'for eligible worker leaves, the transport', 1],
+  ]) {
+    const text = readFileSync(join(portableRoot, path), 'utf8');
+    if (text.split(phrase).length - 1 !== count)
+      fail(`${path} lacks its portable route: ${phrase}`);
+  }
+  for (const [path, site] of [
+    ['tools/build.md', 'build/delegated-run'],
+    ['tools/issue-buddy.md', 'issue-buddy/plan-run'],
+    ['tools/merge-gate.md', 'merge-gate/delegated-run'],
+    [
+      'shared/merge-gate-delegation-contract.md',
+      'merge-gate-delegation-contract/iterate-delegation',
+    ],
+  ]) {
+    const text = readFileSync(join(portableRoot, path), 'utf8');
+    const dispatch = text
+      .split(/\n\s*\n/)
+      .find((paragraph) => paragraph.includes(`Model selection site: \`${site}\``));
+    const handoff =
+      site === 'issue-buddy/plan-run'
+        ? dispatch?.split('\nStart a foreground built-in general-purpose workflow orchestrator')[1]
+        : dispatch;
+    if (!handoff || /delegate_task|t3-delegate|t3-delegation-transport/.test(handoff))
+      fail(`${site} must dispatch a whole workflow without the T3 worker route`);
+  }
+  for (const file of walkFiles(join(portableRoot, 'workers'), (path) => path.endsWith('.md'))) {
+    const text = readFileSync(file, 'utf8');
+    if (text.includes('For portable worker leaves and analysis fan-out'))
+      fail(`${file} gives a worker orchestrator-only delegation guidance`);
+  }
+
   const workers = sourceWorkers();
   const claudeAgents = join(distRoot, 'claude', 'agents');
   const codexAgents = join(distRoot, 'codex', 'agents');
@@ -659,12 +745,17 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
       `${target} license`,
     );
     const scripts = join(distRoot, target, 'effective-flow', 'scripts');
+    const graph = projectTargetGraph({
+      target,
+      sources: new Map(),
+      runtimeScriptFiles: RUNTIME_SCRIPT_FILES,
+    });
     assertSameMembers(
       readdirSync(scripts).filter((name) => name.endsWith('.mjs')),
-      RUNTIME_SCRIPT_FILES,
+      graph.runtimeScriptFiles,
       `${target} runtime scripts`,
     );
-    for (const file of RUNTIME_SCRIPT_FILES) {
+    for (const file of graph.runtimeScriptFiles) {
       const shipped = join(scripts, file);
       if (!lstatSync(shipped).isFile()) fail(`${target} is missing scripts/${file}`);
       assertSameFile(
@@ -694,6 +785,46 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
     const modelSelection = parseJson(selected.stdout.trim(), `${target} model selection`);
     if (selected.status !== 0 || !modelSelection.ok || modelSelection.data.tier !== 'standard') {
       fail(`${target} installed model selector did not resolve the standard analysis site`);
+    }
+    // Invariant: every portable flat site is executable through the shipped selector;
+    // neither the sites, owner, helper pair nor ownership row may leak to native packages.
+    const flatOwner = 'issue-buddy-flat-planning';
+    const expectedFlatTiers = {
+      context: 'standard',
+      reader: 'standard',
+      writer: 'standard',
+      judgment: 'deep',
+      analysis: 'deep',
+      score: 'deep',
+      'tie-rescore': 'deep',
+    };
+    const flatSites = modelContract.sites.filter(({ id }) => id.startsWith(`${flatOwner}/`));
+    assertSameMembers(
+      flatSites.map(({ id }) => id),
+      target === 'portable' ? Object.keys(expectedFlatTiers).map((id) => `${flatOwner}/${id}`) : [],
+      `${target} flat sites`,
+    );
+    const ownerPath = join(distRoot, target, 'effective-flow', 'shared', `${flatOwner}.md`);
+    if (existsSync(ownerPath) !== (target === 'portable'))
+      fail(`${target} flat owner applicability differs`);
+    for (const [id, tier] of Object.entries(expectedFlatTiers)) {
+      const selection = spawnSync(process.execPath, [modelHelper, 'select'], {
+        encoding: 'utf8',
+        input: JSON.stringify({ harness: 'codex', site: `${flatOwner}/${id}` }),
+      });
+      const envelope = parseJson(selection.stdout.trim(), `${target} flat site ${id}`);
+      if (
+        target === 'portable'
+          ? selection.status !== 0 || !envelope.ok || envelope.data.tier !== tier
+          : selection.status === 0 || envelope.ok
+      )
+        fail(`${target} flat site ${id} selection differs`);
+    }
+    if (target !== 'portable') {
+      for (const file of walkFiles(join(distRoot, target), (path) => /\.(?:md|toml)$/.test(path))) {
+        if (readFileSync(file, 'utf8').includes(flatOwner))
+          fail(`${target} leaked flat owner reference: ${file}`);
+      }
     }
     const missingProof = spawnSync(process.execPath, [modelHelper, 'verify'], {
       encoding: 'utf8',

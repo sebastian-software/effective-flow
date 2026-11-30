@@ -185,9 +185,14 @@ Before the question, scan the plan file and, on a first publication, the pull-re
 body rendered once under "Pull request shape", including its `Requirement` summary: run
 `node <skill-root>/scripts/plan-publication.mjs scan` with one JSON object on standard input —
 `cwd` the invocation checkout's root, `runState` `interactive`, `planFile` `P`, and on a first
-publication `title` and `body`. Pass that object through a here-document with a quoted delimiter
+publication `title` and `body`, with `firstPublication: true`. Pass that object through a here-document with a quoted delimiter
 (`<<'JSON'`) or a file, never inside `echo` or a double-quoted string. The script owns the finding
 classes and their confidence; this fragment lists none.
+
+For the first publication, the helper refuses closing keywords and derives `data.issueReference`
+from the scanned plan header. Append that exact non-null `Refs #<N>` line to the supplied body
+with two newlines, exactly as scanned; if null, keep the body unchanged. Retain `data.planSha256`
+to bind this result to the staged plan. A missing or malformed result stops publication.
 
 `data.blocking` and `data.acknowledgeable` are arrays of finding ids `<class>:<field>:<line>`. A
 high-confidence finding, listed in `blocking`, makes publication unavailable before the
@@ -226,6 +231,11 @@ declined.
 
 ### Temporary worktree
 
+```lazy-include
+worktree-conflict-stop
+when: the temporary worktree's `worktree path-resolve` returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run
+```
+
 Provision one Effective Flow-owned worktree under "Worktree execution" step 2 of the loaded
 `worktree-integration`, with its receipt and its lifecycle record, and with these differences
 only:
@@ -233,13 +243,15 @@ only:
 - **It is always a separate worktree, and it never switches a checkout.** `worktree.enabled: false`
   does not apply, because publication never switches, stages in, or commits in the invocation
   checkout. Under a harness-managed receipt (a Claude Code or Codex worktree session) it is a
-  **sibling**: one Effective Flow-owned worktree under the configured base directory of the
-  verified `RUNTIME_STATE_ROOT`, never nested inside the harness worktree, which is never switched.
+  **sibling**: one Effective Flow-owned worktree under the resolved base of the verified
+  `RUNTIME_STATE_ROOT`, never nested inside the harness worktree, which is never switched.
   This is a stated exception to the "Determine mode" rule that reuses a harness-managed checkout.
-- **Its path is distinct:** `BASE_DIR/REPO_NAME/<SESSION_ID>-plan-publication`, with step 2's
-  `REPO_NAME` (the basename of `RUNTIME_STATE_ROOT`, also under a harness receipt), so `{{SKILL:plan}}`
-  and `{{SKILL:apply}}` in one session never collide on `BASE_DIR/REPO_NAME/SESSION_ID`. The
-  caller's worktree-record exit self-check includes this path as the run's own.
+- **Its path is distinct:** step 2's `worktree path-resolve` and `worktree path-prepare` run with
+  purpose `plan-publication` and `cwd` `RUNTIME_STATE_ROOT`, also under a harness receipt, with
+  `worktree-conflict-stop` between them, so the
+  leaf is `<base>/<repo>/<SESSION_ID>-plan-publication` and `{{SKILL:plan}}` and `{{SKILL:apply}}`
+  in one session never collide on the delivery leaf. The caller's worktree-record exit self-check
+  includes this path as the run's own.
 - **Its receipt** is `effective-flow-created` with the calling workflow and purpose
   `plan-publication`. Its record, written with `worktree record-init`, carries the same workflow
   and branch policy `retain`, so the caller's self-check finds it by session and workflow.
@@ -290,6 +302,10 @@ exit `1` fails, and any other exit stops the run.
    naming `P`, or that entry plus the deletion (`D`) of `A`: that pair is the `A` → `P` rename. Any
    other path, a nonzero exit, or an empty staged diff stops before the commit. Record the
    staged-tree OID from `git -C <WORKTREE_PATH> write-tree` and the pre-commit `HEAD`.
+6. For a first publication, hash the exact plan blob at `<staged-tree OID>:<P>` with SHA-256
+   (read the bytes with `git cat-file blob`, not a text capture). If reading or hashing fails or
+   the digest differs from `data.planSha256`, stop before committing; rerun publication from the
+   content check instead of reusing consent for changed bytes.
 
 The invocation checkout keeps its state: the plan stays untracked there, and a revision's unstaged
 move back from the archive stays unstaged.
@@ -356,8 +372,9 @@ after a controlled stop, or to `failed` after an error, and retains the worktree
   draft prefix may precede it.
 - **Body at publication**, in `language.forge` and with no AI attribution: one sentence saying that
   the implementation follows as further commits on this branch, the plan path `P`, and the checked
-  `Requirement` summary. `{{SKILL:pr}}` places the marker line from `Plan marker:` as the body's own
-  line after that prose.
+  `Requirement` summary. A plan with an `**Issue:** #<N>` header adds the non-closing `Refs #<N>`
+  line from the content check, not a closing keyword. `{{SKILL:pr}}` places the marker line from
+  `Plan marker:` as the body's own line after that checked body.
 - **At delivery**, the implementing run's `{{SKILL:pr}}` derives the final title and body in its
   step 9 and keeps the marker line.
 - **Unattended Issue Buddy plans** get the same title and body shape, plus the recommended workflow

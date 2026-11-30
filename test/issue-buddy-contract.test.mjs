@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { extractFrontmatter, findAutomationEmissions } from '../build-lib.mjs';
+import {
+  collectIncludeNames,
+  collectSpawnSiteMarkers,
+  extractFrontmatter,
+  findAutomationEmissions,
+} from '../build-lib.mjs';
 import { ISSUE_BUDDY_OPERATIONS, SKIP_REASONS } from '../src/scripts/issue-buddy-core.mjs';
 
 const source = readFileSync(new URL('../src/tools/issue-buddy.md', import.meta.url), 'utf8');
@@ -18,6 +23,60 @@ const baseMoveFragment = readFileSync(
 const baseMoveProse = baseMoveFragment.replace(/\s+/g, ' ');
 const flat = (text) => text.replace(/\s+/g, ' ');
 const prose = flat(source);
+
+const flatPlanning = readFileSync(
+  new URL('../src/shared/issue-buddy-flat-planning.md', import.meta.url),
+  'utf8',
+);
+
+test('flat Phase 4 assigns every reachable unattended spawn site', () => {
+  const visited = new Set();
+  const reachable = [];
+  const visit = (file) => {
+    if (visited.has(file)) return;
+    visited.add(file);
+    const body = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    reachable.push(...collectSpawnSiteMarkers(body, { context: file }).map(({ id }) => id));
+    const { eager, lazy } = collectIncludeNames(body);
+    for (const name of new Set([...eager, ...lazy])) visit(`shared/${name}.md`);
+  };
+  visit('tools/plan.md');
+  visit('tools/plan-review.md');
+
+  const assigned = [...flatPlanning.matchAll(/^\| `([^`]+\/[^`]+)`\s*\|/gm)].map(
+    ([, site]) => site,
+  );
+  assert.deepEqual(assigned.sort(), reachable.sort());
+  assert.match(
+    flat(flatPlanning),
+    /reachable or has no assignment, return a constant `ABORT` before work/,
+  );
+});
+
+test('flat Phase 4 owns the repeated judgments, scored phases and one join per direct leaf', () => {
+  const contract = flat(flatPlanning);
+  assert.match(
+    contract,
+    /Judgment: continuation, gap, internal, first ladder, second ladder, deep/,
+  );
+  assert.match(
+    contract,
+    /Score after S-CLR\/S-RUL, S-BAT \(including the second round\), or S-DEC\/S-RRL/,
+  );
+  assert.match(
+    contract,
+    /One score-payload retry and one duplicate-rescore retry are the only retries/,
+  );
+  assert.match(contract, /join only that task on its wake/);
+  assert.match(contract, /sole write is its exact assigned, helper-guarded findings file/);
+  assert.match(contract, /Writers have no findings-file write/);
+  assert.match(
+    contract,
+    /parent does not read the checkpoint, findings, scores, plan, or trusted issue text/,
+  );
+  assert.match(contract, /Writer `ABORT` or ambiguous completion \| Join, do not replay/);
+  assert.match(contract, /Continue independent safe review; no approval from that judgment/);
+});
 
 function ordered(...fragments) {
   let position = -1;
@@ -55,7 +114,7 @@ test('Issue Buddy keeps the preflight order, a primary runtime root and its plan
     'Configuration and root.',
     'Hidden mode.',
     'Tracker.',
-    'GitHub origin.',
+    'Forge origin.',
     'Runtime safety.',
     'Migration.',
     'Pass record.',
@@ -90,8 +149,8 @@ test('Issue Buddy uses the actual helper operation set and exact phase payload s
   for (const operation of ISSUE_BUDDY_OPERATIONS) {
     assert.match(source, new RegExp(`\\b${operation}\\b`), `missing helper operation ${operation}`);
   }
-  assert.equal(SKIP_REASONS.length, 12);
-  assert.match(prose, /preserve its twelve skip reasons/);
+  assert.equal(SKIP_REASONS.length, 13);
+  assert.match(prose, /preserve its thirteen skip reasons/);
   assert.match(
     prose,
     /pass-collect` with exactly `\{cwd, passId, mode, baseBranch, planDir, branchPrefix, visibility: "standard", limits, repositoryVisibility, leftoverPlanFiles\}`/,
@@ -115,6 +174,25 @@ test('Issue Buddy uses the actual helper operation set and exact phase payload s
     prose,
     /Never read\/write cache, pass records, `pass\.lock`, planning claims, journal or trusted JSON directly/,
   );
+});
+
+test('Issue Buddy Phase 6 projects recorded verdicts to the three report fields without fingerprint', () => {
+  const phase = source.split(/^## Phase 6:.*$/m)[1]?.split(/^## /m)[0];
+  assert.ok(phase, 'missing Phase 6 report contract');
+  const reportProse = flat(phase);
+  const fields = reportProse.match(/`verdicts`[^.]*exactly `\{([^}]+)\}`/);
+  assert.ok(fields, 'missing exact verdict entry projection');
+  assert.deepEqual(
+    fields[1].split(',').map((field) => field.trim()),
+    ['issue', 'verdict', 'reason'],
+  );
+  const example = phase.match(/`(\[\{[^`]+\}\])`/);
+  assert.ok(example, 'missing JSON verdicts example');
+  const [entry] = JSON.parse(example[1]);
+  assert.deepEqual(Object.keys(entry).sort(), ['issue', 'reason', 'verdict']);
+  assert.ok(Number.isSafeInteger(entry.issue) && entry.issue > 0);
+  assert.equal(entry.verdict, 'not-ready');
+  assert.ok(entry.reason.length > 0);
 });
 
 test('Issue Buddy binds leftovers, readiness, nested planning and report state', () => {
@@ -151,6 +229,17 @@ test('Issue Buddy binds leftovers, readiness, nested planning and report state',
   assert.match(source, /Initial leftovers are bound by collection/);
   assert.doesNotMatch(source, /\`\`\`ask/);
   assert.match(prose, /never inline judgment\/planning or an issue retry/);
+});
+
+test('the readiness brief binds Reason to the resolved workflow language before spawn', () => {
+  const brief = source.match(
+    /## Phase 3: Readiness\n([\s\S]*?)<!-- spawn-site:issue-buddy\/readiness -->/,
+  );
+  assert.ok(brief, 'the pre-spawn readiness brief must exist');
+  assert.match(
+    flat(brief[1]),
+    /`Reason` text in English when resolved `language\.workflow` is `en`, or German when `de`; this is workflow output, not chat/,
+  );
 });
 
 // Invariant: the authority-holding pass passes no forge text. The helper derives title, commit

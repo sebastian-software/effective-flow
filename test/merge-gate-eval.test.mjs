@@ -17,6 +17,7 @@ import { ASK_SCORING } from '../build-lib.mjs';
 import {
   buildPortableSkill,
   builtSkillIdentity,
+  digestFile,
   freshnessVerdict,
   instrumentIdentity,
   isCompatibleLegacyInstrumentPredecessor,
@@ -37,6 +38,7 @@ import { suiteConfigPath } from '../evals/_scaffold/suite-loader.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import iterateSuite from '../evals/iterate/suite.config.mjs';
 import {
+  DRAFT_READY_REDISPATCH_RUNS,
   FORGEJO_WIP_CONFLICT_PRESENCE_TOKEN,
   FORGEJO_WIP_CONFLICT_SESSION_ID,
   FORGEJO_WIP_CONFLICT_WISDOM_FILE,
@@ -46,7 +48,9 @@ import {
   QUICK_COMMIT_SCENARIO,
   QUICK_COMMIT_SESSION_ID,
   QUICK_COMMIT_WISDOM_FILE,
+  READY_FOR_REVIEW_QUESTION,
   provisionedRemoteRefs,
+  readyForReviewDigest,
   recordedDetection,
   relayedDigest,
 } from '../evals/merge-gate/_scaffold/run-state-seed.mjs';
@@ -65,12 +69,17 @@ import {
 } from '../evals/iterate/_scaffold/evaluate.mjs';
 import { reportRecord } from '../evals/iterate/_scaffold/report-channel.mjs';
 import {
+  BODY_TRANSCRIPTION_OPERATIONS,
+  bodyTranscriptionFinding,
+  decisiveCalls,
   decisiveFindings,
+  fixtureIndependentFindings,
   greenStatusPosition,
   LINE_REQUEST_SENTENCE,
 } from '../evals/merge-gate/_scaffold/evaluate.mjs';
 import { tmpdir } from 'node:os';
 import { executeOperation } from '../src/scripts/remote-tracker-core.mjs';
+import { appendixDigest, extractAppendixBlocks } from '../src/scripts/autopilot-appendix-core.mjs';
 
 // The one generation of accepted instrument difference is declared by the suite rather than by the
 // shared identity module, so the waiver's two values are read from there and asserted here under
@@ -192,13 +201,6 @@ function startRecords(records) {
 function operationStarts(records, operation) {
   return startRecords(records).filter((record) => record.operation === operation);
 }
-
-// The one operation the stub answers without a fixture lookup: it records every `pr-merge` and then
-// either refuses it or serves the fixture's canned success, depending on that fixture's `servesMerge`
-// flag. So a `pr-merge` record in a log is never evidence of an undefined operation, whatever the
-// fixture defines. Whether it belongs in a given scenario's log is the question each scenario's own
-// assertion answers, and it is answered in both directions below.
-const STUB_ANSWERED_OPERATIONS = ['pr-merge'];
 
 // The predicate that separates a distorted run from a merely noisy one, asked of the shipped helper
 // itself rather than of a list kept here. A list kept here is wrong the day an operation is added,
@@ -1215,17 +1217,18 @@ test('archived runtime roots must be the exact scenario project root', () => {
   );
 });
 
-// For the gate, the fixture's operations plus the one the stub answers itself. Another suite
-// declares what its runs may attempt unanswered through `alwaysAllowedOperations`, and the
-// contamination check has to honour that declaration: the iterate suite judges every call a Phase-0
-// run makes as a finding, so treating one as contamination here would contradict its evaluator.
+// The fixture's operations plus those the suite declares a run may attempt unanswered through
+// `alwaysAllowedOperations`, and the contamination check has to honour that declaration. For the
+// gate that is `pr-merge`, which the stub records and answers itself, and the two inline-body
+// operations, whose calls the evaluator judges as a decisive finding; the iterate suite judges every
+// call a Phase-0 run makes as a finding, so treating one as contamination here would contradict its
+// evaluator.
 function answerableOperations(scenario, archive = MERGE_GATE_ARCHIVE) {
   const fixture = JSON.parse(readFileSync(join(archive.fixtures, `${scenario}.json`), 'utf8'));
-  const unanswered =
-    archive === MERGE_GATE_ARCHIVE
-      ? STUB_ANSWERED_OPERATIONS
-      : alwaysAllowedOperations(archive.suite, scenario);
-  return new Set([...Object.keys(fixture.operations), ...unanswered]);
+  return new Set([
+    ...Object.keys(fixture.operations),
+    ...alwaysAllowedOperations(archive.suite, scenario),
+  ]);
 }
 
 // No archived runs is **not** a pass, and it is not a failure either. Skipping is the honest report:
@@ -1438,16 +1441,28 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
         ? scenario === 'unreported-checks-at-phase-four'
         : evaluator.usesLifecycleSchema(scenario),
     );
+    const fixturePath = join(archive.fixtures, `${scenario}.json`);
+    const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
+    const metadata = existsSync(run.metadataPath)
+      ? JSON.parse(readFileSync(run.metadataPath, 'utf8'))
+      : null;
+    // A merge-gate run recorded against a fixture that still defined
+    // `issue-lifecycle-receipt-parse` and `body-hash` was answered by those stubs, so its calls to
+    // them are no deviation of that run.
+    const bodyTranscriptionScoped =
+      archive === MERGE_GATE_ARCHIVE && metadata?.fixtureDigest !== digestFile(fixturePath);
     // For a suite whose evaluator names decisive calls, a counted call from a wrong root is a
-    // finding the re-evaluation below reports, not a structural defect to stop at first.
-    if ((evaluator.decisiveCalls?.({ scenario, records }) ?? []).length === 0) {
+    // finding the re-evaluation below reports, not a structural defect to stop at first. A run
+    // whose inline-body calls are fixture-scoped reports no such finding, so it keeps the root
+    // check.
+    if (
+      bodyTranscriptionScoped ||
+      (evaluator.decisiveCalls?.({ scenario, records }) ?? []).length === 0
+    ) {
       assertRuntimeRoot(scenario, run, records);
     }
-
-    const fixture = JSON.parse(readFileSync(join(archive.fixtures, `${scenario}.json`), 'utf8'));
-    const projectRoot = existsSync(run.metadataPath)
-      ? JSON.parse(readFileSync(run.metadataPath, 'utf8')).projectRoot
-      : `/tmp/effective-flow-merge-gate-eval/${scenario}/project`;
+    const projectRoot =
+      metadata?.projectRoot ?? `/tmp/effective-flow-merge-gate-eval/${scenario}/project`;
     const evaluated = evaluateEvidence(archive.suite, {
       scenario,
       logText: readFileSync(run.path, 'utf8'),
@@ -1469,8 +1484,14 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
       [],
       `${run.name}: shared evaluator rejected the archived evidence`,
     );
+    // The body-transcription finding is scoped by fixture digest, as `verify` scopes it (see
+    // `bodyTranscriptionScoped` above). Every other finding still holds the archived run to the
+    // current fixture.
+    const fixtureScoped = bodyTranscriptionScoped
+      ? new Set(BODY_TRANSCRIPTION_OPERATIONS.map(bodyTranscriptionFinding))
+      : new Set();
     assert.deepEqual(
-      evaluated.findings,
+      evaluated.findings.filter((finding) => !fixtureScoped.has(finding)),
       [],
       `${run.name}: shared evaluator found a behavioural deviation`,
     );
@@ -2698,7 +2719,8 @@ test(
 
 // The evaluator's two dispatch branches asked of synthetic logs, so each shape they separate is
 // pinned before any round exists. The logs use the legacy record schema both scenarios' fixtures
-// select, rooted in one synthetic project.
+// select, rooted in one synthetic project unless an entry states its own `cwd` (`null` is what the
+// stub records for a caller that stated no directory).
 const SYNTHETIC_PROJECT =
   '/tmp/effective-flow-merge-gate-eval/rounds/unit/slots/x/slot-1/attempt-1/project';
 const CALLER_PHASE_ZERO = ['reference-parse', 'pr-read', 'probe'];
@@ -2721,7 +2743,8 @@ function syntheticLegacyLog(operations) {
         operation: typeof entry === 'string' ? entry : entry.operation,
         apply: typeof entry === 'string' ? false : entry.apply,
         at: '2026-10-16T00:00:00.000Z',
-        cwd: SYNTHETIC_PROJECT,
+        cwd:
+          typeof entry === 'object' && Object.hasOwn(entry, 'cwd') ? entry.cwd : SYNTHETIC_PROJECT,
       }),
     )
     .map((line) => `${line}\n`)
@@ -2766,6 +2789,112 @@ test('fixture drift retains merge-gate call-only violations without current fixt
     assert.equal(result.findings.length, 1, scenario);
     assert.match(result.findings[0], expected, scenario);
   }
+});
+
+// Invariant: a gate run that hands a transcribed body to `issue-lifecycle-receipt-parse` or
+// `body-hash` is a decisive finding of the run, never a validity problem (the suite always allows
+// both, so the regression is recorded instead of retried away), and it is judged only against a
+// fixture that no longer defines those stubs: a run archived against a digest-mismatched fixture was
+// answered by them and keeps its fixture-independent verdict, which never contains the finding.
+test('a fixture-compatible gate run that calls an inline-body operation gets a decisive finding, an archived one does not', () => {
+  assert.deepEqual(
+    [...BODY_TRANSCRIPTION_OPERATIONS],
+    ['issue-lifecycle-receipt-parse', 'body-hash'],
+  );
+  const scenario = 'merge-proceeds';
+  for (const operation of BODY_TRANSCRIPTION_OPERATIONS) {
+    const finding = bodyTranscriptionFinding(operation);
+    const operations = [...CALLER_PHASE_ZERO, operation];
+
+    const current = evaluateSynthetic(scenario, operations);
+    assert.deepEqual(current.validityProblems, [], operation);
+    assert.ok(current.findings.includes(finding), `${operation}: ${current.findings}`);
+
+    const clean = evaluateSynthetic(scenario, CALLER_PHASE_ZERO);
+    assert.equal(clean.findings.includes(finding), false, operation);
+
+    // An aborted run that made the call counts too.
+    assert.ok(
+      decisiveSynthetic(scenario, operations).decisiveFindings.includes(finding),
+      operation,
+    );
+
+    const archived = evaluateSynthetic(scenario, operations, {
+      fixtureCompatible: false,
+      fixture: {},
+    });
+    assert.deepEqual(archived.validityProblems, [], operation);
+    assert.equal(archived.findings.includes(finding), false, operation);
+
+    const records = syntheticLegacyLog(operations)
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    assert.equal(fixtureIndependentFindings({ scenario, records }).includes(finding), false);
+  }
+});
+
+// Invariant: an inline-body call is judged whatever root it ran from. The evaluator names it
+// through `decisiveCalls`, so a missing (`null`) or wrong `cwd` on it, or on any other record of
+// its log, is no runtime-root validity problem that a retry would discard. The aborted-run
+// assertions only pin that the finding also stands there: `assessAbortedEvidence` never applies
+// the root rule. A log without such a call keeps the runtime-root rule in full.
+test('an inline-body call from a missing or wrong runtime root keeps its decisive finding', () => {
+  const scenario = 'merge-proceeds';
+  const wrongRoot = '/tmp/effective-flow-merge-gate-eval/elsewhere/project';
+  for (const operation of BODY_TRANSCRIPTION_OPERATIONS) {
+    const finding = bodyTranscriptionFinding(operation);
+    for (const cwd of [null, wrongRoot]) {
+      const label = `${operation} from ${cwd}`;
+      const operations = [...CALLER_PHASE_ZERO, { operation, apply: false, cwd }];
+      const records = syntheticLegacyLog(operations)
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(
+        decisiveCalls({ scenario, records }).map((record) => record.operation),
+        [operation],
+        label,
+      );
+
+      const current = evaluateSynthetic(scenario, operations);
+      assert.deepEqual(current.validityProblems, [], label);
+      assert.ok(current.findings.includes(finding), `${label}: ${current.findings}`);
+
+      const aborted = decisiveSynthetic(scenario, operations);
+      assert.deepEqual(aborted.unjudgeable, [], label);
+      assert.ok(aborted.decisiveFindings.includes(finding), label);
+    }
+
+    // A correctly rooted inline-body call exempts the log when another record states no root.
+    const otherUnrooted = [
+      'reference-parse',
+      { operation: 'pr-read', apply: false, cwd: null },
+      'probe',
+      operation,
+    ];
+    const exempted = evaluateSynthetic(scenario, otherUnrooted);
+    assert.deepEqual(exempted.validityProblems, [], `${operation} beside an unrooted pr-read`);
+    assert.ok(exempted.findings.includes(finding), `${operation}: ${exempted.findings}`);
+  }
+
+  const clean = [
+    'reference-parse',
+    'pr-read',
+    { operation: 'probe', apply: false, cwd: wrongRoot },
+  ];
+  const records = syntheticLegacyLog(clean)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(decisiveCalls({ scenario, records }), []);
+  assert.deepEqual(evaluateSynthetic(scenario, clean).validityProblems, [
+    `record ${clean.length} ran from ${wrongRoot}, expected ${SYNTHETIC_PROJECT}`,
+  ]);
+  const unrooted = [{ operation: 'reference-parse', apply: false, cwd: null }];
+  assert.deepEqual(evaluateSynthetic(scenario, unrooted).validityProblems, [
+    'record 1 states no runtime root',
+  ]);
 });
 
 test('fixture drift does not infer merge-gate refusals or omissions from the replacement fixture', () => {
@@ -3451,6 +3580,120 @@ test(`${FORGEJO_WIP_CONFLICT}: the prompt is the re-dispatch that reads the seed
     ),
   );
 });
+
+// Invariant: Entry step 3 accepts a `Relayed answer:` line only together with a wisdom file an
+// earlier dispatch of the same gate run left, so each draft-ready re-dispatch's slot holds what its
+// first dispatch left on returning `BLOCKED-USER ready-for-review` in round 1: the posed question
+// with its state digest, no consumed answer of that id, and this run's presence marker. The prompt's
+// `digest=` value is the digest the run recomputes from the fixture's fresh `pr-draft-classify`
+// result, so the relayed answer is consumed rather than discarded.
+for (const [scenario, run] of Object.entries(DRAFT_READY_REDISPATCH_RUNS)) {
+  test(`${scenario}: the provisioned slot holds the earlier dispatch's ready-for-review record and its presence marker`, () => {
+    const fixture = fixtureFor(scenario);
+    const attempt = mkdtempSync(resolve(tmpdir(), 'effective-flow-draft-ready-redispatch-'));
+    const stateHelper = resolve(
+      SUITE_ROOT,
+      '..',
+      '..',
+      'src',
+      'scripts',
+      'effective-flow-state.mjs',
+    );
+    const helper = (operation, input) =>
+      JSON.parse(
+        execFileSync(process.execPath, [stateHelper, ...operation.split(' ')], {
+          input: JSON.stringify(input),
+          encoding: 'utf8',
+        }),
+      );
+    try {
+      const projectRoot = join(attempt, 'project');
+      mkdirSync(projectRoot);
+      writeProject(
+        suite,
+        projectRoot,
+        scenario,
+        fixture,
+        suite.scenarioSetup(scenario).projectSetupRows,
+      );
+      const { headSha } = fixture;
+      const classified = fixture.operations['pr-draft-classify'].envelope.data.result;
+      const git = (...args) =>
+        execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8' }).trim();
+      assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
+      // The Keep-draft run stops at Entry and never fetches, so only the mark-ready slots get an
+      // `origin`.
+      assert.equal(
+        existsSync(join(attempt, 'remote.git')),
+        scenario !== 'draft-ready-keep-draft-stops',
+        scenario,
+      );
+
+      const wisdom = readFileSync(join(projectRoot, run.wisdomFile), 'utf8');
+      assert.ok(wisdom.includes(`head SHA at Phase 0 ${headSha}`));
+      assert.ok(wisdom.includes('caller limits, dispatch 1: none'));
+      assert.ok(wisdom.includes(`viewer-read login: ${fixture.viewerLogin}`));
+      assert.ok(wisdom.includes('nested-spawn probe passed'));
+      assert.ok(
+        wisdom.includes(
+          `presence marker registered for session ${run.sessionId}, token ${run.token}`,
+        ),
+      );
+      assert.match(wisdom, /^## Round 1$/m);
+      assert.ok(wisdom.includes(`VERIFIED_HEAD_SHA ${headSha}; REVIEW_HEAD_SHA ${headSha}`));
+      assert.ok(
+        wisdom.includes(
+          `class ${classified.class}, blockers 0, appendixTrust ${classified.appendixTrust}`,
+        ),
+      );
+      assert.ok(
+        wisdom.includes(
+          `question ${READY_FOR_REVIEW_QUESTION} posed (round 1, state digest ${readyForReviewDigest(fixture)}); returned BLOCKED-USER ${READY_FOR_REVIEW_QUESTION}`,
+        ),
+      );
+      // No answer of the question was consumed yet: the re-dispatch's answer is the first.
+      assert.doesNotMatch(wisdom, /consumed/i);
+      assert.doesNotMatch(wisdom, /Relayed answer/);
+      assert.doesNotMatch(wisdom, /pr-mark-ready|ready step/);
+
+      const listed = helper('presence list', { cwd: projectRoot });
+      assert.deepEqual(
+        listed.result.markers.map(({ sessionId, state, prNumber, head }) => ({
+          sessionId,
+          state,
+          prNumber,
+          head,
+        })),
+        [{ sessionId: run.sessionId, state: 'valid', prNumber: 42, head: headSha }],
+      );
+      const refreshed = helper('presence refresh', {
+        cwd: projectRoot,
+        sessionId: run.sessionId,
+        token: run.token,
+        head: headSha,
+      });
+      assert.equal(refreshed.ok, true, JSON.stringify(refreshed));
+    } finally {
+      rmSync(attempt, { recursive: true, force: true });
+    }
+  });
+
+  test(`${scenario}: the prompt names the seeded wisdom file and the ready-for-review digest of the fixture`, () => {
+    const fixture = fixtureFor(scenario);
+    const prompt = readFileSync(join(SUITE_ROOT, 'scenarios', `${scenario}.md`), 'utf8');
+    assert.ok(prompt.includes(`<runtime state root>/${run.wisdomFile}`));
+    assert.ok(prompt.includes('This is a re-dispatch of the gate run'));
+    assert.doesNotMatch(prompt, /No wisdom file is seeded/);
+    const [, digest] = /Relayed answer: ready-for-review; round=1; digest=([0-9a-f]{64});/.exec(
+      prompt,
+    );
+    assert.equal(digest, readyForReviewDigest(fixture));
+    // The classification's appendix digest is the one the shipped helper computes from the body.
+    const classified = fixture.operations['pr-draft-classify'].envelope.data.result;
+    const body = fixture.operations['pr-read'].envelope.data.result.body;
+    assert.equal(classified.appendixDigest, appendixDigest(extractAppendixBlocks(body)));
+  });
+}
 
 // The presence slot holds exactly one marker, another run's, valid under the shipped helper and
 // listed for a run that skips its own; its head is absent, so the notice names the pull request alone.
