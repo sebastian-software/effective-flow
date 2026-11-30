@@ -19812,7 +19812,10 @@ test('pr-issue-references: a default-branch base uses GitHub closing links of th
     { reference: 'other/x#3', source: 'forge-link', reason: 'cross-repository' },
   ]);
   const graphql = runner.calls.find((call) => call.args.includes('graphql'));
-  assert.match(JSON.parse(graphql.stdin).query, /closingIssuesReferences\(first:50\)/);
+  assert.match(
+    JSON.parse(graphql.stdin).query,
+    /closingIssuesReferences\(first:50,includeClosed:true\)/,
+  );
   assert.match(JSON.parse(graphql.stdin).query, /defaultBranchRef\{name\}/);
   for (const key of runner.keys()) assert.doesNotMatch(key, /comments|reviews|timeline|search/);
   assert.equal(envelope.data.commands.length, runner.calls.length);

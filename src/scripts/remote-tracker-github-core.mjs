@@ -495,9 +495,9 @@ export function buildGithubReviewThreadCommentsPlan(repository, threadId, cursor
 // The forge-native closing references of a pull request and the repository's default branch in
 // one read, for `pr-issue-references`: GitHub links `closingIssuesReferences` only for a pull
 // request against the default branch, so the core compares the two before it uses the list.
-// `first:50` bounds the list; the core reads `totalCount` to name a cut.
+// `includeClosed:true` keeps an issue its pull request already auto-closed (the field defaults to open issues only); `first:50` bounds the list; the core reads `totalCount` to name a cut.
 export const PR_CLOSING_REFERENCES_LIMIT = 50;
-const PR_CLOSING_ISSUES_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name} pullRequest(number:$number){baseRefName closingIssuesReferences(first:${PR_CLOSING_REFERENCES_LIMIT}){totalCount nodes{number repository{nameWithOwner}}}}}}`;
+const PR_CLOSING_ISSUES_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name} pullRequest(number:$number){baseRefName closingIssuesReferences(first:${PR_CLOSING_REFERENCES_LIMIT},includeClosed:true){totalCount nodes{number repository{nameWithOwner}}}}}}`;
 
 export function buildGithubCommandPlan(operation, input, repository) {
   const { owner, repository: repo } = repository;
