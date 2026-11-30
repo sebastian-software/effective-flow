@@ -1532,7 +1532,7 @@ function prReference(pr, issue, repository, headRef) {
   // optional whitespace groups are adjacent, so no whitespace run splits between two quantifiers.
   const separator = String.raw`\s*(?:,\s*(?:and\b\s*)?|and\b\s*)`;
   const pattern = new RegExp(
-    String.raw`\b(?:ref(?:s|erences)?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*(?::\s*)?` +
+    String.raw`(?<![\w./:-])(?:ref(?:s|erences)?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*(?::\s*)?` +
       `(?:${reference('[1-9]\\d{0,9}')}${separator}){0,9}${reference(issue)}`,
     'i',
   );

@@ -1645,6 +1645,19 @@ test('a mentioning pull request leaves an orphan plan branch recoverable', async
   assert.deepEqual(linked.authorizedRecovery, []);
 });
 
+// Invariant: a linking keyword inside a repository slug or URL (`other/bug-fixes#1`) is no link.
+test('a keyword inside a foreign repository name does not cover the issue', async (t) => {
+  for (const overrides of [
+    { title: 'see other/references#1' },
+    { body: 'depends on other/bug-fixes#1' },
+    { body: 'https://example.org/other/closes#1' },
+  ]) {
+    const f = await fixture(t, { pulls: [foreignPull(overrides)] });
+    const c = await collected(f);
+    assert.deepEqual(c.skipped, []);
+  }
+});
+
 // Invariant: a refused (403) author permission is its own skip reason, never trust; a collaborator
 // the forge does not know (404, TARGET_NOT_FOUND) and any other failure stay `untrusted-author`.
 test('a Forgejo 403 author is author-permission-unreadable, a 404 author untrusted', async (t) => {
