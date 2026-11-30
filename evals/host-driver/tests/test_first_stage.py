@@ -1223,6 +1223,12 @@ class FirstStageAuthentication(unittest.TestCase):
         self.assertFalse(summary['stageCompleted'])
 
     def test_original_coordinator_exclusive_namespace_allows_only_one_winner(self):
+        import time
+        from liveness_wait import (
+            CASE_TIMEOUT_SECONDS, TEARDOWN_MARGIN_SECONDS, remaining_seconds, wait_until,
+        )
+
+        case_deadline = time.monotonic() + CASE_TIMEOUT_SECONDS - TEARDOWN_MARGIN_SECONDS
         context = self.f.validate()
         spec = importlib.util.spec_from_file_location('d3_namespace_coordinator', self.f.driver / 'run-cohorts.py')
         coordinator = importlib.util.module_from_spec(spec)
@@ -1246,7 +1252,9 @@ class FirstStageAuthentication(unittest.TestCase):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 futures = [pool.submit(attempt) for _ in range(2)]
                 for future in futures:
-                    future.result(timeout=10)
+                    wait_until(future.done, 'namespace coordinator attempt completed',
+                               backstop=remaining_seconds(case_deadline), deadline=case_deadline)
+                    future.result()
         try:
             self.assertEqual(len(winners), 1)
             self.assertEqual(len(refusals), 1)

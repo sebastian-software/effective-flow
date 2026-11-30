@@ -162,6 +162,9 @@ observed in the wisdom file first.
    "Conflict validation mode". A modified path the record does not name and justify, a failing
    verdict from either role, a verification that executed **no** check at all, or a stop that
    section's classification names ends this step as a stop that commits nothing.
+   If the existing check data reports every failing check as `TIMEOUT`, or its decisive diagnostic
+   shows only timeouts the role cannot attribute, say that a fresh `effective-flow merge-gate <PR>`
+   re-validates from scratch and may pass.
    <!-- spawn-site:merge-gate-conflict-resolution/verification -->
 5. **Review the staged merge, third**, per that contract. A review that does not pass ends this
    step as a stop that commits nothing.

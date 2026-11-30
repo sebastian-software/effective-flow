@@ -86,15 +86,23 @@ function describeChild({ code, signal, error, stderr }) {
 // sleeps. Alone in a two-CPU container the run takes 110–120 s, 79 s of it in the builds; shared
 // CI runners took 64–113 s at 15 scenarios, one of them overlaid, and timed out at 120 s at 17,
 // three overlaid. At 30 scenarios, six overlaid, it took 146 s alone and passed in 240 s beside
-// the rest of `pnpm test`. On 2026-11-28, under heavier full-suite load in the T3 project
-// container, two runs failed at 215 s and 311 s with at least five publications still ahead. Their
-// worst case, about 400 s, is a projection from those two failed runs, not a full measurement. The
-// limit is `max(360 s, perUnit × (scenarios + 4 × overlaid))`: the weight 4 comes from the "about
-// five times" cost above, and perUnit is that 400 s over today's weighted count of 54 (30 + 4 × 6),
-// times a safety factor of 1.5, so about 11 s and 594 s in all. A discovery failure falls back to
-// the 360 s floor so the file still loads; corpus parity has its own test.
+// the rest of `pnpm test`. In #886, two heavier full-suite runs on 2026-11-28 failed at 215 s
+// and 311 s with at least five publications still ahead; their projected 400 s worst case gave
+// an 11 s coefficient and a 594 s limit, which acceptance 01 for #747 also exceeded.
+// A completed #747 probe on 2026-11-29 (22:59:28–23:25:14 MEZ) changed only the outer cap
+// and added marker timings, alongside parallel `pnpm test` and 12 stressors. It measured
+// 1543.721 s at load1 mean 44.68, peak 47.64 (308 samples).
+// The limit is `max(360 s, perUnit × (scenarios + 4 × overlaid))`: the weight 4 comes from the
+// "about five times" cost above. Divide the completed 1543721 ms by the measured weighted count
+// of 54 (30 + 4 × 6), multiply by 1.5, take ceil, then round up to the nearest 1000 ms: 43000 ms
+// per unit, currently 2322 s total. Publication markers stayed below 80% of their 180 s budget
+// (longest: paused-old-renamed, 109.161 s); markers using the default 60 s peaked at 0.705 s,
+// so marker budgets are unchanged. This calibration is not acceptance; unknown-start calibration
+// and the 20-run acceptance remain outstanding (see the host-driver test profile guide).
+// A discovery failure falls back to the 360 s floor so the file still loads; corpus parity has
+// its own test.
 const LIFECYCLE_FLOOR_MS = 360_000;
-const LIFECYCLE_MS_PER_WEIGHTED_SCENARIO = 11_000;
+const LIFECYCLE_MS_PER_WEIGHTED_SCENARIO = 43_000;
 const OVERLAY_EXTRA_WEIGHT = 4;
 function lifecycleTimeoutMs() {
   let weighted;

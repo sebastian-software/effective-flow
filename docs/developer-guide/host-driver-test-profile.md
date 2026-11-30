@@ -302,7 +302,8 @@ to check that a stall is reported with the producers' liveness, not as a pass cr
 
 The composed child prints one stderr line prefixed `composed-phase-timing: ` with the cumulative
 elapsed seconds at the end of each phase (setup, starts, recovery, ready, context, closures,
-batchTwo, summary, teardown) and `headroomSeconds` to the 120 s or 180 s inner timeout. The parent
+batchTwo, summary, teardown) and `headroomSeconds` to the 120 s (unknown start) or 300 s
+(recovery) inner timeout. The parent
 forwards that line on success; on failure it is part of the child's captured output. Use it to read
 phase timings and the remaining headroom under load.
 
@@ -312,3 +313,93 @@ phase timings and the remaining headroom under load.
 arrival-skew failure: its cProfile overhead (about 4x in-process time) reproduced the failing
 `(6, 0)` result described in "Profile method". It is not a reproduction of the `compute()`
 timeout, because cProfile slows only in-process Python and not the node `compute()` subprocess.
+
+## Host-Driver 150 s calibration for #747 (2026-11-29)
+
+This calibration records timeout evidence for issue
+[#747](https://github.com/sebastian-software/effective-flow/issues/747). It ran at base
+`cc3ea4d1` with the focused command `node --test test/host-driver.test.mjs
+test/merge-gate-eval-round-lifecycle.test.mjs`, alongside a weighted `pnpm test` in a separate
+checkout. Eight local busy loops supplied host load, and `/proc/loadavg` was sampled every 5 s.
+Across 481 samples around the invocation, `load1` had a mean of 37.52 and a peak of 51.34.
+Both runner phases reached their 2,400 s deadline. They are right-censored observations, not
+counted acceptance runs; no lifecycle or per-marker timings are available for them.
+
+Two Host-Driver cases hit the 150 s Python timeout. The measurements below are from completed
+repeats with a temporary 360 s cap:
+
+| FirstStageAuthentication case                                             | Wall time | Load mean | Load peak | Python / Node |
+| ------------------------------------------------------------------------- | --------: | --------: | --------: | ------------: |
+| `test_seal_native_findings_and_unknown_cleanup_block_the_next_submit`     | 223.380 s |     46.60 |     51.00 |   340 / 370 s |
+| `test_stage_five_clean_synthetic_seals_stop_with_partial_acceptance_only` | 139.993 s |     47.44 |     49.38 |   210 / 240 s |
+
+The budget rule is `W + max(30 s, 0.5W)`, rounded up to the next 10 s, where `W` is the
+uncensored wall time. A right-censored run records its lower-bound duration and censoring deadline;
+it must not be treated as a completed measurement or a pass. Issue
+[#886](https://github.com/sebastian-software/effective-flow/issues/886) introduced corpus weighting
+and changed the failing lifecycle markers. Its 400 s projection from censored 215 s and 311 s
+runs yielded the former 594 s outer limit; it was not a measured worst case.
+
+The concurrent full-suite run also exposed
+`test_original_coordinator_exclusive_namespace_allows_only_one_winner` at
+`Future.result(timeout=10)`. The whole Python test took 33.279 s, while the fixture wait itself is
+right-censored at 10 s. A later standalone runner diagnostic with eight stressors and no parallel
+full suite observed waits of 5.564 s and then 0.0 s. That diagnostic is not calibration evidence.
+The test now polls future completion within the existing case deadline and calls `result()`
+after completion to propagate worker errors.
+
+The first acceptance attempt ran from 21:33:44 to 22:05:32 MEZ on 2026-11-29 alongside
+`pnpm test`. The 380 host samples had a load1 mean of 47.20 and a peak of 60.07. Of 172 tests,
+169 passed, two composed cases failed their fixture deadlines, and the lifecycle case timed
+out at its 594 s configured limit. Both extended Python cases and the coordinator fixture
+case passed. The concurrent suite on the base revision also recorded unrelated test failures.
+
+- Recovery reached the 150 s shared wait cap pending five authenticated refusals. With
+  temporary caps, its completed work phase took 174.961 s under parallel `pnpm test` and
+  eight busy loops (load1 mean 18.64, peak 21.70). Applying the budget rule yields a 270 s
+  effective wait, a 300 s inner subprocess timeout with teardown margin, and 330 / 360 s
+  Python / Node ceilings. The test-only nested backstops rise with the inner limit.
+- Unknown start reached its 90 s shared wait cap before all six workers were ready. A
+  temporary 330 s inner cap still hit the shared deadline waiting for overlapping startup
+  recovery claims. This result is censored and does not establish a new budget.
+- The lifecycle case completed a later single-case probe in 380.107 s at lower load. The
+  timeout at 594 s remains censored.
+
+### Completed lifecycle calibration
+
+A subsequent single-case probe completed from 22:59:28 to 23:25:14 MEZ on 2026-11-29,
+alongside parallel `pnpm test` and 12 stressors. It temporarily raised only the outer cap and
+added per-marker timing diagnostics; marker and publication-lock budgets stayed unchanged.
+The lifecycle test took 1,543.721 s. The 308 host samples within that interval give a `load1`
+mean of 44.68 and a peak of 47.64. The probe recorded the individual marker timings in TAP.
+
+Retain the corpus rule `max(360 s, perUnit × (scenarios + 4 × overlaid))`. For the measured
+weighted count of 54 (30 scenarios plus four extra units for each of six overlays), use
+`ceil((1543721 / 54) × 1.5)`, rounded up to the nearest 1,000 ms: **43,000 ms per weighted
+scenario**, currently **2,322 s total**. This replaces the projection with a completed measurement
+and preserves the 360 s floor and overlay weighting.
+
+The longest publication marker was `paused-old-renamed` at 109.161 s; all publication markers
+remained below 80% of the existing 180 s budget. Markers using the default 60 s
+budget peaked at 0.705 s. Keep both marker budgets unchanged. This instrumented calibration
+probe does not count toward acceptance. Unknown-start calibration still needs an uncensored
+completion before a replacement budget can be derived; the composed case and acceptance remain
+outstanding.
+
+The bounded repeat ran from 23:29:06 to 23:51:12 MEZ on 2026-11-29. All 172 tests passed.
+The lifecycle case took 408.252 s. The 258 host samples had a `load1` mean of 15.60 and a
+peak of 25.11. The parallel suite finished at 23:46:09 MEZ, leaving the last 5 min 3 s
+without the required overlap. The unknown-start case used 78.648 s of its 90 s effective
+wait deadline (87.4%, above the plan's 80% threshold). This repeat does not qualify for
+acceptance. The bounded correction attempt ends here, with zero qualifying passes.
+
+The required 20-run acceptance measurement remains outstanding. Record it in batches as follows:
+
+1. Record start and end timestamps in `Europe/Berlin` (MEZ or MESZ as applicable), the batch's
+   explicit parallel phase, and the exact base revision and command.
+2. Record `load1` mean and peak from 5 s host samples, the run status, every failure, and whether
+   the run was right-censored. Keep the censoring deadline and lower bound for censored runs.
+3. Discard a run from the acceptance count when it is below the required load target; retain it in
+   the log with the reason. Do not replace a discarded or censored run with an inferred pass.
+4. Continue until 20 qualifying runs have complete results, then report the batch totals and all
+   failures. Until then, state acceptance as outstanding.
