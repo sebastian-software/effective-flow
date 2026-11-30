@@ -1,0 +1,73 @@
+name: Shard timing
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == 1 }}
+
+jobs:
+  shard-timing:
+    name: Shard timing (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+
+      - name: Measure unit-test shard
+        run: |
+          reporter="$RUNNER_TEMP/shard-timing-reporter.mjs"
+          cat > "$reporter" <<'REPORTER'
+          import { posix as path } from 'node:path';
+          import { performance } from 'node:perf_hooks';
+
+          const relativeFile = (file) => file ? path.relative(process.env.GITHUB_WORKSPACE, file) : null;
+          const line = (record) => 'SHARD-TIMING ' + JSON.stringify(record) + '\n';
+
+          export default async function* shardTiming(events) {
+            const firstSeen = new Map();
+
+            for await (const { type, data } of events) {
+              const now = performance.now();
+              const file = relativeFile(data.entryFile ?? data.file);
+              const started = firstSeen.get(file);
+
+              if (type === 'test:summary') {
+                const seconds = data.duration_ms / 1000;
+                if (data.file === undefined) {
+                  yield line({ kind: 'shard', seconds });
+                } else {
+                  yield line({
+                    kind: 'file',
+                    file,
+                    seconds,
+                    observedSpanSeconds: started === undefined ? null : (now - started) / 1000,
+                  });
+                  firstSeen.delete(file);
+                }
+              } else {
+                if (file && started === undefined) firstSeen.set(file, now);
+                if (type === 'test:fail') yield line({ kind: 'fail', file, name: data.name });
+              }
+            }
+          }
+          REPORTER
+          pnpm test:shard ${{ matrix.shard }}/3 --test-concurrency=4 --test-reporter="$reporter"
