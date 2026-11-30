@@ -1,6 +1,6 @@
 ---
 description: "Reads a review report file, evaluates developer notes, hands rejected findings as decision candidates to the central effective-product skill (ADR only for a permanent decision) and delegates implementable findings in parallel to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}} or {{SKILL:docs}}."
-contextBudget: 1072
+contextBudget: 1082
 ---
 
 # Effective Flow Apply Review
@@ -96,7 +96,7 @@ Right at the start of Phase 1 (after a successful report classification), create
 - **Per-finding tasks:**
   - `in_progress`: as soon as the pre-analysis for this finding starts in Phase 4.1.
   - `completed`: as soon as the delegation in Phase 4.3 reports `DONE` for this finding.
-  - **On `ABORT` in Phase 4.1 or 4.3:** set to `completed` anyway (an open task line would block the list), but extend the subject with `[failed]` so the user recognizes the status.
+  - **On generic `ABORT` in Phase 4.1 or 4.3 (excluding `ABORT: waiting for capacity`):** set to `completed` anyway (an open task line would block the list), but extend the subject with `[failed]` so the user recognizes the status.
 - **On an early overall abort** (e.g. no implementable findings in Phase 1, report not found): set all still-open `pending` and `in_progress` tasks to `completed` and extend their subjects with `[aborted]` before the skill ends with `DONE`.
 
 ### Important
@@ -479,16 +479,28 @@ Example (across actions) with five findings over multiple actions:
      modes keep phase fallback; partial/failed findings, questions, recovery resumes and new attempts
      keep their existing authority and completion rules, never using progress as terminal evidence.
 3. Check each sub-agent for `DONE` or `ABORT`.
-4. On `ABORT`:
-   - inform the user, mark the finding as `failed (delegation)` in the wisdom file.
-   - **Before the next finding of the same component:** check via `git status` whether the working tree is clean. If uncommitted changes are present (a half-finished file from the aborted finding), clean the working tree per the `stashPolicy` fixed in Phase 2 before the next finding starts — otherwise it works on an inconsistent state:
-     - `interactive` → ask the user whether to stash or discard the changes.
-     - `keep` and `apply` → stash with the finding ID (`git stash push -m "apply-review abort R-XXXXXXX"`); `apply` makes no sense here, since this is about cleaning up before the next finding, and is therefore treated like `keep`.
-     - `discard` → discard the changes.
+4. Read `ABORT: waiting for capacity` before generic `ABORT` handling: follow
+   `shared/capacity-refusal-retry.md`, preserve the checkout and `active` records, retain wisdom
+   and unfinished tasks, and relay the child's exact invocation, `Capacity resume:` and last
+   `Capacity wait:` line. Start no next finding, integration or later phase; await already-started
+   components without cleanup, then return `ABORT: waiting for capacity` to apply.
 
-     In every case, stash with the finding ID in the message so that Phase 6 can assign the stash.
+```lazy-include
+capacity-refusal-retry
+when: a child returns `ABORT: waiting for capacity`
+```
 
-   - Continue with the next finding within the same component. Other components keep running independently.
+On generic `ABORT`:
+
+- inform the user, mark the finding as `failed (delegation)` in the wisdom file.
+- **Before the next finding of the same component:** check via `git status` whether the working tree is clean. If uncommitted changes are present (a half-finished file from the aborted finding), clean the working tree per the `stashPolicy` fixed in Phase 2 before the next finding starts — otherwise it works on an inconsistent state:
+  - `interactive` → ask the user whether to stash or discard the changes.
+  - `keep` and `apply` → stash with the finding ID (`git stash push -m "apply-review abort R-XXXXXXX"`); `apply` makes no sense here, since this is about cleaning up before the next finding, and is therefore treated like `keep`.
+  - `discard` → discard the changes.
+
+  In every case, stash with the finding ID in the message so that Phase 6 can assign the stash.
+
+- Continue with the next finding within the same component. Other components keep running independently.
 
 5. Give the user a status update after each completed component with the result per finding.
 6. **Synchronization barrier before Phase 5:** start Phase 5 only when **all** delegation sub-agents started in Phase 4.3 have delivered a final status (`DONE` or `ABORT`).
