@@ -53,14 +53,49 @@ a `--` separator: pnpm forwards `--` to the script, and the shard runner rejects
 outside its allowlist (`--test-concurrency`, `--test-reporter`).
 
 `scripts/shard-tests.mjs` discovers the same files as a bare `node --test` on Node 24 and assigns
-them by runtime from the checked-in table `scripts/shard-weights.json` (wall time in seconds per
-file). Because `node --test` starts its files in alphabetical order, the script simulates each
-shard's run on the concurrency slots and places files heaviest first on the shard whose simulated
-finish time is lowest after adding the file; `--list` prints each shard's files, summed weight and simulated duration. A
-file missing from the table gets a default weight, so a new test file never breaks CI; a table
-entry whose file no longer exists fails `test/shard-tests.test.mjs`. Refresh the table with
-`node scripts/shard-tests.mjs --measure` on a CI runner after larger test moves or when the shard
-durations drift apart.
+them using `scripts/shard-weights.json`. Each weight is the time a file occupies one of four
+concurrent slots on a CI runner, in seconds. The script simulates each shard in Node's file order
+and assigns the heaviest files first. Use `--list` to see the assignment and simulated durations.
+New files use a 5 s default. A table entry for a removed file fails `test/shard-tests.test.mjs`.
+
+To refresh the table, open a temporary draft PR with a separate `pull_request` workflow. Copy the
+checkout, Node 24, pnpm and install steps from the unit-test job. Set `permissions: { contents: read }`,
+use matrix shards `[1, 2, 3]` with `fail-fast: false`, and pin checkout's `ref` to the source commit
+being measured. This keeps the temporary workflow out of the workflow inventory the tests inspect.
+Write the following reporter to `$RUNNER_TEMP/shard-timing-reporter.mjs` with a quoted heredoc,
+then run `pnpm test:shard ${{ matrix.shard }}/3 --test-concurrency=4 --test-reporter="$RUNNER_TEMP/shard-timing-reporter.mjs"`.
+
+```js
+import { posix as path } from 'node:path';
+
+const relativeFile = (file) => file ? path.relative(process.cwd(), file) : null;
+const line = (record) => 'SHARD-TIMING ' + JSON.stringify(record) + '\n';
+
+export default async function* shardTiming(events) {
+  for await (const { type, data } of events) {
+    const file = relativeFile(data.entryFile ?? data.file);
+
+    if (type === 'test:summary' && data.file === undefined) {
+      yield line({ kind: 'shard', seconds: data.duration_ms / 1000 });
+    } else if (type === 'test:complete' && data.nesting === 0 &&
+               typeof data.name === 'string' && path.resolve(data.name) === data.file) {
+      // The parent measures the entire file process, including files with no tests.
+      yield line({ kind: 'file', file, seconds: data.details.duration_ms / 1000 });
+    } else if (type === 'test:fail') {
+      yield line({ kind: 'fail', file, name: data.name });
+    }
+  }
+}
+```
+
+Run the timing workflow twice. Collect the `kind: file` records from successful jobs and verify
+coverage against the three shard listings. Average the two observations per file, round to one
+decimal place, and write the sorted JSON table. Use `kind: shard` to check the simulation against
+observed shard durations, then use ordinary CI to verify the new assignment. Close the temporary PR
+and delete its branch. In the first refresh, the ratio of loaded to isolated timings for 115
+comparable files ranged from 0.44× to 4.20×, with a median of 1.19×. The runner's `--measure` mode
+still measures files in isolation. Keep the runner scripts unchanged for a weight refresh because
+merge-gate recognizes the sharded check using their blob hashes.
 
 The broad checks (format check, build, distribution smoke tests and eval evidence) run in the
 `Build checks` job beside the shards. The required job `Format, test and build` declares
@@ -1049,6 +1084,19 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   back as stable error codes with a nonzero exit code. The canonical envelope shapes, and the
   rationale for the minting order, the absence-check scope, the token and the helper itself, live
   in the lazily loaded `delegation-envelope-examples` fragment.
+- **Capacity-wait.** Invoke it as `node <skill-root>/scripts/capacity-wait.mjs
+<schedule|bind|verify|forge-line>` with one JSON object on standard input. `schedule` computes the
+  next retry delay (1, 2, 5, then 10 minutes, capped before the deadline and at the host's longest
+  safe wait) or a stop reason; it never launches or sleeps. `bind` reads a waiting checkout's
+  identity (root, branch, HEAD, in-progress merge, index, tracked and untracked content) through
+  read-only Git calls and returns the `Capacity resume:` line; `verify` names every drifted field.
+  `forge-line` renders the only capacity text a forge may carry. `capacity-wait-core.mjs` owns
+  the `Capacity wait: budget=<minutes>m; deadline=<instant|unanchored>` line form, which
+  `delegation-envelope` also carries as an optional, version-neutral line that `iterate` Phase 0
+  parses fail-closed. `config-resolve` reports `validation.capacityWaitBudgetMinutes` as `minutes`
+  (invalid value: an `invalid-value` diagnostic; unset: unreported). The classification is owned by
+  `environment-signature-classes`, the retry, wait and resume contract by
+  [`capacity-refusal-retry`](../../src/shared/capacity-refusal-retry.md).
 - **Repair-attempt.** Invoke it as `node <skill-root>/scripts/repair-attempt.mjs
 <scope-read|scope-check|attribute|post-check|record|evaluate|scope-bind|scope-release>` with one
   JSON object on standard input; it emits one `{ ok, operation, data }` envelope. `merge-gate` uses
