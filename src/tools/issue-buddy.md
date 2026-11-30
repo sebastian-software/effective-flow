@@ -207,7 +207,7 @@ is its own stop result, distinct from every skip reason.
 Retain the exact result as `collect`, including `baseOid`, `eligible`, `eligibleCount`, `skipped`,
 `recovery` and `authorizedRecovery`. The helper persists authorization and excludes leftover issues
 before judgment counting/slicing and recovery authorization; preserve its thirteen skip reasons.
-An open pull request covers `#<N>` for `open-pull-request` when its head is the plan branch of
+An open pull request covers `#<N>` for `open-pull-request` when its same-repository head is the plan branch of
 `#<N>` or its title or body puts a linking keyword such as `Refs` or a GitHub closing keyword,
 optional colon, directly before a reference to `#<N>` or a list with it; a bare mention never counts.
 `author-permission-unreadable` is an author whose permission the forge refused (403) to state to

@@ -1522,7 +1522,8 @@ function validOrdering(issue) {
 }
 // Coverage rule for `open-pull-request`: see the collection section of tools/issue-buddy.md.
 function prReference(pr, issue, repository, headRef) {
-  if (pr.head === headRef) return true;
+  // A fork's pull request may reuse the plan branch name; only a same-repository head is ours.
+  if (pr.head === headRef && pr.sameRepository === true) return true;
   const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const escaped = escape(`${repository.owner}/${repository.repository}`);
   const host = escape(repository.host);

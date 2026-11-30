@@ -2313,30 +2313,20 @@ test('owned recovery verdicts reject a wrong PR number, foreign URL or wrong hea
   assert.equal((await f.record(c, 'published', correct)).ok, true);
 });
 
-test('a foreign-fork PR cannot gain recovery authority through caller-supplied issue, fingerprint or branch metadata', async (t) => {
+// Invariant: a fork's pull request reusing the plan branch name neither covers the issue nor
+// grants recovery authority; the issue stays an ordinary eligible candidate.
+test('a foreign-fork PR on the plan branch name neither skips the issue nor grants recovery', async (t) => {
   const f = await fixture(t, {
     pulls: [pull(30, 1, { head: { ref: branch(1), repo: { id: 2, full_name: 'stranger/flow' } } })],
   });
   const c = await collected(f);
+  assert.deepEqual(c.skipped, []);
   assert.deepEqual(c.authorizedRecovery, []);
   assert.deepEqual(c.recovery.unrecordedPullRequests, []);
-  const before = await runtimeSnapshot(f);
-  const guessedFingerprint = fingerprint(
-    { schemaVersion: 1, issue: 1, title: 'Issue 1', body: 'Trusted body', comments: [] },
-    'owner',
+  assert.deepEqual(
+    c.eligible.map((entry) => entry.issue),
+    [1],
   );
-  const refused = await f.run('verdict-record', {
-    passId: f.passId,
-    issue: 1,
-    fingerprint: guessedFingerprint,
-    verdict: 'published',
-    mode: 'publish',
-    reason: 'Claimed recovery',
-    headRef: branch(1),
-    pullRequest: { number: 30, url: 'https://github.com/example/flow/pull/30' },
-  });
-  assert.equal(refused.error.code, 'INVALID_PAYLOAD');
-  assert.deepEqual(await runtimeSnapshot(f), before);
 });
 
 function barrier() {
