@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed. T3 Code qualification was unsuccessful on 2026-11-29. Claude Code qualification was
-unsuccessful on 2026-11-30. See
+Proposed. Host qualification was unsuccessful for T3 Code on 2026-11-29 and for Claude Code
+and Codex Desktop on 2026-11-30. See
 [issue #668](https://github.com/sebastian-software/effective-flow/issues/668).
 
 ## Decision
@@ -72,6 +72,21 @@ This is a contract-based evaluation of native Claude Code in the Claude desktop 
 - **Result:** the prerequisites for the two-run acceptance test are not met. No messages were sent
   and no test PRs were opened. Claude Code CLI sessions in a terminal, outside the desktop app,
   and standalone Codex were outside this qualification.
+
+## Codex Desktop qualification record
+
+Qualification of the native Codex Desktop tool contracts exposed on 2026-11-30 was unsuccessful.
+`send_message_to_thread` places a free-text follow-up in the target chat after direct human
+authorization. The contract lacks a host-authenticated binding from that chat to an active
+merge-gate run, a separate typed receive path, and acknowledgement that the receiving run validated
+the exact payload.
+
+`wait_threads` can wait for a chat to complete or need attention. Its contract lacks an independent
+wait for the peer PR's verified merge or the coordination deadline while preserving the current
+PR's check wait. The typed caller-to-delegate confirmation and resume path remains unproven.
+
+The assessment ended at contract review, before live messaging or test PR creation. This result
+applies to the Codex Desktop tools reviewed on that date.
 
 No adapter is enabled. The existing notice remains the full behavior for unqualified hosts, and the
 normal validation and merge guards apply in every case.
