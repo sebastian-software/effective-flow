@@ -131,6 +131,57 @@ test('a gate still refused ends waiting for capacity, keeps its work and leaves 
   );
 });
 
+test('returning adapters propagate capacity pauses before destructive cleanup and item continuation', () => {
+  const sites = [
+    ['apply-review', 'On generic `ABORT`:', 'Start no next finding'],
+    ['iterate', 'On generic `ABORT`: mark the item', 'start no next item'],
+    ['apply-issues', '**Error cases:**', 'start no next issue'],
+  ];
+  for (const [name, generic, stop] of sites) {
+    const raw = readSource('tools', `${name}.md`);
+    const text = prose(raw);
+    const pause = text.indexOf('Read `ABORT: waiting for capacity`');
+    assert.ok(pause >= 0 && pause < text.indexOf(generic), `${name}: capacity precedes failure`);
+    includesAll(
+      text.slice(pause, text.indexOf(generic)),
+      [
+        'shared/capacity-refusal-retry.md',
+        '`active`',
+        'wisdom',
+        'unfinished tasks',
+        stop,
+        "child's exact invocation",
+        '`Capacity resume:`',
+        '`Capacity wait:`',
+      ],
+      name,
+    );
+    assert.match(
+      raw,
+      /```lazy-include\n\s*capacity-refusal-retry\n\s*when: .*`ABORT: waiting for capacity`\n\s*```/,
+      name,
+    );
+  }
+  const router = prose(readSource('tools', 'apply.md'));
+  assert.ok(
+    router.indexOf('On `ABORT: waiting for capacity`') <
+      router.indexOf('Otherwise, when control returns here'),
+  );
+  includesAll(
+    router,
+    [
+      "child's exact invocation",
+      '`Capacity resume:`',
+      'without normal completion or next-step selection',
+    ],
+    'apply',
+  );
+  assert.match(
+    readSource('tools', 'apply-review.md'),
+    /generic `ABORT` in Phase 4\.1 or 4\.3 \(excluding `ABORT: waiting for capacity`\)/,
+  );
+});
+
 test('only a user-invoked Capacity resume line resumes, verified by the record and the binding', () => {
   includesAll(
     retry,

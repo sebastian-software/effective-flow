@@ -18,7 +18,7 @@
 //
 // Git access is read-only and goes through the injected runner without a shell, with an
 // environment stripped of inherited `GIT_*` variables: `rev-parse`, `symbolic-ref`, `ls-files` and
-// `diff`. Untracked files are read through the injected file system, a symbolic link by its target
+// `diff`. Tracked and untracked files are read unfiltered through the injected file system, a symbolic link by its target
 // text. Nothing is written, fetched or staged.
 
 import { createHash } from 'node:crypto';
@@ -270,18 +270,44 @@ function requireCwd(input) {
   return input.cwd;
 }
 
-// Non-ignored, untracked entries by path, type, mode and content (link target for symlinks).
-async function untrackedDigests(context, root) {
+// Raw working-tree bytes, as required by top-level-gate-run's snapshot contract. Keep the index
+// separately (including conflict stages); Git diffs alone normalize eol/clean filters and hide
+// assume-unchanged edits. No executable snapshot helper exists to share with that prose contract.
+async function contentDigests(context, root, index) {
+  const decode = (bytes) =>
+    new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  const tracked = new Map();
+  for (const entry of decode(index).split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    tracked.set(entry.slice(tab + 1), entry.slice(0, 6));
+  }
   const listing = await git(context, root, ['ls-files', '-z', '--others', '--exclude-standard']);
-  const paths = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    .decode(listing)
-    .split('\0')
-    .filter(Boolean)
-    .sort();
+  const paths = [
+    ...new Set([...tracked.keys(), ...decode(listing).split('\0').filter(Boolean)]),
+  ].sort();
   const entries = [];
   for (const relative of paths) {
     const absolute = path.join(root, relative);
-    const stat = await context.fs.lstat(absolute);
+    let stat;
+    try {
+      stat = await context.fs.lstat(absolute);
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code) || !tracked.has(relative)) throw error;
+      entries.push([relative, 'deleted']);
+      continue;
+    }
+    if (tracked.get(relative) === '160000' && stat.isDirectory()) {
+      const subRoot = (await git(context, absolute, ['rev-parse', '--show-toplevel']))
+        .toString('utf8')
+        .replace(/\n$/, '');
+      if (subRoot !== (await context.fs.realpath(absolute))) {
+        entries.push([relative, 'gitlink', 'uninitialized']);
+        continue;
+      }
+      const commit = await git(context, absolute, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      entries.push([relative, 'gitlink', commit.toString('utf8').trim()]);
+      continue;
+    }
     const symlink = stat.isSymbolicLink();
     if (!symlink && !stat.isFile()) {
       fail('GIT_FAILED', `cannot bind a non-file entry: ${relative}`);
@@ -309,10 +335,15 @@ export async function checkoutIdentity(cwd, deps = {}) {
   }
   const branch =
     (await git(context, root, ['symbolic-ref', '-q', 'HEAD'], 1))?.toString('utf8').trim() ?? null;
-  const mergeHead =
-    (await git(context, root, ['rev-parse', '--verify', '-q', 'MERGE_HEAD'], 1))
-      ?.toString('utf8')
-      .trim() ?? null;
+  const mergePath = (await git(context, root, ['rev-parse', '--git-path', 'MERGE_HEAD']))
+    .toString('utf8')
+    .replace(/\n$/, '');
+  let mergeHead = null;
+  try {
+    mergeHead = sha256(await context.fs.readFile(path.resolve(root, mergePath)));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   const index = await git(context, root, ['ls-files', '-z', '--stage']);
   const diff = await git(context, root, [
     'diff',
@@ -324,7 +355,7 @@ export async function checkoutIdentity(cwd, deps = {}) {
     'HEAD',
     '--',
   ]);
-  const untracked = await untrackedDigests(context, root);
+  const contents = await contentDigests(context, root, index);
   const input = sha256(
     JSON.stringify({
       head,
@@ -332,7 +363,7 @@ export async function checkoutIdentity(cwd, deps = {}) {
       mergeHead,
       index: sha256(index),
       diff: sha256(diff),
-      untracked,
+      contents,
     }),
   );
   return { root, branch, head, input };

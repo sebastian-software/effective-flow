@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 1964
+contextBudget: 1975
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -920,10 +920,21 @@ set-aside confirmation clears. Paths alone decide, never a line count.
    Resolve `language.git` once — from `Language context:` when Phase 0 step 10 received one — and
    pass it to every item for its commit description.
 5. Give internal delegation sub-agents the completion protocol and check for `DONE` or
-   `ABORT`. On `ABORT`: mark the item as failed and continue with the next. That `DONE`/`ABORT` is
-   the **internal sub-agent** protocol and reaches no caller: a failed item is reported as that
-   item's own outcome and returns to a delegating workflow as `unassessed` per "Returned outcome
-   record", never as a per-item `ABORT`.
+   `ABORT`. Read `ABORT: waiting for capacity` first: follow `shared/capacity-refusal-retry.md`,
+   preserve the checkout, `active` records, wisdom and unfinished tasks; start no next item or
+   later phase. Await already-started items without cleanup, then return whole-run
+   `ABORT: waiting for capacity` with the child's exact invocation, `Capacity resume:` and last
+   `Capacity wait:` line. This exception reaches the caller before the generic item failure path.
+
+```lazy-include
+capacity-refusal-retry
+when: an item returns `ABORT: waiting for capacity`
+```
+
+On generic `ABORT`: mark the item as failed and continue with the next. That `DONE`/`ABORT` is
+the **internal sub-agent** protocol and reaches no caller: a failed item is reported as that
+item's own outcome and returns to a delegating workflow as `unassessed` per "Returned outcome
+record", never as a per-item `ABORT`.
 
 #### Commit integrity for parallel items
 

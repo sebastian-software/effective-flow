@@ -333,6 +333,105 @@ test('bind and verify keep a staged change and its unstaged trial edit intact', 
   assert.deepEqual((await verify()).drift, ['input']);
 });
 
+test('verify binds raw tracked bytes despite eol normalization and assume-unchanged', async (t) => {
+  const root = repository(t);
+  writeFileSync(join(root, '.gitattributes'), '*.txt text eol=lf\n');
+  git(root, 'add', '.gitattributes');
+  git(root, 'commit', '--quiet', '-m', 'attributes');
+  const file = join(root, 'tracked.txt');
+  writeFileSync(file, 'trial\n');
+  const { binding } = (await executeOperation('bind', BIND(root), deps)).data;
+  const before = git(root, 'diff', 'HEAD');
+  writeFileSync(file, 'trial\r\n');
+  assert.equal(git(root, 'diff', 'HEAD'), before);
+  assert.deepEqual((await executeOperation('verify', { cwd: root, binding }, deps)).data.drift, [
+    'input',
+  ]);
+
+  git(root, 'checkout', '--', 'tracked.txt');
+  git(root, 'update-index', '--assume-unchanged', 'tracked.txt');
+  const hidden = (await executeOperation('bind', BIND(root), deps)).data.binding;
+  writeFileSync(file, 'hidden edit\n');
+  assert.equal(git(root, 'diff', 'HEAD'), '');
+  assert.deepEqual(
+    (await executeOperation('verify', { cwd: root, binding: hidden }, deps)).data.drift,
+    ['input'],
+  );
+});
+
+test('verify binds missing tracked paths and link text without following the target', async (t) => {
+  const root = repository(t);
+  const file = join(root, 'tracked.txt');
+  rmSync(file);
+  const missing = (await executeOperation('bind', BIND(root), deps)).data.binding;
+  assert.equal(
+    (await executeOperation('verify', { cwd: root, binding: missing }, deps)).data.match,
+    true,
+  );
+  symlinkSync('absent-target', file);
+  assert.deepEqual(
+    (await executeOperation('verify', { cwd: root, binding: missing }, deps)).data.drift,
+    ['input'],
+  );
+  const link = (await executeOperation('bind', BIND(root), deps)).data.binding;
+  rmSync(file);
+  symlinkSync('another-absent-target', file);
+  assert.deepEqual(
+    (await executeOperation('verify', { cwd: root, binding: link }, deps)).data.drift,
+    ['input'],
+  );
+});
+
+test('verify preserves a conflicted index and binds every merge head and raw resolution bytes', async (t) => {
+  const root = repository(t);
+  const base = git(root, 'rev-parse', 'HEAD');
+  git(root, 'checkout', '--quiet', '-b', 'other');
+  writeFileSync(join(root, 'tracked.txt'), 'other\n');
+  git(root, 'commit', '--quiet', '-am', 'other');
+  const other = git(root, 'rev-parse', 'HEAD');
+  git(root, 'checkout', '--quiet', 'main');
+  writeFileSync(join(root, 'tracked.txt'), 'main\n');
+  git(root, 'commit', '--quiet', '-am', 'main');
+  const merge = spawnSync('git', ['-C', root, 'merge', 'other'], { env: GIT_ENV });
+  assert.equal(merge.status, 1);
+  const stages = git(root, 'ls-files', '--stage');
+  const { binding } = (await executeOperation('bind', BIND(root), deps)).data;
+  assert.equal((await executeOperation('verify', { cwd: root, binding }, deps)).data.match, true);
+  assert.equal(git(root, 'ls-files', '--stage'), stages);
+  writeFileSync(join(root, '.git', 'MERGE_HEAD'), `${other}\n${base}\n`);
+  assert.deepEqual((await executeOperation('verify', { cwd: root, binding }, deps)).data.drift, [
+    'input',
+  ]);
+  writeFileSync(join(root, '.git', 'MERGE_HEAD'), `${other}\n`);
+  writeFileSync(join(root, 'tracked.txt'), 'resolution\n');
+  assert.deepEqual((await executeOperation('verify', { cwd: root, binding }, deps)).data.drift, [
+    'input',
+  ]);
+});
+
+test('verify binds a gitlink checked-out commit and distinguishes an uninitialized checkout', async (t) => {
+  const root = repository(t);
+  const sub = join(root, 'sub');
+  mkdirSync(sub);
+  git(sub, 'init', '--quiet', '--initial-branch=main');
+  writeFileSync(join(sub, 'file'), 'one\n');
+  git(sub, 'add', 'file');
+  git(sub, 'commit', '--quiet', '-m', 'one');
+  git(root, 'add', 'sub');
+  const { binding } = (await executeOperation('bind', BIND(root), deps)).data;
+  assert.equal((await executeOperation('verify', { cwd: root, binding }, deps)).data.match, true);
+  writeFileSync(join(sub, 'file'), 'two\n');
+  git(sub, 'commit', '--quiet', '-am', 'two');
+  assert.deepEqual((await executeOperation('verify', { cwd: root, binding }, deps)).data.drift, [
+    'input',
+  ]);
+  rmSync(sub, { recursive: true });
+  mkdirSync(sub);
+  const empty = await executeOperation('bind', BIND(root), deps);
+  assert.equal(empty.ok, true, JSON.stringify(empty.error));
+  assert.notEqual(empty.data.binding.input, binding.input);
+});
+
 test('verify names head, branch and input when a commit and a branch switch happened', async (t) => {
   const root = repository(t);
   const { binding } = (await executeOperation('bind', BIND(root), deps)).data;
