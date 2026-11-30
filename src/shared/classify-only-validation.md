@@ -8,8 +8,8 @@ tree binding (`HEAD`, index tree, working-tree content digest) and the site's at
 such as `Failure attribution:` and expected-failure lines. This scope replaces the mode mapping:
 
 - Confirm the checkout matches the tree binding: recompute `HEAD`, the index tree and the content
-  digest by the recipe the handoff carries, covering tracked and untracked file contents and never
-  only the status, and compare all three; on a mismatch return `ABORT: tree mismatch`.
+  digest by the recipe the handoff carries, covering the raw, unfiltered contents of tracked and untracked
+  files and never only the status, and compare all three; on a mismatch return `ABORT: tree mismatch`.
 - Read the log and run nothing: never rerun the gate, any member of it or any other check.
 - Take each command's terminal state from the log and the exit code, classify environment
   signatures with your contract's signature classes, and apply the handed attribution as its own rule states. A

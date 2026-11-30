@@ -255,13 +255,16 @@ test('the orchestrator side gates the line on eligibility and head trust', () =>
 });
 
 // Invariant: a snapshot digest covers file contents, not only the porcelain status, so an edit to an
-// already-modified tracked file or an existing untracked file cannot pass as an unchanged tree; the
-// recipe is stated once in the gate-run fragment and every comparing site recomputes by it.
+// already-modified tracked file (also an eol change Git normalizes) or an existing untracked file
+// cannot pass as an unchanged tree; the recipe is stated once in the gate-run fragment and every
+// comparing site recomputes by it.
 test('tree snapshots digest file contents and every comparing site recomputes them', () => {
   const run = prose(readSource('shared', 'top-level-gate-run.md'));
   assert.match(run, /git diff HEAD --binary --no-ext-diff --no-textconv/);
-  assert.match(run, /git ls-files --others --exclude-standard -z/);
+  assert.match(run, /git ls-files --cached --others --exclude-standard -z/);
   assert.match(run, /git hash-object --no-filters --/);
+  assert.match(run, /Git's clean and eol filters normalize both/);
+  assert.match(run, /unfiltered bytes of every tracked and untracked file/);
   assert.match(
     run,
     /Every check that compares a snapshot recomputes all three values by this recipe/,
@@ -269,7 +272,7 @@ test('tree snapshots digest file contents and every comparing site recomputes th
   assert.match(run, /the digest recipe above/);
   assert.match(
     prose(readSource('shared', 'classify-only-validation.md')),
-    /recompute `HEAD`, the index tree and the content digest by the recipe the handoff carries, covering tracked and untracked file contents and never only the status/,
+    /recompute `HEAD`, the index tree and the content digest by the recipe the handoff carries, covering the raw, unfiltered contents of tracked and untracked files and never only the status/,
   );
   const continuation = prose(readSource('shared', 'deferred-gate-continuation.md'));
   assert.equal(

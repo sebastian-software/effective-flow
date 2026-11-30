@@ -87,10 +87,13 @@ network and no credential environment beyond the leaf's. An unknown value is ine
 Each snapshot holds `HEAD`, the index tree and a content digest of the execution root. The digest
 is the SHA-256 of these in order: the output of `git status --porcelain=v2 --untracked-files=all
 -z`, the output of `git diff HEAD --binary --no-ext-diff --no-textconv`, and for every path
-`git ls-files --others --exclude-standard -z` lists, its path, a NUL byte and its content hash
-(`git hash-object --no-filters --`, a symlink's link text for a symlink). Status alone is not
-enough: editing an already-modified tracked file or an existing untracked file leaves it unchanged,
-so the digest, still keyed `statusDigest`, covers file contents too. Every check that compares a
+`git ls-files --cached --others --exclude-standard -z` lists, tracked and untracked alike, its path,
+a NUL byte and its raw content hash (`git hash-object --no-filters --`; for a symlink the hash of
+its link text, never of its target; the literal `deleted` for a tracked path missing from the
+working tree; a gitlink's checked-out commit). Status and the diff are not enough: Git's clean and eol filters normalize both, so editing
+an already-modified tracked file, such as an LF to CRLF change under `eol=lf`, or an existing
+untracked file leaves them unchanged. The digest, still keyed `statusDigest`, therefore covers the
+unfiltered bytes of every tracked and untracked file. Every check that compares a
 snapshot recomputes all three values by this recipe and compares all three. Take one at deferral,
 one immediately before start and one at completion. A change between deferral and start, or after completion before acceptance,
 is a mismatch: record it, report it, and the gate counts as not run. A change between start and

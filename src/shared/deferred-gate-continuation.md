@@ -72,8 +72,8 @@ id of its own `Wisdom file:` line shows the record `completed` with matching tok
 workflow and round — `workflow` `merge-gate` for a gate of its own leaves, `iterate` for a round's
 leg — its `exitCode` and completion snapshot equal `exit` and `tree` under that key mapping, its
 `Returned commits:` match, and the worktree, the in-progress merge and `tree` match the record, with
-`tree` recomputed from its checkout by the snapshot recipe of `top-level-gate-run`, file contents
-included.
+`tree` recomputed from its checkout by the snapshot recipe of `top-level-gate-run`, raw tracked and
+untracked file contents included.
 Anything else fails closed.
 
 **Re-evaluate the binding; the raw exit proves nothing.** A completed record can hold `exitCode` `0`
@@ -94,9 +94,9 @@ above: the record belongs to that session, so the round, whose own wisdom file c
 never calls `command-run`, and its handoff carries no session. The run forwards `exit` only as the
 replay's `gate` supports it: the record's exit for `passed` or `failed`, `null` for `not-run`. The
 round skips Phases 1–3, re-verifies the worktree, the in-progress merge and `tree` against its
-checkout, recomputing `tree` there by the snapshot recipe of `top-level-gate-run` (file contents
-included, never the status alone), and enters Phase 4 step 2 (correction loop) on a nonzero exit or
-Phase 5 (push) on exit `0`; a `null` exit enters neither, pushes nothing and reports the gate as
+checkout, recomputing `tree` there by the snapshot recipe of `top-level-gate-run` (raw tracked and
+untracked file contents included, never the status alone), and enters Phase 4 step 2 (correction
+loop) on a nonzero exit or Phase 5 (push) on exit `0`; a `null` exit enters neither, pushes nothing and reports the gate as
 not run.
 
 **Legs.** A correction after a failed gate defers again and registers one more leg of the same
