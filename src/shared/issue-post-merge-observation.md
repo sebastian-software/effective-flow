@@ -7,7 +7,8 @@ under "Pull-request lifecycle receipt" in `issue-lifecycle-receipt`, which `issu
 includes eagerly; nothing
 here restates or re-derives that schema. A consumer loads this fragment only once that receipt has
 already been read and validated, so the fields named below are the parsed ones rather than freshly
-parsed prose.
+parsed prose; a trusted helper fallback result standing in for an absent receipt supplies the same
+item fields.
 
 ### Post-merge observation
 
@@ -78,7 +79,7 @@ itself a native parent, and a target that cannot perform that read yields `undet
 a satisfied condition — and the merged pull request's evidence reads, with the sources and
 bounds step 3 of `merge-gate-issue-observation` states. The bounds are fixed literals and carry no
 configuration key, exactly as the grace period above does: at most one issue read and one sub-issue
-read per receipted item, no recursion past that item's direct children, and at most twenty stated
+read per observed item, no recursion past that item's direct children, and at most twenty stated
 criteria per item. The item's own row in its parent's
 container checklist is not an input — it is unchecked by construction until the container
 reconciliation ticks it.
@@ -86,11 +87,13 @@ reconciliation ticks it.
 **A stated acceptance criterion is a list item under a heading from a closed set — nothing else.**
 The set is `Acceptance criteria`, `Akzeptanzkriterien`, and `Done criteria`, matched
 case-insensitively at any heading level; the criteria are that section's top-level list items. A body
-with no such heading states no criteria at all, and a criterion is never derived from prose.
+with no such heading states no criteria at all, and a criterion is never derived from prose; only
+the judged verdict below reads such a body, as requirement ordinals.
 
 Record one verdict per item from a closed vocabulary of three values:
 
-- `complete` requires **all** of: at least one stated acceptance criterion; every stated criterion
+- `complete` requires **all** of the following, a judged verdict below replacing the first two with
+  its own requirement rule: at least one stated acceptance criterion; every stated criterion
   recorded as covered by evidence step 3 of `merge-gate-issue-observation` admits, with its locator;
   no open native sub-item; no unchecked entry in the item's **own** task list; and no
   `effective-flow-needs-planning` classification — on the forge including the legacy
@@ -101,10 +104,29 @@ Record one verdict per item from a closed vocabulary of three values:
 - `incomplete` — at least one of those is observably unmet; name which.
 - `undetermined` — the item states no acceptance criteria at all, a read failed, a bound was hit, or
   a stated criterion could not be matched to evidence either way; name which. An item that states no
-  acceptance criteria is `undetermined`, never `complete`.
+  acceptance criteria is `undetermined`, never `complete`, on stated evidence; only a judged verdict
+  below can assess it.
 
 `incomplete` and `undetermined` are reported differently and treated identically: neither ever
 reaches the offer.
+
+**A trusted forge item that states no criteria may receive a judged verdict instead.** Its evidence
+kind is `judged`, beside `stated`, and its values are the same three. The input is one read-only
+`acceptance-reviewer` judgment, never this run's own reading, on the helper-written snapshot of the
+item's neutralized body and the merged diff, with the mechanics in `merge-gate-issue-judgment`: at
+most one snapshot call and one reviewer spawn per run, covering at most three items. Per item the
+judgment returns requirement ordinals, each `covered`, `not covered` or `unclear` with the changed
+file path behind it, and only those ordinals, calls and paths are recorded or shown; requirement
+text never is. `judged complete` requires every requirement `covered`, an untruncated diff and
+requirement source, and every other `complete` gate above; with an untruncated diff, one `not
+covered` makes it `judged incomplete`; anything else, a truncated diff included, is
+`undetermined`. The item stays `undetermined` with exactly one of these reasons where no judgment
+stands: "untrusted issue author", "diff base unknown", "judgment bound" or "judgment unavailable",
+the last for a failed snapshot read, an untrusted pull request, a truncated requirement source, or
+a spawn that is unavailable, declined or aborted, or returns a malformed result. A `judged complete` item reaches the same offer as a `complete` one,
+labelled "assessed from the diff; the issue states no acceptance criteria" there and in the
+summary, and never the task-list tick offer. Its revalidation re-reads state, classifications,
+direct children and task list, and keeps the judgment rather than judging again.
 
 **A hosting fragment may define one further, confirmation-gated offer** for an item that is
 `incomplete` only because entries of its own task list are unchecked — to tick exactly its listed

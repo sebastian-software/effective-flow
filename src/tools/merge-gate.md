@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1008
+contextBudget: 1018
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -158,6 +158,11 @@ when: the running environment identifies T3 Code, or this delegated run received
 For every remote-helper invocation in every phase, put the verified `RUNTIME_STATE_ROOT` in the
 input object's top-level `cwd`; setting only the process or tool working directory is not a substitute.
 
+```lazy-include
+merge-gate-issue-references
+when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, reports the receipt `absent`
+```
+
 1. Resolve the pull request from the argument or the current branch through the PR resolution of the
    loaded "PR review comment integration"; here it always ends in a `pr-read` with
    `receiptContext: {}`, also after `pr-list`. Retain that read's body, `bodySha256`,
@@ -167,15 +172,17 @@ input object's top-level `cwd`; setting only the process or tool working directo
    Route on the receipt state under "Issue implementation lifecycle":
    - an open pull request continues through the normal gate and retains a `valid` receipt for
      post-merge observation;
-   - an already-merged pull request with one valid receipt enters **observer-only mode** and jumps to
+   - an already-merged pull request with one valid receipt, or with an `absent` one and a fallback
+     result of the loaded `merge-gate-issue-references`, enters **observer-only mode** and jumps to
      Phase 5.5 after forge preflight; it performs no check wait, delegation, branch provisioning, or
      merge;
-   - an already-merged pull request whose receipt is `absent`, `invalid`, or `unavailable` keeps the
-     former non-mutating ending and reports why issue observation is unavailable. Never
-     heuristically parse arbitrary identifiers from its prose.
+   - an already-merged pull request whose receipt is `invalid` or `unavailable`, or `absent` without
+     a fallback result, keeps the former non-mutating ending and reports why issue observation is
+     unavailable. Never parse issue identifiers from its prose yourself: only that helper read may
+     stand in for an `absent` receipt.
 
    That path is a closed allowlist, and an action absent from it is out of scope by construction.
-   **A merged PR is re-entered:** run only receipt validation, bounded tracker observation, the
+   **A merged PR is re-entered:** run only receipt or fallback validation, bounded tracker observation, the
    completion assessment and its offered terminal transition, terminal label cleanup, and eligible
    container reconciliation. Never repeat checks, repairs, bot triggers, branch writes, or merge.
    This is the intended recovery path for a run that could not pose the offer.
@@ -291,6 +298,8 @@ each line once:
 - on a re-dispatch after `SUSPENDED host-pr-watch` only,
   `Resumed wait: host-pr-watch; kind=<checks|bot>; round=<n>` per `host-pr-watch`;
 - `Observer-only re-entry: <yes|no>`;
+- `Issue references digest: <hex|none>`, from Phase 0 step 1 per `merge-gate-issue-references`,
+  `none` without a fallback result;
 - `Associated plan: <repo-relative path>`, only for a verified association: explicit user input or a
   retained link from a workflow in this session, never one inferred from pull-request prose or a
   title match. Before every dispatch, re-dispatches included, or an inline run, resolve it through
@@ -340,7 +349,7 @@ basis only from that report's retrospective-slot fact line.
   `Adjust`, only a deselection of durable keys the evidence listed – and ask again otherwise. Re-run
   Phase 0 step 1 for the observer-only flag; where that read ends the run, report it, dispatch
   nothing more and delete the wisdom file. Otherwise re-dispatch once with `Observer-only re-entry:`
-  from that read, `Caller limits:` per "Caller limits", the other input lines unchanged, minus `Completion answer:` in observer-only mode, and the answer as `Relayed answer:`, dropping any `Resumed wait:`.
+  and `Issue references digest:` from that read, `Caller limits:` per "Caller limits", the other input lines unchanged, minus `Completion answer:` in observer-only mode, and the answer as `Relayed answer:`, dropping any `Resumed wait:`.
 - An invalid `BLOCKED-USER`, or a question the user leaves unanswered: report it, re-run Phase 0
   step 1 as above, ending where that read ends, and otherwise re-dispatch as above once per gate run
   with `Relayed answer: none`, under which the run resolves `report` and every gate takes its

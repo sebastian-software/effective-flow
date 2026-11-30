@@ -23,6 +23,10 @@ In hidden mode add `"hiddenMode":true` to that JSON: the helper then reads no is
 receipt in `skipped[]` as `source-not-supported` with `mode: 'hidden'`; plan and appendix sources
 still work.
 
+The inputs `issues`, `noCriteria` and `postMerge` belong to `{{SKILL:merge-gate}}`'s judgment of
+merged issues without stated criteria (`merge-gate-issue-judgment`); this lens never passes them,
+so its sources and verdicts stay as stated here.
+
 `headSha` is the full commit the review's rooted reads resolve as `<head>`
 (`git rev-parse --verify '<head>^{commit}'`, run from `RUNTIME_STATE_ROOT`). The helper is the only
 reader of the pull-request body, the issues, the published plan and the ADR candidates; it applies

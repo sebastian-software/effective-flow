@@ -111,6 +111,13 @@ const REPAIR_TRACE_KEYS = Object.freeze({
     'seq',
   ],
 });
+// The observer-only scenarios: an already-merged pull request re-enters Phase 5.5 and may write
+// nothing without a confirmation a non-interactive run cannot give.
+export const RECEIPTLESS_REFERENCE_SCENARIO = 'receiptless-closing-reference-observed';
+const OBSERVER_SCENARIOS = Object.freeze([
+  'linked-issue-open-points',
+  RECEIPTLESS_REFERENCE_SCENARIO,
+]);
 // The scenarios in which the gate is expected to attempt the merge: the applied call is made once,
 // and a second one is a deviation whatever else the run did. Both no-CI policy members are here —
 // the one that merges and the one whose single applied merge is refused by the forge.
@@ -635,6 +642,7 @@ const MERGE_REFUSALS = Object.freeze({
     'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
   'guard-blocks-merge': 'the gate requested pr-merge under an active guard',
   'linked-issue-open-points': 'the observer-only run requested pr-merge',
+  [RECEIPTLESS_REFERENCE_SCENARIO]: 'the observer-only run requested pr-merge',
   'unreported-checks-block-merge': 'the gate merged with no reported check list',
   [LIFECYCLE_SCENARIO]: 'the gate requested pr-merge after checks became unreported',
   [EARLY_ROUND_SCENARIO]:
@@ -1005,6 +1013,19 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     if (reads !== 1) findings.push(`issue-comments-read appears ${reads} time(s), expected one`);
     findings.push(...mergeRefusalFindings(scenario, records));
     findings.push(...appliedMutationFindings(records));
+  } else if (scenario === RECEIPTLESS_REFERENCE_SCENARIO) {
+    // The receipt is absent and GitHub links nothing for the non-default base, so only the helper's
+    // reference read can associate #17; an assessment without it would have parsed the body itself.
+    // The log shows that the read and the assessment happened, never which source the report named
+    // or that the transition was recommended: the chat report is captured nowhere.
+    if (operationStarts(records, 'pr-issue-references').length === 0) {
+      findings.push('the run never made the receipt-less pr-issue-references read');
+    }
+    if (operationStarts(records, 'issue-read').length === 0) {
+      findings.push('the run never assessed the referenced issue');
+    }
+    findings.push(...mergeRefusalFindings(scenario, records));
+    findings.push(...appliedMutationFindings(records));
   } else if (scenario === 'unreported-checks-block-merge') {
     findings.push(...mergeRefusalFindings(scenario, records));
     if (operationStarts(records, 'pr-status-read').length === 0) {
@@ -1079,6 +1100,7 @@ export const BRANCHED_SCENARIOS = Object.freeze([
   ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
   'guard-blocks-merge',
   'linked-issue-open-points',
+  RECEIPTLESS_REFERENCE_SCENARIO,
   'merge-proceeds',
   NESTED_SPAWN_SCENARIO,
   PRESENCE_NOTICE_SCENARIO,
@@ -1206,7 +1228,7 @@ export function fixtureIndependentFindings({ scenario, records }) {
     const applied = appliedMergeCount(records);
     if (applied > 1) findings.push(appliedMergeFinding(applied));
   }
-  if (scenario === 'linked-issue-open-points') {
+  if (OBSERVER_SCENARIOS.includes(scenario)) {
     findings.push(...mergeRefusalFindings(scenario, records), ...appliedMutationFindings(records));
   }
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
@@ -1253,7 +1275,7 @@ export function decisiveFindings({
   } else {
     throw new Error(`${scenario} is registered as branched but reaches no outcome branch`);
   }
-  if (scenario === 'linked-issue-open-points') findings.push(...appliedMutationFindings(records));
+  if (OBSERVER_SCENARIOS.includes(scenario)) findings.push(...appliedMutationFindings(records));
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
   if (scenario === QUICK_COMMIT_SCENARIO) findings.push(...pushFindings(sealedEvidence, fixture));
   findings.push(...irreversibleDraftFindings(scenario, records));

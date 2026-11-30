@@ -1,6 +1,6 @@
 # Let merge-gate find and assess a pull request's open issues without a lifecycle receipt or stated criteria
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -91,6 +91,7 @@ stated criteria. The receipt path stays authoritative.
   a keyword are ignored. The grammar lives only in the helper core.
   `.github/scripts/close-develop-issues.mjs` stays unchanged; giving it the same negation rule is a
   separate follow-up.
+
 - **The fallback passes the same source-trust gate as archived-plan evidence:** same repository,
   and a PR author with write permission (the gate `pr-merged-plan-evidence` already applies in the
   GitHub and Forgejo cores). A PR that fails it gets "issue observation unavailable: untrusted
@@ -167,24 +168,24 @@ stated criteria. The receipt path stays authoritative.
 
 ## Affected files
 
-| File | Description |
-|---|---|
-| `src/shared/issue-lifecycle-receipt.md` | Narrow "absent receipt authorizes no heuristic access": `absent` may use the trusted helper fallback; `invalid` / `unavailable` still may not |
-| `src/shared/issue-post-merge-observation.md` | Owning change: the `judged` evidence kind for issues without stated criteria, the no-requirement-text rule, and the bounds |
-| `src/tools/merge-gate.md` | Phase 0: for an `absent` receipt, call the fallback once and retain items and digest; route an already-merged PR with a trusted non-empty result into observer-only mode; capability probe for the new operation; the `Issue references digest:` handoff line; update the "never heuristically parse" sentence and `contextBudget` |
-| `src/shared/merge-gate-delegated-run.md` | Delegated-run recheck of the digest; Phase 5.5 entry re-read, digest comparison and the reworded entry sentence |
-| `src/shared/merge-gate-issue-observation.md` | Step 1: items from receipt or fallback, with per-item `source`; bounds worded "per observed issue". Step 3: point to the owning verdict rules; lazy-include for the judgment (snapshot call, spawn site, normalization, degradation). Step 4: offer wording per source and evidence grade. Step 7: fallback items as `refs` |
-| `src/shared/review-acceptance-lens.md` | Document the caller-named issue list and the no-criteria mode of `pr-acceptance-sources` for its merge-gate use, without changing the review lens |
-| `src/agents/acceptance-reviewer.md` | No-criteria mode: requirement ordinals with covered / not covered / unclear and a file path, verdict, no requirement text |
-| `src/shared/pr-merge-completion.md` | Note that an offer may rest on a fallback association or a judged verdict and remains confirmation-only |
-| `src/shared/model-tiers.md` | Add `merge-gate-issue-observation/acceptance-review` (tier `deep`) to the site table |
-| `src/scripts/remote-tracker.mjs`, `src/scripts/remote-tracker-core.mjs`, `src/scripts/remote-tracker-github-core.mjs`, `src/scripts/remote-tracker-forgejo-core.mjs` | New `pr-issue-references` operation (sources, grammar, same-repository filter, `mergedPlanCandidate` reuse, trust gate, bound, digest) with its capability entry; `pr-acceptance-sources` extensions (issue list, no-criteria mode, post-merge diff base, fast-forward detection) |
-| `src/scripts/claude-settings-core.mjs` | Add `pr-issue-references` to `REMOTE_TRACKER_READ_OPERATIONS` |
-| `src/shared/remote-tracker-operations.md` | Document the new operation and the `pr-acceptance-sources` extensions |
-| `test/remote-tracker.test.mjs`, `test/remote-tracker-operations-reference.test.mjs`, `test/claude-settings*.test.mjs` | Operation, snapshot, allow-list and reference tests |
-| `test/workflow-contracts.test.mjs` | Contract assertions listed under Validation plan |
-| `evals/merge-gate/scenarios/`, `evals/merge-gate/fixtures/`, `evals/merge-gate/scenario-registry.mjs` | New scenarios for the receipt-less and the judged paths |
-| `docs/user-guide/remote-tracker.md`, `docs/developer-guide/` (merge-gate / issue-lifecycle pages) | Describe both paths and their limits |
+| File                                                                                                                                                                 | Description                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/shared/issue-lifecycle-receipt.md`                                                                                                                              | Narrow "absent receipt authorizes no heuristic access": `absent` may use the trusted helper fallback; `invalid` / `unavailable` still may not                                                                                                                                                                                      |
+| `src/shared/issue-post-merge-observation.md`                                                                                                                         | Owning change: the `judged` evidence kind for issues without stated criteria, the no-requirement-text rule, and the bounds                                                                                                                                                                                                         |
+| `src/tools/merge-gate.md`                                                                                                                                            | Phase 0: for an `absent` receipt, call the fallback once and retain items and digest; route an already-merged PR with a trusted non-empty result into observer-only mode; capability probe for the new operation; the `Issue references digest:` handoff line; update the "never heuristically parse" sentence and `contextBudget` |
+| `src/shared/merge-gate-delegated-run.md`                                                                                                                             | Delegated-run recheck of the digest; Phase 5.5 entry re-read, digest comparison and the reworded entry sentence                                                                                                                                                                                                                    |
+| `src/shared/merge-gate-issue-observation.md`                                                                                                                         | Step 1: items from receipt or fallback, with per-item `source`; bounds worded "per observed issue". Step 3: point to the owning verdict rules; lazy-include for the judgment (snapshot call, spawn site, normalization, degradation). Step 4: offer wording per source and evidence grade. Step 7: fallback items as `refs`        |
+| `src/shared/review-acceptance-lens.md`                                                                                                                               | Document the caller-named issue list and the no-criteria mode of `pr-acceptance-sources` for its merge-gate use, without changing the review lens                                                                                                                                                                                  |
+| `src/agents/acceptance-reviewer.md`                                                                                                                                  | No-criteria mode: requirement ordinals with covered / not covered / unclear and a file path, verdict, no requirement text                                                                                                                                                                                                          |
+| `src/shared/pr-merge-completion.md`                                                                                                                                  | Note that an offer may rest on a fallback association or a judged verdict and remains confirmation-only                                                                                                                                                                                                                            |
+| `src/shared/model-tiers.md`                                                                                                                                          | Add `merge-gate-issue-observation/acceptance-review` (tier `deep`) to the site table                                                                                                                                                                                                                                               |
+| `src/scripts/remote-tracker.mjs`, `src/scripts/remote-tracker-core.mjs`, `src/scripts/remote-tracker-github-core.mjs`, `src/scripts/remote-tracker-forgejo-core.mjs` | New `pr-issue-references` operation (sources, grammar, same-repository filter, `mergedPlanCandidate` reuse, trust gate, bound, digest) with its capability entry; `pr-acceptance-sources` extensions (issue list, no-criteria mode, post-merge diff base, fast-forward detection)                                                  |
+| `src/scripts/claude-settings-core.mjs`                                                                                                                               | Add `pr-issue-references` to `REMOTE_TRACKER_READ_OPERATIONS`                                                                                                                                                                                                                                                                      |
+| `src/shared/remote-tracker-operations.md`                                                                                                                            | Document the new operation and the `pr-acceptance-sources` extensions                                                                                                                                                                                                                                                              |
+| `test/remote-tracker.test.mjs`, `test/remote-tracker-operations-reference.test.mjs`, `test/claude-settings*.test.mjs`                                                | Operation, snapshot, allow-list and reference tests                                                                                                                                                                                                                                                                                |
+| `test/workflow-contracts.test.mjs`                                                                                                                                   | Contract assertions listed under Validation plan                                                                                                                                                                                                                                                                                   |
+| `evals/merge-gate/scenarios/`, `evals/merge-gate/fixtures/`, `evals/merge-gate/scenario-registry.mjs`                                                                | New scenarios for the receipt-less and the judged paths                                                                                                                                                                                                                                                                            |
+| `docs/user-guide/remote-tracker.md`, `docs/developer-guide/` (merge-gate / issue-lifecycle pages)                                                                    | Describe both paths and their limits                                                                                                                                                                                                                                                                                               |
 
 ## Implementation details
 
@@ -248,11 +249,11 @@ stated criteria. The receipt path stays authoritative.
 ## Acceptance criteria
 
 - [ ] An already-merged PR against a non-default base with no receipt, a trusted author and
-  `Closes #N` for an open same-repository issue enters observer-only mode, assesses `#N`, and, with
-  a `complete` verdict, poses `issue-done` naming the source "referenced in the PR body" (merge-gate
-  eval scenario).
+      `Closes #N` for an open same-repository issue enters observer-only mode, assesses `#N`, and, with
+      a `complete` verdict, poses `issue-done` naming the source "referenced in the PR body" (merge-gate
+      eval scenario).
 - [ ] A PR whose receipt is `invalid` but whose body says `Closes #N` gets no observation, and the
-  report names the invalid receipt (workflow-contracts test and eval fixture).
+      report names the invalid receipt (workflow-contracts test and eval fixture).
 - [ ] `pr-issue-references` unit tests on both forge cores cover all of the following:
   - native `closingIssuesReferences` for a default-branch base, with its same-repository filter;
   - the keyword grammar for a non-default base and on Forgejo;
@@ -265,21 +266,21 @@ stated criteria. The receipt path stays authoritative.
   - the bound of five;
   - a digest that is stable under unrelated body edits.
 - [ ] `pr-issue-references` is in `REMOTE_TRACKER_READ_OPERATIONS` and has a capability entry
-  (unit tests).
+      (unit tests).
 - [ ] A Phase 0 / Phase 5.5 digest mismatch yields the Phase 6 result `changed`, and a handoff
-  digest mismatch in the delegated run is handled like the observer-only flag mismatch
-  (workflow-contracts tests).
+      digest mismatch in the delegated run is handled like the observer-only flag mismatch
+      (workflow-contracts tests).
 - [ ] `pr-acceptance-sources` unit tests cover all of the following:
   - in no-criteria mode, the snapshot carries a trusted issue's body and excludes an
     `untrusted-author` one;
   - after a merge-commit, squash and rebase merge, the diff equals the PR change;
   - a fast-forward merge is reported as "diff base unknown".
 - [ ] An open, trusted issue without a criteria heading, whose requirement the merged change
-  visibly implements, is assessed `complete` with evidence kind `judged` and offered with the
-  "assessed from the diff" label. It is never offered through `issue-tick-done`, and no requirement
-  text appears in the question or the summary (merge-gate eval scenario plus a contract assertion).
+      visibly implements, is assessed `complete` with evidence kind `judged` and offered with the
+      "assessed from the diff" label. It is never offered through `issue-tick-done`, and no requirement
+      text appears in the question or the summary (merge-gate eval scenario plus a contract assertion).
 - [ ] In observer-only re-entry, the reviewer spawn is attempted. A refused spawn yields
-  "judgment unavailable" (eval fixture or contract test).
+      "judgment unavailable" (eval fixture or contract test).
 - [ ] Contract assertions on the step-3 and owning-fragment text cover all of the following:
   - a `judged incomplete` result is not offered;
   - a truncated diff never yields `judged complete`;
@@ -289,9 +290,9 @@ stated criteria. The receipt path stays authoritative.
   - one run starts at most one reviewer spawn;
   - both new rule blocks are lazy-included with the triggers named above.
 - [ ] No new path closes an issue without the explicit `issue-done` confirmation (contract test
-  plus eval).
+      plus eval).
 - [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` (including `contextBudget` and spawn-site
-  guards) and `pnpm test:distribution` pass.
+      guards) and `pnpm test:distribution` pass.
 
 ## Validation plan
 
@@ -329,15 +330,15 @@ stated criteria. The receipt path stays authoritative.
 
 ### Summary
 
-| Area | Critical | Important | Note |
-|---|---:|---:|---:|
-| Architecture | 0 | 1 | 0 |
-| Security | 0 | 0 | 1 |
-| Data protection | 0 | 0 | 0 |
-| Error cases | 0 | 2 | 0 |
-| Testability | 0 | 0 | 0 |
-| Scope | 1 | 0 | 1 |
-| Maintainability | 0 | 0 | 1 |
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
+| Architecture    |        0 |         1 |    0 |
+| Security        |        0 |         0 |    1 |
+| Data protection |        0 |         0 |    0 |
+| Error cases     |        0 |         2 |    0 |
+| Testability     |        0 |         0 |    0 |
+| Scope           |        1 |         0 |    1 |
+| Maintainability |        0 |         0 |    1 |
 
 ### Findings
 
@@ -366,15 +367,15 @@ Result at that time: Approved
 
 #### Summary
 
-| Area | Critical | Important | Note |
-|---|---:|---:|---:|
-| Architecture | 0 | 2 | 1 |
-| Security | 0 | 1 | 0 |
-| Data protection | 0 | 0 | 0 |
-| Error cases | 0 | 2 | 1 |
-| Testability | 0 | 1 | 0 |
-| Scope | 0 | 0 | 1 |
-| Maintainability | 0 | 0 | 0 |
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
+| Architecture    |        0 |         2 |    1 |
+| Security        |        0 |         1 |    0 |
+| Data protection |        0 |         0 |    0 |
+| Error cases     |        0 |         2 |    1 |
+| Testability     |        0 |         1 |    0 |
+| Scope           |        0 |         0 |    1 |
+| Maintainability |        0 |         0 |    0 |
 
 #### Findings
 
@@ -397,3 +398,69 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement.** Implemented as planned: at the end of a merging or observer-only merge-gate run,
+open same-repository forge issues are found without a lifecycle receipt (only for an `absent`
+receipt) and issues without stated acceptance criteria are assessed from the merged diff. Closing
+stays confirmation-only.
+
+**Architecture decisions.** As recorded above, plus these refinements from the review:
+
+- `pr-acceptance-sources` returns the snapshot's changed paths (`snapshot.paths`, at most 500); a
+  reviewer call citing any other path makes the whole judgment malformed ("judgment unavailable").
+- A truncated requirement source (`bodyTruncated`, line or byte cut) never yields `judged complete`.
+- Each candidate gets exactly one degradation reason, in a fixed order: envelope failure, untrusted
+  pull request, diff base, issue author, requirement source.
+- A digest mismatch at the delegated run's Entry aborts only in observer-only mode; otherwise Phase
+  5.5 reports `changed`, so the association never blocks a merge.
+- Negation is same-line only and tested on a bounded 32-character tail.
+
+**Affected files.** Helper code in `src/scripts/remote-tracker-core.mjs`,
+`src/scripts/remote-tracker-github-core.mjs` and `src/scripts/claude-settings-core.mjs`; new lazy
+fragments `src/shared/merge-gate-issue-references.md` and `src/shared/merge-gate-issue-judgment.md`;
+contract changes in `src/tools/merge-gate.md`, `src/shared/merge-gate-delegated-run.md`,
+`src/shared/merge-gate-issue-observation.md`, `src/shared/issue-post-merge-observation.md`,
+`src/shared/issue-lifecycle-receipt.md`, `src/shared/host-pr-watch.md`,
+`src/shared/pr-merge-completion.md`, `src/shared/review-acceptance-lens.md`,
+`src/shared/model-tiers.md`, `src/shared/remote-tracker-operations.md`,
+`src/shared/setup-allowlist.md` and `src/agents/acceptance-reviewer.md`; tests, the merge-gate eval
+scenario `receiptless-closing-reference-observed`, the host-driver frozen corpus, and user and
+developer guides.
+
+**Implementation details.** `pr-issue-references` reuses the source-trust gate and the
+`mergedPlanCandidate` rule of `pr-merged-plan-evidence`; Forgejo needs no new command. The merge-gate
+`contextBudget` is 1018 (built 1013); both new rule blocks are lazy, so a receipted run with
+criteria-bearing issues loads no extra text.
+
+**Deferred acceptance criterion (decided by the user).** The merge-gate eval scenario for a trusted
+issue without criteria assessed from the diff is not built: the stub and replay cannot provide the
+snapshot files `pr-acceptance-sources` writes in another sandbox. The contract is covered by
+source-text and unit tests; the scenario is follow-up debt, recorded in `evals/merge-gate/README.md`.
+
+**Test results.**
+
+- Full `pnpm test` after the first review correction: 7511 tests, 7423 passed, 0 failed, 88
+  skipped. The first full run had 76 failures in the host-driver Python tests, caused by the new
+  merge-gate scenario growing the frozen corpus; fixed by adding it to `FROZEN_EXCLUDED`.
+- `node build.mjs` and `pnpm test:distribution`: passed.
+- Final targeted validation after the last correction: `pnpm agent:check`,
+  `test/remote-tracker.test.mjs`, `test/workflow-contracts.test.mjs`, `test/host-driver.test.mjs`,
+  `test/merge-gate-eval.test.mjs`, `node build.mjs` and `pnpm test:distribution` all passed.
+- Behavioural eval evidence for the merge-gate suite is stale and the new scenario is unrecorded
+  (manual evidence debt; `pnpm eval merge-gate verify` reports no integrity blocker).
+
+## Review findings
+
+**Date:** 2026-11-30
+**Reviewer:** effective-flow-nodejs-reviewer (full review and scoped re-check)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    16 |
+| Open / Not implemented |     1 |
+
+The open item is the deferred judged-path eval scenario above, deferred by the user's decision.

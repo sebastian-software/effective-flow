@@ -13484,20 +13484,21 @@ test('issue observation takes the receipt and body hash only from a pr-read with
 
   // Invariant 3: a receipt that is not `valid` at the entry read ends the phase before the
   // observation fragment loads and, after a `valid` Phase 0 receipt, reports `changed`; without a
-  // `valid` Phase 0 receipt the Phase 0 result stands. A differing `valid` receipt ends observation
-  // as `changed`, and absent, invalid and unavailable all read as "issue observation unavailable"
-  // at Phase 0.
+  // `valid` Phase 0 receipt or a trusted non-empty Phase 0 fallback result the Phase 0 result
+  // stands. A differing `valid` receipt ends observation as `changed`; invalid and unavailable
+  // read as "issue observation unavailable" at Phase 0, and absent does unless the helper fallback
+  // yields a result.
   assert.match(
     entry,
-    /entry-read `issueLifecycleReceipt` state other than `valid`, preserves the merge result and ends this phase without heuristic tracker access/,
+    /Every ending below preserves the merge result and makes no tracker access\./,
   );
   assert.match(
     entry,
-    /After a `valid` Phase 0 receipt, a non-`valid` entry read makes the Phase 6 result `changed`; without a `valid` Phase 0 receipt, the phase ends here whatever the entry read shows, and Phase 6 keeps the Phase 0 result\./,
+    /After a `valid` Phase 0 receipt, a non-`valid` entry read makes the Phase 6 result `changed`\. A digest mismatch Entry step 4 recorded makes the Phase 6 result `changed` and ends this phase\. Without a `valid` Phase 0 receipt or a trusted non-empty Phase 0 fallback result, the phase ends here whatever the entry read shows, and Phase 6 keeps the Phase 0 result\./,
   );
   assert.ok(entry.indexOf('result `changed`') < entry.indexOf('merge-gate-issue-observation'));
   assert.ok(
-    entry.indexOf('state other than `valid`') < entry.indexOf('merge-gate-issue-observation'),
+    entry.indexOf('non-`valid` entry read') < entry.indexOf('merge-gate-issue-observation'),
   );
   assert.match(
     observation,
@@ -13505,7 +13506,7 @@ test('issue observation takes the receipt and body hash only from a pr-read with
   );
   assert.match(
     phase0,
-    /receipt is `absent`, `invalid`, or `unavailable` keeps the former non-mutating ending and reports why issue observation is unavailable/,
+    /receipt is `invalid` or `unavailable`, or `absent` without a fallback result, keeps the former non-mutating ending and reports why issue observation is unavailable/,
   );
 
   // Invariant 4: the three merge-gate sources hand no body to the inline-body operations. The
@@ -13772,7 +13773,7 @@ test('merge-gate supports already-merged observer re-entry with terminal-only re
   // terminal (done) observation: no model polling, no force-close, the marker kept otherwise.
   assert.match(
     phase0,
-    /already-merged pull request with one valid receipt enters observer-only mode and jumps to Phase 5\.5/,
+    /already-merged pull request with one valid receipt, or with an `absent` one and a fallback result of the loaded `merge-gate-issue-references`, enters observer-only mode and jumps to Phase 5\.5/,
   );
   assert.match(phase0, /performs no check wait, delegation, branch provisioning, or merge/);
   assert.match(phase0, /observer-only mode skip completion-mode resolution/);
@@ -14456,6 +14457,284 @@ test('a stated acceptance criterion comes from a closed heading set and its abse
   assert.match(lifecycle, /a criterion is never derived from prose/);
 });
 
+// Invariant: only an `absent` receipt may be replaced, and only by the trusted helper read
+// `pr-issue-references`; an `invalid` or `unavailable` receipt never reaches the fallback, so a
+// malformed receipt cannot be bypassed by closing keywords in the same body, and the run never
+// parses issue identifiers from prose itself.
+test('merge-gate replaces only an absent receipt, and only through the trusted helper fallback', () => {
+  const receipt = prose(source('src/shared/issue-lifecycle-receipt.md'));
+  assert.match(
+    receipt,
+    /An `invalid` or `unavailable` receipt never authorizes tracker access by any other route; only an `absent` one may be replaced, and only by `\{\{SKILL:merge-gate\}\}`'s trusted `pr-issue-references` helper read, never by parsing prose\./,
+  );
+  assert.doesNotMatch(receipt, /never authorizes heuristic tracker access/);
+
+  const gate = source(MERGE_GATE_PATH);
+  const phase0 = section(gate, '### Phase 0: Resolve the pull request and the completion mode');
+  const pointers = [...gate.matchAll(LAZY_INCLUDE_RE)].filter(
+    (match) => match[1].trim() === 'merge-gate-issue-references',
+  );
+  assert.equal(pointers.length, 1, 'merge-gate defers the fallback exactly once');
+  assert.match(pointers[0][2], /reports the receipt `absent`$/);
+  assert.doesNotMatch(pointers[0][2], /invalid|unavailable/);
+  assert.ok(phase0.includes('```lazy-include\nmerge-gate-issue-references'));
+  assert.match(
+    prose(phase0),
+    /Never parse issue identifiers from its prose yourself: only that helper read may stand in for an `absent` receipt\./,
+  );
+
+  const fallback = prose(source('src/shared/merge-gate-issue-references.md'));
+  assert.match(
+    fallback,
+    /This fragment applies only while the Phase 0 `pr-read` reports the lifecycle receipt `absent`\. An `invalid` or `unavailable` receipt never reaches it/,
+  );
+  assert.match(
+    fallback,
+    /remote-tracker\.mjs pr-issue-references <<< '\{"cwd":"<RUNTIME_STATE_ROOT>"/,
+  );
+  assert.match(fallback, /never take an issue number from the prose yourself/);
+  assert.match(fallback, /Only `trusted: true` with at least one item is a fallback result/);
+  assert.match(
+    fallback,
+    /`trusted: false` records "issue observation unavailable: untrusted source"/,
+  );
+  assert.match(fallback, /`UNSUPPORTED_CAPABILITY` of its probed `pullRequestRead` included/);
+  assert.match(
+    fallback,
+    /An already-merged pull request with a fallback result enters observer-only mode exactly as one with a valid receipt does/,
+  );
+});
+
+// Invariant: the retained fallback result is compared like the receipt. The caller hands its
+// digest to the delegated run, whose Entry re-read aborts on a mismatch only in observer-only mode
+// and otherwise records it without touching merge eligibility, and the Phase 5.5 entry reports
+// `changed` for that record or when its own repeated call moved the digest, so a reference set
+// edited after Phase 0 never reaches an offer unannounced.
+test('the issue references digest travels in the handoff and is compared at Entry and Phase 5.5', () => {
+  const core = mergeGateCore(repositoryRoot);
+  const dispatch = boundedSlice(core, '### Dispatching the delegated run', '**Caller limits.**');
+  assert.ok(dispatch.includes('- `Issue references digest: <hex|none>`'));
+  assert.match(prose(dispatch), /`none` without a fallback result/);
+
+  const step1 = mergeGateEntryStep('1. **Input lines.**', '2. **Roots.**');
+  assert.match(
+    step1,
+    /`Issue references digest:` only `none` or 64 lower-case hexadecimal characters/,
+  );
+  const step4 = mergeGateEntryStep('4. **Fresh state.**', '5. **Completion source.**');
+  assert.match(
+    step4,
+    /A mismatch with the passed PR, provider or observer-only flag returns `ABORT`\. A fallback-result `digest`, or its absence, that differs from the passed `Issue references digest:` returns `ABORT` only in observer-only mode; otherwise record it as a digest mismatch for Phase 5\.5, since association never affects merge eligibility\./,
+  );
+
+  const entry = prose(
+    section(
+      mergeGateDelegatedRun(repositoryRoot),
+      '### Phase 5.5: Observe linked issues after merge',
+    ),
+  );
+  assert.match(
+    entry,
+    /After a fallback result, repeat step 1's call of the loaded `merge-gate-issue-references` once on the merged pull request: an entry read whose receipt is no longer `absent`, a failed call, or a `digest` that differs from the Phase 0 one makes the Phase 6 result `changed` and ends this phase\./,
+  );
+  // A non-observer Entry mismatch never blocks the merge; it surfaces here instead.
+  assert.match(
+    entry,
+    /A digest mismatch Entry step 4 recorded makes the Phase 6 result `changed` and ends this phase\./,
+  );
+  assert.ok(
+    entry.indexOf('differs from the Phase 0 one') < entry.indexOf('merge-gate-issue-observation'),
+  );
+});
+
+// Invariant: the judgment spawn has exactly one marker, at its spawn instruction in step 3, and one
+// row in the spawn-site table that resolves through the read-only `deep` acceptance-reviewer role.
+test('the issue judgment spawn site is marked once and registered in the site table', () => {
+  const observation = source('src/shared/merge-gate-issue-observation.md');
+  const marker = '<!-- spawn-site:merge-gate-issue-observation/acceptance-review -->';
+  assert.equal(observation.split(marker).length - 1, 1);
+  const step3 = boundedSlice(
+    observation,
+    '3. **Assess completion, without asking.**',
+    '4. **Offer the terminal transition, then perform it.**',
+  );
+  assert.ok(step3.includes(marker));
+  assert.match(
+    prose(step3),
+    /start exactly one `\{\{AGENT:acceptance-reviewer\}\}` for all of them with zero inherited turns, never inline; in observer-only mode this attempt is also the spawn probe/,
+  );
+  assert.match(
+    source('src/shared/model-tiers.md'),
+    /^\| `merge-gate-issue-observation\/acceptance-review` +\| [^|]+\| `role:acceptance-reviewer` +\| `no` +\| `no` +\|$/m,
+  );
+  assert.match(source('src/agents/acceptance-reviewer.md'), /^tier: deep$/m);
+});
+
+// Invariant: a judged verdict is a distinct, labelled evidence grade that quotes no requirement
+// text; a truncated diff never yields `judged complete`; each degradation leaves the issue
+// `undetermined` with its fixed reason; `judged incomplete` is never offered; and the judgment
+// stays out of the tick offer.
+test('a judged verdict is labelled, quotes no requirement text and degrades to fixed reasons', () => {
+  const owning = prose(
+    section(source('src/shared/issue-post-merge-observation.md'), '### Post-merge observation'),
+  );
+  assert.match(
+    owning,
+    /Its evidence kind is `judged`, beside `stated`, and its values are the same three/,
+  );
+  assert.match(owning, /never this run's own reading/);
+  assert.match(
+    owning,
+    /only those ordinals, calls and paths are recorded or shown; requirement text never is/,
+  );
+  assert.match(
+    owning,
+    /`judged complete` requires every requirement `covered`, an untruncated diff and requirement source, and every other `complete` gate above; with an untruncated diff, one `not covered` makes it `judged incomplete`; anything else, a truncated diff included, is `undetermined`/,
+  );
+  for (const reason of [
+    'untrusted issue author',
+    'diff base unknown',
+    'judgment bound',
+    'judgment unavailable',
+  ]) {
+    assert.ok(owning.includes(`"${reason}"`), `missing degradation reason "${reason}"`);
+  }
+  assert.match(
+    owning,
+    /"judgment unavailable", the last for a failed snapshot read, an untrusted pull request, a truncated requirement source, or a spawn that is unavailable, declined or aborted, or returns a malformed result/,
+  );
+  assert.match(
+    owning,
+    /at most one snapshot call and one reviewer spawn per run, covering at most three items/,
+  );
+  assert.match(
+    owning,
+    /labelled "assessed from the diff; the issue states no acceptance criteria" there and in the summary, and never the task-list tick offer/,
+  );
+  // `judged incomplete` rides the existing rule that only `complete` reaches an offer.
+  assert.match(
+    owning,
+    /`incomplete` and `undetermined` are reported differently and treated identically: neither ever reaches the offer/,
+  );
+
+  const observation = prose(source('src/shared/merge-gate-issue-observation.md'));
+  assert.match(
+    observation,
+    /A `judged complete` issue lists, in place of criterion locators, the label "assessed from the diff; the issue states no acceptance criteria" and per requirement ordinal its call and file path/,
+  );
+  for (const label of [
+    '"linked on the forge" (`forge-link`)',
+    '"referenced in the PR body" (`pr-body`)',
+    '"named by the archived plan" (`plan-issue-header`)',
+  ]) {
+    assert.ok(observation.includes(label), `missing source label ${label}`);
+  }
+  // The steps point at the owning rules instead of restating them.
+  assert.match(
+    observation,
+    /Its only other path is the judged verdict of the loaded `issue-post-merge-observation`, whose rules are not restated here/,
+  );
+
+  const judgment = prose(source('src/shared/merge-gate-issue-judgment.md'));
+  assert.match(judgment, /its verdict rules, bounds and reasons are not restated here/);
+  assert.match(
+    judgment,
+    /there is no retry, no inline judgment and no `ABORT nested-spawn-unavailable`/,
+  );
+  assert.match(judgment, /discard every other text the leaf returned/);
+
+  const reviewer = prose(
+    section(source('src/agents/acceptance-reviewer.md'), '## No-criteria mode', '\n## '),
+  );
+  assert.match(
+    reviewer,
+    /`issue-<N>#requirement-<ordinal>: <covered\|not covered\|unclear> — <path\|none>`/,
+  );
+  assert.match(
+    reviewer,
+    /Quote, paraphrase or summarize no requirement, report no finding, and check no ADR/,
+  );
+  assert.match(reviewer, /A truncated diff never supports `covered`/);
+});
+
+// Invariant: only an issue that states no criteria is ever judged, the judgment snapshot is one
+// post-merge `pr-acceptance-sources` call naming at most three issues, and the judgment block is
+// deferred behind a trigger that only issues without stated criteria fire, so a receipted run
+// with criteria-bearing issues loads no extra text.
+test('the judgment is lazy, bounded and limited to issues without stated criteria', () => {
+  const observation = source('src/shared/merge-gate-issue-observation.md');
+  const pointers = [...observation.matchAll(LAZY_INCLUDE_RE)].filter(
+    (match) => match[1].trim() === 'merge-gate-issue-judgment',
+  );
+  assert.equal(pointers.length, 1, 'the observation steps defer the judgment exactly once');
+  assert.match(
+    pointers[0][2],
+    /`undetermined` only because it states no acceptance criteria, before that spawn and before step 4 lists or poses anything/,
+  );
+  ordered(
+    observation,
+    '<!-- spawn-site:merge-gate-issue-observation/acceptance-review -->',
+    '```lazy-include\nmerge-gate-issue-judgment',
+    '```lazy-include\nmerge-gate-issue-tick-offer',
+    '4. **Offer the terminal transition, then perform it.**',
+  );
+  const judgment = prose(source('src/shared/merge-gate-issue-judgment.md'));
+  assert.match(
+    judgment,
+    /An issue that states criteria, an external issue, and one `undetermined` for any other reason are never candidates\. With more than three candidates none is judged, and each records "judgment bound"/,
+  );
+  const calls = judgment.match(/remote-tracker\.mjs pr-acceptance-sources <<< '[^']*'/g) ?? [];
+  assert.equal(calls.length, 1, 'exactly one snapshot call');
+  assert.match(calls[0], /"issues":\[<candidate numbers>\],"noCriteria":true,"postMerge":true/);
+  // One ordered reason per candidate: envelope, untrusted pull request, diff base, issue author,
+  // then a missing or truncated requirement source.
+  assert.match(
+    judgment,
+    /Each candidate records exactly one reason, the first that applies in this order: a nonzero exit, an unparsable envelope or `ok: false`, "judgment unavailable"; `trust\.trusted` `false` \(an untrusted pull request\), "judgment unavailable"; a `diffBase\.status` other than `known`, "diff base unknown"; its `issues\[\]` entry's `trust` other than `trusted`, "untrusted issue author"; an entry without `bodySource: true`, one with `bodyTruncated: true` \(a truncated requirement source\), or a `snapshot` of `null`, "judgment unavailable"/,
+  );
+  // A displayed path must be one the helper listed and handed to the leaf, and the leaf's verdict
+  // line must agree with what its calls and the diff truncation yield before the gates it cannot
+  // see; otherwise the whole result is malformed.
+  assert.match(judgment, /`snapshot\.paths` as the only paths it may cite/);
+  assert.match(
+    judgment,
+    /So is a path that is neither `none` nor an exact member of `snapshot\.paths`, and a verdict line that differs from the verdict its calls and `snapshot\.diffTruncated` yield by the owning requirement rule, before the other `complete` gates the leaf cannot see; either makes the whole result malformed/,
+  );
+  // Neither new block is reachable from the always-loaded merge-gate core.
+  const core = mergeGateCore(repositoryRoot);
+  assert.doesNotMatch(core, /merge-gate-issue-judgment/);
+  assert.doesNotMatch(core, /pr-issue-references <<</);
+});
+
+// Invariant: no new path closes an issue without the explicit `Issue done` confirmation. Fallback
+// items reach a transition only through that offer and count as `refs` for closure guidance; a
+// judged verdict never reaches the tick offer; and the issue-close building block states that
+// neither association widens the confirmation-only authority.
+test('fallback associations and judged verdicts close nothing without the Issue done confirmation', () => {
+  const fallback = prose(source('src/shared/merge-gate-issue-references.md'));
+  assert.match(
+    fallback,
+    /They reach a terminal transition only through the confirmed `Issue done` offer, and step 7 treats every one as `refs`/,
+  );
+  const observation = prose(source('src/shared/merge-gate-issue-observation.md'));
+  assert.match(observation, /counting every fallback item as `refs`/);
+  assert.match(
+    prose(source('src/shared/pr-merge-completion.md')),
+    /An offer that rests on a helper fallback association instead of a receipt, or on a `judged` verdict, is the same confirmation-only offer and authorizes nothing more\./,
+  );
+  // The closing ask fence is unchanged: one question, one confirmation, still the only door.
+  const askFences = askContracts(
+    source('src/shared/merge-gate-issue-observation.md'),
+    'observation',
+  );
+  assert.deepEqual(
+    askFences.map((ask) => ask.header),
+    ['Issue done'],
+  );
+  assert.doesNotMatch(source('src/shared/merge-gate-issue-judgment.md'), /issue-close|```ask/);
+  assert.doesNotMatch(source('src/shared/merge-gate-issue-references.md'), /issue-close|```ask/);
+});
+
 // Invariant: a planning blocker under the legacy `firmo-` spelling still blocks a
 // `complete` verdict on the forge.
 test('the completion verdict recognizes the legacy planning-blocker spelling on the forge', () => {
@@ -14972,7 +15251,7 @@ test('the Phase-6 summary and the merged-PR re-entry allowlist name the completi
   // construction — which is why the recovery path for an unposed offer has to be named in it.
   assert.match(
     prose(gate),
-    /A merged PR is re-entered: run only receipt validation, bounded tracker observation, the completion assessment and its offered terminal transition, terminal label cleanup, and eligible container reconciliation/,
+    /A merged PR is re-entered: run only receipt or fallback validation, bounded tracker observation, the completion assessment and its offered terminal transition, terminal label cleanup, and eligible container reconciliation/,
   );
 });
 
@@ -15122,7 +15401,7 @@ test('the Phase-6 receipt result stays inline and the per-issue report items fol
   // `changed` for a Phase 0 receipt the Phase 5.5 entry read no longer shows.
   assert.match(
     phase6,
-    /after a confirmed merge, the lifecycle receipt result — absent, invalid, unavailable \(with its reason\), changed \(the Phase 5\.5 entry read no longer shows the `valid` Phase 0 receipt\), or valid;/,
+    /after a confirmed merge, the lifecycle receipt result — absent \(with the outcome of `merge-gate-issue-references` where it ran\), invalid, unavailable \(with its reason\), changed \(the Phase 5\.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback result\), or valid;/,
   );
   assert.match(
     phase6,
@@ -15652,6 +15931,8 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
     '`issue-state-wait`',
     '`issue-comments-read`',
     '`pr-merged-plan-evidence`',
+    '`pr-issue-references`',
+    '`pr-acceptance-sources`',
     '`issue-close`',
   ]);
   assert.equal(rowCells(tableRow(gateOps, '`issue-close`'))[1], '`issueClose`');
@@ -15661,10 +15942,10 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
   const flatOps = prose(gateOps);
   assert.match(
     flatOps,
-    /through nine additional forge operations of the same remote-tracker helper/,
+    /through eleven additional forge operations of the same remote-tracker helper/,
   );
   assert.equal(
-    flatOps.includes('eight additional forge operations'),
+    flatOps.includes('nine additional forge operations'),
     false,
     'the lead-in count must follow the table it introduces',
   );
@@ -28167,6 +28448,7 @@ test('the merge-gate caller dispatches the delegated run and relays its question
     'Completion answer',
     'Caller limits',
     'Observer-only re-entry',
+    'Issue references digest',
     'Associated plan',
     'Wisdom file',
     'Language context',
@@ -28200,7 +28482,7 @@ test('the merge-gate caller dispatches the delegated run and relays its question
   );
   assert.match(
     loop,
-    /Otherwise re-dispatch once with `Observer-only re-entry:` from that read, `Caller limits:` per "Caller limits", the other input lines unchanged, minus `Completion answer:` in observer-only mode, and the answer as `Relayed answer:`/,
+    /Otherwise re-dispatch once with `Observer-only re-entry:` and `Issue references digest:` from that read, `Caller limits:` per "Caller limits", the other input lines unchanged, minus `Completion answer:` in observer-only mode, and the answer as `Relayed answer:`/,
   );
   // The observer-only refresh can itself end the run; the caller then stops and cleans up.
   assert.match(
@@ -28379,7 +28661,7 @@ test('merge-gate caller limits never shrink across re-dispatches', () => {
   );
   assert.match(
     loop,
-    /Otherwise re-dispatch once with `Observer-only re-entry:` from that read, `Caller limits:` per "Caller limits", the other input lines unchanged/,
+    /Otherwise re-dispatch once with `Observer-only re-entry:` and `Issue references digest:` from that read, `Caller limits:` per "Caller limits", the other input lines unchanged/,
   );
   // The `none` branch inherits the answered branch's input lines, Caller limits included.
   assert.match(
@@ -28762,9 +29044,9 @@ test('an approval round without a delegated item passes no approvedOutcomes', ()
   );
 });
 
-// Invariant (F33): the issue-done re-dispatch re-derives the observer-only flag from the caller's
-// fresh Phase 0 step 1 read, so the merged pull request re-enters in observer-only mode and Entry
-// step 4's flag comparison does not abort it.
+// Invariant (F33): the issue-done re-dispatch re-derives the observer-only flag and the issue
+// references digest from the caller's fresh Phase 0 step 1 read, so the merged pull request
+// re-enters in observer-only mode and Entry step 4's comparisons do not abort it.
 test('a re-dispatch carries the observer-only flag from the fresh re-read', () => {
   const loop = prose(
     boundedSlice(
@@ -28775,9 +29057,30 @@ test('a re-dispatch carries the observer-only flag from the fresh re-read', () =
   );
   assert.match(
     loop,
-    /Re-run Phase 0 step 1 for the observer-only flag;[\s\S]{0,160}Otherwise re-dispatch once with `Observer-only re-entry:` from that read/,
+    /Re-run Phase 0 step 1 for the observer-only flag;[\s\S]{0,160}Otherwise re-dispatch once with `Observer-only re-entry:` and `Issue references digest:` from that read/,
   );
   assert.doesNotMatch(loop, /re-dispatch once with the other input lines unchanged/);
+});
+
+// Invariant: every re-dispatch that refreshes the observer-only flag from a fresh Phase 0 step 1
+// read refreshes the issue references digest from that same read, so no re-dispatch hands Entry
+// step 4 a stale digest that aborts a valid run.
+test('every observer-only flag refresh also refreshes the issue references digest', () => {
+  let sites = 0;
+  for (const path of readdirSync(new URL('src/', repositoryRoot), { recursive: true }).sort()) {
+    if (!String(path).endsWith('.md')) continue;
+    const text = prose(source(`src/${path}`));
+    for (const match of text.matchAll(/re-run Phase 0 step 1 for the observer-only flag/gi)) {
+      sites += 1;
+      const tail = text.slice(match.index, match.index + 400);
+      assert.match(
+        tail,
+        /`Observer-only re-entry:` and `Issue references digest:` from that read/,
+        `src/${path} refreshes the observer-only flag without the digest`,
+      );
+    }
+  }
+  assert.ok(sites >= 2, 'the caller loop and the host-pr-watch re-dispatch both refresh the flag');
 });
 
 // Invariant (F34): after any `ABORT` but `ABORT invalid wisdom file` the caller deletes its own

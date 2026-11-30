@@ -196,6 +196,7 @@ const FIXTURES = {
   'issue-acceptance-criteria': { numbers: [1] },
   'pr-acceptance-verdicts': { number: 1, issues: [1] },
   'pr-merged-plan-evidence': { number: 1, issues: [1] },
+  'pr-issue-references': { number: 1 },
   'pr-comments-read': { number: 1 },
   'pr-reviews-read': { number: 1 },
   'pr-list': {},

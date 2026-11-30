@@ -668,8 +668,14 @@ criterion of the issue is covered in the merged pull request's title or body, or
 `## Test results` section of an archived plan that the merged pull request carries for that issue;
 otherwise it reports `incomplete` or `undetermined` and offers nothing. A recorded result that
 contradicts a criterion makes the issue `incomplete`, whatever the title or body says. Nothing is closed automatically, and these pull
-requests never added an in-progress label, so none is removed. A pull request created before this
-was added, or recovered by a direct `pr` run after a failed finish, stays legacy.
+requests never added an in-progress label, so none is removed. A pull request without any receipt
+is observed through the helper's receipt-less reference read instead: it finds the issues the pull
+request closes or references (`Closes #N`, `Refs #N`, GitHub's own links for a default-branch base,
+or an archived plan's `**Issue:**` header) when the author has write permission, and an
+already-merged one can re-enter observer-only mode on that result. An open issue that states no
+acceptance criteria can still be assessed from the merged diff by one read-only reviewer and offered
+as "assessed from the diff; the issue states no acceptance criteria". Both paths are confirmation-only
+and their limits are in [Remote tracker](./remote-tracker.md#interplay-with-issue-driven-tools).
 
 **Tick & close.** An issue whose only open point is its own unticked task-list entries stays
 `incomplete`, and nothing is offered for it, unless a review already vouched for every one of its

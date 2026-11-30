@@ -196,7 +196,16 @@ only because of unticked task-list entries. Its eligibility composes `issue-acce
 (criterion `key8`s), the read-only `pr-acceptance-verdicts` (reviews of the merged head whose
 fixed-format acceptance summary lines, pinned in `review-acceptance-lens`, cover every key) and the
 local `task-list-tick`; the write is a hash-guarded `issue-update-body` followed by the ordinary
-`issue-close`, and a consumed answer is a once-per-run record that survives re-dispatch. The caller
+`issue-close`, and a consumed answer is a once-per-run record that survives re-dispatch. Two
+lazy paths widen what Phase 5.5 observes without widening what it may write. With an `absent`
+receipt only, `merge-gate-issue-references` takes the issues from the helper's trusted
+`pr-issue-references` read; its digest travels as the `Issue references digest:` handoff line, Entry
+aborts on a mismatch, and a moved digest at the Phase 5.5 entry reports `changed`. For open forge
+issues without stated criteria, `merge-gate-issue-judgment` makes one post-merge
+`pr-acceptance-sources` snapshot call and the orchestrator starts one read-only `acceptance-reviewer`
+at the `deep` site `merge-gate-issue-observation/acceptance-review`, then normalizes its requirement
+calls into a `judged` verdict owned by `issue-post-merge-observation`. Both still reach a transition
+only through the `Issue done` confirmation. The caller
 asks only for an ambiguous provider and the completion mode; every other question comes back
 through it. A restriction the user stated travels as the optional `Caller limits:` line
 (`no-merge`, `no-branch-writes`), which only grows across re-dispatches and takes precedence over

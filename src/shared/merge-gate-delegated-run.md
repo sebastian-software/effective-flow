@@ -20,7 +20,8 @@ In this order, before any other write:
    than `none` returns `ABORT unparseable input line`. Of these, an `Associated plan:` line is
    malformed only when its value is empty. `Caller limits:` holds one or more
    comma-separated tokens; an unknown, duplicated or empty token returns the same `ABORT`.
-   `Host:` accepts only `t3-code`. An `Associated plan:` value may end in exactly one suffix
+   `Host:` accepts only `t3-code`, and `Issue references digest:` only `none` or 64 lower-case
+   hexadecimal characters. An `Associated plan:` value may end in exactly one suffix
    anchored at the line end, `; head=` followed by 40 or 64 lower-case hexadecimal characters;
    everything before it, any other `;` included, is the path. `Resumed wait:` is accepted only
    together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,
@@ -63,7 +64,10 @@ In this order, before any other write:
    `ABORT caller limits narrowed`.
 4. **Fresh state.** Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only with the
    passed provider, asking nothing for `AMBIGUOUS_HOST` and leaving step 2's `prReviewsRead` bullet
-   to step 8. A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. Then
+   to step 8. A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
+   fallback-result `digest`, or its absence, that differs from the passed
+   `Issue references digest:` returns `ABORT` only in observer-only mode; otherwise record it as a
+   digest mismatch for Phase 5.5, since association never affects merge eligibility. Then
    apply "Run presence".
 5. **Completion source.** Except in observer-only mode, read `mergeGate.completion` yourself and
    apply Phase 0 step 3. A `no-merge` limit resolves `report` there before anything else in this
@@ -204,7 +208,9 @@ this run holds, and a sub-agent's summarized answer would be exactly the kind of
 every one of those rules fails closed on. The completion assessment is named here as a fifth member
 rather than read into the four before it, and it belongs there for the same stated reason: it is a
 guard that authorizes a tracker write, it reasons over issue and pull-request text a third party may
-control, and a summarized answer is not evidence such a write may rest on. What the
+control, and a summarized answer is not evidence such a write may rest on. Its one leaf input is the
+`acceptance-reviewer` judgment of `merge-gate-issue-judgment`, which yields only requirement calls
+this run normalizes into a `judged` verdict itself. What the
 mandate binds here is the two worker-role delegations above, not the gate's own reading.
 
 ```lazy-include
@@ -612,7 +618,8 @@ gate run inline generates it at the start. Use
   and `appendixTrust`, why no question was posed or the answer, and the ready step's result
 - when a pilot observation was reserved, its three anonymous correction counters; its identifiers
   only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` return
-- the retained `bodySha256` and `issueLifecycleReceipt` of the Phase 0 `pr-read`, observer-only
+- the retained `bodySha256` and `issueLifecycleReceipt` of the Phase 0 `pr-read`, any Phase 0
+  fallback result of `merge-gate-issue-references` with its `digest`, observer-only
   mode when applicable, and every receipted issue's post-merge outcome, closure evidence, and
   container reconciliation; also retain that every delegated `{{SKILL:iterate}}` round carried
   `Summary comment: suppressed`, so it writes no summary onto the pull request
@@ -1482,12 +1489,15 @@ Inspect the default dry-run command preview, then repeat with `--apply`.
 ### Phase 5.5: Observe linked issues after merge
 
 Enter this phase only after a fresh PR read proves either that Phase 5 merged the pull request or
-that Phase 0 selected observer-only mode. That read is a `pr-read` with `receiptContext: {}`. A
-missing or invalid receipt, or an entry-read `issueLifecycleReceipt` state other than `valid`,
-preserves the merge result and ends this phase without heuristic tracker access. After a `valid`
-Phase 0 receipt, a non-`valid` entry read makes the Phase 6 result `changed`; without a `valid`
-Phase 0 receipt, the phase ends here whatever the entry read shows, and Phase 6 keeps the Phase 0
-result.
+that Phase 0 selected observer-only mode. That read is a `pr-read` with `receiptContext: {}`. Every
+ending below preserves the merge result and makes no tracker access. After a `valid` Phase 0
+receipt, a non-`valid` entry read makes the Phase 6 result `changed`. A digest mismatch Entry step
+4 recorded makes the Phase 6 result `changed` and ends this phase. Without a `valid` Phase 0
+receipt or a trusted non-empty Phase 0 fallback result, the phase ends here whatever the entry read
+shows, and Phase 6 keeps the Phase 0 result. After a fallback result, repeat step 1's call of the
+loaded `merge-gate-issue-references` once on the merged pull request: an entry read whose receipt is
+no longer `absent`, a failed call, or a `digest` that differs from the Phase 0 one makes the Phase 6
+result `changed` and ends this phase.
 
 ```lazy-include
 pilot-measurement
@@ -1645,8 +1655,10 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    - the merge result, or the precise blocking condition – for a stale reviewer verdict, the fragment's stale-verdict item;
    - for a draft, the wisdom record of "Draft ready for review", and after a ready step without a
      merge, that the pull request is ready for review but not merged;
-   - after a confirmed merge, the lifecycle receipt result — absent, invalid, unavailable (with its
-     reason), changed (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt), or valid;
+   - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
+     `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed
+     (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback
+     result), or valid;
    - and, where Phase 5.5 observed linked issues, the items listed under
      `### Observation report items` in the loaded `merge-gate-issue-observation` fragment;
    - **as the final conditional summary item, one non-blocking configuration advisory** when the

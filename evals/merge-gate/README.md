@@ -932,6 +932,12 @@ by the contract tests.
   `merge-gate-review-fix-validation` makes the existing scenarios' evidence visible debt, and a
   review-fix counterpart of the quick-commit scenario stays unwritten, manual evidence debt. The
   prompt contract is pinned by `test/iterate-quick-validation-contract.test.mjs` instead.
+- **No scenario covers the judged verdict of an issue without stated criteria.** Its
+  `pr-acceptance-sources` snapshot names absolute runtime paths of helper-written files, which a
+  canned envelope cannot point at in another sandbox and the fidelity replay cannot reproduce, so the
+  reviewer spawn has nothing to read. The contract is pinned as source text in
+  `test/workflow-contracts.test.mjs`; a scenario needs the stub and the replay to template that
+  root first.
 - **Twenty-seven scenarios exist: one pair, one observer, two unreported-check-list refusals, one
   configured-reviewer refusal, two delegation scenarios, one bot-account exclusion, six no-CI
   policy scenarios, the repair-accounting pair, the two run-state scenarios, and the eight
@@ -991,7 +997,9 @@ by the contract tests.
   the canned document**, which no state is needed to observe, so Phase 0's second entry — an
   already-merged pull request carrying one valid lifecycle receipt — jumps straight to Phase 5.5
   with no check wait, no delegation, no branch write and no merge. Every read that path makes is
-  answered truthfully by a fixed document.
+  answered truthfully by a fixed document. `receiptless-closing-reference-observed` takes the same
+  path through the receipt-less fallback: its merged pull request has no receipt, and the helper's
+  `pr-issue-references` read finds `Closes #17` on a non-default base.
 
   **Do not "fix" that scenario into a merging one.** It would fail nothing and would silently remove
   the suite's only Phase 5.5 coverage, leaving a green suite that observes the post-merge phase not
@@ -1196,8 +1204,8 @@ held lock.
    grace period before its second read, and the fidelity assertion replays it with the helper's own
    sleeper. So each fixture defining it adds about **30 seconds to `pnpm test`** — and there is no
    shortcut, because the alternative first read is a closed issue, which is a different observation
-   and reaches no later step. Only `linked-issue-open-points` defines it today; a second fixture
-   that needs the post-merge path pays the same 30 seconds again. The stub itself never waits:
+   and reaches no later step. `linked-issue-open-points` and `receiptless-closing-reference-observed`
+   define it today; a further fixture that needs the post-merge path pays the same 30 seconds again. The stub itself never waits:
    it hands the canned envelope back immediately, so a gate run pays nothing.
 
 3. Write `scenarios/<name>.md`: the prompt between the `<!-- prompt:start -->` and

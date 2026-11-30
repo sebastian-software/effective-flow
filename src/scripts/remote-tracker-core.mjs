@@ -81,6 +81,7 @@ import {
   buildGithubReviewThreadsPagePlan,
   buildReviewPayload,
   normalizeGithubChangedFile,
+  PR_CLOSING_REFERENCES_LIMIT,
 } from './remote-tracker-github-core.mjs';
 import { classifyPlanText, planSectionsByMeaning, readIssueHeader } from './plan-lint-core.mjs';
 import { lookupThreadLedgerFile, recordThreadLedgerFile } from './remote-tracker-ledger-core.mjs';
@@ -196,6 +197,7 @@ const REMOTE_OPERATIONS = new Set([
   'issue-acceptance-criteria',
   'pr-acceptance-verdicts',
   'pr-merged-plan-evidence',
+  'pr-issue-references',
   'pr-comments-read',
   'pr-reviews-read',
   'pr-list',
@@ -340,6 +342,9 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   // The composite merged-plan read starts with `pr-read` and pages the pull request's file list
   // under the same capability; each permission read checks its own capability as it runs.
   'pr-merged-plan-evidence': 'pullRequestRead',
+  // The composite reference read starts with `pr-read`; GitHub's closing-reference query and the
+  // file list ride on the same capability, and the permission read checks its own as it runs.
+  'pr-issue-references': 'pullRequestRead',
   'pr-comments-read': 'prCommentsRead',
   // A named entry, never an absent one. The operation gate tests `capabilities[key] === false`, so
   // an operation missing from this table is waved through unprobed on every provider — which for a
@@ -6515,6 +6520,40 @@ function validatePrAcceptanceInput(input) {
     fail('INVALID_PAYLOAD', 'hiddenMode must be a boolean', { field: 'hiddenMode' });
   }
   validateSnapshotSessionId(input.snapshotSessionId);
+  if (input.issues !== undefined) {
+    validateIssueNumberList(input.issues);
+    if (input.issues.length === 0) {
+      fail('INVALID_PAYLOAD', 'issues must name at least one issue', { field: 'issues' });
+    }
+  }
+  for (const field of ['noCriteria', 'postMerge']) {
+    if (input[field] !== undefined && typeof input[field] !== 'boolean') {
+      fail('INVALID_PAYLOAD', `${field} must be a boolean`, { field });
+    }
+  }
+  if (input.noCriteria === true && input.issues === undefined) {
+    fail('INVALID_PAYLOAD', 'noCriteria requires caller-named issues', { field: 'noCriteria' });
+  }
+}
+
+// A caller-named list of forge issue numbers: distinct positive integers, at most
+// `ACCEPTANCE_SOURCE_BOUNDS.issues` of them.
+function validateIssueNumberList(issues) {
+  if (!Array.isArray(issues)) {
+    fail('INVALID_PAYLOAD', 'issues must be an array of forge issue numbers', { field: 'issues' });
+  }
+  if (issues.some((number) => !Number.isSafeInteger(number) || number <= 0)) {
+    fail('INVALID_PAYLOAD', 'issues must contain positive integers', { field: 'issues' });
+  }
+  if (new Set(issues).size !== issues.length) {
+    fail('INVALID_PAYLOAD', 'issues must be distinct', { field: 'issues' });
+  }
+  if (issues.length > ACCEPTANCE_SOURCE_BOUNDS.issues) {
+    fail('INVALID_PAYLOAD', `issues must name at most ${ACCEPTANCE_SOURCE_BOUNDS.issues} issues`, {
+      field: 'issues',
+      limit: ACCEPTANCE_SOURCE_BOUNDS.issues,
+    });
+  }
 }
 
 // One capability-gated forge read through the normal command plan, so the composite operation
@@ -7113,6 +7152,8 @@ export const ACCEPTANCE_SNAPSHOT_BOUNDS = Object.freeze({
   documentBytes: 64 * 1024,
   // A document above this size is never read; the section names it without content.
   documentReadBytes: 1024 * 1024,
+  // The no-criteria mode's `snapshot.paths`, the changed paths a judgment may cite.
+  paths: 500,
 });
 const ACCEPTANCE_SNAPSHOT_TEMP_PREFIX = '.acceptance-lens-';
 const ACCEPTANCE_SNAPSHOT_DIFF_ARGS = Object.freeze([
@@ -7135,6 +7176,16 @@ function validateSnapshotSessionId(value) {
       },
     );
   }
+}
+
+// The changed paths a no-criteria judgment may cite, in Git's order and at most
+// `ACCEPTANCE_SNAPSHOT_BOUNDS.paths`; a path carrying a control character is never listed.
+function acceptanceSnapshotPaths(changedPaths) {
+  const displayable = [...changedPaths].filter((path) => !/[\u0000-\u001f\u007f]/.test(path));
+  return {
+    paths: displayable.slice(0, ACCEPTANCE_SNAPSHOT_BOUNDS.paths),
+    pathsTruncated: displayable.length > ACCEPTANCE_SNAPSHOT_BOUNDS.paths,
+  };
 }
 
 function hasTrustedAcceptanceSource(result) {
@@ -7186,7 +7237,9 @@ function cutAtLineEnd(buffer, limit) {
   return lastLine === -1 ? head : head.subarray(0, lastLine + 1);
 }
 
-async function acceptanceSnapshotDiff(context, git) {
+// `noCriteria` diffs with `core.quotePath=false`, so a non-ASCII path reads in the diff text as
+// the raw UTF-8 `snapshot.paths` lists; the lens's diff bytes stay unchanged.
+async function acceptanceSnapshotDiff(context, git, noCriteria) {
   const { diffBytes, diffReadBytes, diffPathspecBytes } = ACCEPTANCE_SNAPSHOT_BOUNDS;
   const listing = await acceptanceGit(context, 'snapshot diff listing', [
     ...ACCEPTANCE_SNAPSHOT_DIFF_ARGS,
@@ -7221,7 +7274,12 @@ async function acceptanceSnapshotDiff(context, git) {
   const complete = admitted.length === entries.length;
   let output = Buffer.alloc(0);
   if (admitted.length > 0) {
-    const args = [...ACCEPTANCE_SNAPSHOT_DIFF_ARGS, git.mergeBase, git.head.oid];
+    const args = [
+      ...(noCriteria ? ['-c', 'core.quotePath=false'] : []),
+      ...ACCEPTANCE_SNAPSHOT_DIFF_ARGS,
+      git.mergeBase,
+      git.head.oid,
+    ];
     if (!complete) args.push('--', ...admitted.map((path) => `:(literal)${path}`));
     output = gitStdoutBuffer(await acceptanceGit(context, 'snapshot diff', args, { buffer: true }));
   }
@@ -7366,7 +7424,22 @@ function documentSection(document) {
   return parts.join('\n');
 }
 
-function renderAcceptanceSnapshotSources(result, documents) {
+// A trusted issue without a criteria heading, in the no-criteria mode: its bounded body, each line
+// neutralized like a criterion's display text, as the one quoted requirement source of that issue.
+function issueBodySection(token, body) {
+  const lines = body
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => (line.trim() === '' ? '' : neutralizedDisplayLine(line)));
+  const first = lines.findIndex((line) => line !== '');
+  if (first === -1) return `## ${token}\n\nNo criteria are stated and the issue body is empty.\n`;
+  const last = lines.findLastIndex((line) => line !== '');
+  return `## ${token}\n\nNo criteria are stated; the issue body is the requirement source.\n\n${quotedBlock(
+    lines.slice(first, last + 1).join('\n'),
+  )}`;
+}
+
+function renderAcceptanceSnapshotSources(result, documents, issueBodies = new Map()) {
   const sections = [
     '# Acceptance lens sources',
     '',
@@ -7378,8 +7451,12 @@ function renderAcceptanceSnapshotSources(result, documents) {
   ].join('\n');
   const parts = [sections];
   for (const issue of result.issues) {
-    if (issue.trust === 'trusted')
-      parts.push(criteriaSection(`issue-${issue.number}`, issue.criteria));
+    if (issue.trust !== 'trusted') continue;
+    parts.push(
+      issueBodies.has(issue.number)
+        ? issueBodySection(`issue-${issue.number}`, issueBodies.get(issue.number))
+        : criteriaSection(`issue-${issue.number}`, issue.criteria),
+    );
   }
   if (result.plan?.trust === 'trusted') parts.push(criteriaSection('plan', result.plan.criteria));
   if (result.appendix?.trust === 'trusted') parts.push(appendixSection(result.appendix));
@@ -7412,7 +7489,7 @@ async function snapshotTargetTaken(target) {
 
 // Writes the two snapshot files (see the section comment above) and returns their absolute paths.
 // The runtime-state guard's Git calls run through the same injected runner as every other command.
-async function writeAcceptanceSnapshot(context, input, result, git) {
+async function writeAcceptanceSnapshot(context, input, result, git, noCriteria) {
   const guard = { runner: context.runner, env: gitBaseEnv(process.env) };
   const id = input.snapshotSessionId;
   try {
@@ -7427,9 +7504,9 @@ async function writeAcceptanceSnapshot(context, input, result, git) {
         });
       }
     }
-    const diff = await acceptanceSnapshotDiff(context, git);
+    const diff = await acceptanceSnapshotDiff(context, git, noCriteria);
     const documents = await acceptanceSnapshotDocuments(context, git, result.adrCandidates);
-    const sources = renderAcceptanceSnapshotSources(result, documents);
+    const sources = renderAcceptanceSnapshotSources(result, documents, context.issueBodies);
     await ensureGuardedDirectory(guard, stateDir);
     const created = [];
     try {
@@ -7501,6 +7578,8 @@ async function acceptanceIssueSource(context, number) {
     headingFound: walk.headingFound,
     criteria: walk.criteria,
     walk,
+    body: body.text,
+    bodyTruncated: body.truncated,
   };
 }
 
@@ -7530,6 +7609,57 @@ async function acceptanceIssues(context, receipt) {
       headingFound: issue.headingFound,
       criteria: issue.criteria,
     });
+  }
+  return issues;
+}
+
+// The non-blank body lines `neutralizedDisplayLine` cuts at `displayLineChars`.
+function issueBodyCutLines(body) {
+  return body
+    .split(/\r\n?|\n/)
+    .filter(
+      (line) =>
+        line.trim() !== '' &&
+        sanitizeField(line).text.length > ACCEPTANCE_SOURCE_BOUNDS.displayLineChars,
+    ).length;
+}
+
+// The caller-named issues of `pr-acceptance-sources` (`issues`), read like a receipt's. In the
+// no-criteria mode a trusted issue without a criteria heading keeps its bounded body in
+// `context.issueBodies` for the snapshot and is flagged `bodySource`; its body never enters the
+// result. `bodyTruncated` states that the quoted body is incomplete: cut at `issueBodyBytes`, or a
+// line cut at `displayLineChars` (named in `truncated`).
+async function acceptanceCallerIssues(context, numbers, noCriteria) {
+  const issues = [];
+  for (const number of numbers) {
+    const issue = await acceptanceIssueSource(context, number);
+    const entry = {
+      reference: `#${number}`,
+      number,
+      relationship: null,
+      trust: issue.trust,
+      author: issue.author,
+      headingFound: issue.headingFound,
+      criteria: issue.criteria,
+    };
+    if (noCriteria) {
+      entry.bodySource = issue.trust === 'trusted' && !issue.headingFound;
+      entry.bodyTruncated = false;
+      if (entry.bodySource) {
+        context.issueBodies.set(number, issue.body);
+        const cutLines = issueBodyCutLines(issue.body);
+        if (cutLines > 0) {
+          context.truncated.push({
+            source: `issue-${number}`,
+            bound: 'displayLineChars',
+            limit: ACCEPTANCE_SOURCE_BOUNDS.displayLineChars,
+            lines: cutLines,
+          });
+        }
+        entry.bodyTruncated = issue.bodyTruncated || cutLines > 0;
+      }
+    }
+    issues.push(entry);
   }
   return issues;
 }
@@ -7855,6 +7985,33 @@ function headMoved(expected, actual, step) {
   });
 }
 
+// The post-merge stand-in for the base tip: the merge commit's first parent, the base as it was
+// just before the merge. The merge commit is made present first, so a merge-commit merge brings the
+// head along even after its branch is gone.
+async function acceptancePostMergeBase(context, branch, mergeCommit) {
+  await requireAcceptanceBranch(context, branch, 'merge');
+  if (!(await acceptanceEnsureCommit(context, mergeCommit, branch, 'merge'))) {
+    fail('COMMAND_FAILED', 'the merge commit is not available after the fetch', {
+      step: 'fetch merge',
+      reason: 'merge-commit-missing',
+      mergeCommit,
+    });
+  }
+  const parent = gitStdoutText(
+    await acceptanceGit(context, 'merge first parent', [
+      'rev-parse',
+      '--verify',
+      `${mergeCommit}^1^{commit}`,
+    ]),
+  )
+    .trim()
+    .toLowerCase();
+  if (!GIT_OBJECT_NAME.test(parent)) {
+    fail('INVALID_PAYLOAD', 'git rev-parse returned no first parent of the merge commit');
+  }
+  return { oid: parent };
+}
+
 // `pr-acceptance-sources`: read-only on the forge and fail-closed; with `snapshotSessionId` it
 // also writes the guarded local snapshot described above, and nothing else. Reads the pull
 // request once, requires its head to equal `input.headSha` (`HEAD_MOVED` otherwise), and collects
@@ -7862,9 +8019,22 @@ function headMoved(expected, actual, step) {
 // is present (a forge receipt outside hidden mode, a valid plan marker or a valid appendix),
 // nothing further is read. With `hiddenMode: true` a receipt's issues are never read; each is
 // named in `skipped` instead.
+//
+// Three optional inputs serve the merge gate's post-merge issue observation and leave every other
+// call unchanged. `issues` names the forge issues to read in place of a receipt's (read in hidden
+// mode too, since the caller chose them). `noCriteria: true` (only with `issues`) puts a trusted
+// issue without a criteria heading into the snapshot as its neutralized body, flags a cut body
+// `bodyTruncated` and lists the changed paths in `snapshot.paths`. `postMerge: true`
+// requires a merged pull request and takes the diff base from the merge-base of the head and the
+// merge commit's first parent, which is the pull request's change for a merge-commit, squash or
+// rebase merge; a merge commit equal to the head (a fast-forward) leaves the base unknown, so
+// `diffBase` says so and nothing beyond the issue reads happens.
 async function executePrAcceptanceSources(input, repository, runner, probe) {
   const expectedHead = requireAcceptanceHeadSha(input.headSha);
   const hiddenMode = input.hiddenMode === true;
+  const callerIssues = input.issues;
+  const noCriteria = input.noCriteria === true;
+  const postMerge = input.postMerge === true;
   const planDir = normalizeAcceptancePlanDir(input.planDir ?? DEFAULT_ACCEPTANCE_PLAN_DIR);
   const number = prNumber(input);
   const context = {
@@ -7875,6 +8045,7 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
     gitEnv: acceptanceGitEnv(process.env),
     permissions: new Map(),
     truncated: [],
+    issueBodies: new Map(),
   };
   const skipped = [];
 
@@ -7884,6 +8055,20 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
     fail('INVALID_PAYLOAD', 'pull request states no head commit', { number });
   }
   if (statedHead !== expectedHead) headMoved(expectedHead, statedHead, 'pr-read');
+  let mergeCommit = null;
+  if (postMerge) {
+    if (raw?.merged !== true) {
+      fail('INVALID_PAYLOAD', 'postMerge requires a merged pull request', {
+        field: 'postMerge',
+        reason: 'not-merged',
+      });
+    }
+    mergeCommit =
+      typeof raw.merge_commit_sha === 'string' ? raw.merge_commit_sha.trim().toLowerCase() : '';
+    if (!GIT_OBJECT_NAME.test(mergeCommit)) {
+      fail('INVALID_PAYLOAD', 'merged pull request states no merge commit', { number });
+    }
+  }
   const body = typeof pullRequest.body === 'string' ? pullRequest.body : '';
 
   let receipt = null;
@@ -7936,6 +8121,14 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
     truncated: context.truncated,
     snapshot: null,
   };
+  // Only a post-merge call states its diff base; a fast-forward is known from `pr-read` alone, and
+  // `not-read` means only that no Git read happened.
+  if (postMerge) {
+    result.diffBase =
+      mergeCommit === expectedHead
+        ? { status: 'unknown', reason: 'fast-forward', mergeCommit, firstParent: null }
+        : { status: 'not-read', reason: null, mergeCommit, firstParent: null };
+  }
   const externalReceipt = receipt !== null && receipt.target !== 'forge';
   if (externalReceipt) {
     skipped.push({
@@ -7944,7 +8137,7 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
       externalTool: receipt.externalTool,
     });
   }
-  const forgeReceipt = receipt !== null && !externalReceipt;
+  const forgeReceipt = receipt !== null && !externalReceipt && callerIssues === undefined;
   if (forgeReceipt && hiddenMode) {
     const items = receipt.items.slice(0, ACCEPTANCE_SOURCE_BOUNDS.issues);
     if (receipt.items.length > items.length) {
@@ -7964,7 +8157,11 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
     }
   }
   const receiptSupported = forgeReceipt && !hiddenMode;
-  const anySource = receiptSupported || markerState === 'valid' || appendix.status === 'valid';
+  const anySource =
+    receiptSupported ||
+    callerIssues !== undefined ||
+    markerState === 'valid' ||
+    appendix.status === 'valid';
   if (!anySource) {
     if (receiptState === 'absent' && markerState === 'absent' && appendix.status === 'absent') {
       skipped.push({ source: 'pull-request', reason: 'no-acceptance-source' });
@@ -7995,6 +8192,22 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
         criteria: [],
       }));
     }
+    if (callerIssues !== undefined) {
+      result.issues = callerIssues.map((issue) => ({
+        reference: `#${issue}`,
+        number: issue,
+        relationship: null,
+        trust: 'unverifiable',
+        author: null,
+        headingFound: false,
+        criteria: [],
+        ...(noCriteria ? { bodySource: false, bodyTruncated: false } : {}),
+      }));
+    }
+    // No Git read happens; the reason tells this ending apart from a trusted call's.
+    if (postMerge && result.diffBase.status === 'not-read') {
+      result.diffBase.reason = 'untrusted-pull-request';
+    }
     if (markerState === 'valid') {
       result.plan = {
         origin: 'plan-marker',
@@ -8022,8 +8235,10 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
     return { result, commands: context.commands };
   }
 
-  if (receiptSupported) {
-    result.issues = await acceptanceIssues(context, receipt);
+  if (receiptSupported || callerIssues !== undefined) {
+    result.issues = receiptSupported
+      ? await acceptanceIssues(context, receipt)
+      : await acceptanceCallerIssues(context, callerIssues, noCriteria);
     for (const issue of result.issues) {
       if (issue.trust === 'untrusted-author') {
         skipped.push({ source: 'issue', reason: 'untrusted-author', reference: issue.reference });
@@ -8031,7 +8246,17 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
     }
   }
 
-  const base = await acceptanceFetchBase(context, pullRequest.base);
+  let base;
+  if (postMerge) {
+    if (result.diffBase.status === 'unknown') {
+      skipped.push({ source: 'diff', reason: 'diff-base-unknown' });
+      return { result, commands: context.commands };
+    }
+    base = await acceptancePostMergeBase(context, pullRequest.base, mergeCommit);
+    result.diffBase = { status: 'known', reason: null, mergeCommit, firstParent: base.oid };
+  } else {
+    base = await acceptanceFetchBase(context, pullRequest.base);
+  }
   const head = await acceptanceFetchHead(context, pullRequest.head, expectedHead);
   const mergeBase = gitStdoutText(
     await acceptanceGit(context, 'merge-base', ['merge-base', base.oid, head.oid]),
@@ -8093,7 +8318,8 @@ async function executePrAcceptanceSources(input, repository, runner, probe) {
 
   result.adrCandidates = await acceptanceAdrCandidates(context, git);
   if (input.snapshotSessionId !== undefined && hasTrustedAcceptanceSource(result)) {
-    result.snapshot = await writeAcceptanceSnapshot(context, input, result, git);
+    result.snapshot = await writeAcceptanceSnapshot(context, input, result, git, noCriteria);
+    if (noCriteria) Object.assign(result.snapshot, acceptanceSnapshotPaths(git.changedPaths));
   }
   return { result, commands: context.commands };
 }
@@ -8147,22 +8373,7 @@ export const MERGED_PLAN_REJECTION_REASONS = Object.freeze([
 function validateMergedPlanEvidenceInput(input) {
   requireString(input.cwd, 'cwd');
   prNumber(input);
-  const { issues } = input;
-  if (!Array.isArray(issues)) {
-    fail('INVALID_PAYLOAD', 'issues must be an array of forge issue numbers', { field: 'issues' });
-  }
-  if (issues.some((number) => !Number.isSafeInteger(number) || number <= 0)) {
-    fail('INVALID_PAYLOAD', 'issues must contain positive integers', { field: 'issues' });
-  }
-  if (new Set(issues).size !== issues.length) {
-    fail('INVALID_PAYLOAD', 'issues must be distinct', { field: 'issues' });
-  }
-  if (issues.length > ACCEPTANCE_SOURCE_BOUNDS.issues) {
-    fail('INVALID_PAYLOAD', `issues must name at most ${ACCEPTANCE_SOURCE_BOUNDS.issues} issues`, {
-      field: 'issues',
-      limit: ACCEPTANCE_SOURCE_BOUNDS.issues,
-    });
-  }
+  validateIssueNumberList(input.issues);
   if (input.planDir !== undefined) normalizeAcceptancePlanDir(input.planDir);
   if (input.hiddenMode !== undefined && typeof input.hiddenMode !== 'boolean') {
     fail('INVALID_PAYLOAD', 'hiddenMode must be a boolean', { field: 'hiddenMode' });
@@ -8443,6 +8654,357 @@ async function executePrMergedPlanEvidence(input, repository, runner, probe) {
   return { result, commands: context.commands };
 }
 
+// ---------------------------------------------------------------------------------------------
+// pr-issue-references: the same-repository issues a pull request references, without a receipt
+//
+// Read-only on the forge; its Git fetch may add objects to the local store, as
+// `pr-merged-plan-evidence` does. The merge gate's fallback association for a pull request without
+// an issue lifecycle receipt: it returns receipt-shaped items (`issue`, `relationship`,
+// `container: null`, `containerMechanism: null`) plus each item's `source`, and nothing at all for
+// a pull request that fails `pullRequestSourceTrust`. The sources, in this order, each issue kept
+// at its first sighting:
+//
+// - GitHub, base equal to the repository's default branch: the forge-native
+//   `closingIssuesReferences`, filtered to this repository, as `closes` from `forge-link`.
+// - GitHub with another base (GitHub links nothing there), and Forgejo: the closing keywords of
+//   `PR_REFERENCE_CLOSING` in the body, as `closes` from `pr-body`. A match directly preceded by a
+//   negation of `PR_REFERENCE_NEGATION`, with only spaces or tabs between them, is `ignored`.
+// - Every forge: `Refs` / `References` in the body, as `refs` from `pr-body`.
+// - Outside hidden mode: the `**Issue:** #N` header of each plan this pull request archived (the
+//   `mergedPlanCandidate` rule), as `refs` from `plan-issue-header`, read at the merge commit of a
+//   merged pull request and at the head otherwise.
+//
+// The body is scanned without HTML comments, fenced code and code spans. A reference is `#N`,
+// `<owner>/<repo>#N` or an issue URL after a keyword; one naming another repository is `ignored` as
+// `cross-repository`, and a bare number is none. At most `items` references are returned in that
+// order; the rest, and every other cut, are named in `truncated`. `digest` is the SHA-256 of the
+// returned items' `[issue, relationship, source]` triples, so a body edit that keeps the reference
+// set keeps the digest; it is `null` for an untrusted pull request.
+
+export const PR_ISSUE_REFERENCE_BOUNDS = Object.freeze({ items: 5 });
+export const PR_ISSUE_REFERENCE_SOURCES = Object.freeze([
+  'forge-link',
+  'pr-body',
+  'plan-issue-header',
+]);
+// A keyword is a whole word followed by an optional colon and the reference on the same line.
+const PR_REFERENCE_TAIL = String.raw`(?::[ \t]*|[ \t]+)([^\s,;()<>\[\]]+)`;
+const PR_REFERENCE_CLOSING = new RegExp(
+  String.raw`(?<![\w'’-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)${PR_REFERENCE_TAIL}`,
+  'gi',
+);
+const PR_REFERENCE_REFS = new RegExp(
+  String.raw`(?<![\w'’-])(?:refs|references)${PR_REFERENCE_TAIL}`,
+  'gi',
+);
+const PR_REFERENCE_NEGATION =
+  /(?:^|[^\w'’])(?:not|don['’]t|do[ \t]+not|doesn['’]t|does[ \t]+not|never)[ \t]+$/i;
+// Only this many characters before a keyword are tested for a negation.
+const PR_REFERENCE_NEGATION_TAIL = 32;
+
+// Whether a same-line negation directly precedes the keyword at `index`. A tail cut inside the
+// text is prefixed by a stand-in for the real preceding character, so the cut reads as a word start
+// only at a true word boundary.
+function negatedKeyword(text, index) {
+  const start = Math.max(0, index - PR_REFERENCE_NEGATION_TAIL);
+  const before = start > 0 ? (/[\w'’]/.test(text[start - 1]) ? 'x' : ' ') : '';
+  return PR_REFERENCE_NEGATION.test(`${before}${text.slice(start, index)}`);
+}
+
+function validatePrIssueReferencesInput(input) {
+  requireString(input.cwd, 'cwd');
+  prNumber(input);
+  if (input.planDir !== undefined) normalizeAcceptancePlanDir(input.planDir);
+  if (input.hiddenMode !== undefined && typeof input.hiddenMode !== 'boolean') {
+    fail('INVALID_PAYLOAD', 'hiddenMode must be a boolean', { field: 'hiddenMode' });
+  }
+}
+
+// The body without the parts a forge never reads as a reference: HTML comments (an unterminated one
+// runs to the end), fenced code blocks and code spans.
+function referenceScanText(body) {
+  const lines = String(body ?? '')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .split('\n');
+  const kept = [];
+  let fence = null;
+  for (const line of lines) {
+    const fenceMatch = line.match(MARKDOWN_FENCE);
+    if (fence !== null) {
+      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) {
+        fence = null;
+      }
+      kept.push('');
+      continue;
+    }
+    if (fenceMatch) {
+      fence = fenceMatch[1];
+      kept.push('');
+      continue;
+    }
+    kept.push(line.replace(/(`+)[^`]+?\1/g, ' '));
+  }
+  return kept.join('\n');
+}
+
+// One reference token as `{ number }` for this repository, `{ foreign }` for another one, or
+// `null` for anything else, a bare number included.
+function referenceToken(raw, repository) {
+  const token = raw.replace(/[.!?:]+$/, '');
+  const positive = (text) => {
+    const number = Number(text);
+    return Number.isSafeInteger(number) && number > 0 ? number : null;
+  };
+  let match = token.match(/^#(\d{1,15})$/);
+  if (match) {
+    const number = positive(match[1]);
+    return number === null ? null : { number };
+  }
+  match = token.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,15})$/);
+  if (match) {
+    const number = positive(match[3]);
+    if (number === null) return null;
+    const same =
+      match[1].toLowerCase() === String(repository.owner).toLowerCase() &&
+      match[2].toLowerCase() === String(repository.repository).toLowerCase();
+    return same ? { number } : { foreign: token };
+  }
+  if (!/^https?:\/\//i.test(token)) return null;
+  try {
+    return { number: parseReference(token, { expectedKind: 'issue', repository }).number };
+  } catch (error) {
+    if (error instanceof RemoteTrackerError && error.code === 'REFERENCE_REPOSITORY_MISMATCH') {
+      return { foreign: token };
+    }
+    return null;
+  }
+}
+
+// The references one keyword pattern finds in the scanned body, in order of appearance. A
+// cross-repository reference and a negated closing keyword go to `context.ignored` instead.
+function bodyReferences(text, pattern, relationship, context) {
+  const found = [];
+  for (const match of text.matchAll(pattern)) {
+    const token = referenceToken(match[1], context.repository);
+    if (token === null) continue;
+    if (token.foreign !== undefined) {
+      context.ignored.push({
+        reference: token.foreign,
+        source: 'pr-body',
+        reason: 'cross-repository',
+      });
+      continue;
+    }
+    if (relationship === 'closes' && negatedKeyword(text, match.index)) {
+      context.ignored.push({ reference: `#${token.number}`, source: 'pr-body', reason: 'negated' });
+      continue;
+    }
+    found.push({ number: token.number, relationship, source: 'pr-body' });
+  }
+  return found;
+}
+
+// GitHub's closing references, or `null` when the base is not the default branch and the keyword
+// grammar applies instead.
+async function githubClosingReferences(context, number, base) {
+  const label = 'pr-issue-references';
+  const plan = buildCommandPlan('pr-closing-issues-read', { number }, context.repository);
+  context.commands.push(redact(plan));
+  const raw = parseCommandOutput(await runChecked(context.runner, plan, label), plan, label).raw;
+  if (Array.isArray(raw?.errors) && raw.errors.length > 0) {
+    fail('INVALID_PAYLOAD', 'provider returned GraphQL errors for the closing references');
+  }
+  const repository = raw?.data?.repository;
+  const pull = repository?.pullRequest;
+  if (pull === null || typeof pull !== 'object') {
+    fail('INVALID_PAYLOAD', 'provider returned no pull request for the closing references');
+  }
+  const defaultBranch = repository.defaultBranchRef?.name;
+  const baseRef = typeof pull.baseRefName === 'string' ? pull.baseRefName : base;
+  if (typeof defaultBranch !== 'string' || baseRef !== defaultBranch) return null;
+  const connection = pull.closingIssuesReferences;
+  if (!Array.isArray(connection?.nodes)) {
+    fail('INVALID_PAYLOAD', 'provider returned no closing-reference list');
+  }
+  const own = `${context.repository.owner}/${context.repository.repository}`.toLowerCase();
+  const found = [];
+  for (const node of connection.nodes) {
+    const issue = node?.number;
+    const slug = node?.repository?.nameWithOwner;
+    if (!Number.isSafeInteger(issue) || issue <= 0 || typeof slug !== 'string') {
+      fail('INVALID_PAYLOAD', 'provider returned a malformed closing reference');
+    }
+    if (slug.toLowerCase() !== own) {
+      context.ignored.push({
+        reference: `${slug}#${issue}`,
+        source: 'forge-link',
+        reason: 'cross-repository',
+      });
+      continue;
+    }
+    found.push({ number: issue, relationship: 'closes', source: 'forge-link' });
+  }
+  if (
+    Number.isSafeInteger(connection.totalCount) &&
+    connection.totalCount > connection.nodes.length
+  ) {
+    context.truncated.push({
+      source: 'forge-link',
+      bound: 'closingReferences',
+      limit: PR_CLOSING_REFERENCES_LIMIT,
+      stated: connection.totalCount,
+    });
+  }
+  return found;
+}
+
+// The commit the archived plans are read at, made present: the merge commit of a merged pull
+// request, its head otherwise.
+async function referencePlanCommit(context, raw, record, number) {
+  const merged = raw?.merged === true;
+  const stated = merged ? raw.merge_commit_sha : raw?.head?.sha;
+  const commit = typeof stated === 'string' ? stated.trim().toLowerCase() : '';
+  if (!GIT_OBJECT_NAME.test(commit)) {
+    fail(
+      'INVALID_PAYLOAD',
+      merged ? 'merged pull request states no merge commit' : 'pull request states no head commit',
+      { number },
+    );
+  }
+  const role = merged ? 'merge' : 'head';
+  const branch = merged ? record.base : record.head;
+  await requireAcceptanceBranch(context, branch, role);
+  if (!(await acceptanceEnsureCommit(context, commit, branch, role))) {
+    fail('COMMAND_FAILED', `the ${role} commit is not available after the fetch`, {
+      step: `fetch ${role}`,
+      reason: `${role}-commit-missing`,
+      commit,
+    });
+  }
+  return commit;
+}
+
+// The `**Issue:**` headers of the plans this pull request archived. A listing that is not provably
+// complete, or more candidates than `candidates`, contributes nothing; each cut is named.
+async function archivedPlanReferences(context, raw, record, number, planDir) {
+  const files = await mergedPlanFileListing(context, number, raw?.changed_files);
+  if (files === null) return [];
+  const prefix = `${planDir}/archive/`;
+  const listed = files
+    .filter((file) => file.path.startsWith(prefix) && file.path.endsWith('.md'))
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  if (listed.length > MERGED_PLAN_EVIDENCE_BOUNDS.candidates) {
+    context.truncated.push({
+      source: 'candidates',
+      bound: 'candidates',
+      limit: MERGED_PLAN_EVIDENCE_BOUNDS.candidates,
+      listed: listed.length,
+    });
+    return [];
+  }
+  const paths = listed
+    .map((file) => mergedPlanCandidate(file, planDir))
+    .filter((judged) => !judged.rejected)
+    .map((judged) => judged.path);
+  if (paths.length === 0) return [];
+  const commit = await referencePlanCommit(context, raw, record, number);
+  const { texts } = await mergedPlanBlobs(context, commit, paths);
+  const found = [];
+  for (const path of paths) {
+    if (!texts.has(path)) continue;
+    const header = readIssueHeader(texts.get(path));
+    if (header.error === null && Number.isSafeInteger(header.issue) && header.issue > 0) {
+      found.push({ number: header.issue, relationship: 'refs', source: 'plan-issue-header' });
+    }
+  }
+  return found;
+}
+
+// The digest `pr-issue-references` reports: the merge gate recomputes it from the items it holds.
+export function prIssueReferencesDigest(items) {
+  return sha256Hex(
+    JSON.stringify(items.map((item) => [item.issue, item.relationship, item.source])),
+  );
+}
+
+// `pr-issue-references`: reads the pull request once, gates on its trust, then collects the
+// references of the sources named above, de-duplicated by issue number and cut at the item bound.
+async function executePrIssueReferences(input, repository, runner, probe) {
+  const number = prNumber(input);
+  const planDir = normalizeAcceptancePlanDir(input.planDir ?? DEFAULT_ACCEPTANCE_PLAN_DIR);
+  const context = {
+    repository,
+    runner,
+    probe,
+    commands: [],
+    gitEnv: acceptanceGitEnv(process.env),
+    permissions: new Map(),
+    truncated: [],
+    ignored: [],
+  };
+  const result = {
+    trusted: false,
+    reason: null,
+    closingSource: null,
+    items: [],
+    truncated: context.truncated,
+    ignored: context.ignored,
+    digest: null,
+  };
+  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
+  // A pull request that is not stated to be this repository's own is untrusted whatever its
+  // author may do, so its author's permission is not read at all.
+  const permission =
+    sameRepository === true
+      ? await acceptanceAuthorPermission(context, record.author?.login ?? null)
+      : null;
+  const trust = pullRequestSourceTrust({ sameRepository, authorPermission: permission });
+  result.trusted = trust.trusted;
+  result.reason = trust.reason;
+  if (!trust.trusted) return { result, commands: context.commands };
+
+  const text = referenceScanText(typeof record.body === 'string' ? record.body : '');
+  const native =
+    repository.provider === 'github'
+      ? await githubClosingReferences(context, number, record.base ?? null)
+      : null;
+  result.closingSource = native === null ? 'pr-body' : 'forge-link';
+  const found = [
+    ...(native ?? bodyReferences(text, PR_REFERENCE_CLOSING, 'closes', context)),
+    ...bodyReferences(text, PR_REFERENCE_REFS, 'refs', context),
+    ...(input.hiddenMode === true
+      ? []
+      : await archivedPlanReferences(context, raw, record, number, planDir)),
+  ];
+  const seen = new Set();
+  const omitted = [];
+  for (const reference of found) {
+    if (seen.has(reference.number)) continue;
+    seen.add(reference.number);
+    const item = {
+      issue: `#${reference.number}`,
+      relationship: reference.relationship,
+      container: null,
+      containerMechanism: null,
+      source: reference.source,
+    };
+    if (result.items.length < PR_ISSUE_REFERENCE_BOUNDS.items) result.items.push(item);
+    else omitted.push({ issue: item.issue, relationship: item.relationship, source: item.source });
+  }
+  if (omitted.length > 0) {
+    context.truncated.push({
+      source: 'items',
+      bound: 'items',
+      limit: PR_ISSUE_REFERENCE_BOUNDS.items,
+      omitted,
+    });
+  }
+  result.digest = prIssueReferencesDigest(result.items);
+  return { result, commands: context.commands };
+}
+
 export async function executeOperation(operation, input = {}, options = {}) {
   requireString(operation, 'operation');
   requireObject(input);
@@ -8485,6 +9047,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
     if (operation === 'pr-acceptance-sources') validatePrAcceptanceInput(input);
     if (operation === 'issue-acceptance-criteria') validateIssueAcceptanceCriteriaInput(input);
     if (operation === 'pr-acceptance-verdicts') validatePrAcceptanceVerdictsInput(input);
+    if (operation === 'pr-issue-references') validatePrIssueReferencesInput(input);
     // Hidden mode and an empty issue list admit nothing, so they return before any forge or Git
     // read, repository resolution and probe included.
     if (operation === 'pr-merged-plan-evidence') {
@@ -8688,6 +9251,18 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // commit, so it lists every forge and Git command it ran, as above.
     if (operation === 'pr-merged-plan-evidence') {
       const collected = await executePrMergedPlanEvidence(input, activeRepository, runner, probe);
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: collected.result, commands: collected.commands },
+        dryRun: false,
+      };
+    }
+    // A pull-request read, its author's permission, GitHub's closing references, and the paged file
+    // list and plan blobs of the archived-plan source, listed as above.
+    if (operation === 'pr-issue-references') {
+      const collected = await executePrIssueReferences(input, activeRepository, runner, probe);
       return {
         ok: true,
         operation,
