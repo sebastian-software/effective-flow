@@ -41,6 +41,82 @@ normal test preflight and runs the two contract files in full. Run these command
 execution environment the checkout requires, if any. The focused check does not replace
 `pnpm test` or change the required CI checks.
 
+### Contract tests for changed workflows
+
+For changes to `src/tools/apply.md`, `apply-issues.md`, `apply-review.md`, `iterate.md` or
+`refactor.md`, supply the changed repository-relative paths explicitly:
+
+```sh
+pnpm test:workflow-contracts src/tools/apply.md src/tools/iterate.md
+pnpm test:workflow-contracts --list src/tools/refactor.md
+```
+
+Run from the repository root. In T3 environments, pass the same command through the configured
+`t3-project exec` runtime. `--list` prints one selected test path per line without running tests;
+execution prints the same sorted, deduplicated union and invokes `pnpm test <files>` once, preserving
+its capability preflight. Test and preflight exit statuses propagate; spawn errors and signals fail.
+
+The caller chooses the diff scope. Include every relevant staged, unstaged, added and deleted
+workflow path. For a rename, pass both the old and new paths; source files need not still exist.
+Paths must be canonical repository-relative paths with `/` separators, without whitespace, absolute
+prefixes, `.` or `..` segments. Options other than `--list` and standalone `--help` are rejected.
+There is no inferred base branch or Git diff lookup.
+
+Unmapped paths are reported on stderr. Mixed input still runs the mapped selection and explicitly
+reports partial coverage. No input or no mapped files returns a nonzero status without launching
+tests. A missing mapped test file also fails before any execution, including with `--list`.
+Shared fragments and other workflows are unsupported until mapped: use `pnpm test` for full
+verification. A successful partial run does not verify the unsupported changes. This development
+command retains `test:contracts`, all CI shards and the full acceptance gate.
+
+The following inventory was checked against `develop` at `e5927771647ca86413e6d55156f0ba297fdfe62e`.
+It includes direct assertions on source text and rendered workflow text, also those reached by
+all-source scans. Merely mentioning a workflow in a fixture or building the entire distribution
+without asserting on that workflow is not a mapping reason. Test names below omit `test/` and
+`.test.mjs`.
+
+| Selected for all five paths        | Direct assertion rationale                                                                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `automation-emission-guard`        | Scans all tool bodies for forbidden Automation control-line emission.                                                                          |
+| `build-lib`                        | Checks retired-goal rendering, runtime removal and retired-brand rules over tool sources; also pins iterate handoff and refactor report prose. |
+| `context-budget`                   | Requires valid budget frontmatter on every tool and checks rendered budgets.                                                                   |
+| `delegation-mandate-contract`      | Reconciles eager delegation and judgment include sets across all tools.                                                                        |
+| `effective-flow-mechanics`         | Derives branch/report producer enums from every tool's includes.                                                                               |
+| `execution-profile-contract`       | Scans every tool for forbidden opt-in keys and Fast tokens outside adopted phases.                                                             |
+| `generated-memory-state-contract`  | Scans generated text for unresolved eager includes; additionally checks iterate/apply-review lock and run-ID prose.                            |
+| `helper-call-shape-contract`       | Checks literal helper calls and owning includes in every source.                                                                               |
+| `issue-assessment-contract`        | Keeps issue assessment rubric definitions under their owning fragment.                                                                         |
+| `issue-buddy-contract`             | Rejects the Issue Buddy decision-matrix loader in all other sources.                                                                           |
+| `memory-state-contract`            | Scans tool bodies for memory-operation coverage and valid operations.                                                                          |
+| `model-tiers-contract`             | Scans spawn paragraphs and markers in all tool sources; catches iterate spawn-recognition regressions.                                         |
+| `plan-review-result-line-contract` | Enforces exclusive ownership of the plan-review result rule.                                                                                   |
+| `planning-batch-contract`          | Rejects planning-batch includes outside its declared hosts.                                                                                    |
+| `review-depth-contract`            | Reconciles review-depth loaders and rejects the include in other sources.                                                                      |
+| `runtime-dir-migration-contract`   | Scans all tool bodies for migration ownership and coverage.                                                                                    |
+| `runtime-state-safety-contract`    | Scans every tool for unsafe runtime-state writes.                                                                                              |
+| `session-contracts`                | Checks session-owner/title partition and pointers for every built tool.                                                                        |
+| `setup-status-core`                | Checks workflow reachability for skill ownership and shared handoffs.                                                                          |
+| `subagent-progress-contract`       | Reconciles every actual spawn marker with its register and progress coverage; also checks iterate/apply-review relays.                         |
+| `top-level-gate-run-contract`      | Checks deferral pointer adoption and literal deferral-line ownership.                                                                          |
+| `unattended-planning-contract`     | Keeps unattended publication wording under its owning fragment.                                                                                |
+| `workflow-contracts`               | Broad tool contracts and all-tool scans, including apply completion and apply-plan routing.                                                    |
+| `worktree-lifecycle-contract`      | Scans all tool sources for lifecycle/record rules; additionally checks iterate worktree behavior.                                              |
+
+| Workflow path under `src/tools/` | Additional selected files and direct assertion rationale                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply.md`                       | `capacity-refusal-retry-contract`: completion/capacity refusal forwarding; `execution-location-contract`: execution-root routing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `apply-issues.md`                | `backlog-audit-contract`: issue-workflow boundary; `capacity-refusal-retry-contract`: pause and resume forwarding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `apply-review.md`                | `capacity-refusal-retry-contract`: terminal finding refusal and routing; `execution-location-contract`: component execution-root receipts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `iterate.md`                     | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: parsing and validation order; `delegation-envelope`: input delimiters and approved outcomes; `helper-step-contract`: item commit helper ownership; `iterate-quick-validation-contract`: quick-validation admission, dispatch and outcome; `repair-attempt-contract`: repair scope and commit integrity; `validation-environment-fallback-contract`: unsupported-environment handling.                                                                                                                                                                                                                 |
+| `refactor.md`                    | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: baseline/post-validation pause and resume; `codex-native-profiles`: generated implementation selectors; `diff-baseline`: generated baseline pointers; `execution-location-contract`: delivery root; `execution-profile-rendering`: adopted phase rendering and mutation guards; `execution-profile-workflow-contract`: baseline, validation counts and pilot finalization; `iterate-quick-validation-contract`: caller-owned validation forwarding; `refactor-review-lifecycle-contract`: provisional/final review ordering; `scored-decisions-contract`: scored ask and implementing-tool contracts. |
+
+To extend coverage, inventory direct assertions (including source-directory scans and generated
+workflow assertions), update the mapping in `scripts/workflow-contract-tests.mjs`, add an exact
+expected selection in `test/workflow-contract-tests.test.mjs`, and update this rationale. Select
+whole test files rather than titles. Recheck the inventory when a mapped workflow or its contract
+tests change. Historical regression replay should derive each selection with `--list` from the
+candidate selector, then use the historical checkout's own `pnpm test <files>` entry point.
+
 For delivery evidence, run the focused check on a clean candidate commit in a checkout that
 will not be edited during validation. Record the tested commit SHA, the checkout status before
 and after, and the result. Treat results from a mutable draft as preliminary. If the candidate
