@@ -492,6 +492,13 @@ export function buildGithubReviewThreadCommentsPlan(repository, threadId, cursor
   );
 }
 
+// The forge-native closing references of a pull request and the repository's default branch in
+// one read, for `pr-issue-references`: GitHub links `closingIssuesReferences` only for a pull
+// request against the default branch, so the core compares the two before it uses the list.
+// `first:50` bounds the list; the core reads `totalCount` to name a cut.
+export const PR_CLOSING_REFERENCES_LIMIT = 50;
+const PR_CLOSING_ISSUES_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name} pullRequest(number:$number){baseRefName closingIssuesReferences(first:${PR_CLOSING_REFERENCES_LIMIT}){totalCount nodes{number repository{nameWithOwner}}}}}}`;
+
 export function buildGithubCommandPlan(operation, input, repository) {
   const { owner, repository: repo } = repository;
   // Both provider CLIs address the same REST path shape, so this builder and the one in
@@ -735,6 +742,16 @@ export function buildGithubCommandPlan(operation, input, repository) {
           page: String(payloadInteger(input.page, 'page')),
         })}`,
       ]);
+    // Internal to `pr-issue-references`; see `PR_CLOSING_ISSUES_QUERY`.
+    case 'pr-closing-issues-read':
+      return mutationPlan(
+        'gh',
+        ['api', ...hostArgs, 'graphql', '--input', '-'],
+        jsonStdin({
+          query: PR_CLOSING_ISSUES_QUERY,
+          variables: { owner, repo, number: prNumber(input) },
+        }),
+      );
     // `--paginate --slurp` **plus** an explicit `per_page=100`, which is the pairing `label-list`,
     // `issue-list` and `pr-list` use and which `pr-comments-read` omits. `--paginate` follows the
     // `Link` header whatever the page size, so the flag alone is not wrong — it is merely thirty

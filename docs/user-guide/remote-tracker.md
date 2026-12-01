@@ -421,7 +421,7 @@ publishing.
 [`/effective-flow merge-gate`](./tools-deliver.md) reads pull-request status, reads the submitted
 reviews, waits for checks, merges, reads what a linked issue's canonical planning comment recorded
 as still open, and – after the merge and only on your explicit confirmation – closes a linked issue
-it assessed as completed, through nine additional forge operations of the same remote-tracker
+it assessed as completed, through eleven additional forge operations of the same remote-tracker
 helper. Like all PR work, they are inherently forge-bound: they never evaluate
 `tracker.mode` and only need a Git repository, an `origin` remote, and an authenticated CLI.
 
@@ -435,6 +435,8 @@ helper. Like all PR work, they are inherently forge-bound: they never evaluate
 | `issue-state-wait`        | `issueRead`             | Reads a linked forge issue, waits once for the fixed 30-second grace period when it is still open, then performs one final read; it never polls or closes the issue                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `issue-comments-read`     | `issueCommentsRead`     | A read, and the only one this gate performs purely for its report. Returns a linked forge issue's comments so the post-merge assessment can select the newest canonical planning comment and record the open points it holds. What it returns is report-only: no completion verdict, no terminal-transition offer and no write reads a word of it, which is why its text is the one thing the summary quotes. On Forgejo it rides `tea`'s own issue support — which `issue-state-wait` also uses — together with its issue-comment support, and not the `tea api --include` transport `issue-close` needs, so a `tea` built without `--include` still serves it                                                                                                                                                                                                                                         |
 | `pr-merged-plan-evidence` | `pullRequestRead`       | A read, used only to assess a linked issue after the merge. Given the merged pull request and at most three forge issue numbers, it returns the `## Test results` (or `## Testergebnisse`) section of each plan that the pull request archived directly under the configured plan directory's `archive/` folder and whose `**Issue:**` header names that issue. It admits nothing from a pull request that fails the source-trust gate (same repository, author with write permission), returns before any read in hidden mode or for an empty list, and is bounded to 3000 listed files, 60 listing pages, 20 candidates and a 32 KiB section. A truncated listing admits nothing, and every other candidate is reported once with a closed rejection reason. It writes nothing to the forge (its Git fetch may add local objects); `merge-gate` treats a returned section as data and never quotes it |
+| `pr-issue-references`     | `pullRequestRead`       | A read, used only when a pull request carries no lifecycle receipt at all. It returns at most five same-repository issues the pull request references, each with its source: GitHub's own closing links for a default-branch base, otherwise the body's closing keywords without a directly preceding negation, plus `Refs`/`References` and the `**Issue:**` header of a plan this pull request archived. It answers only for a pull request from this repository whose author has write permission, and its digest covers only the found references                                                                                                                                                                                                                                                                                                                                                   |
+| `pr-acceptance-sources`   | `pullRequestRead`       | The acceptance-lens read of `review`, which the gate calls at most once after the merge, naming at most three open issues that state no acceptance criteria. It writes a private snapshot of each trusted issue's neutralized body and of the merged change for the read-only acceptance reviewer, and it reports a fast-forward merge as a diff base it cannot tell apart from the change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `issue-close`             | `issueClose`            | Sets a linked forge issue to closed, on GitHub with the completed state reason, which the normalized issue then reports back as `stateReason` so a caller can tell a completed close from a `not_planned` one (Forgejo states no reason and the field is absent there); a mutation, so a run without `--apply` produces a dry-run plan and closes nothing. It takes the issue number only – the state and its reason are fixed, never caller-supplied – and it runs only after the gate's post-merge completion assessment and your explicit confirmation                                                                                                                                                                                                                                                                                                                                               |
 
 `issue-state-wait` uses the adapter's general CLI floor, not the higher GitHub merge-gate floor.
@@ -1151,22 +1153,38 @@ Every resulting pull request carries one strict, versioned lifecycle receipt in 
 receipt binds the issue references to the resolved tracker target and records the closing or
 non-closing relationship plus any container mechanism. It contains no credentials or connection
 details. A malformed, duplicated, cross-repository, or configuration-mismatched receipt authorizes
-no tracker access and is never replaced by guessing identifiers from PR prose.
+no tracker access and is never replaced by guessing identifiers from PR prose. Only a pull request
+with no receipt at all can still have its issues observed, through the helper read described below.
 
 Two further producers write the receipt without the started transition: `autopilot`, for every
 issue it delivers, and the plan-pull-request continuation of `build`, `fix`, `refactor`, and `docs`,
 which adds one only when the caller supplied none. Their receipt uses the non-closing relationship
 `refs` on the forge, next to the visible `Refs #<N>`. They add no `effective-flow-issue-in-progress`
 label, no external started state, and no pull-request link comment. Pull requests created before
-this was added, and pull requests recovered by a direct `pr` run after a failed finish, carry no
-receipt and stay legacy. `Refs` never closes anything: after the merge, the offer described below
-is the only way Effective Flow closes the issue, unless the receipt is skipped, in which case you
-close it by hand.
+this was added, pull requests recovered by a direct `pr` run after a failed finish, and pull
+requests from `build`, `fix`, `refactor`, `docs`, `deliver` or `pr` without an issue-owning run carry
+no receipt. `Refs` never closes anything: after the merge, the offer described below is the only way
+Effective Flow closes the issue; where no issue is observed at all, you close it by hand.
 
 Once the pull request is confirmed merged, `merge-gate` gives tracker automation one fixed
 30-second grace period and reads every receipted issue again. It never force-closes an issue. A
 transition you confirmed after a `complete` assessment verdict is not a forced close and is the one
 authorized path.
+
+**A pull request without a receipt** is observed through `pr-issue-references` instead. The gate
+makes that read once in Phase 0 and only when the receipt is absent; an invalid or unavailable
+receipt keeps the gate from observing anything, even when the body also names an issue. The helper,
+not the model, finds the references: GitHub's own closing links when the pull request targets the
+default branch, and otherwise the body's `Closes`, `Fixes` or `Resolves` keywords, because GitHub
+links nothing for another base. A keyword directly preceded by `not`, `don't`, `never` and similar is
+dropped. `Refs #N` and the `**Issue:**` header of a plan the pull request archived add non-closing
+references. Other repositories and bare numbers never count, at most five issues are observed, and a
+pull request from a fork or from an author without write permission yields none ("untrusted
+source"). An already-merged pull request with such a result can be re-entered in observer-only mode
+like a receipted one. The gate repeats the read after the merge; if the set of references changed in
+the meantime, the summary reports `changed` and nothing is observed. Every issue found this way is
+treated as non-closing for the closing guidance, and the offer names where it came from: "linked
+on the forge", "referenced in the PR body" or "named by the archived plan".
 
 For every issue that is still open or timed out after that read, `merge-gate` then assesses – without
 asking – whether the merged pull request completes it, and records one of three verdicts: `complete`,
@@ -1175,8 +1193,22 @@ an `Acceptance criteria`, `Akzeptanzkriterien`, or `Done criteria` heading, ever
 by a statement in the merged pull request's title or body or by a recorded result in the `## Test results` section of an archived plan that the merged pull request carries for that issue, no open sub-item, no unchecked entry in
 its own task list, and no `effective-flow-needs-planning` classification – on the forge including
 the legacy `firmo-needs-planning` spelling, which counts as the same blocker on every read. An issue
-that states no criteria at all is `undetermined`, never `complete`. Only `complete` leads anywhere
-further.
+that states no criteria is `undetermined` on that evidence. Only `complete` leads anywhere further.
+
+**An open forge issue without stated criteria** can still be assessed from the merged change. The
+gate collects up to three such issues, makes one `pr-acceptance-sources` read for them after the
+merge, and starts one read-only `acceptance-reviewer`. The reviewer numbers the requirements each
+issue body states and calls each `covered`, `not covered` or `unclear` with the changed file behind
+it; the gate records only those numbers, calls and file paths, never the requirement text. Every
+requirement covered, an untruncated diff and issue body, and the other `complete` conditions above make the verdict
+`complete` with evidence kind `judged`, offered with the label "assessed from the diff; the issue
+states no acceptance criteria" and never through `Tick & close`. The issue stays `undetermined`, with
+the reason named, when its author lacks write permission ("untrusted issue author"), when the merge
+was a fast-forward ("diff base unknown"), when there are more than three such issues ("judgment
+bound"), or when the pull request is untrusted, the issue body was cut, or the reviewer cannot run or
+returns a malformed result, including a file path the merged change does not list ("judgment
+unavailable"). In
+observer-only re-entry the reviewer is still attempted.
 
 Where a `complete` issue also has a proven transition path – a probed `issueClose` on the forge, or
 both native lifecycle capabilities plus a resolved `tracker.externalDoneState` on an external target

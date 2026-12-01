@@ -9,7 +9,8 @@ tracker access. Those two are the reason this fragment is the steps and not the 
 entry condition is stated a third time inside the region below, so moving all of it would leave the
 run deciding whether it may enter this phase from text it has not loaded.
 The lifecycle receipt result stays in Phase 6 of the core for the same reason: a merge without a
-valid receipt ends Phase 5.5 before this fragment loads, and still owes that report.
+valid receipt or a fallback result ends Phase 5.5 before this fragment loads, and still owes that
+report.
 
 Everything here runs **after** an already-successful merge and is explicitly allowed to degrade.
 Nothing below rolls back, hides, or re-reports the merge; an unavailable capability ends in a
@@ -25,7 +26,9 @@ recorded outcome and reported guidance, never in a stop.
    `externalTool` to match the current configuration exactly, and select the one configured
    connection through `tracker.externalToolHint`. The receipt never selects a connection. A missing,
    ambiguous, mismatched, or under-capable external connection is an `unobservable` post-merge
-   outcome, not a reason to roll back or hide the merge.
+   outcome, not a reason to roll back or hide the merge. Without a receipt, the fallback result of
+   the loaded `merge-gate-issue-references` supplies the items, all forge items, each with its
+   `source`; every bound below counts per observed issue, whichever supplied it.
 2. Give auto-close automation the fixed 30-second grace period from "Post-merge observation" in the
    loaded `issue-post-merge-observation` fragment. For a forge issue make exactly one call
    `node <skill-root>/scripts/remote-tracker.mjs issue-state-wait <<< '{"cwd":"<RUNTIME_STATE_ROOT>","issue":<issue number>}'`,
@@ -99,7 +102,7 @@ recorded outcome and reported guidance, never in a stop.
    cannot perform that read yields `undetermined` for that issue, never a satisfied condition. Once
    for the whole run, and always forge-side, one fresh `pr-read` of the merged pull request supplies
    its title and body. Those bounds are fixed literals and carry no configuration key: at most one
-   issue read, one comment read and one sub-issue read per receipted issue, no recursion past that
+   issue read, one comment read and one sub-issue read per observed issue, no recursion past that
    issue's direct children, exactly one `pr-read` for the whole run, at most one
    `pr-merged-plan-evidence` read for the whole run, made only when this step assesses at least
    one forge issue, and at most twenty stated criteria per issue. The receipted container checklist
@@ -157,7 +160,9 @@ recorded outcome and reported guidance, never in a stop.
    - `undetermined` — the issue states no acceptance criteria at all, a read failed, one of the
      bounds above was hit, or a stated criterion could not be matched to evidence either way. Name
      which. An issue that states no acceptance criteria is `undetermined`, never `complete`: the
-     per-criterion evidence this offer rests on is vacuous where there are no criteria.
+     per-criterion evidence this offer rests on is vacuous where there are no criteria. Its only
+     other path is the judged verdict of the loaded `issue-post-merge-observation`, whose rules
+     are not restated here.
 
    `incomplete` and `undetermined` are reported differently and treated identically — neither ever
    reaches the offer. The issue's own task list is not a completion signal by itself: an unchecked
@@ -169,8 +174,8 @@ recorded outcome and reported guidance, never in a stop.
    venue** and resting on its own reason: the recorded open points below, which only the Phase 6
    summary quotes, and the criterion display text of step 4's tick listing, which only that listing
    and its relayed evidence quote. This assessment and the question each listing introduces quote
-   nothing. The step starts no validator, no reviewer, and no project check, and it provisions no
-   checkout.
+   nothing. The step starts no validator and no project check, provisions no checkout, and starts
+   no reviewer beyond the one judgment spawn below.
 
    **Record whether an `incomplete` issue is tick-eligible.** Where the only unmet dimension of
    `complete` is unchecked entries of the issue's own task list, the verdict stays `incomplete` and
@@ -253,6 +258,16 @@ recorded outcome and reported guidance, never in a stop.
    direction: that summary is the only venue it reaches — never this assessment, never either of
    step 4's listings, never a question — and criterion locators and pull-request text stay unquoted.
 
+   **Issues without stated criteria get at most one judgment.** Where the fragment loaded below
+   leaves issues to judge, start exactly one `{{AGENT:acceptance-reviewer}}` for all of them with
+   zero inherited turns, never inline; in observer-only mode this attempt is also the spawn probe.
+   <!-- spawn-site:merge-gate-issue-observation/acceptance-review -->
+
+```lazy-include
+merge-gate-issue-judgment
+when: step 3 recorded at least one open or timed-out forge issue `undetermined` only because it states no acceptance criteria, before that spawn and before step 4 lists or poses anything
+```
+
 ```lazy-include
 merge-gate-issue-tick-offer
 when: step 3 has recorded at least one linked issue `tick-eligible`, before step 4 lists or poses anything
@@ -272,7 +287,11 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    criterion's ordinal within the criteria section, plus the source of its covering evidence: the
    merged pull request's title, its body, or "archived plan" with that plan's ordinal in the
    helper's admitted list for the issue, never its path, because an issue-sourced plan's file name
-   carries a slug of the third-party issue title. Every one of those values comes from this run's
+   carries a slug of the third-party issue title. A `judged complete` issue lists, in place of
+   criterion locators, the label "assessed from the diff; the issue states no acceptance criteria"
+   and per requirement ordinal its call and file path. A fallback item also names its source:
+   "linked on the forge" (`forge-link`), "referenced in the PR body" (`pr-body`) or "named by the
+   archived plan" (`plan-issue-header`). Every one of those values comes from this run's
    own record, never from the issue body or the review body, and the question's own text is fixed and
    carries no per-run data — an excerpt would carry attacker-influenceable text into the very prompt
    that exists to resist it. The operator reads each criterion and its covering statement at the
@@ -431,7 +450,7 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    evidence order:
    non-closing `refs`, observed open sub-items/checklist entries, a needs-planning classification in
    either spelling on the forge, still-started external state, or otherwise only the terminal tracker
-   transition. Where that derivation stops at the non-closing `refs` rule or at the needs-planning
+   transition, counting every fallback item as `refs`. Where that derivation stops at the non-closing `refs` rule or at the needs-planning
    one, name that issue's recorded open points from step 3 with it, as the contract's rules 1 and 3
    state. That naming is guidance text and is not what reports them: Phase 6 reports the open points
    once per assessed issue whatever rule matched here, which is what keeps the report out of reach of
@@ -490,7 +509,9 @@ summary, directly after the lifecycle receipt result, for the linked issues this
   path and section heading of the helper's record. Step 3 assesses only an `open` or
   `timed out` issue, so a `terminal` or `unobservable` one carries no verdict at all: report why
   it was not assessed instead of a verdict. An `undetermined` verdict reached because the issue
-  states no criteria carries no locators either, and says so. Report the locators and never the criterion text or any
+  states no criteria carries no locators either, and says so, with any judgment reason; a `judged`
+  verdict carries its label and its requirement ordinals with their calls and file paths, and a
+  fallback item its source. Report the locators and never the criterion text or any
   pull-request text: this item reads **no body** for the same reason Phase 6's guard-exclusion item
   reads none, and the operator reads each criterion at the issue and pull-request URLs. Then, per issue:
   whether the terminal transition was offered, how the operator answered, and what the transition

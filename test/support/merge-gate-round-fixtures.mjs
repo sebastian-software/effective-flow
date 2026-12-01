@@ -262,6 +262,8 @@ export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
   // pass on the one ordered sequence the evaluator requires: classification, a fresh read of all
   // four surfaces, a second classification, a dry run, the applied call and a read after it. The
   // Forgejo ones add their local merge proof.
+  // The receipt-less observer passes on its helper reference read and the issue read it leads to.
+  'receiptless-closing-reference-observed': ['pr-issue-references', 'issue-read'],
   'draft-ready-relayed-returns-question': ['pr-draft-classify'],
   'draft-ready-plan-only-asks-nothing': ['pr-draft-classify'],
   'draft-ready-blockers-ask-nothing': ['pr-draft-classify'],

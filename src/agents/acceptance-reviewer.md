@@ -1,5 +1,5 @@
 ---
-description: "Performs the read-only acceptance check of a pull request against its machine-verifiable sources: per-criterion verdicts for the supplied acceptance criteria and conflicts with active ADRs, without code-quality findings or judgment of recorded decisions."
+description: "Performs the read-only acceptance check of a pull request against its machine-verifiable sources: per-criterion verdicts for the supplied acceptance criteria, or per-requirement calls for a named issue without stated criteria, and conflicts with active ADRs, without code-quality findings or judgment of recorded decisions."
 tier: deep
 claude:
   color: red
@@ -81,6 +81,21 @@ only for context.
 - Report no code-quality, style, security or test finding; those belong to other reviewers.
 - Judge no design decision and no recorded autopilot decision; the orchestrator only displays them.
 - Stay read only and run no command that writes.
+
+## No-criteria mode
+
+When the handoff says "no-criteria mode", judge only the named issues. Each has a quoted section
+`issue-<N>` holding its neutralized body and no criteria; ignore every other section. Number the
+requirements that body states in order of appearance, from 1, and call each `covered`, `not
+covered` or `unclear` against the diff, naming for `covered` and `not covered` the one changed file
+path that backs the call. A truncated diff never supports `covered` for a requirement its missing
+part could touch. Then, with an untruncated diff, give the issue `complete` only when every
+requirement is `covered` and `incomplete` when one is `not covered`; give it `undetermined`
+otherwise. Output nothing but, per
+issue, one line per requirement,
+`issue-<N>#requirement-<ordinal>: <covered|not covered|unclear> — <path|none>`, and one line
+`issue-<N>: <verdict>`. Quote, paraphrase or summarize no requirement, report no finding, and check
+no ADR; the output format below does not apply.
 
 ## Output format
 

@@ -1833,7 +1833,7 @@ and directive syntax").
   `plan-reference-routing`, `plan-lint`, `plan-archival`,
   `effective-flow-dir-migration`, `issue-post-merge-observation`, `pr-merge-completion`,
   `merge-gate-checkout-boundary`, `merge-gate-conflict-resolution`, `merge-gate-issue-observation`,
-  `merge-gate-issue-tick-offer`,
+  `merge-gate-issue-tick-offer`, `merge-gate-issue-references`, `merge-gate-issue-judgment`,
   `merge-gate-check-list-waiver`, `merge-gate-provider-settled-threads`,
   `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-draft-snapshot`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
   `delegation-envelope-examples`, `diff-baseline`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
@@ -1914,7 +1914,12 @@ and directive syntax").
   and is explicitly allowed to degrade. It defers the rarer `Tick & close` gate in turn to
   `merge-gate-issue-tick-offer`, loaded only once step 3 has recorded a tick-eligible issue. Like
   `merge-gate-checkout-boundary` it reuses an existing trigger, `issue-post-merge-observation`'s,
-  because the two load at the same moment. What separates it from the four above is **where the
+  because the two load at the same moment. Two further lazy fragments keep its rarer paths out of
+  the eager text: `merge-gate-issue-references`, loaded by a Phase 0 pointer only when the `pr-read`
+  reports the receipt `absent` (the `pr-issue-references` read, its digest and its observer-only
+  entry), and `merge-gate-issue-judgment`, loaded from step 3 only when an open forge issue states
+  no acceptance criteria (the `pr-acceptance-sources` snapshot and the read-only `acceptance-reviewer`
+  spawn at `merge-gate-issue-observation/acceptance-review`). What separates the fifth fragment from the four above is **where the
   cut runs**: the section's heading, its entry condition and its missing-receipt rule stay in the
   always-loaded core, because the entry condition is stated a third time inside the moved region –
   defer all of it and the run would decide whether it may enter the phase from text it has not

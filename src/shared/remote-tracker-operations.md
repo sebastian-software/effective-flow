@@ -54,10 +54,11 @@ and workflow prose names keys only for its own step.
 | `issue-label-remove`                 | forge mutation | `number`, `payload.label`                                                                | —                                                                                                   | provider response                                                                          | —                                                                                    |
 | `sf-label-migrate`                   | forge mutation | `issues`                                                                                 | `marker`                                                                                            | `data:` `steps`, `completedSteps`, `marker`                                                | legacy `sf-` labels                                                                  |
 | `pr-read`                            | forge read     | `number`                                                                                 | —                                                                                                   | pull-request record                                                                        | —                                                                                    |
-| `pr-acceptance-sources`              | forge read     | `number`, `headSha`                                                                      | `planDir`, `hiddenMode`, `snapshotSessionId`                                                        | `pullRequest`, `sources`, `issues`, `plan`, `snapshot`                                     | see list                                                                             |
+| `pr-acceptance-sources`              | forge read     | `number`, `headSha`                                                                      | `planDir`, `hiddenMode`, `snapshotSessionId`, `issues`, `noCriteria`, `postMerge`                   | `pullRequest`, `sources`, `issues`, `plan`, `snapshot`, `diffBase`                         | see list                                                                             |
 | `issue-acceptance-criteria`          | forge read     | `numbers`                                                                                | —                                                                                                   | `issues`, `truncated`; `data.commands`                                                     | read-only; see list                                                                  |
 | `pr-acceptance-verdicts`             | forge read     | `number`, `issues`                                                                       | `headSha`                                                                                           | `pullRequest`, `reviewEvidence`, `issues`, `excludedReviews`, `truncated`                  | read-only; see list                                                                  |
 | `pr-merged-plan-evidence`            | forge read     | `number`, `issues`                                                                       | `planDir`, `hiddenMode`                                                                             | `outcome`, `issues`, `rejected`, `truncated`                                               | read-only; see list                                                                  |
+| `pr-issue-references`                | forge read     | `number`                                                                                 | `planDir`, `hiddenMode`                                                                             | `trusted`, `reason`, `closingSource`, `items`, `truncated`, `ignored`, `digest`            | read-only; see list                                                                  |
 | `pr-comments-read`                   | forge read     | `number`                                                                                 | —                                                                                                   | comment list                                                                               | —                                                                                    |
 | `pr-reviews-read`                    | forge read     | `number`                                                                                 | `limit`, `maxPages`                                                                                 | review list                                                                                | —                                                                                    |
 | `pr-list`                            | forge read     | —                                                                                        | `state`, `head`, `planPath`, `limit`, `maxPages`                                                    | pull-request list                                                                          | `state` default `open`; `planPath`: no bodies                                        |
@@ -116,7 +117,17 @@ Notes that need more than a phrase:
 - `pr-mark-ready`: on Forgejo `payload.title` is the final title and must not begin with a `WIP:` or
   `[WIP]` prefix.
 - `pr-acceptance-sources`: with `snapshotSessionId` and a trusted source, the read also leaves a
-  private runtime snapshot, named in `snapshot`.
+  private runtime snapshot, named in `snapshot`. `issues` (one to three distinct forge issue numbers)
+  is read in place of a receipt's issues, in hidden mode too. `noCriteria` (only with `issues`)
+  quotes each trusted issue without a criteria heading in the snapshot as its neutralized body and
+  flags it `bodySource`; `bodyTruncated` flags a body cut at 64 KiB or with a line cut at 1000
+  characters (named in `truncated`), and `snapshot.paths` lists at most 500 changed paths
+  (`pathsTruncated`). `postMerge` requires a merged pull request and adds `diffBase` (`status`
+  `known`, `unknown` or `not-read`; `reason`, `mergeCommit`, `firstParent`): the diff runs from the
+  merge-base of the head and the merge commit's first parent, and a merge commit equal to the head
+  is `unknown` with reason `fast-forward`, named in `skipped` as `diff-base-unknown`, and reads no Git.
+  `not-read` means no Git read happened, with reason `untrusted-pull-request` for an untrusted pull
+  request.
 - `issue-acceptance-criteria`: `numbers` is a non-empty array of distinct positive integers; only the
   first bound-many are read, and an unreadable number yields its own `unreadable` entry. A kept
   criterion carries its `key8`.
@@ -134,6 +145,16 @@ Notes that need more than a phrase:
   request, and `trust`, its source-trust result. Each observed issue lists its admitted archived
   plans with `ordinal`, `path`, `section`, `sectionLine` and `text`; every other candidate is
   `rejected` once with a closed `reason`, and a truncated listing admits nothing.
+- `pr-issue-references`: the receipt-less issue association. Only a pull request that passes the
+  source-trust gate yields `items`: at most five same-repository forge issues, first sighting first,
+  in receipt item shape plus `source`. Closing references come from GitHub's native links for a
+  default-branch base (`forge-link`), otherwise from the body's closing keywords without a directly
+  preceding negation (`pr-body`); `closingSource` names which. `Refs`/`References` in the body add
+  `refs` items (`pr-body`), and outside hidden mode the `**Issue:**` header of a plan this pull
+  request archived adds one (`plan-issue-header`). Cross-repository and negated references are
+  `ignored` with their `reason`, a bare number is none, and items beyond five are named in
+  `truncated`. `digest` hashes only the ordered items' issue, relationship and source; it is `null`
+  for an untrusted pull request.
 - `review-create`: each `line` is a positive integer, and `side` is `LEFT` or `RIGHT` (default
   `RIGHT`).
 
