@@ -14688,10 +14688,10 @@ test('the judgment is lazy, bounded and limited to issues without stated criteri
   assert.equal(calls.length, 1, 'exactly one snapshot call');
   assert.match(calls[0], /"issues":\[<candidate numbers>\],"noCriteria":true,"postMerge":true/);
   // One ordered reason per candidate: envelope, untrusted pull request, diff base, issue author,
-  // then a missing or truncated requirement source.
+  // then a missing or truncated requirement source, missing hash, or missing snapshot.
   assert.match(
     judgment,
-    /Each candidate records exactly one reason, the first that applies in this order: a nonzero exit, an unparsable envelope or `ok: false`, "judgment unavailable"; `trust\.trusted` `false` \(an untrusted pull request\), "judgment unavailable"; a `diffBase\.status` other than `known`, "diff base unknown"; its `issues\[\]` entry's `trust` other than `trusted`, "untrusted issue author"; an entry without `bodySource: true`, one with `bodyTruncated: true` \(a truncated requirement source\), or a `snapshot` of `null`, "judgment unavailable"/,
+    /Each candidate records exactly one reason, the first that applies in this order: a nonzero exit, an unparsable envelope or `ok: false`, "judgment unavailable"; `trust\.trusted` `false` \(an untrusted pull request\), "judgment unavailable"; a `diffBase\.status` other than `known`, "diff base unknown"; its `issues\[\]` entry's `trust` other than `trusted`, "untrusted issue author"; an entry without `bodySource: true`, one with `bodyTruncated: true` \(a truncated requirement source\), one without a 64-digit lowercase hexadecimal `bodySha256`, or a `snapshot` of `null`, "judgment unavailable"/,
   );
   // A displayed path must be one the helper listed and handed to the leaf, and the leaf's verdict
   // line must agree with what its calls and the diff truncation yield before the gates it cannot

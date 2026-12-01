@@ -125,8 +125,8 @@ stands: "untrusted issue author", "diff base unknown", "judgment bound" or "judg
 the last for a failed snapshot read, an untrusted pull request, a truncated requirement source, or
 a spawn that is unavailable, declined or aborted, or returns a malformed result. A `judged complete` item reaches the same offer as a `complete` one,
 labelled "assessed from the diff; the issue states no acceptance criteria" there and in the
-summary, and never the task-list tick offer. The verdict records the `body-hash` of the issue body the
-assessment read. Its revalidation re-reads state, body, classifications, direct children and task
+summary, and never the task-list tick offer. The verdict retains the snapshot helper’s `bodySha256` for the exact raw
+issue body used to produce the requirement source. Its revalidation re-reads state, body, classifications, direct children and task
 list, keeps the judgment rather than judging again, and invalidates it as "requirement body changed"
 (no longer `judged complete`) when the fresh body's `body-hash` differs from the recorded one.
 

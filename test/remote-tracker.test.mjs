@@ -20147,6 +20147,14 @@ test('pr-acceptance-sources: the no-criteria snapshot quotes a trusted issue bod
       [19, 'trusted', true, false],
     ],
   );
+  assert.deepEqual(
+    result.issues.map((issue) => issue.bodySha256),
+    [
+      bodyHash('Make the export button download CSV.\n\n  Keep @bob informed.\n'),
+      undefined,
+      undefined,
+    ],
+  );
   // The receipt's issue is not read when the caller names its issues.
   assert.ok(!runner.keys().some((key) => /\/issues\/40/.test(key)));
   assert.deepEqual(

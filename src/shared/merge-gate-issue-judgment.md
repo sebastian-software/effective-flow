@@ -15,7 +15,8 @@ This fragment carries the mechanics of the judged verdict that the loaded
    untrusted pull request), "judgment unavailable"; a `diffBase.status` other than `known`, "diff
    base unknown"; its `issues[]` entry's `trust` other than `trusted`, "untrusted issue author";
    an entry without `bodySource: true`, one with `bodyTruncated: true` (a truncated requirement
-   source), or a `snapshot` of `null`, "judgment unavailable". Every remaining candidate is judged;
+   source), one without a 64-digit lowercase hexadecimal `bodySha256`, or a `snapshot` of
+   `null`, "judgment unavailable". Every remaining candidate is judged;
    with none, step 3 spawns nothing.
 3. **Handoff.** Step 3's spawn receives `snapshot.diffPath` and `snapshot.sourcesPath`, whether
    `snapshot.diffTruncated` is set, `snapshot.paths` as the only paths it may cite, the issue
@@ -32,8 +33,8 @@ This fragment carries the mechanics of the judged verdict that the loaded
    from the verdict its calls and `snapshot.diffTruncated` yield by the owning requirement rule,
    before the other `complete` gates the leaf cannot see; either makes the whole result malformed,
    so no displayed path or verdict comes from the issue body. Derive the judged verdict from the
-   calls by the owning rules, record ordinals, calls and paths in the wisdom file, and discard every
-   other text the leaf returned.
+   calls by the owning rules. Record ordinals, calls, paths and that issue entry’s `bodySha256` in the
+   wisdom file, and discard every other text the leaf returned.
 5. **Cleanup.** Delete both snapshot files once normalization is recorded, and before that on every
    run exit, applying the deferred `runtime-state-safety` to each concrete path immediately before
    deleting it.

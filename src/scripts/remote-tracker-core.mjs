@@ -7657,6 +7657,7 @@ async function acceptanceCallerIssues(context, numbers, noCriteria) {
           });
         }
         entry.bodyTruncated = issue.bodyTruncated || cutLines > 0;
+        if (!entry.bodyTruncated) entry.bodySha256 = bodyHash(issue.body);
       }
     }
     issues.push(entry);
