@@ -33,6 +33,7 @@ const COMMON = [
   'runtime-dir-migration-contract',
   'runtime-state-safety-contract',
   'session-contracts',
+  'setup-status-core',
   'subagent-progress-contract',
   'top-level-gate-run-contract',
   'unattended-planning-contract',

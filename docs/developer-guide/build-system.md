@@ -95,6 +95,7 @@ without asserting on that workflow is not a mapping reason. Test names below omi
 | `runtime-dir-migration-contract`   | Scans all tool bodies for migration ownership and coverage.                                                                                    |
 | `runtime-state-safety-contract`    | Scans every tool for unsafe runtime-state writes.                                                                                              |
 | `session-contracts`                | Checks session-owner/title partition and pointers for every built tool.                                                                        |
+| `setup-status-core`                | Checks workflow reachability for skill ownership and shared handoffs.                                                                          |
 | `subagent-progress-contract`       | Reconciles every actual spawn marker with its register and progress coverage; also checks iterate/apply-review relays.                         |
 | `top-level-gate-run-contract`      | Checks deferral pointer adoption and literal deferral-line ownership.                                                                          |
 | `unattended-planning-contract`     | Keeps unattended publication wording under its owning fragment.                                                                                |
