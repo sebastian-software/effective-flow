@@ -8,9 +8,12 @@ where its review results go.
 
 The routed reviewers review the change, then exactly one incorporation pass corrects their
 findings. The affected review checks then run once, in this order: the cumulative and delta
-render, the floor classification, the scoped re-check, and a full pass only on the paths a trigger
-or floor hit widens. With no incorporation pass (no findings), no re-check runs. A user's
-explicit request for a full re-review is honored as user-requested depth.
+render, the floor classification, the orchestrator's evaluation of triggers (a), (b) and (d), the
+scoped re-check where no full pass replaces it (defect search only in changed areas no full pass
+covers), then one full pass per reviewer on the union of its triggering paths known after the
+re-check. A full pass runs only on the paths a trigger or floor hit widens. With no incorporation
+pass (no findings), no re-check runs. A user's explicit request for a full re-review is honored as
+user-requested depth.
 
 ### Delta render
 
@@ -37,20 +40,43 @@ A correction triggers a full pass when:
   behavior — triggering paths: the files that carry the changed contract or behavior.
 
 A triggered full pass runs the routed reviewers of the triggering paths on those paths only, with
-the cumulative diff as context. It never repeats the whole review; every other path keeps the
-scoped re-check.
+the cumulative diff as context. It never repeats the whole review.
+
+Before the re-check starts, the orchestrator decides replacement per reviewer bucket: when the
+triggering paths of (a), (b) and (d) cover every path of a reviewer's non-empty delta slice and that
+same reviewer runs the full pass on them, the full pass replaces that reviewer's scoped re-check
+and delivers its three-part report. An empty delta slice keeps its re-check. An orchestrator-written
+re-check is never replaced.
+
+Under partial coverage, the scoped re-check still verifies all of the bucket's corrected findings;
+only its defect search narrows to the changed areas no full pass covers. With no triggering path,
+the scoped re-check runs unchanged. Where a re-check runs, it runs before the full pass; its newly
+triggering paths join that reviewer's one full pass. An unconfirmed finding on an up-front covered
+path goes to that full pass for verification. A trigger the re-check or a replacing full pass raises
+for a path outside full-pass coverage still widens that path to a full pass once; paths a full pass
+already covered are never reviewed again.
 
 ### Scoped re-check
 
-Without a trigger, the re-check verifies each corrected finding and reports any defect the
-correction introduced inside the changed areas. A re-checking reviewer receives `deltaDiffPath`,
-its bucket's slice of the delta entries, its corrected findings, and `diffPath` as context. A
+Unless a full pass replaces it, the re-check verifies each corrected finding and reports any
+defect the correction introduced inside the uncovered changed areas. A re-checking reviewer receives
+`deltaDiffPath`, its bucket's slice of the delta entries, its corrected findings, and `diffPath` as context. A
 finding outside the changed areas names the trigger or floor boundary that justifies it. The
-report has three parts:
+report has three parts. A replacing full pass receives the same re-check inputs alongside its
+cumulative-diff context, takes over the duty to name the trigger or floor boundary for a finding
+outside its coverage, and returns this report for the bucket. A corrected finding not listed as
+verified counts as open evidence and follows the unconfirmed route below. When both passes ran for
+one bucket, the review results carry one merged three-part report: "Changed areas" lists the whole
+bucket's delta slice; "Verified findings" and "Open evidence" come from the re-check alone. The full
+pass's own findings go to the residual batch as new defects.
 
-1. **Changed areas:** the delta render's paths.
+1. **Changed areas:** the bucket's slice of the delta render's paths.
 2. **Verified findings:** each corrected finding confirmed as resolved, with its evidence.
 3. **Open evidence:** what could not be confirmed; an unconfirmed corrected finding is trigger (c).
+   An unconfirmed or unaddressed corrected finding whose files a full pass already reviewed stays
+   open evidence and enters the residual batch with status `Open`, never `Fixed`, as a candidate of
+   the active slice; a Critical one blocks completion as `current-scope`. It starts no second full
+   pass on those paths. On uncovered paths, trigger (c) still widens the finding's files.
 
 An admission-`uncertain` residual keeps its bounded evidence check and its stop or block; it starts
 no extra pass.

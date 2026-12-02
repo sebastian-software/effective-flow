@@ -1,6 +1,6 @@
 # Let a triggered full pass replace the scoped re-check on the paths it covers
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #725
@@ -284,7 +284,7 @@ review handoffs in place. The plan retains the same implementation scope and acc
 
 ## Acceptance criteria
 
-- [ ] `src/shared/review-depth.md` states that when the triggering paths of (a), (b) and (d) cover
+- [x] `src/shared/review-depth.md` states that when the triggering paths of (a), (b) and (d) cover
       every path of a reviewer's non-empty delta slice and that reviewer runs the full pass on them,
       that reviewer's scoped re-check does not run and the full pass delivers the three-part report. It
       also states:
@@ -298,23 +298,23 @@ review handoffs in place. The plan retains the same implementation scope and acc
     re-check or that full pass raises for a path outside full-pass coverage still widens it once;
   - an unconfirmed or unaddressed corrected finding on an already fully reviewed path enters the
     residual batch with status `Open` as a candidate of the active slice and starts no second pass.
-- [ ] The Default coverage order sentence in `src/shared/review-depth.md` names the triggers known
+- [x] The Default coverage order sentence in `src/shared/review-depth.md` names the triggers known
       before the re-check and limits the scoped re-check to the changed areas no full pass covers.
-- [ ] The (c) bullet line in `src/shared/review-depth.md` is unchanged byte for byte, and the
+- [x] The (c) bullet line in `src/shared/review-depth.md` is unchanged byte for byte, and the
       floor, the boundary list, the delta render and the missing-`reviewTree` fallback are unchanged
       (checked with `git diff` against `origin/develop`).
-- [ ] `src/tools/refactor.md` Phase 4 step 2 and `src/shared/build-run-contract.md` line 58 no
+- [x] `src/tools/refactor.md` Phase 4 step 2 and `src/shared/build-run-contract.md` line 58 no
       longer describe a scoped re-check that always runs; the receipt sentence names every
       `review-depth` full pass, and no host copies a protected fragment phrase.
-- [ ] `test/review-depth-contract.test.mjs` contains the new fragment test and per-host pins for
+- [x] `test/review-depth-contract.test.mjs` contains the new fragment test and per-host pins for
       `build`, `fix` and `refactor` in their existing tests, each with an invariant comment. The
       updated sequence, refactor and receipt assertions match the new wording.
-- [ ] `docs/developer-guide/architecture.md` states the replacement in its review-depth paragraph,
+- [x] `docs/developer-guide/architecture.md` states the replacement in its review-depth paragraph,
       and `docs/user-guide/tools-implement.md` no longer says a full pass replaces the re-check per
       path.
-- [ ] The implementing pull request body references #725 with `Refs #725` and contains no closing
+- [x] The implementing pull request body references #725 with `Refs #725` and contains no closing
       keyword, so #725 stays open until the separate rerun record of example 2.
-- [ ] CI's order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs` (including the
+- [x] CI's order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs` (including the
       `contextBudget` guard) and `pnpm test:distribution`.
 
 ## Validation plan
@@ -440,3 +440,23 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+The shared review-depth rule lets a triggered full pass replace the same reviewer's scoped
+re-check when it covers the entire non-empty delta slice. Partial coverage preserves verification
+of all corrected findings and narrows only the defect search. The refactor handoff and build's
+independent-review receipt follow those rules. The two guides and the targeted contract tests
+cover the replacement and its boundaries.
+
+### Test results
+
+- The project-runner preflight and 738 focused contract tests passed.
+- The independent review returned no actionable findings.
+- `pnpm agent:check`, `pnpm test`, `node build.mjs`, and `pnpm test:distribution` passed in the
+  project runner. The full suite reported 7,608 passed, 88 skipped, and zero failed.
+- The build reported `refactor` at 1000/1000 lines and `build` at 226/230. The refactor budget
+  increased by the one line required by the handoff change.
+- All five eval reports showed no integrity blockers. Freshness debt remains in all five suites.
+  The implementation run did not record new eval evidence.
+- The post-release rerun of example 2 remains tracked by #725.
