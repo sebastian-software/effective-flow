@@ -462,7 +462,6 @@ cover the replacement and its boundaries.
   The implementation run did not record new eval evidence.
 - The post-release rerun of example 2 remains tracked by #725.
 
-
 ### PR review correction
 
 The merged report now starts from the scoped re-check and reconciles each finding handed to the
