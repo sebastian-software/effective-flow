@@ -23,11 +23,12 @@ from test_first_stage import (
 )
 
 
-# Largest composed inner subprocess timeout (run_composed_batch: `120 if unknown else 180`).
-COMPOSED_INNER_TIMEOUT_SECONDS = 180
+# Recovery measurement, load and base: run_composed_batch in test_remaining_stage_composed.py.
+# Largest composed inner subprocess timeout (`120 if unknown else 300`); backstops move in lockstep.
+COMPOSED_INNER_TIMEOUT_SECONDS = 300
 # >= COMPOSED_INNER_TIMEOUT_SECONDS + 20 s margin: the NATIVE release and REFUSAL_BARRIER waits are
 # backstops that never fire first; parent-side liveness waits and the inner timeout bind instead.
-CHILD_BARRIER_BACKSTOP_SECONDS = 200
+CHILD_BARRIER_BACKSTOP_SECONDS = 320
 # Worker qualification timeout (eval_host_worker.py, `timeout=120`), unchanged production value.
 QUALIFICATION_TIMEOUT_SECONDS = 120
 # <= QUALIFICATION_TIMEOUT_SECONDS - 30 s qualifier startup margin, so an expired OPERATOR backstop
@@ -35,13 +36,14 @@ QUALIFICATION_TIMEOUT_SECONDS = 120
 OPERATOR_BACKSTOP_SECONDS = 90
 # > CHILD_BARRIER_BACKSTOP_SECONDS: the model watchdog (modelTimeoutSeconds, armed before ready-N)
 # and the pre-model watchdog (+125) outlast NATIVE; the wrapper timeout (+140) exceeds the inner timeout.
-COORDINATOR_TIMEOUT_SECONDS = 210
+COORDINATOR_TIMEOUT_SECONDS = 330
 # Reset-on-progress window of wait_for_ready_batch; only a backstop behind wrapper liveness, and
 # always capped by the child deadline minus TEARDOWN_MARGIN_SECONDS.
 READY_PROGRESS_WINDOW_SECONDS = 60
 # Generic backstop of each parent-side composed wait, <= COMPOSED_INNER_TIMEOUT_SECONDS -
 # TEARDOWN_MARGIN_SECONDS; each wait is additionally capped by the child deadline minus that margin.
-COMPOSED_WAIT_BACKSTOP_SECONDS = 120
+# Preserve its existing 30 s gap below the effective maximum (300 - 30 = 270 s).
+COMPOSED_WAIT_BACKSTOP_SECONDS = 240
 # Bytes of a worker log quoted in a gone-wrapper or missing-signal failure message.
 LOG_TAIL_BYTES = 2000
 

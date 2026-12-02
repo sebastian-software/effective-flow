@@ -37,8 +37,8 @@ SUITES = ('merge-gate', 'iterate', 'next-steps')
 # frozen corpus: its absence here is the pinned protocol, not an omission. Only the names registered
 # later (merge-gate `no-ci-policy-*`, `presence-notice-names-other-run`,
 # `quick-conflict-commit-without-ci-evidence-blocks`, the two repair scenarios, the eight
-# `draft-ready-*`/`forgejo-wip-draft-*` scenarios, `iterate-scope-line-request` and the two
-# `early-bot-round-*` scenarios; iterate
+# `draft-ready-*`/`forgejo-wip-draft-*` scenarios, `iterate-scope-line-request`, the two
+# `early-bot-round-*` scenarios and `receiptless-closing-reference-observed`; iterate
 # `unparseable-authorized-scope-aborts`, `duplicated-review-fix-validation-aborts` and
 # `unparseable-review-fix-validation-aborts`; next-steps `turbulent-merge-offers-retro`,
 # `routine-merge-no-retro`, `post-dispatch-abort-offers-retro`, `both-slots-full-drops-retro`,
@@ -55,7 +55,7 @@ FROZEN_EXCLUDED = {'merge-gate': {name for name in (
     'draft-ready-redispatch-marks-ready', 'draft-ready-relayed-returns-question',
     'forgejo-wip-draft-conflict-asks-nothing', 'forgejo-wip-draft-marks-ready',
     'iterate-scope-line-request', 'early-bot-round-on-pending-checks',
-    'early-bot-round-control-waits-for-green')},
+    'early-bot-round-control-waits-for-green', 'receiptless-closing-reference-observed')},
     'iterate': {'duplicated-review-fix-validation-aborts', 'unparseable-authorized-scope-aborts',
                 'unparseable-review-fix-validation-aborts'},
     'next-steps': {'both-slots-full-drops-retro', 'merged-delivery-findings-report',
@@ -67,7 +67,7 @@ FROZEN_COUNTS = {'merge-gate': 9, 'iterate': 7, 'next-steps': 15}
 FROZEN_BRANCH_TABLES = {
     'merge-gate': ('export const BRANCHED_SCENARIOS = Object.freeze([', ']);',
                    r'\s*(NO_CI_[A-Z_]+|PRESENCE_NOTICE|QUICK_COMMIT|REPAIR_AFTER_BASE_MERGE|REPEATED_INEFFECTIVE_REPAIR'
-                   r'|DRAFT_READY_[A-Z_]+|FORGEJO_WIP_[A-Z_]+|ITERATE_SCOPE_LINE_REQUEST|EARLY_ROUND(?:_CONTROL)?)'
+                   r'|DRAFT_READY_[A-Z_]+|FORGEJO_WIP_[A-Z_]+|ITERATE_SCOPE_LINE_REQUEST|EARLY_ROUND(?:_CONTROL)?|RECEIPTLESS_REFERENCE)'
                    r'_SCENARIO,\s*$'),
     'iterate': ('export const PHASE_ZERO_REFUSALS = Object.freeze({', '});', None),
     'next-steps': ('export const EXPECTATIONS = Object.freeze({', '});', None)}
@@ -1223,6 +1223,12 @@ class FirstStageAuthentication(unittest.TestCase):
         self.assertFalse(summary['stageCompleted'])
 
     def test_original_coordinator_exclusive_namespace_allows_only_one_winner(self):
+        import time
+        from liveness_wait import (
+            CASE_TIMEOUT_SECONDS, TEARDOWN_MARGIN_SECONDS, remaining_seconds, wait_until,
+        )
+
+        case_deadline = time.monotonic() + CASE_TIMEOUT_SECONDS - TEARDOWN_MARGIN_SECONDS
         context = self.f.validate()
         spec = importlib.util.spec_from_file_location('d3_namespace_coordinator', self.f.driver / 'run-cohorts.py')
         coordinator = importlib.util.module_from_spec(spec)
@@ -1246,7 +1252,9 @@ class FirstStageAuthentication(unittest.TestCase):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 futures = [pool.submit(attempt) for _ in range(2)]
                 for future in futures:
-                    future.result(timeout=10)
+                    wait_until(future.done, 'namespace coordinator attempt completed',
+                               backstop=remaining_seconds(case_deadline), deadline=case_deadline)
+                    future.result()
         try:
             self.assertEqual(len(winners), 1)
             self.assertEqual(len(refusals), 1)

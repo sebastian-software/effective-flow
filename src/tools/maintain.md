@@ -1,7 +1,7 @@
 ---
 description: "Thin adapter for recurring Node project maintenance: delegates the dependency-update mechanics (ecosystem detection, risk grouping, changelog research, compatibility adaptation, validation strategy, update reporting) to the dependency path of the central effective-delivery skill and owns only the orchestration itself: scope gate, green baseline, one commit per group, review-report backlinks, and delivery/worktree handback. Not a feature, bugfix, or refactoring workflow, and not a scheduler."
 catalogHint: "Runs recurring maintenance: dependency updates and security fixes."
-contextBudget: 718
+contextBudget: 727
 ---
 
 # Effective Flow Maintain
@@ -182,6 +182,11 @@ Start in parallel with the verified execution-location receipt:
 2. `{{AGENT:test-writer}}` – run only the existing tests and document the result; write no new tests in this phase.
    <!-- spawn-site:maintain/baseline-tests -->
 
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
 Wait for both baseline workers to finish and preserve both diagnostics before deciding whether the
 baseline is green. Document the complete baseline. If either result is already red (build/tests
 broken before any update):
@@ -261,6 +266,11 @@ Only if code was adapted for breaking changes in phase 3:
 Pure dependency bumps without code adaptation need no reviewer pass; note that briefly.
 
 ### Phase 5: Report and completion
+
+```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
 
 1. Run `{{AGENT:code-validator}}` one last time as a final check.
    <!-- spawn-site:maintain/final-validation -->

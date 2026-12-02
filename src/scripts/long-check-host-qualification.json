@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "records": [
+    {
+      "host": "t3-code",
+      "harnessFamily": "claude",
+      "installKind": "native",
+      "outcome": "unproven",
+      "authority": "same-sandbox-profile",
+      "acceptance": null
+    },
+    {
+      "host": "t3-code",
+      "harnessFamily": "claude",
+      "installKind": "portable",
+      "outcome": "unproven",
+      "authority": "same-sandbox-profile",
+      "acceptance": null
+    },
+    {
+      "host": "claude-code",
+      "harnessFamily": "claude",
+      "installKind": "native",
+      "outcome": "unproven",
+      "authority": "same-sandbox-profile",
+      "acceptance": null
+    },
+    {
+      "host": "t3-code",
+      "harnessFamily": "codex",
+      "installKind": "native",
+      "outcome": "unproven",
+      "authority": "same-sandbox-profile",
+      "acceptance": null
+    },
+    {
+      "host": "t3-code",
+      "harnessFamily": "codex",
+      "installKind": "portable",
+      "outcome": "unproven",
+      "authority": "same-sandbox-profile",
+      "acceptance": null
+    }
+  ]
+}

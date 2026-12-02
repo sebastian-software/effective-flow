@@ -21,7 +21,8 @@ through `iterate`) passes no such line. Never edit, re-encode, or persist a reco
 
 A producer maps only checks it observed in this run, each with required `check` (what ran, such as
 `pnpm test`), `outcome` and `provenance` from the bullets below, `scope` (what it covered), optional
-`limitation` omitted, never left empty, `comparison` only with `baseline-failure`, no other key:
+`limitation` omitted, never left empty, `comparison` only with `baseline-failure`, `source` only as
+below, no other key:
 
 - a check this run executed and whose outcome it observed: `passed` or `failed`, provenance
   `executed`;
@@ -33,10 +34,13 @@ A producer maps only checks it observed in this run, each with required `check` 
   comparison the failure is `failed`.
 
 Its only source is the per-command outcomes that this run's `{{AGENT:code-validator}}` and
-`{{AGENT:test-writer}}` reported (for deliver, its own step 4.3 commands); qualitative reviewer
-output and review findings are never mapped. A plan, a command named only in prose, CI that has
+`{{AGENT:test-writer}}` reported (for deliver, its own step 4.3 commands), and a gate the top-level
+thread ran and awaited itself under `top-level-gate-run`, mapped with `source` `orchestrator`: an
+observed run `passed` or `failed`, provenance `executed`; a gate not run `skipped`, provenance
+`not-run`; qualitative reviewer output and review findings are never mapped. A plan, a command named only in prose, CI that has
 not run, and a zero exit of an evidence-reporting tool without an observed outcome are never
-`executed`. Keep text fields to short single-line command and scope names, never log output. The
+`executed`. Keep text fields to short single-line command and scope names, never log output, a
+record id or a token. The
 helper rejects, never redacts, a field carrying among others an absolute, home-relative or `file:`
 path, a URL with credentials, a mention, an issue-closing keyword, HTML, a backtick, `|`, a secret-
 or log-shaped value or an invisible character, and in hidden mode a workflow name or plan path.
@@ -65,10 +69,14 @@ hidden mode); `visibility`; `producer`; and `checks`. The snapshot per producer:
   with no `limitation`; a valid run with attributed failures keeps the `failed` mapping below. A
   used second full run maps as `passed` or `failed` from its result only when it was valid and ran
   on the step 1 render's `currentTree`. In every other case the full suite is `skipped`, provenance
-  `not-run`, with the `limitation` `full suite ran before later corrections; changes since verified
-targeted` after a valid Phase 5 full run, or `no valid full-suite run; changes verified targeted`
-  on the cumulative path. A failure annotated `pre-existing` or
-  `expected` maps as `failed` with a `limitation` naming the attribution, such as
+  `not-run` for the step 1 render's tree. Set `limitation` from Phase 5:
+  - valid full run with `zeroFailures` on an earlier tree:
+    `full suite passed with 0 failures on an earlier tree; changes since verified targeted`;
+  - valid full run with failures on an earlier tree:
+    `full suite ran before later corrections; changes since verified targeted`;
+  - no valid full run: `no valid full-suite run; changes verified targeted`.
+
+  A failure annotated `pre-existing` or `expected` maps as `failed` with a `limitation` naming the attribution, such as
   `pre-existing on base` or `approved expected failure`; it is `baseline-failure` only when its
   comparison ran against the exact `baselineTree`. No private snapshot tree id, such as
   `phase5Tree` or `baselineTree`, enters a text field or any other forge-visible text.

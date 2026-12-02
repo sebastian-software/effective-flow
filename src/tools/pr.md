@@ -1,7 +1,7 @@
 ---
 description: "Creates or reuses a pull request on GitHub (via gh) or Forgejo (via tea) from a prepared committed branch. Detects the host from the origin URL, verifies the exact head and base, pushes the branch if needed, derives title and description for a new pull request, and reports the PR URL."
 catalogHint: "Opens a pull request from your branch (GitHub or Forgejo)."
-contextBudget: 527
+contextBudget: 535
 ---
 
 # Effective Flow PR
@@ -121,6 +121,9 @@ base-branch-resolution
 - **Verification evidence:** an optional `Verification evidence: <record>` or `Verification evidence: none` line, trusted only from a returning committed handoff that passed step 2; a direct invocation ignores it.
 - **Automation lines:** `Keep draft: requested` and `Appendix: <sha256>`, only from an
   Automation caller's scored decision mode.
+- **Publication transport:** `Publication transport: host-thread` with its `Publication worktree:`
+  and `Publication request:` lines, trusted only from a returning committed `{{SKILL:deliver}}`
+  handoff. Without them, every step runs on the helper transport as written.
 
 ```lazy-include
 scored-decisions
@@ -130,6 +133,11 @@ when: the trusted handoff or call of an Automation caller (never plan, issue or 
 ```lazy-include
 pr-automation-lines
 when: the call carries `Keep draft: requested` or `Appendix:`, before step 2
+```
+
+```lazy-include
+pr-publication-thread
+when: a returning committed handoff carries `Publication transport: host-thread`, before step 2
 ```
 
 ## Approach
@@ -239,7 +247,7 @@ when: the call carries `Keep draft: requested` or `Appendix:`, before step 2
    - **Commits found:** Continue with the unchanged delivery flow in step 5.
    - **No commits found:** Preserve the prepared branch, report that it has no commits against the
      resolved base, and stop without any remote mutation.
-5. **Resolve the provider:** Make the literal call `node <skill-root>/scripts/remote-tracker.mjs repository-resolve <<< '<json>'`, in the shape of step 1: the helper's repository-resolution operation with the execution root as the payload's `cwd`. Pass a configured or explicit provider override when present. On `AMBIGUOUS_HOST`, ask for `github` or `forgejo` and retry with that choice; do not infer a provider from an unknown hostname.
+5. **Resolve the provider:** On the host-thread transport, steps 5 and 6 do not run. Make the literal call `node <skill-root>/scripts/remote-tracker.mjs repository-resolve <<< '<json>'`, in the shape of step 1: the helper's repository-resolution operation with the execution root as the payload's `cwd`. Pass a configured or explicit provider override when present. On `AMBIGUOUS_HOST`, ask for `github` or `forgejo` and retry with that choice; do not infer a provider from an unknown hostname.
 6. **Check tool availability:** Invoke the helper probe once — again with the execution root as `cwd` — and use its normalized authentication, version, JSON, and capability result. On `CLI_MISSING`, `AUTH_FAILED`, or `UNSUPPORTED_CAPABILITY`, report the structured remediation and abort without side effects. A `tea` below the supported minimum surfaces here as `UNSUPPORTED_CAPABILITY` with its `installed` and `minimum` versions, which is the intended early gate. The branch is preserved for later manual PR creation; never discover flags or access credentials directly.
 7. **Push the branch:** Immediately before the push, require the exact head branch still resolves to
    the OID preserved in step 3. Push it to `origin` if it is not yet there or not up to date
@@ -265,7 +273,8 @@ remote-tracker-input-files
 when: a new PR or plan draft finish needs a body too long or quote-heavy for a literal payload, before the helper call
 ```
 
-8. **Look up an existing open PR:** After the successful push, invoke the helper's
+8. **Look up an existing open PR:** On the host-thread transport, the host lookup of
+   `pr-publication-thread` replaces this step. After the successful push, invoke the helper's
    `pr-list` operation for open pull requests, with the execution root as `cwd`. For every returned item whose normalized `head`,
    `base`, `state`, or URL is missing, hydrate the item through the helper's `pr-read` operation;
    abort as invalid/unparseable output if any item remains incomplete. Exact-filter the complete
@@ -339,7 +348,7 @@ pr-thread-bound-writer
 when: before any call to a host PR-create operation that takes no explicit head (a thread-bound writer, such as T3 Code's `pull_request_create`)
 ```
 
-10. **Create the PR:** Build the provider-neutral PR payload with the resolved local base branch as its `base` — a branch name, never the resolved base ref — and as its `head` the exact head branch of the committed handoff, or on a direct invocation the checked-out branch of step 1, never one derived from the main checkout; set the execution root as its `cwd`, and invoke the helper's PR-create mutation. In hidden mode pass `visibility: hidden` with it, so the helper refuses a title, body, or head branch that names Effective Flow. Inspect the default dry-run command preview, then repeat with `--apply`. Use only the normalized PR URL/result; on a structured error preserve the branch and do not improvise another transport path.
+10. **Create the PR:** Build the provider-neutral PR payload with the resolved local base branch as its `base` — a branch name, never the resolved base ref — and as its `head` the exact head branch of the committed handoff, or on a direct invocation the checked-out branch of step 1, never one derived from the main checkout; set the execution root as its `cwd`, and invoke the helper's PR-create mutation. In hidden mode pass `visibility: hidden` with it, so the helper refuses a title, body, or head branch that names Effective Flow. Inspect the default dry-run command preview, then repeat with `--apply`. Use only the normalized PR URL/result; on a structured error preserve the branch and do not improvise another transport path beyond the transport the committed handoff names. On the host-thread transport, follow `pr-publication-thread` instead of the helper.
     - **Never re-run PR creation after `mutationMayHaveSucceeded`:** if the structured error carries
       `mutationMayHaveSucceeded: true`, the pull request may already exist and repeating the
       mutation would create a duplicate for the same head. Resolve it by repeating the step 8

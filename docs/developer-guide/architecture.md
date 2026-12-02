@@ -161,6 +161,32 @@ yield time is the same foreground call: it is neither a background command nor a
 it has not returned while the session still runs. Hand-written sub-agent briefs follow the matching
 rule in [`t3-acceptance-runs.md`](t3-acceptance-runs.md).
 
+A combined gate that would outlast that foreground limit is not run by the leaf at all. Under the
+handoff line `Deferred gate: top-level`, a gate-running worker (`code-validator`,
+`merge-conflict-resolver`, `test-writer`) leaves the repository-mandated combined gate, a
+whole-suite command and the detected `data.testCommands` unstarted and returns them as a
+`Deferred commands:` entry, a provisional pass. The top-level thread, which can await a background
+command reliably where the host qualifies for it, re-derives each entry, starts it as one host
+background command, records it as an owned run under `.effective-flow/command-runs/`, awaits it,
+checks three tree snapshots and routes the result into the site's existing correction loop;
+a fresh `code-validator` classifies a failure from the log in the classify-only scope. The leaf
+rule itself is unchanged: a deferred gate is a command the leaf leaves unstarted and names as not
+run. The mechanism is rendered per host: on Claude the start uses the background parameter
+`run_in_background` with the host's maximum background timeout (currently 7 200 000 ms), the wait
+is `t3_background_wait` on T3 Code with a Claude driver, T3's notification run on T3 Code with a
+Codex driver, and the background command's completion notification on native Claude Code. The
+sources name only the host's background command and its maximum background timeout, no per-target
+rendering block exists for the parameter, and the leak guard keeps `run_in_background` out of the
+Codex and portable targets, so the parameter is named here only. `merge-gate`'s delegated run,
+which cannot await, hands the gate up through `SUSPENDED deferred-gate` and resumes from a stored
+`resume` object when the caller re-dispatches it. Every host row of
+`src/scripts/long-check-host-qualification.json` ships `unproven`, so the mechanism is dormant until
+a recorded acceptance run qualifies a row
+([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)). This supersedes
+the #841 decision that no workflow runs a handed-back command; the ADR
+[`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
+rejected option "Orchestrator runs it".
+
 The mandate also keeps the orchestrator lean: it sends other substantive work to a sub-agent unless
 a tool's in-run rule binds it or the triviality exception applies. Three sites follow from that.
 Judgment for `plan`, `plan-review`, `plan-issue`, `concept` and `concept-review` runs in one
@@ -189,7 +215,23 @@ reachable through the caller, unlike `non-interactive`: every user gate returns
 answer as `Relayed answer:`; a `Stop` (or `Report only`) answer ends the gate at Entry with its
 report. `iterate` accepts `relayed` too, while its per-item runs still receive `non-interactive`;
 the round consuming a relayed `iterate-approval` passes the approved outcomes as the helper-built
-`Approved outcomes:` line, which `iterate` applies as its approval before any write. The caller
+`Approved outcomes:` line, which `iterate` applies as its approval before any write.
+Phase 5.5 of the gate poses two separate post-merge questions, `issue-tick-done` before `issue-done`:
+`issue-tick-done` is the confirmation-gated `Tick & close` offer for an issue that is `incomplete`
+only because of unticked task-list entries. Its eligibility composes `issue-acceptance-criteria`
+(criterion `key8`s), the read-only `pr-acceptance-verdicts` (reviews of the merged head whose
+fixed-format acceptance summary lines, pinned in `review-acceptance-lens`, cover every key) and the
+local `task-list-tick`; the write is a hash-guarded `issue-update-body` followed by the ordinary
+`issue-close`, and a consumed answer is a once-per-run record that survives re-dispatch. Two
+lazy paths widen what Phase 5.5 observes without widening what it may write. With an `absent`
+receipt only, `merge-gate-issue-references` takes the issues from the helper's trusted
+`pr-issue-references` read; its digest travels as the `Issue references digest:` handoff line, Entry
+aborts on a mismatch, and a moved digest at the Phase 5.5 entry reports `changed`. For open forge
+issues without stated criteria, `merge-gate-issue-judgment` makes one post-merge
+`pr-acceptance-sources` snapshot call and the orchestrator starts one read-only `acceptance-reviewer`
+at the `deep` site `merge-gate-issue-observation/acceptance-review`, then normalizes its requirement
+calls into a `judged` verdict owned by `issue-post-merge-observation`. Both still reach a transition
+only through the `Issue done` confirmation. The caller
 asks only for an ambiguous provider and the completion mode; every other question comes back
 through it. A restriction the user stated travels as the optional `Caller limits:` line
 (`no-merge`, `no-branch-writes`), which only grows across re-dispatches and takes precedence over
@@ -687,6 +729,20 @@ knownOids}`, never fetching) serves the lazy `deliver-committed-range` route, wh
   has three call sites: step 1.1 in writer scope before the upstream check, step 3.3 in pair scope
   with the derived head and the resolved base before any branch is created, and the resume path,
   which runs the same observation and a pair-scope call for the record's branch before step 4.3.
+
+  On T3 Code, a top-level, interactive, visible run under a restricted policy may describe the writer
+  as `{kind: "host-thread", writerName, launcherName, bindsExistingWorktree, readBackAvailable}`. It
+  is supported when a launcher can bind a thread to an existing worktree and the host can read pull
+  requests back; it is exempt from `host-policy-restricted`, adds `host-thread-launch-unavailable` and
+  `host-thread-read-back-unavailable` to the reasons, and the result carries `transport`
+  (`provider-helper`, `host-thread` or `null`). `deliver` asks for consent once, then hands `pr` the
+  `Publication transport: host-thread` handoff lines. The lazy `pr-publication-thread` fragment
+  launches one idle top-level thread bound to the delivery worktree, checks its binding before the one
+  instruction, has it create the pull request with placeholder text, and then verifies head, base and
+  head SHA, sets the final title and body once, and runs the post-return integrity checks, all through
+  host reads. `deliver` withdraws the delivery worktree only after the thread is confirmed idle.
+  Rationale, rejected alternatives and the residual risk:
+  [T3 Code publication thread](../adr/t3-publication-thread.md).
 
 - `commit` owns only `git commit` for an already staged diff. It never selects, stages, unstages, or
   validates files. A delivery caller supplies a verified execution-location receipt, declared path
@@ -1192,7 +1248,7 @@ operations write the records and locks below `worktree-runs/`, and `cleanup plan
 worktrees and legacy runtime state, each selected item bound to a per-item digest. A guard rejects
 a prose removal of that state too. `setup` can write one rule for each non-destructive or bounded helper operation, in four
 families (the runtime-state helper operations including `commit create`, `review
-open-report`, `review write-report`, `worktree record-init|transition|inspect|resume-check|path-resolve|path-prepare|reuse-facts`, `cleanup plan`, `ledger init|append|reconcile`, `presence register|refresh|list|release` and `planning-claim key|acquire|release|list`, `config-resolve resolve|no-ci-policy|conflict-validation|review-fix-validation`, the read-only `remote-tracker` operations, among them `issue-acceptance-criteria` (`pr-acceptance-sources` also writes its private no-clobber review snapshot; an allow-listed read also removes the input file it names below `.effective-flow/remote-tracker/inputs/`), and `conflict-validation ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan`), into the untracked `.claude/settings.local.json` through `harness allow-rules`
+open-report`, `review write-report`, `worktree record-init|transition|inspect|resume-check|path-resolve|path-prepare|reuse-facts`, `cleanup plan`, `ledger init|append|reconcile`, `presence register|refresh|list|release` and `planning-claim key|acquire|release|list`, `config-resolve resolve|no-ci-policy|conflict-validation|review-fix-validation`, the read-only `remote-tracker` operations, among them `issue-acceptance-criteria` and `pr-acceptance-verdicts` (`pr-acceptance-sources` also writes its private no-clobber review snapshot; an allow-listed read also removes the input file it names below `.effective-flow/remote-tracker/inputs/`), and `conflict-validation ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan`), into the untracked `.claude/settings.local.json` through `harness allow-rules`
 ([Configuration](configuration.md#claude-code-allow-rules); the full rule list is `RULE_ENTRIES` in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs), described by family in
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md)). Stage 1 relies on the rule alone, with
@@ -1251,7 +1307,7 @@ level proves `new`, then one narrow local run in a `base-validation` worktree pr
 at its own spawn site `build-delegated-run/base-attribution`. Environment signatures, proven
 pre-existing failures and plan-approved `Expected failure:` lines (test identity or one check
 diagnostic) start no correction round; a validator host-tool timeout is reported like a signature,
-as `host-timeout`. The budget state survives resume as retained `validation-budget` evidence. The owners are
+as `host-timeout`. A check the environment refused to start for temporary lack of capacity is none of these: it is `not executed (capacity)`, retried unchanged inside one run-wide wait budget (`validation.capacityWaitBudgetMinutes`) and, when the budget ends, the gate stops as `waiting for capacity` with the work kept and an explicit `Capacity resume:` re-entry, owned by [`capacity-refusal-retry`](../../src/shared/capacity-refusal-retry.md). The budget state survives resume as retained `validation-budget` evidence. The owners are
 [`build-delegated-run`](../../src/shared/build-delegated-run.md),
 [`build-failure-attribution`](../../src/shared/build-failure-attribution.md) and
 [`environment-signature-classes`](../../src/shared/environment-signature-classes.md).

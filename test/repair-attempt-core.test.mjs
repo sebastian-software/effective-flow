@@ -2435,3 +2435,73 @@ test('scope-check by runId accepts the main checkout as stateRoot with a linked 
   assert.equal(outside.ok, true, JSON.stringify(outside));
   assert.deepEqual(outside.data.outside, ['src/c.mjs']);
 });
+
+// Invariant (plan 2026-11-29 top-level gate runs, "Iterate legs"): one repair dispatch whose
+// deferred gate ran in one, two or three `iterate` legs is recorded once, after its last leg, as
+// exactly one repair attempt whose range holds every pushed commit; a correction leg adding a
+// commit under the same identifier is no conflicting repeat.
+test('a one-, two- and three-leg dispatch records exactly one repair attempt', async () => {
+  for (const pushed of [[S1], [S1, S2], [S1, S2, S3]]) {
+    const w = world();
+    const after = pushed.at(-1);
+    w.range(H0, after, pushed);
+    for (const commit of pushed) w.commit(commit);
+    const recorded = await record(w, null, {
+      round: 1,
+      before: H0,
+      after,
+      items: [item(X1, 'K1')],
+      legs: pushed.map((commit) => ({ returned: [{ identifier: X1, shas: [commit] }] })),
+    });
+    assert.equal(recorded.decision, 'continue', JSON.stringify(recorded.round));
+    assert.equal(recorded.round.uncertain, false);
+    assert.equal(recorded.round.legs, pushed.length);
+    assert.equal(recorded.state.rounds.length, 1, 'one record for the whole dispatch');
+    assert.equal(recorded.round.attempts.length, 1);
+    assert.deepEqual(recorded.round.attempts[0].shas, [...pushed].sort());
+    assert.deepEqual([...recorded.round.attribution.range].sort(), [...pushed].sort());
+    assert.equal(causeCount(recorded, 'K1').attempts, 1);
+  }
+});
+
+// Invariant: `legs` replaces `returned` and `scopeExpansion`, is bounded, and one SHA claimed by two
+// identifiers across legs is still a duplicate that makes the dispatch uncertain.
+test('multi-leg input is exclusive, bounded and keeps the duplicate rule across legs', async () => {
+  const w = world();
+  w.range(H0, S2, [S1, S2]);
+  w.commit(S1);
+  w.commit(S2);
+  const base = {
+    cwd: '/repo',
+    base: 'develop',
+    state: null,
+    scope: SCOPE,
+    dispatch: 1,
+    round: 1,
+    before: H0,
+    after: S2,
+    minted: { items: [item(X1, 'K1'), item(X2, 'K2')], freeText: FREE, correction: CORR },
+  };
+  for (const input of [
+    { ...base, legs: [{ returned: [] }], returned: [] },
+    { ...base, legs: [] },
+    { ...base, legs: Array.from({ length: core.MAX_DISPATCH_LEGS + 1 }, () => ({ returned: [] })) },
+    { ...base, legs: [{ returned: [], extra: true }] },
+  ]) {
+    const envelope = await executeOperation('record', input, { runner: w.runner });
+    assert.equal(envelope.error?.code, 'INVALID_INPUT', JSON.stringify(input.legs?.length));
+  }
+  const duplicate = await record(w, null, {
+    round: 1,
+    before: H0,
+    after: S2,
+    items: [item(X1, 'K1'), item(X2, 'K2')],
+    legs: [
+      { returned: [{ identifier: X1, shas: [S1] }] },
+      { returned: [{ identifier: X2, shas: [S1, S2] }] },
+    ],
+  });
+  assert.equal(duplicate.round.uncertain, true);
+  assert.ok(duplicate.round.reasons.includes('duplicate-sha'));
+  assert.deepEqual(duplicate.round.attempts, []);
+});

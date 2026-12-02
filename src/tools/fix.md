@@ -322,6 +322,11 @@ documentation-sync
      <!-- spawn-site:fix/routed-review -->
 
 ```lazy-include
+top-level-gate-run
+when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
+```lazy-include
 review-depth
 when: Phase 4 aggregates findings for the incorporation pass
 ```

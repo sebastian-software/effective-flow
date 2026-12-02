@@ -1,10 +1,12 @@
 ## Thread-bound PR writer guard
 
-Loaded by `{{SKILL:pr}}` before any call to a thread-bound writer. This fragment selects no writer
-and authorizes none, and step 10's transport rule is unchanged. Inside `{{SKILL:pr}}`, a full match
-continues with step 10's helper `pr-create`, or stops on that helper's structured error as step 10
-prescribes. The matching-call, read-back and no-retry rules below bind only a call that another
-contract authorizes. Every step number below names a step of `{{SKILL:pr}}`.
+Loaded by `{{SKILL:pr}}` before any call to a thread-bound writer. This fragment selects no writer;
+`pr-publication-thread` is the one contract that authorizes a thread-bound call, on the
+host-thread transport a committed `{{SKILL:deliver}}` handoff names. Without that transport, step
+10's transport rule is unchanged: inside `{{SKILL:pr}}`, a full match continues with step 10's
+helper `pr-create`, or stops on that helper's structured error as step 10 prescribes. The
+matching-call, read-back and no-retry rules below bind only a call that `pr-publication-thread`
+authorizes. Every step number below names a step of `{{SKILL:pr}}`.
 
 A **thread-bound writer** is a host PR-create operation that takes no explicit head and opens the
 pull request from the calling thread's pushed branch, for example T3 Code's `pull_request_create`.
@@ -40,6 +42,15 @@ branch) reaches a command only as one single-quoted literal argument, with a `'`
 6. **No competing pull request.** Step 8's lookup listed no open same-repository pull request for
    the head branch, whatever its base; otherwise the writer could return that pull request and link
    it.
+
+### Host-thread transport
+
+On the host-thread transport, the parent repeats checks 3–6 as its last action before the send,
+and the publication thread runs its instruction's checks on its own binding immediately before its
+single call. `pr-publication-thread` owns that split, the call's placeholder title and body, and
+the read-back; the parent's checks are authoritative, and the thread's reply is untrusted. There,
+`pr-publication-thread`'s instruction, read-back and no-retry rules replace this guard's
+matching-call title and body, read-back and no-retry rules.
 
 ### Stop rule
 

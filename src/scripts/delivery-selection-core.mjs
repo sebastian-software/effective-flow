@@ -2961,6 +2961,8 @@ export const PUBLICATION_PREFLIGHT_REASONS = Object.freeze([
   'host-tool-not-supported-by-pr',
   'host-tool-no-explicit-head',
   'host-tool-bound-to-other-branch',
+  'host-thread-launch-unavailable',
+  'host-thread-read-back-unavailable',
 ]);
 
 const HOST_POLICIES = Object.freeze(['unrestricted', 'restricted']);
@@ -3021,15 +3023,43 @@ function publicationWriter(value, hostPolicy) {
       boundBranch: optionalBranchName(value.boundBranch, 'writer.boundBranch'),
     };
   }
-  fail('INVALID_PAYLOAD', 'writer.kind must be provider-helper or host-tool', {
+  if (value.kind === 'host-thread') {
+    exactKeys(
+      value,
+      ['kind', 'writerName', 'launcherName', 'bindsExistingWorktree', 'readBackAvailable'],
+      'writer',
+    );
+    // A publication thread is the transport a restricted host allows; elsewhere the helper is.
+    if (hostPolicy !== 'restricted') {
+      fail('INVALID_PAYLOAD', 'writer.kind host-thread requires hostPolicy restricted', {
+        field: 'writer.kind',
+      });
+    }
+    for (const field of ['bindsExistingWorktree', 'readBackAvailable']) {
+      if (typeof value[field] !== 'boolean') {
+        fail('INVALID_PAYLOAD', `writer.${field} must be a boolean`, { field: `writer.${field}` });
+      }
+    }
+    // The names are report-only; they never change the classification.
+    return {
+      kind: value.kind,
+      writerName: requireString(value.writerName, 'writer.writerName'),
+      launcherName: requireString(value.launcherName, 'writer.launcherName'),
+      bindsExistingWorktree: value.bindsExistingWorktree,
+      readBackAvailable: value.readBackAvailable,
+    };
+  }
+  fail('INVALID_PAYLOAD', 'writer.kind must be provider-helper, host-tool or host-thread', {
     field: 'writer.kind',
   });
 }
 
 // Classifies the pull-request writer the orchestrator observed. It is pure: no runner, no Git, no
-// state. Only the provider helper that `pr` uses can open a pull request with an explicit head, so
-// every host-tool writer is unsupported. Without `head` and `base` the scope is `writer`, and the
-// head-dependent reasons are not evaluated.
+// state. The provider helper that `pr` uses opens a pull request with an explicit head, so every
+// host-tool writer is unsupported. A host-thread writer is admitted when it can bind a new thread
+// to the delivery worktree and read the result back; `host-policy-restricted` never applies to it,
+// because it is the transport the restricted host allows. Without `head` and `base` the scope is
+// `writer`, and the head-dependent reasons are not evaluated.
 export function publicationPreflight(input) {
   requireObject(input, 'input');
   const pair = Object.hasOwn(input, 'head') || Object.hasOwn(input, 'base');
@@ -3052,20 +3082,24 @@ export function publicationPreflight(input) {
 
   const helper = writer.kind === 'provider-helper' ? writer : null;
   const tool = writer.kind === 'host-tool' ? writer : null;
+  const thread = writer.kind === 'host-thread' ? writer : null;
   const applies = {
     'head-is-source-branch': pair && sourceBranch !== null && head === sourceBranch,
     'head-is-base': pair && head === base,
-    'host-policy-restricted': hostPolicy === 'restricted',
+    'host-policy-restricted': hostPolicy === 'restricted' && thread === null,
     'helper-probe-failed': helper?.probe?.ok === false,
     'pull-request-create-unsupported': helper?.probe?.pullRequestCreate === false,
     'host-tool-not-supported-by-pr': tool !== null,
     'host-tool-no-explicit-head': tool !== null && !tool.explicitHead,
     'host-tool-bound-to-other-branch':
       pair && tool !== null && tool.boundBranch !== null && tool.boundBranch !== head,
+    'host-thread-launch-unavailable': thread !== null && !thread.bindsExistingWorktree,
+    'host-thread-read-back-unavailable': thread !== null && !thread.readBackAvailable,
   };
   const reasons = PUBLICATION_PREFLIGHT_REASONS.filter((reason) => applies[reason]);
+  const supported = reasons.length === 0;
   return {
-    status: reasons.length === 0 ? 'supported' : 'unsupported',
+    status: supported ? 'supported' : 'unsupported',
     scope: pair ? 'pair' : 'writer',
     head,
     base,
@@ -3074,6 +3108,8 @@ export function publicationPreflight(input) {
     reasons,
     // The stable helper error code behind `helper-probe-failed`, else null.
     probeCode: applies['helper-probe-failed'] ? helper.probe.code : null,
+    // How `pr` publishes a supported result; null when unsupported.
+    transport: supported ? (thread === null ? 'provider-helper' : 'host-thread') : null,
   };
 }
 

@@ -63,6 +63,13 @@ export const OUTCOMES = Object.freeze([
 
 export const PROVENANCES = Object.freeze(['executed', 'baseline-compared', 'not-run']);
 
+// Who observed a check. Absent means the producer's workers (`code-validator`, `test-writer`, or
+// deliver's own commands); `orchestrator` is a gate the top-level thread ran and awaited itself as
+// an owned command run. An orchestrator check is only ever `passed` or `failed` (an observed run)
+// or `skipped` (the gate did not run or its result was not acceptable).
+export const SOURCES = Object.freeze(['worker', 'orchestrator']);
+export const ORCHESTRATOR_OUTCOMES = Object.freeze(['passed', 'failed', 'skipped']);
+
 const VISIBILITIES = Object.freeze(['standard', 'hidden']);
 const LANGUAGES = Object.freeze(['en', 'de']);
 
@@ -318,6 +325,7 @@ const CHECK_KEYS = Object.freeze([
   'scope',
   'limitation',
   'comparison',
+  'source',
 ]);
 const COMPARISON_KEYS = Object.freeze(['base', 'unchanged']);
 const REQUIRED_CHECK_FIELDS = Object.freeze(['check', 'outcome', 'provenance', 'scope']);
@@ -390,6 +398,43 @@ export const FORBIDDEN_TOKEN_RULES = Object.freeze([
   ],
 ]);
 
+// The rules a check with `source: "orchestrator"` meets beyond FORBIDDEN_TOKEN_RULES, evaluated after
+// them. They bind only that source, which records written before it existed never carry, so every
+// stored record stays as valid as it was. An owned command-run record id (`<workflow>-<16 hex>`) or
+// its 32-hex token never leaves the runtime root, and neither does gate log text anywhere in a
+// field: TAP and node:test result lines, test-runner marks, npm failure markers and error-class
+// headers.
+export const ORCHESTRATOR_TOKEN_RULES = Object.freeze([
+  ['record-id', /(?<![A-Za-z0-9])[a-z][a-z-]{0,31}-[0-9a-f]{16}(?![0-9A-Za-z])/u],
+  ['token', /(?<![0-9A-Za-z])[0-9a-f]{32}(?![0-9A-Za-z])/u],
+  [
+    'log-text',
+    /(?:^|\s)(?:not )?ok \d+(?:\s+-|\s*$)|(?:^|\s)not ok \d+|[\u2714\u2716\u2139\u25B6]\s|\bnpm ERR!|\bELIFECYCLE\b|\bERR_[A-Z][A-Z_]{2,}\b|(?:^|\s)(?:[A-Z][A-Za-z]*)?Error: /mu,
+  ],
+]);
+
+// The `record-id` rule binds every check at write time as well, whatever its source: `evidence-build`
+// refuses a new worker-sourced check carrying an owned command-run record id, while a stored record
+// is never re-judged by it on `evidence-parse` or `evidence-render`.
+const WRITE_TIME_RULES = Object.freeze(
+  ORCHESTRATOR_TOKEN_RULES.filter(([rule]) => rule === 'record-id'),
+);
+
+function writeTimeReason(checks) {
+  for (const [index, entry] of checks.entries()) {
+    if (entry.source === 'orchestrator') continue;
+    for (const field of TEXT_FIELDS) {
+      if (entry[field] === undefined) continue;
+      for (const [rule, pattern] of WRITE_TIME_RULES) {
+        if (pattern.test(entry[field])) {
+          return { code: 'forbidden-token', rule, check: index, field };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 // The comparison form of the hidden-mode rules: NFKC (so fullwidth letters and the non-breaking
 // hyphen fold to their plain forms), lowercase, and every whitespace run, the no-break space
 // included, collapsed to one space.
@@ -424,11 +469,14 @@ function codePoints(text) {
 }
 
 // The first text rule a well-typed field breaks, as a reason without the value, or null.
-function textReason(text, field, index, { planDir, visibility }) {
+function textReason(text, field, index, { planDir, visibility }, orchestrator) {
   const at = { check: index, field };
   if (codePoints(text) > TEXT_LIMITS[field]) return { code: 'field-too-long', ...at };
   if (CONTROL_PATTERN.test(text)) return { code: 'multi-line', ...at };
-  for (const [rule, pattern] of FORBIDDEN_TOKEN_RULES) {
+  const rules = orchestrator
+    ? [...FORBIDDEN_TOKEN_RULES, ...ORCHESTRATOR_TOKEN_RULES]
+    : FORBIDDEN_TOKEN_RULES;
+  for (const [rule, pattern] of rules) {
     if (pattern.test(text)) return { code: 'forbidden-token', rule, ...at };
   }
   if (visibility === 'hidden') {
@@ -495,6 +543,12 @@ function checkReason(entry, index, options) {
   }
   if (!OUTCOMES.includes(entry.outcome)) return at('outcome', 'invalid-field');
   if (!PROVENANCES.includes(entry.provenance)) return at('provenance', 'invalid-field');
+  if (entry.source !== undefined && !SOURCES.includes(entry.source)) {
+    return at('source', 'invalid-field');
+  }
+  if (entry.source === 'orchestrator' && !ORCHESTRATOR_OUTCOMES.includes(entry.outcome)) {
+    return at('outcome', 'source-outcome-mismatch');
+  }
   // Pairing.
   if (OUTCOME_PROVENANCE[entry.outcome] !== entry.provenance) {
     return at('provenance', 'outcome-provenance-mismatch');
@@ -520,7 +574,7 @@ function checkReason(entry, index, options) {
   // Text rules, field by field.
   for (const field of TEXT_FIELDS) {
     if (entry[field] === undefined) continue;
-    const reason = textReason(entry[field], field, index, options);
+    const reason = textReason(entry[field], field, index, options, entry.source === 'orchestrator');
     if (reason) return reason;
   }
   return null;
@@ -758,7 +812,7 @@ export async function buildEvidence(input, deps = {}) {
     planPaths,
     checks: input.checks,
   };
-  const reason = validateRecord(draft, options);
+  const reason = validateRecord(draft, options) ?? writeTimeReason(input.checks);
   if (reason) return { status: 'rejected', reason };
   const checks = input.checks.map((entry) => {
     const copy = {
@@ -771,6 +825,7 @@ export async function buildEvidence(input, deps = {}) {
     if (entry.comparison !== undefined) {
       copy.comparison = { base: entry.comparison.base, unchanged: true };
     }
+    if (entry.source !== undefined) copy.source = entry.source;
     return copy;
   });
   if (encodeRecord({ ...draft, checks }).length > LIMITS.encodedBytes) {

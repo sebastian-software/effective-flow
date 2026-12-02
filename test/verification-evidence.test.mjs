@@ -23,8 +23,11 @@ import {
   LIMITS,
   MAX_STDIN_BYTES,
   OUTCOMES,
+  ORCHESTRATOR_OUTCOMES,
+  ORCHESTRATOR_TOKEN_RULES,
   PRODUCERS,
   PROVENANCES,
+  SOURCES,
   VERIFICATION_EVIDENCE_OPERATIONS,
   VERIFICATION_EVIDENCE_VERSION,
   canonicalJson,
@@ -1742,4 +1745,146 @@ test('main() rejects stdin above MAX_STDIN_BYTES as INVALID_INPUT', async () => 
     status: 'rejected',
     reason: { code: 'malformed-encoding' },
   });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Orchestrator-observed gates
+
+// The check an owned top-level gate run maps to under `verification-evidence`: an observed run
+// `passed`/`failed` with provenance `executed`, a gate not run `skipped`/`not-run`.
+function orchestratorCheck(outcome, extra = {}) {
+  const provenance = outcome === 'skipped' ? 'not-run' : 'executed';
+  return {
+    check: 'pnpm test',
+    outcome,
+    provenance,
+    scope: 'whole suite',
+    ...(outcome === 'skipped' ? { limitation: 'the tree changed before the run started' } : {}),
+    source: 'orchestrator',
+    ...extra,
+  };
+}
+
+// Invariant: the top-level thread is a permitted source of a check it ran and awaited itself: an
+// observed run is `passed`/`failed` with provenance `executed`, an unrun or unacceptable gate is
+// `skipped`/`not-run`, and an orchestrator check can carry no other outcome.
+test('an orchestrator gate maps to passed, failed or skipped and nothing else', async (t) => {
+  assert.deepEqual(SOURCES, ['worker', 'orchestrator']);
+  assert.deepEqual(ORCHESTRATOR_OUTCOMES, ['passed', 'failed', 'skipped']);
+  const checks = ['passed', 'failed', 'skipped'].map((outcome) => orchestratorCheck(outcome));
+  for (const check of checks) {
+    assert.equal(parse(withCheck(check)).status, 'valid', JSON.stringify(check));
+  }
+  assert.deepEqual(
+    rejection(
+      withCheck({
+        check: 'pnpm test',
+        outcome: 'unavailable',
+        provenance: 'not-run',
+        scope: 'whole suite',
+        limitation: 'no host',
+        source: 'orchestrator',
+      }),
+    ),
+    { code: 'source-outcome-mismatch', check: 0, field: 'outcome' },
+  );
+  assert.deepEqual(rejection(withCheck({ ...PASSED, source: 'host' })), {
+    code: 'invalid-field',
+    check: 0,
+    field: 'source',
+  });
+  // The build keeps the source in the canonical record.
+  const { root } = repository(t);
+  const data = await built(root, { checks: [checks[0]] });
+  assert.equal(parse(data.record).record.checks[0].source, 'orchestrator');
+});
+
+// Invariant: no owned-run record id, token, absolute path or log text reaches an orchestrator
+// check, log text also in the middle of a field.
+test('record ids, tokens, absolute paths and log text are rejected in orchestrator checks', () => {
+  assert.deepEqual(
+    ORCHESTRATOR_TOKEN_RULES.map(([rule]) => rule),
+    ['record-id', 'token', 'log-text'],
+  );
+  const samples = [
+    ['record-id', ['run build-0123456789abcdef', 'merge-gate-fedcba9876543210']],
+    ['token', ['token 0123456789abcdef0123456789abcdef']],
+    ['absolute-path', ['log at /home/u/.effective-flow/command-runs/logs/x.log']],
+    [
+      'log-text',
+      [
+        'not ok 3 - parses input',
+        'suite failed: not ok 3 - x',
+        'ok 12 - suite',
+        'last line ok 12',
+        '\u2716 failing test',
+        'run ended \u2716 failing test',
+        'npm ERR! code 1',
+        'TypeError: x',
+        'failed with TypeError: x',
+      ],
+    ],
+  ];
+  for (const [rule, texts] of samples) {
+    for (const text of texts) {
+      for (const field of ['check', 'scope', 'limitation']) {
+        const check = orchestratorCheck('passed', { [field]: text });
+        assert.deepEqual(
+          rejection(withCheck(check)),
+          { code: 'forbidden-token', rule, check: 0, field },
+          `${field}: ${text}`,
+        );
+      }
+    }
+  }
+  // Near misses: a full commit name, plain hyphenated words and an ordinary summary stay valid.
+  for (const text of [
+    `at ${'a'.repeat(40)}`,
+    'build-time guard',
+    'tests okay',
+    'ok, all suites',
+    'error handling paths',
+  ]) {
+    assert.equal(
+      parse(withCheck(orchestratorCheck('passed', { scope: text }))).status,
+      'valid',
+      text,
+    );
+  }
+});
+
+// Invariant: the orchestrator-only rules never re-judge a check without that source, so a record
+// stored before the rules existed stays valid when it is parsed again.
+test('a stored worker check with log-shaped text stays valid', () => {
+  for (const text of [
+    'not ok 3 - x',
+    'merge-gate-fedcba9876543210',
+    '0123456789abcdef0123456789abcdef',
+  ]) {
+    assert.equal(parse(withCheck(textCheck('scope', text))).status, 'valid', text);
+  }
+});
+
+// Invariant: a new worker-sourced check never writes an owned command-run record id, while the
+// stored-record path above keeps accepting one written before the rule.
+test('evidence-build refuses a record id in a new worker check', async (t) => {
+  const { root } = repository(t);
+  for (const source of [undefined, 'worker']) {
+    for (const field of ['check', 'scope', 'limitation']) {
+      const check = { ...PASSED, [field]: 'run merge-gate-fedcba9876543210' };
+      if (source !== undefined) check.source = source;
+      assert.deepEqual(
+        (await build(root, { checks: [check] })).data,
+        {
+          status: 'rejected',
+          reason: { code: 'forbidden-token', rule: 'record-id', check: 0, field },
+        },
+        `${source}: ${field}`,
+      );
+    }
+  }
+  assert.equal(
+    (await build(root, { checks: [textCheck('scope', 'build-time guard')] })).data.status,
+    'built',
+  );
 });

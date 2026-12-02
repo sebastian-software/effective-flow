@@ -306,13 +306,13 @@ class ComposedReadinessContracts(unittest.TestCase):
         self.assertIsInstance(timeout, ast.IfExp)
         self.assertEqual(ast.unparse(timeout.test), 'unknown')
         self.assertEqual(ast.literal_eval(timeout.body), 120)
-        self.assertEqual(ast.literal_eval(timeout.orelse), 180)
-        self.assertEqual(COMPOSED_INNER_TIMEOUT_SECONDS, max(120, 180))
+        self.assertEqual(ast.literal_eval(timeout.orelse), 300)
+        self.assertEqual(COMPOSED_INNER_TIMEOUT_SECONDS, max(120, 300))
         # The child deadline derives from the very same inner timeouts, right before LOCAL_RUN.
         deadline, = [node for node in ast.walk(method) if isinstance(node, ast.Assign)
                      and any(isinstance(target, ast.Name) and target.id == 'deadline'
                              for target in node.targets)]
-        self.assertEqual(ast.unparse(deadline.value), 'time.monotonic() + (120 if unknown else 180)')
+        self.assertEqual(ast.unparse(deadline.value), 'time.monotonic() + (120 if unknown else 300)')
         self.assertLess(deadline.lineno, calls[0].lineno)
 
     def test_one_pinned_interpreter_still_owns_the_entire_coordinator_and_cleanup(self):

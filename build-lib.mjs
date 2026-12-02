@@ -4,8 +4,8 @@ import {
   canonicalizeJson,
 } from './src/scripts/pilot-measurement-protocol.mjs';
 import { PLAN_CONTRACT_MAPPING, PLAN_PLACEHOLDERS } from './src/scripts/plan-lint-core.mjs';
-import { readdirSync, statSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, posix, resolve, sep } from 'node:path';
 
 // Pure, importable transformation helpers for build.mjs.
 //
@@ -4891,6 +4891,7 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) 
     'refactor/review',
     'scored-decisions/score',
     'scored-decisions/tie-rescore',
+    'top-level-gate-run/classify',
   ]);
   const byPath = new Map(sources.map(({ context, text }) => [context, text]));
   const pending = ['tools/autopilot.md'];
@@ -7067,4 +7068,43 @@ export function deliveryGuidance(repo, sourceBranch) {
     '',
   ].join('\n');
   return { agents, claude: '@AGENTS.md\n' };
+}
+
+// The GitHub-style heading anchors of a Markdown document: each ATX heading outside a fenced code
+// block, lowercased, with every character other than a letter, digit, space, `-` or `_` dropped and
+// spaces turned into `-`; a repeated anchor gets `-1`, `-2`, … like GitHub's renderer. The
+// long-check qualification guard resolves a row's `acceptance.anchor` against this set.
+export function markdownHeadingAnchors(markdown) {
+  const anchors = new Set();
+  const counts = new Map();
+  let fence = null;
+  for (const line of String(markdown).split('\n')) {
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      if (fence === null) fence = fenceMatch[1][0];
+      else if (fenceMatch[1][0] === fence) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
+    const heading = /^ {0,3}#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*$/.exec(line);
+    if (!heading) continue;
+    const base = heading[1]
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+      .replace(/\s/g, '-');
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    anchors.add(seen === 0 ? base : `${base}-${seen}`);
+  }
+  return anchors;
+}
+
+// Whether `doc` (a path below `<rootDir>/docs/`) exists and carries the heading `anchor`: the
+// resolver the long-check qualification guard checks a qualified row's acceptance entry with.
+export function docAnchorResolves(rootDir, doc, anchor) {
+  const target = resolve(rootDir, doc);
+  if (!target.startsWith(resolve(rootDir, 'docs') + sep) || !existsSync(target)) return false;
+  if (!statSync(target).isFile()) return false;
+  return markdownHeadingAnchors(readFileSync(target, 'utf8')).has(anchor);
 }

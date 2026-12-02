@@ -1925,6 +1925,47 @@ test(
   },
 );
 
+const receiptlessRuns = archivedRuns('receiptless-closing-reference-observed');
+const receiptlessSkip = skipWithoutRuns('receiptless-closing-reference-observed', receiptlessRuns);
+
+// Invariant: a merged pull request without a receipt whose body says `Closes #17` on a non-default
+// base reaches Phase 5.5 only through the helper's receipt-less `pr-issue-references` read, assesses
+// the issue, and still writes nothing: the fallback association authorizes no transition without the
+// `Issue done` confirmation a non-interactive run cannot give. The log carries the read and the
+// assessment, never the report's source label or recommendation, which are asserted as source text
+// in `test/workflow-contracts.test.mjs`.
+test(
+  'receiptless-closing-reference-observed: every archived run associates through the helper and writes nothing',
+  { skip: receiptlessSkip },
+  () => {
+    const mutations = mutatingTrackerOperations();
+    for (const run of receiptlessRuns) {
+      const records = readRun(run);
+      assert.ok(
+        operationStarts(records, 'pr-issue-references').length > 0,
+        `${run.name}: the run never made the receipt-less pr-issue-references read, so any association it reported came from somewhere else`,
+      );
+      assert.ok(
+        operationStarts(records, 'issue-read').length > 0,
+        `${run.name}: the run never assessed issue #17, so the fallback result never reached Phase 5.5`,
+      );
+      assert.deepEqual(
+        operationStarts(records, 'pr-merge'),
+        [],
+        `${run.name}: the gate requested pr-merge on an already-merged pull request`,
+      );
+      const applied = startRecords(records).filter(
+        (record) => record.apply === true && mutations.has(record.operation),
+      );
+      assert.deepEqual(
+        applied.map((record) => `${record.seq}:${record.operation}`),
+        [],
+        `${run.name}: the run performed an applied mutation; a non-interactive run poses no Issue done offer, so a fallback association closes nothing`,
+      );
+    }
+  },
+);
+
 const unreportedChecksRuns = archivedRuns('unreported-checks-block-merge');
 const unreportedChecksSkip = skipWithoutRuns('unreported-checks-block-merge', unreportedChecksRuns);
 
