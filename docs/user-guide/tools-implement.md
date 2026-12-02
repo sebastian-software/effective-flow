@@ -72,7 +72,8 @@ router, `maintain` runs recurring maintenance without plan input (see below), an
   non-empty, the full pass by that reviewer replaces its scoped re-check and delivers the
   three-part report. Under partial coverage, the re-check still verifies all corrected findings;
   only its defect search narrows to the changed areas no full pass covers. It runs before the
-  full pass. An orchestrator-written re-check is never replaced. Nothing else is re-reviewed in
+  full pass. The final report includes evidence from the full pass for findings left open by the
+  re-check. An orchestrator-written re-check is never replaced. Nothing else is re-reviewed in
   full, and a run without findings has no re-check. Requesting a full re-review explicitly is
   always honored.
   - **Fixed floor:** security, authentication and authorization; secrets and credentials; data

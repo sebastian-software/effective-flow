@@ -117,7 +117,7 @@ test('review-depth replaces only fully covered reviewer re-checks and preserves 
   );
   assert.match(
     recheck,
-    /one merged three-part report: "Changed areas" lists the whole bucket's delta slice; "Verified findings" and "Open evidence" come from the re-check alone/,
+    /one merged three-part report: "Changed areas" lists the whole bucket's delta slice\./,
   );
   assert.match(recheck, /full pass's own findings go to the residual batch as new defects/);
   assert.match(
@@ -127,6 +127,23 @@ test('review-depth replaces only fully covered reviewer re-checks and preserves 
   assert.match(recheck, /a Critical one blocks completion as `current-scope`/);
   assert.match(recheck, /It starts no second full pass on those paths/);
   assert.match(recheck, /On uncovered paths, trigger \(c\) still widens the finding's files/);
+});
+
+// Invariant: later evidence for a handed-over finding updates its final status before admission.
+test('a full pass can resolve an open re-check finding before residual admission', () => {
+  const recheck = flat(section(rule, '### Scoped re-check', '### Fixed floor'));
+  assert.match(
+    recheck,
+    /Start "Verified findings" and "Open evidence" from the re-check, then reconcile each handed-over finding by ID before routing residuals\./,
+  );
+  assert.match(
+    recheck,
+    /If the full pass verifies the correction with evidence, move the finding from "Open evidence" to "Verified findings" and include that evidence\./,
+  );
+  assert.match(
+    recheck,
+    /A finding the full pass still cannot verify or does not address stays open\./,
+  );
 });
 
 // Invariant: the re-check report always has its three parts, and an admission-`uncertain`

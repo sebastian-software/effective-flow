@@ -291,7 +291,8 @@ review handoffs in place. The plan retains the same implementation scope and acc
   - an orchestrator-written re-check is not replaced, and a bucket with an empty delta slice keeps
     its re-check;
   - under partial coverage the re-check still verifies all corrected findings, narrows only its
-    defect search, and alone supplies "Verified findings" and "Open evidence";
+    defect search, and supplies the initial "Verified findings" and "Open evidence". The final report
+    incorporates later evidence from the full pass before routing residuals;
   - the re-check runs before the full pass, and the triggering paths known after it go to one full
     pass per reviewer;
   - a replacing full pass names the trigger for a finding outside its coverage, and a trigger the
@@ -460,3 +461,11 @@ cover the replacement and its boundaries.
 - All five eval reports showed no integrity blockers. Freshness debt remains in all five suites.
   The implementation run did not record new eval evidence.
 - The post-release rerun of example 2 remains tracked by #725.
+
+
+### PR review correction
+
+The merged report now starts from the scoped re-check and reconciles each finding handed to the
+full pass by ID before routing residuals. A correction verified with later evidence moves to
+"Verified findings". A finding without that evidence remains open. This supersedes the earlier
+plan wording that made the scoped re-check the sole source of both report sections.

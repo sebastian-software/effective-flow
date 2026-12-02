@@ -52,7 +52,7 @@ Under partial coverage, the scoped re-check still verifies all of the bucket's c
 only its defect search narrows to the changed areas no full pass covers. With no triggering path,
 the scoped re-check runs unchanged. Where a re-check runs, it runs before the full pass; its newly
 triggering paths join that reviewer's one full pass. An unconfirmed finding on an up-front covered
-path goes to that full pass for verification. A trigger the re-check or a replacing full pass raises
+path goes to that full pass for verification, with the finding and its available evidence. A trigger the re-check or a replacing full pass raises
 for a path outside full-pass coverage still widens that path to a full pass once; paths a full pass
 already covered are never reviewed again.
 
@@ -67,8 +67,11 @@ cumulative-diff context, takes over the duty to name the trigger or floor bounda
 outside its coverage, and returns this report for the bucket. A corrected finding not listed as
 verified counts as open evidence and follows the unconfirmed route below. When both passes ran for
 one bucket, the review results carry one merged three-part report: "Changed areas" lists the whole
-bucket's delta slice; "Verified findings" and "Open evidence" come from the re-check alone. The full
-pass's own findings go to the residual batch as new defects.
+bucket's delta slice. Start "Verified findings" and "Open evidence" from the re-check, then
+reconcile each handed-over finding by ID before routing residuals. If the full pass verifies the
+correction with evidence, move the finding from "Open evidence" to "Verified findings" and include
+that evidence. A finding the full pass still cannot verify or does not address stays open. The
+full pass's own findings go to the residual batch as new defects.
 
 1. **Changed areas:** the bucket's slice of the delta render's paths.
 2. **Verified findings:** each corrected finding confirmed as resolved, with its evidence.
