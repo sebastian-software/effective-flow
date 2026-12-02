@@ -335,8 +335,7 @@ worktree path>`. Withdraw the worktree as step 6 does today, but only after both
       parent before the instruction is sent (no `pull_request_create`, though the idle thread
       exists); - an open PR that already exists for the head; - a missing launcher, or a launcher without `existing_worktree`; - missing host read tools; - declined consent; - hidden mode, a delegated run, or an unattended run.
 
-      Proven by `test/delivery-selection.test.mjs` cases for the classifier reasons and by
-          `test/workflow-contracts.test.mjs` assertions on the stop rules.
+      Proven by `test/delivery-selection.test.mjs` cases for the classifier reasons and by `test/workflow-contracts.test.mjs` assertions on the stop rules.
 
 - [ ] A pushed ref that moves after the publication thread's own last check, or a publication
       thread that ignores its instructions, creates at most one pull request. That pull request
