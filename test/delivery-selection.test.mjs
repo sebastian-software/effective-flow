@@ -762,6 +762,8 @@ test('publication-preflight reports every applicable reason in the fixed order',
     'host-tool-not-supported-by-pr',
     'host-tool-no-explicit-head',
     'host-tool-bound-to-other-branch',
+    'host-thread-launch-unavailable',
+    'host-thread-read-back-unavailable',
   ]);
   // Head equals source and base at once, under a restricted policy, with a failed probe that also
   // reported no pull-request creation: reasons 1 to 5 together.
@@ -890,6 +892,151 @@ test('publication-preflight blocks only an explicit pullRequestCreate false', as
   const unsupported = await run(false);
   assert.equal(unsupported.data.status, 'unsupported');
   assert.deepEqual(unsupported.data.reasons, ['pull-request-create-unsupported']);
+});
+
+// Invariant: a host-thread writer is the transport a restricted host allows, so it is admitted
+// without `host-policy-restricted` once it can bind an existing worktree and read the result back;
+// the delivery branch stays the head, and the result names the transport `pr` publishes through.
+const HOST_THREAD_WRITER = {
+  kind: 'host-thread',
+  writerName: 'pull_request_create',
+  launcherName: 't3_thread_launch',
+  bindsExistingWorktree: true,
+  readBackAvailable: true,
+};
+
+test('publication-preflight admits a host-thread writer under a restricted policy', async () => {
+  const writerScope = await executeOperation('publication-preflight', {
+    hostPolicy: 'restricted',
+    writer: HOST_THREAD_WRITER,
+    source: { branch: 'work' },
+  });
+  assert.equal(writerScope.ok, true, JSON.stringify(writerScope));
+  assert.equal(writerScope.data.status, 'supported');
+  assert.equal(writerScope.data.scope, 'writer');
+  assert.equal(writerScope.data.writer, 'host-thread');
+  assert.deepEqual(writerScope.data.reasons, []);
+  assert.equal(writerScope.data.transport, 'host-thread');
+
+  const pair = await executeOperation('publication-preflight', {
+    ...PUBLICATION_PREFLIGHT_FIXTURE,
+    hostPolicy: 'restricted',
+    writer: HOST_THREAD_WRITER,
+  });
+  assert.equal(pair.data.status, 'supported');
+  assert.equal(pair.data.scope, 'pair');
+  assert.equal(pair.data.base, 'main');
+  assert.ok(!pair.data.reasons.includes('host-policy-restricted'));
+  assert.equal(pair.data.transport, 'host-thread');
+});
+
+test('publication-preflight reports the host-thread capabilities that are missing', async () => {
+  const run = (overrides) =>
+    executeOperation('publication-preflight', {
+      ...PUBLICATION_PREFLIGHT_FIXTURE,
+      hostPolicy: 'restricted',
+      writer: { ...HOST_THREAD_WRITER, ...overrides },
+    });
+  const noLaunch = await run({ bindsExistingWorktree: false });
+  assert.equal(noLaunch.data.status, 'unsupported');
+  assert.deepEqual(noLaunch.data.reasons, ['host-thread-launch-unavailable']);
+  assert.equal(noLaunch.data.transport, null);
+  const noReadBack = await run({ readBackAvailable: false });
+  assert.deepEqual(noReadBack.data.reasons, ['host-thread-read-back-unavailable']);
+  assert.equal(noReadBack.data.transport, null);
+  const neither = await run({ bindsExistingWorktree: false, readBackAvailable: false });
+  assert.deepEqual(neither.data.reasons, [
+    'host-thread-launch-unavailable',
+    'host-thread-read-back-unavailable',
+  ]);
+});
+
+test('publication-preflight keeps the head guards for a host-thread writer in pair scope', async () => {
+  const onSource = await executeOperation('publication-preflight', {
+    hostPolicy: 'restricted',
+    writer: HOST_THREAD_WRITER,
+    source: { branch: 'work' },
+    head: 'work',
+    base: 'main',
+  });
+  assert.deepEqual(onSource.data.reasons, ['head-is-source-branch']);
+  assert.equal(onSource.data.transport, null);
+  const onBase = await executeOperation('publication-preflight', {
+    hostPolicy: 'restricted',
+    writer: HOST_THREAD_WRITER,
+    source: { branch: 'work' },
+    head: 'main',
+    base: 'main',
+  });
+  assert.deepEqual(onBase.data.reasons, ['head-is-base']);
+});
+
+// Invariant: a host thread exists only under a restricted policy, and its fields are a closed set
+// of two names and two booleans, so a mis-described writer never reads as supported.
+test('publication-preflight rejects a host-thread writer outside its policy or shape', async () => {
+  const base = { source: { branch: 'work' } };
+  const malformed = [
+    ['unrestricted policy', { ...base, hostPolicy: 'unrestricted', writer: HOST_THREAD_WRITER }],
+    [
+      'unknown field',
+      { ...base, hostPolicy: 'restricted', writer: { ...HOST_THREAD_WRITER, extra: true } },
+    ],
+    [
+      'non-boolean bindsExistingWorktree',
+      {
+        ...base,
+        hostPolicy: 'restricted',
+        writer: { ...HOST_THREAD_WRITER, bindsExistingWorktree: 'yes' },
+      },
+    ],
+    [
+      'non-boolean readBackAvailable',
+      {
+        ...base,
+        hostPolicy: 'restricted',
+        writer: { ...HOST_THREAD_WRITER, readBackAvailable: 1 },
+      },
+    ],
+    [
+      'missing launcherName',
+      {
+        ...base,
+        hostPolicy: 'restricted',
+        writer: Object.fromEntries(
+          Object.entries(HOST_THREAD_WRITER).filter(([key]) => key !== 'launcherName'),
+        ),
+      },
+    ],
+  ];
+  for (const [label, payload] of malformed) {
+    const result = await executeOperation('publication-preflight', payload);
+    assert.equal(result.ok, false, label);
+    assert.equal(result.error.code, 'INVALID_PAYLOAD', label);
+  }
+});
+
+// Invariant: `transport` names how `pr` publishes only a supported result; an unsupported result
+// has none, and host-tool writers stay unsupported because `pr` has no host-tool transport.
+test('publication-preflight names the transport only for a supported result', async () => {
+  const helper = await executeOperation('publication-preflight', {
+    ...PUBLICATION_PREFLIGHT_FIXTURE,
+    hostPolicy: 'unrestricted',
+    writer: { kind: 'provider-helper', probe: { ok: true, pullRequestCreate: true } },
+  });
+  assert.equal(helper.data.transport, 'provider-helper');
+  const tool = await executeOperation('publication-preflight', {
+    ...PUBLICATION_PREFLIGHT_FIXTURE,
+    hostPolicy: 'restricted',
+    writer: {
+      kind: 'host-tool',
+      name: 'pull_request_create',
+      explicitHead: true,
+      boundBranch: null,
+    },
+  });
+  assert.equal(tool.data.status, 'unsupported');
+  assert.ok(tool.data.reasons.includes('host-tool-not-supported-by-pr'));
+  assert.equal(tool.data.transport, null);
 });
 
 // Invariant: a detached source has no branch to collide with, so only the head-versus-base

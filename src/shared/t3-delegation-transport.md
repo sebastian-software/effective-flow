@@ -70,7 +70,9 @@ The child never calls a T3 forge tool (`pull_request_*`, `*_issue`, `set_issue_s
 `unlink_*`, `watch_pull_request`, `unwatch_pull_request`, `ci_rerun`, `write_pull_request_guides`),
 a thread- or task-creating or thread-messaging tool (`delegate_task`, `create_threads`,
 `t3_thread_launch`, `t3_thread_transfer`, `t3_thread_send`, `t3_thread_send_attachments`,
-`schedule_task`, `run_scheduled_task_now`), `request_secret`, `gh` or `git push`.
+`schedule_task`, `run_scheduled_task_now`), `request_secret`, `gh` or `git push`. This ban binds
+delegate children; the `{{SKILL:deliver}}` publication thread is a separately consented top-level
+thread under `pr-publication-thread`, not a delegate.
 
 Always `isolation: shared`, never `isolation: worktree`. The brief names the absolute execution
 root, and the child acts only through it (`git -C <root>`, absolute paths). `role` is `review` for a

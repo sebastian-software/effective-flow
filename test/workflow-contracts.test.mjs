@@ -7107,7 +7107,7 @@ test('pr makes no thread-bound PR-create call unless the bound repository, branc
   );
   assert.match(
     pr,
-    /do not improvise another transport path/,
+    /do not improvise another transport path beyond the transport the committed handoff names/,
     'step 10 still forbids improvising another transport path on a structured error',
   );
 
@@ -7132,7 +7132,11 @@ test('pr makes no thread-bound PR-create call unless the bound repository, branc
     ['headSha', 'reads back the created PR head SHA'],
     ['result: unverified', 'reports an unverifiable read-back as unverified'],
     ['never call the writer again', 'never retries the writer'],
-    ['selects no writer and authorizes none', 'selects and authorizes no writer itself'],
+    ['selects no writer;', 'selects no writer itself'],
+    [
+      '`pr-publication-thread` is the one contract that authorizes a thread-bound call',
+      'names the one contract that authorizes a thread-bound call',
+    ],
   ];
   for (const [phrase, property] of pins) {
     assert.ok(guard.includes(phrase), `pr-thread-bound-writer ${property}: missing "${phrase}"`);
@@ -21604,6 +21608,7 @@ test('deliver is exposed with its shipped helper and continues automatically aft
     'can precede it',
     'the resume and release questions for a retained `partial-diff` record',
     "the writer observation's provider question, whose unanswered, skipped, or non-interactive answer stops the run",
+    'the publication consent question under a `host-thread` writer, whose unanswered or non-interactive answer stops the run',
     'the upstream questions.',
     // The committed-range route's replacement of the manifest confirmation is named here too.
     'The committed-range route replaces it with at most its provider question or its focused publish question.',
@@ -22185,7 +22190,7 @@ test('deliver lazily loads the publication-path stop and the helper call contrac
     'create and publish the branch outside this workflow',
     'a compare URL or a manual handoff is not a delivered pull request',
     'Never switch, push or publish the source branch',
-    'never use a different transport',
+    'never use a transport this fragment does not name',
   ]) {
     assert.ok(fragment.includes(token), `publication-path stop: ${token}`);
   }
@@ -25759,7 +25764,7 @@ function scoredAskRegistry() {
 }
 
 // Invariant: the scored fence set and each fence's unscored labels change only deliberately.
-test('exactly the eleven registered decision fences are scored, with their exempt labels', () => {
+test('exactly the twelve registered decision fences are scored, with their exempt labels', () => {
   const { registry, scoredFences } = scoredAskRegistry();
   const expected = new Map([
     [
@@ -25784,6 +25789,10 @@ test('exactly the eleven registered decision fences are scored, with their exemp
     [
       'src/tools/plan.md :: Revise the resolved plan file in place, start a new plan, or stop?',
       ['Abort'],
+    ],
+    [
+      "src/shared/deliver-publication-preflight.md :: This host's pull-request tool cannot name the delivery branch. Publish through one new top-level T3 Code thread bound to the delivery worktree, which only creates the pull request, or stop?",
+      [],
     ],
     [
       'src/shared/setup-guided-core-switches.md :: Should the implementation run in a separate Git worktree?',
@@ -32953,4 +32962,378 @@ test('model-selection points to the T3 transport lazily and focus never includes
     /t3-delegation-transport/,
     'focus never names the transport at all',
   );
+});
+
+// --- Host-thread publication transport (#905) ---
+
+// Invariant: the publication thread is offered only after step 1.1 has resolved visibility and the
+// delegated or unattended state, is asked about before any mutation, and an unattended or
+// declined run stops instead of falling back to another writer.
+test('deliver offers the host-thread path only after resolving the run state and asks consent before any mutation', () => {
+  const deliver = prose(source('src/tools/deliver.md'));
+  assert.match(
+    deliver,
+    /Under a `restricted` policy, resolve before the observation the current visibility as step 1\.2 does, and whether this run is a delegated orchestrator or unattended\./,
+  );
+  assert.match(
+    deliver,
+    /On `supported` with `transport: "host-thread"`, ask the consent question of `deliver-publication-preflight` before any fast-forward or mutation\./,
+  );
+  const fragment = prose(source('src/shared/deliver-publication-preflight.md'));
+  assert.match(
+    fragment,
+    /top-level \(not a delegated orchestrator[^)]*\), interactive \(not unattended\) and not hidden/,
+  );
+  assert.match(
+    fragment,
+    /\*?\*?Stop\*?\*?, no answer, or a non-interactive run takes the early stop with the report-only reason `host-thread-not-consented`/,
+  );
+});
+
+// Invariant: the delivery worktree is the publication thread's binding, so it is withdrawn only
+// after `pr` has returned and the thread is confirmed idle or never launched.
+test('deliver withdraws the delivery worktree on the host-thread transport only after the pr result and idle confirmation', () => {
+  const step6 = prose(
+    boundedSlice(
+      source('src/tools/deliver.md'),
+      '### 6. Publish only the verified commits',
+      '### 7. Report',
+    ),
+  );
+  assert.match(
+    step6,
+    /On the consented host-thread transport, withdraw only after `\{\{SKILL:pr\}\}` has returned and reported the publication thread idle or not launched and `publication worktree: withdraw`; any other report keeps the worktree/,
+  );
+  assert.match(
+    step6,
+    /`Publication transport: host-thread`, `Publication worktree: <absolute delivery worktree path>` and `Publication request: <record ID>:<SESSION_ID>`/,
+  );
+});
+
+// Invariant: `pr` reads the host-thread contract lazily and only when a returning committed
+// handoff carries the transport line; without it every step is the helper path.
+test('pr loads pr-publication-thread lazily and trusts the host-thread lines only from a committed handoff', () => {
+  const raw = source('src/tools/pr.md');
+  const pointers = [...raw.matchAll(LAZY_INCLUDE_RE)].filter(
+    (match) => match[1].trim() === 'pr-publication-thread',
+  );
+  assert.equal(
+    pointers.length,
+    1,
+    'pr.md carries exactly one lazy-include of pr-publication-thread',
+  );
+  assert.match(
+    prose(pointers[0][2] ?? ''),
+    /a returning committed handoff carries `Publication transport: host-thread`, before step 2/,
+  );
+  const pr = prose(raw);
+  assert.match(
+    pr,
+    /trusted only from a returning committed `\{\{SKILL:deliver\}\}` handoff\. Without them, every step runs on the helper transport as written/,
+  );
+  assert.match(
+    pr,
+    /On the host-thread transport, follow `pr-publication-thread` instead of the helper\./,
+  );
+});
+
+// Invariant: the publication thread is a single, idle, worktree-bound launch that sends only
+// placeholder text and is verified and finalized by the parent with one update; it never retries
+// and every integrity check precedes the worktree withdrawal.
+test('pr-publication-thread launches once, sends only placeholders, updates once and never retries', () => {
+  const text = prose(source('src/shared/pr-publication-thread.md'));
+  const pins = [
+    ['Call `t3_thread_launch` exactly once', 'launches exactly one thread'],
+    [
+      '`workspaceStrategy: {type: "existing_worktree", worktreePath: "<path>"}`',
+      'binds the existing worktree',
+    ],
+    ['no `message`, so the thread starts idle', 'starts the thread idle'],
+    ['`interactionMode: "default"`', 'uses the default interaction mode'],
+    [
+      '`clientRequestId` `<record ID>:<SESSION_ID>:<head OID>`',
+      'includes the session id in the request id',
+    ],
+    ['Call `t3_thread_send` exactly once', 'sends one instruction'],
+    ['It never carries the final title or body', 'keeps the final text out of the instruction'],
+    [
+      'title "Pending description", body "Description pending."',
+      'sends only the placeholder literals',
+    ],
+    ['without `environmentId`', 'never names an environment'],
+    [
+      'any open pull request whose `headBranch` equals the head branch competes, whatever its repository or base',
+      'fails closed on any open PR for the head',
+    ],
+    ['call `pull_request_update` once', 'updates exactly once'],
+    [
+      'It is the only further pull-request mutation and is never retried',
+      'never retries the update',
+    ],
+    ['`headSha` equals the step 3 OID', 'verifies the head SHA'],
+    [
+      "the helper's `body-hash` of the read body equal to that of the final body",
+      'compares the body hash on read-back',
+    ],
+    [
+      'Never launch a second publication thread, never send a second instruction',
+      'never retries the thread',
+    ],
+  ];
+  for (const [phrase, property] of pins) {
+    assert.ok(text.includes(phrase), `pr-publication-thread ${property}: missing "${phrase}"`);
+  }
+  // The binding check precedes the only send, and the integrity check precedes the report.
+  ordered(
+    text,
+    '### Launch',
+    '### Binding check',
+    '### Instruction',
+    '### Bounded wait',
+    '### Identify and update',
+    '### Read-back',
+    '### Post-return integrity',
+    '### Linking, settling and report',
+  );
+  assert.equal(text.match(/Call `t3_thread_send`/g)?.length, 1, 'exactly one send instruction');
+  assert.equal(
+    text.match(/Call `pull_request_update`|call `pull_request_update`/g)?.length,
+    1,
+    'exactly one update call',
+  );
+  // The parent re-establishes the competing-PR lookup and checks 3-6 after the launch, so nothing
+  // effectful lies between its last checks and the send.
+  assert.match(
+    text,
+    /Otherwise, as the last action before the send, repeat the host lookup and the guard's checks 3–6, check 6 against that lookup/,
+  );
+  // The thread's own pushed-ref check matches the exact ref name and the expected OID.
+  assert.ok(
+    text.includes(
+      'print exactly one line, whose ref name is exactly refs/heads/<head branch> and whose OID equals the head OID',
+    ),
+    'the thread requires one exact ls-remote line with the expected OID',
+  );
+});
+
+// Invariant: the base the thread is told to use is the resolved local base branch, and the
+// parent compares the created pull request's baseBranch against exactly that sent value.
+test('pr-publication-thread passes the resolved local base branch through and verifies it', () => {
+  const text = prose(source('src/shared/pr-publication-thread.md'));
+  assert.ok(text.includes('Base: <base>'), 'the instruction carries the base literal');
+  assert.ok(
+    text.includes('`<base>` is the resolved local base branch, never the resolved base ref'),
+    'the sent base is the resolved local base branch',
+  );
+  assert.ok(
+    text.includes('`headBranch` equals the head branch, and `baseBranch` equals the sent base'),
+    'the read-back compares baseBranch to the sent base',
+  );
+});
+
+// Invariant: after the thread returns, the parent proves the remote ref, the worktree, the pull
+// request state and the absence of a second pull request before it reports, and any difference
+// is unverified; a heading alone would not keep these checks.
+test('pr-publication-thread runs the substantive post-return integrity checks', () => {
+  const integrity = prose(
+    boundedSlice(
+      source('src/shared/pr-publication-thread.md'),
+      '### Post-return integrity',
+      '### Linking, settling and report',
+    ),
+  );
+  for (const [phrase, property] of [
+    [
+      "`git -C '<execution-root>' ls-remote --exit-code origin 'refs/heads/<head branch>'` still returns the step 3 OID",
+      'the remote ref still holds the head OID',
+    ],
+    [
+      "`<path>`'s `HEAD` still equals it with a clean worktree",
+      'the worktree is unchanged and clean',
+    ],
+    ['the pull request is open and not merged', 'the pull request is open and not merged'],
+    ['the host lookup lists no second open pull request for the head', 'no second pull request'],
+    ['Any difference is `result: unverified`', 'a difference is unverified'],
+  ]) {
+    assert.ok(integrity.includes(phrase), `post-return integrity ${property}: missing "${phrase}"`);
+  }
+});
+
+// Invariant: once a thread may exist, every exit reports its state and whether the worktree may be
+// withdrawn, so a stop never lets deliver withdraw a worktree a live thread is still bound to.
+test('pr-publication-thread reports the thread and worktree lines on every exit after the launch', () => {
+  const text = prose(source('src/shared/pr-publication-thread.md'));
+  assert.match(
+    text,
+    /From the `Launch` step on, every exit adds these two lines for `\{\{SKILL:deliver\}\}`, whatever its result: a verified or `unverified` result and every stop, a launch failure, a binding mismatch and a missing candidate included/,
+  );
+  assert.ok(text.includes('`publication thread: [<link>] idle | not launched | live`'));
+  assert.match(text, /the link present only when known, otherwise `no link known` in its place/);
+  assert.ok(text.includes('`publication worktree: withdraw`'));
+  assert.ok(text.includes('otherwise `keep`'));
+  assert.match(
+    text,
+    /For a thread that is not confirmed idle, an uncertain launch included, the same exit adds one line/,
+  );
+});
+
+// Invariant: a missing send, wait, read, interrupt or update tool is observed before any mutation,
+// so the host-thread writer is unsupported instead of failing mid-publication.
+test('the host-thread observation covers every T3 tool the publication thread needs', () => {
+  const fragment = prose(source('src/shared/deliver-publication-preflight.md'));
+  assert.match(
+    fragment,
+    /`bindsExistingWorktree` is true only when that launcher's schema offers an `existing_worktree` workspace strategy and `t3_thread_send`, `t3_thread_wait`, `t3_thread_read` and `t3_thread_interrupt` are available/,
+  );
+  assert.match(
+    fragment,
+    /`readBackAvailable` is true only when `pull_request_list`, `pull_request_read` and `pull_request_update` are available/,
+  );
+  assert.match(
+    fragment,
+    /The two booleans never change the kind: a missing capability keeps the host-thread writer and yields its reason\./,
+  );
+});
+
+// Invariant: the committed-range route has no T3 publication path, so under a restricted policy
+// it never reaches the provider helper or a direct pr call (which would bypass the host policy):
+// a clean source is stopped before the consent question, and the route itself stops at its entry
+// before any helper call.
+test('a restricted run never takes the committed-range route to the provider helper', () => {
+  const range = source('src/shared/deliver-committed-range.md');
+  const entry = prose(
+    boundedSlice(range, '## Committed-range handoff', '### Session-known commits'),
+  );
+  assert.match(
+    entry,
+    /Under a `restricted` host policy, the route ends at once, before the range base, any helper call and any question, with the committed-range notice of `deliver-publication-preflight`\./,
+  );
+  ordered(
+    prose(range),
+    'Under a `restricted` host policy',
+    'repository-resolve',
+    '`{{SKILL:pr}}` as a plain direct invocation',
+  );
+  const preflight = prose(source('src/shared/deliver-publication-preflight.md'));
+  assert.match(
+    preflight,
+    /When it lists no path, the run can only take the committed-range route: ask nothing and end with the committed-range notice below\./,
+  );
+  assert.match(
+    preflight,
+    /It is one notice saying that the committed-range route has no T3 publication path and that nothing was changed by this delivery/,
+  );
+});
+
+// Invariant: the delegate ban stays complete for delegate children, and its new sentence scopes it
+// to them so the consented publication thread is not read as a ban violation or a loophole.
+test('the T3 transport still bans thread launch for delegate children and scopes the ban', () => {
+  const text = prose(t3TransportSource());
+  assert.ok(text.includes('`t3_thread_launch`'), 'the ban still names t3_thread_launch');
+  assert.ok(
+    flat(t3TransportSource()).includes('`pull_request_*`'),
+    'the ban still names pull_request_*',
+  );
+  assert.match(
+    text,
+    /This ban binds delegate children; the `\{\{SKILL:deliver\}\}` publication thread is a separately consented top-level thread under `pr-publication-thread`, not a delegate\./,
+  );
+});
+
+// Invariant: the clean-source inventory check belongs to a fresh run only; a resumed record already
+// carries its commits, so on resume the consent question is re-asked without it and a valid resume
+// on a clean source is never ended with the committed-range notice.
+test('the host-thread consent inventory check runs only when no record was resumed', () => {
+  const consent = prose(
+    boundedSlice(
+      source('src/shared/deliver-publication-preflight.md'),
+      '### Consent',
+      '### Stop report',
+    ),
+  );
+  assert.match(
+    consent,
+    /On `supported` with `transport: "host-thread"`, unless a record was resumed, first call `inventory \{root: sourceRoot\}`\./,
+  );
+  assert.match(consent, /On resume, ask only the question\./);
+  ordered(consent, 'unless a record was resumed', 'On resume, ask only the question', '```ask');
+  const resume = prose(source('src/shared/deliver-partial-diff-resume.md'));
+  assert.match(
+    resume,
+    /A `supported` result with `transport: "host-thread"` asks only the consent question again, with no `inventory` check/,
+  );
+});
+
+// Invariant: a failed inventory call cannot prove whether the source is clean, so it ends the run
+// with its error code before the consent question instead of guessing a route.
+test('a failed host-thread consent inventory call ends the run before the question', () => {
+  const consent = prose(
+    boundedSlice(
+      source('src/shared/deliver-publication-preflight.md'),
+      '### Consent',
+      '### Stop report',
+    ),
+  );
+  assert.match(
+    consent,
+    /A failed call \(`ok: false`, a nonzero exit or an unparsable envelope\) ends the run before the question with one notice naming its error code for `ok: false`, otherwise the exit status or "unparsable envelope"\./,
+  );
+  ordered(consent, 'A failed call', '```ask');
+});
+
+// Invariant: the committed-range reason is stated once, in the notice definition; other sites
+// point to the notice instead of keeping a second copy.
+test('the committed-range notice alone states that the route has no T3 publication path', () => {
+  const text = prose(source('src/shared/deliver-publication-preflight.md'));
+  assert.equal(text.match(/has no T3 publication path/g)?.length, 1);
+});
+
+// Invariant: only a definite error or worktree rejection on the first launch call proves no thread
+// exists and frees the worktree; any retry outcome after a lost reply, a definite error included,
+// is uncertain, so the thread is reported live with the keep line and warning.
+test('pr-publication-thread separates a definite launch error from an uncertain launch', () => {
+  const text = prose(source('src/shared/pr-publication-thread.md'));
+  assert.match(
+    text,
+    /Only a definite error, or a launcher that rejects the worktree, on the first call means no thread exists: stop with no PR-create call, keep the branch locally and remotely, and report the publication thread as not launched\./,
+  );
+  assert.match(
+    text,
+    /After a lost reply, every retry outcome other than a launch result, a definite error and a second lost reply included, leaves the launch uncertain: stop the same way, but report the thread as live and unverified\./,
+  );
+  assert.match(
+    text,
+    /`publication worktree: withdraw` only for `not launched`, or when the thread is confirmed idle and every post-return integrity check ran and passed; otherwise `keep`\./,
+  );
+  assert.match(
+    text,
+    /For a thread that is not confirmed idle, an uncertain launch included, the same exit adds one line naming it by its link, or saying that no link is known, and telling the user to stop it before running `\{\{SKILL:cleanup\}\}`\./,
+  );
+  assert.match(text, /A thread that was not launched gets no such line\./);
+});
+
+// Invariant: a missing send, wait, read, interrupt or update tool is named in the stop reason the
+// user sees, so the report matches the observation that produced it.
+test('the host-thread stop reasons name every T3 tool the observation requires', () => {
+  const text = prose(source('src/shared/deliver-publication-preflight.md'));
+  assert.match(
+    text,
+    /`host-thread-launch-unavailable`: no thread launcher can bind a new thread to an existing worktree, or `t3_thread_send`, `t3_thread_wait`, `t3_thread_read` or `t3_thread_interrupt` is missing\./,
+  );
+  assert.match(
+    text,
+    /`host-thread-read-back-unavailable`: the host cannot list pull requests, read one back with head, base, draft, title, body and head SHA, or update one with `pull_request_update`\./,
+  );
+});
+
+// Invariant: on the host-thread transport the publication-thread contract, not the direct
+// matching-call rules, governs the call's text, read-back and retries, so the two never conflict.
+test('pr-thread-bound-writer yields its matching-call rules to pr-publication-thread on the host-thread transport', () => {
+  const text = prose(source('src/shared/pr-thread-bound-writer.md'));
+  assert.match(
+    text,
+    /`pr-publication-thread`'s instruction, read-back and no-retry rules replace this guard's matching-call title and body, read-back and no-retry rules\./,
+  );
+  assert.match(text, /the publication thread runs its instruction's checks on its own binding/);
+  assert.doesNotMatch(text, /runs checks 1–3/);
 });
