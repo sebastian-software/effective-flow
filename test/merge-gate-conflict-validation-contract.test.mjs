@@ -601,3 +601,45 @@ test('condition 11 covers a recorded conflict commit and a recorded review-fix h
     );
   }
 });
+
+// Invariant: a controlled conflict stop keeps an Effective Flow-owned worktree inspectable and
+// names the cleanup release path only after its lifecycle was transitioned to `aborted`.
+test('a controlled conflict stop retains an aborted Effective Flow worktree for cleanup', () => {
+  const controlledStop = prose(
+    slice(
+      delegatedRun,
+      '- **A controlled stop on the conflict path**',
+      '- **A rejected push**',
+      'delegated run',
+    ),
+  );
+  assert.match(
+    controlledStop,
+    /If an Effective Flow-owned worktree was transitioned to `aborted`[^.]*name the retained worktree[^.]*release it with `effective-flow cleanup`/,
+  );
+});
+
+// Invariant: a timeout-only conflict result is reconsidered by a fresh merge-gate run, while the
+// ordinary classification remains the existing environment-signature/host-tool distinction and
+// does not smuggle that fresh-run exception into every reported result.
+test('step 4 sends timeout-only conflict results to a fresh merge-gate run', () => {
+  const step4 = prose(
+    slice(
+      fragment,
+      '4. **Reconcile, then verify independently**',
+      '5. **Review the staged merge, third**',
+      'conflict-resolution fragment',
+    ),
+  );
+  assert.match(
+    step4,
+    /every failing check[^.]*`TIMEOUT`[^.]*decisive diagnostic[^.]*only timeouts the role cannot attribute[^.]*fresh `effective-flow merge-gate <PR>`[^.]*re-validates from scratch and may pass/i,
+  );
+  assert.doesNotMatch(
+    prose(
+      slice(fragment, '**Classifying the reported results.**', '**Proposal line.**', 'fragment'),
+    ),
+    /fresh `effective-flow merge-gate <PR>`|re-validates from scratch|every failing check[^.]*`TIMEOUT`/i,
+    'the fresh-run timeout exception belongs to conflict-resolution step 4, not result classification',
+  );
+});

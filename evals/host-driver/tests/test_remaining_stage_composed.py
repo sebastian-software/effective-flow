@@ -111,11 +111,17 @@ class ComposedRemainingStageContracts(unittest.TestCase):
             )
             # The child receives the absolute deadline of the very inner timeout passed below;
             # time.monotonic() is system-wide on Linux, so the child can use it as given.
-            deadline = time.monotonic() + (120 if unknown else 180)
+            # Recovery calibration on base cc3ea4d1 (2026-11-29), parallel pnpm test + 8 busy loops:
+            # five authenticated refusals hit the 150 s wait deadline (load1 mean 47.20, peak 60.07).
+            # A temporary capped diagnostic completed in W = 174.961 s from inner deadline start
+            # (summary 174.409 s; load1 mean 18.64, peak 21.70). W + max(30, .5W), rounded up
+            # to 10 s, gives a 270 s effective wait deadline; +30 s teardown gives 300 s inner.
+            # Unknown-start keeps 120 s: its further capped probe failed, so it needs separate evidence.
+            deadline = time.monotonic() + (120 if unknown else 300)
             try:
                 result = LOCAL_RUN([str(python), '-B', '-c', script, str(Path(__file__).resolve().parent),
                                     str(root), str(int(unknown)), repr(deadline)], capture_output=True,
-                                   text=True, timeout=120 if unknown else 180)
+                                   text=True, timeout=120 if unknown else 300)
             except subprocess.TimeoutExpired as error:
                 for output, stream in ((error.stdout, sys.stdout), (error.stderr, sys.stderr)):
                     if isinstance(output, bytes):

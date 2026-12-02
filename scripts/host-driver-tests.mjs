@@ -5,10 +5,29 @@ import { delimiter, resolve } from 'node:path';
 const DEFAULT_PYTHON_TIMEOUT = 150_000;
 
 export function pythonCaseBudgets(identity) {
-  return identity ===
-    'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_six_worker_recovery_preserves_original_closures_and_next_batch_gate'
-    ? { pythonTimeout: 210_000, nodeTimeout: 240_000 }
-    : { pythonTimeout: DEFAULT_PYTHON_TIMEOUT, nodeTimeout: 180_000 };
+  switch (identity) {
+    // Recovery calibration (base, load, W): test_remaining_stage_composed.py, run_composed_batch.
+    // Effective wait 270 s +30 s teardown = 300 s inner; Python +30 s, Node +30 s.
+    case 'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_six_worker_recovery_preserves_original_closures_and_next_batch_gate':
+      return { pythonTimeout: 330_000, nodeTimeout: 360_000 };
+    case 'test_first_stage.FirstStageAuthentication.test_seal_native_findings_and_unknown_cleanup_block_the_next_submit':
+      // Calibration on base cc3ea4d1 (2026-11-29): parallel pnpm test + 8 busy loops;
+      // load1 mean 46.6, peak 51.0. The 150 s Python owner killed the baseline
+      // (ETIMEDOUT, no inner deadline reported). A temporary 360 s cap completed
+      // in W = 223.380 s outer wall (Python 222.914 s).
+      // W + max(30 s, .5 * W), rounded up to 10 s: Python 340 s; Node +30 s.
+      return { pythonTimeout: 340_000, nodeTimeout: 370_000 };
+    case 'test_first_stage.FirstStageAuthentication.test_stage_five_clean_synthetic_seals_stop_with_partial_acceptance_only':
+      // Calibration on base cc3ea4d1 (2026-11-29): parallel pnpm test + 8 busy loops;
+      // load1 mean 47.44, peak 49.38 during 20:58:38–21:00:59 Europe/Berlin
+      // (28 samples). Baseline censored by the 150 s Python owner (ETIMEDOUT,
+      // no inner deadline reported); temporary 360 s cap: W = 139.993 s outer
+      // wall (Python 139.277 s). W + max(30 s, .5 * W), rounded up to 10 s:
+      // Python 210 s; Node +30 s. The rerun does not replace the censored baseline.
+      return { pythonTimeout: 210_000, nodeTimeout: 240_000 };
+    default:
+      return { pythonTimeout: DEFAULT_PYTHON_TIMEOUT, nodeTimeout: 180_000 };
+  }
 }
 
 const activeRuns = new Set();

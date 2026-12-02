@@ -1034,7 +1034,9 @@ run can push an unbounded number of commits onto someone's pull request.
      either verification role, or a conflict this run may not or cannot resolve – happens **before**
      the commit: the merge is still in progress, so end it with `git merge --abort` so the checkout
      is left clean, transition an Effective Flow-owned worktree to `aborted`, then stop, report, and
-     merge nothing.
+     merge nothing. If an Effective Flow-owned worktree was transitioned to `aborted`, name the
+     retained worktree and say to release it with `effective-flow cleanup`, which names any blocker
+     and its remedy.
    - **A rejected push** happens **after** the merge commit already exists – diverged remote
      history, a protected head branch, a head branch in a fork. There is **no** merge to abort at
      that point, so `git merge --abort` is not run here: it would fail with "There is no merge to

@@ -178,6 +178,9 @@ when: this site is about to start a gate-running worker in any validation mode, 
    resolver record. Resume at step 4 only when the interrupted gate was independent verification;
    reconcile again before verifying. On drift without a provable resolver record or merge identity,
    stop for reconciliation instead of running on a different candidate.
+   For a timeout-only stop, if the existing check data reports every failing check as `TIMEOUT`,
+   or its decisive diagnostic shows only timeouts the role cannot attribute, say that a fresh
+   `effective-flow merge-gate <PR>` re-validates from scratch and may pass.
    <!-- spawn-site:merge-gate-conflict-resolution/verification -->
 
 ```lazy-include
