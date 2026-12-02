@@ -730,6 +730,20 @@ knownOids}`, never fetching) serves the lazy `deliver-committed-range` route, wh
   with the derived head and the resolved base before any branch is created, and the resume path,
   which runs the same observation and a pair-scope call for the record's branch before step 4.3.
 
+  On T3 Code, a top-level, interactive, visible run under a restricted policy may describe the writer
+  as `{kind: "host-thread", writerName, launcherName, bindsExistingWorktree, readBackAvailable}`. It
+  is supported when a launcher can bind a thread to an existing worktree and the host can read pull
+  requests back; it is exempt from `host-policy-restricted`, adds `host-thread-launch-unavailable` and
+  `host-thread-read-back-unavailable` to the reasons, and the result carries `transport`
+  (`provider-helper`, `host-thread` or `null`). `deliver` asks for consent once, then hands `pr` the
+  `Publication transport: host-thread` handoff lines. The lazy `pr-publication-thread` fragment
+  launches one idle top-level thread bound to the delivery worktree, checks its binding before the one
+  instruction, has it create the pull request with placeholder text, and then verifies head, base and
+  head SHA, sets the final title and body once, and runs the post-return integrity checks, all through
+  host reads. `deliver` withdraws the delivery worktree only after the thread is confirmed idle.
+  Rationale, rejected alternatives and the residual risk:
+  [T3 Code publication thread](../adr/t3-publication-thread.md).
+
 - `commit` owns only `git commit` for an already staged diff. It never selects, stages, unstages, or
   validates files. A delivery caller supplies a verified execution-location receipt, declared path
   group, and expected index-tree OID; the result reports enough exact Git state for the caller to
