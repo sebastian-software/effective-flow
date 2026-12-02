@@ -43,6 +43,8 @@ import {
   MODEL_TIER_TABLE_END,
   validateRefs,
   assertPortableRouteSources,
+  projectTargetGraph,
+  portableRouteDependencies,
   assertAutopilotSpawnRoutes,
   assertQuotedDescription,
   renderBody,
@@ -111,6 +113,7 @@ import {
   assertPlanPlaceholderProjection,
   invocationGuidanceForHarness,
   assertRouterInvocationGuidance,
+  docAnchorResolves as docAnchorResolvesBelow,
 } from './build-lib.mjs';
 import {
   PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY,
@@ -128,6 +131,10 @@ import {
   FAST_HARNESS_QUALIFICATION_FILE,
   validateFastHarnessQualification,
 } from './src/scripts/model-selection-core.mjs';
+import {
+  LONG_CHECK_QUALIFICATION_FILE,
+  validateLongCheckHostQualification,
+} from './src/scripts/effective-flow-state-command-run-core.mjs';
 
 const ROOT_DIR = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(ROOT_DIR, 'src');
@@ -137,8 +144,8 @@ const AGENTS_DIR = join(SOURCE_DIR, 'agents');
 const RUNTIME_SCRIPTS_DIR = join(SOURCE_DIR, 'scripts');
 const ROUTER_SRC = join(SOURCE_DIR, 'SKILL.md');
 const LICENSE_SRC = join(ROOT_DIR, 'LICENSE');
-// Allowlist of the dependency-free runtime scripts shipped into every target.
-// A script absent from this list is never copied, whichever subsystem owns it.
+// Allowlist of the dependency-free runtime scripts shared by every target.
+// Target-owned additions are projected by projectTargetGraph alongside their owner fragment.
 const RUNTIME_SCRIPT_FILES = [
   'autopilot.mjs',
   'autopilot-core.mjs',
@@ -164,6 +171,10 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-state-recovery-core.mjs',
   'effective-flow-state-presence-core.mjs',
   'effective-flow-state-planning-claim-core.mjs',
+  'effective-flow-state-command-run-core.mjs',
+  // The long-check host qualification table `command-run eligibility` reads beside itself; it is
+  // validated below and copied byte for byte like every runtime script.
+  'long-check-host-qualification.json',
   'review-report-render.mjs',
   'dated-name-allocation.mjs',
   'claude-settings-core.mjs',
@@ -202,6 +213,8 @@ const RUNTIME_SCRIPT_FILES = [
   'config-resolve-core.mjs',
   'conflict-validation.mjs',
   'conflict-validation-core.mjs',
+  'capacity-wait.mjs',
+  'capacity-wait-core.mjs',
   'setup-status.mjs',
   'setup-status-core.mjs',
   'capture.mjs',
@@ -874,7 +887,11 @@ const STATIC_IMPORT_SPECIFIER =
 const SIDE_EFFECT_IMPORT_SPECIFIER = /(?:^|[\n;}])\s*import\s*['"]([^'"\n]+)['"]/g;
 const DYNAMIC_IMPORT_SPECIFIER = /\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g;
 
-for (const file of RUNTIME_SCRIPT_FILES) {
+for (const file of projectTargetGraph({
+  target: 'portable',
+  sources: new Map(),
+  runtimeScriptFiles: RUNTIME_SCRIPT_FILES,
+}).runtimeScriptFiles) {
   const path = join(RUNTIME_SCRIPTS_DIR, file);
   if (!existsSync(path)) {
     process.stderr.write(`ERROR: runtime script source missing: ${path}\n`);
@@ -896,6 +913,9 @@ for (const file of RUNTIME_SCRIPT_FILES) {
     process.exit(1);
   }
 }
+
+// Whether `doc` (a path below docs/) exists in this checkout and carries the heading `anchor`.
+const docAnchorResolves = (doc, anchor) => docAnchorResolvesBelow(ROOT_DIR, doc, anchor);
 
 // --- Include transforms (I/O; the pure transforms live in build-lib.mjs) ---
 
@@ -919,6 +939,8 @@ let fastProfileAgents = new Set();
 // The spawn sites that render the portable Fast tier line: the one site each authorized initial
 // implementation phase binds its Fast references to.
 const fastSpawnSites = new Set();
+const setupStatusProjections = new Map();
+const targetGraphs = new Map();
 let setupStatusProjectionJson = null; // generated scripts/setup-status-owners.json (#485)
 
 try {
@@ -984,8 +1006,9 @@ try {
       throw new Error(`model-tier configuration is not ready (in ${config.context})`);
     }
     const rendered = renderBody(
-      renderModelTierDirectives(body, harness, {
+      renderModelTierDirectives(targetGraphs.get(harness).projectText(body), harness, {
         ...modelTierConfig,
+        sites: new Map(targetGraphs.get(harness).spawnSites.map((site) => [site.id, site])),
         context: `${config.context} (${harness})`,
       }),
       harness,
@@ -1107,18 +1130,6 @@ try {
   // beside the runtime scripts; guards (a) and (b) run inside the derivation.
   const toolOwnershipSources = new Map(
     toolRecommendationSources.map((source) => [source.consumer, source.text]),
-  );
-  assertWorkflowEdgeContract(
-    {
-      toolSources: toolOwnershipSources,
-      sharedSources: sharedOwnershipSources,
-      exposedTools: EXPOSED_TOOLS,
-      aliases: DEPRECATED_TOOL_ALIASES.map((entry) => entry.alias),
-      workflowEdges: WORKFLOW_EDGES,
-      pointerReferences: WORKFLOW_POINTER_REFERENCES,
-      toolModes: MODE_TOOLS,
-    },
-    { context: 'setup-status workflow edges' },
   );
   assertSuccessorSetsReachExposedTools(
     {
@@ -1253,6 +1264,21 @@ try {
     );
   } catch (error) {
     throw new Error(`${error.message} (in src/scripts/${FAST_HARNESS_QUALIFICATION_FILE})`, {
+      cause: error,
+    });
+  }
+
+  // The long-check host qualification table: a row may be `qualified` only with a set `authority`
+  // and an `acceptance` entry whose doc and anchor exist under docs/ and whose `releasedVersion`
+  // is not newer than this build's version.
+  const releasedCore = VERSION.match(/^\d+\.\d+\.\d+/)[0];
+  try {
+    validateLongCheckHostQualification(
+      JSON.parse(readFileSync(join(RUNTIME_SCRIPTS_DIR, LONG_CHECK_QUALIFICATION_FILE), 'utf8')),
+      { resolveAcceptance: docAnchorResolves, currentVersion: releasedCore },
+    );
+  } catch (error) {
+    throw new Error(`${error.message} (in src/scripts/${LONG_CHECK_QUALIFICATION_FILE})`, {
       cause: error,
     });
   }
@@ -1825,7 +1851,22 @@ try {
       }
     }
   }
-  assertAutopilotSpawnRoutes(tierDirectiveSources, WORKFLOW_EDGES);
+  for (const target of ['claude', 'codex', 'portable']) {
+    const graph = projectTargetGraph({
+      target,
+      sources: new Map(tierDirectiveSources.map(({ context, text }) => [context, text])),
+      spawnSites,
+      runtimeScriptFiles: RUNTIME_SCRIPT_FILES,
+      workflowEdges: WORKFLOW_EDGES,
+      manifest: ownershipManifest,
+    });
+    targetGraphs.set(target, graph);
+    assertAutopilotSpawnRoutes(
+      [...graph.sources].map(([context, text]) => ({ context, text })),
+      graph.workflowEdges,
+      graph,
+    );
+  }
   modelTierConfig = {
     sites: new Map(spawnSites.map((site) => [site.id, site])),
     mappings: MODEL_TIER_MAPPINGS,
@@ -1835,25 +1876,49 @@ try {
   };
 
   // Project ownership only after the execution sites and their named roles are validated.
-  setupStatusProjectionJson = `${JSON.stringify(
-    deriveSetupStatusProjection(
+  for (const [target, graph] of targetGraphs) {
+    const sharedSources = new Map(
+      [...graph.sources]
+        .filter(([context]) => context.startsWith('shared/'))
+        .map(([context, text]) => [basename(context, '.md'), text]),
+    );
+    assertWorkflowEdgeContract(
       {
-        manifest: ownershipManifest,
         toolSources: toolOwnershipSources,
-        agentSources: new Map(
-          agentRecommendationSources.map((source) => [source.consumer, source.text]),
-        ),
-        sharedSources: sharedOwnershipSources,
+        sharedSources,
         exposedTools: EXPOSED_TOOLS,
-        workflowEdges: WORKFLOW_EDGES,
-        spawnSites,
-        version: VERSION,
+        aliases: DEPRECATED_TOOL_ALIASES.map((entry) => entry.alias),
+        workflowEdges: graph.workflowEdges,
+        pointerReferences: WORKFLOW_POINTER_REFERENCES,
+        toolModes: MODE_TOOLS,
+        targetGraph: graph,
       },
-      { context: 'setup-status ownership projection' },
-    ),
-    null,
-    2,
-  )}\n`;
+      { context: `setup-status workflow edges (${target})` },
+    );
+    setupStatusProjections.set(
+      target,
+      `${JSON.stringify(
+        deriveSetupStatusProjection(
+          {
+            manifest: graph.manifest,
+            toolSources: toolOwnershipSources,
+            agentSources: new Map(
+              agentRecommendationSources.map((source) => [source.consumer, source.text]),
+            ),
+            sharedSources,
+            exposedTools: EXPOSED_TOOLS,
+            workflowEdges: graph.workflowEdges,
+            spawnSites: graph.spawnSites,
+            targetGraph: graph,
+            version: VERSION,
+          },
+          { context: `setup-status ownership projection (${target})` },
+        ),
+        null,
+        2,
+      )}\n`,
+    );
+  }
 
   if (tools.length === 0 || agents.length === 0) {
     throw new Error(`No tool or agent sources found under ${SOURCE_DIR}`);
@@ -2022,28 +2087,30 @@ try {
   // as the cycle guard the lazy path otherwise lacks (the eager resolver tracks
   // its own chain).
   //
-  // The result is harness-neutral, so it is computed once here and only rendered
-  // per target below — the same split as tool bodies, which readSource resolves
-  // ahead of the per-consumer loop.
-  const lazyFragmentBodies = new Map();
-  const pendingFragments = [...lazyFragments];
-  const seenFragments = new Set(pendingFragments);
-  while (pendingFragments.length > 0) {
-    const name = pendingFragments.shift();
-    const fragPath = join(SHARED_DIR, `${name}.md`);
-    if (!existsSync(fragPath)) {
-      throw new Error(`lazy-include fragment source not found: ${fragPath}`);
+  // Bodies retain the common include semantics, but each target follows its own explicit
+  // route edges before rendering. Native fragments and their ordering keep the baseline closure.
+  const lazyFragmentBodiesByTarget = new Map();
+  for (const [target, graph] of targetGraphs) {
+    const bodies = new Map();
+    const pending = [...lazyFragments].filter(graph.applies);
+    for (const text of graph.sources.values()) {
+      pending.push(...portableRouteDependencies(text, target));
     }
-    const context = `shared/${name}.md`;
-    const eager = resolveIncludes(normalizeLineEndings(readFileSync(fragPath, 'utf8')), context);
-    const { body, names } = resolveLazyIncludes(eager, { context });
-    for (const nested of names) {
-      lazyFragments.add(nested);
-      if (seenFragments.has(nested)) continue;
-      seenFragments.add(nested);
-      pendingFragments.push(nested);
+    const seen = new Set();
+    while (pending.length > 0) {
+      const name = pending.shift();
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const fragPath = join(SHARED_DIR, `${name}.md`);
+      if (!existsSync(fragPath))
+        throw new Error(`lazy-include fragment source not found: ${fragPath}`);
+      const context = `shared/${name}.md`;
+      const eager = resolveIncludes(graph.sources.get(context), context);
+      const { body } = resolveLazyIncludes(eager, { context });
+      pending.push(...graph.includeNames(eager).lazy);
+      bodies.set(name, body.replace(/\{\{VERSION\}\}/g, VERSION_STRING));
     }
-    lazyFragmentBodies.set(name, body.replace(/\{\{VERSION\}\}/g, VERSION_STRING));
+    lazyFragmentBodiesByTarget.set(target, bodies);
   }
 
   // --- Per-consumer output ---
@@ -2055,6 +2122,9 @@ try {
         : harness === 'codex'
           ? CODEX_SKILL_DIR
           : PORTABLE_SKILL_DIR;
+
+    const graph = targetGraphs.get(harness);
+    setupStatusProjectionJson = setupStatusProjections.get(harness);
 
     // Every independently installable skill carries the canonical repository license.
     copyFileSync(LICENSE_SRC, join(skillDir, 'LICENSE'));
@@ -2087,7 +2157,7 @@ try {
 
     // Dependency-free runtime helper, byte-identical in every consumer target.
     mkdirSync(join(skillDir, 'scripts'), { recursive: true });
-    for (const file of RUNTIME_SCRIPT_FILES) {
+    for (const file of graph.runtimeScriptFiles) {
       copyFileSync(join(RUNTIME_SCRIPTS_DIR, file), join(skillDir, 'scripts', file));
     }
     copyFileSync(
@@ -2109,7 +2179,7 @@ try {
           mappings: MODEL_TIER_MAPPINGS,
           panelModels: PANEL_MODEL_ALLOWLIST,
           roles: Object.fromEntries(agentTiers),
-          sites: spawnSites.map(({ id, downAllowed, panel, clauses }) => ({
+          sites: graph.spawnSites.map(({ id, downAllowed, panel, clauses }) => ({
             id,
             downAllowed,
             panel,
@@ -2147,6 +2217,7 @@ try {
     // per harness as shared/<name>.md so a tool's load pointer resolves. Bodies
     // come from the closure above (nested eager includes, nested load pointers,
     // version); only the harness-specific rendering (refs/ask) happens here.
+    const lazyFragmentBodies = lazyFragmentBodiesByTarget.get(harness);
     if (lazyFragmentBodies.size > 0) {
       mkdirSync(join(skillDir, 'shared'), { recursive: true });
       for (const [name, fragBody] of lazyFragmentBodies) {
@@ -2365,7 +2436,8 @@ try {
     ['codex', CODEX_SKILL_DIR],
     ['portable', PORTABLE_SKILL_DIR],
   ]) {
-    for (const file of RUNTIME_SCRIPT_FILES) {
+    const graph = targetGraphs.get(target);
+    for (const file of graph.runtimeScriptFiles) {
       const source = readFileSync(join(RUNTIME_SCRIPTS_DIR, file));
       const shipped = join(skillDir, 'scripts', file);
       if (!existsSync(shipped)) {
@@ -2377,23 +2449,31 @@ try {
         );
       }
     }
+    // A qualification overlay exists only as a core-function parameter in tests; no file that
+    // could serve as one is ever shipped.
+    const overlays = readdirSync(join(skillDir, 'scripts')).filter((name) => /overlay/i.test(name));
+    if (overlays.length > 0) {
+      throw new Error(`runtime helper shipping guard: ${target} ships ${overlays.join(', ')}`);
+    }
     const projection = join(skillDir, 'scripts', SETUP_STATUS_PROJECTION_FILE);
-    if (!existsSync(projection) || readFileSync(projection, 'utf8') !== setupStatusProjectionJson) {
+    if (
+      !existsSync(projection) ||
+      readFileSync(projection, 'utf8') !== setupStatusProjections.get(target)
+    ) {
       throw new Error(
         `runtime helper shipping guard: ${target} is missing or differs in scripts/${SETUP_STATUS_PROJECTION_FILE}`,
       );
     }
   }
 
-  // --- Guard: every lazy-loaded fragment is shipped for every target (#99) ---
-  // A tool's load pointer ("Lies `shared/<name>.md` …") must resolve on Claude
-  // Code and Codex alike, so the fragment file has to exist in both skill dirs.
-  for (const name of lazyFragments) {
-    for (const [harness, skillDir] of [
-      ['claude', CLAUDE_SKILL_DIR],
-      ['codex', CODEX_SKILL_DIR],
-      ['portable', PORTABLE_SKILL_DIR],
-    ]) {
+  // --- Guard: every lazy-loaded fragment ships on its applicable target (#99) ---
+  // Common pointers resolve everywhere; explicit portable route edges resolve only there.
+  for (const [harness, skillDir] of [
+    ['claude', CLAUDE_SKILL_DIR],
+    ['codex', CODEX_SKILL_DIR],
+    ['portable', PORTABLE_SKILL_DIR],
+  ]) {
+    for (const name of lazyFragmentBodiesByTarget.get(harness).keys()) {
       const shipped = join(skillDir, 'shared', `${name}.md`);
       if (!existsSync(shipped)) {
         throw new Error(

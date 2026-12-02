@@ -7,8 +7,26 @@ gate inline with its own run state, caller limits and Phase 0 results, which ski
 step 2's `prReviewsRead` bullet with that run state before Phase 1, to the capabilities its Phase 0
 already read and without probing the provider again. Such an inline caller still applies Entry
 step 1's other-text rule to the text it was invoked with; only the user's own messages in this
-session count as the user's.
+session count as the user's. "Capacity entry" applies to both routes.
 `{{SKILL:merge-gate}}` is this fragment's only consumer.
+
+### Capacity entry
+
+For an open PR, an ordinary inline run uses the caller's `Capacity wait:` line. A delegated run
+adopts it after "Entry" and keeps its current line in wisdom across re-dispatches; an anchored
+wisdom line takes precedence over the caller's initial line. Do not re-resolve configuration.
+
+An explicit user resume runs inline after the read-only Phase 0 PR and authority checks, before
+Phase 1, and restores the original run's verified wisdom and binding per
+`capacity-refusal-retry`; require the same open PR, head and base OIDs as in the retained merge,
+and honor the tighter of the retained and current caller limits. Re-enter the specific conflict
+validation stage, not provisioning or `git merge`. If the PR, limits, or inputs no longer allow
+that gate, stop for reconciliation with no write to the checkout or forge.
+
+```lazy-include
+capacity-refusal-retry
+when: the inline run received a user-authorized Capacity resume line for conflict validation
+```
 
 ### Entry
 
@@ -20,7 +38,10 @@ In this order, before any other write:
    than `none` returns `ABORT unparseable input line`. Of these, an `Associated plan:` line is
    malformed only when its value is empty. `Caller limits:` holds one or more
    comma-separated tokens; an unknown, duplicated or empty token returns the same `ABORT`.
-   `Host:` accepts only `t3-code`. An `Associated plan:` value may end in exactly one suffix
+   `Host:` accepts `t3-code` or `claude-code`, and `Issue references digest:` only `none` or 64
+   lower-case hexadecimal characters. `Deferred gate: eligible` and
+   `Deferred gate result:` are accepted only with a `Host:` line, per `deferred-gate-continuation`,
+   and return `ABORT unparseable input line` otherwise. An `Associated plan:` value may end in exactly one suffix
    anchored at the line end, `; head=` followed by 40 or 64 lower-case hexadecimal characters;
    everything before it, any other `;` included, is the path. `Resumed wait:` is accepted only
    together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,
@@ -56,6 +77,8 @@ In this order, before any other write:
    file this check rejected. A present file is this gate run's record from an earlier dispatch.
    A `Resumed wait:` dispatch instead requires a present file holding an unconsumed wait record
    whose kind and round equal the line's; otherwise it returns `ABORT unparseable input line`.
+   A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of
+   this gate run.
    A dispatch with a `Relayed answer:` line, `Relayed answer: none` included, requires a present
    file from an earlier dispatch of this gate run; without one it returns
    `ABORT unparseable input line`.
@@ -63,7 +86,10 @@ In this order, before any other write:
    `ABORT caller limits narrowed`.
 4. **Fresh state.** Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only with the
    passed provider, asking nothing for `AMBIGUOUS_HOST` and leaving step 2's `prReviewsRead` bullet
-   to step 8. A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. Then
+   to step 8. A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
+   fallback-result `digest`, or its absence, that differs from the passed
+   `Issue references digest:` returns `ABORT` only in observer-only mode; otherwise record it as a
+   digest mismatch for Phase 5.5, since association never affects merge eligibility. Then
    apply "Run presence".
 5. **Completion source.** Except in observer-only mode, read `mergeGate.completion` yourself and
    apply Phase 0 step 3. A `no-merge` limit resolves `report` there before anything else in this
@@ -89,6 +115,11 @@ In this order, before any other write:
    consuming a `reviews-unestablished` answer per "Answers and returns"; no earlier step returns
    `BLOCKED-USER`.
 
+```lazy-include
+deferred-gate-continuation
+when: this dispatch carries `Deferred gate: eligible` or `Deferred gate result:` (Entry step 1)
+```
+
 ### Answers and returns
 
 - **A re-dispatch continues the gate run its wisdom file records** – the guard state, the round
@@ -106,6 +137,8 @@ In this order, before any other write:
   Phase 2 step 1's controlled stop, then runs Phase 6 without its report and without deleting the
   wisdom file, which the re-dispatch continues. `SUSPENDED host-pr-watch` ends the same way but
   finalizes no observation: it keeps the observation handle per `pilot-measurement`.
+  `SUSPENDED deferred-gate` ends like `SUSPENDED host-pr-watch` but keeps an in-progress merge and
+  its provisioned checkout, which the re-dispatch continues.
 - **A delegated orchestrator.** The delegation mandate's pending-child bullet binds this run: every
   child runs in the foreground, and no turn ends while one is pending. This foreground shape stays
   blocked for progress until useful pre-terminal delivery plus terminal joins is observed in that
@@ -204,7 +237,9 @@ this run holds, and a sub-agent's summarized answer would be exactly the kind of
 every one of those rules fails closed on. The completion assessment is named here as a fifth member
 rather than read into the four before it, and it belongs there for the same stated reason: it is a
 guard that authorizes a tracker write, it reasons over issue and pull-request text a third party may
-control, and a summarized answer is not evidence such a write may rest on. What the
+control, and a summarized answer is not evidence such a write may rest on. Its one leaf input is the
+`acceptance-reviewer` judgment of `merge-gate-issue-judgment`, which yields only requirement calls
+this run normalizes into a `judged` verdict itself. What the
 mandate binds here is the two worker-role delegations above, not the gate's own reading.
 
 ```lazy-include
@@ -530,6 +565,10 @@ gate run inline generates it at the start. Use
   Phase 6 reports it after a re-dispatch
 - every consumed `Relayed answer:` by question id and round, appended when it is consumed, so the
   count of consumed exceptional answers survives re-dispatch for Phase 6
+- the consumed `issue-tick-done` answer, once per gate run: its instance digest, its option and each
+  listed issue's outcome, which the tick-outcome item of `### Observation report items` in the
+  loaded `merge-gate-issue-observation` fragment reports and the relayed branch of
+  `merge-gate-issue-tick-offer` checks before posing
 - the authenticated login `viewer-read` returned, or the reason it could not be read
 - the presence token and the entry-notice lines of "Run presence"
 - the human-comment guard state and the evidence that set it, plus every login whose top-level
@@ -608,10 +647,11 @@ gate run inline generates it at the start. Use
   and `appendixTrust`, why no question was posed or the answer, and the ready step's result
 - when a pilot observation was reserved, its three anonymous correction counters; its identifiers
   only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` return
-- the retained PR-body hash, lifecycle receipt parse result, observer-only mode when applicable, and
-  every receipted issue's post-merge outcome, closure evidence, and container reconciliation; also
-  retain that every delegated `{{SKILL:iterate}}` round carried `Summary comment: suppressed`, so it
-  writes no summary onto the pull request
+- the retained `bodySha256` and `issueLifecycleReceipt` of the Phase 0 `pr-read`, any Phase 0
+  fallback result of `merge-gate-issue-references` with its `digest`, observer-only
+  mode when applicable, and every receipted issue's post-merge outcome, closure evidence, and
+  container reconciliation; also retain that every delegated `{{SKILL:iterate}}` round carried
+  `Summary comment: suppressed`, so it writes no summary onto the pull request
 
 Write a summary after each phase and pass it on to later phases. Delete the file at the end, except
 on a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return.
@@ -875,6 +915,10 @@ run can push an unbounded number of commits onto someone's pull request.
      step performed it – Phase 1, Entry step 4 on a re-dispatch, this step's post-push or mismatch
      re-read, step 3's guard read, step 4, Phase 4, or the `host-pr-watch` pending or resume read. A `pr-checks-wait` result never supplies trigger (b)'s criterion or its
      `headSha`: it carries no `headSha` and keeps superseded runs.
+   - **Conflict-validation base.** Bind the current round's `pr-status-read` `baseRef` from the read
+     that called for the merge as `<validationBaseBranch>` unchanged for
+     `merge-gate-conflict-resolution`. Never substitute `delivery.baseBranch`, strip `origin/` or
+     normalize the name: a branch literally named `origin/topic` stays `origin/topic`.
    - **The ancestry check** uses that read's `headSha` and `baseRef` as `<base>`, runs rooted in
      `RUNTIME_STATE_ROOT` with ref operations only and no working tree, and runs only once the
      other conditions of trigger (b) hold, or, for steps 1 to 3, before the proof of trigger (c) or
@@ -1061,7 +1105,9 @@ run can push an unbounded number of commits onto someone's pull request.
      **already reported**, so a required check which has not reported yet is absent from the list
      entirely and cannot be counted: the criterion cannot distinguish "nothing is required here"
      from "a required check has not started". Do not read a satisfied criterion as proof that every
-     required check has run.
+     required check has run. On T3 Code, `host-pr-watch` has a separate read-only policy
+     evidence path for the optional-pending no-wake decision; it permits suspension for a proven
+     missing required context without changing this merge criterion.
    - In **both** cases the forge's merge state stays an **additional necessary condition**, never a
      substitute – "all checks green" and "mergeable" are different statements, as the loaded read
      contract states, and the merge state is what covers the limit above.
@@ -1206,7 +1252,10 @@ several.
    outcome under the receiver rule, and `freeText` and `correction` from `scopeIdentifiers` –, a CI
    repair's failing check names as `ciChecks`, and the return's entries as `returned` and
    `scopeExpansion`, with `scopeLineMissing` per the delegation contract's receiver rule. Store
-   `data.round` too. The helper attributes
+   `data.round` too. A `DONE` carrying `Deferred commands:` is one leg, not a return: a dispatch
+   that ran in legs is recorded once, after its last leg, with `legs`
+   (`[{"returned","scopeExpansion"}]`, one per leg in order) in place of `returned` and
+   `scopeExpansion`. The helper attributes
    `git rev-list <before>..<after> --not origin/<base>` (anything but returned SHAs and gate merges is
    foreign) and post-checks the paths of every commit actually made, returned or foreign, against
    the scope – a foreign commit that passes only leaves the round `uncertain`; `decision: stop` or a
@@ -1346,10 +1395,12 @@ condition leaves the next returning condition unbounded the day it is added.
     status read carries `includeCheckIdentity: true`; run the ancestry check's two fetches (Phase 2
     step 1) for that read's `baseRef`, unless this round already made them for that base; then,
     rooted in `RUNTIME_STATE_ROOT`, for each marked commit `<commit>`:
-    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>"}'`
+    `node <skill-root>/scripts/conflict-validation.mjs ci-detect <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","base":"<forge-base-branch>","commit":"<commit>","conflict":true}'`
     gives its detection, read from the marked commit, whose tree holds the CI definition its
-    conflict was validated against, never from the current base or a recorded detection;
-    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>"}'`
+    conflict was validated against, never from the current base or a recorded detection. Use the
+    unmodified forge base branch name for `<forge-base-branch>`;
+    `node <skill-root>/scripts/conflict-validation.mjs ci-integrity <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<baseRef>","commit":"<commit>","tree":"<VERIFIED_HEAD_SHA>","sharded":<sharded>}'`
+    with `<sharded>` set to the literal boolean `data.sharded === true` from detection,
     must hold, `ok: true` with `data.status` `ok`; only then
     `node <skill-root>/scripts/conflict-validation.mjs ci-evidence-match <<< '{"detection":<detection>,"headSha":"<VERIFIED_HEAD_SHA>","checks":<that read's checks>}'`
     with that detection's `data` as `<detection>` must match, `data.evidence` `true`; all spelled
@@ -1472,8 +1523,15 @@ Inspect the default dry-run command preview, then repeat with `--apply`.
 ### Phase 5.5: Observe linked issues after merge
 
 Enter this phase only after a fresh PR read proves either that Phase 5 merged the pull request or
-that Phase 0 selected observer-only mode. Without a valid receipt, preserve the merge result and
-end this phase without heuristic tracker access.
+that Phase 0 selected observer-only mode. That read is a `pr-read` with `receiptContext: {}`. Every
+ending below preserves the merge result and makes no tracker access. After a `valid` Phase 0
+receipt, a non-`valid` entry read makes the Phase 6 result `changed`. A digest mismatch Entry step
+4 recorded makes the Phase 6 result `changed` and ends this phase. Without a `valid` Phase 0
+receipt or a trusted non-empty Phase 0 fallback result, the phase ends here whatever the entry read
+shows, and Phase 6 keeps the Phase 0 result. After a fallback result, repeat step 1's call of the
+loaded `merge-gate-issue-references` once on the merged pull request: an entry read whose receipt is
+no longer `absent`, a failed call, or a `digest` that differs from the Phase 0 one makes the Phase 6
+result `changed` and ends this phase.
 
 ```lazy-include
 pilot-measurement
@@ -1631,7 +1689,10 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    - the merge result, or the precise blocking condition – for a stale reviewer verdict, the fragment's stale-verdict item;
    - for a draft, the wisdom record of "Draft ready for review", and after a ready step without a
      merge, that the pull request is ready for review but not merged;
-   - after a confirmed merge, the lifecycle receipt result — absent, invalid, or valid;
+   - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
+     `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed
+     (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback
+     result), or valid;
    - and, where Phase 5.5 observed linked issues, the items listed under
      `### Observation report items` in the loaded `merge-gate-issue-observation` fragment;
    - **as the final conditional summary item, one non-blocking configuration advisory** when the
@@ -1702,7 +1763,8 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
   write **onto the pull request's discussion**; the head **branch** is bounded by "Git write
   boundary".
 - Give every `build` input `summaryComment: suppressed`, `reviewGuard: established`,
-  `nextSteps: suppressed`, this run's `runState`, its `languageContext` and the stored scope record
+  `nextSteps: suppressed`, this run's `runState`, its `languageContext`, its `capacityWait`
+  (`merge-gate-delegation-contract`) and the stored scope record
   as `authorizedScope`, plus an approval round's
   `approvedOutcomes` whenever it delegates a thread or body item, and a bot round's
   `reviewFixValidation` for a `quick` review-fix candidate (`merge-gate-review-fix-validation`); the helper places each control line, the `Boundary token:` line and the

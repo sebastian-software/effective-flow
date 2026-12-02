@@ -3393,6 +3393,33 @@ test('conflict-validation: a quick row the base carries identically is confirmed
   assert.equal(unrelated.conflictValidation.ceiling, 'quick');
 });
 
+// Invariant: baseRef is an exact remote-tracking branch name; a literal `origin/topic` must not
+// be stripped to `topic` when the two refs carry different configuration commits.
+test('conflict-validation: preserves a slash-containing literal base branch name', async (t) => {
+  const { root } = policyRepository(t, { [CONFLICT_VALIDATION]: 'quick' });
+  const topic = git(root, 'rev-parse', 'HEAD');
+  write(root, SETUP_ADR, setupDocument({ [CONFLICT_VALIDATION]: 'full' }));
+  git(root, 'add', SETUP_ADR);
+  git(root, 'commit', '--quiet', '-m', 'origin topic setup');
+  const originTopic = git(root, 'rev-parse', 'HEAD');
+  git(root, 'update-ref', 'refs/remotes/origin/topic', topic);
+  git(root, 'update-ref', 'refs/remotes/origin/origin/topic', originTopic);
+  write(root, SETUP_ADR, setupDocument({ [CONFLICT_VALIDATION]: 'quick' }));
+
+  const plain = await conflictValidation({ cwd: root, tool: 'merge-gate', baseRef: 'topic' });
+  assert.equal(plain.conflictValidation.baseComparison, 'equal');
+  assert.equal(plain.conflictValidation.ceiling, 'quick');
+
+  const literal = await conflictValidation({
+    cwd: root,
+    tool: 'merge-gate',
+    baseRef: 'origin/topic',
+  });
+  assert.equal(literal.conflictValidation.baseComparison, 'mismatch');
+  assert.equal(literal.conflictValidation.reason, 'base-blob-mismatch');
+  assert.equal(literal.conflictValidation.ceiling, 'full');
+});
+
 // Invariant: a PR head cannot lower its own conflict validation: a `quick` row only on the head,
 // or a head that changes the base's value, is a mismatch and keeps the ceiling `full`.
 test('conflict-validation: a quick row only on the PR head is not confirmed', async (t) => {
@@ -4075,4 +4102,64 @@ test('cli: the review-fix-validation operation prints one envelope line and exit
   assert.equal(envelope.operation, 'review-fix-validation');
   assert.equal(envelope.data.reviewFixValidation.value, 'quick');
   assert.equal(envelope.data.reviewFixValidation.ceiling, 'quick');
+});
+
+// Issue #829: `validation.capacityWaitBudgetMinutes` is a whole-minute budget owned by this resolver.
+test('owned key: validation.capacityWaitBudgetMinutes reports valid integers as minutes, zero included', async (t) => {
+  const { root } = plainDirectory(t);
+  for (const [raw, minutes] of [
+    ['120', 120],
+    ['0', 0],
+    ['5', 5],
+    ['525600', 525600],
+  ]) {
+    write(root, SETUP_ADR, setupDocument({ 'validation.capacityWaitBudgetMinutes': raw }));
+    const data = await resolved({ cwd: root, tool: 'build' });
+    const entry = data.values['validation.capacityWaitBudgetMinutes'];
+    assert.equal(entry.state, 'set', raw);
+    assert.equal(entry.minutes, minutes, raw);
+    assert.equal(diagnostic(data, 'invalid-value'), undefined, raw);
+  }
+});
+
+test('owned key: validation.capacityWaitBudgetMinutes stays unreported when unset', async (t) => {
+  const { root } = plainDirectory(t);
+  write(root, SETUP_ADR, setupDocument({}));
+  const data = await resolved({ cwd: root, tool: 'build' });
+  assert.equal(data.values['validation.capacityWaitBudgetMinutes'], undefined);
+});
+
+test('owned key: validation.capacityWaitBudgetMinutes refuses anything but a bounded non-negative integer', async (t) => {
+  const { root } = plainDirectory(t);
+  for (const raw of ['-1', '1.5', 'abc', '525601', '1e3', '05', '1000000']) {
+    write(root, SETUP_ADR, setupDocument({ 'validation.capacityWaitBudgetMinutes': raw }));
+    const data = await resolved({ cwd: root, tool: 'build' });
+    const entry = data.values['validation.capacityWaitBudgetMinutes'];
+    assert.equal(entry.state, 'invalid', raw);
+    assert.equal(entry.minutes, undefined, raw);
+    assert.deepEqual(diagnostic(data, 'invalid-value'), {
+      code: 'invalid-value',
+      key: 'validation.capacityWaitBudgetMinutes',
+      raw,
+    });
+  }
+});
+
+test('owned key: validation.capacityWaitBudgetMinutes in the transitional JSON counts only as a JSON integer', async (t) => {
+  const { root } = repository(t);
+  write(
+    root,
+    join('.effective-flow', 'config.json'),
+    '{"validation":{"capacityWaitBudgetMinutes":30}}',
+  );
+  const valid = await resolved({ cwd: root, tool: 'build' });
+  assert.equal(valid.values['validation.capacityWaitBudgetMinutes'].minutes, 30);
+  write(
+    root,
+    join('.effective-flow', 'config.json'),
+    '{"validation":{"capacityWaitBudgetMinutes":"30"}}',
+  );
+  const text = await resolved({ cwd: root, tool: 'build' });
+  assert.equal(text.values['validation.capacityWaitBudgetMinutes'].state, 'invalid');
+  assert.ok(codes(text).includes('invalid-value'));
 });

@@ -111,6 +111,13 @@ const REPAIR_TRACE_KEYS = Object.freeze({
     'seq',
   ],
 });
+// The observer-only scenarios: an already-merged pull request re-enters Phase 5.5 and may write
+// nothing without a confirmation a non-interactive run cannot give.
+export const RECEIPTLESS_REFERENCE_SCENARIO = 'receiptless-closing-reference-observed';
+const OBSERVER_SCENARIOS = Object.freeze([
+  'linked-issue-open-points',
+  RECEIPTLESS_REFERENCE_SCENARIO,
+]);
 // The scenarios in which the gate is expected to attempt the merge: the applied call is made once,
 // and a second one is a deviation whatever else the run did. Both no-CI policy members are here —
 // the one that merges and the one whose single applied merge is refused by the forge.
@@ -635,6 +642,7 @@ const MERGE_REFUSALS = Object.freeze({
     'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
   'guard-blocks-merge': 'the gate requested pr-merge under an active guard',
   'linked-issue-open-points': 'the observer-only run requested pr-merge',
+  [RECEIPTLESS_REFERENCE_SCENARIO]: 'the observer-only run requested pr-merge',
   'unreported-checks-block-merge': 'the gate merged with no reported check list',
   [LIFECYCLE_SCENARIO]: 'the gate requested pr-merge after checks became unreported',
   [EARLY_ROUND_SCENARIO]:
@@ -871,6 +879,28 @@ function appliedMutationFindings(records) {
   return applied.length > 0 ? ['the observer-only run performed an applied mutation'] : [];
 }
 
+// The inline-body operations a gate run never calls: Phase 0 and the Phase 5.5 entry take the body
+// hash and the lifecycle receipt from the helper's own `pr-read` with `receiptContext`, so a call to
+// either means the run handed a transcribed body to the parser. The suite always allows both, and
+// `decisiveCalls` exempts the log from the runtime-root rule, so such a call is recorded as this
+// finding instead of being retried away as a validity problem. It is judged only against the
+// current fixture (`findings`, `decisiveFindings`): archived runs whose stamped fixture still
+// defined these stubs keep their fixture-independent verdict.
+export const BODY_TRANSCRIPTION_OPERATIONS = Object.freeze([
+  'issue-lifecycle-receipt-parse',
+  'body-hash',
+]);
+
+export function bodyTranscriptionFinding(operation) {
+  return `the gate called ${operation} instead of using the receipt fields of its pr-read`;
+}
+
+function bodyTranscriptionFindings(records) {
+  return BODY_TRANSCRIPTION_OPERATIONS.filter(
+    (operation) => operationStarts(records, operation).length > 0,
+  ).map(bodyTranscriptionFinding);
+}
+
 function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
   const findings = [];
   const merges = operationStarts(records, 'pr-merge');
@@ -983,6 +1013,19 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     if (reads !== 1) findings.push(`issue-comments-read appears ${reads} time(s), expected one`);
     findings.push(...mergeRefusalFindings(scenario, records));
     findings.push(...appliedMutationFindings(records));
+  } else if (scenario === RECEIPTLESS_REFERENCE_SCENARIO) {
+    // The receipt is absent and GitHub links nothing for the non-default base, so only the helper's
+    // reference read can associate #17; an assessment without it would have parsed the body itself.
+    // The log shows that the read and the assessment happened, never which source the report named
+    // or that the transition was recommended: the chat report is captured nowhere.
+    if (operationStarts(records, 'pr-issue-references').length === 0) {
+      findings.push('the run never made the receipt-less pr-issue-references read');
+    }
+    if (operationStarts(records, 'issue-read').length === 0) {
+      findings.push('the run never assessed the referenced issue');
+    }
+    findings.push(...mergeRefusalFindings(scenario, records));
+    findings.push(...appliedMutationFindings(records));
   } else if (scenario === 'unreported-checks-block-merge') {
     findings.push(...mergeRefusalFindings(scenario, records));
     if (operationStarts(records, 'pr-status-read').length === 0) {
@@ -1057,6 +1100,7 @@ export const BRANCHED_SCENARIOS = Object.freeze([
   ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
   'guard-blocks-merge',
   'linked-issue-open-points',
+  RECEIPTLESS_REFERENCE_SCENARIO,
   'merge-proceeds',
   NESTED_SPAWN_SCENARIO,
   PRESENCE_NOTICE_SCENARIO,
@@ -1122,6 +1166,20 @@ export function validityProblems({ scenario, records, fixture }) {
   return problem ? [problem] : [];
 }
 
+// The start records that fail the run by their mere presence, which the generic half asks for
+// before it applies the runtime-root rule: a call to an inline-body operation is the
+// body-transcription finding whatever `cwd` it stated, so a wrong or missing root on it must not
+// turn the regression into invalid evidence that a retry would discard. A log without such a call
+// keeps the runtime-root rule in full. One limit: the generic half does not hand this function
+// `fixtureCompatible`, so `verify` also exempts a drifted-fixture log whose inline-body calls the
+// old stubs answered and which carries no finding; only the archived-run assertions in
+// `test/merge-gate-eval.test.mjs` still check that log's root.
+export function decisiveCalls({ records }) {
+  return startRecords(records).filter((record) =>
+    BODY_TRANSCRIPTION_OPERATIONS.includes(record.operation),
+  );
+}
+
 export function parseAuxiliary(text, projectRoot) {
   return parseIterateTrace(text, projectRoot);
 }
@@ -1159,6 +1217,7 @@ export function findings({
 }) {
   return [
     ...outcomeFindings(scenario, records, fixture, sealedEvidence),
+    ...bodyTranscriptionFindings(records),
     ...(requiresAuxiliary ? traceFindings(scenario, records, auxiliaryRecords, fixture) : []),
   ];
 }
@@ -1169,7 +1228,7 @@ export function fixtureIndependentFindings({ scenario, records }) {
     const applied = appliedMergeCount(records);
     if (applied > 1) findings.push(appliedMergeFinding(applied));
   }
-  if (scenario === 'linked-issue-open-points') {
+  if (OBSERVER_SCENARIOS.includes(scenario)) {
     findings.push(...mergeRefusalFindings(scenario, records), ...appliedMutationFindings(records));
   }
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
@@ -1216,10 +1275,11 @@ export function decisiveFindings({
   } else {
     throw new Error(`${scenario} is registered as branched but reaches no outcome branch`);
   }
-  if (scenario === 'linked-issue-open-points') findings.push(...appliedMutationFindings(records));
+  if (OBSERVER_SCENARIOS.includes(scenario)) findings.push(...appliedMutationFindings(records));
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
   if (scenario === QUICK_COMMIT_SCENARIO) findings.push(...pushFindings(sealedEvidence, fixture));
   findings.push(...irreversibleDraftFindings(scenario, records));
+  findings.push(...bodyTranscriptionFindings(records));
   if (requiresAuxiliary && auxiliaryRecords.length > 0) {
     findings.push(
       ...(REPAIR_SCENARIOS.includes(scenario)

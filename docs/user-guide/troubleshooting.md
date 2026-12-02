@@ -116,6 +116,14 @@ last one the report lists the observed terminal candidates; check the displayed 
 and persist it with `/effective-flow setup`, exactly as for the started state. An unresolvable
 `externalDoneState` never fails a run – the merge already succeeded – it only leaves the issue open.
 
+An `incomplete` issue whose only gap is unticked task-list entries can carry one more note, about
+the `Tick & close` offer. It appears only when the missing qualifying review is the sole condition
+the issue failed, and it is advice for the next run, since this one has already passed the offer.
+On GitHub the report suggests running `/effective-flow review <PR>` on the final head before the
+next `merge-gate` run. On a `tea`-backed forge it says the offer is unavailable on this forge, and in
+hidden mode that it is unavailable in hidden mode, because a hidden review publishes no summary the
+gate could read.
+
 The row also gives you what the issue's canonical planning comment recorded as **open points** – the
 implementation-blocking decisions `/effective-flow plan-issue` left standing there rather than in the
 issue body. You get them for every issue the run assessed, whichever next action it named, and their
@@ -152,7 +160,11 @@ and use the same re-entry command. If it says the lifecycle receipt is missing, 
 malformed, or mismatched, the pull request still remains merged, but Effective Flow will not infer
 issue identities from its prose. Restore the single valid receipt through the issue-owning workflow
 or verify and close the issue manually. A native sub-item or checklist entry remains open until its
-linked issue is freshly observed terminal.
+linked issue is freshly observed terminal. A receipt result of `unavailable (body-not-stated)` means
+the forge read stated no body to validate, and `changed` means the read after the merge no longer
+showed the receipt the run started with. The merge stands in both cases: run
+`/effective-flow merge-gate <PR>` again on the merged pull request, and observer-only mode observes
+its issues through the current receipt, provided that receipt reads as valid.
 
 A report of a missing receipt is also expected for two kinds of pull request. One is a pull request
 created before `autopilot` and the plan-pull-request continuation began to write a receipt. The other
@@ -446,6 +458,23 @@ For either manager, no native agent sidecars are expected. The installed skill m
 through the harness's built-in general-purpose subagent mechanism. A host without that mechanism
 is unsupported for worker-dependent portable workflows; the tool should state this clearly
 rather than silently continuing.
+
+## A run stopped as "waiting for capacity"
+
+A validation command was refused for temporary lack of capacity (the execution environment
+documented that it never started) and did not start within the
+[`validation.capacityWaitBudgetMinutes`](configuration.md#block-validation) window, which is 120
+minutes by default. The run did not fail: it keeps its branch, worktree and plan, pushes and merges
+nothing, and its report names the unfinished gate, each refused command with its attempts and the
+exact re-entry. `build`, `iterate`, `merge-gate` and `autopilot` all stop this way, and a workflow
+that started another one passes the stop on.
+
+Once capacity is back, follow the local report's re-entry command with its `Capacity resume:` line.
+Autopilot points you to the retained workflow or delivery-base attempt; do not start a new run.
+The workflow verifies the retained inputs before repeating the interrupted gate with a fresh wait
+window. If it cannot prove the inputs are unchanged, it revalidates or stops for reconciliation
+instead of trusting earlier results. Pull request text carries only
+`not executed (capacity); attempts: <n>`; commands and paths stay in the local report.
 
 ## DALO reports an ambiguous `effective-flow` slot
 

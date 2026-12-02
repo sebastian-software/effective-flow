@@ -1,6 +1,6 @@
 ---
 description: "Takes one or more issues of the resolved tracker target — GitHub/Forgejo or an external tool — (individually, as a list or as a container issue with sub-issues), analyzes and classifies the content and routes sufficiently specified issues to {{SKILL:build}}, {{SKILL:fix}}, {{SKILL:refactor}} or {{SKILL:docs}} (one PR per issue). Insufficiently specified issues are skipped and marked for {{SKILL:plan-issue}}. Status updates run as issue comments."
-contextBudget: 1015
+contextBudget: 1029
 ---
 
 # Effective Flow Apply Issues
@@ -431,6 +431,18 @@ governs comment noise rather than disclosure.
 ```lazy-include
 pr-review-integration
 when: the completion action created or reused a pull request and the automatic PR review may run
+```
+
+**Capacity return before completion or error handling:** Read `ABORT: waiting for capacity`
+immediately after delegation, before push, receipt writes, task completion or the generic failure
+path. Follow `shared/capacity-refusal-retry.md`: preserve the checkout, `active` worktree record,
+wisdom and unfinished tasks; append no failed comment and start no next issue or later phase.
+Return `ABORT: waiting for capacity` to apply with the child's exact invocation, `Capacity resume:`
+and last `Capacity wait:` line.
+
+```lazy-include
+capacity-refusal-retry
+when: an issue workflow returns `ABORT: waiting for capacity`
 ```
 
 **Error cases:**

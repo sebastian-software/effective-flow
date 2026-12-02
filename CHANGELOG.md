@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.84.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.83.0...effective-flow-v1.84.0) (2026-11-30)
+
+
+### Features
+
+* **merge-gate:** recognize sharded CI for quick conflict validation ([#890](https://github.com/sebastian-software/effective-flow/issues/890)) ([56889e4](https://github.com/sebastian-software/effective-flow/commit/56889e4dda81fca372949205565cf41c34cdfece))
+* **merge-gate:** validate issue receipts from the helper's own PR read ([#779](https://github.com/sebastian-software/effective-flow/issues/779)) ([c6ddcf8](https://github.com/sebastian-software/effective-flow/commit/c6ddcf87b5444e2e537f7f52c4015bd7e8908012))
+* **plan:** offer local planning for forge issues ([#869](https://github.com/sebastian-software/effective-flow/issues/869)) ([36cbfca](https://github.com/sebastian-software/effective-flow/commit/36cbfca1f7ac951e96a4aa091d02729369d0ccdf))
+
+
+### Bug Fixes
+
+* **issue-buddy:** withdraw the planning worktree after a confirmed plan publication ([#811](https://github.com/sebastian-software/effective-flow/issues/811)) ([0c08e31](https://github.com/sebastian-software/effective-flow/commit/0c08e31e1c7933fc8640d43c7bd8925bb7de684e))
+* **merge-gate:** keep handoff prose from relaxing delegated-run rules ([#846](https://github.com/sebastian-software/effective-flow/issues/846)) ([cc3ea4d](https://github.com/sebastian-software/effective-flow/commit/cc3ea4d1e2cbdcac38da330ace26a671ab184b70)), closes [#844](https://github.com/sebastian-software/effective-flow/issues/844)
+* **merge-gate:** preserve the forge base branch for conflict validation ([#888](https://github.com/sebastian-software/effective-flow/issues/888)) ([dbf1960](https://github.com/sebastian-software/effective-flow/commit/dbf19600eb58230b59b8a4f5a76dce3ff0d41c98)), closes [#884](https://github.com/sebastian-software/effective-flow/issues/884)
+* **merge-gate:** wait for unreported required checks on T3 ([#892](https://github.com/sebastian-software/effective-flow/issues/892)) ([9bdcc5d](https://github.com/sebastian-software/effective-flow/commit/9bdcc5db9e1de83ad3e3e9b2cf9d8335d9bc36a5))
+* **plan-publication:** stop reporting a punctuated placeholder as an authorization value ([#881](https://github.com/sebastian-software/effective-flow/issues/881)) ([68a7eda](https://github.com/sebastian-software/effective-flow/commit/68a7eda6e1d212ed611d19e2f4e82dc861b9a062)), closes [#877](https://github.com/sebastian-software/effective-flow/issues/877)
+
 ## [1.83.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.82.0...effective-flow-v1.83.0) (2026-11-28)
 
 

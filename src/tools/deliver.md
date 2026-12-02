@@ -1,7 +1,7 @@
 ---
 description: "Turns a confirmed selection of current-session local changes into coherent commits on a fresh delivery branch and opens a pull request without changing the source checkout beyond an optional, user-confirmed upstream fast-forward before selection."
 catalogHint: "Delivers confirmed local changes as coherent commits in a clean pull request."
-contextBudget: 894
+contextBudget: 908
 ---
 
 # Effective Flow Deliver
@@ -146,7 +146,8 @@ digest/blob/mode or tombstone, and both rename endpoints without printing file c
 This manifest confirmation is the sole routine approval. Its only additions are the conditional
 questions of step 1.1, which alone can precede it: the resume and release questions for a retained
 `partial-diff` record, the writer observation's provider question, whose unanswered, skipped, or
-non-interactive answer stops the run, and the upstream questions. The committed-range route
+non-interactive answer stops the run, the publication consent question under a `host-thread`
+writer, whose unanswered or non-interactive answer stops the run, and the upstream questions. The committed-range route
 replaces it with at most its provider question or its focused publish question. An
 affirmative answer authorizes automatic derivation, non-blocking display, validation, and
 sequential execution of coherent commit groups, subject to every drift check, invariant,
@@ -172,7 +173,8 @@ here. Set `hostPolicy` first, from explicit running-environment evidence only: t
 instructions, tool policy, or runtime information. It is `restricted` only when that evidence names
 a different PR-creation path as the allowed one or denies the helper's PR write; an approval prompt
 for a command is not a restriction, and a Git push capability, a checkout path, or a generic PR tool
-is never evidence.
+is never evidence. Under a `restricted` policy, resolve before the observation the current
+visibility as step 1.2 does, and whether this run is a delegated orchestrator or unattended.
 
 ```lazy-include
 deliver-publication-preflight
@@ -199,7 +201,8 @@ Call `publication-preflight {hostPolicy, writer, source: {branch}}` in writer sc
 current branch or `null` when detached. Retain the evidence and the provider override for step 3.3,
 `{{SKILL:pr}}`, and the committed-range route's provider question. On `unsupported`, stop with the
 early report before any fast-forward, selection, branch, worktree, index, commit, push, or forge
-mutation.
+mutation. On `supported` with `transport: "host-thread"`, ask the consent question of
+`deliver-publication-preflight` before any fast-forward or mutation.
 
 Then call `upstream-status {root: sourceRoot, fetch: true}` before any candidate is reconstructed.
 A failed `upstream-status` envelope (`ok: false`) ends this check with one notice line naming its
@@ -349,7 +352,10 @@ After every group is a verified commit, require a clean delivery worktree and a 
 range against the refreshed base. Record the final head OID and strongest Conventional Commit effect
 across the range. Withdraw only the run-owned worktree with one `worktree remove` call for its
 record, which removes only the verified clean worktree without force and retains the local branch;
-any not-`ok` item or failed call takes the lifecycle denial fallback to `cleanup-ready`.
+any not-`ok` item or failed call takes the lifecycle denial fallback to `cleanup-ready`. On the
+consented host-thread transport, withdraw only after `{{SKILL:pr}}` has returned and reported the
+publication thread idle or not launched and `publication worktree: withdraw`; any other report
+keeps the worktree, takes that fallback, and carries `pr`'s publication-thread lines.
 
 Delegate to `{{SKILL:pr}}` from the verified `RUNTIME_STATE_ROOT` with the exact head branch, base
 branch, final verified head OID, successful committed-handoff evidence, strongest type/effect hint,
@@ -357,6 +363,10 @@ the `Verification evidence:` line built per `verification-evidence`, step 1.1's 
 its explicit provider override when one exists, and this literal line:
 
 `Next steps: suppressed`
+
+On the host-thread transport also pass `Publication transport: host-thread`,
+`Publication worktree: <absolute delivery worktree path>` and
+`Publication request: <record ID>:<SESSION_ID>`.
 
 `pr` may push and create or reuse the exact head/base pull request; it must not stage, commit, create
 a branch, or publish a changed OID. On mutation uncertainty, use the exact head/base lookup once and

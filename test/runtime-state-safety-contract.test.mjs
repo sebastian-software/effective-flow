@@ -555,7 +555,8 @@ test('worktree lifecycle state is contained in the verified runtime root', () =>
   }
 });
 
-// Invariant: cleanup guards every lifecycle lock, claim, and record removal and never removes its own roots.
+// Invariant: cleanup guards every lifecycle lock, claim, and record removal (the ended gate-run
+// record included) and never removes its own roots.
 test('cleanup guards lifecycle claims, updates, and record removal at the main runtime root', () => {
   const cleanup = readSource('tools', 'cleanup.md');
   const { eager, lazy } = collectIncludeNames(cleanup);
@@ -575,8 +576,17 @@ test('cleanup guards lifecycle claims, updates, and record removal at the main r
   );
   assert.match(
     flat,
-    /The only current runtime-state deletions allowed are the lifecycle record of a successfully reconciled `cleanup apply` claim, a confirmed stale diff baseline, a confirmed merge-gate presence marker removed by `presence prune`, a confirmed autopilot run ledger removed by `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by `trusted-prune` and a confirmed finished triage report removed by `report-prune`; no other active runtime file is a cleanup target/,
+    /The only current runtime-state deletions allowed are the lifecycle record of a successfully reconciled `cleanup apply` claim, a confirmed stale diff baseline, a confirmed merge-gate presence marker removed by `presence prune`, a confirmed autopilot run ledger removed by `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by `trusted-prune`, a confirmed finished triage report removed by `report-prune` and a confirmed ended gate-run record with its log removed by `command-run prune`; no other active runtime file is a cleanup target/,
   );
+  // The gate-run record removal is a runtime-state mutation like every other prune: it runs only
+  // through runtime-state safety, and its helper call names `RUNTIME_STATE_ROOT` as `cwd`.
+  assert.match(flat, /`report-prune` or `command-run prune`, always through runtime-state safety/);
+  const commandRuns = readShared('cleanup-command-runs');
+  assert.match(
+    commandRuns.replace(/\s+/g, ' '),
+    /command-run prune <<< '\{"cwd":"<RUNTIME_STATE_ROOT>"/,
+  );
+  assert.match(commandRuns, /Remove a command-run record only through `command-run prune`/);
   assert.match(
     cleanup,
     /`RUNTIME_STATE_ROOT` and the worktree\s+from which cleanup is running are never removal candidates/i,

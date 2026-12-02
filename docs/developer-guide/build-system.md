@@ -41,6 +41,82 @@ normal test preflight and runs the two contract files in full. Run these command
 execution environment the checkout requires, if any. The focused check does not replace
 `pnpm test` or change the required CI checks.
 
+### Contract tests for changed workflows
+
+For changes to `src/tools/apply.md`, `apply-issues.md`, `apply-review.md`, `iterate.md` or
+`refactor.md`, supply the changed repository-relative paths explicitly:
+
+```sh
+pnpm test:workflow-contracts src/tools/apply.md src/tools/iterate.md
+pnpm test:workflow-contracts --list src/tools/refactor.md
+```
+
+Run from the repository root. In T3 environments, pass the same command through the configured
+`t3-project exec` runtime. `--list` prints one selected test path per line without running tests;
+execution prints the same sorted, deduplicated union and invokes `pnpm test <files>` once, preserving
+its capability preflight. Test and preflight exit statuses propagate; spawn errors and signals fail.
+
+The caller chooses the diff scope. Include every relevant staged, unstaged, added and deleted
+workflow path. For a rename, pass both the old and new paths; source files need not still exist.
+Paths must be canonical repository-relative paths with `/` separators, without whitespace, absolute
+prefixes, `.` or `..` segments. Options other than `--list` and standalone `--help` are rejected.
+There is no inferred base branch or Git diff lookup.
+
+Unmapped paths are reported on stderr. Mixed input still runs the mapped selection and explicitly
+reports partial coverage. No input or no mapped files returns a nonzero status without launching
+tests. A missing mapped test file also fails before any execution, including with `--list`.
+Shared fragments and other workflows are unsupported until mapped: use `pnpm test` for full
+verification. A successful partial run does not verify the unsupported changes. This development
+command retains `test:contracts`, all CI shards and the full acceptance gate.
+
+The following inventory was checked against `develop` at `e5927771647ca86413e6d55156f0ba297fdfe62e`.
+It includes direct assertions on source text and rendered workflow text, also those reached by
+all-source scans. Merely mentioning a workflow in a fixture or building the entire distribution
+without asserting on that workflow is not a mapping reason. Test names below omit `test/` and
+`.test.mjs`.
+
+| Selected for all five paths        | Direct assertion rationale                                                                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `automation-emission-guard`        | Scans all tool bodies for forbidden Automation control-line emission.                                                                          |
+| `build-lib`                        | Checks retired-goal rendering, runtime removal and retired-brand rules over tool sources; also pins iterate handoff and refactor report prose. |
+| `context-budget`                   | Requires valid budget frontmatter on every tool and checks rendered budgets.                                                                   |
+| `delegation-mandate-contract`      | Reconciles eager delegation and judgment include sets across all tools.                                                                        |
+| `effective-flow-mechanics`         | Derives branch/report producer enums from every tool's includes.                                                                               |
+| `execution-profile-contract`       | Scans every tool for forbidden opt-in keys and Fast tokens outside adopted phases.                                                             |
+| `generated-memory-state-contract`  | Scans generated text for unresolved eager includes; additionally checks iterate/apply-review lock and run-ID prose.                            |
+| `helper-call-shape-contract`       | Checks literal helper calls and owning includes in every source.                                                                               |
+| `issue-assessment-contract`        | Keeps issue assessment rubric definitions under their owning fragment.                                                                         |
+| `issue-buddy-contract`             | Rejects the Issue Buddy decision-matrix loader in all other sources.                                                                           |
+| `memory-state-contract`            | Scans tool bodies for memory-operation coverage and valid operations.                                                                          |
+| `model-tiers-contract`             | Scans spawn paragraphs and markers in all tool sources; catches iterate spawn-recognition regressions.                                         |
+| `plan-review-result-line-contract` | Enforces exclusive ownership of the plan-review result rule.                                                                                   |
+| `planning-batch-contract`          | Rejects planning-batch includes outside its declared hosts.                                                                                    |
+| `review-depth-contract`            | Reconciles review-depth loaders and rejects the include in other sources.                                                                      |
+| `runtime-dir-migration-contract`   | Scans all tool bodies for migration ownership and coverage.                                                                                    |
+| `runtime-state-safety-contract`    | Scans every tool for unsafe runtime-state writes.                                                                                              |
+| `session-contracts`                | Checks session-owner/title partition and pointers for every built tool.                                                                        |
+| `setup-status-core`                | Checks workflow reachability for skill ownership and shared handoffs.                                                                          |
+| `subagent-progress-contract`       | Reconciles every actual spawn marker with its register and progress coverage; also checks iterate/apply-review relays.                         |
+| `top-level-gate-run-contract`      | Checks deferral pointer adoption and literal deferral-line ownership.                                                                          |
+| `unattended-planning-contract`     | Keeps unattended publication wording under its owning fragment.                                                                                |
+| `workflow-contracts`               | Broad tool contracts and all-tool scans, including apply completion and apply-plan routing.                                                    |
+| `worktree-lifecycle-contract`      | Scans all tool sources for lifecycle/record rules; additionally checks iterate worktree behavior.                                              |
+
+| Workflow path under `src/tools/` | Additional selected files and direct assertion rationale                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply.md`                       | `capacity-refusal-retry-contract`: completion/capacity refusal forwarding; `execution-location-contract`: execution-root routing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `apply-issues.md`                | `backlog-audit-contract`: issue-workflow boundary; `capacity-refusal-retry-contract`: pause and resume forwarding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `apply-review.md`                | `capacity-refusal-retry-contract`: terminal finding refusal and routing; `execution-location-contract`: component execution-root receipts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `iterate.md`                     | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: parsing and validation order; `delegation-envelope`: input delimiters and approved outcomes; `helper-step-contract`: item commit helper ownership; `iterate-quick-validation-contract`: quick-validation admission, dispatch and outcome; `repair-attempt-contract`: repair scope and commit integrity; `validation-environment-fallback-contract`: unsupported-environment handling.                                                                                                                                                                                                                 |
+| `refactor.md`                    | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: baseline/post-validation pause and resume; `codex-native-profiles`: generated implementation selectors; `diff-baseline`: generated baseline pointers; `execution-location-contract`: delivery root; `execution-profile-rendering`: adopted phase rendering and mutation guards; `execution-profile-workflow-contract`: baseline, validation counts and pilot finalization; `iterate-quick-validation-contract`: caller-owned validation forwarding; `refactor-review-lifecycle-contract`: provisional/final review ordering; `scored-decisions-contract`: scored ask and implementing-tool contracts. |
+
+To extend coverage, inventory direct assertions (including source-directory scans and generated
+workflow assertions), update the mapping in `scripts/workflow-contract-tests.mjs`, add an exact
+expected selection in `test/workflow-contract-tests.test.mjs`, and update this rationale. Select
+whole test files rather than titles. Recheck the inventory when a mapped workflow or its contract
+tests change. Historical regression replay should derive each selection with `--list` from the
+candidate selector, then use the historical checkout's own `pnpm test <files>` entry point.
+
 For delivery evidence, run the focused check on a clean candidate commit in a checkout that
 will not be edited during validation. Record the tested commit SHA, the checkout status before
 and after, and the result. Treat results from a mutable draft as preliminary. If the candidate
@@ -53,14 +129,49 @@ a `--` separator: pnpm forwards `--` to the script, and the shard runner rejects
 outside its allowlist (`--test-concurrency`, `--test-reporter`).
 
 `scripts/shard-tests.mjs` discovers the same files as a bare `node --test` on Node 24 and assigns
-them by runtime from the checked-in table `scripts/shard-weights.json` (wall time in seconds per
-file). Because `node --test` starts its files in alphabetical order, the script simulates each
-shard's run on the concurrency slots and places files heaviest first on the shard whose simulated
-finish time is lowest after adding the file; `--list` prints each shard's files, summed weight and simulated duration. A
-file missing from the table gets a default weight, so a new test file never breaks CI; a table
-entry whose file no longer exists fails `test/shard-tests.test.mjs`. Refresh the table with
-`node scripts/shard-tests.mjs --measure` on a CI runner after larger test moves or when the shard
-durations drift apart.
+them using `scripts/shard-weights.json`. Each weight is the time a file occupies one of four
+concurrent slots on a CI runner, in seconds. The script simulates each shard in Node's file order
+and assigns the heaviest files first. Use `--list` to see the assignment and simulated durations.
+New files use a 5 s default. A table entry for a removed file fails `test/shard-tests.test.mjs`.
+
+To refresh the table, open a temporary draft PR with a separate `pull_request` workflow. Copy the
+checkout, Node 24, pnpm and install steps from the unit-test job. Set `permissions: { contents: read }`,
+use matrix shards `[1, 2, 3]` with `fail-fast: false`, and pin checkout's `ref` to the source commit
+being measured. This keeps the temporary workflow out of the workflow inventory the tests inspect.
+Write the following reporter to `$RUNNER_TEMP/shard-timing-reporter.mjs` with a quoted heredoc,
+then run `pnpm test:shard ${{ matrix.shard }}/3 --test-concurrency=4 --test-reporter="$RUNNER_TEMP/shard-timing-reporter.mjs"`.
+
+```js
+import { posix as path } from 'node:path';
+
+const relativeFile = (file) => file ? path.relative(process.cwd(), file) : null;
+const line = (record) => 'SHARD-TIMING ' + JSON.stringify(record) + '\n';
+
+export default async function* shardTiming(events) {
+  for await (const { type, data } of events) {
+    const file = relativeFile(data.entryFile ?? data.file);
+
+    if (type === 'test:summary' && data.file === undefined) {
+      yield line({ kind: 'shard', seconds: data.duration_ms / 1000 });
+    } else if (type === 'test:complete' && data.nesting === 0 &&
+               typeof data.name === 'string' && path.resolve(data.name) === data.file) {
+      // The parent measures the entire file process, including files with no tests.
+      yield line({ kind: 'file', file, seconds: data.details.duration_ms / 1000 });
+    } else if (type === 'test:fail') {
+      yield line({ kind: 'fail', file, name: data.name });
+    }
+  }
+}
+```
+
+Run the timing workflow twice. Collect the `kind: file` records from successful jobs and verify
+coverage against the three shard listings. Average the two observations per file, round to one
+decimal place, and write the sorted JSON table. Use `kind: shard` to check the simulation against
+observed shard durations, then use ordinary CI to verify the new assignment. Close the temporary PR
+and delete its branch. In the first refresh, the ratio of loaded to isolated timings for 115
+comparable files ranged from 0.44× to 4.20×, with a median of 1.19×. The runner's `--measure` mode
+still measures files in isolation. Keep the runner scripts unchanged for a weight refresh because
+merge-gate recognizes the sharded check using their blob hashes.
 
 The broad checks (format check, build, distribution smoke tests and eval evidence) run in the
 `Build checks` job beside the shards. The required job `Format, test and build` declares
@@ -443,6 +554,21 @@ The build aborts with an error message if any of these guards is violated:
   `AGENT_PROFILE_MAPPINGS.fast` values, equals the current mapping; a divergence aborts the build
   until a new probe is recorded. The file is copied byte for byte to the `scripts/` directory of
   every target.
+- **Long-check qualification-table guard:** `src/scripts/long-check-host-qualification.json` holds
+  one row per host, harness family and install kind, each with an `outcome` (`qualified`,
+  `unqualified` or `unproven`), an `authority` value and an `acceptance` entry (`doc`, `anchor`,
+  `releasedVersion`) or `null`. `validateLongCheckHostQualification`, exported by
+  `effective-flow-state-command-run-core.mjs` and called by `build.mjs`, checks the closed schema
+  and refuses a `qualified` row without an `authority` or an `acceptance` entry, whose document
+  below `docs/` or heading anchor does not resolve in the checkout, or whose `releasedVersion` is
+  newer than the build's version. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte to
+  every target. The table is read only through `command-run eligibility`; a test replaces it with an
+  overlay passed as a core-function parameter, and the build fails when any shipped `scripts/`
+  directory contains a file whose name mentions an overlay, so the shipped CLI has no overlay
+  source (no environment variable, argument or path). Rows ship `unproven`, so the mechanism is
+  dormant until a follow-up commit qualifies a row after an acceptance run
+  ([procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); rationale in
+  [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md).
 - **Native profile-mapping guard:** Every registered base worker resolves a native model and
   effort from its `tier:` (the guards below). The centralized Fast mapping is complete for Claude
   and Codex, Claude effort uses the supported vocabulary, and each Codex model/reasoning
@@ -882,7 +1008,9 @@ identity through completion; changed history or closure requires a fresh attempt
 
 Dependency-free script subsystems ship as consumer runtime code in the skill payload. The
 `RUNTIME_SCRIPT_FILES` allowlist in `build.mjs` names every file: two-file subsystems, the
-runtime-state helper's family, the remote tracker's family, the pilot measurement family, the
+runtime-state helper's family (including `effective-flow-state-command-run-core.mjs`, the
+`command-run` operations, with the `long-check-host-qualification.json` table it reads), the remote
+tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
 `runtime-state-guard.mjs` and `dated-name-allocation.mjs`. Each entry
 point is an I/O boundary over testable core or protocol modules:
@@ -1032,6 +1160,19 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   back as stable error codes with a nonzero exit code. The canonical envelope shapes, and the
   rationale for the minting order, the absence-check scope, the token and the helper itself, live
   in the lazily loaded `delegation-envelope-examples` fragment.
+- **Capacity-wait.** Invoke it as `node <skill-root>/scripts/capacity-wait.mjs
+<schedule|bind|verify|forge-line>` with one JSON object on standard input. `schedule` computes the
+  next retry delay (1, 2, 5, then 10 minutes, capped before the deadline and at the host's longest
+  safe wait) or a stop reason; it never launches or sleeps. `bind` reads a waiting checkout's
+  identity (root, branch, HEAD, in-progress merge, index, tracked and untracked content) through
+  read-only Git calls and returns the `Capacity resume:` line; `verify` names every drifted field.
+  `forge-line` renders the only capacity text a forge may carry. `capacity-wait-core.mjs` owns
+  the `Capacity wait: budget=<minutes>m; deadline=<instant|unanchored>` line form, which
+  `delegation-envelope` also carries as an optional, version-neutral line that `iterate` Phase 0
+  parses fail-closed. `config-resolve` reports `validation.capacityWaitBudgetMinutes` as `minutes`
+  (invalid value: an `invalid-value` diagnostic; unset: unreported). The classification is owned by
+  `environment-signature-classes`, the retry, wait and resume contract by
+  [`capacity-refusal-retry`](../../src/shared/capacity-refusal-retry.md).
 - **Repair-attempt.** Invoke it as `node <skill-root>/scripts/repair-attempt.mjs
 <scope-read|scope-check|attribute|post-check|record|evaluate|scope-bind|scope-release>` with one
   JSON object on standard input; it emits one `{ ok, operation, data }` envelope. `merge-gate` uses
@@ -1768,6 +1909,7 @@ and directive syntax").
   `plan-reference-routing`, `plan-lint`, `plan-archival`,
   `effective-flow-dir-migration`, `issue-post-merge-observation`, `pr-merge-completion`,
   `merge-gate-checkout-boundary`, `merge-gate-conflict-resolution`, `merge-gate-issue-observation`,
+  `merge-gate-issue-tick-offer`, `merge-gate-issue-references`, `merge-gate-issue-judgment`,
   `merge-gate-check-list-waiver`, `merge-gate-provider-settled-threads`,
   `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-draft-snapshot`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
   `delegation-envelope-examples`, `diff-baseline`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
@@ -1845,9 +1987,15 @@ and directive syntax").
   body of Phase 5.5 – its seven steps and the transition gate they end in – together with the
   per-issue items Phase 6 reports for what those steps observed, under its closing
   `### Observation report items` heading, for a phase that runs after an already-successful merge
-  and is explicitly allowed to degrade. Like
+  and is explicitly allowed to degrade. It defers the rarer `Tick & close` gate in turn to
+  `merge-gate-issue-tick-offer`, loaded only once step 3 has recorded a tick-eligible issue. Like
   `merge-gate-checkout-boundary` it reuses an existing trigger, `issue-post-merge-observation`'s,
-  because the two load at the same moment. What separates it from the four above is **where the
+  because the two load at the same moment. Two further lazy fragments keep its rarer paths out of
+  the eager text: `merge-gate-issue-references`, loaded by a Phase 0 pointer only when the `pr-read`
+  reports the receipt `absent` (the `pr-issue-references` read, its digest and its observer-only
+  entry), and `merge-gate-issue-judgment`, loaded from step 3 only when an open forge issue states
+  no acceptance criteria (the `pr-acceptance-sources` snapshot and the read-only `acceptance-reviewer`
+  spawn at `merge-gate-issue-observation/acceptance-review`). What separates the fifth fragment from the four above is **where the
   cut runs**: the section's heading, its entry condition and its missing-receipt rule stay in the
   always-loaded core, because the entry condition is stated a third time inside the moved region –
   defer all of it and the run would decide whether it may enter the phase from text it has not
@@ -1884,10 +2032,13 @@ and directive syntax").
   `base-branch-resolution` (range-base derivation) and `remote-helper-contract` (the existing-PR
   lookup), and holds the route's only `ask` fence, which is unscored.
   `deliver-publication-preflight` is the single-consumer `deliver` fragment for the publication-path
-  stop: the host-tool writer shape, the stop report, and the supported alternatives. Its one
-  pointer sits at step 1.1, after the host policy is set, and fires when that policy is
-  `restricted` or a `publication-preflight` call (step 1.1, step 3.3, or a resume) returns
-  `unsupported`; a supported unrestricted run never loads it.
+  stop: the host-tool and host-thread writer shapes, the host-thread consent question, the stop
+  report, and the supported alternatives. Its one pointer sits at step 1.1, after the host policy
+  is set, and fires when that policy is `restricted` or a `publication-preflight` call (step 1.1,
+  step 3.3, or a resume) returns `unsupported`; a supported unrestricted run never loads it.
+  `pr-publication-thread` is the single-consumer `pr` fragment for the consented T3 Code
+  host-thread transport, lazy from `pr` when the `deliver` handoff carries
+  `Publication transport: host-thread`.
   `deliver-partial-diff-resume` (the resume and release entry with its step map) is the single-consumer
   `deliver` fragment lazy from step 1.1, loaded only when `worktree inspect` lists a retained
   `partial-diff` record. `worktree-partial-diff-recovery` (ledger schema, size bound, proofs and call
@@ -2283,3 +2434,19 @@ actually occurs.
   lists, no AI attribution); the build **mechanics** those rules refer to are canonical here.
   Language, delegation, commit, and plan contracts are the shipped fragments under
   [`src/shared/`](../../src/shared/).
+
+### Portable flat-planning target graph
+
+`projectTargetGraph` in `build-lib.mjs` projects one target from the ordinary include/workflow
+edges and explicit shared-fragment dependencies beside the owning `PORTABLE_ROUTE` entries.
+Issue Buddy preflight and plan-run, Autopilot issue-source preflight, and `flat-planning-cleanup`
+reach `shared/issue-buddy-flat-planning.md` only in portable output. The owner binds its helper pair
+`issue-buddy-flat-planning.mjs` and `issue-buddy-flat-planning-core.mjs`; these ship only in portable.
+Common runtime helpers remain byte-identical across targets.
+
+The same applicability projection controls closure checks and shipment, the ownership manifest and
+setup-status reachability, Autopilot site classification, the rendered site table and the executable
+model-selection site inventory. Global source marker/row reconciliation still checks every site.
+Native projections retain their original site order, helper set, manifest and bytes; the flat owner,
+its helpers and its site rows never ship there. Portable native delegation keeps the existing nested
+plan-run path; only the already-fixed `t3-delegate` route selects the flat entry.

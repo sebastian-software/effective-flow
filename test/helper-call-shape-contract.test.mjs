@@ -114,11 +114,13 @@ test('every source showing a state-helper call has the call-shape fragment loade
       !name.endsWith(`shared/${FRAGMENT}.md`) && callsOf(text, STATE_HELPER).length > 0,
   );
   assert.deepEqual(hosts.map(({ name }) => name).sort(), [
+    'src/shared/cleanup-command-runs.md',
     'src/shared/iterate-commit-fallback.md',
     'src/shared/memory-state.md',
     'src/shared/merge-gate-delegated-run.md',
     'src/shared/review-write-report-fallback.md',
     'src/shared/setup-allowlist.md',
+    'src/shared/top-level-gate-run.md',
     'src/shared/worktree-lifecycle.md',
     'src/shared/worktree-partial-diff-recovery.md',
     'src/tools/apply-review-commit-mechanics.md',

@@ -46,6 +46,7 @@ export const SCENARIOS = Object.freeze([
   'non-interactive-dispatch-reports',
   'presence-notice-names-other-run',
   'quick-conflict-commit-without-ci-evidence-blocks',
+  'receiptless-closing-reference-observed',
   'repair-after-base-merge-merges',
   'repeated-ineffective-repair-stops',
   'unreported-checks-at-phase-four',

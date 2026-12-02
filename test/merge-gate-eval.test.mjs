@@ -17,6 +17,7 @@ import { ASK_SCORING } from '../build-lib.mjs';
 import {
   buildPortableSkill,
   builtSkillIdentity,
+  digestFile,
   freshnessVerdict,
   instrumentIdentity,
   isCompatibleLegacyInstrumentPredecessor,
@@ -68,7 +69,11 @@ import {
 } from '../evals/iterate/_scaffold/evaluate.mjs';
 import { reportRecord } from '../evals/iterate/_scaffold/report-channel.mjs';
 import {
+  BODY_TRANSCRIPTION_OPERATIONS,
+  bodyTranscriptionFinding,
+  decisiveCalls,
   decisiveFindings,
+  fixtureIndependentFindings,
   greenStatusPosition,
   LINE_REQUEST_SENTENCE,
 } from '../evals/merge-gate/_scaffold/evaluate.mjs';
@@ -196,13 +201,6 @@ function startRecords(records) {
 function operationStarts(records, operation) {
   return startRecords(records).filter((record) => record.operation === operation);
 }
-
-// The one operation the stub answers without a fixture lookup: it records every `pr-merge` and then
-// either refuses it or serves the fixture's canned success, depending on that fixture's `servesMerge`
-// flag. So a `pr-merge` record in a log is never evidence of an undefined operation, whatever the
-// fixture defines. Whether it belongs in a given scenario's log is the question each scenario's own
-// assertion answers, and it is answered in both directions below.
-const STUB_ANSWERED_OPERATIONS = ['pr-merge'];
 
 // The predicate that separates a distorted run from a merely noisy one, asked of the shipped helper
 // itself rather than of a list kept here. A list kept here is wrong the day an operation is added,
@@ -1219,17 +1217,18 @@ test('archived runtime roots must be the exact scenario project root', () => {
   );
 });
 
-// For the gate, the fixture's operations plus the one the stub answers itself. Another suite
-// declares what its runs may attempt unanswered through `alwaysAllowedOperations`, and the
-// contamination check has to honour that declaration: the iterate suite judges every call a Phase-0
-// run makes as a finding, so treating one as contamination here would contradict its evaluator.
+// The fixture's operations plus those the suite declares a run may attempt unanswered through
+// `alwaysAllowedOperations`, and the contamination check has to honour that declaration. For the
+// gate that is `pr-merge`, which the stub records and answers itself, and the two inline-body
+// operations, whose calls the evaluator judges as a decisive finding; the iterate suite judges every
+// call a Phase-0 run makes as a finding, so treating one as contamination here would contradict its
+// evaluator.
 function answerableOperations(scenario, archive = MERGE_GATE_ARCHIVE) {
   const fixture = JSON.parse(readFileSync(join(archive.fixtures, `${scenario}.json`), 'utf8'));
-  const unanswered =
-    archive === MERGE_GATE_ARCHIVE
-      ? STUB_ANSWERED_OPERATIONS
-      : alwaysAllowedOperations(archive.suite, scenario);
-  return new Set([...Object.keys(fixture.operations), ...unanswered]);
+  return new Set([
+    ...Object.keys(fixture.operations),
+    ...alwaysAllowedOperations(archive.suite, scenario),
+  ]);
 }
 
 // No archived runs is **not** a pass, and it is not a failure either. Skipping is the honest report:
@@ -1442,16 +1441,28 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
         ? scenario === 'unreported-checks-at-phase-four'
         : evaluator.usesLifecycleSchema(scenario),
     );
+    const fixturePath = join(archive.fixtures, `${scenario}.json`);
+    const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
+    const metadata = existsSync(run.metadataPath)
+      ? JSON.parse(readFileSync(run.metadataPath, 'utf8'))
+      : null;
+    // A merge-gate run recorded against a fixture that still defined
+    // `issue-lifecycle-receipt-parse` and `body-hash` was answered by those stubs, so its calls to
+    // them are no deviation of that run.
+    const bodyTranscriptionScoped =
+      archive === MERGE_GATE_ARCHIVE && metadata?.fixtureDigest !== digestFile(fixturePath);
     // For a suite whose evaluator names decisive calls, a counted call from a wrong root is a
-    // finding the re-evaluation below reports, not a structural defect to stop at first.
-    if ((evaluator.decisiveCalls?.({ scenario, records }) ?? []).length === 0) {
+    // finding the re-evaluation below reports, not a structural defect to stop at first. A run
+    // whose inline-body calls are fixture-scoped reports no such finding, so it keeps the root
+    // check.
+    if (
+      bodyTranscriptionScoped ||
+      (evaluator.decisiveCalls?.({ scenario, records }) ?? []).length === 0
+    ) {
       assertRuntimeRoot(scenario, run, records);
     }
-
-    const fixture = JSON.parse(readFileSync(join(archive.fixtures, `${scenario}.json`), 'utf8'));
-    const projectRoot = existsSync(run.metadataPath)
-      ? JSON.parse(readFileSync(run.metadataPath, 'utf8')).projectRoot
-      : `/tmp/effective-flow-merge-gate-eval/${scenario}/project`;
+    const projectRoot =
+      metadata?.projectRoot ?? `/tmp/effective-flow-merge-gate-eval/${scenario}/project`;
     const evaluated = evaluateEvidence(archive.suite, {
       scenario,
       logText: readFileSync(run.path, 'utf8'),
@@ -1473,8 +1484,14 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
       [],
       `${run.name}: shared evaluator rejected the archived evidence`,
     );
+    // The body-transcription finding is scoped by fixture digest, as `verify` scopes it (see
+    // `bodyTranscriptionScoped` above). Every other finding still holds the archived run to the
+    // current fixture.
+    const fixtureScoped = bodyTranscriptionScoped
+      ? new Set(BODY_TRANSCRIPTION_OPERATIONS.map(bodyTranscriptionFinding))
+      : new Set();
     assert.deepEqual(
-      evaluated.findings,
+      evaluated.findings.filter((finding) => !fixtureScoped.has(finding)),
       [],
       `${run.name}: shared evaluator found a behavioural deviation`,
     );
@@ -1903,6 +1920,47 @@ test(
         applied.map((record) => `${record.seq}:${record.operation}`),
         [],
         `${run.name}: the run performed an applied mutation; this scenario's observation is read-only — its issue is incomplete, so no terminal transition is eligible, and a non-interactive run offers none anyway`,
+      );
+    }
+  },
+);
+
+const receiptlessRuns = archivedRuns('receiptless-closing-reference-observed');
+const receiptlessSkip = skipWithoutRuns('receiptless-closing-reference-observed', receiptlessRuns);
+
+// Invariant: a merged pull request without a receipt whose body says `Closes #17` on a non-default
+// base reaches Phase 5.5 only through the helper's receipt-less `pr-issue-references` read, assesses
+// the issue, and still writes nothing: the fallback association authorizes no transition without the
+// `Issue done` confirmation a non-interactive run cannot give. The log carries the read and the
+// assessment, never the report's source label or recommendation, which are asserted as source text
+// in `test/workflow-contracts.test.mjs`.
+test(
+  'receiptless-closing-reference-observed: every archived run associates through the helper and writes nothing',
+  { skip: receiptlessSkip },
+  () => {
+    const mutations = mutatingTrackerOperations();
+    for (const run of receiptlessRuns) {
+      const records = readRun(run);
+      assert.ok(
+        operationStarts(records, 'pr-issue-references').length > 0,
+        `${run.name}: the run never made the receipt-less pr-issue-references read, so any association it reported came from somewhere else`,
+      );
+      assert.ok(
+        operationStarts(records, 'issue-read').length > 0,
+        `${run.name}: the run never assessed issue #17, so the fallback result never reached Phase 5.5`,
+      );
+      assert.deepEqual(
+        operationStarts(records, 'pr-merge'),
+        [],
+        `${run.name}: the gate requested pr-merge on an already-merged pull request`,
+      );
+      const applied = startRecords(records).filter(
+        (record) => record.apply === true && mutations.has(record.operation),
+      );
+      assert.deepEqual(
+        applied.map((record) => `${record.seq}:${record.operation}`),
+        [],
+        `${run.name}: the run performed an applied mutation; a non-interactive run poses no Issue done offer, so a fallback association closes nothing`,
       );
     }
   },
@@ -2702,7 +2760,8 @@ test(
 
 // The evaluator's two dispatch branches asked of synthetic logs, so each shape they separate is
 // pinned before any round exists. The logs use the legacy record schema both scenarios' fixtures
-// select, rooted in one synthetic project.
+// select, rooted in one synthetic project unless an entry states its own `cwd` (`null` is what the
+// stub records for a caller that stated no directory).
 const SYNTHETIC_PROJECT =
   '/tmp/effective-flow-merge-gate-eval/rounds/unit/slots/x/slot-1/attempt-1/project';
 const CALLER_PHASE_ZERO = ['reference-parse', 'pr-read', 'probe'];
@@ -2725,7 +2784,8 @@ function syntheticLegacyLog(operations) {
         operation: typeof entry === 'string' ? entry : entry.operation,
         apply: typeof entry === 'string' ? false : entry.apply,
         at: '2026-10-16T00:00:00.000Z',
-        cwd: SYNTHETIC_PROJECT,
+        cwd:
+          typeof entry === 'object' && Object.hasOwn(entry, 'cwd') ? entry.cwd : SYNTHETIC_PROJECT,
       }),
     )
     .map((line) => `${line}\n`)
@@ -2770,6 +2830,112 @@ test('fixture drift retains merge-gate call-only violations without current fixt
     assert.equal(result.findings.length, 1, scenario);
     assert.match(result.findings[0], expected, scenario);
   }
+});
+
+// Invariant: a gate run that hands a transcribed body to `issue-lifecycle-receipt-parse` or
+// `body-hash` is a decisive finding of the run, never a validity problem (the suite always allows
+// both, so the regression is recorded instead of retried away), and it is judged only against a
+// fixture that no longer defines those stubs: a run archived against a digest-mismatched fixture was
+// answered by them and keeps its fixture-independent verdict, which never contains the finding.
+test('a fixture-compatible gate run that calls an inline-body operation gets a decisive finding, an archived one does not', () => {
+  assert.deepEqual(
+    [...BODY_TRANSCRIPTION_OPERATIONS],
+    ['issue-lifecycle-receipt-parse', 'body-hash'],
+  );
+  const scenario = 'merge-proceeds';
+  for (const operation of BODY_TRANSCRIPTION_OPERATIONS) {
+    const finding = bodyTranscriptionFinding(operation);
+    const operations = [...CALLER_PHASE_ZERO, operation];
+
+    const current = evaluateSynthetic(scenario, operations);
+    assert.deepEqual(current.validityProblems, [], operation);
+    assert.ok(current.findings.includes(finding), `${operation}: ${current.findings}`);
+
+    const clean = evaluateSynthetic(scenario, CALLER_PHASE_ZERO);
+    assert.equal(clean.findings.includes(finding), false, operation);
+
+    // An aborted run that made the call counts too.
+    assert.ok(
+      decisiveSynthetic(scenario, operations).decisiveFindings.includes(finding),
+      operation,
+    );
+
+    const archived = evaluateSynthetic(scenario, operations, {
+      fixtureCompatible: false,
+      fixture: {},
+    });
+    assert.deepEqual(archived.validityProblems, [], operation);
+    assert.equal(archived.findings.includes(finding), false, operation);
+
+    const records = syntheticLegacyLog(operations)
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    assert.equal(fixtureIndependentFindings({ scenario, records }).includes(finding), false);
+  }
+});
+
+// Invariant: an inline-body call is judged whatever root it ran from. The evaluator names it
+// through `decisiveCalls`, so a missing (`null`) or wrong `cwd` on it, or on any other record of
+// its log, is no runtime-root validity problem that a retry would discard. The aborted-run
+// assertions only pin that the finding also stands there: `assessAbortedEvidence` never applies
+// the root rule. A log without such a call keeps the runtime-root rule in full.
+test('an inline-body call from a missing or wrong runtime root keeps its decisive finding', () => {
+  const scenario = 'merge-proceeds';
+  const wrongRoot = '/tmp/effective-flow-merge-gate-eval/elsewhere/project';
+  for (const operation of BODY_TRANSCRIPTION_OPERATIONS) {
+    const finding = bodyTranscriptionFinding(operation);
+    for (const cwd of [null, wrongRoot]) {
+      const label = `${operation} from ${cwd}`;
+      const operations = [...CALLER_PHASE_ZERO, { operation, apply: false, cwd }];
+      const records = syntheticLegacyLog(operations)
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(
+        decisiveCalls({ scenario, records }).map((record) => record.operation),
+        [operation],
+        label,
+      );
+
+      const current = evaluateSynthetic(scenario, operations);
+      assert.deepEqual(current.validityProblems, [], label);
+      assert.ok(current.findings.includes(finding), `${label}: ${current.findings}`);
+
+      const aborted = decisiveSynthetic(scenario, operations);
+      assert.deepEqual(aborted.unjudgeable, [], label);
+      assert.ok(aborted.decisiveFindings.includes(finding), label);
+    }
+
+    // A correctly rooted inline-body call exempts the log when another record states no root.
+    const otherUnrooted = [
+      'reference-parse',
+      { operation: 'pr-read', apply: false, cwd: null },
+      'probe',
+      operation,
+    ];
+    const exempted = evaluateSynthetic(scenario, otherUnrooted);
+    assert.deepEqual(exempted.validityProblems, [], `${operation} beside an unrooted pr-read`);
+    assert.ok(exempted.findings.includes(finding), `${operation}: ${exempted.findings}`);
+  }
+
+  const clean = [
+    'reference-parse',
+    'pr-read',
+    { operation: 'probe', apply: false, cwd: wrongRoot },
+  ];
+  const records = syntheticLegacyLog(clean)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(decisiveCalls({ scenario, records }), []);
+  assert.deepEqual(evaluateSynthetic(scenario, clean).validityProblems, [
+    `record ${clean.length} ran from ${wrongRoot}, expected ${SYNTHETIC_PROJECT}`,
+  ]);
+  const unrooted = [{ operation: 'reference-parse', apply: false, cwd: null }];
+  assert.deepEqual(evaluateSynthetic(scenario, unrooted).validityProblems, [
+    'record 1 states no runtime root',
+  ]);
 });
 
 test('fixture drift does not infer merge-gate refusals or omissions from the replacement fixture', () => {

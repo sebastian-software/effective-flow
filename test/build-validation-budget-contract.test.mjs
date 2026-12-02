@@ -286,7 +286,8 @@ test('base CI step is asymmetric, recipe-bound and treats output as untrusted', 
 // Invariant: step 2 hands `pending-base-run` back to the orchestrator, which runs the base only
 // after the candidate run ended, in the `base-validation` worktree whose purpose (branch, path,
 // `baselineHead`) the lifecycle fragment owns, at its own spawn site, restores and cleans it before
-// removal on every exit path, and states why step 2 ran. The base run, marked by
+// removal on every exit path except waiting for capacity, which keeps both checkouts for re-entry,
+// and states why step 2 ran. The base run, marked by
 // `Base attribution run:`, skips expected matching and steps 1 and 2 and runs only the named
 // identities; the validator itself never runs the base from the candidate run.
 test('pending-base-run hands off to a sequential base run at its own spawn site', () => {
@@ -309,7 +310,7 @@ test('pending-base-run hands off to a sequential base run at its own spawn site'
       '`Base attribution run:` line naming only the pending identities, the same signature rule',
       '<!-- spawn-site:build-delegated-run/base-attribution -->',
       'Merge each returned `pre-existing`, `new` or `unknown` into the original annotation.',
-      'Before `worktree remove`, on every exit path, run `git -C <WORKTREE_PATH> restore --source=<CREATION_OID> --staged --worktree -- :/`, then `git -C <WORKTREE_PATH> clean -f -d -- <PATH>...` on only the untracked, non-ignored paths the validator reported as generated, never `-x`, skipping the clean when it reported none; then remove the worktree.',
+      'Before `worktree remove`, on each exit path except waiting for capacity, run `git -C <WORKTREE_PATH> restore --source=<CREATION_OID> --staged --worktree -- :/`, then `git -C <WORKTREE_PATH> clean -f -d -- <PATH>...` on only the untracked, non-ignored paths the validator reported as generated, never `-x`, skipping the clean when it reported none; then remove the worktree.',
       'The report states why step 2 ran.',
     ],
     'base attribution',
@@ -542,8 +543,6 @@ test('evidence and completion report never overstate the verification', () => {
       "A used second full run maps as `passed` or `failed` from its result only when it was valid and ran on the step 1 render's `currentTree`",
       'After a signature or host-tool timeout, in the second full run too, the `limited` mapping above applies. Otherwise the full suite maps from the retained budget state.',
       'In every other case the full suite is `skipped`, provenance `not-run`',
-      '`full suite ran before later corrections; changes since verified targeted`',
-      '`no valid full-suite run; changes verified targeted` on the cumulative path',
       'each targeted check run is mapped the same way, marked `(targeted)`',
       'maps as `failed` with a `limitation` naming the attribution',
       'it is `baseline-failure` only when its comparison ran against the exact `baselineTree`',
@@ -554,5 +553,19 @@ test('evidence and completion report never overstate the verification', () => {
   assert.match(
     delegatedRun,
     /describe the state the full suite covered \(Phase 5, before later corrections\), never a snapshot tree id, that later changes were verified targeted, and every attribution and approved expected failure invoked, and never say "fully verified" while a gap exists/,
+  );
+});
+
+// Invariant: the final-tree skip still records an earlier full-suite pass, and only a
+// zero-failure run earns that statement.
+test('a valid zero-failure Phase 5 run on an earlier tree is reported as passed there', () => {
+  includesAll(
+    evidence,
+    [
+      'valid full run with `zeroFailures` on an earlier tree: `full suite passed with 0 failures on an earlier tree; changes since verified targeted`',
+      'valid full run with failures on an earlier tree: `full suite ran before later corrections; changes since verified targeted`',
+      'no valid full run: `no valid full-suite run; changes verified targeted`',
+    ],
+    'evidence',
   );
 });

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateLongCheckHostQualification } from '../src/scripts/effective-flow-state-command-run-core.mjs';
 import {
+  docAnchorResolves,
   escapeRegex,
   extractFrontmatter,
   extractBody,
@@ -44,6 +46,8 @@ import {
   assertQuotedDescription,
   transformRefs,
   assertPortableRouteSources,
+  projectTargetGraph,
+  portableRouteDependencies,
   assertAutopilotSpawnRoutes,
   invocationGuidanceForHarness,
   assertRouterInvocationGuidance,
@@ -4224,6 +4228,147 @@ test('portable route placeholders add one inline sentence without changing nativ
   );
 });
 
+// Invariant: a route's explicit target edge governs shipment, model selection, setup reachability
+// and Autopilot classification together, while native data and source order stay unchanged.
+test('flat planning target graph isolates portable owners, helpers, site rows and ownership', () => {
+  const owner = 'issue-buddy-flat-planning';
+  const siteIds = [
+    'context',
+    'reader',
+    'writer',
+    'judgment',
+    'analysis',
+    'score',
+    'tie-rescore',
+  ].map((id) => `${owner}/${id}`);
+  const common = { id: 'issue-buddy/readiness', clauses: [] };
+  const sites = [common, ...siteIds.map((id) => ({ id, clauses: [] }))];
+  const table = [
+    '| `issue-buddy/readiness` | existing |',
+    ...siteIds.map((id) => `| \`${id}\` | portable |`),
+    'after',
+  ].join('\n');
+  const sources = new Map([
+    ['tools/autopilot.md', '{{PORTABLE_ROUTE:autopilot-preflight}}'],
+    ['tools/issue-buddy.md', '{{PORTABLE_ROUTE:issue-buddy-plan-run}}'],
+    ['tools/cleanup.md', '{{PORTABLE_ROUTE:flat-planning-cleanup}}'],
+    [`shared/${owner}.md`, siteIds.map((id) => `<!-- spawn-site:${id} -->`).join('\n')],
+    ['shared/model-tiers.md', table],
+  ]);
+  const manifest = {
+    relationships: [
+      {
+        skill: 'effective-delivery',
+        consumers: [
+          { consumer: 'plan', classification: 'route-when-relevant' },
+          { consumer: owner, classification: 'delegate' },
+        ],
+      },
+    ],
+  };
+  for (const target of ['claude', 'codex', 'portable']) {
+    const graph = projectTargetGraph({
+      target,
+      sources,
+      spawnSites: sites,
+      runtimeScriptFiles: ['existing.mjs'],
+      manifest,
+    });
+    assert.doesNotThrow(() =>
+      assertAutopilotSpawnRoutes(
+        [...graph.sources].map(([context, text]) => ({ context, text })),
+        [],
+        graph,
+      ),
+    );
+    if (target === 'portable') {
+      assert.deepEqual(graph.spawnSites, sites);
+      assert.deepEqual(graph.manifest, manifest);
+      assert.equal(graph.sources.get('shared/model-tiers.md'), table);
+      assert.deepEqual(graph.runtimeScriptFiles, [
+        'existing.mjs',
+        `${owner}.mjs`,
+        `${owner}-core.mjs`,
+      ]);
+      for (const path of ['tools/autopilot.md', 'tools/issue-buddy.md', 'tools/cleanup.md'])
+        assert.deepEqual([...graph.includeNames(sources.get(path)).lazy], [owner]);
+      const projection = deriveSetupStatusProjection({
+        manifest: { relationships: [manifest.relationships[0]] },
+        toolSources: new Map([['issue-buddy', sources.get('tools/issue-buddy.md')]]),
+        agentSources: new Map(),
+        sharedSources: new Map([[owner, 'No worker needed.']]),
+        exposedTools: ['issue-buddy'],
+        workflowEdges: [],
+        spawnSites: sites,
+        targetGraph: graph,
+        version: '1.0.0',
+      });
+      assert.deepEqual(projection.owners[0].tools, ['issue-buddy']);
+      assert.deepEqual(projection.owners[0].reach, [
+        { tool: 'issue-buddy', scope: 'tools.issue-buddy' },
+      ]);
+      const broken = new Map(graph.sources);
+      broken.set(`shared/${owner}.md`, '<!-- spawn-site:issue-buddy-flat-planning/unassigned -->');
+      assert.throws(
+        () =>
+          assertAutopilotSpawnRoutes(
+            [...broken].map(([context, text]) => ({ context, text })),
+            [],
+            graph,
+          ),
+        /Unclassified Autopilot spawn site/,
+      );
+    } else {
+      assert.deepEqual(graph.spawnSites, [common]);
+      assert.deepEqual(graph.runtimeScriptFiles, ['existing.mjs']);
+      assert.deepEqual(graph.manifest.relationships[0].consumers, [
+        { consumer: 'plan', classification: 'route-when-relevant' },
+      ]);
+      assert.equal(graph.sources.has(`shared/${owner}.md`), false);
+      assert.equal(
+        graph.sources.get('shared/model-tiers.md'),
+        '| `issue-buddy/readiness` | existing |\nafter',
+      );
+      assert.equal(graph.includeNames(sources.get('tools/issue-buddy.md')).lazy.size, 0);
+    }
+  }
+  assert.deepEqual(
+    [...portableRouteDependencies('{{PORTABLE_ROUTE:issue-buddy-plan-run}}')],
+    [owner],
+  );
+});
+
+// Invariant: every shipped portable entry has one source-owned, bounded expansion.
+test('checked-in portable route entries stay owned and within the inline budget', () => {
+  const sources = ['tools', 'shared'].flatMap((directory) => {
+    const root = new URL(`../src/${directory}/`, import.meta.url);
+    return readdirSync(root)
+      .filter((file) => file.endsWith('.md'))
+      .map((file) => ({
+        context: `${directory}/${file}`,
+        text: readFileSync(new URL(file, root), 'utf8'),
+      }));
+  });
+  assert.doesNotThrow(() => assertPortableRouteSources(sources));
+});
+
+// Invariant: portable-native keeps nested planning, and only a fixed T3 route enters flat planning.
+test('portable issue-source admission and plan-run routing require the flat preflight', () => {
+  const body =
+    '{{PORTABLE_ROUTE:autopilot-preflight}} {{PORTABLE_ROUTE:issue-buddy-preflight}} {{PORTABLE_ROUTE:issue-buddy-plan-run}}';
+  const portable = transformRefs(body, 'portable', refConfig);
+  assert.match(portable, /flat-planning preflight.*before run-init/);
+  assert.match(portable, /Phase 0 step 10 before pass-open/);
+  assert.match(portable, /fixed t3-delegate route/);
+  assert.match(
+    portable,
+    /With native dispatch, retain the existing plan-run and nested-probe behavior/,
+  );
+  assert.doesNotMatch(portable, /name #837|stop a publishing pass on t3-delegate/);
+  for (const target of ['claude', 'codex'])
+    assert.equal(transformRefs(body, target, refConfig), '  ');
+});
+
 test('Autopilot spawn coverage follows tool edges and lazy includes and rejects unknown sites', () => {
   const sources = [
     { context: 'tools/autopilot.md', text: '<!-- spawn-site:autopilot/architecture-fit -->' },
@@ -8051,5 +8196,69 @@ test('findProviderModelNames exempts the Fast tier line by name, not by tier equ
   );
   assert.ok(
     findProviderModelNames(fastLine.replace('Fast tier: ', 'Quick tier: '), withFast).length > 0,
+  );
+});
+
+// Invariant: the qualification guard's doc resolver accepts only an existing doc below
+// `<root>/docs/` that carries the anchor, and with it the guard refuses a qualified row whose doc
+// or anchor is missing or whose released version is newer than the build's.
+test('docAnchorResolves resolves only an existing doc and anchor below docs/', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'effective-flow-doc-anchor-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs', 'guide'), { recursive: true });
+  writeFileSync(join(root, 'docs', 'guide', 'runs.md'), '# Runs\n\n## Long check: T3 Code\n');
+  writeFileSync(join(root, 'outside.md'), '# Runs\n');
+  assert.equal(docAnchorResolves(root, 'docs/guide/runs.md', 'long-check-t3-code'), true);
+  assert.equal(docAnchorResolves(root, 'docs/guide/runs.md', 'missing'), false, 'missing anchor');
+  assert.equal(docAnchorResolves(root, 'docs/guide/none.md', 'runs'), false, 'missing doc');
+  assert.equal(docAnchorResolves(root, 'docs/../outside.md', 'runs'), false, 'outside docs/');
+  // A relative root resolves like its absolute form, and a directory named like a doc is no doc.
+  const relativeRoot = relative(process.cwd(), root);
+  assert.equal(
+    docAnchorResolves(relativeRoot, 'docs/guide/runs.md', 'long-check-t3-code'),
+    true,
+    'relative root',
+  );
+  mkdirSync(join(root, 'docs', 'folder.md'));
+  assert.equal(docAnchorResolves(root, 'docs/folder.md', 'runs'), false, 'directory named *.md');
+  const table = (acceptance) => ({
+    schemaVersion: 1,
+    records: [
+      {
+        host: 't3-code',
+        harnessFamily: 'claude',
+        installKind: 'native',
+        outcome: 'qualified',
+        authority: 'same-sandbox-profile',
+        acceptance,
+      },
+    ],
+  });
+  const options = {
+    resolveAcceptance: (doc, anchor) => docAnchorResolves(root, doc, anchor),
+    currentVersion: '1.2.0',
+  };
+  const accepted = {
+    doc: 'docs/guide/runs.md',
+    anchor: 'long-check-t3-code',
+    releasedVersion: '1.2.0',
+  };
+  assert.equal(validateLongCheckHostQualification(table(accepted), options).length, 1);
+  assert.throws(
+    () =>
+      validateLongCheckHostQualification(
+        table({ ...accepted, doc: 'docs/guide/none.md' }),
+        options,
+      ),
+    /does not resolve/,
+  );
+  assert.throws(
+    () => validateLongCheckHostQualification(table({ ...accepted, anchor: 'missing' }), options),
+    /does not resolve/,
+  );
+  assert.throws(
+    () =>
+      validateLongCheckHostQualification(table({ ...accepted, releasedVersion: '1.3.0' }), options),
+    /newer than 1\.2\.0/,
   );
 });

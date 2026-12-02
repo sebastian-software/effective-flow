@@ -658,7 +658,9 @@ test('pr keeps drafts and merges the appendix after the body check', () => {
 // failure, never a rebase, force-push or retry); `off` skips it and `ask` counts as the attempt;
 // an unresolved conflict is no blocker, so the run continues to `pr-appendix` and `pr` and
 // publishes the draft; Phase 6 reports `deliveryBase`; and "Before `pr`" resolves the workflow's
-// final head only after the pre-delivery steps, so a merge commit joins the delivered range.
+// final head only after the pre-delivery steps, so a merge commit joins the delivered range. The
+// fragment also loads when the user explicitly resumes a delivery-base gate retained while waiting
+// for capacity.
 test('autopilot makes one delivery conflict attempt and publishes the draft despite an unresolved conflict', () => {
   const autopilot = flat(tool('autopilot'));
   const steps = autopilot.slice(autopilot.indexOf('**Pre-delivery steps.**'));
@@ -673,7 +675,7 @@ test('autopilot makes one delivery conflict attempt and publishes the draft desp
   );
   assert.match(
     autopilot,
-    /```lazy-include autopilot-delivery-conflict when: the workflow reported its verified handback commit and pre-delivery step 1 starts ```/,
+    /```lazy-include autopilot-delivery-conflict when: the workflow reported its verified handback commit and pre-delivery step 1 starts, or the user explicitly resumes a retained delivery-base gate ```/,
   );
 
   const fragment = flat(read('shared/autopilot-delivery-conflict.md'));
@@ -720,6 +722,22 @@ test('autopilot makes one delivery conflict attempt and publishes the draft desp
     /The workflow resolves its verified final head OID only after these steps, so a merge commit of a resolved delivery conflict is part of the delivered range/,
   );
   assert.match(before, /an earlier `Verification evidence:` record then reads `stale` in `pr`/);
+});
+
+// Invariant: Autopilot supplies its resolved local base branch to the shared conflict-validation
+// contract unchanged; before a PR exists, no pr-status-read is available to supply that operand.
+test('autopilot binds its local base to conflict validation without a PR status read', () => {
+  const fragment = flat(read('shared/autopilot-delivery-conflict.md'));
+  assert.match(fragment, /resolved local base branch/);
+  assert.match(
+    fragment,
+    /bind `<validationBaseBranch>` to the resolved local base branch `<base>` unchanged/,
+  );
+  assert.match(
+    fragment,
+    /`quick-marker-scan` call with `\{cwd: <checkout>, baseRef: <validationBaseBranch>, headSha: <merge commit>\}`/,
+  );
+  assert.match(fragment, /no pull request exists yet, the `pr-status-read` alternative is unknown/);
 });
 
 // Invariant: local state in the invocation checkout blocks only when it matters: precondition 3 of
