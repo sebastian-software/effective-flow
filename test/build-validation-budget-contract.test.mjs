@@ -543,8 +543,6 @@ test('evidence and completion report never overstate the verification', () => {
       "A used second full run maps as `passed` or `failed` from its result only when it was valid and ran on the step 1 render's `currentTree`",
       'After a signature or host-tool timeout, in the second full run too, the `limited` mapping above applies. Otherwise the full suite maps from the retained budget state.',
       'In every other case the full suite is `skipped`, provenance `not-run`',
-      '`full suite ran before later corrections; changes since verified targeted`',
-      '`no valid full-suite run; changes verified targeted` on the cumulative path',
       'each targeted check run is mapped the same way, marked `(targeted)`',
       'maps as `failed` with a `limitation` naming the attribution',
       'it is `baseline-failure` only when its comparison ran against the exact `baselineTree`',
@@ -555,5 +553,19 @@ test('evidence and completion report never overstate the verification', () => {
   assert.match(
     delegatedRun,
     /describe the state the full suite covered \(Phase 5, before later corrections\), never a snapshot tree id, that later changes were verified targeted, and every attribution and approved expected failure invoked, and never say "fully verified" while a gap exists/,
+  );
+});
+
+// Invariant: the final-tree skip still records an earlier full-suite pass, and only a
+// zero-failure run earns that statement.
+test('a valid zero-failure Phase 5 run on an earlier tree is reported as passed there', () => {
+  includesAll(
+    evidence,
+    [
+      'valid full run with `zeroFailures` on an earlier tree: `full suite passed with 0 failures on an earlier tree; changes since verified targeted`',
+      'valid full run with failures on an earlier tree: `full suite ran before later corrections; changes since verified targeted`',
+      'no valid full run: `no valid full-suite run; changes verified targeted`',
+    ],
+    'evidence',
   );
 });
