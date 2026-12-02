@@ -61,14 +61,21 @@ router, `maintain` runs recurring maintenance without plan input (see below), an
   [`/effective-flow cleanup`](tools-setup.md#effective-flow-cleanup).
 - **Review depth is proportionate.** `build`, `fix`, and `refactor` run the routed reviewers once,
   then make exactly one incorporation pass for their findings. Afterwards the affected review
-  checks run once as a **scoped re-check** over only what the pass changed, and report three
-  parts: the changed areas (from the delta since the review), the verified findings, and the open
-  evidence. A full pass on a path replaces the scoped re-check only for that path, when
+  checks run once under the review-depth rule and report three parts: the changed areas (from
+  the delta since the review), the verified findings, and the open evidence. A **scoped re-check**
+  verifies corrected findings and searches for defects in what the incorporation pass changed.
+  A full pass is triggered when
   (a) the correction changed a file no corrected finding named, (b) it touched a fixed-floor
   boundary, (c) a corrected finding could not be confirmed as resolved, or (d) it changed a
   recorded assumption, an acceptance criterion, an architecture decision, or public behavior.
-  Nothing else is re-reviewed in full, and a run without findings has no re-check. Requesting a
-  full re-review explicitly is always honored.
+  When triggers (a), (b) and (d) cover all of a reviewer's changed areas and those areas are
+  non-empty, the full pass by that reviewer replaces its scoped re-check and delivers the
+  three-part report. Under partial coverage, the re-check still verifies all corrected findings;
+  only its defect search narrows to the changed areas no full pass covers. It runs before the
+  full pass. The final report includes evidence from the full pass for findings left open by the
+  re-check. An orchestrator-written re-check is never replaced. Nothing else is re-reviewed in
+  full, and a run without findings has no re-check. Requesting a full re-review explicitly is
+  always honored.
   - **Fixed floor:** security, authentication and authorization; secrets and credentials; data
     protection and personal data; persistence, schema and migrations; destructive or irreversible
     data operations; money and billing; public API and cross-module contracts; dependency

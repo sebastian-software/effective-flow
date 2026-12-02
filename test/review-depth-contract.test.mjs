@@ -62,6 +62,90 @@ test('review-depth defines triggers (a) to (d) with their triggering paths', () 
   assert.match(triggers, /never repeats the whole review/);
 });
 
+// Invariant: replacement is per non-empty reviewer bucket and preserves verification, report
+// ownership, later trigger widening and fail-closed residuals without duplicate full passes.
+test('review-depth replaces only fully covered reviewer re-checks and preserves their duties', () => {
+  const triggers = flat(section(rule, '### Triggers', '### Scoped re-check'));
+  const recheck = flat(section(rule, '### Scoped re-check', '### Fixed floor'));
+  assert.match(
+    triggers,
+    /Before the re-check starts, the orchestrator decides replacement per reviewer bucket/,
+  );
+  assert.match(
+    triggers,
+    /triggering paths of \(a\), \(b\) and \(d\) cover every path of a reviewer's non-empty delta slice and that same reviewer runs the full pass on them/,
+  );
+  assert.match(
+    triggers,
+    /the full pass replaces that reviewer's scoped re-check and delivers its three-part report/,
+  );
+  assert.match(triggers, /An empty delta slice keeps its re-check/);
+  assert.match(triggers, /An orchestrator-written re-check is never replaced/);
+  assert.match(
+    triggers,
+    /Under partial coverage, the scoped re-check still verifies all of the bucket's corrected findings; only its defect search narrows to the changed areas no full pass covers/,
+  );
+  assert.match(triggers, /With no triggering path, the scoped re-check runs unchanged/);
+  assert.match(
+    triggers,
+    /it runs before the full pass; its newly triggering paths join that reviewer's one full pass/,
+  );
+  assert.match(
+    triggers,
+    /A trigger the re-check or a replacing full pass raises for a path outside full-pass coverage still widens that path to a full pass once/,
+  );
+  assert.match(
+    triggers,
+    /An unconfirmed finding on an up-front covered path goes to that full pass for verification/,
+  );
+  assert.match(triggers, /paths a full pass already covered are never reviewed again/);
+  assert.match(
+    recheck,
+    /reviewer receives `deltaDiffPath`, its bucket's slice of the delta entries, its corrected findings, and `diffPath` as context/,
+  );
+  assert.match(
+    recheck,
+    /A replacing full pass receives the same re-check inputs alongside its cumulative-diff context/,
+  );
+  assert.match(
+    recheck,
+    /takes over the duty to name the trigger or floor boundary for a finding outside its coverage, and returns this report for the bucket/,
+  );
+  assert.match(
+    recheck,
+    /A corrected finding not listed as verified counts as open evidence and follows the unconfirmed route below/,
+  );
+  assert.match(
+    recheck,
+    /one merged three-part report: "Changed areas" lists the whole bucket's delta slice\./,
+  );
+  assert.match(recheck, /full pass's own findings go to the residual batch as new defects/);
+  assert.match(
+    recheck,
+    /An unconfirmed or unaddressed corrected finding whose files a full pass already reviewed stays open evidence and enters the residual batch with status `Open`, never `Fixed`, as a candidate of the active slice/,
+  );
+  assert.match(recheck, /a Critical one blocks completion as `current-scope`/);
+  assert.match(recheck, /It starts no second full pass on those paths/);
+  assert.match(recheck, /On uncovered paths, trigger \(c\) still widens the finding's files/);
+});
+
+// Invariant: later evidence for a handed-over finding updates its final status before admission.
+test('a full pass can resolve an open re-check finding before residual admission', () => {
+  const recheck = flat(section(rule, '### Scoped re-check', '### Fixed floor'));
+  assert.match(
+    recheck,
+    /Start "Verified findings" and "Open evidence" from the re-check, then reconcile each handed-over finding by ID before routing residuals\./,
+  );
+  assert.match(
+    recheck,
+    /If the full pass verifies the correction with evidence, move the finding from "Open evidence" to "Verified findings" and include that evidence\./,
+  );
+  assert.match(
+    recheck,
+    /A finding the full pass still cannot verify or does not address stays open\./,
+  );
+});
+
 // Invariant: the re-check report always has its three parts, and an admission-`uncertain`
 // residual never buys an extra pass; the qualifier keeps that rule off the floor's `uncertain`.
 test('review-depth scoped re-check reports three parts and keeps uncertain without an extra pass', () => {
@@ -112,7 +196,7 @@ test('review-depth states the re-check sequence in order in Default coverage', (
   const coverage = flat(section(rule, '### Default coverage', '### Delta render'));
   assert.match(
     coverage,
-    /run once, in this order: the cumulative and delta render, the floor classification, the scoped re-check, and a full pass only on the paths a trigger or floor hit widens/,
+    /run once, in this order: the cumulative and delta render, the floor classification, the orchestrator's evaluation of triggers \(a\), \(b\) and \(d\), the scoped re-check where no full pass replaces it \(defect search only in changed areas no full pass covers\), then one full pass per reviewer on the union of its triggering paths known after the re-check/,
   );
 });
 
@@ -163,6 +247,11 @@ test('review-depth is loaded only through a lazy-include with a when line and ne
       `${name} loads once`,
     );
     const copied = flat(text);
+    assert.doesNotMatch(
+      copied,
+      /cover every path of a reviewer's non-empty delta slice/,
+      `${name} copies the replacement rule`,
+    );
     for (const item of FLOOR)
       assert.ok(!copied.includes(item), `${name} copies floor item ${item}`);
     assert.doesNotMatch(copied, /fail closed/, `${name} copies the classification rule`);
@@ -195,6 +284,7 @@ test('review-depth is loaded only through a lazy-include with a when line and ne
 
 // Invariant: `fix` starts no reviewer re-check without a floor hit or trigger; the orchestrator
 // writes the three-part report, and a hit, trigger or missing tree starts the generic reviewer.
+// The replacement removes no fix start because its re-check remains orchestrator-written.
 test('fix re-checks without a reviewer unless a floor hit or trigger starts generic-product-reviewer', () => {
   const verification = flat(section(fix, '2. Then render the diff baseline', '```lazy-include'));
   assert.match(verification, /retain its `currentTree` as `reviewTree`/);
@@ -230,6 +320,7 @@ test('fix re-checks without a reviewer unless a floor hit or trigger starts gene
 
 // Invariant: the delegated build keeps the review-input tree, classifies later corrections and
 // containments against the floor, and reports the classification with the review results.
+// It applies the shared replacement rule once and keeps the re-check report in its results.
 test('build-delegated-run retains reviewTree, floors step 3 corrections and records the classification', () => {
   const phase6 = section(delegatedRun, '### Phase 6: Review', '**Review results**');
   const flat6 = flat(phase6);
@@ -260,16 +351,18 @@ test('build-delegated-run retains reviewTree, floors step 3 corrections and reco
 
 // Invariant: the delegated `independent-review` receipt judges the content Phase 6 finally
 // leaves, so a step 3 correction or containment after the incorporation pass cannot make it drift
-// from the completion basis; it is issued only after every floor pass, those of step 3 included.
-test('build-run-contract issues independent-review after every floor pass, on the final Phase 6 content', () => {
+// from the completion basis; replacement still waits for every full pass, those of step 3 included.
+test('build-run-contract issues independent-review after every full pass, on the final Phase 6 content', () => {
   assert.match(
     flat(runContract),
-    /Issue `independent-review` only after the Phase 6 scoped re-check and every `review-depth` floor pass, including those for step 3 corrections and containments, bound to the content Phase 6 leaves after its last accepted correction/,
+    /Issue `independent-review` only after the Phase 6 scoped re-check where it runs and every `review-depth` full pass, including those for step 3 corrections and containments, bound to the content Phase 6 leaves after its last accepted correction/,
   );
+  assert.doesNotMatch(flat(runContract), /only after the Phase 6 scoped re-check and every/);
   assert.doesNotMatch(flat(runContract), /post-incorporation content/);
 });
 
-// Invariant: `refactor` runs the scoped re-check through its routed reviewers, applies the floor,
+// Invariant: `refactor` permits the shared full-pass replacement through its routed reviewers,
+// applies the floor,
 // and records the classification and re-check report in its Phase 4 step 3 results.
 test('refactor applies the scoped re-check and floor and records them in Phase 4 step 3', () => {
   const phase4 = section(refactor, '### Phase 4: Review', '### Phase 5: Post-validation');
@@ -280,7 +373,11 @@ test('refactor applies the scoped re-check and floor and records them in Phase 4
     /floor hit on a tooling or CI path goes to `\{\{AGENT:generic-product-reviewer\}\}`/,
   );
   const step2 = flat(section(phase4, '2. Aggregate findings', '3. Present'));
-  assert.match(step2, /once per `review-depth`, with the scoped re-check by the routed reviewers/);
+  assert.match(
+    step2,
+    /once per `review-depth`, with the scoped re-check or the full pass that replaces it by the routed reviewers/,
+  );
+  assert.doesNotMatch(step2, /with the scoped re-check by the routed reviewers,/);
   const step3 = flat(section(phase4, '3. Present the review results', 'provisional until'));
   assert.match(step3, /the `review-depth` floor classification record and the re-check report/);
   assert.match(phase4, /```lazy-include\nreview-depth\nwhen: /);

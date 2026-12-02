@@ -1160,7 +1160,11 @@ and an equal tree yields an empty delta. The lazily loaded
 loader that uses only its triggers and floor boundaries, for the planning ladder): the `currentTree` of the render
 that fed the first review is retained as `reviewTree`; after the one incorporation pass, a
 cumulative render and a delta render with `sinceTree: reviewTree` define the changed areas for the
-scoped re-check. Triggers (a)–(d) widen only their own paths to a full pass, and the fixed floor
+scoped re-check. When triggers (a), (b) and (d) cover every path of a reviewer's non-empty delta
+slice and that reviewer runs the full pass, it replaces that reviewer's scoped re-check and delivers
+the three-part report. Under partial coverage, the re-check still verifies all corrected findings
+and searches for introduced defects only in uncovered changed areas, before the full pass runs.
+Triggers (a)–(d) widen only their own paths to a full pass, and the fixed floor
 (nine boundaries, classified per path from path and hunks, `uncertain` failing closed) applies to
 every correction no later review covers. Without a retained `reviewTree`, every affected routed
 reviewer runs a full pass on the cumulative path list. `fix` has no reviewer re-check by default:

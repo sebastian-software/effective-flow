@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 999
+contextBudget: 1000
 ---
 
 # Effective Flow Refactor
@@ -347,8 +347,9 @@ when: Phase 4 aggregates review findings for the incorporation pass
 
 2. Aggregate findings and make exactly one automatic incorporation pass for new current-scope
    items through the routed Quality implementer. Then run the affected review checks once per
-   `review-depth`, with the scoped re-check by the routed reviewers, then classify the residual
-   batch via “Gated residual review-finding reports”. A remaining `current-scope` or unresolved
+   `review-depth`, with the scoped re-check or the full pass that replaces it by the routed reviewers.
+   Then classify the residual batch via “Gated residual review-finding reports”. A remaining
+   `current-scope` or unresolved
    `uncertain` item blocks completion; only `admitted` residuals may become a report, and `closed`
    items do not.
 3. Present the review results in detail, including status per finding, the `review-depth` floor
