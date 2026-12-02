@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.85.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.84.0...effective-flow-v1.85.0) (2026-12-02)
+
+
+### Features
+
+* **deliver:** publish an isolated delivery branch through a T3 Code publication thread ([#910](https://github.com/sebastian-software/effective-flow/issues/910)) ([16dbcab](https://github.com/sebastian-software/effective-flow/commit/16dbcab9b57dbdbff0017f5f282bbe8d09807ade))
+* let the top-level orchestrator own and await long combined gates ([#887](https://github.com/sebastian-software/effective-flow/issues/887)) ([7cef2b6](https://github.com/sebastian-software/effective-flow/commit/7cef2b671fa9ad96737dd25bcfd8bc97c22f1541))
+* **merge-gate:** find and assess a pull request's open issues without a receipt or stated criteria ([#900](https://github.com/sebastian-software/effective-flow/issues/900)) ([e592777](https://github.com/sebastian-software/effective-flow/commit/e5927771647ca86413e6d55156f0ba297fdfe62e))
+* **merge-gate:** offer to tick reviewed acceptance criteria before closing an issue ([#850](https://github.com/sebastian-software/effective-flow/issues/850)) ([a63b570](https://github.com/sebastian-software/effective-flow/commit/a63b57052df66d2367b05cb48681d06af4592c8b))
+* **review:** reuse a covering full pass for the scoped re-check ([#893](https://github.com/sebastian-software/effective-flow/issues/893)) ([8b649a6](https://github.com/sebastian-software/effective-flow/commit/8b649a6bbe3ff3c7ab06b72cd297bc9a26cc019a))
+* **test:** select contract tests for changed workflows ([#902](https://github.com/sebastian-software/effective-flow/issues/902)) ([c1c43d9](https://github.com/sebastian-software/effective-flow/commit/c1c43d9e7a7974a0b8338bbbe012063be959f162))
+
+
+### Bug Fixes
+
+* **build:** report earlier full-suite passes in verification evidence ([#909](https://github.com/sebastian-software/effective-flow/issues/909)) ([f040fcc](https://github.com/sebastian-software/effective-flow/commit/f040fcc7e91939dd7bad01da74aebb37af226eef)), closes [#879](https://github.com/sebastian-software/effective-flow/issues/879)
+* **issue-buddy:** count an open pull request as covering an issue only when it links it ([#896](https://github.com/sebastian-software/effective-flow/issues/896)) ([ed083ce](https://github.com/sebastian-software/effective-flow/commit/ed083ceae0c09106199942a071f71cb1698ea7e5)), closes [#866](https://github.com/sebastian-software/effective-flow/issues/866)
+* **test:** calibrate host-driver and eval lifecycle timeouts ([#895](https://github.com/sebastian-software/effective-flow/issues/895)) ([9c843b5](https://github.com/sebastian-software/effective-flow/commit/9c843b5715fa834772265d39e8990cb4e5cf8a3a))
+* **validation:** retry temporary capacity refusals ([#864](https://github.com/sebastian-software/effective-flow/issues/864)) ([85e2d11](https://github.com/sebastian-software/effective-flow/commit/85e2d1198479c39dbd54842fe5407058d3b1b8f0))
+
 ## [1.84.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.83.0...effective-flow-v1.84.0) (2026-11-30)
 
 
