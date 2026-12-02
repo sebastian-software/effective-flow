@@ -114,11 +114,25 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'planning-claim acquire',
   'planning-claim release',
   'planning-claim list',
+  // The owned-run records of deferred gates: `command-run eligibility` only reads the shipped
+  // qualification table, `register` creates one record (at most MAX_RECORD_BYTES) no-clobber below
+  // `.effective-flow/command-runs/`, `attach`, `complete` and `release` rewrite only the record whose
+  // token and session match (`complete` also caps that run's own log below `logs/`), and `show` (the
+  // owner's token-checked read of a completed record) and `list` only read and never return a token
+  // (see `effective-flow-state-command-run-core.mjs`).
+  'command-run eligibility',
+  'command-run register',
+  'command-run attach',
+  'command-run complete',
+  'command-run release',
+  'command-run show',
+  'command-run list',
 ]);
 // The runtime-state helper operations that never get a rule: destructive (`lock break`, the
 // worktree and branch removal of `worktree remove`, the confirmed removals of `cleanup apply`, the
 // removal of other runs' presence markers by `presence prune`, the removal of other runs' planning
-// claims by `planning-claim prune`) or the writer of the rules itself. A rule that would also admit
+// claims by `planning-claim prune`, the removal of other runs' command-run records and logs by
+// `command-run prune`) or the writer of the rules itself. A rule that would also admit
 // one of them is widened.
 export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'lock break',
@@ -127,6 +141,7 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'cleanup apply',
   'presence prune',
   'planning-claim prune',
+  'command-run prune',
 ]);
 
 // Every `config-resolve.mjs` operation reads only: `resolve`, and `no-ci-policy`,
@@ -171,7 +186,9 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-read',
   'pr-acceptance-sources',
   'issue-acceptance-criteria',
+  'pr-acceptance-verdicts',
   'pr-merged-plan-evidence',
+  'pr-issue-references',
   'pr-comments-read',
   'pr-reviews-read',
   'pr-list',
@@ -203,6 +220,7 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'sf-label-migration-plan',
   'marker-patch',
   'checklist-patch',
+  'task-list-tick',
   'body-hash',
   'issue-lifecycle-receipt-build',
   'issue-lifecycle-receipt-parse',

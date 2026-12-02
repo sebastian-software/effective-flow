@@ -26,7 +26,7 @@ same-session calls integrate into the existing overview without inventing a reci
 
 Output the following Effective Flow version:
 
-**1.84.0 (1ff5637b)**
+**1.85.0 (1a0a8675)**
 
 ## Version maintenance
 

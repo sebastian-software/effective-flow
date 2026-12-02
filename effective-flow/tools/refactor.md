@@ -367,6 +367,18 @@ the handoff.
 
 **Load on demand:** Read `shared/verification-evidence.md`, when Phase 6 builds the verification record, before the diff baseline is discarded.
 
+## Capacity validation and recovery
+
+Before Phase 2, load `capacity-refusal-retry`. Pass the trusted caller's `Capacity wait:` line
+unchanged to both baseline and post-validation workers, including targeted validation; without
+one, resolve the run's budget once per that fragment. Until its deadline is anchored, dispatch
+capacity-aware checks serially, overriding the parallel instructions below. Adopt every returned
+line before the next check, even after a retry passes or fails.
+
+**Load on demand:** Read `shared/capacity-refusal-retry.md`, when before Phase 2 validation, a check reports `not executed (capacity)`, or an explicit user invocation carries `Capacity resume:`.
+
+**Load on demand:** Read `shared/refactor-capacity-recovery.md`, when before Phase 1, session-ID creation or any mutation on a user invocation carrying `Capacity resume:`, or a baseline/post-validation result reports a capacity refusal.
+
 ## Wisdom Accumulation
 
 At the start, create a session ID (e.g. via timestamp `date +%Y%m%d%H%M%S`) and use it consistently for the wisdom file `.effective-flow/.wisdom-accumulation-<SESSION_ID>.tmp.md`. This prevents collisions with parallel runs.
@@ -674,7 +686,7 @@ or cleanup-failed; anything else is reported. Report a `cleanup-in-progress` rec
 `unrecorded` worktree as its own entry with path and branch: `effective-flow cleanup` cannot remove it,
 and manual reconciliation is required. Set a record left `active` once with `worktree transition`
 – a `base-validation` record to `cleanup-ready`, any other to `aborted` after a controlled stop,
-otherwise to `failed` – and report only a call that is not `ok`. Every self-check call passes `"executionRoot":"<RUNTIME_STATE_ROOT>"`, since the run's own
+otherwise to `failed`; a run waiting for capacity leaves its retained record `active` and reports it – and report only a call that is not `ok`. Every self-check call passes `"executionRoot":"<RUNTIME_STATE_ROOT>"`, since the run's own
 worktree may already be withdrawn. The self-check never removes or claims a worktree and never creates or backfills a record.
 
 ### Phase 2: Baseline
@@ -699,10 +711,13 @@ Start in parallel:
    - run all existing tests and document the result
    - do not write new tests in this phase
 
+**Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
+
 Under `Validation: targeted` (`caller-owned-commit`) both runs cover only the targeted scope.
 Document the baseline for the later comparison. Mark each check the approved acceptance criteria
-require for that comparison. A required check that cannot be established is a controlled stop
-before Phase 3: report it, reserve no pilot record, and move an owned worktree to `aborted`. A
+require for that comparison. A capacity refusal first takes **Capacity pause**, bound as
+`refactor-baseline`, before any terminal transition. A required check that cannot be established
+is a controlled stop before Phase 3: report it, reserve no pilot record, and move an owned worktree to `aborted`. A
 reproducible pre-existing failure of one blocks nothing while its exact result stays comparable,
 and unavailable optional evidence is recorded as unavailable. Then capture the diff baseline per
 "Diff baseline", so files the baseline checks generate never count as the refactoring's change.
@@ -840,8 +855,9 @@ surface prevents completion under the blocking rule of the detail contract.
 
 2. Aggregate findings and make exactly one automatic incorporation pass for new current-scope
    items through the routed Quality implementer. Then run the affected review checks once per
-   `review-depth`, with the scoped re-check by the routed reviewers, then classify the residual
-   batch via “Gated residual review-finding reports”. A remaining `current-scope` or unresolved
+   `review-depth`, with the scoped re-check or the full pass that replaces it by the routed reviewers.
+   Then classify the residual batch via “Gated residual review-finding reports”. A remaining
+   `current-scope` or unresolved
    `uncertain` item blocks completion; only `admitted` residuals may become a report, and `closed`
    items do not.
 3. Present the review results in detail, including status per finding, the `review-depth` floor
@@ -881,6 +897,8 @@ Render the diff baseline, then start in parallel:
    - runs all existing tests again, or the targeted scope under `Validation: targeted`
    - writes no new tests
 
+**Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
+
 ### Phase 6: Before/after comparison and completion
 
 **Pilot record.** A pilot record reserved in Phase 3 is finalized exactly once on every terminal
@@ -901,6 +919,7 @@ repeat. An incident the run survives leaves the status to the comparison.
    - build
    - an exactly unchanged pre-existing failure is no regression but is reported as unsuccessful,
      never as success
+   - route a capacity refusal through **Capacity pause**, bound as `refactor-post-validation`, before finalizing the pilot or worktree
 2. If a required check Phase 5 could not repeat, completion is blocked: report it, finalize no
    external review state, finalize a reserved pilot record per "Pilot record", move an owned
    worktree to `failed` as a validation error, and stop.

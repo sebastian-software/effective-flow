@@ -83,7 +83,14 @@
 //   `minted` is `{ items: [{ identifier, key, reviewer, outcome }], freeText, correction }` as
 //   `delegation-envelope build` minted it and the gate mapped the trusted outcomes;
 //   `returned` is iterate's `[{ identifier, shas }]`; `scopeExpansion` its `[{ identifier, paths }]`;
-//   `ciChecks` the failing check names of the free-text instruction. It applies the receiver rule –
+//   `ciChecks` the failing check names of the free-text instruction. A dispatch whose deferred gate
+//   ran in several legs (`iterate` correction legs awaited by the top-level thread) is still one
+//   record, made once after its last leg: it passes `legs` (`[{ returned, scopeExpansion? }]`, 1 to
+//   MAX_DISPATCH_LEGS, one entry per leg in order) instead of `returned` and `scopeExpansion`, and
+//   `after` from a fresh read after that last leg. The receiver rule applies per leg; across legs
+//   an identifier's SHAs accumulate, so a correction leg adding a commit under the same identifier
+//   is no conflicting repeat, while one SHA under two identifiers is still a duplicate. The record
+//   then carries `legs` (the count). It applies the receiver rule –
 //   an entry under an unminted identifier is inert whatever its shape, listed by at most
 //   `MAX_INERT_LISTED` identifiers of at most `MAX_INERT_IDENTIFIER` characters with `inertCount`
 //   for all –, runs `attribute`, then `post-check` over the returned SHAs and, separately, over the
@@ -258,6 +265,8 @@ const STATUSES = Object.freeze(['A', 'M', 'D', 'T', 'R', 'C']);
 const ITEM_OUTCOMES = Object.freeze(['implemented', 'deferred', 'rejected', 'unassessed']);
 const GIT_ENV = Object.freeze({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
 export const MAX_INERT_LISTED = 10;
+// The most legs one dispatch's record accepts: the `command-run` leg bound's ceiling.
+export const MAX_DISPATCH_LEGS = 10;
 export const MAX_INERT_IDENTIFIER = 128;
 
 // The env of every git read. The shared process runner merges a call's env over `process.env`, so
@@ -1060,6 +1069,44 @@ function receive(minted, returned, scopeExpansion) {
   };
 }
 
+// The receiver rule over the legs of one dispatch: each leg is received on its own, then the
+// claims of every leg are united per identifier and the duplicate check runs once over the union.
+function receiveLegs(minted, legs) {
+  const claims = new Map();
+  const reasons = new Set();
+  const inert = [];
+  let inertCount = 0;
+  const declared = [];
+  legs.forEach((leg, i) => {
+    requireObject(leg, `legs[${i}]`);
+    for (const key of Object.keys(leg)) {
+      if (key !== 'returned' && key !== 'scopeExpansion') fail(`unknown legs[${i}] field: ${key}`);
+    }
+    const received = receive(minted, leg.returned, leg.scopeExpansion);
+    for (const reason of received.reasons) if (reason !== 'duplicate-sha') reasons.add(reason);
+    inert.push(...received.inert);
+    inertCount += received.inertCount;
+    declared.push(...received.declared);
+    for (const [identifier, shas] of received.claims) {
+      claims.set(identifier, sortedUnique([...(claims.get(identifier) ?? []), ...shas]));
+    }
+  });
+  const owners = new Map();
+  for (const [identifier, shas] of claims) {
+    for (const sha of shas) owners.set(sha, [...(owners.get(sha) ?? []), identifier]);
+  }
+  const duplicates = [...owners].filter(([, ids]) => ids.length > 1).map(([sha]) => sha);
+  if (duplicates.length > 0) reasons.add('duplicate-sha');
+  return {
+    inert: sortedUnique(inert).slice(0, MAX_INERT_LISTED),
+    inertCount,
+    claims,
+    duplicates: sortedUnique(duplicates),
+    reasons,
+    declared,
+  };
+}
+
 async function attemptHunks(reads, shas) {
   const hunks = [];
   for (const sha of shas) {
@@ -1111,7 +1158,24 @@ export async function recordRound(input, reads) {
       requireString(check, `ciChecks[${i}]`),
     ),
   );
-  const received = receive(minted, input.returned, input.scopeExpansion);
+  let legCount = null;
+  if (input.legs !== undefined) {
+    if (input.returned !== undefined || input.scopeExpansion !== undefined) {
+      fail('legs replaces returned and scopeExpansion; pass either');
+    }
+    if (
+      !Array.isArray(input.legs) ||
+      input.legs.length === 0 ||
+      input.legs.length > MAX_DISPATCH_LEGS
+    ) {
+      fail(`legs must hold 1 to ${MAX_DISPATCH_LEGS} legs`);
+    }
+    legCount = input.legs.length;
+  }
+  const received =
+    legCount === null
+      ? receive(minted, input.returned, input.scopeExpansion)
+      : receiveLegs(minted, input.legs);
   const returnedShas = sortedUnique([...received.claims.values()].flat());
 
   const attribution = await attribute(
@@ -1220,6 +1284,7 @@ export async function recordRound(input, reads) {
     declared: received.declared,
     attempts,
     ci,
+    ...(legCount === null ? {} : { legs: legCount }),
   };
   state.rounds.push(record);
   state.lastRoundUncertain = uncertain;

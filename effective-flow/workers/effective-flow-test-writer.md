@@ -236,3 +236,5 @@ broaden the task into unrelated dependency maintenance.
   gaps to the caller.
 
 **Load on demand:** Read `shared/validation-environment-unsupported.md`, when a test run you start stops at the project's own environment preflight with a report naming a failed check, or a check reports version control unavailable.
+
+**Load on demand:** Read `shared/deferred-gate-return.md`, when the handoff carries `Deferred gate: top-level`.

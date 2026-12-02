@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "1.84.0",
+  "version": "1.85.0",
   "exposedTools": [
     "capture",
     "concept",
@@ -1082,9 +1082,14 @@
       "consumerKind": "agent",
       "classification": "delegate",
       "tools": [
+        "merge-gate",
         "review"
       ],
       "reach": [
+        {
+          "tool": "merge-gate",
+          "scope": "agents.acceptance-reviewer"
+        },
         {
           "tool": "review",
           "scope": "agents.acceptance-reviewer"
@@ -1500,6 +1505,130 @@
         {
           "tool": "review",
           "scope": "agents.code-validator"
+        }
+      ]
+    },
+    {
+      "skill": "effective-delivery",
+      "consumer": "top-level-gate-run",
+      "consumerKind": "shared",
+      "classification": "delegate",
+      "tools": [
+        "apply",
+        "autopilot",
+        "build",
+        "docs",
+        "fix",
+        "iterate",
+        "maintain",
+        "merge-gate",
+        "refactor",
+        "review"
+      ],
+      "reach": [
+        {
+          "tool": "apply",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.autopilot"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "build",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "docs",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "fix",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.iterate"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "maintain",
+          "scope": "tools.maintain"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.iterate"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.merge-gate"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "refactor",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "review",
+          "scope": "tools.review"
         }
       ]
     },
@@ -2918,6 +3047,10 @@
         {
           "tool": "maintain",
           "scope": "tools.pr"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "agents.acceptance-reviewer"
         },
         {
           "tool": "merge-gate",

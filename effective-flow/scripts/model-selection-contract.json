@@ -1207,6 +1207,39 @@
           "tier": "standard"
         }
       ]
+    },
+    {
+      "id": "merge-gate-issue-observation/acceptance-review",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": "acceptance-reviewer",
+          "tier": "deep"
+        }
+      ]
+    },
+    {
+      "id": "top-level-gate-run/classify",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": "code-validator",
+          "tier": "standard"
+        }
+      ]
+    },
+    {
+      "id": "deferred-gate-continuation/classify",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": "code-validator",
+          "tier": "standard"
+        }
+      ]
     }
   ],
   "fast": {

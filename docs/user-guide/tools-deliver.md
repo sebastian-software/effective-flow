@@ -242,8 +242,9 @@ worktree.
 
 #### When the pull request cannot target the delivery branch
 
-`deliver` promises a pull request, and `pr` opens one only through the provider helper, which names
-the head and the base branch explicitly. Before it changes anything, `deliver` checks that this
+`deliver` promises a pull request, and `pr` opens one through the provider helper, which names
+the head and the base branch explicitly, or, after your consent on T3 Code, through a publication
+thread (below). Before it changes anything, `deliver` checks that this
 path can work, and stops early when it cannot. It checks at two points:
 
 - **At the start,** before the upstream check, any fast-forward, and the selection. Only the resume
@@ -266,10 +267,44 @@ and names a fast-forward you confirmed earlier when there was one. A supported w
 no further question.
 
 The supported alternatives are to fix the helper as its remediation says, to run `deliver` again
-from a context whose host policy permits the helper's pull-request write, or to create and publish
+from a context whose host policy permits the helper's pull-request write, on T3 Code to run it again
+top-level and interactively and consent to the publication thread (below), or to create and publish
 the branch outside this workflow. A compare URL or a manual handoff is not a delivered pull request,
 so `deliver` does not offer one in its place. It never switches, pushes, or publishes your source
-branch, bypasses the host policy, merges to work around it, or uses another transport.
+branch, bypasses the host policy, merges to work around it, or uses a transport it does not name here.
+
+##### Publishing through a T3 Code publication thread
+
+On T3 Code the allowed pull-request tool cannot name a head branch, so the check above would stop
+the run. A top-level, interactive run that is not hidden gets one alternative instead. Before any
+change, `deliver` asks once: publish through one new top-level T3 Code thread bound to the delivery
+worktree, or stop. Declining, not answering, or a non-interactive run takes the stop.
+
+If you agree:
+
+- A new top-level thread named `Publish <branch>` appears next to your session. It only creates the
+  pull request from the delivery branch. If your runtime mode asks for approval, the prompt appears
+  in that thread.
+- `deliver` checks that the thread is bound to the delivery worktree before it sends its one
+  instruction, then waits at most 15 minutes.
+- The pull request is created with the placeholder title `Pending description` and body
+  `Description pending.`. `deliver` then verifies head branch, base, head commit and draft state,
+  sets the real title and body once, and reads them back. If any check fails, the report says so
+  with the pull request URL and result `unverified`, and the placeholder text may stay visible.
+  Nothing is retried, and no second thread is launched.
+- The delivery worktree is withdrawn only after the thread is confirmed idle. The thread is settled
+  when the host allows it, otherwise the report asks you to archive it.
+
+The path stops with the usual report, and does not ask, when the run is hidden, delegated (autopilot,
+chain, or a sub-agent) or unattended, or when a tool it needs is missing: the thread launcher,
+`t3_thread_send`, `t3_thread_wait`, `t3_thread_read`, `t3_thread_interrupt`, or the pull-request
+tools `pull_request_list`, `pull_request_read` and `pull_request_update`. It also stops when an open pull request already exists for the delivery branch: this
+transport never reuses one. When your checkout is clean and `deliver` would publish commits that already
+exist, it stops with one notice before any change: that route has no T3 Code publication path.
+
+Do not continue a publication thread that the report names as live, `unverified`, or not
+confirmed idle, and stop it before you run `/effective-flow cleanup`. The thread is a full agent
+with access to the worktree.
 
 The check cannot prove a write permission it never exercises, and it sees a host restriction only
 when the host's instructions, tool policy, or runtime information state it. A restriction it cannot
@@ -668,8 +703,32 @@ criterion of the issue is covered in the merged pull request's title or body, or
 `## Test results` section of an archived plan that the merged pull request carries for that issue;
 otherwise it reports `incomplete` or `undetermined` and offers nothing. A recorded result that
 contradicts a criterion makes the issue `incomplete`, whatever the title or body says. Nothing is closed automatically, and these pull
-requests never added an in-progress label, so none is removed. A pull request created before this
-was added, or recovered by a direct `pr` run after a failed finish, stays legacy.
+requests never added an in-progress label, so none is removed. A pull request without any receipt
+is observed through the helper's receipt-less reference read instead: it finds the issues the pull
+request closes or references (`Closes #N`, `Refs #N`, GitHub's own links for a default-branch base,
+or an archived plan's `**Issue:**` header) when the author has write permission, and an
+already-merged one can re-enter observer-only mode on that result. An open issue that states no
+acceptance criteria can still be assessed from the merged diff by one read-only reviewer and offered
+as "assessed from the diff; the issue states no acceptance criteria". Both paths are confirmation-only
+and their limits are in [Remote tracker](./remote-tracker.md#interplay-with-issue-driven-tools).
+
+**Tick & close.** An issue whose only open point is its own unticked task-list entries stays
+`incomplete`, and nothing is offered for it, unless a review already vouched for every one of its
+criteria. In an interactive run the gate then poses a separate `Tick & close` question before the
+`Issue done` one. It lists each such issue with its criteria – ordinal, short key, the criterion
+text and the review that covers it – and asks once for the whole run. `Tick and set to done` ticks
+exactly the listed criteria through a hash-guarded body update and closes each issue that a fresh
+re-read still finds complete; `Leave open` ticks and closes nothing. The offer needs a forge issue
+and the issue-update, issue-close, review-read and collaborator-permission capabilities, and a
+`/effective-flow review <PR>` on the final head before the gate: on GitHub a submitted review by a
+writer on the merged head whose acceptance summary marks every criterion `complete` and none
+`incomplete` or `undetermined`. Without such a review the report suggests running the review first;
+in hidden mode, where a review publishes no summary, it notes the offer as unavailable instead, and
+on a `tea`-backed forge the offer is unavailable. In hidden mode, a qualifying review published by
+another run still makes the issue eligible. A stale body, or an issue that is no longer
+complete on revalidation, ticks and closes nothing for that issue. A non-interactive run poses
+nothing and reports the recommendation. See the [remote tracker](remote-tracker.md) guide for the
+details.
 
 **What it never does:** It never reviews. It produces no findings of its own, never approves a pull
 request or submits a "request changes" review, never rewrites history (no amend, rebase, squash, or
@@ -682,8 +741,8 @@ delegated to a dedicated resolver worker. The gate itself only ever writes that 
 pushes it.
 
 It also never force-closes a linked issue and never treats PR prose as a substitute for a valid
-lifecycle receipt. A transition you confirmed after a `complete` assessment verdict is not a forced
-close and is the one authorized path: the gate closes nothing on its own authority, nothing at all in
+lifecycle receipt. A transition you confirmed after a `complete` assessment verdict, or after the
+`Tick & close` question, is not a forced close and is the one authorized path: the gate closes nothing on its own authority, nothing at all in
 a non-interactive run, and nothing for an issue whose verdict was `incomplete` or `undetermined`. A
 missing, malformed, duplicated, or mismatched receipt leaves the merge result unchanged and
 authorizes no tracker access. Post-merge tracker failure likewise cannot roll back a
@@ -969,6 +1028,17 @@ active. The notice only informs: it changes no gate decision, and it is not a me
 session. A run releases its marker when it ends, except when it returns a question to you or
 suspends, so a waiting run stays visible. [`cleanup`](tools-setup.md#effective-flow-cleanup) removes
 a marker only when its run's wisdom file is gone.
+
+#### A long combined gate run by the top-level session
+
+Where the host supports it (the feature is dormant until a host is qualified), a worker does not
+run a long combined gate such as a full test suite inside its own turn. It hands the command back
+unrun, and the session you started runs and awaits it once per round, recording it as an owned run
+below `.effective-flow/command-runs/` ([`cleanup`](tools-setup.md#effective-flow-cleanup) lists and
+prunes these records). A delegated gate run that cannot wait itself stops with a `SUSPENDED
+deferred-gate` return and continues when the session re-dispatches it with the result. No record
+identifier, token, path or log text reaches the pull request. On any other host the workers run the
+gate as before.
 
 #### A failing check on a behind head
 

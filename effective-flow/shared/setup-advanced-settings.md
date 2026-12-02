@@ -24,6 +24,12 @@ schema in `effective-flow setup`, and the current config value or default as the
 9. `mergeGate` – the **merge gate** of `effective-flow merge-gate`, asked as its own block together with `iterate.reviewFixValidation`: see below.
 10. `executionProfiles`: the field-pilot opt-in `executionProfiles.fast.enabled` (strict Boolean) and its confirmed baseline-start and resume actions, owned by the fragment below; activation is automatic in `effective-flow build`, `effective-flow refactor`, and `effective-flow fix`. Profile and Express never ask this block and preserve an existing value.
 
+11. `validation`: `validation.capacityWaitBudgetMinutes` (non-negative integer minutes, default
+    `120`, `0` = no automatic retry) — how long a run keeps retrying a validation command that the
+    execution environment refused to start for temporary lack of capacity, counted from the first
+    refusal. Accept only a non-negative integer; on other input ask again or keep the default and
+    report that.
+
 **Load on demand:** Read `shared/setup-execution-profiles.md`, when the user chose the advanced settings and block 10 (`executionProfiles`) is being asked.
 
 Anyone who wants the former "fast solo workflow" sets, for example, `review.profile: fast`,

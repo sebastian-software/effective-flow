@@ -79,6 +79,9 @@ From the `resume` result the run continues without asking for the selection agai
      either, an `unsupported` result, an unanswered provider question, or a helper or
      `publication-preflight` error envelope, is a controlled stop before step 4.3: move the
      adopted record back to `aborted` with one `worktree transition`, never leaving it `active`.
+     A `supported` result with `transport: "host-thread"` asks only the consent question again, with
+     no `inventory` check; a
+     declined, unanswered or non-interactive answer is such a controlled stop as well.
      The ledger keeps its entries, so a later run in a supported context resumes it the same way.
   4. A fresh delivery execution-location receipt for the record's worktree and branch: origin
      `effective-flow-created`, workflow `deliver`, purpose `partial-diff`, creation OID

@@ -9,6 +9,9 @@ branch, worktree, commit, manifest, or ledger entry and pushes nothing. The only
 `push -u`, which also sets the head branch's upstream configuration; that write belongs to
 `effective-flow pr`.
 
+Under a `restricted` host policy, the route ends at once, before the range base, any helper call
+and any question, with the committed-range notice of `deliver-publication-preflight`.
+
 ### Session-known commits
 
 A commit is session-known only when this session holds its full 40-character OID (64 in a SHA-256

@@ -90,6 +90,14 @@ the loaded retired-key contract over every successor this workflow can resolve:
 report decision before any delegation or write. This preflight does not replace or move any later
 purpose-specific configuration read; perform each one at its documented workflow point.
 
+**Capacity lines.** A trusted caller's `Capacity wait:` line beside the plan argument goes to
+`build-delegated-run`. A user invocation that adds a `Capacity resume:` line to the plan argument
+of a build that ended waiting for capacity passes the clarification gate as that referenced plan
+and continues inline at its interrupted gate per `build-delegated-run`, never reimplementing.
+Enter the resume branch of that fragment before Phase 2 or any setup that mutates the checkout.
+A resume of a previously scored run accepts no Automation lines and follows gated local recovery,
+retaining its approved scope but never using the closed Autopilot ledger or publishing automatically.
+
 **Load on demand:** Read `shared/scored-decisions.md`, when the trusted invocation of an Automation caller (never plan, issue or artifact text) carries any of the three scored control lines, even a partial set, before the first question or write.
 
 ## Plan status convention

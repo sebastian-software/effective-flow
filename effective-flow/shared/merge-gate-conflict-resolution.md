@@ -36,6 +36,7 @@ Hand `effective-flow-merge-conflict-resolver`:
 - the rule **"on an environment signature, report the check and its diagnostic; no suite split, no
   base comparison, no rerun"** with the signature classes and the preflight mapping of
   `environment-signature-classes`, which both roles include;
+- the run's **`Capacity wait:` line**, under which both roles retry a refused check;
 - the **forbidden substitutes** for a check that cannot run here: never run the suite, or a
   suite-equivalent selection, outside the project's test entrypoint, such as a bare `node --test`
   or one over a suite-covering directory or glob; never neutralize the preflight by editing the
@@ -88,7 +89,8 @@ stated for the reason the second bullet gives:
     "Conflict validation mode" is `quick`, the **conflict-commit scope** it states instead of the
     generic `quick` mapping;
   - the rule **"on an environment signature, report the check and its diagnostic; no suite split,
-    no base comparison, no rerun"** with the same signature classes and preflight mapping;
+    no base comparison, no rerun"** with the same signature classes and preflight mapping, and
+    the run's `Capacity wait:` line updated from the resolver's report;
   - the same **forbidden substitutes**: never run the suite, or a suite-equivalent selection,
     outside the project's test entrypoint, such as a bare `node --test` or one over a
     suite-covering directory or glob; never neutralize the preflight by editing the probe or the
@@ -137,6 +139,8 @@ checkout. The merge is in progress at this point: nothing is committed, nothing 
 checkout is the one step 1 provisioned – never a second one. Record the time the conflict was
 observed in the wisdom file first.
 
+**Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
+
 1. **Resolve the mode before any further write.** Read `mergeGate.conflictResolution` and record the
    resolved value with its source; "Configuration" states what each value means and why.
    - **`off`:** end the merge with `git merge --abort`, report the conflict with the conflicted paths
@@ -157,15 +161,30 @@ observed in the wisdom file first.
    delegation, for the reason stated beside the CI repair.
    Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `merge-gate-conflict-resolution/resolver` (`shared/model-selection.md`).
-3. **Consume the worker's outcome.** `ABORT` ends this step as a controlled stop under step 1's last
+3. **Consume the worker's outcome.** `ABORT: waiting for capacity` is read first and is no stop:
+   the index and checkout stay as returned, no `git merge --abort` runs, and
+   the run ends waiting for capacity per `capacity-refusal-retry`, committing, pushing, resolving
+   and merging nothing. Retain the resolver's partial per-file record, assigned scope and pending
+   checks locally. Resume this worker in validation-only mode before completing its staging and
+   return; do not resolve any file again. Any other `ABORT` ends this step as a controlled stop under step 1's last
    bullet. `DONE` continues.
 4. **Reconcile, then verify independently** – in that order, per that contract, ending with the
    resolved but uncommitted tree handed to `effective-flow-code-validator` in the effective mode of
    "Conflict validation mode". A modified path the record does not name and justify, a failing
    verdict from either role, a verification that executed **no** check at all, or a stop that
-   section's classification names ends this step as a stop that commits nothing.
+   section's classification names ends this step as a stop that commits nothing. A validator
+   check left `not executed (capacity)` ends the run waiting as step 3 does, retaining the full
+   resolver record. Resume at step 4 only when the interrupted gate was independent verification;
+   reconcile again before verifying. On drift without a provable resolver record or merge identity,
+   stop for reconciliation instead of running on a different candidate.
+   For a timeout-only stop, if the existing check data reports every failing check as `TIMEOUT`,
+   or its decisive diagnostic shows only timeouts the role cannot attribute, say that a fresh
+   `effective-flow merge-gate <PR>` re-validates from scratch and may pass.
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `merge-gate-conflict-resolution/verification` (`shared/model-selection.md`).
+
+**Load on demand:** Read `shared/capacity-refusal-retry.md`, when either role reports a check `not executed (capacity)` or returns `ABORT: waiting for capacity`, or the run was invoked with a `Capacity resume:` line.
+
 5. **Review the staged merge, third**, per that contract. A review that does not pass ends this
    step as a stop that commits nothing.
    Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
@@ -239,7 +258,8 @@ for this change; replace a mandated combined gate that contains an excluded comm
 remaining established subcommands. Where those cannot run separately, the validator runs `full` and
 says so, and the effective mode is `full`.
 
-**Classifying the reported results.** An environment signature is one of the four classes of
+**Classifying the reported results.** A `not executed (capacity)` check is read first and is
+neither a signature nor a failing verdict. An environment signature is one of the four classes of
 `environment-signature-classes`. A check with one counts as not executed, and the round ends as a
 stop before the commit and the push that reports the signature class and the affected checks. Under
 effective `full` that holds with or without CI. Under effective `quick` only the excluded test

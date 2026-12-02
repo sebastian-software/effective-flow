@@ -544,7 +544,7 @@ or cleanup-failed; anything else is reported. Report a `cleanup-in-progress` rec
 `unrecorded` worktree as its own entry with path and branch: `effective-flow cleanup` cannot remove it,
 and manual reconciliation is required. Set a record left `active` once with `worktree transition`
 – a `base-validation` record to `cleanup-ready`, any other to `aborted` after a controlled stop,
-otherwise to `failed` – and report only a call that is not `ok`. Every self-check call passes `"executionRoot":"<RUNTIME_STATE_ROOT>"`, since the run's own
+otherwise to `failed`; a run waiting for capacity leaves its retained record `active` and reports it – and report only a call that is not `ok`. Every self-check call passes `"executionRoot":"<RUNTIME_STATE_ROOT>"`, since the run's own
 worktree may already be withdrawn. The self-check never removes or claims a worktree and never creates or backfills a record.
 
 2. Read the deferred `worktree-integration` fragment now – a mandatory load before any worktree
@@ -564,6 +564,8 @@ Start in parallel with the verified execution-location receipt:
 2. `effective-flow-test-writer` – run only the existing tests and document the result; write no new tests in this phase.
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `maintain/baseline-tests` (`shared/model-selection.md`).
+
+**Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
 Wait for both baseline workers to finish and preserve both diagnostics before deciding whether the
 baseline is green. Document the complete baseline. If either result is already red (build/tests
@@ -648,6 +650,8 @@ Only if code was adapted for breaking changes in phase 3:
 Pure dependency bumps without code adaptation need no reviewer pass; note that briefly.
 
 ### Phase 5: Report and completion
+
+**Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
 1. Run `effective-flow-code-validator` one last time as a final check.
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).

@@ -255,12 +255,26 @@ environment preflight carries a signature only where its failed check is `git-ch
 version control unavailable; any other failed preflight check, such as loopback, sandbox or
 temporary space, is a failing check, reported `FAILED` and never skipped.
 
+**Capacity refusal.** A check is `not executed (capacity)` only when documented, structured
+launch metadata from the execution environment identifies the exact attempt and attests that the
+command never started because of temporary lack of capacity. Diagnostic text alone is not proof.
+A bare exit status, such as 75 under the common `EX_TEMPFAIL`
+convention, output from the project after launch, an unknown launch status and the four classes
+above are none, and keep their handling. A capacity refusal is no signature and no failure, also
+where the environment-signature rule is off.
+
+**Load on demand:** Read `shared/capacity-refusal-retry.md`, when a check is classified `not executed (capacity)`.
+
 **Build's handoff names no preflight mapping.** A handoff that names the signature classes without
 the preflight mapping, as the `build` workflow's does, is no handed rule for the Precedence
 paragraph of `validation-environment-unsupported`: that fragment's trigger, permitted evidence and
 result `SKIPPED (environment: <prerequisite id>)` apply unchanged to a stopped preflight.
 
 **Load on demand:** Read `shared/build-failure-attribution.md`, when the handoff carries the line `Failure attribution: base-ci-then-local`.
+
+**Load on demand:** Read `shared/deferred-gate-return.md`, when the handoff carries `Deferred gate: top-level`.
+
+**Load on demand:** Read `shared/classify-only-validation.md`, when the handoff carries the line `Validation scope: classify-only`.
 
 **Load on demand:** Read `shared/validation-environment-unsupported.md`, when the project's test entrypoint stopped at its own environment preflight with a report naming a failed check, or a check reported version control unavailable.
 
@@ -280,6 +294,8 @@ Return, in project-routing order:
 - terminal states, decisive diagnostics, and warnings, plus each failure's `attribution:`
   annotation under a `Failure attribution:` line;
 - validation-generated working-tree changes and skipped prerequisites;
+- each `not executed (capacity)` check with its `Capacity refusal:` line, and the current
+  `Capacity wait:` line;
 - one honest overall result and the evidence gaps that remain.
 
 Do not fix findings unless the calling workflow separately authorizes and delegates a change.

@@ -41,7 +41,9 @@ reachable path to per-operation documentation.
 
 The transition this operation performs is offered only after an evidence-backed completion assessment
 and an explicit operator confirmation in a gated run. It is never a force-close, never runs
-unattended, and never substitutes for a linked issue's own auto-close.
+unattended, and never substitutes for a linked issue's own auto-close. An offer that rests on a
+helper fallback association instead of a receipt, or on a `judged` verdict, is the same
+confirmation-only offer and authorizes nothing more.
 
 **Forgejo limitation:** `issue-close` rides the same probed `tea api … --method PATCH` transport as
 `issue-comment-update`, so a `tea` built without `--include` reports it `UNSUPPORTED_CAPABILITY`

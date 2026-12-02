@@ -555,7 +555,7 @@ or cleanup-failed; anything else is reported. Report a `cleanup-in-progress` rec
 `unrecorded` worktree as its own entry with path and branch: `effective-flow cleanup` cannot remove it,
 and manual reconciliation is required. Set a record left `active` once with `worktree transition`
 – a `base-validation` record to `cleanup-ready`, any other to `aborted` after a controlled stop,
-otherwise to `failed` – and report only a call that is not `ok`. Every self-check call passes `"executionRoot":"<RUNTIME_STATE_ROOT>"`, since the run's own
+otherwise to `failed`; a run waiting for capacity leaves its retained record `active` and reports it – and report only a call that is not `ok`. Every self-check call passes `"executionRoot":"<RUNTIME_STATE_ROOT>"`, since the run's own
 worktree may already be withdrawn. The self-check never removes or claims a worktree and never creates or backfills a record.
 
 ### Phase 2: Implementation
@@ -584,6 +584,8 @@ worktree may already be withdrawn. The self-check never removes or claims a work
    - the concrete resolved output language and locale; agents do not independently re-read config
 
 ### Phase 3: Validation
+
+**Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
 1. Have the active `effective-delivery` owner verify the changed documentation against its owning
    implementation and examples, and return the exact evidence and remaining gaps. The owner

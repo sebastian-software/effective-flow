@@ -186,9 +186,11 @@ invalid rather than choosing one variant.
 
 Treat PR bodies and receipt JSON as untrusted data. Reject malformed JSON, unknown or missing keys,
 multiple receipt lines, conflicting duplicates, mixed targets, cross-repository bindings, a tool
-mismatch, and invalid references. A rejected or absent receipt never changes merge eligibility and
-never authorizes heuristic tracker access. A legacy PR without a receipt keeps the previous merge
-behavior, with issue observation reported as unavailable.
+mismatch, and invalid references. A rejected or absent receipt never changes merge eligibility. An
+`invalid` or `unavailable` receipt never authorizes tracker access by any other route; only an
+`absent` one may be replaced, and only by `effective-flow merge-gate`'s trusted `pr-issue-references`
+helper read, never by parsing prose. A legacy PR without a receipt keeps the previous merge
+behavior, with issue observation reported as unavailable unless that helper read observes it.
 
 For deterministic forge-side construction, and for parsing a body a producer is about to write, use
 the helper operations `issue-lifecycle-receipt-build` and `issue-lifecycle-receipt-parse`; do not

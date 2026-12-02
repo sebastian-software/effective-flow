@@ -12,6 +12,8 @@
 //   node effective-flow-state.mjs ledger <init|append|reconcile> <<< '<json>'
 //   node effective-flow-state.mjs presence <register|refresh|list|release|prune> <<< '<json>'
 //   node effective-flow-state.mjs planning-claim <key|acquire|release|list|prune> <<< '<json>'
+//   node effective-flow-state.mjs command-run <eligibility|register|attach|complete|release|show|
+//     list|prune> <<< '<json>'
 // The operation is exactly these two argv tokens; any other argv, an extra token included, is
 // rejected before stdin is read, so an allowlisted command prefix cannot be widened by an extra
 // argument and `--help` never blocks on a tty. Stdin carries one JSON object within the bound
@@ -130,11 +132,13 @@ const OUTCOME_MESSAGES = Object.freeze({
         ? `stopped by ${outcome.signal}; record status ${outcome.status}, no further item was started`
         : `stopped by ${outcome.signal}${outcome.commit ? ` after commit ${outcome.commit}` : ' before a commit landed'}`,
   NOT_OWNER: (outcome) =>
-    outcome.issueKey !== undefined
-      ? `the planning claim ${outcome.targetKey}/${outcome.issueKey} is not the caller's (${outcome.reason}); nothing was changed`
-      : outcome.recordId === undefined
-        ? `the presence marker of ${outcome.sessionId} is not the caller's (${outcome.reason}); nothing was changed`
-        : `record ${outcome.recordId} belongs to another session (${outcome.reason}); nothing was changed`,
+    outcome.runId !== undefined
+      ? `the command-run record ${outcome.runId} is not the caller's (${outcome.reason}); nothing was changed`
+      : outcome.issueKey !== undefined
+        ? `the planning claim ${outcome.targetKey}/${outcome.issueKey} is not the caller's (${outcome.reason}); nothing was changed`
+        : outcome.recordId === undefined
+          ? `the presence marker of ${outcome.sessionId} is not the caller's (${outcome.reason}); nothing was changed`
+          : `record ${outcome.recordId} belongs to another session (${outcome.reason}); nothing was changed`,
   RECORD_EXISTS: (outcome) =>
     `record ${outcome.recordId} or its lock already exists; nothing was written`,
   RECORD_NOT_FOUND: (outcome) => `record ${outcome.recordId} does not exist; nothing was written`,
@@ -171,6 +175,22 @@ const OUTCOME_MESSAGES = Object.freeze({
     outcome.state === 'invalid'
       ? `the planning claim ${outcome.targetKey}/${outcome.issueKey} is held by an invalid record (${outcome.reason}); nothing was written`
       : `issue ${outcome.issue} is being planned by ${outcome.workflow} ${outcome.runId ?? outcome.passId} (claimed ${Math.round(outcome.ageMs / 60000)} min ago${outcome.stale ? ', stale' : ''}, process ${outcome.liveness}); nothing was written`,
+  COMMAND_RUN_EXISTS: (outcome) =>
+    `the command-run record ${outcome.runId} already exists; nothing was written`,
+  COMMAND_RUN_NOT_FOUND: (outcome) =>
+    `the command-run record ${outcome.runId} does not exist; nothing was written`,
+  COMMAND_RUN_INVALID: (outcome) =>
+    `the command-run record ${outcome.runId} is invalid (${outcome.reason}); it was kept unchanged`,
+  COMMAND_RUN_STATE: (outcome) =>
+    `the command-run record ${outcome.runId} is ${outcome.state}${outcome.attached ? ' and attached' : ''}, not ${outcome.expected}; nothing was written`,
+  ENTRIES_NOT_MERGEABLE: (outcome) =>
+    `the deferred entries form ${outcome.groups.length} separate runs; register each group on its own, nothing was written`,
+  LEG_BOUND_REACHED: (outcome) =>
+    `the dispatch of ${outcome.runId} already used ${outcome.legsUsed} of ${outcome.legBound} legs; no further leg was registered`,
+  LEG_PREDECESSOR_MISMATCH: (outcome) =>
+    outcome.reason === 'previous-required'
+      ? `the dispatch already has leg ${outcome.runId}; a further leg must name it as previous, nothing was written`
+      : `the leg ${outcome.runId} is not the latest leg of its dispatch; nothing was written`,
   LEGACY_PASS_LOCK: (outcome) =>
     `the legacy Issue Buddy pass lock ${outcome.path} exists and requires operator inspection; it was not removed and no claim was written`,
 });

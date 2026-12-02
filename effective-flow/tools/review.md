@@ -608,6 +608,8 @@ Write all results to the wisdom file under `## Design decisions` with sub-sectio
 
 #### Phase 2b: Technical validation
 
+**Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
+
 1. Observe `review.validation`:
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `review/technical-validation` (`shared/model-selection.md`).

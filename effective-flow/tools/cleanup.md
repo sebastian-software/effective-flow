@@ -526,7 +526,8 @@ If the project has an `AGENTS.md`, read it before cleaning up and follow its gui
   marker removed by `presence prune`, a confirmed autopilot run ledger removed by
   `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed
   Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by
-  `trusted-prune` and a confirmed finished triage report removed by `report-prune`; no other active
+  `trusted-prune`, a confirmed finished triage report removed by `report-prune` and a confirmed
+  ended gate-run record with its log removed by `command-run prune`; no other active
   runtime file is a cleanup target. The one current runtime-state
   rewrite is a confirmed open pilot reservation, which `abandon-reservation` finalizes as
   `abandoned` instead of deleting it.
@@ -604,6 +605,8 @@ the fragment below.
 
 **Load on demand:** Read `shared/cleanup-triage-reports.md`, when Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/triage/reports/`.
 
+**Load on demand:** Read `shared/cleanup-command-runs.md`, when Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/command-runs/`.
+
 ## Workflow
 
 `cleanup plan` and `cleanup apply` are the helper operations of this tool, in the call shape of the
@@ -679,6 +682,8 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    `cleanup-pilot-reservations` defines.
    **Triage reports:** when `.effective-flow/triage/reports/` exists, inventory them as
    `cleanup-triage-reports` defines.
+   **Command runs:** when `.effective-flow/command-runs/` exists, inventory, list, confirm and prune
+   its records with their log sizes as `cleanup-command-runs` defines; never stop a process.
 5. Capture the existing legacy remnants in the project root:
    - **Runtime directories and legacy `config.json`:** the plan's `legacy:` and `config:` items,
      ready or blocked.
@@ -1000,8 +1005,8 @@ report that found neither matches no row.
 - Preserve the active `.effective-flow/` directory and all unrelated runtime state. Mutate below
   it only for the explicitly confirmed carry-over copies, migration and `cleanup apply` above, a
   confirmed stale diff-baseline discard, a confirmed `presence prune`, or a confirmed
-  `ledger-prune`, a confirmed `planning-claim prune`, `pass-prune`, `trusted-prune` or
-  `report-prune`, always
+  `ledger-prune`, a confirmed `planning-claim prune`, `pass-prune`, `trusted-prune`,
+  `report-prune` or `command-run prune`, always
   through runtime-state safety, or a confirmed `abandon-reservation`, which guards itself. Remove a presence marker only through `presence prune`. Remove an
   autopilot ledger only through `ledger-prune`. Remove a planning claim only through
   `planning-claim prune`, a pass record only through `pass-prune` (never `pass-close`) and
