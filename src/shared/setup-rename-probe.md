@@ -1,6 +1,7 @@
 ## Session-rename probe
 
-This fragment is loaded only when the Step 7 `Rename path` question was answered `Yes`.
+This fragment is loaded only when Step 7 performs the approved rename check: its `Rename path`
+question was answered `Yes`, after any approved `CLAUDE.md` write.
 
 **Detect the host** from explicit running-environment context first. Three hosts have an established
 rename path today: **T3 Code** exposes the host's `t3_thread_update` operation (via its `t3-code` MCP
@@ -10,7 +11,7 @@ identified host's path below; tool visibility alone is not host proof. Where a h
 until they are loaded by their exact name, load the named operation first — an unlisted tool is not
 an absent capability, and only a refusal or an error from the call itself is a failed probe. Plain
 Codex CLI has no automatic path in this scope. On any other host, say plainly that no path is
-established, that runs therefore keep suggesting a title, and end Step 7. Never invent a mechanism,
+established, that runs therefore keep suggesting a title, and end the rename check. Never invent a mechanism,
 discover a substitute, or probe a host for one.
 
 ### T3 Code: the current-thread capability needs no installation

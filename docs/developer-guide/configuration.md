@@ -305,7 +305,8 @@ read-only Git queries. A consumer fails closed when the script cannot run or ret
 envelope, and never falls back to reading the configuration through prose. `/effective-flow setup`
 is the only workflow that creates or updates the ADR and marker, normalizes `.gitignore`, writes the
 `info/exclude` line or the local hidden configuration, offers the one-line `CLAUDE.md` that imports
-`AGENTS.md`, or migrates a legacy config. Readers with no ADR
+`AGENTS.md` (in its optional-decisions step, together with the session-rename check, before it
+reports completion), or migrates a legacy config. Readers with no ADR
 may consume legacy values for the current run and direct the user to setup; they do not perform
 migration themselves.
 

@@ -38,9 +38,10 @@ const renderConfig = {
   knownTools: new Set(toolNames),
   knownAgents: new Set(agentNames),
 };
-const allowlistStep = setup.slice(
-  setup.indexOf('### Allowlist step (Claude Code only)'),
-  setup.indexOf('### Step 7:'),
+const allowlistStep = boundedSlice(
+  setup,
+  '### Allowlist step (Claude Code only)',
+  '### Step 7: Optional decisions',
 );
 
 // Invariant: the rules are written only after a preview and an explicit answer in the

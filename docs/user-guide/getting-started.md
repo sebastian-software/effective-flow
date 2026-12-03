@@ -288,6 +288,11 @@ directory, which is ignored through Git's `info/exclude`. Branch names, commits,
 forge comments do not mention Effective Flow. See
 [Hidden mode](configuration.md#hidden-mode) for what changes.
 
+After the configuration write, setup asks its optional questions, the `CLAUDE.md` import and the
+session-rename check, together and waits for your answers; a reply that ignores them counts as
+`No`. Hidden mode asks only the rename check, and a non-interactive run skips both and reports them.
+See [Optional questions](tools-setup.md#optional-questions).
+
 The tracker choice governs work that already has an issue reference. A natural-language
 `/effective-flow plan "…"` call still writes a local plan under `plan.dir`; choosing a forge or
 external profile does not automatically create a remote issue for it. See

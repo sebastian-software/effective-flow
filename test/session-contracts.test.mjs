@@ -874,7 +874,7 @@ test('the Claude Code section renames the calling session by sentinel and never 
 
 // Invariant: setup's Desktop probe is one id-free, non-retrying call and installs no hook path.
 test('setup probes the Desktop capability directly without reinstalling the retired hook path', () => {
-  // The probe sits behind the Step 7 `Rename path` Yes answer in `setup-rename-probe`.
+  // The probe sits behind Step 7's approved `Rename path` choice in `setup-rename-probe`.
   const probe = source('src/shared/setup-rename-probe.md');
   const desktop = section(
     probe,
@@ -957,7 +957,7 @@ test('setup reports T3 execution details only after an actual invocation', () =>
 
 test('setup No and a failed probe never persistently disable later rename attempts', () => {
   const setup = source('src/tools/setup.md');
-  const step = section(setup, '### Step 7: Session rename capability (optional)', '\n### Step 8');
+  const step = section(setup, '### Step 7: Optional decisions', '\n### Step 8');
   const contract = prose(step);
   const probe = source('src/shared/setup-rename-probe.md');
   const desktopStep = prose(
@@ -970,7 +970,10 @@ test('setup No and a failed probe never persistently disable later rename attemp
   const claudeStep = prose(
     section(probe, '### Claude Code: the native capability needs no installation', '\n### '),
   );
-  const askBlock = step.match(/```ask\n([\s\S]*?)\n```/);
+  // Step 7 also holds the CLAUDE.md fence, so the capability question is found by its header.
+  const askBlock = [...step.matchAll(/```ask\n([\s\S]*?)\n```/g)].find((match) =>
+    /^header: Rename path$/m.test(match[1]),
+  );
   assert.ok(askBlock, 'missing the Step 7 capability-check question');
   // The No branch and its call-local guarantee stay in the core; only the Yes branch is deferred.
   assert.doesNotMatch(step, /\*\*detect the harness\*\* from the running environment/i);
@@ -979,7 +982,7 @@ test('setup No and a failed probe never persistently disable later rename attemp
     prose(askBlock[1]),
     near('label: No', 'Skip only this visible capability check', 300),
   );
-  assert.match(contract, near('not part of the configuration', 'declares no key', 200));
+  assert.match(contract, near('not part of the configuration', 'neither declares a key', 200));
   assert.match(
     contract,
     near(
@@ -1015,7 +1018,7 @@ test('the delivered setup guide keeps Desktop probe outcomes call-local', () => 
   const contract = prose(
     section(
       guide,
-      'After the configuration write, setup offers an optional session-rename capability step.',
+      'After the configuration write and the allow-rule step, setup asks its optional questions',
       '\n`setup` is the only repair path',
     ),
   );
@@ -1158,7 +1161,7 @@ test('setup probes the same native call the rename fragment defines', () => {
 
   assert.match(
     setup,
-    near('capability step of Step 7 writes no file', 'adds no configuration key', 180),
+    near('rename check of Step 7 writes no file', 'adds no configuration key', 180),
   );
   assert.match(setup, near('T3 Code uses', 'no `threadId` or `environmentId`', 180));
   assert.match(setup, near('fixed probe title', 'only the actual host result', 160));

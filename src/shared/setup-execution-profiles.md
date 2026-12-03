@@ -57,7 +57,8 @@ options:
 ### Generation actions
 
 Offer these actions only in this setup run. Guided offers them after Step 6 has finished without
-stopping and before Step 7. Targeted offers them only at its pilot action step after its write
+stopping, in this order: these generation actions, then the allowlist step, then Step 7 (optional
+decisions). Targeted offers them only at its pilot action step after its write
 step, and only when all of these hold:
 
 - the run is interactive;
