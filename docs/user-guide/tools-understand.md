@@ -157,6 +157,17 @@ undecided critical point stays a blocking open point: the plan is still written,
 `Revision required`, and the deep review is not offered. Unattended runs ask nothing: every
 collected point becomes a blocking open point.
 
+**Standard workflow fit:** When a requirement adopts a tool or service that prescribes its own
+workflow, or replaces an established one, the plan gains an optional `### Standard workflow fit`
+subsection (German `### Standard-Workflow-Abgleich`) that checks each acceptance criterion against
+that documented workflow, cites a source for every coverage claim, and names the smallest change
+for each gap. An optional addition that would materially expand the scope is offered to you in the
+decision round and defaults to staying outside the required scope; if you leave it undecided, or
+the run is unattended, it is recorded as excluded with a re-entry note under that subsection and
+never becomes an open point. Plans without such a tool carry no subsection. `plan-issue` writes the
+same subsection into its planning comment, and the deep review reports a missing subsection or an
+unsourced coverage claim.
+
 **Interplay:** A finished local plan is implemented later with `/effective-flow apply <plan file>`,
 which reads the plan's own `**Recommended workflow:**` field and routes to the matching
 implementation tool, so the routing decision is made once, at invocation time. Optionally,

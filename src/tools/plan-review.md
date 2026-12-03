@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep interactive review of one planning artifact: checks a local plan file or a delegated canonical issue-planning comment and maintains decisions directly in that same artifact."
-contextBudget: 523
+contextBudget: 532
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -191,6 +191,13 @@ design questions to `effective-product`, system and data-model architecture to
 `effective-delivery` is missing, the minimal generic fallback from the building block applies
 instead of a local full checklist.
 
+```lazy-include
+standard-workflow-fit
+when: the loaded artifact adopts a tool or service that prescribes its own workflow, or replaces an established workflow
+```
+
+Under that trigger, report the fragment's three Scope findings at their default severities.
+
 Split the reported findings into two groups (Effective Flow artifact handling):
 
 - **Directly incorporable:** a clear planning deficiency that can be corrected without a domain
@@ -232,6 +239,9 @@ After the user's answer:
   `## Open Points` when reading an existing file plan.
 - For "Decide later": add or update a precise entry in the artifact's open-points section with a
   re-entry note. An unresolved entry blocks implementation.
+- For a material addition under `standard-workflow-fit`, "Decide later" or no answer records its
+  exclusion and non-blocking re-entry note under `Standard workflow fit` instead, never an open
+  point.
 - Update the artifact's matching Plan-review section immediately.
 
 ### Phase 4: Persist through the artifact adapter

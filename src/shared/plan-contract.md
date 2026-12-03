@@ -26,6 +26,7 @@ use it consistently throughout the artifact:
 | Styling approach     | `### Styling-Ansatz`                                | `### Styling approach`                       |
 | Accessibility        | `### Barrierefreiheit`                              | `### Accessibility`                          |
 | Edge cases           | `### Randfälle`                                     | `### Edge cases`                             |
+| Workflow fit         | `### Standard-Workflow-Abgleich`                    | `### Standard workflow fit`                  |
 | Acceptance criteria  | `## Akzeptanzkriterien`                             | `## Acceptance criteria`                     |
 | Validation plan      | `## Validierungsplan`                               | `## Validation plan`                         |
 | Assumptions          | `## Annahmen und offene Punkte`                     | `## Assumptions and open points`             |

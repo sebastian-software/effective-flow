@@ -1345,6 +1345,54 @@ test('optional bilingual outcome headings preserve legacy lint results without a
   }
 });
 
+// Invariant: the optional `Standard workflow fit` subsection is accepted under its own plan
+// language and a heading of the other language makes the plan mixed, which publication-metadata
+// refuses as a language mismatch. No test iterates every mapping row, so this row has its own proof.
+test('the Standard workflow fit heading belongs to its own plan language and a crossed heading is mixed', async () => {
+  const fitEnglish = '### Standard workflow fit';
+  const fitGerman = '### Standard-Workflow-Abgleich';
+  for (const [plan, own, other, language] of [
+    [ENGLISH_PLAN, fitEnglish, fitGerman, 'en'],
+    // Publication accepts only a not-yet-implemented plan.
+    [GERMAN_PLAN.replace('Umgesetzt', 'Nicht umgesetzt'), fitGerman, fitEnglish, 'de'],
+  ]) {
+    // The subsection sits in the implementation details, before the acceptance criteria.
+    const anchor = language === 'en' ? '## Acceptance criteria' : '## Akzeptanzkriterien';
+    const withHeading = (heading) =>
+      plan.replace(anchor, `${heading}\n\n- Criterion: covered, see the tool guide.\n\n${anchor}`);
+    const withOwn = withHeading(own);
+    const withOther = withHeading(other);
+    assert.notEqual(withOwn, plan);
+    assert.deepEqual(classifyPlanText(withOwn), classifyPlanText(plan), own);
+    assert.equal(classifyPlanText(withOwn).language, language, own);
+    assert.equal(classifyPlanText(withOther).language, 'mixed', other);
+    // A fenced heading is example text and never decides the language.
+    assert.equal(classifyPlanText(`${plan}\n\`\`\`\n${other}\n\`\`\`\n`).language, language);
+
+    await withTempDirAsync(async (root) => {
+      const runner = async () => ({ status: 0, stdout: 'sha1\n', stderr: '' });
+      for (const [content, accepted] of [
+        [withOwn, true],
+        [withOther, false],
+      ]) {
+        write(root, 'docs/plan/fit.md', content);
+        const result = await executeOperation(
+          'publication-metadata',
+          {
+            cwd: root,
+            planDir: 'docs/plan',
+            files: ['docs/plan/fit.md'],
+            expectedLanguage: language,
+          },
+          { runner },
+        );
+        assert.equal(result.ok, accepted, JSON.stringify(result));
+        if (!accepted) assert.equal(result.error.code, 'PUBLICATION_METADATA_INVALID');
+      }
+    });
+  }
+});
+
 test('checkpoint-bearing plans use the unchanged closed lint CLI input and output contracts', () => {
   withTempDir((root) => {
     const relative = 'docs/plan/checkpoint.md';

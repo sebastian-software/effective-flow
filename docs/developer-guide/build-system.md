@@ -1915,7 +1915,7 @@ and directive syntax").
   `delegation-envelope-examples`, `diff-baseline`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
   `setup-hidden-mode`, `setup-guided-core-switches`, `setup-advanced-settings`,
   `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `adr-convention`, `plan-publication`,
-  `plan-pr-continuation`, `outcome-continuation`, `focus-follow-up`, `verification-evidence`,
+  `plan-pr-continuation`, `outcome-continuation`, `standard-workflow-fit`, `focus-follow-up`, `verification-evidence`,
   `build-failure-attribution`, `t3-delegation-transport` (dormant on every target until a spawn site or
   preflight names it, pointed to from `model-selection`).
   The load trigger (`when:`) sits
