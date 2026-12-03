@@ -7,7 +7,8 @@ exception clauses that override its own steps.
 
 A Targeted run poses no Visibility question and never runs Step 1, Step 2 items 1 and 3, Steps 4
 and 5 beyond the owning question of each touched key, Step 6 items 5 to 7 (marker, migration,
-`CLAUDE.md` fence), the allowlist step, or Step 7. It writes no root file and never repairs `.gitignore`,
+`CLAUDE.md` classification), the allowlist step, or Step 7 (the `CLAUDE.md` fence and the rename
+check). It writes no root file and never repairs `.gitignore`,
 `info/exclude`, the marker, or a `CLAUDE.md` import; those stay with the full setup.
 
 Resolve `language.chat` once at entry under the shared chat-language rule and never rebind it

@@ -552,16 +552,23 @@ test('the unresolved review report falls back to the workflow family for a non-s
   assert.match(report, /stem after its date \(or after the legacy `NNNN-` of an unmigrated name\)/);
 });
 
-// Step 6 item 7 offers a one-line `CLAUDE.md` that imports `AGENTS.md`. It is a numbered list
-// item, not a heading, so `section()` cannot cut it; `boundedSlice` stops at the `####` subsection
-// that follows, which means a renumbered or deleted item aborts loudly instead of letting Step 7's
-// own capability fence quietly satisfy every assertion below.
+// Step 6 item 7 classifies the one-line `CLAUDE.md` import offer and owns its write guards. It is a
+// numbered list item, not a heading, so `section()` cannot cut it; `boundedSlice` stops at the
+// `####` subsection that follows, which means a renumbered or deleted item aborts loudly instead of
+// letting Step 7's prose quietly satisfy every assertion below.
 function setupClaudeMdImportItem(setup) {
   return boundedSlice(
     setup,
-    '7. **Offer a `CLAUDE.md` that imports `AGENTS.md`.**',
+    '7. **Classify the `CLAUDE.md` import offer.**',
     '\n#### Rewriting a legacy',
   );
+}
+
+// Step 7 holds both optional decisions — the `CLAUDE.md` fence and the `Rename path` fence — and
+// the grouping, waiting and cannot-ask rules. Cut to Step 8 so a summary bullet cannot satisfy a
+// Step 7 rule.
+function setupOptionalDecisionsStep(setup) {
+  return boundedSlice(setup, '### Step 7: Optional decisions', '\n### Step 8: Summary');
 }
 
 // Step 6 item 5 sets the marker. Cut like item 7's above, by its own literal opener and item 6's,
@@ -571,18 +578,26 @@ function setupMarkerItem(setup) {
   return boundedSlice(setup, '5. **Set the AGENTS.md marker.**', '\n6. **Migration and untracking');
 }
 
-function setupClaudeMdImportAsk(item) {
-  const fences = [...item.matchAll(/```ask\n([\s\S]*?)\n```/g)];
-  assert.equal(fences.length, 1, 'Step 6 item 7 must carry exactly one ask fence');
-  return parseAskBlock(fences[0][1], { context: 'tools/setup.md Step 6 item 7' });
+// The `CLAUDE.md` fence lives in Step 7, never in the item that classifies its eligibility.
+function setupClaudeMdImportAsk(setup) {
+  assert.doesNotMatch(
+    setupClaudeMdImportItem(setup),
+    /```ask\n/,
+    'Step 6 item 7 only classifies; it must pose no question',
+  );
+  const fences = askContracts(setupOptionalDecisionsStep(setup), 'tools/setup.md Step 7').filter(
+    (ask) => ask.header === 'CLAUDE.md',
+  );
+  assert.equal(fences.length, 1, 'Step 7 must carry exactly one CLAUDE.md ask fence');
+  return fences[0];
 }
 
 // Invariant: the CLAUDE.md offer writes nothing but the single `@AGENTS.md` line, only on a yes,
 // and adds no configuration key.
 test('setup offers the CLAUDE.md import behind one ask fence that writes only @AGENTS.md', () => {
-  const item = setupClaudeMdImportItem(source('src/tools/setup.md'));
-  const contract = prose(item);
-  const ask = setupClaudeMdImportAsk(item);
+  const setup = source('src/tools/setup.md');
+  const contract = prose(setupClaudeMdImportItem(setup));
+  const ask = setupClaudeMdImportAsk(setup);
 
   assert.equal(ask.header, 'CLAUDE.md');
   assert.deepEqual(
@@ -610,9 +625,13 @@ test('setup offers the CLAUDE.md import behind one ask fence that writes only @A
     'declining must write nothing rather than fall back to some smaller edit',
   );
 
-  // Mirrors the Step 7 assertion of the same shape. Without it a later editor folds this item
+  // Stated once, in Step 7, for both optional decisions. Without it a later editor folds the offer
   // into the Step 5 blocks and the ADR grows a setting nothing reads.
-  assert.match(contract, near('not part of the configuration', 'declares no key', 200));
+  assert.match(
+    prose(setupOptionalDecisionsStep(setup)),
+    near('not part of the configuration', 'neither declares a key', 200),
+  );
+  assert.doesNotMatch(contract, /not part of the configuration/, 'stated once, in Step 7');
 });
 
 // Invariant: Profile, Express and Guided all pose the CLAUDE.md fence, and a run that cannot pose
@@ -621,9 +640,8 @@ test('setup offers the CLAUDE.md import behind one ask fence that writes only @A
 // root file at all, so it has no fence to pose.
 test('the CLAUDE.md import fence is posed in every full mode, Targeted skips it explicitly, and an unposable run writes nothing', () => {
   const setup = source('src/tools/setup.md');
-  const item = setupClaudeMdImportItem(setup);
-  const contract = prose(item);
-  const ask = setupClaudeMdImportAsk(item);
+  const contract = prose(setupOptionalDecisionsStep(setup));
+  const ask = setupClaudeMdImportAsk(setup);
 
   // The Targeted exception is stated where hidden mode's is: once at the top of Step 6, and again
   // beside the "unconditional" claim, so neither reads as covering every mode. The Step 6 rule is
@@ -640,8 +658,14 @@ test('the CLAUDE.md import fence is posed in every full mode, Targeted skips it 
     targetedRule,
     near('with the hidden local file as source', 'replaces item 4 after that item 3', 80),
   );
-  assert.match(contract, near('hidden mode and Targeted aside', 'which skip item 7', 10));
-  assert.match(contract, near('which skip item 7', 'as stated at the top of this step', 10));
+  // Hidden mode is excepted from the CLAUDE.md fence only; it still poses the rename fence.
+  assert.match(contract, near('Targeted aside', 'which never reaches this step', 10));
+  assert.match(
+    contract,
+    near('for the `CLAUDE\\.md` fence hidden mode', 'which skips Step 6 item 7', 10),
+  );
+  assert.match(contract, near('which skips Step 6 item 7', 'as stated at the top of Step 6', 10));
+  assert.doesNotMatch(contract, /hidden mode and Targeted aside/);
   // The fragment owns why Targeted has no fence to pose: it writes no root file at all.
   const targetedIntro = prose(
     boundedSlice(
@@ -676,8 +700,13 @@ test('the CLAUDE.md import fence is posed in every full mode, Targeted skips it 
 
   assert.match(
     contract,
-    /Profile, Express, and Guided all pose it/,
+    /Profile, Express, and Guided all pose each eligible fence/,
     'the source must explicitly pose the fence in all three setup modes',
+  );
+  assert.equal(
+    prose(setup).match(/deliberately unconditional/g)?.length,
+    1,
+    'the unconditional rationale is stated once, in Step 7, for both fences',
   );
   assert.doesNotMatch(
     contract,
@@ -685,16 +714,24 @@ test('the CLAUDE.md import fence is posed in every full mode, Targeted skips it 
     'nothing may restrict the fence to one setup mode',
   );
 
-  // The half that makes it a gate rather than a prompt: no answer is not a quiet yes, and it is
-  // not a quiet no that goes unreported either.
+  // The half that makes it a gate rather than a prompt: a run that cannot ask performs nothing and
+  // says so. "Unanswered" is deliberately not in that list any more: in Step 7 an unanswered choice
+  // is pending, not unposable, so the old cannot-ask wording must not come back for either choice.
+  for (const slice of [contract, prose(setupClaudeMdImportItem(setup))]) {
+    assert.doesNotMatch(
+      slice,
+      /unanswered, skipped, or non-interactive/,
+      'an unanswered optional choice is pending, never a cannot-ask outcome',
+    );
+  }
   assert.match(
     contract,
     near(
-      'unanswered, skipped, or non-interactive',
-      'writes nothing and reports that the fence could not be posed',
-      200,
+      'performs neither optional action',
+      'names each eligible choice it could not present',
+      120,
     ),
-    'a run that cannot pose the fence must write nothing and say so',
+    'a run that cannot pose the fences must perform nothing and say so',
   );
   assert.match(contract, /There is no silent default in any mode/);
 });
@@ -706,13 +743,13 @@ test('setup names every CLAUDE.md state the import offer can meet', () => {
 
   assert.match(
     contract,
-    /Absent → pose the fence below and create the file only on an affirmative answer/,
+    /Absent → eligible: Step 7 poses its fence and creates the file only on an affirmative answer/,
     'the absent state must reach the fence and write only on a yes',
   );
   assert.match(
     contract,
     near(
-      'A pure prose pointer → pose the fence below',
+      'A pure prose pointer → eligible: Step 7 poses its fence',
       'naming the exact line that would be replaced',
       120,
     ),
@@ -751,13 +788,13 @@ test('setup names every CLAUDE.md state the import offer can meet', () => {
 // fifth state recognises it, and its `AGENTS.md` conjunct is what keeps the marker exclusions in
 // the pointer predicate above doing their job — so the conjunct is pinned, not just the state.
 test('a half-completed CLAUDE.md conversion is resumable and reported as partial', () => {
-  const item = setupClaudeMdImportItem(source('src/tools/setup.md'));
-  const contract = prose(item);
-  const ask = setupClaudeMdImportAsk(item);
+  const setup = source('src/tools/setup.md');
+  const contract = prose(setupClaudeMdImportItem(setup));
+  const ask = setupClaudeMdImportAsk(setup);
 
   assert.match(
     contract,
-    /A pointer whose marker already lives in `AGENTS.md` → pose the fence below/,
+    /A pointer whose marker already lives in `AGENTS.md` → eligible: Step 7 poses its fence/,
     'the resumable state must reach the fence like the other two writable states',
   );
   assert.match(
@@ -850,7 +887,7 @@ test('the CLAUDE.md symlink hard stop is evaluated before the state classificati
     contract,
     'A symlink at the `CLAUDE.md` path is a hard stop',
     'Decide on the state item 5 observed',
-    'Absent → pose the fence below',
+    'Absent → eligible',
     'Content-bearing, or already importing → write nothing',
   );
 });
@@ -1062,7 +1099,7 @@ test('item 6 carries its outcome and item 7 declines to run on an incomplete mig
     boundedSlice(
       setup,
       '6. **Migration and untracking (migration case only).**',
-      '\n7. **Offer a `CLAUDE.md`',
+      '\n7. **Classify the `CLAUDE.md`',
     ),
   );
   const item7 = prose(setupClaudeMdImportItem(setup));
@@ -1116,7 +1153,7 @@ test('item 6 carries its outcome and item 7 declines to run on an incomplete mig
 
   // The gate has to reach the fence condition too, or a skipped item still reports itself as a run
   // whose fence could not be posed — a different outcome with a different next step.
-  const ask = setupClaudeMdImportAsk(setupClaudeMdImportItem(setup));
+  const ask = setupClaudeMdImportAsk(setup);
   assert.match(
     ask.when,
     /item 6 did not report an incomplete migration/,
@@ -1141,7 +1178,7 @@ test('Step 8 reports the CLAUDE.md import outcome and never contradicts the mark
 
   assert.match(
     summary,
-    /for Step 6 item 7/,
+    /for the `CLAUDE\.md` import \(Step 6 item 7, Step 7\)/,
     'Step 8 must report the outcome of the CLAUDE.md import offer',
   );
   for (const [pattern, outcome] of [
@@ -1162,8 +1199,18 @@ test('Step 8 reports the CLAUDE.md import outcome and never contradicts the mark
       /report the conversion as\s+half-completed rather than as written/,
       'a half-completed conversion',
     ],
-    [/the fence could not be\s+posed/, 'nothing written, fence unposable'],
     [/because the user declined/, 'nothing written, user declined'],
+    [/no longer matched the bytes item\s+5 left/, 'nothing written, file changed since item 5'],
+    [
+      /item 5's record or item 6's outcome was no longer available when Step 7 resumed/,
+      'nothing written, record lost before the resumed step',
+    ],
+    // A choice not presented or abandoned is reported once, by the Step 7 bullet both choices
+    // share; the CLAUDE.md bullet defers to it instead of keeping a second copy.
+    [
+      /a choice not presented or abandoned is reported by\s+the Step 7 bullet above/,
+      'the deferral to the shared Step 7 bullet',
+    ],
     [/added no configuration key/, 'the no-key statement'],
   ]) {
     assert.match(summary, pattern, `Step 8 must report ${outcome}`);
@@ -1275,6 +1322,212 @@ test('item 5 refuses a symlinked CLAUDE.md as the marker host', () => {
     item5,
     /its test and its write are one step/,
     'the refuted adjacency claim must not survive anywhere in item 5',
+  );
+});
+
+// Invariant: setup's two optional decisions sit in one step after the allowlist step and before
+// the summary, both fences inside it, and that step poses every eligible fence in one interaction.
+// The wait rule, not the grouping, is named as what prevents early completion: an asynchronous host
+// showed that grouping alone still let the summary run ahead of the answers.
+test('setup poses both optional decisions together in Step 7, after the allowlist step', () => {
+  const setup = source('src/tools/setup.md');
+  ordered(
+    setup,
+    '### Step 6: Merge and write',
+    '### Allowlist step (Claude Code only)',
+    '### Step 7: Optional decisions',
+    '### Step 8: Summary',
+  );
+  const step = setupOptionalDecisionsStep(setup);
+  const contract = prose(step);
+  assert.deepEqual(
+    askContracts(step, 'tools/setup.md Step 7').map((ask) => ask.header),
+    ['CLAUDE.md', 'Rename path'],
+    'both optional fences must sit inside the one step, and no other fence',
+  );
+  // The grouping rule precedes both fences, so a reader meets it before the first question.
+  ordered(step, '**One interaction.**', 'header: CLAUDE.md', 'header: Rename path');
+  assert.match(
+    contract,
+    near(
+      'one `AskUserQuestion` call with two questions on Claude Code',
+      'one request containing both questions elsewhere',
+      40,
+    ),
+  );
+  assert.match(contract, /with exactly one eligible, that one alone/);
+  assert.match(contract, /with none, this step is silent/);
+  assert.match(
+    contract,
+    /The wait rule below, not the grouping alone, is what prevents early completion/,
+  );
+  // Hidden mode reaches the step for the rename choice only; the CLAUDE.md fence stays gated off.
+  assert.match(contract, /hidden mode enters it for the rename choice only/);
+  assert.match(
+    prose(boundedSlice(setup, '### Step 6: Merge and write', '\n1. ')),
+    /enters Step 7 for the rename choice only/,
+  );
+});
+
+// Invariant: setup never reports completion while a posed optional choice is unanswered. An answer
+// that is not available within the turn makes the choice pending across turns, never a skip; a
+// question about a choice is answered and the choices posed again; a partial answer is kept while an
+// unrelated request waits; and only an abandoning reply or a dismissed call resolves the rest to
+// `No`, with Step 8 first, naming them, and the new request handled only after it.
+test('Step 7 holds Step 8 back while a posed choice is pending and resolves an abandoning reply to No', () => {
+  const contract = prose(setupOptionalDecisionsStep(source('src/tools/setup.md')));
+
+  assert.match(contract, /Setup does not proceed to Step 8 while a posed choice is pending/);
+  assert.match(
+    contract,
+    near(
+      'not available within this turn',
+      'end the turn with the pending choices listed in chat',
+      80,
+    ),
+  );
+  assert.match(
+    contract,
+    near('the configuration is already written', 'the summary follows the answers', 60),
+  );
+  assert.match(
+    contract,
+    near("resume this step on the user's next reply", 'apply its answers then', 60),
+  );
+  assert.match(
+    contract,
+    near('a question about a posed choice is answered', 'posed again unchanged', 80),
+  );
+  assert.match(
+    contract,
+    near('answers some choices and also carries an unrelated request', 'request waits until', 120),
+  );
+  // Abandonment: every still-pending choice resolves to No, the held approved actions run, Step 8
+  // names the abandoned choices, and only then is the reply handled as a new request.
+  assert.match(
+    contract,
+    near(
+      'a declined or dismissed question call',
+      'resolves every still-pending choice to `No`',
+      40,
+    ),
+  );
+  assert.match(
+    contract,
+    near('emit Step 8', 'not performed because the reply left them unanswered', 80),
+  );
+  ordered(
+    contract,
+    'resolves every still-pending choice to `No`',
+    'perform the held approved actions',
+    'emit Step 8',
+    'only afterwards handle that reply as a new request',
+  );
+  // Invariant: a rename No never bypasses the wait for the other choice. The former Step 7 sent a
+  // `No` straight on to Step 8, which would skip a choice still pending beside it.
+  assert.doesNotMatch(contract, /continue with Step 8/);
+  assert.match(contract, /Step 8 is emitted only after every posed choice is `Yes` or `No`/);
+});
+
+// Invariant: a run that cannot ask is not a pending run. Without a user able to reply it performs
+// neither optional action, goes straight to Step 8, and Step 8 names each choice it could not
+// present; only an interactive run whose answers arrive later waits.
+test('Step 7 separates a cannot-ask run from a pending one and reports the unpresented choices', () => {
+  const setup = source('src/tools/setup.md');
+  const contract = prose(setupOptionalDecisionsStep(setup));
+  assert.match(
+    contract,
+    near('no user able to reply in this session \\(non-interactive\\)', 'cannot-ask run', 120),
+  );
+  assert.match(contract, near('performs neither optional action', 'goes straight to Step 8', 60));
+  assert.match(contract, /Only an interactive run whose answers arrive later waits/);
+  assert.match(
+    prose(section(setup, '### Step 8: Summary', '\n## ')),
+    near(
+      'for Step 7, for both of its choices: each eligible choice a cannot-ask run could not present',
+      'abandoning',
+      80,
+    ),
+    'Step 8 must name the choices a cannot-ask run could not present and the abandoned ones',
+  );
+});
+
+// Invariant: approved actions run only once no posed choice is pending, the CLAUDE.md write before
+// the rename check, and a host without a rename path ends only the rename check — never the step
+// that still owes the write. A resumed step that lost item 5's record or item 6's outcome writes no
+// CLAUDE.md and never re-reads the file to reclassify; the rename choice is unaffected.
+test('Step 7 acts only once every choice settles, writes CLAUDE.md before the rename check, and refuses a lost record', () => {
+  const setup = source('src/tools/setup.md');
+  const contract = prose(setupOptionalDecisionsStep(setup));
+  assert.match(contract, /Hold every approved action until no posed choice is pending/);
+  ordered(
+    contract,
+    'perform the approved `CLAUDE.md` write first',
+    'the approved rename check second',
+  );
+  assert.match(contract, near("Step 6 item 7's guards", 'in the order item 7 states them', 40));
+  const probe = prose(source('src/shared/setup-rename-probe.md'));
+  assert.match(probe, /end the rename check/);
+  assert.doesNotMatch(probe, /end Step 7/, 'a missing rename path must not skip an approved write');
+
+  assert.match(
+    contract,
+    near(
+      'item 5 record \\(including the exact `CLAUDE\\.md` bytes it left\\) or item 6 outcome is no longer available',
+      'performs no `CLAUDE.md` write',
+      80,
+    ),
+  );
+  assert.match(contract, /never re-reads the file to reclassify it/);
+  assert.match(
+    contract,
+    near('not performed for this reason', 'The rename choice is unaffected', 40),
+  );
+});
+
+// Invariant: the pointer replacement never overwrites an edit the user made while the choice was
+// pending. Item 5 records the bytes it left; item 7 compares against exactly those bytes before the
+// minimal AGENTS.md create (a mismatch creates nothing) and again before the rename, and a mismatch
+// is a write guard, never a reclassification. Item 7 names the window that now spans a user turn.
+test('the CLAUDE.md replacement compares against the bytes item 5 left before each write', () => {
+  const setup = source('src/tools/setup.md');
+  const item5 = prose(setupMarkerItem(setup));
+  const item7 = prose(setupClaudeMdImportItem(setup));
+
+  assert.match(
+    item5,
+    /the exact `CLAUDE.md` bytes this step left on disk after its own marker write/,
+    'item 5 must record the bytes it left, not only the state it observed',
+  );
+  assert.match(
+    item7,
+    near(
+      "Guided's generation actions, the allowlist step, and Step 7",
+      'a possible wait for a reply across a user turn',
+      60,
+    ),
+    'the race rationale must name the longer window',
+  );
+  assert.match(item7, /Compare `CLAUDE.md` byte for byte with the bytes item 5 left/);
+  assert.match(
+    item7,
+    near('before the minimal `AGENTS.md` exclusive create', 'a mismatch creates nothing', 40),
+  );
+  assert.match(item7, /again immediately before the temporary-file rename/);
+  assert.match(
+    item7,
+    near(
+      'stop, report the path, and write nothing',
+      'a write guard rather than a reclassification',
+      60,
+    ),
+  );
+  assert.match(item7, /matching item 6's exact-match rollback rule/);
+  // The compare sits before the create it guards.
+  ordered(
+    item7,
+    'Compare `CLAUDE.md` byte for byte',
+    "Create that minimal `AGENTS.md` with item 5's exclusive create",
   );
 });
 
@@ -1574,13 +1827,17 @@ test('every setup lazy pointer names the decision point that loads it', () => {
     },
     {
       fragment: 'setup-rename-probe',
-      step: boundedSlice(setup, '### Step 7: Session rename capability', '### Step 8:'),
-      trigger: /`Rename path`[\s\S]*`Yes`/,
-      decision: 'the Step 7 Rename path question answered Yes',
+      step: boundedSlice(setup, '### Step 7: Optional decisions', '### Step 8:'),
+      trigger: /(?=[\s\S]*`Rename path`[\s\S]*`Yes`)(?=[\s\S]*no posed choice is pending)/,
+      decision: 'the Step 7 Rename path question answered Yes once no choice is pending',
     },
     {
       fragment: 'setup-allowlist',
-      step: boundedSlice(setup, '### Allowlist step (Claude Code only)', '### Step 7:'),
+      step: boundedSlice(
+        setup,
+        '### Allowlist step (Claude Code only)',
+        '### Step 7: Optional decisions',
+      ),
       trigger: /(?=[\s\S]*`claude`)(?=[\s\S]*`portable` running in Claude Code)/,
       decision: 'the build-target decision that offers the allowlist step',
     },
@@ -1636,7 +1893,7 @@ test('every setup lazy pointer names the decision point that loads it', () => {
     askContracts(collapse, 'setup').some((ask) => ask.header === 'Bot conflict'),
     'the Bot conflict question must stay in the setup core',
   );
-  assert.match(setup, /7\. \*\*Offer a `CLAUDE\.md` that imports `AGENTS\.md`\.\*\*/);
+  assert.match(setup, /7\. \*\*Classify the `CLAUDE\.md` import offer\.\*\*/);
   // Step 6 item 1 cites the collapse section that stays, never the deferred block 9.
   const item1 = prose(boundedSlice(setup, '### Step 6: Merge and write', '\n2. '));
   assert.match(
@@ -1656,7 +1913,11 @@ test('every setup lazy pointer names the decision point that loads it', () => {
       /header: Bot conflict|^#{2,4} Collapsing two `mergeGate\.bots` spellings/m,
       fragment,
     );
-    assert.doesNotMatch(text, /Offer a `CLAUDE\.md` that imports/, fragment);
+    assert.doesNotMatch(
+      text,
+      /Classify the `CLAUDE\.md` import offer|header: CLAUDE\.md/,
+      fragment,
+    );
   }
 });
 
@@ -2179,7 +2440,7 @@ test('setup generation actions are confirmed, digest-bound, disclosed, and state
   // Placement: after the configuration is written, never as a side effect of the Boolean.
   assert.match(
     fragment,
-    /Guided offers them after Step 6 has finished without stopping and before Step 7/,
+    /Guided offers them after Step 6 has finished without stopping, in this order: these generation actions, then the allowlist step, then Step 7/,
   );
   assert.match(
     fragment,
@@ -2427,10 +2688,17 @@ test('the Targeted setup fragment states its preconditions, redirects, and singl
   assert.match(intro, /A Targeted run poses no Visibility question/);
   assert.match(
     intro,
-    near('Step 6 items 5 to 7', '\\(marker, migration, `CLAUDE\\.md` fence\\)', 5),
+    near('Step 6 items 5 to 7', '\\(marker, migration, `CLAUDE\\.md` classification\\)', 5),
   );
-  // A Targeted run also skips the allowlist step, which writes outside the configuration.
-  assert.match(intro, near('`CLAUDE\\.md` fence\\)', 'the allowlist step, or Step 7', 5));
+  // A Targeted run also skips the allowlist step and Step 7, which holds the moved CLAUDE.md fence.
+  assert.match(
+    intro,
+    near(
+      '`CLAUDE\\.md` classification\\)',
+      'the allowlist step, or Step 7 \\(the `CLAUDE\\.md` fence and the rename check\\)',
+      5,
+    ),
+  );
   assert.match(intro, /It writes no root file/);
   const renamePath = askContracts(setup, 'tools/setup.md').find(
     (ask) => ask.header === 'Rename path',
@@ -24541,7 +24809,7 @@ test('setup carries the resolved ADR convention forward and reports it from the 
     boundedSlice(
       setup,
       '- the ADR naming convention applied to that path',
-      '\n- for the capability step',
+      '\n- for Step 7, for both of its choices',
     ),
   );
   assert.match(

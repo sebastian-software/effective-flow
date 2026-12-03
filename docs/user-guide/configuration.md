@@ -1046,9 +1046,9 @@ existing override appears in the same before/after diff as any other change, and
 unowned rows are preserved.
 
 On write, setup creates or updates the living ADR and writes or corrects the convention-file
-marker. As the last part of that write it also offers a one-line `CLAUDE.md` importing
-`AGENTS.md`, created only where none exists or where the existing file is a pure prose pointer;
-that step adds no configuration key. A new ADR uses `language.documentation.technical`; an
+marker. After that write and the allowlist step, its optional-decisions step offers a one-line
+`CLAUDE.md` importing `AGENTS.md`, created only where none exists or where the existing file is a
+pure prose pointer, together with the session-rename check; neither adds a configuration key. A new ADR uses `language.documentation.technical`; an
 existing ADR retains its envelope and prose language. Ordinary config readers do none of these
 operations.
 

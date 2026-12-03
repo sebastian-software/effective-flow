@@ -1,7 +1,7 @@
 ---
 description: "Prepares a target project for using Effective Flow: enters `.effective-flow/` completely and idempotently into `.gitignore` (pure runtime directory) and writes the Effective Flow configuration into a living project setup ADR (Markdown table) that an `**Effective Flow project setup:**` marker in AGENTS.md points to. The default Profile mode asks for the chat language and one of three workflow topologies before applying a transient overlay; explicit Express and Guided modes remain available. Migrates an existing transitional `.effective-flow/config.json`, or otherwise `.firmo/config.json`, once into the ADR, invokes the shared runtime-directory migration for that selected legacy source, and preserves the config source content on disk. Always starts from safe defaults, shows the currently recorded values when a config exists, and maintains an existing configuration non-destructively. A hidden mode (`setup hidden` or the Visibility question) instead keeps the whole configuration in a local, untracked `.effective-flow/project-setup.md`, ignored through the Git common directory's `info/exclude`, and writes no tracked file. `setup status` writes nothing and asks nothing: a read-only diagnosis of the configuration, the ignore state, the central domain-owner skills, the Claude Code allow rules, and the installed version. In Claude Code, setup offers allow rules for the Effective Flow helpers' non-destructive or bounded and read-only operations in the untracked `.claude/settings.local.json` after a preview and explicit confirmation; `setup allowlist` runs only that step. Any other argument is a free-text Targeted request against an existing configuration: it changes only the named keys behind one confirmed before/after list, offers the confirmed Fast pilot baseline actions, or answers read-only questions about the current values and the pilot state. Use this skill for the one-time setup, a targeted change, or a question about the Effective Flow configuration."
 catalogHint: "Sets up Effective Flow from a workflow profile, Express defaults, or a guided wizard."
-contextBudget: 1590
+contextBudget: 1640
 ---
 
 # Effective Flow Setup
@@ -12,7 +12,7 @@ You prepare a target project for using Effective Flow: a `.gitignore` entry for 
 
 - enter the runtime directory `.effective-flow/` completely and idempotently into `.gitignore` (only if the target state is not yet established) — or, in hidden mode, into the Git common directory's `info/exclude` instead
 - in hidden mode (`visibility: hidden`), keep the configuration only in the main checkout's local, untracked configuration file of locator step 0 and leave `.gitignore`, any tracked ADR, `AGENTS.md`, and `CLAUDE.md` alone
-- write the Effective Flow configuration through the selected setup mode into the project setup ADR table or update it non-destructively, and set the `**Effective Flow project setup:**` marker in `AGENTS.md` (or `CLAUDE.md`); afterwards offer a one-line `CLAUDE.md` that imports `AGENTS.md`, created only where none exists or where the existing file is a pure prose pointer
+- write the Effective Flow configuration through the selected setup mode into the project setup ADR table or update it non-destructively, and set the `**Effective Flow project setup:**` marker in `AGENTS.md` (or `CLAUDE.md`); afterwards, in one optional-decisions step together with the session-rename check, offer a one-line `CLAUDE.md` that imports `AGENTS.md`, created only where none exists or where the existing file is a pure prose pointer
 - migrate the transitional JSON source selected by the shared locator once into the ADR while preserving its file content on disk
 - always start from safe defaults; use **Profile** as the standard two-question path and retain
   **Express** (adopt defaults) and **Guided** (go through every option explained) as explicit modes
@@ -482,8 +482,8 @@ options:
 
 **Hidden mode** runs items 1 and 2 unchanged, with `visibility | hidden` and the forced values shown
 in the before/after list, replaces items 3 and 4 with "Writing the hidden local configuration" of `setup-hidden-mode`,
-and skips items 5, 6, and 7 entirely: it sets no marker, migrates and untracks nothing, and poses no
-`CLAUDE.md` fence. It never writes or edits `AGENTS.md` or `CLAUDE.md`.
+and skips items 5, 6, and 7 entirely: it sets no marker, migrates and untracks nothing, and enters
+Step 7 for the rename choice only. It never writes or edits `AGENTS.md` or `CLAUDE.md`.
 
 **Targeted** runs items 1, 2 and 4 with its own item 3 from `setup-targeted-change` and skips items
 5, 6, and 7; with the hidden local file as source, "Writing the hidden local configuration"
@@ -659,7 +659,7 @@ selected profile overlay → explicit chat-language choice`; the last two overla
    convention file that will carry the marker. Keep those snapshots only for the failure recovery
    in Step 6.
 
-5. **Set the AGENTS.md marker.** Write the canonical line `**Effective Flow project setup:** <adr-path>` non-destructively: preferably into an existing `AGENTS.md`, otherwise into an existing `CLAUDE.md`, otherwise create a minimal `AGENTS.md` with this line. Leave the remaining content untouched; update an existing (possibly outdated) marker instead of duplicating it — this includes an old marker `**Firmo project setup:**`, which is switched to the new spelling in the process. Before writing anything here, record the `CLAUDE.md` state this step **observed** — absent, a symlink, or present with its content, and whether that content already carried a marker or an `@AGENTS.md` import — and carry that record forward to item 7 and Step 8 the way `<adr-convention>` is carried from Step 2, together with which file this step then wrote the marker into; item 7 decides on that record rather than on the file this step may just have changed.
+5. **Set the AGENTS.md marker.** Write the canonical line `**Effective Flow project setup:** <adr-path>` non-destructively: preferably into an existing `AGENTS.md`, otherwise into an existing `CLAUDE.md`, otherwise create a minimal `AGENTS.md` with this line. Leave the remaining content untouched; update an existing (possibly outdated) marker instead of duplicating it — this includes an old marker `**Firmo project setup:**`, which is switched to the new spelling in the process. Before writing anything here, record the `CLAUDE.md` state this step **observed** — absent, a symlink, or present with its content, and whether that content already carried a marker or an `@AGENTS.md` import — and carry that record forward to item 7, Step 7 and Step 8 the way `<adr-convention>` is carried from Step 2, together with which file this step then wrote the marker into and the exact `CLAUDE.md` bytes this step left on disk after its own marker write; item 7 decides on that record rather than on the file this step may just have changed.
    - **Every write this item and item 7 perform goes through a primitive that cannot be raced.**
      The property: validation and write do not re-resolve the path between them, and the destination
      entry is replaced rather than traversed. A separate test and a path-based write never hold it —
@@ -743,12 +743,16 @@ selected profile overlay → explicit chat-language choice`; the last two overla
      for every branch above that reported a failure and rolled back. Item 7 reads that outcome and
      declines to run on an incomplete one, because its own decision rests on item 5's record and a
      rollback here has withdrawn that record's basis.
-7. **Offer a `CLAUDE.md` that imports `AGENTS.md`.** Claude Code loads `CLAUDE.md` into every
+7. **Classify the `CLAUDE.md` import offer.** Claude Code loads `CLAUDE.md` into every
    session and reads `AGENTS.md` only when something asks it to, so a project whose guidance lives
-   in `AGENTS.md` reaches Claude Code reliably only through a `CLAUDE.md` that imports it. Offer
-   that file as non-destructively as the marker step above: its whole content is the single line
-   `@AGENTS.md`, it is created only where nothing is there, and an existing `CLAUDE.md` is replaced
-   only where it carries nothing but a pointer.
+   in `AGENTS.md` reaches Claude Code reliably only through a `CLAUDE.md` that imports it. Step 7
+   offers that file as non-destructively as the marker step above: its whole content is the single
+   line `@AGENTS.md`, it is created only where nothing is there, and an existing `CLAUDE.md` is
+   replaced only where it carries nothing but a pointer. This item only decides eligibility: it
+   poses no question and writes nothing. On a `Yes` in Step 7, the write runs through the guards
+   below in their order. Everything after item 5 lies between its observation and that write:
+   Guided's generation actions, the allowlist step, and Step 7, including a possible wait for a
+   reply across a user turn; every guard below closes part of that window.
    - **An incomplete migration skips this item, checked before anything else here.** Item 6's
      failure branches restore the ADR and the convention-marker file but leave the run going, and
      this item decides on item 5's record — which those branches have just invalidated. The rule
@@ -782,24 +786,30 @@ selected profile overlay → explicit chat-language choice`; the last two overla
      than the pointer it replaced. Where item 5's record shows that it wrote the marker into
      `CLAUDE.md`, first create the minimal `AGENTS.md` carrying that marker, exactly as item 5's
      third branch would have, and only then replace `CLAUDE.md`. Report both writes in Step 8.
+   - **Compare `CLAUDE.md` byte for byte with the bytes item 5 left, in the pointer-replacement
+     branch.** The window above can span a user turn, so the user can edit the file while the
+     choice is pending. Compare once before the minimal `AGENTS.md` exclusive create below — a
+     mismatch creates nothing — and again immediately before the temporary-file rename. On a
+     mismatch, stop, report the path, and write nothing: a write guard rather than a
+     reclassification, matching item 6's exact-match rollback rule. A change between that last
+     compare and the rename is item 5's residue, replaced as stated there.
    - **Create that minimal `AGENTS.md` with item 5's exclusive create.** Item 5 reached its
-     `CLAUDE.md` branch only because `AGENTS.md` was absent at that earlier moment, and the fence
-     has stood between that observation and this write, so the path may now hold a file or a symlink
-     another process planted. Where the create fails because the path is occupied,
+     `CLAUDE.md` branch only because `AGENTS.md` was absent at that earlier moment, and the window
+     above lies between that observation and this write, so the path may now hold a file or a
+     symlink another process planted. Where the create fails because the path is occupied,
      stop, report the path, and replace no `CLAUDE.md` — the marker must not be handed to a file
      this run did not write. This is a write guard rather than a fresh classification, so it leaves
      the decide-on-the recorded-state rule above intact.
    - **Revalidate the `CLAUDE.md` path immediately before writing it, and never reclassify on that
-     read.** The fence stands between item 5's observation and this write, so the path can have
-     become a symlink while the answer was pending, and the hard stop above cannot see that: it
-     consumed the recorded state. Test that exact path once more, with the same test that does not
-     follow the link, and a symlink found there stops this write — report the path and write
-     nothing. The stop is therefore evaluated twice, once on the record and once on the filesystem.
-     This second read decides only **whether the write the record already chose may still be
-     performed**. It never re-derives the state, never turns a decline into a write, never poses a
-     second question, and never feeds the classification below, which stays keyed to item 5's record
-     for the reason given above. Its only two outcomes are performing that write and stopping with a
-     report.
+     read.** Within the window above the path can have become a symlink, and the hard stop above
+     cannot see that: it consumed the recorded state. Test that exact path once more, with the same
+     test that does not follow the link, and a symlink found there stops this write — report the
+     path and write nothing. The stop is therefore evaluated twice, once on the record and once on
+     the filesystem. This second read decides only **whether the write the record already chose may
+     still be performed**. It never re-derives the state, never turns a decline into a write, never
+     poses a second question, and never feeds the classification below, which stays keyed to item
+     5's record for the reason given above. Its only two outcomes are performing that write and
+     stopping with a report.
    - **Write through item 5's instruments, not through the path the revalidation just checked.**
      The revalidation cannot close the gap it opens; the instrument does. **Where item 5 recorded
      the path as absent**, create the file with the same exclusive create the minimal `AGENTS.md`
@@ -809,26 +819,27 @@ selected profile overlay → explicit chat-language choice`; the last two overla
      the same-directory temporary file and rename. **The two stops therefore promise different
      things, and both are honest:** the escape is closed by the write primitive, the revalidation
      keeps the **report**, and item 5's residue rule states what a link planted after it costs.
-   - **Absent** → pose the fence below and create the file only on an affirmative answer.
-   - **A pure prose pointer** → pose the fence below, naming the exact line that would be replaced.
-     The predicate, applied to the state item 5 observed: no `**Effective Flow project setup:**`
-     marker and no legacy `**Firmo project setup:**` marker, no `@AGENTS.md` import already
-     present, and the file's only non-blank, non-heading content is a single line referring to
-     `AGENTS.md`. Anything else is content-bearing.
-   - **A pointer whose marker already lives in `AGENTS.md`** → pose the fence below, naming the
-     lines that would be replaced. The predicate, applied to the state item 5 observed: the file's
-     non-blank, non-heading content is nothing but one `**Effective Flow project setup:**` or legacy
-     `**Firmo project setup:**` marker line and at most one line referring to `AGENTS.md`, no
-     `@AGENTS.md` import is already present, **and** item 5 wrote this run's marker into `AGENTS.md`
-     rather than into this file. That last conjunct is the whole safety of the state and is never
-     optional: it is what proves the marker survives the replacement, and the marker exclusions in
-     the pointer predicate above exist only because a marker-bearing `CLAUDE.md` may otherwise hold
-     the last copy. **The optional pointer line is not a courtesy either.** Item 5 sets the marker
-     non-destructively and leaves the remaining content untouched, so where it wrote the marker into
-     a pure prose pointer the file it left behind carries **both** lines — and that two-line file,
-     not a bare marker, is what a conversion that created `AGENTS.md` and then failed to replace
-     `CLAUDE.md` leaves on disk. A predicate admitting only the marker line would miss the very
-     state this one exists for, the leftover would read as content-bearing, and every later run
+   - **Absent** → eligible: Step 7 poses its fence and creates the file only on an affirmative
+     answer.
+   - **A pure prose pointer** → eligible: Step 7 poses its fence, naming the exact line that would
+     be replaced. The predicate, applied to the state item 5 observed: no
+     `**Effective Flow project setup:**` marker and no legacy `**Firmo project setup:**` marker, no
+     `@AGENTS.md` import already present, and the file's only non-blank, non-heading content is a
+     single line referring to `AGENTS.md`. Anything else is content-bearing.
+   - **A pointer whose marker already lives in `AGENTS.md`** → eligible: Step 7 poses its fence,
+     naming the lines that would be replaced. The predicate, applied to the state item 5 observed:
+     the file's non-blank, non-heading content is nothing but one `**Effective Flow project setup:**`
+     or legacy `**Firmo project setup:**` marker line and at most one line referring to `AGENTS.md`,
+     no `@AGENTS.md` import is already present, **and** item 5 wrote this run's marker into
+     `AGENTS.md` rather than into this file. That last conjunct is the whole safety of the state and
+     is never optional: it is what proves the marker survives the replacement, and the marker
+     exclusions in the pointer predicate above exist only because a marker-bearing `CLAUDE.md` may
+     otherwise hold the last copy. **The optional pointer line is not a courtesy either.** Item 5
+     sets the marker non-destructively and leaves the remaining content untouched, so where it wrote
+     the marker into a pure prose pointer the file it left behind carries **both** lines — and that
+     two-line file, not a bare marker, is what a conversion that created `AGENTS.md` and then failed
+     to replace `CLAUDE.md` leaves on disk. A predicate admitting only the marker line would miss the
+     very state this one exists for, the leftover would read as content-bearing, and every later run
      would decline the conversion this workflow itself left unfinished. Recognizing both shapes is
      what makes the ordered pair of writes retryable rather than permanently half-done.
    - **Content-bearing, or already importing** → write nothing, report that state, and do not pose
@@ -839,29 +850,6 @@ selected profile overlay → explicit chat-language choice`; the last two overla
      home as that new `AGENTS.md`, say that a later run finishes the import through the
      marker-already-in-`AGENTS.md` state above — not the content-bearing one this rule now sits
      under — and never report the import as written.
-
-This fence is deliberately **unconditional** rather than guided-path only — hidden mode and
-Targeted aside, which skip item 7 as stated at the top of this step — for the reason
-`project-adr-convention` gives for its own: it decides whether a file is written to the project
-root rather than a presentation detail. Profile, Express, and Guided all pose it, and a run that
-cannot pose it — unanswered, skipped, or non-interactive — writes nothing and reports that the
-fence could not be posed. There is no silent default in any mode. Item 5's express behavior does
-not extend here: setup cannot work without a marker host, while nothing requires a `CLAUDE.md`
-import.
-
-```ask
-when: the run is not in hidden mode, the `CLAUDE.md` state recorded by item 5 is absent or a pure prose pointer, including the marker-bearing pointer a half-completed conversion leaves behind, and item 6 did not report an incomplete migration
-header: CLAUDE.md
-question: Should setup add a one-line CLAUDE.md that imports AGENTS.md, so Claude Code loads this project's guidance in every session?
-options:
-  - label: Yes
-    description: Write CLAUDE.md with the single line `@AGENTS.md`, replacing a pure prose pointer, or the pointer a half-completed conversion left behind, where one exists
-  - label: No
-    description: Write nothing; AGENTS.md stays the only convention file and Claude Code reads it only when asked
-```
-
-Item 7 is **not** part of the configuration. It declares no key, belongs to none of the Step 5
-blocks, and adds nothing to the ADR written in item 4.
 
 #### Rewriting a legacy `prReview.*` merge-gate block in place
 
@@ -937,21 +925,80 @@ setup-allowlist
 when: the allowlist step is offered: the build is `claude`, or `portable` running in Claude Code
 ```
 
-### Step 7: Session rename capability (optional)
+### Step 7: Optional decisions
+
+Runs after the allowlist step in every mode but Targeted and Allowlist, which never reach it; hidden
+mode enters it for the rename choice only. It holds setup's two optional decisions, each answerable
+on its own: the `CLAUDE.md` import that Step 6 item 7 classified, and the session-rename check.
+These decisions are **not** part of the configuration: neither declares a key, belongs to a Step 5
+block, or adds anything to the Step 6 write.
+
+Both fences are deliberately **unconditional** rather than guided-path only — Targeted aside, which
+never reaches this step, and for the `CLAUDE.md` fence hidden mode, which skips Step 6 item 7 as
+stated at the top of Step 6 — for the reason `project-adr-convention` gives for its own: each
+decides a write or a side effect rather than a presentation detail. Profile, Express, and Guided
+all pose each eligible fence. There is no silent
+default in any mode. Step 6 item 5's express behavior does not extend here: setup cannot work
+without a marker host, while nothing requires a `CLAUDE.md` import.
+
+**One interaction.** Pose every eligible fence below together: with both eligible, one
+`AskUserQuestion` call with two questions on Claude Code and one request containing both questions
+elsewhere; with exactly one eligible, that one alone; with none, this step is silent and setup goes
+on to Step 8. Consecutive question calls with no analysis between them, on a host that caps
+questions per call, still count as one interaction. The wait rule below, not the grouping alone, is
+what prevents early completion.
+
+**Wait for every posed choice.** Setup does not proceed to Step 8 while a posed choice is pending.
+If the answers to every posed choice are not available within this turn, end the turn with the
+pending choices listed in chat plus one line that the configuration is already written and the
+summary follows the answers; resume this step on the user's next reply and apply its answers then.
+On either host kind:
+
+- a question about a posed choice is answered, and the pending choices are posed again unchanged;
+- a reply that answers some choices and also carries an unrelated request keeps those answers; the
+  request waits until the remaining choices are resolved and Step 8 is emitted;
+- a reply that answers none of the pending choices and does not ask about them, or a declined or
+  dismissed question call, resolves every still-pending choice to `No`. Then, in this order,
+  perform the held approved actions as stated below, emit Step 8, naming those choices as not
+  performed because the reply left them unanswered, and only afterwards handle that reply as a new
+  request.
+
+Step 8 is emitted only after every posed choice is `Yes` or `No`; `No` is the explicit skip.
+
+**Cannot ask is not pending.** A run with no user able to reply in this session (non-interactive),
+or one that cannot pose a question at all, is a cannot-ask run: it performs neither optional action
+and goes straight to Step 8, which names each eligible choice it could not present. Only an
+interactive run whose answers arrive later waits.
+
+**Act once nothing is pending.** Hold every approved action until no posed choice is pending; then
+perform the approved `CLAUDE.md` write first and the approved rename check second. `Yes` performs
+exactly that choice's action, and `No` performs nothing for it. The `CLAUDE.md` write runs through
+Step 6 item 7's guards in the order item 7 states them. A resumed step whose item 5 record
+(including the exact `CLAUDE.md` bytes it left) or item 6 outcome is no longer available in the
+conversation performs no `CLAUDE.md` write and never re-reads the file to reclassify it; Step 8 names that choice as not performed for this reason. The rename
+choice is unaffected.
 
 Hosts derive a session title from the first message, so a run is listed under a name that predates
 its subject. Where the running harness has an established rename path, Effective Flow applies the
 better title itself instead of suggesting it; where it has none, every run keeps printing a
 suggestion the user applies by hand. T3 Code, the ChatGPT Desktop Codex tab, and Claude Code expose
 their paths directly, so none needs anything installed or configured. T3 Code applies regardless of
-whether its provider is Codex or Claude; plain Codex CLI remains suggestion-only.
+whether its provider is Codex or Claude; plain Codex CLI remains suggestion-only. The rename check
+explains the detected path and proves it once; it never opens, edits, or creates a file above the
+repository root, and it never touches the user's harness configuration. Its one announced side
+effect outside this repository is the verification probe's: with the user's go-ahead it renames the
+current session once, because a rename nobody can see proves nothing.
 
-This step is **not** part of the configuration. It declares no key, belongs to none of the Step 5
-blocks, and adds nothing to the Step 6 write. It explains the detected path and proves it once; it
-never opens, edits, or creates a file above the repository root, and it never touches the user's
-harness configuration. Its one announced side effect outside this repository is the verification
-probe's: with the user's go-ahead it renames the current session once, because a rename nobody can
-see proves nothing.
+```ask
+when: the run is not in hidden mode, the `CLAUDE.md` state recorded by item 5 of Step 6 is absent or a pure prose pointer, including the marker-bearing pointer a half-completed conversion leaves behind, and item 6 did not report an incomplete migration
+header: CLAUDE.md
+question: Should setup add a one-line CLAUDE.md that imports AGENTS.md, so Claude Code loads this project's guidance in every session?
+options:
+  - label: Yes
+    description: Write CLAUDE.md with the single line `@AGENTS.md`, replacing a pure prose pointer, or the pointer a half-completed conversion left behind, where one exists
+  - label: No
+    description: Write nothing; AGENTS.md stays the only convention file and Claude Code reads it only when asked
+```
 
 ```ask
 when: the configuration write completed, the mode is not Targeted or Allowlist, and the run may prepare the harness's session-rename capability
@@ -964,15 +1011,15 @@ options:
     description: Skip only this visible capability check; later runs keep following their host's path
 ```
 
-For "No", note that setup skips only this visible check and continue with Step 8. On any identified
-host with an established path, later eligible runs still attempt the native operation themselves and
-fall back independently from each call's result, so skipping the probe withholds the proof rather than
-the capability. T3 Code may replace an existing title, including one chosen manually; do not claim a
-title-ownership check that the host did not report.
+For "No", note that setup skips only this visible check. On any identified host with an established
+path, later eligible runs still attempt the native operation themselves and fall back independently
+from each call's result, so skipping the probe withholds the proof rather than the capability. T3
+Code may replace an existing title, including one chosen manually; do not claim a title-ownership
+check that the host did not report.
 
 ```lazy-include
 setup-rename-probe
-when: the Step 7 `Rename path` question was answered `Yes`
+when: Step 7 performs the approved rename check: the `Rename path` question was answered `Yes`, no posed choice is pending, and any approved `CLAUDE.md` write has run
 ```
 
 ### Step 8: Summary
@@ -1035,24 +1082,30 @@ Allowlist run only those of `setup-allowlist`):
   from the flag carried in `<adr-convention>`, together with every speaking source and its outcome
   and the tier that then decided — or inconclusive evidence that made the Effective Flow default
   apply. Name file paths and classified outcomes only, never verbatim prose from a declaring source
-- for the capability step of Step 7: the detected host, which path it followed, that its native path
+- for Step 7, for both of its choices: each eligible choice a cannot-ask run could not present,
+  and each choice an abandoning reply resolved to `No`, named as not performed because the reply
+  left it unanswered; the rename-check and `CLAUDE.md` bullets below defer to this one for those
+  outcomes
+- for the rename check of Step 7: the detected host, which path it followed, that its native path
   was explained rather than installed, whether the verification ran and with which concrete result,
   and — on ChatGPT Desktop — whether stale-hook removal guidance was relevant. For T3 Code, only
   after an actual invocation state that the operation targeted this calling thread and omitted
   `threadId` and `environmentId`; if declined or unavailable before invocation, report that no call
   occurred. Explain that a call could replace an existing title, including one chosen manually.
-  State that no file above the repository root and no configuration key was changed by the step
+  State that no file above the repository root and no configuration key was changed by the check
 - for the allowlist step: the summary items of `setup-allowlist`, or the one sentence that the
   step is specific to Claude Code
-- for Step 6 item 7: which `CLAUDE.md` state item 5 recorded and what followed from it — the file
+- for the `CLAUDE.md` import (Step 6 item 7, Step 7): which `CLAUDE.md` state item 5 recorded and what followed from it — the file
   created with the single line `@AGENTS.md`, a pure prose pointer replaced by it with the replaced
   line named, the pointer left by an earlier half-completed conversion replaced by it with the
   marker line named alongside it, nothing written because the file is content-bearing or already imports `AGENTS.md`,
   or nothing written because a symlink at that path was a hard stop — recorded by item 5 or found by
-  the revalidation immediately before the write — because the minimal `AGENTS.md` could not be
+  the revalidation immediately before the write — because the file no longer matched the bytes item
+  5 left, because the minimal `AGENTS.md` could not be
   created exclusively, because item 6 reported an incomplete migration and the item was skipped
-  before its own checks, because the fence could not be
-  posed, or because the user declined. Where item 5 found a symlink at that path and therefore wrote
+  before its own checks, because item 5's record or item 6's outcome was no longer available when
+  Step 7 resumed, or because the user declined (a choice not presented or abandoned is reported by
+  the Step 7 bullet above). Where item 5 found a symlink at that path and therefore wrote
   the marker into a minimal `AGENTS.md` rather than through the link, report that too. Where the marker had gone into `CLAUDE.md` and item 7
   therefore created the minimal `AGENTS.md` first, report both writes and give the marker's final
   location as that new `AGENTS.md`, so this bullet never contradicts the marker location reported
@@ -1082,12 +1135,12 @@ with nothing staged matches no row; the retrospective slot of `next-steps` still
 - Change only `.gitignore` (the `.effective-flow/` line or its migration), the `.effective-flow/`
   line in the Git common directory's `info/exclude` that Step 1 item 4 adds, the project setup ADR,
   the `**Effective Flow project setup:**` marker in `AGENTS.md`/`CLAUDE.md`, the `CLAUDE.md` that
-  Step 6 item 7 writes to hold the `@AGENTS.md` import, and—only when the
+  Step 7 writes under Step 6 item 7's guards to hold the `@AGENTS.md` import, and—only when the
   locator selected a transitional config—the runtime targets written by the shared
   runtime-directory migration, plus `.claude/settings.local.json` and its ignore line, each written
   only by the allowlist step after its own explicit confirmation; no further setup steps like deployment or
   Git hooks.
-- The capability step of Step 7 writes no file, edits no harness configuration, and adds no
+- The rename check of Step 7 writes no file, edits no harness configuration, and adds no
   configuration key. Each identified host calls its own native title operation directly — T3 Code
   uses the host's `t3_thread_update` operation (via its `t3-code` MCP server) with `action: rename`
   and no `threadId` or `environmentId`, the Desktop path its current-task operation, and Claude Code
@@ -1105,5 +1158,5 @@ with nothing staged matches no row; the retrospective slot of `next-steps` still
   `.gitignore` repair lifecycle.
 - On an abort during the questions, leave no half-written ADR; write only once at the end.
 - Do not start project validation; linting, tests, and build checks are the job of other skills such as `{{AGENT:code-validator}}`.
-- Do not create commits. Untracking an old `config.json` only stages an index change (`git rm --cached`) without committing; Step 7's next-step block names who commits it.
+- Do not create commits. Untracking an old `config.json` only stages an index change (`git rm --cached`) without committing; Step 8's next-step block names who commits it.
 - Do not process or store any secrets; the configuration contains only behavior defaults.
