@@ -88,6 +88,13 @@ import {
   requiredPath,
   writeRecordFile,
 } from './support/worktree-fixtures.mjs';
+import {
+  append,
+  commitGroup,
+  delivery,
+  initInput,
+  ledgerFile,
+} from './support/ledger-fixtures.mjs';
 
 const WORKTREE_OPERATIONS = Object.freeze([
   'worktree record-init',
@@ -155,6 +162,7 @@ test('the six operations have the planned closed key sets and refuse unknown key
         'recordIds',
         'integrationRoot',
         'publishedPlans',
+        'integratedInto',
       ],
       'cleanup plan': ['cwd', 'executionRoot', 'decisions'],
       'cleanup apply': ['cwd', 'executionRoot', 'decisions', 'items'],
@@ -5917,4 +5925,187 @@ test('a superseded-plan discard restores the record before a whole-call error pr
     ['INTERNAL_ERROR', true, 'aborted'],
     JSON.stringify(envelope),
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// integratedInto: deliver's local merge (#914)
+
+// A `partial-diff` delivery whose two groups are committed (and recorded in a ledger bound to
+// `base`, unless `ledger` is false), so its worktree is clean. Returns the fixture with the
+// delivery `tip`.
+async function committedDelivery(
+  t,
+  { ledger = true, base = 'main', completion = 'local-merge' } = {},
+) {
+  const fixture = await delivery(t);
+  if (ledger) {
+    expectOk(
+      await call(
+        'ledger init',
+        initInput(fixture, { base: { branch: base, oid: fixture.worktree.head }, completion }),
+      ),
+    );
+  }
+  const first = commitGroup(fixture, ['a.txt']);
+  if (ledger) expectOk(await append(fixture, first));
+  const tip = commitGroup(fixture, ['b.txt']);
+  if (ledger) expectOk(await append(fixture, tip));
+  return { ...fixture, tip };
+}
+
+function removeIntegrated(fixture, integratedInto, overrides = {}) {
+  return call('worktree remove', {
+    cwd: fixture.root,
+    executionRoot: fixture.root,
+    sessionId: SESSION,
+    recordIds: [fixture.record.recordId],
+    integratedInto,
+    ...overrides,
+  });
+}
+
+// A commit on `parents` with the tree of `treeOf`, made without touching any checkout.
+function commitTree(root, treeOf, parents, message) {
+  return git(
+    root,
+    'commit-tree',
+    `${treeOf}^{tree}`,
+    ...parents.flatMap((parent) => ['-p', parent]),
+    '-m',
+    message,
+  );
+}
+
+// Invariant (#914, branch deletion): after the base was fast-forwarded to the delivery tip, the one
+// `worktree remove` carrying `integratedInto: <base>` removes worktree, record and ledger and
+// compare-and-deletes the `retain` branch at the proven tip.
+test('integratedInto: a fast-forwarded base deletes the delivery branch with the worktree', async (t) => {
+  const fixture = await committedDelivery(t);
+  git(fixture.root, 'update-ref', 'refs/heads/main', fixture.tip, fixture.worktree.head);
+  const [item] = expectOk(await removeIntegrated(fixture, 'main')).items;
+  assert.equal(item.ok, true, JSON.stringify(item));
+  assert.equal(item.removed, true);
+  assert.deepEqual(
+    [item.branch.outcome, item.branch.proof, item.branch.integratedInto, item.branch.branchOid],
+    ['deleted-after-proof', 'integrated-into', 'main', fixture.tip],
+  );
+  assert.equal(git(fixture.root, 'branch', '--list', fixture.worktree.branch), '');
+  assert.equal(existsSync(fixture.worktree.worktreePath), false);
+  assert.equal(existsSync(recordFile(fixture.root)), false);
+  assert.equal(existsSync(ledgerFile(fixture)), false);
+  assert.equal(git(fixture.root, 'rev-parse', 'main'), fixture.tip, 'the merge is intact');
+});
+
+// Invariant (#914, branch deletion): a base that took the delivery through a merge commit (first
+// parent the moved base, second parent the delivery tip) proves the tip an ancestor as well.
+test('integratedInto: a merge commit into the base deletes the delivery branch', async (t) => {
+  const fixture = await committedDelivery(t);
+  const moved = commitTree(fixture.root, fixture.worktree.head, [fixture.worktree.head], 'other');
+  const merge = commitTree(fixture.root, fixture.tip, [moved, fixture.tip], 'merge');
+  git(fixture.root, 'update-ref', 'refs/heads/main', merge, fixture.worktree.head);
+  const [item] = expectOk(await removeIntegrated(fixture, 'main')).items;
+  assert.equal(item.ok, true, JSON.stringify(item));
+  assert.equal(item.branch.outcome, 'deleted-after-proof');
+  assert.equal(git(fixture.root, 'branch', '--list', fixture.worktree.branch), '');
+  assert.equal(git(fixture.root, 'rev-parse', 'main'), merge);
+});
+
+// Invariant (#914, integratedInto input): a malformed value, a combination with `integrationRoot`
+// or `publishedPlans`, more than one record, the record's own branch and a record that is not
+// `partial-diff` are INVALID_INPUT for the whole call, before any write.
+test('integratedInto: invalid input refuses the whole call and changes nothing', async (t) => {
+  const fixture = await committedDelivery(t);
+  git(fixture.root, 'update-ref', 'refs/heads/main', fixture.tip, fixture.worktree.head);
+  const record = readFileSync(recordFile(fixture.root), 'utf8');
+  // `a.lock/b` passes the helper's own pattern; only `git check-ref-format --branch` refuses it.
+  for (const value of [null, 42, '', 'bad..name', '-x', 'a b', 'a.lock/b']) {
+    expectError(await removeIntegrated(fixture, value), 'INVALID_INPUT');
+  }
+  expectError(await removeIntegrated(fixture, fixture.worktree.branch), 'INVALID_INPUT');
+  expectError(
+    await removeIntegrated(fixture, 'main', { recordIds: [fixture.record.recordId, 'record-2'] }),
+    'INVALID_INPUT',
+  );
+  expectError(
+    await removeIntegrated(fixture, 'main', { integrationRoot: fixture.root }),
+    'INVALID_INPUT',
+  );
+  expectError(
+    await removeIntegrated(fixture, 'main', {
+      publishedPlans: [{ path: 'docs/plan/x.md', blobOid: 'a', commitOid: 'b', baseOid: 'c' }],
+    }),
+    'INVALID_INPUT',
+  );
+  assert.equal(readFileSync(recordFile(fixture.root), 'utf8'), record);
+  assert.ok(existsSync(fixture.worktree.worktreePath));
+  assert.ok(existsSync(ledgerFile(fixture)));
+  assert.equal(
+    git(fixture.root, 'rev-parse', `refs/heads/${fixture.worktree.branch}`),
+    fixture.tip,
+  );
+
+  const root = repository(t);
+  const plain = await initialized(root);
+  const before = readFileSync(recordFile(root), 'utf8');
+  const refused = expectError(
+    await call('worktree remove', {
+      cwd: root,
+      executionRoot: root,
+      sessionId: SESSION,
+      recordIds: ['record-1'],
+      integratedInto: 'main',
+    }),
+    'INVALID_INPUT',
+  );
+  assert.match(refused.message, /partial-diff/);
+  assert.equal(readFileSync(recordFile(root), 'utf8'), before);
+  assert.ok(existsSync(plain.worktree.worktreePath));
+});
+
+// Invariant (#914, branch deletion): a semantic refusal keeps the branch and reports the removed
+// item as BRANCH_RETAINED with its reason: another branch than the ledger's `base.branch` (even one
+// holding the tip), a tip the base does not contain, a missing ledger, and a name that resolves
+// only as a tag, never as `refs/heads/<name>`.
+test('integratedInto: an unproven integration keeps the branch as BRANCH_RETAINED', async (t) => {
+  const cases = [
+    {
+      label: 'other branch',
+      setup: (fixture) => git(fixture.root, 'branch', 'other', fixture.tip),
+      into: 'other',
+      reason: 'base-mismatch',
+    },
+    { label: 'not an ancestor', setup: () => {}, into: 'main', reason: 'not-ancestor' },
+    {
+      label: 'no ledger',
+      options: { ledger: false },
+      setup: (fixture) =>
+        git(fixture.root, 'update-ref', 'refs/heads/main', fixture.tip, fixture.worktree.head),
+      into: 'main',
+      reason: 'ledger',
+    },
+    {
+      label: 'tag only',
+      options: { base: 'release' },
+      setup: (fixture) => git(fixture.root, 'tag', 'release', fixture.tip),
+      into: 'release',
+      reason: 'target-missing',
+    },
+  ];
+  for (const { label, options = {}, setup, into, reason } of cases) {
+    const fixture = await committedDelivery(t, options);
+    setup(fixture);
+    const [item] = expectOk(await removeIntegrated(fixture, into)).items;
+    assert.equal(item.ok, false, label);
+    assert.equal(item.code, 'BRANCH_RETAINED', `${label}: ${JSON.stringify(item)}`);
+    assert.equal(item.branch.outcome, 'retained', label);
+    assert.equal(item.branch.reason, reason, label);
+    assert.equal(item.branch.integratedInto, into, label);
+    assert.equal(
+      git(fixture.root, 'rev-parse', `refs/heads/${fixture.worktree.branch}`),
+      fixture.tip,
+      `${label}: the branch is kept at its tip`,
+    );
+    if (reason === 'not-ancestor') assert.equal(item.branch.unproven.length, 2, label);
+    if (reason === 'ledger') assert.equal(item.branch.ledger, 'missing', label);
+  }
 });

@@ -2,7 +2,7 @@
 // resume adoption of a retained `partial-diff` record, and the read-only resume operations.
 //
 //   ledger init           {cwd, executionRoot, recordId, sessionId, manifest, groups, base,
-//                          visibility, language}
+//                          visibility, language, completion?}
 //   ledger append         {cwd, executionRoot, recordId, sessionId, commitOid}
 //   ledger reconcile      {cwd, executionRoot, recordId, sessionId}
 //   worktree resume-check {cwd, executionRoot, recordId, visibility}
@@ -35,10 +35,12 @@ import {
   inspectResidual,
   reconcileResume,
   validateSelectionManifest,
+  verifySourceAdvance,
   verifySourceEndpoint,
   verifySourceManifest,
 } from './delivery-selection-core.mjs';
 import {
+  LEDGER_COMPLETIONS,
   LEDGER_LANGUAGES,
   LEDGER_MAX_BYTES,
   RELEASE_PRESERVE_REF_PREFIX,
@@ -47,6 +49,7 @@ import {
   createLedger,
   groupPlanProblem,
   ledgerExists,
+  ledgerCompletion,
   ledgerGroups,
   ledgerPaths,
   ledgerProgress,
@@ -254,6 +257,59 @@ async function sourceIsExact(manifest, source, runner) {
   );
 }
 
+// Whether `ledger` admits the on-base source advance of a resumed local merge: its completion is
+// `local-merge` and its source checkout was on the base at creation, its HEAD then being the
+// base's creation OID. A source that only switched onto the base between the runs is no on-base
+// source and keeps the exact-HEAD rule.
+function sourceAdvanceAllowed(ledger) {
+  return (
+    ledgerCompletion(ledger) === 'local-merge' && ledger.manifest.source.headOid === ledger.base.oid
+  );
+}
+
+// The source check of `ledger`'s manifest at the proven `source`, shared by the resume and the
+// release evaluation (`checkMemo`): `verifySourceManifest`, or for a ledger that admits the advance
+// (`sourceAdvanceAllowed`) `verifySourceAdvance` with the ledger's base branch, which also accepts
+// a source on that branch whose HEAD moved forward without touching a manifest endpoint
+// (`advanced: true`). A `local-merge` ledger whose source was not on the base at creation is
+// checked exactly; when the HEAD is its only drift, the result names why no advance was considered
+// (`advance: {reason: 'not-on-base-at-creation', overlappingPaths: []}`). Null when the source is
+// not proven or cannot be read. The `source` resume proof takes an exact result, advanced or not;
+// the release, which discards residual bytes, only `releaseExact`.
+async function sourceCheck(ledger, source, runner) {
+  if (source === null) return null;
+  if (sourceAdvanceAllowed(ledger)) {
+    return await selectionCall(() =>
+      verifySourceAdvance(
+        { manifest: ledger.manifest, sourceRoot: source, advanceBranch: ledger.base.branch },
+        { runner },
+      ),
+    );
+  }
+  const checked = await selectionCall(() =>
+    verifySourceManifest({ manifest: ledger.manifest, sourceRoot: source }, { runner }),
+  );
+  if (
+    ledgerCompletion(ledger) === 'local-merge' &&
+    checked?.exact === false &&
+    checked.drift.length === 1 &&
+    checked.drift[0].kind === 'head'
+  ) {
+    return {
+      ...checked,
+      headOid: checked.drift[0].actual,
+      advanced: false,
+      advance: { reason: 'not-on-base-at-creation', overlappingPaths: [] },
+    };
+  }
+  return checked;
+}
+
+// Whether a `sourceCheck` result is exact without an accepted HEAD advance.
+function releaseExact(check) {
+  return check?.exact === true && check.advanced !== true;
+}
+
 // Whether `verifySourceEndpoint` of `manifest` for `repoPath` is exact at the proven `source`
 // (null: not proven).
 async function sourceEndpointIsExact(manifest, source, repoPath, runner) {
@@ -345,7 +401,7 @@ async function evaluateRelease({ context, roots, record, facts, once = unmemoize
   const failed = [];
   if (!residual || residual.extra.length > 0 || content.length > 0) failed.push('residual');
   if (residual && residual.index.length > 0) failed.push('index');
-  if (!(await once('source', () => sourceIsExact(ledger.manifest, source, runner)))) {
+  if (!releaseExact(await once('source', () => sourceCheck(ledger, source, runner)))) {
     failed.push('source');
   }
   failed.push(...hiddenProof);
@@ -406,7 +462,8 @@ function requireExactObject(value, keys, label) {
 
 // The closed input of `ledger init`. The manifest is validated by `validateSelectionManifest` and
 // the group plan must be an exact partition of its endpoints; neither carries a descriptor, which
-// the helper computes itself.
+// the helper computes itself. The optional `completion` (LEDGER_COMPLETIONS) is written verbatim;
+// without it the ledger carries no `completion` key and counts as `pr`.
 function requireLedgerInit(input) {
   const recordId = requireRecordId(input.recordId);
   const sessionId = requireSessionId(input.sessionId);
@@ -436,6 +493,9 @@ function requireLedgerInit(input) {
   const problem = groupPlanProblem(manifest, input.groups);
   if (problem)
     fail('INVALID_INPUT', `groups must be an exact partition of the endpoints: ${problem}`);
+  if (input.completion !== undefined && !LEDGER_COMPLETIONS.includes(input.completion)) {
+    fail('INVALID_INPUT', `completion must be one of ${LEDGER_COMPLETIONS.join(', ')}`);
+  }
   return {
     recordId,
     sessionId,
@@ -444,6 +504,7 @@ function requireLedgerInit(input) {
     language: { git: language.git, forge: language.forge },
     manifest,
     groups: input.groups,
+    completion: input.completion,
   };
 }
 
@@ -494,7 +555,7 @@ async function ledgerWriteProofs(context, roots, record, held) {
 // serialize above LEDGER_MAX_BYTES is not written: `{recordId, written: false, reason:
 // "size-bound", bytes, limitBytes, status}` with that worst case as `bytes`, never an error. A
 // written ledger reports its size as `bytes` and its worst case as `maxBytes`, so every later
-// append stays readable.
+// append stays readable, and its effective `completion`.
 export async function ledgerInit(input, deps) {
   const context = prepare('ledger init', input, deps);
   const request = requireLedgerInit(input);
@@ -569,6 +630,7 @@ export async function ledgerInit(input, deps) {
           language: request.language,
           manifest: request.manifest,
           groups: ledgerGroups(request.groups, described.endpoints),
+          completion: request.completion,
         });
         const serialized = serializeLedger(ledger);
         const bytes = Buffer.byteLength(serialized);
@@ -599,6 +661,7 @@ export async function ledgerInit(input, deps) {
           maxBytes,
           groups: ledger.groups.length,
           endpoints: described.endpoints.length,
+          completion: ledgerCompletion(ledger),
           status: record.status,
         };
       },
@@ -734,7 +797,13 @@ export async function recoveryTransition(input, deps) {
 //                    recovered ones included (`ignoredEndpoints` of `gatherFacts`: the endpoint
 //                    itself, below a directory in its place, or in place of a parent directory)
 //   source           `verifySourceManifest` of the ledger's manifest is exact at its proven source
-//                    root: source HEAD and every selected entry unchanged
+//                    root: source HEAD and every selected entry unchanged. For a ledger whose
+//                    completion is `local-merge` and whose source was on the base at creation the
+//                    source HEAD may instead have moved forward on the ledger's base branch without
+//                    touching a manifest endpoint (`verifySourceAdvance`; `sourceCheck`); a refused
+//                    advance, or a moved HEAD of a `local-merge` source that was not on the base at
+//                    creation (`not-on-base-at-creation`), adds `sourceAdvance: {reason,
+//                    overlappingPaths}` to the details
 export const RESUME_PROOFS = Object.freeze([
   'condition-1',
   'purpose',
@@ -834,6 +903,8 @@ async function evaluateResume({ context, roots, record, facts, request, once = u
     next: null,
     hookStaged: false,
     source: null,
+    sourceHeadOid: null,
+    sourceAdvanced: false,
     tip: facts.branchTip,
   };
   const finish = () => ({
@@ -943,8 +1014,18 @@ async function evaluateResume({ context, roots, record, facts, request, once = u
   );
   result.source = source;
   const sourceRunner = source === null ? null : selectionRunner(context, roots, [source]);
-  if (!(await once('source', () => sourceIsExact(ledger.manifest, source, sourceRunner)))) {
+  const checked = await once('source', () => sourceCheck(ledger, source, sourceRunner));
+  if (checked?.exact !== true) {
     failed.add('source');
+    if (checked?.advance) {
+      details.sourceAdvance = {
+        reason: checked.advance.reason,
+        overlappingPaths: reportedPaths(checked.advance.overlappingPaths).paths,
+      };
+    }
+  } else {
+    result.sourceHeadOid = checked.headOid ?? ledger.manifest.source.headOid;
+    result.sourceAdvanced = checked.advanced === true;
   }
   return finish();
 }
@@ -971,7 +1052,11 @@ function resumeResidual(inspected, recoveredGroup) {
 // no file content). Besides the progress, it carries what the final report of a new session needs
 // without reading the ledger: `groups`, every group of the plan in order with its endpoint paths
 // and its commit OID (null while uncommitted), and `selection`, the confirmed selection as the
-// manifest entries' `path`, `selectionOrigin` (`staged` or `working`) and `renameFrom`. With
+// manifest entries' `path`, `selectionOrigin` (`staged` or `working`) and `renameFrom`, and
+// `completion`, the ledger's effective completion path (`pr` without the key), and
+// `sourceHeadOid` with `sourceAdvanced`: the source HEAD the `source` proof accepted, which differs
+// from the manifest's only for an accepted advance of a `local-merge` source on its base
+// (`sourceAdvanced: true`); the local merge then takes it as `expectedOid`. With
 // `hookStaged`, `hookStagedEntries` lists the index entry each endpoint of the staged group (the
 // first of `remainingGroups`) was proven to hold and the adoption unstaged, as its `path`, `mode`
 // and blob `oid` (both null for a tombstone, whose path the index lacks); otherwise it is empty.
@@ -998,7 +1083,10 @@ function resumeSummary(ledger, evaluation) {
     base: { branch: ledger.base.branch, oid: ledger.base.oid },
     language: { git: ledger.language.git, forge: ledger.language.forge },
     visibility: ledger.visibility,
+    completion: ledgerCompletion(ledger),
     sourceRoot: ledger.manifest.source.root,
+    sourceHeadOid: evaluation.sourceHeadOid,
+    sourceAdvanced: evaluation.sourceAdvanced,
     groups: ledger.groups.map((group) => ({
       group: group.index,
       paths: group.endpoints.map((endpoint) => endpoint.path),
@@ -1111,6 +1199,8 @@ async function resumeProofs({ context, roots, paths, record, request, held, sign
 //                                          residual's dirty paths (bounded) and their count;
 //                                          `[]` and 0 for every other result
 //   hasLedger, ledger                      whether a valid ledger is bound, and its read state
+//   completion                             the ledger's effective completion path (`pr` without
+//                                          the key), or null without a valid ledger
 //   source                                 `{root}`: the ledger manifest's source root, or null
 //   committed, remaining, next             counts after tip recovery (null without a ledger)
 //   recoveredTip, hookStaged               the tip a resume would record, a staged next group
@@ -1134,6 +1224,7 @@ export async function resumeCheck(input, deps) {
   const empty = {
     hasLedger: false,
     ledger: null,
+    completion: null,
     source: null,
     committed: null,
     remaining: null,
@@ -1214,6 +1305,7 @@ export async function resumeCheck(input, deps) {
       : noRelease),
     hasLedger: ledger !== null,
     ledger: resume.ledgerState,
+    completion: ledger ? ledgerCompletion(ledger) : null,
     source: ledger ? { root: ledger.manifest.source.root } : null,
     committed: ledger ? resume.next : null,
     remaining: ledger ? ledger.groups.length - resume.next : null,
@@ -1240,10 +1332,14 @@ export async function resumeCheck(input, deps) {
 // tree by byte digest and the index (HEAD's or the descriptor's entry), no dirty path outside the
 // residual, no skip-worktree or assume-unchanged entry hiding bytes that neither its index nor HEAD
 // holds (`hidden`, committed endpoints included), no ignored untracked file at the place of an
-// endpoint (`ignored`, committed endpoints included), and `verifySourceManifest`; nothing is
-// re-planned. Returns `{recordId, exact, mismatches: {head, committed, residual, index, extra,
-// hidden, ignored, sourceDrift}, staged, next, remaining, tip, status}` with each path list
-// `{paths, count}` and `sourceDrift` a count. `staged` lists the residual endpoints whose index
+// endpoint (`ignored`, committed endpoints included), and the source check of the resume proof
+// `source` (`verifySourceManifest`, or `verifySourceAdvance` with the base branch of a `local-merge`
+// ledger whose source was on the base at creation, `sourceAdvanceAllowed`); nothing is re-planned.
+// Returns `{recordId, exact, mismatches: {head, committed, residual, index, extra, hidden, ignored,
+// sourceDrift}, staged, next, remaining, tip, sourceHeadOid, sourceAdvanced, status}` with each
+// path list `{paths, count}`, `sourceDrift` a
+// count, and `sourceHeadOid`/`sourceAdvanced` the source HEAD read and whether it is an accepted
+// advance. `staged` lists the residual endpoints whose index
 // entry differs from HEAD; a staged descriptor is no mismatch, so after unstaging a proven
 // hook-staged group the caller requires `staged.count` to be 0.
 export async function ledgerReconcile(input, deps) {
@@ -1286,6 +1382,7 @@ export async function ledgerReconcile(input, deps) {
         committed: ledger.groups.slice(0, progress.next).flatMap((group) => group.endpoints),
         residual: residualEndpoints(ledger),
         sourceRoot: source,
+        ...(sourceAdvanceAllowed(ledger) ? { advanceBranch: ledger.base.branch } : {}),
       },
       { runner },
     );
@@ -1311,6 +1408,67 @@ export async function ledgerReconcile(input, deps) {
     next: progress.next,
     remaining: ledger.groups.length - progress.next,
     tip: facts.branchTip,
+    sourceHeadOid: compared.source.headOid,
+    sourceAdvanced: compared.source.advanced,
     status: record.status,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The ledger-bound manifest of the local merge
+
+// The manifest bound in the ledger of a resumed `local-merge` delivery, for the `local-merge` and
+// `local-merge-commit` operations of `delivery-selection.mjs`, whose CLI injects this function
+// (`options.ledgerManifest`); it is no runtime-state operation, so the content-free resume results
+// stay free of the manifest and no caller ever passes it on. Input: the closed key set of `ledger
+// reconcile`, `{cwd, executionRoot, recordId, sessionId}`; read-only, no lock. The caller's session
+// must own the `active` record (`ownedActiveRecord`), a `partial-diff` record of `deliver`, whose
+// valid bound ledger (`readLedger` with `ledgerBinding`) records the `local-merge` completion.
+// Returns `{recordId, manifest, creationOid, branch, worktreePath, base: {branch, oid}}`; every
+// refusal is a DeliverySelectionError LEDGER_UNAVAILABLE with its `reason` (the outcome or error
+// code, `purpose`, `workflow`, `ledger` with the read state, or `completion`).
+export async function ledgerBoundManifest(input, deps) {
+  const unavailable = (reason, details = {}) => {
+    throw new DeliverySelectionError(
+      'LEDGER_UNAVAILABLE',
+      `the ledger-bound manifest of record ${input?.recordId} is unavailable (${reason})`,
+      { recordId: input?.recordId ?? null, reason, ...details },
+    );
+  };
+  let read;
+  try {
+    const context = prepare('ledger reconcile', input, deps);
+    const recordId = requireRecordId(input.recordId);
+    const sessionId = requireSessionId(input.sessionId);
+    const roots = await openRoots(context, input);
+    const paths = recordPaths(roots.cwd, recordId);
+    const record = await ownedActiveRecord(context, roots, paths, recordId, sessionId);
+    if (record instanceof StateOutcome) {
+      return unavailable(
+        record.code,
+        record.details?.proofs ? { proofs: record.details.proofs } : {},
+      );
+    }
+    if (record.purpose !== 'partial-diff') return unavailable('purpose');
+    if (record.workflow !== 'deliver') return unavailable('workflow');
+    read = await readLedger(context, roots.cwd, ledgerBinding(record));
+  } catch (error) {
+    if (error instanceof DeliverySelectionError) throw error;
+    return unavailable(typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR');
+  }
+  if (read.state !== 'ok') {
+    return unavailable('ledger', {
+      ledger: read.state === 'missing' ? 'missing' : `invalid:${read.reason}`,
+    });
+  }
+  const ledger = read.ledger;
+  if (ledgerCompletion(ledger) !== 'local-merge') return unavailable('completion');
+  return {
+    recordId: ledger.recordId,
+    manifest: ledger.manifest,
+    creationOid: ledger.creationOid,
+    branch: ledger.branch,
+    worktreePath: ledger.worktreePath,
+    base: { branch: ledger.base.branch, oid: ledger.base.oid },
   };
 }

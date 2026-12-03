@@ -39,11 +39,16 @@ import {
 } from '../src/scripts/effective-flow-state-core.mjs';
 import {
   LEDGER_COMMIT_KEYS,
+  LEDGER_COMPLETIONS,
   LEDGER_ENDPOINT_KEYS,
+  LEDGER_IMMUTABLE_KEYS,
   LEDGER_KEYS,
   groupPlanProblem,
+  ledgerCompletion,
   ledgerPaths,
+  ledgerProblem,
   makeLedger,
+  sameImmutablePart,
   restoreResidual,
   serializeLedger,
   worstCaseLedgerBytes,
@@ -105,6 +110,7 @@ test('the ledger operations have closed key sets without descriptor input', () =
       'base',
       'visibility',
       'language',
+      'completion',
     ],
   );
   assert.deepEqual(
@@ -676,6 +682,69 @@ test('ledger schema: exact keys at every level and no content, credential or ses
   assert.ok(!raw.includes(`"sessionId"`), 'no session field');
   // The manifest binds digests of the selected bytes, never the bytes.
   assert.ok(!JSON.stringify(ledger.manifest).includes(canary));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Completion path (#914)
+
+// Invariant (#914, ledger completion): `completion` is the single optional top-level key, the enum
+// `pr | local-merge`, written verbatim after `commits` only when `ledger init` received it, with
+// schema version 1 kept; a ledger without it counts as `pr`, every reader exposes the effective
+// value, and an append keeps it.
+test('ledger completion: written only when given, a ledger without it counts as pr', async (t) => {
+  assert.deepEqual([...LEDGER_COMPLETIONS], ['pr', 'local-merge']);
+  assert.ok(LEDGER_IMMUTABLE_KEYS.includes('completion'));
+  const local = await delivery(t);
+  const written = expectOk(
+    await call('ledger init', initInput(local, { completion: 'local-merge' })),
+  );
+  assert.equal(written.completion, 'local-merge');
+  const ledger = readLedgerFile(local);
+  assert.deepEqual(Object.keys(ledger), [...LEDGER_KEYS, 'completion']);
+  assert.equal(ledger.schemaVersion, 1);
+  assert.equal(ledger.completion, 'local-merge');
+  expectOk(await append(local, commitGroup(local, ['a.txt'])));
+  assert.equal(readLedgerFile(local).completion, 'local-merge', 'an append keeps the key');
+
+  const old = await delivery(t);
+  assert.equal(expectOk(await call('ledger init', initInput(old))).completion, 'pr');
+  const plain = readLedgerFile(old);
+  assert.deepEqual(Object.keys(plain), [...LEDGER_KEYS], 'no key without the input');
+  assert.equal(ledgerCompletion(plain), 'pr');
+  assert.equal(ledgerCompletion(ledger), 'local-merge');
+});
+
+// Invariant (#914, ledger completion): `ledger init` refuses a completion outside the enum as
+// INVALID_INPUT and writes nothing; a ledger file carrying an invalid value is `completion`, an
+// unknown extra key stays `keys`, the key counts in the size bound and the immutable part.
+test('ledger completion: an invalid value is refused, the key is bounded and immutable', async (t) => {
+  const fixture = await delivery(t);
+  for (const completion of ['merge', 'PR', null, 1]) {
+    expectError(await call('ledger init', initInput(fixture, { completion })), 'INVALID_INPUT');
+  }
+  assert.equal(existsSync(ledgerFile(fixture)), false);
+  expectOk(await call('ledger init', initInput(fixture, { completion: 'pr' })));
+  const ledger = readLedgerFile(fixture);
+  assert.equal(ledger.completion, 'pr', 'an explicit pr is recorded verbatim');
+  const binding = {
+    recordId: ledger.recordId,
+    creationOid: ledger.creationOid,
+    worktreePath: ledger.worktreePath,
+    branch: ledger.branch,
+    receiptDigest: ledger.receiptDigest,
+  };
+  assert.equal(ledgerProblem(ledger, binding), null);
+  assert.equal(ledgerProblem({ ...ledger, completion: 'merge' }, binding), 'completion');
+  assert.equal(ledgerProblem({ ...ledger, extra: 'x' }, binding), 'keys');
+  const { completion: _completion, ...without } = ledger;
+  assert.equal(ledgerProblem(without, binding), null);
+  assert.equal(
+    worstCaseLedgerBytes({ ...without, completion: 'local-merge' }) - worstCaseLedgerBytes(without),
+    Buffer.byteLength(',"completion":"local-merge"'),
+  );
+  assert.equal(sameImmutablePart(ledger, { ...ledger, completion: 'local-merge' }), false);
+  assert.equal(sameImmutablePart(ledger, without), false);
+  assert.equal(sameImmutablePart(without, { ...without }), true);
 });
 
 // ---------------------------------------------------------------------------------------------

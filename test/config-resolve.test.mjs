@@ -1542,6 +1542,7 @@ const RETIRED_CASES = [
   { tool: 'docs', stops: DELIVERY_ALL },
   { tool: 'refactor', stops: DELIVERY_ALL },
   { tool: 'maintain', stops: DELIVERY_ALL },
+  // deliver reads `delivery.completion`, yet a lone legacy completion row only reports (#914).
   { tool: 'deliver', stops: DELIVERY_BASE_PREFIX, reports: ['worktree.completion'] },
   { tool: 'apply-issues', stops: DELIVERY_BASE_PREFIX },
   { tool: 'issue-buddy', stops: DELIVERY_BASE_PREFIX },
@@ -1632,6 +1633,10 @@ test('retro and focus are known read-only callers: each resolves configured valu
   }
 });
 
+// Invariant (#914, deliver's local completion): a lone legacy `worktree.completion` row only reports
+// for deliver, naming its successor `delivery.completion` for setup's migration, and never stops a
+// forge delivery; its value never becomes `delivery.completion`, so deliver's local-merge path is
+// selected only by the migrated `delivery.completion = merge` row.
 test('retired rows: deliver reports worktree.completion and never stops on it', async (t) => {
   const { root } = plainDirectory(t);
   write(root, SETUP_ADR, setupDocument({ 'worktree.completion': 'merge' }));
@@ -1644,6 +1649,23 @@ test('retired rows: deliver reports worktree.completion and never stops on it', 
       action: 'report',
     },
   ]);
+  assert.equal(
+    Object.hasOwn(data.values, 'delivery.completion'),
+    false,
+    'the legacy row never selects a completion path',
+  );
+
+  write(
+    root,
+    SETUP_ADR,
+    setupDocument({ 'worktree.completion': 'merge', 'delivery.completion': 'merge' }),
+  );
+  const migrated = await resolved({ cwd: root, tool: 'deliver' });
+  assert.equal(migrated.values['delivery.completion'].value, 'merge');
+  assert.deepEqual(
+    migrated.retired.map(({ key, action }) => [key, action]),
+    [['worktree.completion', 'report']],
+  );
 });
 
 test('retired rows: setup is exempt and receives each raw value and original line to carry over', async (t) => {

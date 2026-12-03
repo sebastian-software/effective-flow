@@ -1237,7 +1237,14 @@ test('cleanup offers proven delivery branches as their own lazily detailed class
   ]);
   assert.match(
     flatLifecycle,
-    /a local delivery branch is compare-and-deleted only as `\{\{SKILL:cleanup\}\}`'s confirmed `branch:` item, under its helper proof that the content landed in the base branch\. Prose never runs `git branch -D`, and a forced deletion outside these proofs never happens/,
+    /a local delivery branch is compare-and-deleted only as `\{\{SKILL:cleanup\}\}`'s confirmed `branch:` item, under its helper proof that the content landed in the base branch, or through `integratedInto`\. Prose never runs `git branch -D`, and a forced deletion outside these proofs never happens/,
+  );
+  // Invariant (#914): the eager lifecycle names `integratedInto` as the one further deletion of a
+  // local delivery branch and loads its contract from the lazy `worktree-partial-diff-recovery`
+  // fragment, so the contract costs no eager line.
+  assert.match(
+    flatLifecycle,
+    /```lazy-include worktree-partial-diff-recovery when: [^\n]*?`worktree remove` with `integratedInto`[^\n]*?that fragment owns them/,
   );
   const fragment = readShared('cleanup-branches').replace(/\s+/g, ' ');
   assertClauses(fragment, [

@@ -13,6 +13,7 @@ import {
   DIAGNOSTIC_MAX_LENGTH,
   diagnosticText,
   isDryRun,
+  LOCAL_MERGE_IN_USE_FILES,
   NON_INTERACTIVE_FETCH_ENV,
   nonInteractiveFetchEnv,
   parsePorcelainV2Z,
@@ -238,7 +239,10 @@ test('the CLI emits one machine envelope, one diagnostic, and the stable exit st
 test('upstream operations are dispatched and only fast-forward previews by default', () => {
   assert.ok(DELIVERY_SELECTION_OPERATIONS.includes('upstream-status'));
   assert.ok(DELIVERY_SELECTION_OPERATIONS.includes('fast-forward'));
-  assert.deepEqual([...DELIVERY_SELECTION_DRY_RUN_OPERATIONS], ['transfer', 'fast-forward']);
+  assert.deepEqual(
+    [...DELIVERY_SELECTION_DRY_RUN_OPERATIONS],
+    ['transfer', 'fast-forward', 'local-merge', 'local-merge-commit'],
+  );
 
   assert.equal(isDryRun('fast-forward', undefined), true);
   assert.equal(isDryRun('fast-forward', false), true);
@@ -1054,4 +1058,57 @@ test('publication-preflight compares only head and base for a detached source', 
   assert.equal(fresh.data.status, 'supported');
   const onBase = await run('main');
   assert.deepEqual(onBase.data.reasons, ['head-is-base']);
+});
+
+// Invariant: both local-merge operations write only on `--apply`, and every payload error is
+// reported before any Git call (the runner below fails the test if one is made), including an
+// update call without its delivery branch, with an option-like one, or with the base as one.
+test('local-merge and local-merge-commit preview by default and reject malformed input before Git', async () => {
+  for (const operation of ['local-merge', 'local-merge-commit']) {
+    assert.ok(DELIVERY_SELECTION_OPERATIONS.includes(operation));
+    assert.equal(isDryRun(operation, undefined), true);
+    assert.equal(isDryRun(operation, true), false);
+  }
+  const runner = () => assert.fail('no Git call may run for a malformed payload');
+  const missing = '/nonexistent/effective-flow-local-merge';
+  const preflight = { sourceRoot: missing, runtimeStateRoot: missing, localBranch: 'main' };
+  const update = {
+    ...preflight,
+    manifest: validManifest(),
+    deliveryBranch: 'delivery',
+    creationOid: OID,
+    expectedOid: OID,
+    targetOid: OTHER_OID,
+  };
+  const { deliveryBranch: _deliveryBranch, ...withoutBranch } = update;
+  const cases = [
+    ['local-merge', withoutBranch, {}],
+    ['local-merge', { ...update, deliveryBranch: '-delivery' }, {}],
+    ['local-merge', { ...update, deliveryBranch: 'main' }, {}],
+    ['local-merge', { ...update, deliveryBranch: 7 }, {}],
+    ['local-merge', {}, {}],
+    ['local-merge', preflight, { apply: true }],
+    ['local-merge', { ...preflight, extra: true, more: true, keys: true, here: true }, {}],
+    ['local-merge', { ...update, expectedOid: OTHER_OID }, {}],
+    ['local-merge', { ...update, expectedParents: [OTHER_OID, OID] }, {}],
+    ['local-merge', { ...update, expectedParents: [OID] }, {}],
+    ['local-merge', { ...update, targetOid: 'HEAD' }, {}],
+    ['local-merge-commit', { deliveryRoot: missing }, {}],
+    ['local-merge-commit', { deliveryRoot: missing }, { restore: true }],
+    ['fast-forward', {}, { restore: true }],
+  ];
+  for (const [operation, input, options] of cases) {
+    const envelope = await executeOperation(operation, input, { runner, ...options });
+    assert.equal(envelope.ok, false, JSON.stringify(input));
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD', JSON.stringify(input));
+    assert.equal(envelope.error.exitCode, 2);
+  }
+});
+
+// Invariant: the base-in-use check reads exactly the lifecycle's `branchesInUse` files; the list
+// is mirrored because the lifecycle core imports this module.
+test('the local-merge in-use files mirror the worktree lifecycle BRANCH_IN_USE_FILES', async () => {
+  const { BRANCH_IN_USE_FILES } =
+    await import('../src/scripts/effective-flow-state-worktree-core.mjs');
+  assert.deepEqual([...LOCAL_MERGE_IN_USE_FILES], [...BRANCH_IN_USE_FILES]);
 });

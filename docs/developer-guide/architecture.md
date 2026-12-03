@@ -772,7 +772,8 @@ Exactly one unambiguous affirmative current-invocation request for `pr`, `merge`
 overrides `delivery.completion`; negated, hypothetical, descriptive, or alternative wording does
 not. The report records both configured and applied values without mutating configuration.
 Invoking `deliver` is itself explicit `pr` intent, so that tool never inherits another completion
-action.
+action; its single exception is the local completion path below, which `delivery.completion: merge`
+and a locally resolving base select.
 
 ## Persisted worktree lifecycle
 
@@ -831,6 +832,19 @@ locked nor prunable, a `creationOid` equal to the freshly fetched remote head an
 the local tip, and a clean worktree. It then rewrites only `status`, `reason`, `updatedAt`, and
 `sessionId`; `creationOid`, the branch, and the receipt snapshot never change. A harness-managed,
 user-managed, or recordless worktree is never adopted.
+
+`deliver`'s local completion path (`src/shared/deliver-local-merge.md`, lazy from step 1.1) merges
+the verified commits into a local base branch without a forge. Two operations of the
+`delivery-selection` runtime carry its writes, each a dry run unless called with `--apply`:
+`local-merge` moves the base by compare-and-swap against an explicit expected OID, after checking
+that the base is checked out in no other worktree and used by no rebase or bisect, and, with the
+source on the base, aligns only the selected index entries under Git's own `index.lock` before the
+ref moves; `local-merge-commit` builds the merge commit for a moved base in the delivery worktree
+and restores it afterwards. Both run with hooks disabled. `worktree remove` accepts an
+`integratedInto` input for one `partial-diff` record, proves the tip is in that branch and
+compare-and-deletes it, the only override of the `retain` branch policy. The ledger carries the
+completion path, so the resume entry recomputes it and runs the local checks in place of the
+publication-path check.
 
 `deliver` adds a second, separate adoption for its own `partial-diff` records, selected by the
 explicit `adoption: "partial-diff-resume"` discriminator; a `partial-diff` record without it still

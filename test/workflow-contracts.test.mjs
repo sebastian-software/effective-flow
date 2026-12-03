@@ -21597,7 +21597,8 @@ test('deliver is exposed with its shipped helper and continues automatically aft
   // The rule names its exceptions exhaustively: only the conditional questions of step 1.1, the
   // resume and release questions for a retained partial-diff record, the writer observation's
   // provider question with its no-answer stop, and the upstream questions, may precede the
-  // manifest answer, so no further routine question can be added unnoticed.
+  // manifest answer, and only the local path's base-moved question, with its no-answer stop, may
+  // follow it, so no further routine question can be added unnoticed.
   const additions = boundedSlice(
     prose(deliver),
     'sole routine approval. Its only additions',
@@ -21612,6 +21613,7 @@ test('deliver is exposed with its shipped helper and continues automatically aft
     'the upstream questions.',
     // The committed-range route's replacement of the manifest confirmation is named here too.
     'The committed-range route replaces it with at most its provider question or its focused publish question.',
+    "Only the local path's step 6 base-moved question follows the confirmation; its unanswered, skipped, or non-interactive answer stops the run.",
   ]) {
     assert.ok(
       additions.includes(token),
@@ -21628,19 +21630,31 @@ test('deliver is exposed with its shipped helper and continues automatically aft
     'Process groups sequentially in their displayed order',
     'Publish only the verified commits',
   );
+  // Invariant (issue #914): configuration alone selects the completion path. Only `merge` plus an
+  // early local resolution takes the local path; every other configuration keeps the PR path,
+  // where the invocation stays its own PR intent and a different configured completion is
+  // reported, never written.
+  const text = prose(deliver);
   assert.match(
-    deliver,
-    /invocation is itself affirmative current-run PR intent[\s\S]*does not inherit `delivery\.completion`/,
-    'the deliver invocation must be its own PR intent, not the configured completion',
+    text,
+    /Completion rule\. This tool takes the local path only when `delivery\.completion` is `merge` and step 1\.1's early base resolution returns `resolved` or `resolved-substituted`/,
+    'the local path needs both the merge completion and an early local resolution',
   );
   assert.match(
-    deliver,
-    /reports that its explicit PR intent replaces any different configured\s+`delivery\.completion`[\s\S]*does not change the stored value/,
-    'overriding the configured completion must be reported and must not write the stored value',
+    text,
+    /Every other configuration targets a pull request: there the invocation is itself affirmative current-run PR intent, so it does not inherit a different `delivery\.completion`/,
+    'every other configuration keeps the PR path as its own PR intent',
+  );
+  assert.match(
+    text,
+    /On the pull-request path `deliver` reports that its explicit PR intent replaces any different configured `delivery\.completion`; on the local path it reports the local completion[\s\S]{0,80}it does not change the stored value/,
+    'the chosen completion is reported on both paths and the stored value is never written',
   );
 });
 
-// The confirmed upstream fast-forward is the only write deliver may perform in the source checkout, so its place is
+// The confirmed upstream fast-forward is the only write deliver may perform in the source checkout
+// before its evidence is captured, and the local path's on-base alignment the one exception after
+// it (issue #914), so its place is
 // pinned: after the receipt, before the source evidence is recorded and before any candidate is
 // reconstructed. The deferred decision flow is pinned by its trigger states, its two questions, the
 // fail-safe resolution of an unanswered question, and the mutation mapping that decides between
@@ -21656,6 +21670,12 @@ test('deliver checks the upstream before recording source evidence and defers th
     'deliver must still contain exactly one ask',
   );
 
+  assert.ok(
+    prose(deliver).includes(
+      "the only earlier write is an upstream fast-forward the user confirmed, and the one exception after it is the local path's alignment of a source checked out on the base",
+    ),
+    'the source is written only by the confirmed fast-forward and, after evidence capture, by the local on-base alignment',
+  );
   const step1 = boundedSlice(
     deliver,
     '### 1. Establish immutable source evidence',
@@ -21809,7 +21829,7 @@ test('deliver lazily loads a resume entry that maps the steps of a resumed deliv
     '```lazy-include\ndeliver-partial-diff-resume\n',
     'Unless a record was resumed',
     // The publication-writer observation sits between the resume entry and the upstream check.
-    'observe the pull-request writer',
+    'pull-request writer before any source or delivery mutation',
     'Call `publication-preflight {hostPolicy, writer, source: {branch}}`',
     'call `upstream-status {root: sourceRoot, fetch: true}`',
   );
@@ -21852,6 +21872,19 @@ test('deliver lazily loads a resume entry that maps the steps of a resumed deliv
     'an unanswered resume question must fall back to a new delivery',
   );
   assert.match(text, /Release only on an explicit answer/, 'release needs an explicit answer');
+  // Invariant (issue #914): a new delivery after the resume entry re-enters step 1.1 at the
+  // completion-path selection, so it never skips the early base resolution, the local host policy
+  // and preflight, or the pull-request writer observation.
+  assert.ok(
+    text.includes(
+      'Without a Resume answer, continue step 1.1 as a new delivery from the completion-path selection (`Unless a record was resumed …`)',
+    ),
+    'a new delivery continues at the completion-path selection',
+  );
+  assert.ok(
+    prose(deliver).includes('Unless a record was resumed, select the completion path'),
+    'the re-entry point the resume fragment names exists in step 1.1',
+  );
   const scoping = boundedSlice(text, 'Resume is scoped by source', '3. Report every candidate');
   for (const token of [
     "ledger's `source.root` is not this run's `sourceRoot`, the source receipt's `EXECUTION_ROOT`, is never resumable here",
@@ -22033,18 +22066,23 @@ test('a ledger release proves one locked snapshot and keeps every discarded file
   );
 });
 
-// Invariant: the committed-range and publication-preflight operations are named in deliver's
-// helper operation list, yet neither is spliced into the `upstream-status`, `fast-forward`,
+// Invariant: the committed-range, publication-preflight and local-merge operations are named in
+// deliver's helper operation list, yet none is spliced into the `upstream-status`, `fast-forward`,
 // `bind-manifest` adjacency that the step 1.1 pin and the source-upstream-sync flow depend on.
 test('deliver names committed-range in its operation list outside the pinned helper adjacency', () => {
   const deliver = source('src/tools/deliver.md');
   assert.match(
     prose(deliver),
-    /`reconcile`, `committed-range`, and `publication-preflight` operations/,
-    'the helper operation list must name committed-range and publication-preflight',
+    /`reconcile`, `committed-range`, `publication-preflight`, `local-merge`, and `local-merge-commit` operations/,
+    'the helper operation list must name committed-range, publication-preflight and the local-merge operations',
   );
   const adjacency = boundedSlice(deliver, '`upstream-status`, `fast-forward`', '`bind-manifest`');
-  for (const operation of ['committed-range', 'publication-preflight']) {
+  for (const operation of [
+    'committed-range',
+    'publication-preflight',
+    'local-merge',
+    'local-merge-commit',
+  ]) {
     assert.ok(
       !adjacency.includes(operation),
       `${operation} must not sit between upstream-status and bind-manifest`,
@@ -22056,7 +22094,9 @@ test('deliver names committed-range in its operation list outside the pinned hel
 // or delivery mutation. The host policy is set first from running-environment evidence; the helper
 // calls and their provider question run only under an unrestricted policy, from the context `pr`
 // publishes in; and an unsupported writer stops before the upstream check, so no fast-forward,
-// selection, branch, worktree, index, commit, push or forge mutation is attempted.
+// selection, branch, worktree, index, commit, push or forge mutation is attempted. Since issue
+// #914 the completion path is selected first, and only a `merge` completion resolves the base
+// here, without a fetch.
 test('deliver step 1.1 observes the publication writer before upstream-status', () => {
   const deliver = source('src/tools/deliver.md');
   const step1 = prose(
@@ -22068,9 +22108,10 @@ test('deliver step 1.1 observes the publication writer before upstream-status', 
   );
   ordered(
     step1,
-    'Unless a record was resumed, observe the pull-request writer before any source or delivery mutation',
-    'Read `tracker.remoteToolOverride`, `delivery.baseBranch`, and `delivery.branchPrefix`',
-    'Set `hostPolicy` first, from explicit running-environment evidence only',
+    'Unless a record was resumed, select the completion path and, on the pull-request path, observe the pull-request writer before any source or delivery mutation',
+    'Read `tracker.remoteToolOverride`, `delivery.completion`, `delivery.baseBranch`, and `delivery.branchPrefix`',
+    'Only when `delivery.completion` is `merge`, run `base-branch-resolve` here, without `base-branch-fetch`',
+    'On the pull-request path, set `hostPolicy` first, from explicit running-environment evidence only',
     "Only under an `unrestricted` policy, call the remote helper's `repository-resolve` and then its `probe`, each with `{cwd: <RUNTIME_STATE_ROOT>}`",
     'On `AMBIGUOUS_HOST`, ask once for `github` or `forgejo`',
     'Call `publication-preflight {hostPolicy, writer, source: {branch}}` in writer scope',
@@ -22078,7 +22119,10 @@ test('deliver step 1.1 observes the publication writer before upstream-status', 
     'Then call `upstream-status {root: sourceRoot, fetch: true}`',
   );
   for (const token of [
-    'no base-branch resolution runs here',
+    'No other completion value resolves the base here',
+    // Invariant (issue #914): the pull-request `hostPolicy` is a different policy from the local
+    // one, so the local path never sets it or reaches its publication-preflight stop.
+    "that fragment's local host policy, which is not the pull-request `hostPolicy` below, and its `local-merge` preflight checks replace the writer observation below",
     "It is `restricted` only when that evidence names a different PR-creation path as the allowed one or denies the helper's PR write",
     'an approval prompt for a command is not a restriction',
     'a Git push capability, a checkout path, or a generic PR tool is never evidence',
@@ -22116,9 +22160,11 @@ test('deliver step 3.3 classifies the head/base pair before creating the branch'
     '5. Run setup only for the newly owned receipt',
   );
   const boundaries = prose(section(deliver, '## Abort boundaries', '\n## '));
+  // Invariant (issue #914): "never merge to work around" binds the PR path; only the completion
+  // rule selects the local merge, never an unsupported publication path.
   assert.ok(
     boundaries.includes(
-      'An unsupported publication path (step 1.1 or 3.3) stops before any artifact is created. Never switch or push the source branch, bypass host tool policy, or merge to work around it.',
+      'On the pull-request path, an unsupported publication path (step 1.1 or 3.3) stops before any artifact is created. Never switch or push the source branch, bypass host tool policy, or merge to work around it; only the completion rule selects the local merge.',
     ),
     'the abort boundaries forbid working around an unsupported publication path',
   );
@@ -22127,6 +22173,340 @@ test('deliver step 3.3 classifies the head/base pair before creating the branch'
     /step 1\.1's provider override as its explicit provider override when one exists/,
     'the early provider override reaches pr, so the run asks no more often than before',
   );
+});
+
+// Invariant (issue #914): the local completion path is selected by configuration alone and needs
+// no forge. Step 1.1 resolves the base early only for a `merge` completion and never fetches; the
+// local path skips the writer observation, both publication-preflight calls and the
+// committed-range route, refreshes no remote at step 3.1 and skips step 3.3. Its contract is paid
+// only when that path is selected or a local-merge record is resumed, never in the eager core.
+test('deliver selects the local merge from configuration alone and makes no forge call on it', () => {
+  const deliver = source('src/tools/deliver.md');
+  const fragment = prose(source('src/shared/deliver-local-merge.md'));
+  const triggers = new Map(
+    [...deliver.matchAll(LAZY_INCLUDE_RE)].map((match) => [
+      match[1].trim(),
+      (match[2] ?? '').trim(),
+    ]),
+  );
+  assert.equal(
+    triggers.get('deliver-local-merge'),
+    "step 1.1's early base resolution selects the local path, or a resumed record's `resume.completion` is `local-merge`",
+    'the local-merge contract loads only on the local path',
+  );
+  assert.equal(
+    triggers.get('base-branch-resolution'),
+    '`delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, or a resume recomputes the completion path',
+    'the resolution rule loads only for the early merge-completion resolution and its resume recomputation',
+  );
+  assert.doesNotMatch(
+    deliver,
+    /^```include\ndeliver-local-merge\n/m,
+    'the local-merge contract must never be part of the always-loaded core',
+  );
+  // The description names the selection rule itself: a configured base that resolves as a local
+  // branch, whether or not a remote exists.
+  const description = deliver.match(/^description: "(.*)"$/m)?.[1] ?? '';
+  assert.ok(
+    description.includes('the configured base resolves as a local branch'),
+    'the description states the local-path rule',
+  );
+  assert.doesNotMatch(description, /without a remote/);
+  const step1Raw = boundedSlice(
+    deliver,
+    '### 1. Establish immutable source evidence',
+    '\n2. Resolve `language.git`',
+  );
+  ordered(
+    step1Raw,
+    '```lazy-include\ndeliver-partial-diff-resume\n',
+    '```lazy-include\nbase-branch-resolution\n',
+    '```lazy-include\ndeliver-local-merge\n',
+    'set `hostPolicy` first',
+    'Then call `upstream-status',
+  );
+  const step1 = prose(step1Raw);
+  for (const token of [
+    '`resolved` or `resolved-substituted` selects the local path into its `data.localBranch`',
+    '`fetch-required` the pull-request path without fetching (step 3.1 keeps the fetch)',
+    '`unresolvable` is a deliberate early stop naming the value, with nothing changed by this delivery',
+    'replace the writer observation below: `repository-resolve`, the probe, both `publication-preflight` calls and the committed-range route never run',
+  ]) {
+    assert.ok(
+      step1.includes(token),
+      `step 1.1 selects the completion path without a forge: ${token}`,
+    );
+  }
+  const step3 = prose(
+    boundedSlice(
+      deliver,
+      '### 3. Create the isolated delivery branch',
+      '### 4. Transfer and validate the confirmed selection',
+    ),
+  );
+  for (const token of [
+    'On the local path skip the refresh: the creation OID is read fresh from `refs/heads/<localBranch>`',
+    'the read takes `<localBranch>` as both `baseRef` and `baseBranch`',
+    'The local path skips this step.',
+  ]) {
+    assert.ok(step3.includes(token), `step 3 on the local path refreshes no remote: ${token}`);
+  }
+  for (const token of [
+    'Neither fetches, pushes or calls a forge, and nothing is pushed even when `<localBranch>` has an upstream',
+    '`delivery.returnBranch` and the merge method are not consulted',
+    'never a pull-request fallback',
+    'the committed-range route does not run: one notice says that local completion does not merge already-committed work, and the run ends',
+  ]) {
+    assert.ok(fragment.includes(token), `the local path needs no forge: ${token}`);
+  }
+});
+
+// Invariant (issue #914): the local host policy restricts the local path only on explicit evidence
+// from the run's own environment that denies the local writes or names another completion path as
+// the only allowed one; prompts, generic advice and project PR conventions never count, and a
+// restriction stops before any fast-forward or artifact.
+test('the local host policy is restricted only on explicit running-environment evidence', () => {
+  const fragment = prose(source('src/shared/deliver-local-merge.md'));
+  for (const token of [
+    "Set it from explicit running-environment evidence only: the run's own host instructions, tool policy, or runtime information",
+    'It is `restricted` only when that evidence explicitly denies local commits, local merges or ref updates to the base branch, or names another completion path as the only allowed one',
+    'An approval prompt, generic branching advice and project `AGENTS.md` pull-request conventions are not evidence',
+    '`restricted` stops before any fast-forward or artifact with one notice',
+  ]) {
+    assert.ok(fragment.includes(token), `local host policy: ${token}`);
+  }
+});
+
+// Invariant (issue #914): the local path withdraws no worktree before the base moved. Its only
+// `worktree remove` call carries `integratedInto` and follows a successful or already-integrated
+// base update; a refused removal falls back to `cleanup-ready`, never to a resumable status, and
+// the branch is never deleted by `git branch -d` or `-D`.
+test('deliver removes the local-merge worktree only after the base update, with integratedInto', () => {
+  const step6 = prose(
+    boundedSlice(
+      source('src/tools/deliver.md'),
+      '### 6. Publish only the verified commits',
+      '### 7. Report',
+    ),
+  );
+  assert.ok(
+    step6.includes(
+      'no worktree is withdrawn before the base update, the only `worktree remove` call, with `integratedInto`, follows a successful one, and `{{SKILL:pr}}` is not called',
+    ),
+    'step 6 defers the local-path removal to after the base update',
+  );
+  // The pull-request withdrawal is scoped to its own path, so the local path never reads it as due.
+  assert.ok(
+    step6.includes('On the pull-request path, withdraw only the run-owned worktree'),
+    'step 6 scopes the immediate withdrawal to the pull-request path',
+  );
+  // A failed integratedInto proof still removes the worktree, record and ledger; only the branch
+  // stays, stated once in the owning recovery contract.
+  assert.ok(
+    prose(source('src/shared/worktree-partial-diff-recovery.md')).includes(
+      'A failed proof or refused deletion does not stop the removal: the worktree, the record and its ledger are removed as usual and only the branch is kept',
+    ),
+    'the recovery contract states what a failed integratedInto proof still removes',
+  );
+  const fragment = prose(source('src/shared/deliver-local-merge.md'));
+  ordered(fragment, 'Step 6: base update', 'Base moved', 'Removal', 'Stops and report');
+  const removal = boundedSlice(fragment, 'Removal', 'Stops and report');
+  for (const token of [
+    'Only after `applied` or `already-integrated`, call `worktree remove` once for the record with `"integratedInto":"<localBranch>"`; no worktree is withdrawn before',
+    'never retried or replaced by `git branch -d` or `-D`, and the merge stays',
+    'takes the lifecycle denial fallback to `cleanup-ready`, never `aborted` or `failed`',
+  ]) {
+    assert.ok(removal.includes(token), `local-path removal: ${token}`);
+  }
+});
+
+// Invariant (issue #914): the ledger records the completion path at step 4.6, so a resume never
+// re-derives it, and a resumed local-merge record replaces the writer observation and step 3.3 by
+// the local checks; a recomputed path that differs from the ledger, or any failed check, is a
+// controlled stop back to `aborted`.
+test('deliver binds the completion path into the ledger and resumes a local merge with its own checks', () => {
+  const init = prose(
+    boundedSlice(
+      source('src/tools/deliver.md'),
+      '6. Call `ledger init`',
+      '### 5. Commit each derived group',
+    ),
+  );
+  assert.ok(
+    init.includes('`completion`: `local-merge` on the local path, else `pr`'),
+    'step 4.6 passes the completion path to ledger init',
+  );
+  const resume = prose(source('src/shared/deliver-partial-diff-resume.md'));
+  const runs = boundedSlice(resume, 'Runs, in this order:', 'From the ledger:');
+  ordered(
+    runs,
+    'Step 1.2, with hidden mode',
+    'The completion path, recomputed from the current configuration as step 1.1 selects it, must equal `resume.completion`; a ledger without the field counts as `pr`',
+    "Step 1.1's writer observation",
+    'A fresh delivery execution-location receipt',
+  );
+  for (const token of [
+    'For `local-merge`, in place of the next item and step 3.3, run in this order: `base-branch-resolve` without fetch, `data.localBranch` equal to `resume.base.branch`',
+    "`deliver-local-merge`'s local host-policy rule and `local-merge` preflight",
+    'A different path or a failed check is a controlled stop: move the adopted record back to `aborted` with one `worktree transition`',
+    'It hands off to `{{SKILL:pr}}` or to the local merge by `resume.completion`',
+    'A record with every group committed commits nothing in step 5, and its local merge asks the base-moved question again',
+  ]) {
+    assert.ok(runs.includes(token), `local-merge resume: ${token}`);
+  }
+});
+
+// Invariant (issue #914): a resumed local merge holds no manifest of its own, so it passes only the
+// ledger reference and the helper loads the ledger-bound manifest, which a caller cannot replace.
+// With the source on the base it merges onto the source HEAD the adoption accepted; accepting that
+// moved HEAD is a `local-merge`-only exception of the resume's `source` proof, and the release's
+// `source` proof stays exact.
+test('a resumed local merge uses the ledger-bound manifest and the adopted source HEAD', () => {
+  const fragment = prose(source('src/shared/deliver-local-merge.md'));
+  for (const token of [
+    // `--restore` takes no `manifest`, and its strict keys reject `ledger`.
+    'A resumed run holds no manifest: in every `local-merge` and `local-merge-commit` call whose shape carries `manifest` it passes `"ledger":{"recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>"}` in place of `manifest`',
+    "a `localBranch`, `creationOid`, `deliveryBranch` or `deliveryRoot` other than the ledger's is `INVALID_PAYLOAD`",
+    'in a resumed run with the source on the base it is the fresh source `HEAD`, which must equal that OID and `resume.sourceHeadOid`',
+  ]) {
+    assert.ok(fragment.includes(token), `resumed local merge: ${token}`);
+  }
+  assert.ok(
+    prose(source('src/shared/deliver-partial-diff-resume.md')).includes(
+      "the local merge's manifest through the `ledger` reference `deliver-local-merge` names",
+    ),
+    'the resume takes the local merge manifest from the ledger',
+  );
+  const recovery = prose(source('src/shared/worktree-partial-diff-recovery.md'));
+  for (const token of [
+    "For a `local-merge` ledger only, `source` also accepts a source checkout on the ledger's `base.branch`",
+    // Only a source that was on the base at creation may advance; one that switched onto it
+    // between the runs keeps the exact HEAD rule.
+    "when the source was on `base.branch` at creation (the manifest's source `HEAD` equals `base.oid`)",
+    '`reason` being `not-on-base-at-creation`',
+    'no commit in between touches a manifest path, rename sources included',
+    "The release's `source` stays exact.",
+    '`sourceHeadOid` is the source `HEAD` the `source` proof accepted',
+  ]) {
+    assert.ok(recovery.includes(token), `recovery contract: ${token}`);
+  }
+});
+
+// Invariant (issue #914): the base moves only by compare-and-swap. A forward-moved base asks one
+// unscored question only when no manifest path overlaps its incoming changes and the source was
+// not written in this run; no answer stops. A merge commit is validated again on its tree, the
+// delivery worktree is restored after passing and failing validation alike, a dirtying validation
+// stops without a forced checkout, and a base that moved again stops without a second question.
+test('the local merge asks one base-moved question and revalidates a merge commit', () => {
+  const raw = source('src/shared/deliver-local-merge.md');
+  const asks = askContracts(raw, 'src/shared/deliver-local-merge.md');
+  assert.equal(asks.length, 1, 'the local-merge fragment asks exactly one question');
+  assert.equal(asks[0].header, 'Base moved');
+  assert.equal(asks[0].type ?? 'options', 'options', 'the base-moved question stays unscored');
+  assert.deepEqual(
+    asks[0].options.map(({ label }) => label),
+    ['Stop and keep branch', 'Create a merge commit'],
+  );
+  const text = prose(raw);
+  for (const token of [
+    "The base ref moves only by compare-and-swap against `expectedOid`: the creation OID for a fast-forward, the merge's first parent for a merge commit",
+    'Source on the base, in the run that created the record: the source was written during the run. Stop and keep the branch without asking',
+    'stops and keeps the branch without asking, naming them',
+    'An unanswered or skipped question, or a non-interactive run, resolves to Stop and keep branch',
+    'A base that moved again (`BASE_CAS_LOST`) stops: no second question and no second merge',
+    'Never force a checkout or reset',
+  ]) {
+    assert.ok(text.includes(token), `base-moved rule: ${token}`);
+  }
+  ordered(
+    text,
+    'Create a merge commit:',
+    '`local-merge-commit --apply`',
+    'Rerun step 4.3 validation on the merged tree',
+    'After passing and failing validation alike, `local-merge-commit --restore --apply`',
+    '`DELIVERY_WORKTREE_DIRTY` means validation dirtied the tree: stop without restoring, move the record to `failed`',
+    '`local-merge --apply` with the step 6 shape, `deliveryBranch` and `creationOid` unchanged, but `expectedOid` as above, `targetOid: <mergeOid>`',
+  );
+  assert.ok(
+    text.includes(
+      'In hidden mode neither the merge message nor a reflog message names Effective Flow or a path under `.effective-flow/`',
+    ),
+    'hidden mode extends to the merge and reflog messages',
+  );
+  // A dirty-validation stop leaves a detached, dirty worktree that neither resume nor release
+  // accepts, so the report owes the manual recovery instead of promising a later resume.
+  for (const token of [
+    'The dirty-validation stop (`DELIVERY_WORKTREE_DIRTY`) is the exception: the worktree stays detached at `mergeOid` and dirty, which neither a resume nor a release accepts',
+    'discard the validation output and run `git switch <deliveryBranch>` in that worktree. Only then can a later run resume or release it.',
+  ]) {
+    assert.ok(text.includes(token), `dirty-validation stop: ${token}`);
+  }
+  // A possibly applied base update is never retried and leaves no record `active`. Only a source
+  // off the base can resume into the already-integrated removal: a source on the base moved with
+  // the delivered head, which the resume's `source` proof refuses as an overlapping advance, so
+  // that report hands the user the base check and the release instead of promising a resume.
+  for (const token of [
+    'Never retry it: move the record with one `worktree transition` to `aborted`. Off the base or detached, a later resume finds the delivery already integrated and goes to removal, or evaluates the base update again.',
+    "On the base, the resume's `source` proof refuses a source `HEAD` moved to the delivered head (`overlap`), so the report tells the user to check whether `<localBranch>` holds the target OID and then release the record, whose route is `clean`.",
+  ]) {
+    assert.ok(text.includes(token), `mutationMayHaveSucceeded: ${token}`);
+  }
+});
+
+// Invariant (issue #914): every `local-merge` and `local-merge-commit` call shape the fragment
+// gives is exactly the helper's closed key set, so no call is refused as INVALID_PAYLOAD; the
+// update shape carries `deliveryBranch`, which the helper requires and checks against the
+// delivery tip before anything else.
+test('the local-merge call shapes match the helper key sets exactly', () => {
+  const fragment = prose(source('src/shared/deliver-local-merge.md'));
+  const core = source('src/scripts/delivery-selection-core.mjs');
+  const coreKeys = (name) => {
+    const match = core.match(new RegExp(`const ${name} = Object\\.freeze\\(\\[([\\s\\S]*?)\\]\\)`));
+    assert.ok(match, `missing helper key set ${name}`);
+    return match[1].split(',').flatMap((item) => {
+      const spread = item.trim().match(/^\.\.\.(\w+)$/);
+      if (spread) return coreKeys(spread[1]);
+      const quoted = item.trim().match(/^'([^']+)'$/);
+      return quoted ? [quoted[1]] : [];
+    });
+  };
+  const shapeKeys = (shape) =>
+    shape
+      .slice(1, -1)
+      .split(',')
+      .map((item) => item.split(':')[0].trim())
+      .sort();
+  const shapes = [
+    ['{sourceRoot, runtimeStateRoot, localBranch}', 'LOCAL_MERGE_PREFLIGHT_KEYS'],
+    [
+      '{sourceRoot, runtimeStateRoot, localBranch, manifest, deliveryBranch, creationOid, expectedOid: creationOid, targetOid: <finalHead>}',
+      'LOCAL_MERGE_UPDATE_KEYS',
+    ],
+    [
+      '{manifest, runtimeStateRoot, deliveryRoot, deliveryBranch, deliveryTipOid: <finalHead>, localBranch, expectedOid, message}',
+      'LOCAL_MERGE_COMMIT_KEYS',
+    ],
+    [
+      '{runtimeStateRoot, deliveryRoot, deliveryBranch, deliveryTipOid: <finalHead>, mergeOid}',
+      'LOCAL_MERGE_RESTORE_KEYS',
+    ],
+  ];
+  for (const [shape, name] of shapes) {
+    // The preflight shape sits inside `local-merge {…}`, so only the closing backtick is pinned.
+    assert.ok(fragment.includes(`${shape}\``), `the fragment gives the call shape ${shape}`);
+    assert.deepEqual(shapeKeys(shape), coreKeys(name).sort(), `${shape} equals ${name}`);
+  }
+  for (const token of [
+    "`<deliveryBranch>` the delivery branch step 3.2 created, in a resumed run the record's branch",
+    "It first requires `refs/heads/<deliveryBranch>` to hold the delivery tip, `targetOid` or a merge's second parent (`NOT_DELIVERY_TIP` otherwise), then checks whether that tip is already in the base",
+    // The merge's base update reuses the update shape, so it carries `deliveryBranch` too.
+    '`local-merge --apply` with the step 6 shape, `deliveryBranch` and `creationOid` unchanged',
+    // Off the base, the apply re-proves the source checkout right before the ref moves.
+    'Off the base or detached, `--apply` requires the source still on the branch it was on, or still detached (`SOURCE_CHECKOUT_CHANGED` with `expectedBranch`',
+    'A `SOURCE_CHECKOUT_CHANGED` report tells the user to return the source checkout to `expectedBranch`',
+  ]) {
+    assert.ok(fragment.includes(token), `local-merge call contract: ${token}`);
+  }
 });
 
 // Invariant (issue #768): the stop text is paid only when a stop is possible. deliver carries the
@@ -22145,7 +22525,8 @@ test('deliver lazily loads the publication-path stop and the helper call contrac
   );
   assert.equal(
     triggers.get('deliver-publication-preflight'),
-    'the host policy is restricted or publication-preflight returns unsupported',
+    'on the pull-request path, the host policy is restricted or publication-preflight returns unsupported',
+    'the publication-path stop loads only on the pull-request path',
   );
   assert.equal(
     triggers.get('remote-helper-contract'),
@@ -22158,7 +22539,7 @@ test('deliver lazily loads the publication-path stop and the helper call contrac
   );
   ordered(
     step1,
-    'Set `hostPolicy` first',
+    'set `hostPolicy` first',
     '```lazy-include\ndeliver-publication-preflight\n',
     '```lazy-include\nremote-helper-contract\n',
     'call `upstream-status {root: sourceRoot, fetch: true}`',
@@ -33336,4 +33717,44 @@ test('pr-thread-bound-writer yields its matching-call rules to pr-publication-th
   );
   assert.match(text, /the publication thread runs its instruction's checks on its own binding/);
   assert.doesNotMatch(text, /runs checks 1–3/);
+});
+
+// Invariant (issue #914): a resumed local merge re-proves, before anything is written, that the
+// base is a real local branch that no other worktree or rebase/bisect uses and that the source has
+// no operation in progress; a base in use is a controlled stop, never a silent retry.
+test('a resumed local merge re-checks the base in use and source operations before a controlled stop', () => {
+  const runs = prose(source('src/shared/deliver-partial-diff-resume.md'));
+  const check = boundedSlice(
+    runs,
+    'For `local-merge`, in place of',
+    'A different path or a failed check',
+  );
+  for (const token of [
+    '`base-branch-resolve` without fetch',
+    '`local-merge` preflight, every check its step 1.1 lists',
+  ]) {
+    assert.ok(check.includes(token), `local-merge resume check: ${token}`);
+  }
+  // The check list is stated once, in deliver-local-merge's step 1.1, so the resume cannot drift
+  // to a partial copy of it.
+  const checks = boundedSlice(
+    prose(source('src/shared/deliver-local-merge.md')),
+    'Checks.',
+    'When the reconciled candidate is empty',
+  );
+  ordered(
+    checks,
+    '`BASE_NOT_LOCAL_BRANCH`',
+    '`SOURCE_OPERATION_IN_PROGRESS`',
+    '`BASE_CHECKED_OUT_ELSEWHERE`, `BASE_IN_USE`',
+    '`SOURCE_INDEX_UNSUPPORTED`',
+  );
+});
+
+// Invariant (issue #914): local completion never widens `commit`; the tool still commits only
+// already-staged changes, so the local merge commits through deliver's own helpers.
+test('commit stays a staged-only tool and mentions no local merge', () => {
+  const commit = prose(source('src/tools/commit.md'));
+  assert.ok(commit.includes('commit only files that are already staged'));
+  assert.doesNotMatch(commit, /local[- ]merge|integratedInto|delivery\.completion/);
 });

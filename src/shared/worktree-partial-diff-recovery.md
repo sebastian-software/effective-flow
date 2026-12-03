@@ -13,7 +13,8 @@ Location, one per record and addressed only by its record ID:
 
 Its subdirectory and suffix keep it out of every scan for `*.json` records and `*.lock` locks. Only
 the helper operations below touch it, through the runtime-state guard; no operation takes ledger
-content as input. Schema version 1 is compact JSON with exactly these keys at every level:
+content as input. Schema version 1 is compact JSON with exactly these keys at every level, plus
+one optional top-level key:
 
 - `schemaVersion` `1`; `recordId`, `creationOid`, `worktreePath` and `branch` from the record;
   `receiptDigest`, the SHA-256 of the record's receipt;
@@ -26,16 +27,20 @@ content as input. Schema version 1 is compact JSON with exactly these keys at ev
   `mode`, the SHA-256 `digest` of the bytes applied there and the `oid` Git stores for them at that
   path (`hash-object --path`, without `-w`), or `kind` `tombstone` with the other three `null`;
 - `commits` `[{group, oid}]`, one entry per committed group in group order. It is the only part
-  that changes after `ledger init`.
+  that changes after `ledger init`;
+- optional `completion`, `pr` or `local-merge`: `deliver`'s completion path, written only when
+  `ledger init` received it; a ledger without it counts as `pr`, and readers return the effective
+  value. An installed helper that predates the key refuses a ledger carrying it, so resume and the
+  ledger release are unavailable there and fail closed.
 
 The ledger holds no file content, credential or session token. Its bound is 256 KiB
 (`LEDGER_MAX_BYTES`), checked once by `ledger init` against the worst case (every group committed,
 64-hex OIDs), so no later append can outgrow it.
 
-**Trust assumption.** `ledger init` binds the manifest, group plan, base, visibility and languages
-its caller supplies. The manifest is accepted only when the helper's own reconcile of it against the
-delivery worktree and the source is exact; the visibility is the caller's assertion. Descriptors
-and digests are never caller input.
+**Trust assumption.** `ledger init` binds the manifest, group plan, base, visibility, languages and
+completion its caller supplies. The manifest is accepted only when the helper's own reconcile of it
+against the delivery worktree and the source is exact; the visibility is the caller's assertion.
+Descriptors and digests are never caller input.
 
 **Lifecycle.** `deliver` initializes the ledger once, after its exact reconcile and before its first
 group is staged, and appends after each verified group commit; a resume adoption appends at most one
@@ -60,7 +65,14 @@ Each proof below is reported by its identifier in `proofs` of `NOT_ELIGIBLE`.
   skip-worktree or assume-unchanged bit over bytes neither its index nor `HEAD` holds, compared by
   content; and no ignored untracked file at an endpoint of any group: the endpoint itself, a file
   below a directory in its place, or a file in place of a parent directory) and `source` (`verifySourceManifest` exact: source `HEAD` and every selected
-  entry unchanged).
+  entry unchanged). For a `local-merge` ledger only, `source` also accepts a source checkout on the
+  ledger's `base.branch` whose `HEAD` equals `refs/heads/<base.branch>` and strictly descends from
+  the manifest's source `HEAD`, when the source was on `base.branch` at creation (the manifest's
+  source `HEAD` equals `base.oid`), that is the only drift and no commit in between touches a
+  manifest path, rename sources included. A refused advance adds `details.sourceAdvance`
+  `{reason, overlappingPaths}`, `reason` being `not-on-base-at-creation` (a moved `HEAD` is the only
+  drift, but the source was not on the base at creation), `not-on-branch`, `ref-mismatch`,
+  `not-descendant` or `overlap`. The release's `source` stays exact.
 - **Release** (`release: "partial-diff"`, `to` `cleanup-ready`, `reason` `null`): `purpose`,
   `condition-1`, `condition-2` … `condition-6`, `condition-9`, then one route: `gone` (unregistered
   and its path absent; a half-gone worktree is `half-gone` with its `shape`), `clean` (nothing to
@@ -128,7 +140,7 @@ follows the proof that its common directory is this repository's, with `core.fsm
 ### Operations
 
 ```text
-node <skill-root>/scripts/effective-flow-state.mjs ledger init <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>","manifest":<bound manifest>,"groups":[["<endpoint>",…],…],"base":{"branch":"<BASE_BRANCH>","oid":"<CREATION_OID>"},"visibility":"<standard|hidden>","language":{"git":"<de|en>","forge":"<de|en>"}}'
+node <skill-root>/scripts/effective-flow-state.mjs ledger init <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>","manifest":<bound manifest>,"groups":[["<endpoint>",…],…],"base":{"branch":"<BASE_BRANCH>","oid":"<CREATION_OID>"},"visibility":"<standard|hidden>","language":{"git":"<de|en>","forge":"<de|en>"},"completion":"<pr|local-merge>"}'
 node <skill-root>/scripts/effective-flow-state.mjs ledger append <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>","commitOid":"<COMMIT_OID>"}'
 node <skill-root>/scripts/effective-flow-state.mjs ledger reconcile <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>"}'
 node <skill-root>/scripts/effective-flow-state.mjs worktree resume-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","visibility":"<standard|hidden>"}'
@@ -144,8 +156,9 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree transition <<< '{"cw
 
 - **`ledger init`**, by the session owning the `active` record, writes once, no-clobber, under the
   record lock. Beyond the record's proofs it refuses `creation-tip` (the branch moved),
-  `base`, `source-root` and `reconcile` (with `mismatches`). It returns `written: true` with
-  `bytes` and `maxBytes`, or above the bound `written: false`, `reason: "size-bound"` with the
+  `base`, `source-root` and `reconcile` (with `mismatches`); a `completion` outside `pr` and
+  `local-merge` is `INVALID_INPUT`. It returns `written: true` with `bytes`, `maxBytes` and the
+  effective `completion`, or above the bound `written: false`, `reason: "size-bound"` with the
   worst case as `bytes` and `limitBytes`, writing nothing; standard input above the bound up to
   1 MiB gets that result too, larger is `INPUT_TOO_LARGE`. A second init is `LEDGER_EXISTS`.
 - **`ledger append`** adds the next group's commit under the lock when `ledger`, `complete` (a
@@ -156,27 +169,44 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree transition <<< '{"cw
   committed endpoints against the tip's tree by blob and mode, residual endpoints against the
   worktree by bytes and the index (`residual` also covers a skip-worktree or assume-unchanged
   endpoint), no other dirty path, no hidden entry (`hidden`) and no ignored file at an endpoint,
-  committed ones included (`ignored`), and `verifySourceManifest`; nothing is re-planned. A tip the
+  committed ones included (`ignored`), and the resume's `source` check; nothing is re-planned. A tip the
   ledger lacks is `history`, and a source not proven this repository's or equal to the delivery
   worktree is refused as `source-root`. It returns `exact`, `mismatches` (`head`, `committed`,
   `residual`, `index`, `extra`, `hidden` and `ignored` as `{paths, count}`, `sourceDrift` a count), `staged` `{paths, count}` (residual
-  endpoints staged away from `HEAD`, no mismatch by itself), `next`, `remaining` and `tip`.
+  endpoints staged away from `HEAD`, no mismatch by itself), `next`, `remaining`, `tip`,
+  `sourceHeadOid` (the source `HEAD` read) and `sourceAdvanced` (an accepted `local-merge` advance).
 - **`worktree resume-check`** evaluates every resume and release proof, tip recovery included, and
   writes nothing; it observes the record lock without taking it. It returns `resumable`,
   `resumeProofs`, `unevaluated`, `releasable`, `releaseRoute`, `releaseProofs`, `releasePaths` and
   `releasePathCount` (for an eligible `ledger` route the bounded dirty residual paths a release
-  discards and their count, otherwise `[]` and 0), `hasLedger`, `source` (`{root}` of the ledger's
-  manifest, or `null`), `committed`, `remaining`, `next`, `recoveredTip`, `hookStaged`, `lock` and
-  the bounded refusal `details`.
+  discards and their count, otherwise `[]` and 0), `hasLedger`, `completion` (the ledger's
+  effective value, or `null` without one), `source` (`{root}` of the ledger's manifest, or `null`),
+  `committed`, `remaining`, `next`, `recoveredTip`, `hookStaged`, `lock` and the bounded refusal
+  `details`.
 - **Resume adoption** returns `resume` with `recovered`, `committed`, `next`, `remaining`,
   `remainingGroups`, `tip`, `hookStaged`, `hookStagedEntries`, `base`, `language`, `visibility`,
-  `sourceRoot`, `groups` and `selection`: `groups`, every group with its `paths` and commit `oid`
-  (`null` while open), is canonical, `committed` and `remainingGroups` are views of it, and
-  `selection` lists each manifest entry's `path`, `selectionOrigin` and `renameFrom`. With
+  `completion`, `sourceRoot`, `sourceHeadOid`, `sourceAdvanced`, `groups` and `selection`:
+  `sourceHeadOid` is the source `HEAD` the `source` proof accepted, and `sourceAdvanced` is true
+  only for an accepted `local-merge` advance; `groups`, every group with its `paths` and
+  commit `oid` (`null` while open), is canonical, `committed` and `remainingGroups` are views of
+  it, and `selection` lists each manifest entry's `path`, `selectionOrigin` and `renameFrom`. With
   `hookStaged`, `hookStagedEntries` lists each path of `remainingGroups[0]` with the index `mode`
   and blob `oid` the resume proved staged and then unstaged (both `null` for a staged deletion);
   otherwise it is empty. No file content or digest.
 - **Release** returns `release` `{route, restored}`.
+- **`worktree remove` with `"integratedInto":"<LOCAL_BRANCH>"`** is `deliver`'s only removal after
+  its local merge updated the base, and the only override of the `retain` policy. The value must be
+  a valid branch name (`git check-ref-format --branch`) other than the record's branch, on a call of
+  exactly one `partial-diff` record without `integrationRoot` or `publishedPlans`; anything else is
+  `INVALID_INPUT` with nothing changed. Under the record lock and before any write, while the
+  ledger still exists, the helper requires a valid ledger whose `base.branch` is `<LOCAL_BRANCH>`,
+  `refs/heads/<LOCAL_BRANCH>` a real branch, and
+  `merge-base --is-ancestor <tip> refs/heads/<LOCAL_BRANCH>`. The removal then runs as usual; with
+  the tip and ancestry proven again, the branch is compare-and-deleted at that tip, never by
+  `git branch -d` or `-D`. A failed proof or refused deletion does not stop the removal: the
+  worktree, the record and its ledger are removed as usual and only the branch is kept, as the
+  removed item `BRANCH_RETAINED` with `branch.reason` (such as `ledger`, `base-mismatch`,
+  `not-ancestor` or `ref-moved`) and `branch.integratedInto`, never retried, the merge intact.
 
 `INTERRUPTED` after the resume's recovered-tip append and before its record write carries
 `written: false`, `ledgerAppended: true` and `appendedOid`: the record is unchanged and the next

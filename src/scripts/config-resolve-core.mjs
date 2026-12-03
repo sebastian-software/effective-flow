@@ -1370,6 +1370,10 @@ function classifyRetiredRows(rows, retiredKeys, tool, mode, diagnostics) {
     const present = successorPresent(rows, successor, login);
     let action = 'none';
     if (set?.exempt) action = 'none';
+    // `deliver` reads `delivery.completion` (its local-merge path needs the migrated `merge`), yet a
+    // lone legacy `worktree.completion` row only reports and points to setup's migration: a stop
+    // would halt every forge delivery whose pull-request path ignores the row. This precedes the
+    // successor set, so the row stays `report` even with `delivery.completion` in deliver's set.
     else if (tool === 'deliver' && key === 'worktree.completion') action = 'report';
     else if (set && inSuccessorSet(set.successors, successor)) action = present ? 'report' : 'stop';
     const entry = { key, successor, successorPresent: present, action };

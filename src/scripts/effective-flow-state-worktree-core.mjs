@@ -9,11 +9,11 @@
 //   worktree path-prepare {cwd, purpose, sessionId, group?}
 //   worktree reuse-facts  {cwd, executionRoot, baseRef, localBaseBranch, visibility}
 //   worktree remove       {cwd, executionRoot, sessionId, recordIds, integrationRoot?,
-//                          publishedPlans?}
+//                          publishedPlans?, integratedInto?}
 //   cleanup plan          {cwd, executionRoot, decisions?}
 //   cleanup apply         {cwd, executionRoot, decisions?, items}
 //   ledger init           {cwd, executionRoot, recordId, sessionId, manifest, groups, base,
-//                          visibility, language}
+//                          visibility, language, completion?}
 //   ledger append         {cwd, executionRoot, recordId, sessionId, commitOid}
 //   worktree resume-check {cwd, executionRoot, recordId, visibility}
 //   ledger reconcile      {cwd, executionRoot, recordId, sessionId}
@@ -92,6 +92,17 @@
 // (see `deleteTemporaryBranch`). Every compare-and-delete (`compareAndDeleteBranch`) also refuses a
 // branch a rebase or bisect uses and a symbolic ref, recreates the ref when a worktree checks it
 // out right after the deletion, and removes the branch's `branch.<name>.*` configuration.
+//
+// `integratedInto` (`deliver`'s local merge only) is the one override of the `retain` policy: a
+// valid branch name (`isBranchName` and `git check-ref-format --branch`) on a call of exactly one
+// `partial-diff` record without `integrationRoot` or `publishedPlans`, other than the record's own
+// branch; anything else is INVALID_INPUT before any write. Under the record lock and before any
+// write, while the ledger still exists, `integratedIntoProof` requires a valid ledger whose
+// `base.branch` is that name, `refs/heads/<name>` a real, non-symbolic branch, and the branch tip
+// its ancestor (`merge-base --is-ancestor`). After the removal the tip and the ancestry are proven
+// again and the branch is compare-and-deleted at that tip (`deleteIntegratedBranch`); a failed
+// proof or a refused deletion keeps the branch and the removed item is BRANCH_RETAINED, never
+// retried and never a `git branch -d` or `-D`.
 //
 // The `branch:` class of `cleanup plan` and `cleanup apply` offers a local delivery branch whose
 // content provably landed in `origin/<delivery.baseBranch>` (`planBranches`): an orphan under
@@ -3601,6 +3612,107 @@ async function deleteTemporaryBranch(context, record, integration, deps) {
   };
 }
 
+// Why `integratedInto` does not apply to `record` (see the header): not a `partial-diff` record, or
+// the record's own branch; null when it applies.
+function integratedIntoMisfit(record, integratedInto) {
+  if (record.purpose !== 'partial-diff')
+    return 'integratedInto applies only to a partial-diff record';
+  if (record.branch === integratedInto)
+    return "integratedInto must differ from the record's branch";
+  return null;
+}
+
+// Whether `tip` is an ancestor of the real, non-symbolic branch `target`: `{ok: true}`, else
+// `{ok: false, reason}` with `target-missing`, `not-ancestor` (with the `unproven` commits the
+// target lacks, bounded) or `git-failed`.
+async function integratedAncestry(context, tip, target) {
+  if ((await isSymbolicBranch(context, target)) !== false || !(await branchTip(context, target))) {
+    return { ok: false, reason: 'target-missing' };
+  }
+  const result = await runGit(context, context.cwd, [
+    'merge-base',
+    '--is-ancestor',
+    tip,
+    `refs/heads/${target}`,
+  ]);
+  if (gitOk(result)) return { ok: true };
+  if (!result?.error && result?.status === 1) {
+    const unproven = await revList(context, [
+      `--max-count=${MAX_REPORTED_COMMITS}`,
+      tip,
+      '--not',
+      `refs/heads/${target}`,
+    ]);
+    return { ok: false, reason: 'not-ancestor', unproven: unproven ?? [] };
+  }
+  return { ok: false, reason: 'git-failed' };
+}
+
+// The `integratedInto` proof under the record lock, before any write and while the record's ledger
+// still exists: `{ok: true, integratedInto, tip}` when a valid ledger is bound to `record`, its
+// `base.branch` is `integratedInto`, and the branch `tip` is an ancestor of that real branch
+// (`integratedAncestry`); else `{ok: false, integratedInto, tip, reason}` with `ledger` (and
+// `ledger: missing | invalid:<reason>`), `base-mismatch`, `tip-missing` or an ancestry reason.
+async function integratedIntoProof(context, roots, record, integratedInto, tip) {
+  const refused = (reason, extra = {}) => ({ ok: false, integratedInto, tip, reason, ...extra });
+  const read = await readLedger(context, roots.cwd, ledgerBinding(record));
+  if (read.state !== 'ok') {
+    return refused('ledger', {
+      ledger: read.state === 'missing' ? 'missing' : `invalid:${read.reason}`,
+    });
+  }
+  if (read.ledger.base.branch !== integratedInto) return refused('base-mismatch');
+  if (!tip) return refused('tip-missing');
+  const ancestry = await integratedAncestry(context, tip, integratedInto);
+  if (!ancestry.ok) {
+    return refused(ancestry.reason, ancestry.unproven ? { unproven: ancestry.unproven } : {});
+  }
+  return { ok: true, integratedInto, tip };
+}
+
+// Applies a held or refused `integratedInto` proof after the worktree is gone: the branch must
+// still point at the proven tip (`ref-moved` otherwise), the tip must still be an ancestor of the
+// target, and the branch is compare-and-deleted at that tip (`compareAndDeleteBranch`). Returns
+// `{outcome: 'deleted-after-proof', proof: 'integrated-into', integratedInto, …}` or `{outcome:
+// 'retained', reason, unproven, integratedInto, …}`; nothing runs `git branch -d` or `-D`.
+async function deleteIntegratedBranch(context, record, proof, deps, signals) {
+  const branch = record.branch;
+  const { integratedInto } = proof;
+  const retained = (reason, extra = {}) => ({
+    outcome: 'retained',
+    branch,
+    branchOid: proof.tip ?? null,
+    reason,
+    unproven: [],
+    integratedInto,
+    ...extra,
+  });
+  if (!proof.ok) {
+    const { ok: _ok, tip: _tip, integratedInto: _into, reason, ...details } = proof;
+    return retained(reason, details);
+  }
+  const tip = await branchTip(context, branch);
+  if (tip !== proof.tip) return retained('ref-moved');
+  const again = await integratedAncestry(context, tip, integratedInto);
+  if (!again.ok) return retained(again.reason, again.unproven ? { unproven: again.unproven } : {});
+  const deletion = await compareAndDeleteBranch(context, branch, tip, deps, signals);
+  if (deletion.refused) {
+    return retained(
+      deletion.refused,
+      deletion.restore === undefined ? {} : { restore: deletion.restore },
+    );
+  }
+  return {
+    outcome: 'deleted-after-proof',
+    branch,
+    branchOid: tip,
+    proof: 'integrated-into',
+    integratedInto,
+    ...(deletion.configRemoved ? { configRemoved: deletion.configRemoved } : {}),
+    ...(deletion.configRemaining ? { configRemaining: deletion.configRemaining } : {}),
+  };
+}
+
 // Whether a ref other than `refs/heads/<branch>` contains `oid`. A failed Git call counts as no.
 async function reachedElsewhere(context, oid, branch) {
   const result = await runGit(context, context.cwd, [
@@ -4115,6 +4227,8 @@ async function releasePublishedPlans(context, record, plans, planRelease, option
 //   mergeGateRelease  the cleanup-only `merge-gate` release (`cleanup apply` only; see
 //                 `evaluateEligibility`), for the pre-lock gone gate and the claim
 //   publishedPlans  the validated plans of a plan release (`worktree remove` only), or null
+//   integratedInto  the validated local branch `deliver` merged the record's branch into
+//                 (`worktree remove` only), or null: proven under the lock (`integratedIntoProof`)
 //   supersededPlan  `{planPath}` of a confirmed superseded-plan item (`cleanup apply` only), or
 //                 null: the claim re-derives the proof and discards that plan (`removeClaimed`)
 //   signals       the signal state of the call
@@ -4246,6 +4360,21 @@ async function claimAndRemove(context, roots, paths, recordId, cleanupRunId, hel
   // The ledger is deleted right before the record, so a `ledgers/` entry the guard refuses fails
   // the item here, before any write or removal (UNSAFE_TARGET): nothing is deleted through it.
   await ledgerExists(context, roots.cwd, recordId);
+  if ((options.integratedInto ?? null) !== null) {
+    const misfit = integratedIntoMisfit(record, options.integratedInto);
+    if (misfit) return itemFailure(recordId, 'INVALID_INPUT', { message: misfit });
+    // Proven while the ledger still exists; the removal deletes it.
+    options = {
+      ...options,
+      integratedProof: await integratedIntoProof(
+        context,
+        roots,
+        record,
+        options.integratedInto,
+        facts.branchTip,
+      ),
+    };
+  }
   let release = null;
   if (plans !== null) {
     const outcome = await releasePublishedPlans(
@@ -4576,7 +4705,10 @@ async function removeClaimedWorktree(context, roots, paths, recordId, record, he
   }
   await phase(deps, 'afterRemove', { recordId });
   let branch = { outcome: 'retained', branch: record.branch, reason: 'retain-policy' };
-  if (record.branchPolicy === 'delete-after-integration') {
+  const integrated = options.integratedProof ?? null;
+  if (integrated !== null) {
+    branch = await deleteIntegratedBranch(context, record, integrated, deps, options.signals);
+  } else if (record.branchPolicy === 'delete-after-integration') {
     branch = await deleteTemporaryBranch(context, record, options.integration, deps);
   }
   try {
@@ -4595,7 +4727,10 @@ async function removeClaimedWorktree(context, roots, paths, recordId, record, he
     ...(reconciledAbsent ? { reconciledAbsent: true } : {}),
     branch,
   };
-  if (branch.outcome === 'retained' && record.branchPolicy === 'delete-after-integration') {
+  if (
+    branch.outcome === 'retained' &&
+    (integrated !== null || record.branchPolicy === 'delete-after-integration')
+  ) {
     return { ...base, ok: false, code: 'BRANCH_RETAINED' };
   }
   return { ...base, ok: true };
@@ -4673,9 +4808,33 @@ export async function removeRecords(input, deps) {
     }
     if (recordIds.length !== 1) fail('INVALID_INPUT', 'publishedPlans needs exactly one record ID');
   }
+  const integratedInto = input.integratedInto === undefined ? null : input.integratedInto;
+  if (input.integratedInto !== undefined) {
+    if (!isBranchName(integratedInto)) fail('INVALID_INPUT', 'integratedInto is no branch name');
+    if (input.integrationRoot !== undefined || input.publishedPlans !== undefined) {
+      fail(
+        'INVALID_INPUT',
+        'integratedInto cannot be combined with integrationRoot or publishedPlans',
+      );
+    }
+    if (recordIds.length !== 1) fail('INVALID_INPUT', 'integratedInto needs exactly one record ID');
+  }
   const clock = startClock(deps);
   boundGit(context, clock);
   const roots = await openRoots(context, input);
+  if (integratedInto !== null) {
+    const formatted = await runGit(context, roots.cwd, [
+      'check-ref-format',
+      '--branch',
+      integratedInto,
+    ]);
+    if (!gitOk(formatted) || gitStdout(formatted).trim() !== integratedInto) {
+      fail('INVALID_INPUT', 'integratedInto is no valid branch name (git check-ref-format)');
+    }
+    const read = await readRecord(context, recordPaths(roots.cwd, recordIds[0]), recordIds[0]);
+    const misfit = read.state === 'ok' ? integratedIntoMisfit(read.record, integratedInto) : null;
+    if (misfit) fail('INVALID_INPUT', misfit);
+  }
   let publishedPlans = null;
   if (input.publishedPlans !== undefined) {
     const planDir = await planDirectory(context);
@@ -4721,6 +4880,7 @@ export async function removeRecords(input, deps) {
           expectDigest: null,
           mergeGateRelease: false,
           publishedPlans,
+          integratedInto,
           signals,
         },
         deps,

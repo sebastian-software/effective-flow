@@ -194,7 +194,16 @@ runtime-state helper; prose never writes or deletes them
 `worktree remove` and `cleanup apply` are not, so the user confirms once and the whole selection runs
 as one call. The delivery ledger of a `deliver` run is part of the same runtime state: a private file
 below `worktree-runs/ledgers/`, at most 256 KiB, deleted with its record
-([Build system](build-system.md#runtime-scripts)). It adds no configuration key.
+([Build system](build-system.md#runtime-scripts)). It adds no configuration key, and records the
+completion path of the run (`completion: "pr" | "local-merge"`, an absent field counting as `pr`) as
+one optional key at schema version 1, which an older installed helper rejects, so such a delivery
+cannot be resumed there.
+
+`deliver` selects its local completion path from configuration alone: `delivery.completion` is
+`merge` and an early `base-branch-resolve` without fetch returns `resolved` or `resolved-substituted`
+(`fetch-required` keeps the pull-request path, `unresolvable` stops). The contract is
+`src/shared/deliver-local-merge.md`; a project with `merge`, a local base and an `origin` therefore
+changes from pull requests to local merges, and `delivery.completion: pr` restores them.
 
 Merge-gate run-presence markers are the same kind of runtime state: one file per gate run below
 `.effective-flow/merge-gate-presence/`, written only through the state helper's `presence` group
@@ -601,7 +610,9 @@ tool. The resolver decides that action from `RETIRED_KEYS` and the per-tool `SUC
 [`src/scripts/config-resolve-core.mjs`](../../src/scripts/config-resolve-core.mjs), which are their
 only source: `stop` when the row's successor is in the calling tool's set and absent, `report`
 when it is present, and `none` when the tool's set does not contain it; `deliver` reports a
-retired `worktree.completion` instead of stopping. `iterate` and
+retired `worktree.completion` instead of stopping, even though it now reads `delivery.completion`
+for its local-merge path: that path needs the migrated `merge` value, and a lone legacy row leaves
+the pull-request path, which ignores it, running. `iterate` and
 `apply-review` pass their `mode`, because their set depends on it; setup alone may pass
 `mode: "standard"`, which skips step 0 so a hidden-to-standard switch resolves through steps 1–4; and a tool that no set names is
 reported as `unknown-tool` and resolves no successor; the deprecated alias `pr-review` resolves as

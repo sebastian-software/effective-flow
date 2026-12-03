@@ -89,7 +89,9 @@ conflicting values after the user confirms the complete before/after preview. Do
 external-tracker values stay in the ADR when their mode is inactive.
 
 The fully local profile uses the current named local branch as its base and keeps work local even
-when an `origin` exists. The two forge-backed profiles require an identifiable GitHub or Forgejo
+when an `origin` exists; with `delivery.completion: merge` and that local base,
+[`deliver`](./tools-deliver.md#local-merge-completion) merges locally without a forge. It does so
+only from the checkout that has the base checked out, or when no checkout has it. The two forge-backed profiles require an identifiable GitHub or Forgejo
 `origin` and a repository-derived base; setup never guesses a provider or silently falls back to a
 local topology. If that preflight is ambiguous, use `/effective-flow setup guided` to make the
 necessary provider or base choice explicitly.
