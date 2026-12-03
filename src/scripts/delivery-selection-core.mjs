@@ -3334,6 +3334,23 @@ async function readRefOid(root, ref, runner) {
   return result.status === 0 && OBJECT_ID.test(oid) ? oid : null;
 }
 
+// Reads `ref` without conflating an absent ref with a failed read: `{state: 'oid', oid}`,
+// `{state: 'absent', oid: null}` (`rev-parse` status 1) or `{state: 'unreadable', oid: null}` (any
+// other status, an unusable answer or a runner exception).
+async function probeRefOid(root, ref, runner) {
+  let result;
+  try {
+    result = await git(runner, root, ['rev-parse', '--verify', '-q', ref], {
+      allowedStatus: [0, 1, 128],
+    });
+  } catch {
+    return { state: 'unreadable', oid: null };
+  }
+  const oid = asText(result.stdout).trim();
+  if (result.status === 0 && OBJECT_ID.test(oid)) return { state: 'oid', oid };
+  return { state: result.status === 1 ? 'absent' : 'unreadable', oid: null };
+}
+
 async function isAncestor(root, ancestor, descendant, runner) {
   const result = await git(runner, root, ['merge-base', '--is-ancestor', ancestor, descendant], {
     allowedStatus: [0, 1],
@@ -3656,24 +3673,41 @@ function indexAlignmentMismatches(before, after, targets) {
   return mismatches.sort();
 }
 
-// `update-ref -m <message> <ref> <newOid> <oldOid>` with hooks disabled. Returns `moved` once the
-// ref holds `newOid`; else BASE_CAS_LOST when another value replaced `oldOid`, or COMMAND_FAILED
-// when Git refused while the ref still holds `oldOid`.
+// `update-ref -m <message> <ref> <newOid> <oldOid>` with hooks disabled. Returns once the ref holds
+// `newOid`; else BASE_CAS_LOST when another value replaced `oldOid`, or COMMAND_FAILED when Git
+// refused while the ref still holds `oldOid`. A ref that cannot be read back, or an update call the
+// runner lost, leaves the outcome unknown: COMMAND_FAILED with `mutationMayHaveSucceeded: true`.
 async function compareAndSwapRef(root, ref, newOid, oldOid, message, runner) {
-  const result = await git(
-    runner,
-    root,
-    [...HOOKS_DISABLED, 'update-ref', '-m', message, ref, newOid, oldOid],
-    { allowedStatus: [0, 1, 128] },
-  );
-  const current = await readRefOid(root, ref, runner);
-  if (current === newOid) return;
-  if (result.status === 0 || current !== oldOid) {
+  let result = null;
+  let lost = null;
+  try {
+    result = await git(
+      runner,
+      root,
+      [...HOOKS_DISABLED, 'update-ref', '-m', message, ref, newOid, oldOid],
+      { allowedStatus: [0, 1, 128] },
+    );
+  } catch (error) {
+    lost = error;
+  }
+  const probe = await probeRefOid(root, ref, runner);
+  if (probe.oid === newOid) return;
+  if (probe.state === 'unreadable') {
+    fail('COMMAND_FAILED', 'the base branch could not be read back after the update', {
+      expectedOid: oldOid,
+      targetOid: newOid,
+      status: result?.status ?? null,
+      mutationMayHaveSucceeded: true,
+    });
+  }
+  const current = probe.oid;
+  if (lost !== null && current === oldOid) throw lost;
+  if (result === null || result.status === 0 || current !== oldOid) {
     fail('BASE_CAS_LOST', 'the base branch moved before its compare-and-swap update', {
       expectedOid: oldOid,
       actualOid: current,
-      // Git reported the update, but another writer replaced it before the read-back.
-      mutationMayHaveSucceeded: result.status === 0,
+      // Git reported the update, or the call was lost, before another writer replaced the value.
+      mutationMayHaveSucceeded: result === null || result.status === 0,
     });
   }
   fail('COMMAND_FAILED', 'git refused the base update', {
@@ -3696,6 +3730,34 @@ async function restoreRef(root, ref, expectedOid, targetOid, runner) {
 // The `[atime, mtime]` of `stats` in seconds for `utimes`, each rounded down to a whole second.
 function indexTimes(stats) {
   return [stats.atimeMs, stats.mtimeMs].map((ms) => Math.floor(ms / 1000));
+}
+
+// The endpoints of `manifest` selected from the working tree that had nothing staged when they were
+// selected (`inventory.indexStatus` `.` or `?`), whose entry in `listing` (the index read under the
+// lock) is no longer their source HEAD state: aligning would replace that staged change, which
+// the selection never covered. A path that was already staged when selected is delivered from
+// its working-tree state by choice, so its index entry is not compared.
+function stagedSincePathDrift(manifest, listing) {
+  const drift = [];
+  for (const entry of manifest.entries) {
+    if (entry.selectionOrigin !== 'working' || !['.', '?'].includes(entry.inventory.indexStatus)) {
+      continue;
+    }
+    const endpoints = [[entry.path, entry.sourceHead.to]];
+    if (entry.renameFrom !== null) endpoints.push([entry.renameFrom, entry.sourceHead.from]);
+    for (const [repoPath, head] of endpoints) {
+      const actual = listing.get(repoPath) ?? [];
+      const holds =
+        head.oid === null
+          ? actual.length === 0
+          : actual.length === 1 &&
+            actual[0].stage === '0' &&
+            actual[0].mode === head.mode &&
+            actual[0].oid === head.oid;
+      if (!holds) drift.push({ kind: 'staged', path: repoPath });
+    }
+  }
+  return drift;
 }
 
 // The on-base write: under Git's own `index.lock`, the current index with exactly the selected
@@ -3803,7 +3865,10 @@ async function alignSourceIndex(context, options) {
         branch,
       });
     }
-    const drift = await deliveredSelectionDrift(root, manifest, targetOid, runner);
+    const drift = [
+      ...(await deliveredSelectionDrift(root, manifest, targetOid, runner)),
+      ...stagedSincePathDrift(manifest, before),
+    ];
     if (drift.length !== 0) {
       fail('SELECTED_PATH_DRIFT', 'a selected source path no longer matches the delivered head', {
         drift,
@@ -3825,10 +3890,14 @@ async function alignSourceIndex(context, options) {
   } catch (error) {
     if (lock) await lock.close().catch(() => {});
     // The ref is restored while this run still holds the lock, so no other process sees the
-    // delivered HEAD with the old index in between.
-    const restored = refMoved
-      ? await restoreRef(root, base.ref, expectedOid, targetOid, runner)
-      : null;
+    // delivered HEAD with the old index in between. An update whose outcome is unknown (the ref
+    // could not be read back) is restored like a moved one: the compare-and-swap back only acts
+    // while the ref holds the delivered head.
+    const unknownMove = !refMoved && error?.details?.mutationMayHaveSucceeded === true;
+    const restored =
+      refMoved || unknownMove
+        ? await restoreRef(root, base.ref, expectedOid, targetOid, runner)
+        : null;
     if (lockOwned) await fs.rm(lockPath, { force: true }).catch(() => {});
     if (tempCreated) await fs.rm(tempPath, { force: true }).catch(() => {});
     if (refMoved) {
@@ -3841,6 +3910,15 @@ async function alignSourceIndex(context, options) {
           cause: error instanceof DeliverySelectionError ? error.code : (error?.code ?? null),
         },
       );
+    }
+    if (unknownMove) {
+      // A restored (or never moved) base leaves nothing changed; otherwise the outcome stays unknown.
+      error.details = {
+        ...error.details,
+        refRestored: restored,
+        mutationMayHaveSucceeded: !restored,
+      };
+      throw error;
     }
     throw withNoMutation(error, 'local merge failed before the base moved');
   }
@@ -4233,14 +4311,10 @@ export async function localMerge(input, options = {}) {
       throw withNoMutation(error, 'local merge failed before the base moved');
     }
   }
-  const newBaseOid = await readRefOid(root, base.ref, runner);
-  if (newBaseOid !== targetOid) {
-    fail('COMMAND_FAILED', 'the base branch does not hold the delivered head after the update', {
-      mutationMayHaveSucceeded: true,
-      expectedOid: targetOid,
-      actualOid: newBaseOid,
-    });
-  }
+  // Both update paths return only once the compare-and-swap read the ref back at `targetOid`, so no
+  // second read stands between a verified update and its report: a failure there would call an
+  // applied base update unknown.
+  const newBaseOid = targetOid;
   return {
     ...summary,
     status: 'applied',

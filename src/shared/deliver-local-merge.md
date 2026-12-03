@@ -73,9 +73,11 @@ source `HEAD` is then the delivered head, a selected `working` state is clean, a
 state keeps its unstaged remainder, and every non-selected staged, unstaged, untracked and ignored
 path stays byte- and index-identical. A held lock (`INDEX_LOCKED`), a lost compare-and-swap
 (`BASE_CAS_LOST`), a moved source `HEAD` (`SOURCE_HEAD_MOVED`), a selected path whose source no
-longer holds the delivered blob or mode (`SELECTED_PATH_DRIFT`) and a failed index replacement
+longer holds the delivered blob or mode, or a `working` selection that had nothing staged and now
+has a staged entry (`SELECTED_PATH_DRIFT`), and a failed index replacement
 (`INDEX_ALIGNMENT_FAILED` with `refRestored`) leave the base unchanged or restore it by
-compare-and-swap.
+compare-and-swap. A base update whose ref cannot be read back is restored the same way and,
+when that fails, reported with `mutationMayHaveSucceeded: true`.
 
 ### Base moved
 

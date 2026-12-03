@@ -3622,26 +3622,27 @@ function integratedIntoMisfit(record, integratedInto) {
   return null;
 }
 
-// Whether `tip` is an ancestor of the real, non-symbolic branch `target`: `{ok: true}`, else
-// `{ok: false, reason}` with `target-missing`, `not-ancestor` (with the `unproven` commits the
-// target lacks, bounded) or `git-failed`.
+// Whether `tip` is an ancestor of the real, non-symbolic branch `target`, judged against the one
+// target commit read here: `{ok: true, targetOid}`, else `{ok: false, reason}` with
+// `target-missing`, `not-ancestor` (with the `unproven` commits the target lacks, bounded) or
+// `git-failed`.
 async function integratedAncestry(context, tip, target) {
-  if ((await isSymbolicBranch(context, target)) !== false || !(await branchTip(context, target))) {
-    return { ok: false, reason: 'target-missing' };
-  }
+  const targetOid =
+    (await isSymbolicBranch(context, target)) === false ? await branchTip(context, target) : null;
+  if (!targetOid) return { ok: false, reason: 'target-missing' };
   const result = await runGit(context, context.cwd, [
     'merge-base',
     '--is-ancestor',
     tip,
-    `refs/heads/${target}`,
+    targetOid,
   ]);
-  if (gitOk(result)) return { ok: true };
+  if (gitOk(result)) return { ok: true, targetOid };
   if (!result?.error && result?.status === 1) {
     const unproven = await revList(context, [
       `--max-count=${MAX_REPORTED_COMMITS}`,
       tip,
       '--not',
-      `refs/heads/${target}`,
+      targetOid,
     ]);
     return { ok: false, reason: 'not-ancestor', unproven: unproven ?? [] };
   }
@@ -3695,7 +3696,13 @@ async function deleteIntegratedBranch(context, record, proof, deps, signals) {
   if (tip !== proof.tip) return retained('ref-moved');
   const again = await integratedAncestry(context, tip, integratedInto);
   if (!again.ok) return retained(again.reason, again.unproven ? { unproven: again.unproven } : {});
-  const deletion = await compareAndDeleteBranch(context, branch, tip, deps, signals);
+  // The delete verifies, in the same ref transaction, that the target still holds the commit the
+  // ancestry was proven against, so a target that was rewritten or reset in between keeps the
+  // branch.
+  const deletion = await compareAndDeleteBranch(context, branch, tip, deps, signals, {
+    ref: `refs/heads/${integratedInto}`,
+    oid: again.targetOid,
+  });
   if (deletion.refused) {
     return retained(
       deletion.refused,
@@ -3728,7 +3735,8 @@ async function reachedElsewhere(context, oid, branch) {
     .some((ref) => ref !== '' && ref !== `refs/heads/${branch}`);
 }
 
-// Deletes `refs/heads/<branch>` only while it still points at the proven `branchOid`, is no
+// Deletes `refs/heads/<branch>` only while it still points at the proven `branchOid` (and, with a
+// `guard` `{ref, oid}`, while that ref still holds `oid`, verified in the same transaction), is no
 // symbolic ref, and no worktree checks it out or uses it (`branchesInUse`). Returns
 // `{refused: null}` once deleted, with the removed `branch.<branch>.*` configuration
 // (`configRemoved`, or `configRemaining` when its removal failed; neither fails the deletion), else
@@ -3740,7 +3748,14 @@ async function reachedElsewhere(context, oid, branch) {
 // checks the branch out after the deletion, or a relist that fails, gets the ref recreated at
 // `branchOid` (`git update-ref --no-deref <ref> <oid> ''`, which creates it only while it is
 // absent) and is `checked-out`.
-async function compareAndDeleteBranch(context, branch, branchOid, deps, signals = null) {
+async function compareAndDeleteBranch(
+  context,
+  branch,
+  branchOid,
+  deps,
+  signals = null,
+  guard = null,
+) {
   const ref = `refs/heads/${branch}`;
   const checkedOut = (await listWorktrees(context)).some((entry) => entry.branch === ref);
   if (checkedOut) return { refused: 'checked-out' };
@@ -3751,13 +3766,14 @@ async function compareAndDeleteBranch(context, branch, branchOid, deps, signals 
   // A signal recorded during the checks above stops the deletion; the delete itself is the last
   // step a signal can still prevent.
   if (signals?.signal) return { refused: 'interrupted', signal: signals.signal };
-  const deleted = await runGit(context, context.cwd, [
-    'update-ref',
-    '--no-deref',
-    '-d',
-    ref,
-    branchOid,
-  ]);
+  // With a `guard`, one transaction deletes the branch only while the guard ref still holds its
+  // proven OID as well.
+  const deleted =
+    guard === null
+      ? await runGit(context, context.cwd, ['update-ref', '--no-deref', '-d', ref, branchOid])
+      : await runGit(context, context.cwd, ['update-ref', '--no-deref', '--stdin'], {
+          stdin: `start\nverify ${guard.ref} ${guard.oid}\ndelete ${ref} ${branchOid}\nprepare\ncommit\n`,
+        });
   // What follows a delete that did not report success reconciles a deletion that may already have
   // happened, so it may use the reserve beyond the deadline.
   const settle = gitOk(deleted) ? (fn) => fn() : (fn) => reconciling(context, fn);

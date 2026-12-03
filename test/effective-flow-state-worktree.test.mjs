@@ -5953,15 +5953,19 @@ async function committedDelivery(
   return { ...fixture, tip };
 }
 
-function removeIntegrated(fixture, integratedInto, overrides = {}) {
-  return call('worktree remove', {
-    cwd: fixture.root,
-    executionRoot: fixture.root,
-    sessionId: SESSION,
-    recordIds: [fixture.record.recordId],
-    integratedInto,
-    ...overrides,
-  });
+function removeIntegrated(fixture, integratedInto, overrides = {}, extra) {
+  return call(
+    'worktree remove',
+    {
+      cwd: fixture.root,
+      executionRoot: fixture.root,
+      sessionId: SESSION,
+      recordIds: [fixture.record.recordId],
+      integratedInto,
+      ...overrides,
+    },
+    extra,
+  );
 }
 
 // A commit on `parents` with the tree of `treeOf`, made without touching any checkout.
@@ -5994,6 +5998,37 @@ test('integratedInto: a fast-forwarded base deletes the delivery branch with the
   assert.equal(existsSync(recordFile(fixture.root)), false);
   assert.equal(existsSync(ledgerFile(fixture)), false);
   assert.equal(git(fixture.root, 'rev-parse', 'main'), fixture.tip, 'the merge is intact');
+});
+
+// Invariant (#914, branch deletion): the delivery branch is deleted only while the base still holds
+// the commit its ancestry was proven against, verified in the deletion's own ref transaction. A base
+// reset or rewritten after the proof, before the delete, keeps the branch.
+test('integratedInto: a base rewritten between the proof and the deletion keeps the branch', async (t) => {
+  const fixture = await committedDelivery(t);
+  git(fixture.root, 'update-ref', 'refs/heads/main', fixture.tip, fixture.worktree.head);
+  const [item] = expectOk(
+    await removeIntegrated(
+      fixture,
+      'main',
+      {},
+      {
+        onPhase: (name) => {
+          if (name === 'beforeBranchDelete') {
+            git(fixture.root, 'update-ref', 'refs/heads/main', fixture.worktree.head, fixture.tip);
+          }
+        },
+      },
+    ),
+  ).items;
+  assert.equal(item.ok, false, JSON.stringify(item));
+  assert.equal(item.code, 'BRANCH_RETAINED');
+  assert.equal(item.branch.reason, 'ref-moved');
+  assert.equal(
+    git(fixture.root, 'rev-parse', `refs/heads/${fixture.worktree.branch}`),
+    fixture.tip,
+    'the branch is kept at its tip',
+  );
+  assert.equal(git(fixture.root, 'rev-parse', 'main'), fixture.worktree.head);
 });
 
 // Invariant (#914, branch deletion): a base that took the delivery through a merge commit (first

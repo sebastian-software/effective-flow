@@ -3016,6 +3016,75 @@ describe('local-merge', () => {
     assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
   });
 
+  test('a selected working path staged after it was selected stops the update and keeps the staged entry', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeIndexLock') {
+            write(fixture.sourceRoot, 'working.txt', 'concurrently staged\n');
+            ugit(fixture.sourceRoot, 'add', 'working.txt');
+            write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+          }
+        },
+      }),
+    );
+    assert.equal(error.code, 'SELECTED_PATH_DRIFT');
+    assert.deepEqual(error.details.drift, [{ kind: 'staged', path: 'working.txt' }]);
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    const staged = ugit(fixture.sourceRoot, 'cat-file', 'blob', ':working.txt');
+    assert.equal(staged, 'concurrently staged');
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('a base ref that cannot be read back after the update is restored or reported as possibly moved', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const indexPath = join(fixture.sourceRoot, '.git', 'index');
+    const index = readFileSync(indexPath);
+    const flaky = (unreadableReads) => {
+      let updated = false;
+      let remaining = unreadableReads;
+      return async (call) => {
+        const result = await upstreamRunner(call);
+        if (call.args.includes('update-ref') && call.args.includes(delivered.tipOid)) {
+          updated = true;
+        }
+        if (updated && call.args.includes('rev-parse') && call.args.at(-1) === 'refs/heads/main') {
+          if (remaining > 0) {
+            remaining -= 1;
+            return { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal\n') };
+          }
+        }
+        return result;
+      };
+    };
+
+    const restored = await rejection(
+      localMerge(updatePayload(fixture, delivered), { runner: flaky(1), apply: true }),
+    );
+    assert.equal(restored.code, 'COMMAND_FAILED');
+    assert.equal(restored.details.refRestored, true);
+    assert.equal(restored.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    assert.deepEqual(readFileSync(indexPath), index);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+
+    const unknown = await rejection(
+      localMerge(updatePayload(fixture, delivered), { runner: flaky(99), apply: true }),
+    );
+    assert.equal(unknown.code, 'COMMAND_FAILED');
+    assert.equal(unknown.details.refRestored, false);
+    assert.equal(unknown.details.mutationMayHaveSucceeded, true);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
   test('an index replacement that fails after the ref moved restores the base or reports a possible mutation', async (t) => {
     const fixture = createLocalFixture(t);
     write(fixture.sourceRoot, 'working.txt', 'selected working\n');

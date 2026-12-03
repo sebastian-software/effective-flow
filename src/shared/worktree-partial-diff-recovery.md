@@ -203,7 +203,9 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree transition <<< '{"cw
   `refs/heads/<LOCAL_BRANCH>` a real branch, and
   `merge-base --is-ancestor <tip> refs/heads/<LOCAL_BRANCH>`. The removal then runs as usual; with
   the tip and ancestry proven again, the branch is compare-and-deleted at that tip, never by
-  `git branch -d` or `-D`. A failed proof or refused deletion does not stop the removal: the
+  `git branch -d` or `-D`; the same ref transaction verifies that `refs/heads/<LOCAL_BRANCH>`
+  still holds the commit the ancestry was proven against, so a base that moved meanwhile keeps the
+  branch (`ref-moved`). A failed proof or refused deletion does not stop the removal: the
   worktree, the record and its ledger are removed as usual and only the branch is kept, as the
   removed item `BRANCH_RETAINED` with `branch.reason` (such as `ledger`, `base-mismatch`,
   `not-ancestor` or `ref-moved`) and `branch.integratedInto`, never retried, the merge intact.
