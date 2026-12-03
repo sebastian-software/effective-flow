@@ -1,7 +1,7 @@
 ---
 description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it. Records the recommended implementation workflow in the plan header."
 catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan."
-contextBudget: 824
+contextBudget: 837
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -416,6 +416,10 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 
 - [Edge case and expected behavior]
 
+### Standard workflow fit
+
+[Only if relevant]
+
 ## Acceptance criteria
 
 - [ ] [measurable criterion]
@@ -456,6 +460,8 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 Rules:
 
 - Remove irrelevant optional subsections or write a brief "Not relevant" with a rationale.
+  `### Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies
+  and is otherwise removed, never written as "Not relevant".
 - Use concrete file references as soon as they can be derived from the codebase.
 - Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
@@ -492,6 +498,13 @@ when: the Phase 4 gap analysis starts, or a later phase defers, batches or works
 
 Its roles here: gap step Phase 4, validation step Phase 5, internal review step Phase 6, open-points
 section `## Open points` / `## Offene Punkte`.
+
+```lazy-include
+standard-workflow-fit
+when: the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow
+```
+
+Under it, an undecided material addition is recorded as excluded under `Standard workflow fit`, never an open point.
 
 The gap judgment rests with `effective-delivery` (see "Delegating the domain judgment to
 central skills"). Apply the skill to the plan and let it assess the generic gaps —
@@ -548,6 +561,11 @@ testability, scope, and maintainability. If the plan crosses a declared speciali
 (product, design, browser/accessibility, architecture, legal …), bring in the responsible owner
 via the relevance gate. If `effective-delivery` is missing, the minimal generic fallback from
 the building block applies instead of a local full checklist.
+
+```lazy-include
+standard-workflow-fit
+when: the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow
+```
 
 Classify the findings reported by the skill into the Effective Flow severity (artifact form):
 

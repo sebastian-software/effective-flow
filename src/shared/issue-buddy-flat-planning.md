@@ -98,6 +98,12 @@ reachable or has no assignment, return a constant `ABORT` before work at that si
   Write findings or checked scope, and seal applicability for the three fixed specialists below
   in the same result. Treat existing review outcomes as history, not a conclusion to preserve.
   <!-- spawn-site:issue-buddy-flat-planning/judgment -->
+
+```lazy-include
+standard-workflow-fit
+when: a flat-gap or flat-internal-review judgment leaf finds that the bound plan adopts a tool or service that prescribes its own workflow, or replaces an established workflow
+```
+
 - **Analysis** (`flat-specialist-product`, `flat-specialist-web`, `flat-specialist-engineering`):
   For the current judgment group, apply the single assigned specialist's domain
   contract (`effective-product`, `effective-web`, or `effective-engineering`) to the same bound

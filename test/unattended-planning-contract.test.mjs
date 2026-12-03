@@ -565,6 +565,7 @@ test('every mapped site has a stable row and literal anchor in the contract tabl
     'P-VAL',
     'P-CRT',
     'P-BAT',
+    'P-FIT',
     'P-DPR',
     'P-NUM',
     'P-JDG',
