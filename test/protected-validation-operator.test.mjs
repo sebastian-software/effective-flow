@@ -1627,6 +1627,21 @@ test('workflow isolation accepts complete repository membership and the inert de
   assert.throws(() => validateWorkflowIsolation(workflows.slice(1)));
 });
 
+// Invariant: the delivered default branch may still carry the previous issue-closing trigger until
+// the next delivery, while a candidate must carry the current one.
+test('workflow isolation accepts the previous issue-closing trigger only on the default branch', () => {
+  const { workflows } = publishedSchemaFixture();
+  const changed = workflows.map((entry) => ({ ...entry, bytes: entry.bytes.toString('utf8') }));
+  const closer = changed.find((entry) => entry.path.endsWith('/close-develop-issues.yml'));
+  closer.bytes = closer.bytes.replace('on:\n  pull_request:', 'on:\n  pull_request_target:');
+  assert.notEqual(
+    closer.bytes,
+    workflows.find((e) => e.path === closer.path).bytes.toString('utf8'),
+  );
+  assert.doesNotThrow(() => validateWorkflowIsolation(changed, { candidate: false }));
+  assert.throws(() => validateWorkflowIsolation(changed));
+});
+
 for (const event of ['create', 'push', 'workflow_run', 'check_suite', 'check_run', 'status']) {
   for (const candidate of [true, false]) {
     test(`workflow isolation refuses additional ${event} triggers on ${candidate ? 'candidate' : 'default branch'} before effects`, () => {
