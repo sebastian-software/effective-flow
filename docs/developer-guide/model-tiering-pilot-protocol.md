@@ -503,7 +503,8 @@ with unavailable check evidence; a reserved merge-mode run without a verified me
 `failed` rather than silently dropping the observation.
 
 A delegated `merge-gate` run that returns `BLOCKED-USER` before a verified merge finalizes its
-reservation as `reported-blocked` in either mode, and the caller's re-dispatch reserves afresh.
+reservation as `reported-blocked` in either mode and removes its handle, so the caller's re-dispatch
+reserves afresh, also when it still carries a `Deferred gate result:` line.
 One logical gate run can therefore leave several observations, each counted on its own in the
 per-mode medians of the correction counters. A `SUSPENDED host-pr-watch` return under T3 Code and a
 `SUSPENDED deferred-gate` return are not such endings: the observation continues across them.

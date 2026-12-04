@@ -30696,8 +30696,9 @@ test('pilot-measurement keeps one observation across host-pr-watch T3 suspension
 
 // Invariant: a `SUSPENDED deferred-gate` return keeps the gate run's single observation exactly
 // like `SUSPENDED host-pr-watch`: it finalizes nothing and writes or replaces the one handle, its
-// `Deferred gate result:` re-dispatch restores it and reserves nothing, and a finalizing return
-// after a restore removes the handle so no re-dispatch restores a finalized observation. The
+// `Deferred gate result:` re-dispatch holding the handle restores it and reserves nothing, and a
+// finalizing return after a restore removes the handle so no re-dispatch restores a finalized
+// observation: one without a handle, still carrying that line, reserves afresh. The
 // handle holds both identifiers verbatim, which the cleanup wisdom scan matches literally.
 // "Suspended observation" owns the rule; the four delegated-run sites point to it.
 test('pilot-measurement keeps one observation across deferred-gate suspensions', () => {
@@ -30714,15 +30715,15 @@ test('pilot-measurement keeps one observation across deferred-gate suspensions',
   );
   assert.match(
     suspended,
-    /A `Deferred gate result:` re-dispatch restores it the same way and reserves nothing\./,
+    /A `Deferred gate result:` re-dispatch whose wisdom file holds the handle restores it the same way and reserves nothing\./,
   );
   assert.match(
     suspended,
-    /Every return that finalizes after a restore, `BLOCKED-USER` included, removes the handle, so no later re-dispatch restores a finalized observation\./,
+    /Every return that finalizes after a restore, `BLOCKED-USER` included, removes the handle, so no later re-dispatch restores a finalized observation; a re-dispatch that still carries a `Deferred gate result:` line then reserves afresh\./,
   );
   assert.match(
     prose(source('src/shared/pilot-measurement.md')),
-    /A `Resumed wait:` or `Deferred gate result:` dispatch, or another re-dispatch whose wisdom file holds an observation handle, reserves nothing and continues that observation per "Suspended observation"\./,
+    /A `Resumed wait:` dispatch, or another re-dispatch \(a `Deferred gate result:` one included\) whose wisdom file holds an observation handle, reserves nothing and continues that observation per "Suspended observation"\. A `Deferred gate result:` dispatch whose wisdom file holds no handle, as after a finalizing `BLOCKED-USER`, is a fresh run and reserves afresh\./,
   );
 
   const fragment = source('src/shared/merge-gate-delegated-run.md');
@@ -30765,7 +30766,7 @@ test('pilot-measurement keeps one observation across deferred-gate suspensions',
   );
   assert.match(
     prose(source('src/shared/deferred-gate-continuation.md')),
-    /A re-dispatched `merge-gate` run restores its pilot observation per "Suspended observation" of `pilot-measurement` and reserves nothing\./,
+    /A re-dispatched `merge-gate` run whose wisdom file holds a pilot observation handle restores it per "Suspended observation" of `pilot-measurement` and reserves nothing; one without a handle reserves afresh\./,
   );
 });
 
