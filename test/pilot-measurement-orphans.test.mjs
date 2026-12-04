@@ -8,6 +8,9 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { readdir } from 'node:fs/promises';
@@ -1291,4 +1294,681 @@ test('an abandonment holds its lock and stages its writes under names a 1.77.0 h
   for (const name of temporaries) {
     assert.match(name, new RegExp(`^\\.tmp-reconcile-record-${generationId}-`));
   }
+});
+
+// Orphaned gate observations: a merge-gate run that never finalized its observation keeps the
+// generation busy. A later cleanup session lists open observations without their identity and
+// removes one only after confirmation, while its record is unchanged, it is older than 24 hours,
+// and no wisdom file names it. The removal leaves no outcome and keeps the ordinal as a gap.
+
+const WISDOM_NAME = '.wisdom-accumulation-20261204120000.tmp.md';
+const OBSERVATION_ITEM_KEYS = [
+  'ageMs',
+  'cohort',
+  'eligible',
+  'handle',
+  'itemId',
+  'mode',
+  'ordinal',
+  'recordDigest',
+  'referenced',
+  'stale',
+];
+
+function observationPath(fx, generationId, observationId) {
+  return join(generationRoot(fx, generationId), 'gate-observations', `${observationId}.json`);
+}
+
+function capabilityFilePath(fx, generationId, observationId) {
+  return join(
+    fx.root,
+    '.effective-flow/pilot-observation-handles',
+    generationId,
+    `${observationId}.json`,
+  );
+}
+
+// Sets a file's modification time to the injected clock, so its age follows `fx.clock`.
+function alignMtime(fx, target, wallMs = fx.clock.wallMs) {
+  utimesSync(target, wallMs / 1000, wallMs / 1000);
+}
+
+async function startObservation(fx, generationId, mode = 'merge') {
+  const result = (
+    await executeOperation(
+      'start-gate-observation',
+      {
+        ...fx.common,
+        generationId,
+        configState: 'enabled',
+        generationState: 'baseline',
+        mode,
+        harnessFamily: 'codex',
+        installKind: 'native',
+      },
+      fx.deps,
+    )
+  ).result;
+  assert.equal(result.status, 'reserved');
+  alignMtime(fx, observationPath(fx, generationId, result.observationId));
+  return result;
+}
+
+async function listObservations(fx, deps = fx.deps) {
+  return (await executeOperation('list-observations', fx.common, deps)).result;
+}
+
+function abandonObservationInput(fx, generationId, item) {
+  return {
+    ...fx.common,
+    generationId,
+    itemId: item.itemId,
+    recordDigest: item.recordDigest,
+    confirmation: true,
+  };
+}
+
+function finalizeObservationInput(fx, generationId, observation) {
+  return {
+    ...fx.common,
+    generationId,
+    observationId: observation.observationId,
+    terminalOutcome: 'merged',
+    ciRepairCorrections: 0,
+    reviewerCorrections: 0,
+    conflictCorrections: 0,
+    checksReported: false,
+    requiredCheckCount: 'unavailable',
+    requiredChecksSatisfied: 'unavailable',
+  };
+}
+
+// The item of `observation` in a listing, found by the digest the helper derives.
+function itemOf(listing, generationId, observation) {
+  const itemId = canonicalDigest({
+    kind: 'gate-observation',
+    generationId,
+    observationId: observation.observationId,
+  });
+  return listing.observations.find((item) => item.itemId === itemId);
+}
+
+// A merge-gate wisdom file holding the observation handle of "Suspended observation".
+function writeWisdomHandle(fx, generationId, observation, name = WISDOM_NAME) {
+  writeFileSync(
+    join(fx.root, '.effective-flow', name),
+    `## Pilot observation handle\n\n- generationId: ${generationId}\n- observationId: ${observation.observationId}\n- ciRepairDelegations: 0\n`,
+  );
+}
+
+test('the helper exposes the observation listing and the confirmed observation removal', () => {
+  assert.ok(PILOT_MEASUREMENT_OPERATIONS.includes('list-observations'));
+  assert.ok(PILOT_MEASUREMENT_OPERATIONS.includes('abandon-observation'));
+});
+
+test('the observation listing classifies age, references and capability files and names no observation', async (t) => {
+  const fx = fixture(t);
+  assert.deepEqual(await listObservations(fx), {
+    generationId: null,
+    generationStatus: 'absent',
+    staleAfterHours: 24,
+    observations: [],
+  });
+  const { generationId } = await beginBaseline(fx);
+  const first = await startObservation(fx, generationId);
+  const second = await startObservation(fx, generationId, 'report');
+  let listing = await listObservations(fx);
+  assert.deepEqual(
+    [listing.generationStatus, listing.generationState, listing.protocolCurrent],
+    ['present', 'baseline', true],
+  );
+  assert.equal(listing.staleAfterHours, 24);
+  assert.equal(listing.observations.length, 2);
+  for (const item of listing.observations) {
+    assert.deepEqual(Object.keys(item).sort(), OBSERVATION_ITEM_KEYS);
+    assert.deepEqual(
+      [item.ageMs, item.stale, item.referenced, item.handle, item.eligible, item.cohort],
+      [0, false, false, 'present', false, 'baseline'],
+    );
+  }
+  assert.deepEqual(
+    [itemOf(listing, generationId, first).mode, itemOf(listing, generationId, second).mode],
+    ['merge', 'report'],
+  );
+  assert.deepEqual(
+    [itemOf(listing, generationId, first).ordinal, itemOf(listing, generationId, second).ordinal],
+    [1, 2],
+  );
+  assert.equal(
+    itemOf(listing, generationId, first).recordDigest,
+    canonicalDigest(readJson(observationPath(fx, generationId, first.observationId))),
+  );
+
+  // Strictly older than 24 hours is stale; a future modification time counts as age 0.
+  fx.clock.wallMs += 24 * HOUR_MS;
+  listing = await listObservations(fx);
+  assert.deepEqual(
+    listing.observations.map(({ stale, eligible }) => [stale, eligible]),
+    [
+      [false, false],
+      [false, false],
+    ],
+  );
+  alignMtime(
+    fx,
+    observationPath(fx, generationId, second.observationId),
+    fx.clock.wallMs + HOUR_MS,
+  );
+  fx.clock.wallMs += 1;
+  listing = await listObservations(fx);
+  assert.deepEqual(
+    [itemOf(listing, generationId, first).stale, itemOf(listing, generationId, first).eligible],
+    [true, true],
+  );
+  assert.equal(itemOf(listing, generationId, second).ageMs, 0);
+  alignMtime(
+    fx,
+    observationPath(fx, generationId, second.observationId),
+    fx.clock.wallMs - 25 * HOUR_MS,
+  );
+
+  // A wisdom file that names an observation keeps it; a file outside the grammar is not read.
+  writeWisdomHandle(fx, generationId, first);
+  writeFileSync(
+    join(fx.root, '.effective-flow', '.wisdom-accumulation-x.md'),
+    second.observationId,
+  );
+  writeFileSync(join(fx.root, '.effective-flow', 'notes.md'), second.observationId);
+  listing = await listObservations(fx);
+  assert.deepEqual(
+    [
+      itemOf(listing, generationId, first).referenced,
+      itemOf(listing, generationId, first).eligible,
+    ],
+    [true, false],
+  );
+  assert.deepEqual(
+    [
+      itemOf(listing, generationId, second).referenced,
+      itemOf(listing, generationId, second).eligible,
+    ],
+    [false, true],
+  );
+
+  // A malformed capability file is `invalid` and never eligible, without failing the listing.
+  writeFileSync(capabilityFilePath(fx, generationId, second.observationId), '{');
+  listing = await listObservations(fx);
+  assert.deepEqual(
+    [itemOf(listing, generationId, second).handle, itemOf(listing, generationId, second).eligible],
+    ['invalid', false],
+  );
+
+  const serialized = JSON.stringify(listing);
+  for (const value of [first.observationId, second.observationId, WISDOM_NAME, '20261204120000']) {
+    assert.ok(!serialized.includes(value), 'the listing names no observation or wisdom file');
+  }
+  assert.doesNotMatch(serialized, /wisdom|\.effective-flow/);
+});
+
+test('an unreadable, oversized, or linked wisdom file makes every observation unknown', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const observation = await startObservation(fx, generationId);
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const unknown = async () => {
+    const [item] = (await listObservations(fx)).observations;
+    assert.deepEqual([item.referenced, item.eligible], ['unknown', false]);
+    return item;
+  };
+  const runtime = join(fx.root, '.effective-flow');
+
+  // A link is never followed, even to a file that names nothing.
+  writeFileSync(join(fx.root, 'outside.md'), 'nothing\n');
+  symlinkSync(join(fx.root, 'outside.md'), join(runtime, WISDOM_NAME));
+  const item = await unknown();
+  assert.equal(
+    await rejectionCode(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, item),
+      fx.deps,
+    ),
+    'INVALID_STATE',
+  );
+  assert.equal(existsSync(observationPath(fx, generationId, observation.observationId)), true);
+  rmSync(join(runtime, WISDOM_NAME));
+
+  // A directory with a wisdom name is no readable regular file.
+  mkdirSync(join(runtime, WISDOM_NAME));
+  await unknown();
+  rmSync(join(runtime, WISDOM_NAME), { recursive: true });
+
+  // Over the runtime read limit.
+  writeFileSync(join(runtime, WISDOM_NAME), Buffer.alloc(8 * 1024 * 1024 + 1, 'a'));
+  await unknown();
+  rmSync(join(runtime, WISDOM_NAME));
+
+  const [readable] = (await listObservations(fx)).observations;
+  assert.deepEqual([readable.referenced, readable.eligible], [false, true]);
+});
+
+// merge-gate accepts any `.wisdom-accumulation-*.tmp.md` with a free-form SESSION_ID, so the scan
+// reads every such name; skipping one would let cleanup remove an observation a live run still holds.
+test('a wisdom file whose session id is outside the presence shape is still scanned', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const named = await startObservation(fx, generationId);
+  const other = await startObservation(fx, generationId);
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const freeForm = '.wisdom-accumulation-run:2026-12 04.tmp.md';
+  const runtime = join(fx.root, '.effective-flow');
+
+  writeWisdomHandle(fx, generationId, named, freeForm);
+  let listing = await listObservations(fx);
+  assert.deepEqual(
+    [
+      itemOf(listing, generationId, named).referenced,
+      itemOf(listing, generationId, named).eligible,
+    ],
+    [true, false],
+  );
+  assert.deepEqual(
+    [
+      itemOf(listing, generationId, other).referenced,
+      itemOf(listing, generationId, other).eligible,
+    ],
+    [false, true],
+  );
+  assert.equal(
+    await rejectionCode(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, itemOf(listing, generationId, named)),
+      fx.deps,
+    ),
+    'INVALID_STATE',
+  );
+  assert.equal(existsSync(observationPath(fx, generationId, named.observationId)), true);
+  assert.ok(!JSON.stringify(listing).includes('run:2026'), 'the listing names no wisdom file');
+  rmSync(join(runtime, freeForm));
+
+  // The same no-follow and regular-file rules apply: a non-regular match makes every item unknown.
+  mkdirSync(join(runtime, freeForm));
+  listing = await listObservations(fx);
+  assert.deepEqual(
+    listing.observations.map(({ referenced, eligible }) => [referenced, eligible]),
+    [
+      ['unknown', false],
+      ['unknown', false],
+    ],
+  );
+});
+
+test('an eligible observation is removed with its capability file and leaves its ordinal as a gap', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const orphan = await startObservation(fx, generationId);
+  const kept = await startObservation(fx, generationId);
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const item = itemOf(await listObservations(fx), generationId, orphan);
+  assert.deepEqual(
+    await executeOperation(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, item),
+      fx.deps,
+    ),
+    {
+      ok: true,
+      operation: 'abandon-observation',
+      protocolDigest: PILOT_MEASUREMENT_PROTOCOL_DIGEST,
+      result: { status: 'abandoned', itemId: item.itemId },
+    },
+  );
+  assert.equal(existsSync(observationPath(fx, generationId, orphan.observationId)), false);
+  assert.equal(existsSync(capabilityFilePath(fx, generationId, orphan.observationId)), false);
+  assert.equal(existsSync(capabilityFilePath(fx, generationId, kept.observationId)), true);
+  assert.equal(existsSync(join(generationRoot(fx, generationId), 'suspension.json')), false);
+  const listing = await listObservations(fx);
+  assert.deepEqual(
+    listing.observations.map(({ itemId }) => itemId),
+    [itemOf(listing, generationId, kept).itemId],
+  );
+  assert.equal((await inventory(fx, generationId)).incompleteCounts.gateObservations, 1);
+  // The removed observation's own run finds nothing to finalize, without any control effect.
+  assert.equal(
+    await rejectionCode(
+      'finalize-gate-observation',
+      finalizeObservationInput(fx, generationId, orphan),
+      fx.deps,
+    ),
+    'NOT_FOUND',
+  );
+  assert.equal(existsSync(join(generationRoot(fx, generationId), 'suspension.json')), false);
+  // The consumed ordinal stays a gap that the evidence inventory accepts.
+  const next = await startObservation(fx, generationId);
+  assert.equal(next.ordinal, 3);
+  await executeOperation(
+    'finalize-gate-observation',
+    finalizeObservationInput(fx, generationId, kept),
+    fx.deps,
+  );
+  await executeOperation(
+    'finalize-gate-observation',
+    finalizeObservationInput(fx, generationId, next),
+    fx.deps,
+  );
+  const settled = await inventory(fx, generationId);
+  assert.deepEqual([settled.busyCause, settled.incompleteCounts.gateObservations], [null, 0]);
+  assert.equal(
+    await rejectionCode(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, item),
+      fx.deps,
+    ),
+    'NOT_FOUND',
+  );
+});
+
+test('an observation without a capability file or with a consumed one is removed as well', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const legacy = await startObservation(fx, generationId);
+  const consumed = await startObservation(fx, generationId);
+  rmSync(capabilityFilePath(fx, generationId, legacy.observationId));
+  const reservation = readJson(observationPath(fx, generationId, consumed.observationId));
+  writeJson(capabilityFilePath(fx, generationId, consumed.observationId), {
+    schema: 1,
+    kind: 'gate-observation-handle-consumed',
+    generationId,
+    observationId: consumed.observationId,
+    capabilityHash: reservation.capabilityHash,
+  });
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const listing = await listObservations(fx);
+  assert.deepEqual(
+    [itemOf(listing, generationId, legacy).handle, itemOf(listing, generationId, legacy).eligible],
+    ['missing', true],
+  );
+  assert.deepEqual(
+    [
+      itemOf(listing, generationId, consumed).handle,
+      itemOf(listing, generationId, consumed).eligible,
+    ],
+    ['consumed', true],
+  );
+  for (const observation of [legacy, consumed]) {
+    await executeOperation(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, itemOf(listing, generationId, observation)),
+      fx.deps,
+    );
+    assert.equal(existsSync(observationPath(fx, generationId, observation.observationId)), false);
+    assert.equal(
+      existsSync(capabilityFilePath(fx, generationId, observation.observationId)),
+      false,
+    );
+  }
+  assert.equal((await inventory(fx, generationId)).busyCause, null);
+});
+
+test('observation removal refuses fresh, referenced, unknown, invalid, reviewed, changed, unknown-id, and locked items', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const observation = await startObservation(fx, generationId);
+  const target = observationPath(fx, generationId, observation.observationId);
+  const handle = capabilityFilePath(fx, generationId, observation.observationId);
+  const refused = async (item, code, deps = fx.deps) =>
+    assert.equal(
+      await rejectionCode(
+        'abandon-observation',
+        abandonObservationInput(fx, generationId, item),
+        deps,
+      ),
+      code,
+    );
+  const unchanged = () => {
+    assert.equal(existsSync(target), true);
+    assert.equal(existsSync(handle), true);
+    assert.equal(existsSync(join(generationRoot(fx, generationId), 'suspension.json')), false);
+  };
+
+  // Fresh: not older than 24 hours.
+  const [fresh] = (await listObservations(fx)).observations;
+  await refused(fresh, 'INVALID_STATE');
+  unchanged();
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const [item] = (await listObservations(fx)).observations;
+  assert.equal(item.eligible, true);
+
+  // Referenced: a wisdom file still names it.
+  writeWisdomHandle(fx, generationId, observation);
+  await refused(item, 'INVALID_STATE');
+  unchanged();
+  rmSync(join(fx.root, '.effective-flow', WISDOM_NAME));
+
+  // Unknown: an unreadable wisdom file blocks every removal.
+  mkdirSync(join(fx.root, '.effective-flow', WISDOM_NAME));
+  await refused(item, 'INVALID_STATE');
+  unchanged();
+  rmSync(join(fx.root, '.effective-flow', WISDOM_NAME), { recursive: true });
+
+  // Invalid capability file.
+  const capability = readFileSync(handle, 'utf8');
+  writeFileSync(handle, '{"schema":1}\n');
+  await refused(item, 'INVALID_STATE');
+  writeFileSync(handle, capability);
+  unchanged();
+
+  // Unknown id.
+  await refused({ ...item, itemId: `sha256:${'0'.repeat(64)}` }, 'NOT_FOUND');
+  unchanged();
+
+  // Held lock.
+  const lock = join(generationRoot(fx, generationId), 'locks', 'lifecycle.lock');
+  writeFileSync(
+    lock,
+    `${canonicalizeJson({
+      schema: 1,
+      operation: 'finalize',
+      generationId,
+      ownerPid: process.pid,
+      nonce: 'N'.repeat(32),
+    })}\n`,
+  );
+  await refused(item, 'LOCKED');
+  rmSync(lock);
+  unchanged();
+
+  // Changed record: the reservation changed since the listing.
+  const original = readFileSync(target, 'utf8');
+  writeJson(target, { ...readJson(target), mode: 'report' });
+  alignMtime(fx, target, fx.clock.wallMs - 25 * HOUR_MS);
+  await refused(item, 'STALE_REVIEW');
+  writeFileSync(target, original);
+  alignMtime(fx, target, fx.clock.wallMs - 25 * HOUR_MS);
+  unchanged();
+
+  // Review: the review binding digests the inventory, so a reviewed generation refuses.
+  await executeOperation(
+    'begin-review',
+    {
+      ...fx.common,
+      generationId,
+      configState: 'disabled',
+      expectedInventoryDigest: (await inventory(fx, generationId)).inventoryDigest,
+      confirmation: true,
+    },
+    fx.deps,
+  );
+  await refused(item, 'INVALID_STATE');
+  assert.equal(existsSync(target), true);
+  assert.equal(existsSync(handle), true);
+  // The listing agrees with the refusal: an item of a generation under review is never eligible.
+  const reviewed = await listObservations(fx);
+  assert.equal(reviewed.generationState, 'review');
+  assert.deepEqual(
+    reviewed.observations.map(({ stale, referenced, handle: state, eligible }) => [
+      stale,
+      referenced,
+      state,
+      eligible,
+    ]),
+    [[true, false, 'present', false]],
+  );
+});
+
+test('a removal interrupted after the capability file leaves evidence the next removal completes', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const observation = await startObservation(fx, generationId);
+  const target = observationPath(fx, generationId, observation.observationId);
+  const handle = capabilityFilePath(fx, generationId, observation.observationId);
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const [item] = (await listObservations(fx)).observations;
+  // The first runtime-guard call after the capability file is gone fails, so the removal stops
+  // between the two files, as a crash would; the lock is still released.
+  let crashed = false;
+  const crashing = {
+    ...fx.deps,
+    runner: (call) => {
+      if (crashed || existsSync(handle)) return fx.deps.runner(call);
+      crashed = true;
+      return { status: null, error: new Error('crash') };
+    },
+  };
+  assert.equal(
+    await rejectionCode(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, item),
+      crashing,
+    ),
+    'UNSAFE_RUNTIME_ROOT',
+  );
+  assert.deepEqual([existsSync(handle), existsSync(target)], [false, true]);
+  const state = await inventory(fx, generationId);
+  assert.deepEqual(
+    [state.busyCause, state.incompleteCounts.gateObservations],
+    ['open-observations', 1],
+  );
+  const [legacy] = (await listObservations(fx)).observations;
+  assert.deepEqual(
+    [legacy.itemId, legacy.recordDigest, legacy.handle, legacy.eligible],
+    [item.itemId, item.recordDigest, 'missing', true],
+  );
+  await executeOperation(
+    'abandon-observation',
+    abandonObservationInput(fx, generationId, legacy),
+    fx.deps,
+  );
+  assert.equal(existsSync(target), false);
+  assert.equal((await inventory(fx, generationId)).busyCause, null);
+});
+
+test('an observation removal holds the reconcile-record lock a 1.77.0 helper accepts and stages nothing', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  await startObservation(fx, generationId);
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const [item] = (await listObservations(fx)).observations;
+  const lockOperations = new Set();
+  const lock = join(generationRoot(fx, generationId), 'locks', 'lifecycle.lock');
+  const observing = {
+    ...fx.deps,
+    // The age is re-proved under the lock, so the held lock is visible here.
+    nowMs: () => {
+      if (existsSync(lock)) lockOperations.add(readJson(lock).operation);
+      return fx.clock.wallMs;
+    },
+  };
+  await executeOperation(
+    'abandon-observation',
+    abandonObservationInput(fx, generationId, item),
+    observing,
+  );
+  assert.deepEqual([...lockOperations], ['reconcile-record']);
+  assert.ok(PACKAGE_A_LOCK_OPERATIONS.includes('reconcile-record'));
+  const leftovers = readdirSync(generationRoot(fx, generationId), { recursive: true }).filter(
+    (name) => String(name).split('/').pop().startsWith('.tmp-'),
+  );
+  assert.deepEqual(leftovers, []);
+});
+
+test('a prior-protocol generation lists no observation and refuses removal with PROTOCOL_DRIFT', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const observation = await startObservation(fx, generationId);
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const [item] = (await listObservations(fx)).observations;
+  persistUnderProtocol12(fx, generationId);
+  const target = observationPath(fx, generationId, observation.observationId);
+  const { installKind, ...legacy } = readJson(target);
+  writeJson(target, { ...legacy, schema: 1, protocolDigest: PROTOCOL_1_2_DIGEST });
+  alignMtime(fx, target, fx.clock.wallMs - 25 * HOUR_MS);
+  const listing = await listObservations(fx);
+  assert.deepEqual(
+    [listing.generationStatus, listing.protocolCurrent, listing.observations],
+    ['present', false, []],
+  );
+  assert.equal(
+    await rejectionCode(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, item),
+      fx.deps,
+    ),
+    'PROTOCOL_DRIFT',
+  );
+  assert.equal(existsSync(target), true);
+  assert.ok(statSync(target).isFile());
+});
+
+// Invariant: the wisdom scan is generation-independent and fails closed as a whole. One
+// unreadable match makes every listed item unknown and ineligible, even an item no file names,
+// and a name nested below the runtime directory is never scanned.
+test('one unreadable wisdom file makes every observation unknown, not just the one it names', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const named = await startObservation(fx, generationId);
+  const other = await startObservation(fx, generationId, 'report');
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const runtime = join(fx.root, '.effective-flow');
+
+  // A wisdom-shaped file below the runtime directory is outside the scan.
+  mkdirSync(join(runtime, 'nested'));
+  writeWisdomHandle(fx, generationId, other, join('nested', WISDOM_NAME));
+  let listing = await listObservations(fx);
+  assert.deepEqual(
+    listing.observations.map(({ referenced, eligible }) => [referenced, eligible]),
+    [
+      [false, true],
+      [false, true],
+    ],
+  );
+
+  writeWisdomHandle(fx, generationId, named);
+  listing = await listObservations(fx);
+  assert.deepEqual(
+    [
+      itemOf(listing, generationId, named).referenced,
+      itemOf(listing, generationId, other).referenced,
+    ],
+    [true, false],
+  );
+
+  // A second, unreadable match turns the whole scan unknown, the referenced item included.
+  mkdirSync(join(runtime, '.wisdom-accumulation-20261204130000.tmp.md'));
+  listing = await listObservations(fx);
+  assert.deepEqual(
+    listing.observations.map(({ referenced, eligible }) => [referenced, eligible]),
+    [
+      ['unknown', false],
+      ['unknown', false],
+    ],
+  );
+  assert.equal(
+    await rejectionCode(
+      'abandon-observation',
+      abandonObservationInput(fx, generationId, itemOf(listing, generationId, other)),
+      fx.deps,
+    ),
+    'INVALID_STATE',
+  );
+  assert.equal(existsSync(observationPath(fx, generationId, other.observationId)), true);
 });

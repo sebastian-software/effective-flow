@@ -1109,8 +1109,10 @@ unpersisted incident is retried only on confirmation, otherwise pointing to Guid
 the pilot unchanged. Either way the run offers a confirmed `reconcile-record` in the same run,
 because no later run holds the workflow capability; otherwise an open reservation is closed by
 `abandon-reservation` in a later `cleanup` run (once its owning process is proven gone, or after 24
-hours with confirmation), and any other incomplete record only by `begin-review` and
-`discard-generation` with the pilot disabled, which discards the generation. `refactor` and `fix` follow the same recording contract.
+hours with confirmation), an orphaned `merge-gate` observation by `abandon-observation` in a later
+`cleanup` run (once older than 24 hours and named by no wisdom file), and any other incomplete
+record only by `begin-review` and `discard-generation` with the pilot disabled, which discards the
+generation. `refactor` and `fix` follow the same recording contract.
 
 Minimal workflow records and optional detailed traces are separate channels. A trace requires an
 explicit request in the current run; project configuration cannot confer that consent and no

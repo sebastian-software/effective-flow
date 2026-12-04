@@ -86,7 +86,9 @@ mismatch before start or after completion, a timeout, an unconfirmed termination
 not run as a `null` exit, whatever `exit` says, and never reaches delivery.
 
 Restore `resume` by token, never recomputing the stored scope, and continue at the step that
-requested the gate. A `null` exit is a gate not run under that step's existing handling.
+requested the gate. A `null` exit is a gate not run under that step's existing handling. A
+re-dispatched `merge-gate` run restores its pilot observation per "Suspended observation" of
+`pilot-measurement` and reserves nothing.
 
 An `iterate` round dispatched with a result line is a continuation only because the dispatching
 `merge-gate` run verified that line first, under its own `Wisdom file:` session and by the rules

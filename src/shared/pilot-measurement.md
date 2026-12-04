@@ -41,8 +41,9 @@ before Phase 1 performs gate work.
 2. `harnessFamily` is the `model-selection` harness of the spawn tool this run holds, and
    `installKind` is `portable` for the `{{BUILD_TARGET}}` build `portable`, else `native`. Without
    a harness family the run records no observation and continues the merge gate unchanged. A
-   `Resumed wait:` dispatch, or a re-dispatch whose wisdom file holds an observation handle, reserves
-   nothing and continues that observation per "Suspended observation".
+   `Resumed wait:` or `Deferred gate result:` dispatch, or another re-dispatch whose wisdom file
+   holds an observation handle, reserves nothing and continues that observation per "Suspended
+   observation".
 3. When inventory returned exactly one present generation, invoke `start-gate-observation` with an
    stdin object containing exactly these keys:
 
@@ -92,12 +93,17 @@ before Phase 1 performs gate work.
 
 On the T3 path of `host-pr-watch`, a suspension, delegated or inline, finalizes nothing: it writes an
 **observation handle** to the wisdom file, holding only `generationId`, `observationId`, and the
-three counters. A `Resumed wait:` re-dispatch or wake restores the observation from that handle,
-keeps counting, and reserves nothing, so the gate run holds exactly one observation, which its final
-ending finalizes once and then removes the handle. Every caller-side ending that deletes a
-wisdom file still holding a handle first finalizes it under "Phase 6 observation finalization" with
-the pre-Phase-4 unavailable check evidence and the outcome `reported-blocked` in `report` mode,
-`failed` in `merge` mode.
+three counters. A `SUSPENDED deferred-gate` return, on every host that may return it, does exactly
+the same. Both identifiers stand verbatim in the handle, and a later suspension of either kind
+replaces the single handle, never appending a second one. A `Resumed wait:` re-dispatch or wake
+restores the observation from that handle, keeps counting, and reserves nothing, so the gate run
+holds exactly one observation, which its final ending finalizes once and then removes the handle. A
+`Deferred gate result:` re-dispatch restores it the same way and reserves nothing. Every return that
+finalizes after a restore, `BLOCKED-USER` included, removes the handle, so no later re-dispatch
+restores a finalized observation. Every caller-side ending that deletes a wisdom file still holding
+a handle first finalizes it under "Phase 6 observation finalization" with the pre-Phase-4
+unavailable check evidence and the outcome `reported-blocked` in `report` mode, `failed` in `merge`
+mode.
 
 ### Observer-only wake
 

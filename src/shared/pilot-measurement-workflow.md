@@ -94,7 +94,8 @@ inventory-proven persisted state separately as the incident target.
    - `activated` makes the generation `active`, persisted and effective alike.
    - `not-ready` whose `unmet` is a nonempty subset of `busy` and `sample` keeps it `baseline`;
      `busy` means another run's reservation or a gate observation is open, which does not block
-     the `start` below; `{{SKILL:cleanup}}` closes a reservation that a crashed run left open.
+     the `start` below; `{{SKILL:cleanup}}` closes a reservation that a crashed run left open and
+     removes a gate observation older than 24 hours that no wisdom file names.
    - `LOCKED`, once its retry is exhausted, keeps it `baseline`: a held lock fails before any check.
    - `INVALID_STATE`, `WRITE_FAILED`, a lost or malformed response, or an unknown result is
      ambiguous: re-read `inventory` with the `generationId` and take its proven state as in step 3,

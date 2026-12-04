@@ -31,7 +31,9 @@ test('cleanup points every phase of the pilot reservation class at its lazy frag
   );
   assert.match(cleanup, /pilot reservations by workflow, age, `liveness` and `stale`/);
   assert.match(cleanup, /abandoned pilot reservations/);
-  assert.match(cleanup, /pilot-reservation or worktree removal candidates/);
+  assert.match(cleanup, /pilot-reservation, gate-observation or worktree removal candidates/);
+  assert.match(cleanup, /pilot gate observations by mode, age, referenced state and eligibility/);
+  assert.match(cleanup, /removed pilot gate observations/);
 });
 
 // Invariant: the scope boundary, the rules and the catalog text name the one runtime rewrite the
@@ -45,12 +47,27 @@ test('cleanup names the abandonment in its scope boundary, rules and catalog tex
     cleanup,
     /Close a pilot reservation only through `abandon-reservation`, never by editing its record/,
   );
-  assert.match(cleanup, /or a confirmed `abandon-reservation`, which guards itself/);
+  assert.match(
+    cleanup,
+    /or a confirmed `abandon-reservation` or `abandon-observation`, which guard themselves/,
+  );
+  assert.match(
+    cleanup,
+    /a confirmed orphaned pilot gate observation removed by `abandon-observation`; no other active runtime file is a cleanup target/,
+  );
+  assert.match(cleanup, /remove a pilot gate observation only through `abandon-observation`/);
   assert.match(
     cleanup,
     /description: "[^"]*open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed/,
   );
-  assert.match(cleanup, /catalogHint: "[^"]*orphaned planning claims and pilot reservations\."/);
+  assert.match(
+    cleanup,
+    /description: "[^"]*orphaned pilot gate observations it removes through the pilot helper once stale and named by no wisdom file/,
+  );
+  assert.match(
+    cleanup,
+    /catalogHint: "[^"]*orphaned planning claims, pilot reservations and pilot gate observations\."/,
+  );
 });
 
 // Invariant: cleanup never judges orphanhood itself; it offers only a proven-dead or stale item,
@@ -87,13 +104,11 @@ test('the fragment offers only proven-dead or confirmed-stale reservations, one 
     /A wrapped call \(contrary to the direct-invocation rule\) can still read `dead` while the session runs when the ancestor chain ends at a pid-namespace boundary or at init, or when more wrapper levels than the two recorded parents lie between the helper and the session/,
   );
   assert.match(fragment, /A stale reservation may still belong to a live long run/);
-  assert.match(
-    fragment,
-    /An open `merge-gate` observation carries no owner proof and is never offered/,
-  );
+  // An open gate observation is no longer left to discarding the generation.
+  assert.doesNotMatch(fragment, /never offered|clears only by/);
   assert.match(fragment, /ask once per candidate, never for all at once/);
   const asks = [...fragment.matchAll(/```ask (.*?)```/g)].map(([, body]) => body);
-  assert.equal(asks.length, 1);
+  assert.equal(asks.length, 2);
   assert.match(asks[0], /when: a pilot reservation is listed as a candidate; ask once per item/);
   assert.match(asks[0], /the run may still be live/);
   assert.match(asks[0], /label: Abandon .* label: Keep/);
@@ -107,4 +122,61 @@ test('the fragment offers only proven-dead or confirmed-stale reservations, one 
   );
   assert.match(fragment, /never `itemId`, `recordDigest` or another payload value/);
   assert.match(fragment, /the next cleanup run lists it as `pending-drain`/);
+});
+
+// Invariant: cleanup offers an open gate observation only when the helper lists it eligible (stale,
+// named by no wisdom file, outside a generation under review), keeps a referenced one for its merge-gate session, asks per item
+// with the liveness and survivorship warning, and never shows its identity or a wisdom file name.
+test('the fragment offers only eligible gate observations, one at a time, and points referenced ones to their session', () => {
+  for (const operation of ['list-observations', 'abandon-observation']) {
+    assert.ok(PILOT_MEASUREMENT_OPERATIONS.includes(operation), operation);
+  }
+  assert.ok(fragment.includes('### Open gate observations'));
+  const section = fragment.slice(fragment.indexOf('### Open gate observations'));
+  assert.match(
+    section,
+    /call `list-observations` with exactly `runtimeStateRoot` and `repositoryIdentity`/,
+  );
+  assert.match(section, /Only an `eligible: true` item is a candidate/);
+  assert.match(
+    section,
+    /`eligible` \(older than 24 hours, named by no wisdom file, a valid or missing capability file, a generation not under review\)/,
+  );
+  assert.match(section, /"capability file invalid" or "generation under review"/);
+  assert.match(
+    section,
+    /A `referenced: true` item is kept: it is still named by a merge-gate wisdom file, so stopping or resuming the possibly suspended merge-gate sessions the presence-marker class lists finalizes it; never link a session to an observation/,
+  );
+  assert.match(section, /one unreadable wisdom file blocks every observation removal/);
+  assert.match(
+    section,
+    /Never show `itemId`, `recordDigest`, an observation id or a wisdom file name/,
+  );
+  // Survivorship: aggregates count only observed endings once an orphan is removed.
+  assert.match(
+    section,
+    /A removed observation is missing from the aggregates, which then count only observed endings, while orphans skew toward failed, blocked or manually merged gate runs/,
+  );
+  assert.match(section, /Discarding the generation stays the last resort/);
+  const asks = [...section.matchAll(/```ask (.*?)```/g)].map(([, body]) => body);
+  assert.equal(asks.length, 1);
+  assert.match(asks[0], /when: an open gate observation is listed as eligible; ask once per item/);
+  assert.match(asks[0], /A merge-gate run still working without a suspension cannot be ruled out/);
+  assert.match(
+    asks[0],
+    /missing from the pilot aggregates, which then count only observed endings/,
+  );
+  assert.match(asks[0], /label: Abandon .* label: Keep/);
+  assert.match(
+    section,
+    /call `abandon-observation` with exactly `runtimeStateRoot`, `repositoryIdentity`, `generationId` \(from the listing\), `itemId`, `recordDigest` and `confirmation: true`/,
+  );
+  assert.match(
+    section,
+    /`INVALID_STATE` \(a proof no longer holds, or the generation is under review\), `STALE_REVIEW` \(the record changed\), `NOT_FOUND` \(already finalized or removed\) and every other error keep it/,
+  );
+  assert.match(
+    section,
+    /count removed observations, referenced ones kept for their session, and other kept ones/,
+  );
 });

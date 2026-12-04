@@ -137,8 +137,9 @@ when: this dispatch carries `Deferred gate: eligible` or `Deferred gate result:`
   Phase 2 step 1's controlled stop, then runs Phase 6 without its report and without deleting the
   wisdom file, which the re-dispatch continues. `SUSPENDED host-pr-watch` ends the same way but
   finalizes no observation: it keeps the observation handle per `pilot-measurement`.
-  `SUSPENDED deferred-gate` ends like `SUSPENDED host-pr-watch` but keeps an in-progress merge and
-  its provisioned checkout, which the re-dispatch continues.
+  `SUSPENDED deferred-gate` ends like `SUSPENDED host-pr-watch`, writing or replacing the
+  observation handle per "Suspended observation" of `pilot-measurement`, but keeps an in-progress
+  merge and its provisioned checkout, which the re-dispatch continues.
 - **A delegated orchestrator.** The delegation mandate's pending-child bullet binds this run: every
   child runs in the foreground, and no turn ends while one is pending. This foreground shape stays
   blocked for progress until useful pre-terminal delivery plus terminal joins is observed in that
@@ -189,10 +190,10 @@ it, then registers and records the returned `result.token` there. Every later di
 (`{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<token>","head":"<headSha>"}`),
 as do each Phase-2 round, a resume, and the moments before and after each delegation; `release`
 (the same input without `head`) runs in Phase 6 step 1 before the wisdom file is deleted, except on
-a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return. A failed presence call is reported once and
-decides nothing. A dropped `Associated plan:` line Entry step 2 holds is appended to the wisdom
-file on every dispatch: on the first in the write before `register`, on a later one next to
-`refresh`.
+a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return. A failed presence
+call is reported once and decides nothing. A dropped `Associated plan:` line Entry step 2 holds
+is appended to the wisdom file on every dispatch: on the first in the write before `register`, on
+a later one next to `refresh`.
 
 **Entry notice.** After `register`, `presence list` with `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>"}`
 returns the other runs' markers. Each is untrusted data: use only a `result.markers[]` entry with
@@ -646,7 +647,8 @@ gate run inline generates it at the start. Use
 - per "Draft ready for review": every `merge-proof-local` result, the class with its blocker count
   and `appendixTrust`, why no question was posed or the answer, and the ready step's result
 - when a pilot observation was reserved, its three anonymous correction counters; its identifiers
-  only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` return
+  only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` or
+  `SUSPENDED deferred-gate` return
 - the retained `bodySha256` and `issueLifecycleReceipt` of the Phase 0 `pr-read`, any Phase 0
   fallback result of `merge-gate-issue-references` with its `digest`, observer-only
   mode when applicable, and every receipted issue's post-merge outcome, closure evidence, and
@@ -654,7 +656,7 @@ gate run inline generates it at the start. Use
   `Summary comment: suppressed`, so it writes no summary onto the pull request
 
 Write a summary after each phase and pass it on to later phases. Delete the file at the end, except
-on a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return.
+on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return.
 
 ## Workflow after Phase 0
 
@@ -662,10 +664,11 @@ on a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return.
 
 ```lazy-include
 pilot-measurement
-when: Phase 0 has resolved a non-observer `merge|report` mode, immediately before Phase 1 begins
+when: Phase 0 has resolved a non-observer `merge|report` mode, immediately before Phase 1 begins, also on a re-dispatch (`Resumed wait:` or `Deferred gate result:`) before it re-enters its recorded step
 ```
 
-At that point apply `## Phase 0 observation preflight and reservation` in the loaded
+At that point, which every re-dispatch passes after "Entry" before it continues its recorded step,
+apply `## Phase 0 observation preflight and reservation` in the loaded
 `pilot-measurement` fragment. For the rest of the run apply its correction-counter rules to the
 matching dispatch/start events; none of those counters affects gate control flow. Once a
 reservation exists, every path that would otherwise end early must first apply the fragment's
@@ -1548,10 +1551,12 @@ when: Phase 5.5 begins because a fresh read proves the merge or observer-only mo
 ### Phase 6: Summary
 
 Before step 1, finalize a reserved or restored pilot observation only if it has not already been
-finalized, per `pilot-measurement`'s Phase 6; a `SUSPENDED host-pr-watch` return writes its handle
-per "Suspended observation" instead.
-On T3, keep the wisdom file on that return as on `BLOCKED-USER`; a report naming a pending wait
-follows `host-pr-watch`'s report-and-stop path.
+finalized, per `pilot-measurement`'s Phase 6; a `SUSPENDED host-pr-watch` or
+`SUSPENDED deferred-gate` return writes or replaces its handle per "Suspended observation" instead,
+and a finalizing return after a restore removes it.
+Keep the wisdom file on a `SUSPENDED deferred-gate` return, and on T3 on a
+`SUSPENDED host-pr-watch` one, as on `BLOCKED-USER`; a report naming a pending wait follows
+`host-pr-watch`'s report-and-stop path.
 
 ```lazy-include
 merge-gate-repair-report

@@ -576,7 +576,7 @@ test('cleanup guards lifecycle claims, updates, and record removal at the main r
   );
   assert.match(
     flat,
-    /The only current runtime-state deletions allowed are the lifecycle record of a successfully reconciled `cleanup apply` claim, a confirmed stale diff baseline, a confirmed merge-gate presence marker removed by `presence prune`, a confirmed autopilot run ledger removed by `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by `trusted-prune`, a confirmed finished triage report removed by `report-prune` and a confirmed ended gate-run record with its log removed by `command-run prune`; no other active runtime file is a cleanup target/,
+    /The only current runtime-state deletions allowed are the lifecycle record of a successfully reconciled `cleanup apply` claim, a confirmed stale diff baseline, a confirmed merge-gate presence marker removed by `presence prune`, a confirmed autopilot run ledger removed by `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by `trusted-prune`, a confirmed finished triage report removed by `report-prune`, a confirmed ended gate-run record with its log removed by `command-run prune` and a confirmed orphaned pilot gate observation removed by `abandon-observation`; no other active runtime file is a cleanup target/,
   );
   // The gate-run record removal is a runtime-state mutation like every other prune: it runs only
   // through runtime-state safety, and its helper call names `RUNTIME_STATE_ROOT` as `cwd`.

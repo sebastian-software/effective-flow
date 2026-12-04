@@ -574,9 +574,11 @@ of workflow runs, or open observations of a `merge-gate` run, which may be waiti
 re-dispatches. One host's probe qualifies the harness for every install of the release, and a
 provider gateway may map model aliases differently. Only the run that holds an open record can
 finalize or reconcile it. An orphaned workflow reservation blocks activation until
-[`/effective-flow cleanup`](#effective-flow-cleanup) abandons it; an orphaned `merge-gate`
-observation, or a leftover timing receipt, blocks it until the generation is reviewed and
-discarded with the pilot disabled, which loses its evidence. Portable (DALO) installations offer the same actions as
+[`/effective-flow cleanup`](#effective-flow-cleanup) abandons it, and an orphaned `merge-gate`
+observation until cleanup removes it once it is older than 24 hours and no wisdom file names it.
+A leftover timing receipt blocks it until the generation is reviewed and discarded with the pilot
+disabled, which loses its evidence; for an orphaned observation that discard is only the last
+resort. Portable (DALO) installations offer the same actions as
 native ones.
 
 Declining, skipping, or a non-interactive run sends nothing. No action changes the configuration
@@ -758,7 +760,11 @@ container with its own process namespace or before a reboot has unknown liveness
 24-hour confirmation; a run that is merely very long may still be alive and then records nothing
 more. Abandoning closes only that record as `abandoned`; no product file changes. An abandonment
 interrupted before it removed the run's timing receipts is listed again as pending and finished
-after your confirmation. An open `merge-gate` observation is never offered.
+after your confirmation. An open `merge-gate` observation is offered only once it is older than
+24 hours and no merge-gate wisdom file names it, one confirmation each; one a wisdom file still
+names is kept, with a pointer to stop or resume its possibly suspended merge-gate session. Removal
+deletes the observation without an outcome, so the pilot aggregates then count only the endings a
+gate run reached itself, and a gate run still working without a suspension cannot be ruled out.
 
 When Issue Buddy cannot publish a plan, it keeps its `issue-planning` worktree with the plan and
 the report names both. Cleanup lists that worktree as kept while the plan is still in it, because
