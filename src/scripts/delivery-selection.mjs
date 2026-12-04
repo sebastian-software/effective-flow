@@ -20,6 +20,21 @@ function isUsableDirectory(value) {
 
 const TIMEOUT_KILL_SIGNAL = 'SIGKILL';
 
+// The ledger-bound manifest of a resumed local merge (`ledger: {recordId, sessionId}` in place of
+// `manifest`): read by the runtime-state helper's `ledgerBoundManifest` with the shared process
+// runner, loaded on first use through a literal specifier so no other operation loads the
+// runtime-state modules.
+async function loadLedgerManifest({ runtimeStateRoot, recordId, sessionId }) {
+  const [{ ledgerBoundManifest }, { createProcessRunner: createStateRunner }] = await Promise.all([
+    import('./effective-flow-state-recovery-core.mjs'),
+    import('./process-runner.mjs'),
+  ]);
+  return await ledgerBoundManifest(
+    { cwd: runtimeStateRoot, executionRoot: runtimeStateRoot, recordId, sessionId },
+    { runner: createStateRunner(), env: process.env },
+  );
+}
+
 function createProcessRunner() {
   return ({ executable, args = [], stdin, cwd, env, timeout }) =>
     new Promise((resolve) => {
@@ -94,18 +109,21 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   const stderr = io.stderr ?? process.stderr;
   const operation = argv.find((argument) => !argument.startsWith('-'));
   const apply = argv.includes('--apply');
+  const restore = argv.includes('--restore');
   let envelope;
   try {
     if (!operation) {
       throw new DeliverySelectionError(
         'INVALID_PAYLOAD',
-        'usage: delivery-selection.mjs <inventory|bind-manifest|verify-source|transfer|reconcile|upstream-status|fast-forward|committed-range|publication-preflight> [--apply]',
+        'usage: delivery-selection.mjs <inventory|bind-manifest|verify-source|transfer|reconcile|upstream-status|fast-forward|committed-range|publication-preflight|local-merge|local-merge-commit> [--apply] [--restore]',
       );
     }
     const input = io.input ?? (await readStdin(io.stdin ?? process.stdin));
     envelope = await executeOperation(operation, input, {
       runner: io.runner ?? createProcessRunner(),
       apply,
+      restore,
+      ledgerManifest: io.ledgerManifest ?? loadLedgerManifest,
     });
   } catch (error) {
     envelope = errorEnvelope(operation, error, isDryRun(operation, apply));

@@ -319,6 +319,40 @@ Cleanup does not use a timeout, heartbeat, or stale-after rule, so it never recl
 or `cleanup-in-progress` state based on age. It also never uses `--force`, `git branch -D`, or a
 broad prune operation. These limits preserve recoverable work after a crash or interrupted run.
 
+## `deliver` stopped before merging into the local base
+
+[Local merge completion](./tools-deliver.md#local-merge-completion) reports a stable reason and keeps
+the delivery branch; nothing is pushed and none of your work is stashed, reset or switched.
+
+- **The base is checked out in another worktree**, or a rebase or bisect uses it: the local path
+  works only from the checkout that has the base checked out, or when no checkout has it. The report
+  names that worktree's path. Run `deliver` again from the checkout that has the base, or switch that
+  worktree away from it first; `deliver` writes nothing there.
+- **The base is not a real local branch** (for example a tag or a commit ID): set
+  `delivery.baseBranch` to a local branch name with [`/effective-flow setup`](./tools-setup.md).
+  `deliver` never falls back to a pull request here.
+- **A merge, cherry-pick, revert or `am` is unfinished in your checkout, the index is split or
+  sparse, or `index.lock` is held:** finish or abort that operation, or wait for the other Git
+  process, then run `deliver` again.
+- **The base moved with changes to delivered paths:** running `deliver` again stops every time.
+  Merge the delivery branch into the base yourself, then run `deliver` again: from a checkout off
+  the base, a rerun finds it already integrated and cleans up; if your checkout is on the base, the
+  rerun refuses the advanced source, so check the base ref and release the record instead. Do not
+  rebase the delivery branch: that breaks the ledger's
+  history proof. A moved base without overlap is offered as a merge commit.
+- **`NOT_DELIVERY_TIP` or `SOURCE_CHECKOUT_CHANGED`:** the delivery branch no longer holds the
+  delivery tip, or (off the base) the source checkout left its branch before the update. For the
+  second, return the source to the branch the report names as `expectedBranch`, then resume.
+- **A merge conflict, or a merged tree that fails validation:** the branch stays; resolve it
+  deliberately, as for any completion conflict above.
+- **Validation left the delivery worktree dirty:** `deliver` stops without restoring it and reports
+  the merge commit and the dirty paths. Discard the validation output and switch the delivery
+  worktree back to its branch yourself; only then can a later run resume or release the record.
+
+A stopped delivery can be resumed or released like any other
+[retained delivery](./worktree-and-delivery.md#resuming-or-releasing-a-failed-delivery), and the question about a moved base
+is asked again. A project that wants pull requests instead sets `delivery.completion: pr`.
+
 ## "The clarification gate was not passed"
 
 Before an implementing tool (`build`, `fix`, `refactor`, `docs`, `apply`) actually implements a

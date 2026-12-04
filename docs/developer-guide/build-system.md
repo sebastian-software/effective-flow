@@ -2032,7 +2032,7 @@ and directive syntax").
   `base-branch-resolution` (range-base derivation) and `remote-helper-contract` (the existing-PR
   lookup), and holds the route's only `ask` fence, which is unscored.
   `deliver-publication-preflight` is the single-consumer `deliver` fragment for the publication-path
-  stop: the host-tool and host-thread writer shapes, the host-thread consent question, the stop
+  stop on the pull-request path (the local merge path never loads it): the host-tool and host-thread writer shapes, the host-thread consent question, the stop
   report, and the supported alternatives. Its one pointer sits at step 1.1, after the host policy
   is set, and fires when that policy is `restricted` or a `publication-preflight` call (step 1.1,
   step 3.3, or a resume) returns `unsupported`; a supported unrestricted run never loads it.
@@ -2041,10 +2041,14 @@ and directive syntax").
   `Publication transport: host-thread`.
   `deliver-partial-diff-resume` (the resume and release entry with its step map) is the single-consumer
   `deliver` fragment lazy from step 1.1, loaded only when `worktree inspect` lists a retained
-  `partial-diff` record. `worktree-partial-diff-recovery` (ledger schema, size bound, proofs and call
+  `partial-diff` record. `deliver-local-merge` (the local completion path: preflight checks, base update,
+  base-moved rule, removal and stops) is the single-consumer `deliver` fragment lazy from step 1.1, loaded
+  only when the early base resolution selects the local path or a resumed record's `resume.completion`
+  is `local-merge`. `worktree-partial-diff-recovery` (ledger schema, size bound, proofs and call
   shapes) is lazy from `worktree-lifecycle`, so the always-loaded lifecycle contract keeps only the
-  state-machine rows and a pointer. Both widen the eval identity of every suite whose tool reaches
-  `worktree-lifecycle`.
+  state-machine rows and a pointer. `deliver-partial-diff-resume` and `worktree-partial-diff-recovery`
+  widen the eval identity of every suite whose tool reaches them; `deliver-local-merge` is lazy from
+  `deliver` only, so it widens only the suite that loads `deliver` (`build-context`).
   `config-migration` is the live proof that a fragment may be eager in one file and lazy in another:
   twelve tools that read configuration on every run inline its always-read core, while seven others
   defer the whole fragment behind their own first configuration read. `worktree-lifecycle`,

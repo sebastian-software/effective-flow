@@ -272,6 +272,8 @@ backstop for one that carries open points.
 | review        | pull-request mode, at least one published `incomplete` criterion                | {{SKILL:iterate}} <PR> own-review findings    | {{SKILL:merge-gate}} <PR>                                  |
 | review        | pull-request mode                                                               | {{SKILL:merge-gate}} <PR>                     | {{SKILL:iterate}} <PR> own-review findings                 |
 | deliver       | PR opened                                                                       | {{SKILL:merge-gate}} <PR>                     | {{SKILL:review}} <PR>                                      |
+| deliver       | merged locally                                                                  | {{SKILL:open-plans}}                          | —                                                          |
+| deliver       | local merge stopped, branch retained                                            | {{SKILL:deliver}}                             | —                                                          |
 | autopilot     | draft PR opened, no blocker                                                     | {{SKILL:review}} <PR>                         | {{SKILL:merge-gate}} <PR>                                  |
 | autopilot     | plan-stage blocker, except a public security blocker                            | {{SKILL:review}} <plan-file>                  | {{SKILL:plan}} <plan-file>                                 |
 | autopilot     | implementation-stage blocker recorded in a draft PR                             | {{SKILL:apply}} <plan-file>                   | —                                                          |

@@ -297,7 +297,9 @@ configured value:
 
 ### Delivering local changes from the current session
 
-`/effective-flow deliver` is the standalone bridge from uncommitted local work to a pull request.
+`/effective-flow deliver` is the standalone bridge from uncommitted local work to a pull request, or,
+with `delivery.completion: merge` and a local base branch, to a local merge (see
+[Local merge completion](./tools-deliver.md#local-merge-completion)).
 It derives a candidate file/state selection from concrete changes made in the current session,
 reconciles it with Git, and always asks you to confirm the complete ordered selection. Unstaged and
 untracked files can be selected. A partially staged file is shown as two choices – its staged state
@@ -373,9 +375,11 @@ an action are not overrides. Alternatives or simultaneous requests for several a
 ambiguous: Effective Flow asks you to choose one and aborts before delivery mutation if the choice
 remains unresolved.
 
-Invoking `/effective-flow deliver` is itself an affirmative request for `pr`. It always opens a
-pull request after successful commits and reports when this replaces a different configured
-completion action. It does not use `delivery.completion` as its default.
+Invoking `/effective-flow deliver` is itself an affirmative request for `pr`. It opens a pull
+request after successful commits and reports when this replaces a different configured completion
+action, and it does not use `delivery.completion` as its default. The exception is
+[local merge completion](./tools-deliver.md#local-merge-completion): with `merge` and a local base
+branch, `deliver` merges into that branch.
 
 After successful completion, Effective Flow removes a worktree only when its receipt proves
 that this workflow created that exact path and branch for the recorded purpose and a fresh

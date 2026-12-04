@@ -22,15 +22,19 @@ import { lstat as fsLstat, unlink as fsUnlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   bindSelectionManifest,
+  localMerge,
+  localMergeCommit,
   transferSelection,
 } from '../src/scripts/delivery-selection-core.mjs';
 import { OPERATION_KEYS } from '../src/scripts/effective-flow-state-core.mjs';
 import {
   RESUME_OPERATION_PROOFS,
   RESUME_PROOFS,
+  ledgerBoundManifest,
 } from '../src/scripts/effective-flow-state-recovery-core.mjs';
 import { itemDigest } from '../src/scripts/effective-flow-state-worktree-core.mjs';
 import {
@@ -39,6 +43,7 @@ import {
   addWorktree,
   call,
   commonDir,
+  deps,
   expectError,
   expectOk,
   expectOutcome,
@@ -254,7 +259,10 @@ test('resume after a failure following group 1 of 2, reconcile, and group 2', as
     base: { branch: 'main', oid: fixture.worktree.head },
     language: { git: 'en', forge: 'de' },
     visibility: 'standard',
+    completion: 'pr',
     sourceRoot: fixture.root,
+    sourceHeadOid: fixture.worktree.head,
+    sourceAdvanced: false,
     groups: [
       { group: 0, paths: ['a.txt'], oid: fixture.first },
       { group: 1, paths: ['b.txt'], oid: null },
@@ -504,6 +512,394 @@ test('resume-check is read-only and reports a held lock as a refusal', async (t)
   // The adoption itself never breaks it.
   expectOutcome(await resume(fixture), 'LOCK_HELD');
   assert.deepEqual(stateBytes(fixture), locked);
+});
+
+// Invariant (#914, resume of a local-merge stop): a `local-merge` delivery that stopped after all
+// groups were committed stays resumable (`resume-check` reports it with the ledger's completion and
+// nothing left to commit, and the adoption hands that completion back), and the `clean` release
+// route works for the same record.
+test('a fully committed local-merge record is resumable and releasable through the clean route', async (t) => {
+  const fixture = await delivery(t);
+  expectOk(await call('ledger init', initInput(fixture, { completion: 'local-merge' })));
+  const first = commitGroup(fixture, ['a.txt']);
+  expectOk(await append(fixture, first));
+  const second = commitGroup(fixture, ['b.txt']);
+  expectOk(await append(fixture, second));
+  expectOk(
+    await call('worktree transition', {
+      cwd: fixture.root,
+      executionRoot: fixture.root,
+      recordId: fixture.record.recordId,
+      from: 'active',
+      to: 'aborted',
+      reason: 'local merge stopped, branch kept',
+      sessionId: SESSION,
+    }),
+  );
+  const before = stateBytes(fixture);
+  const check = expectOk(await resumeCheck(fixture));
+  assert.deepEqual(
+    [check.resumable, check.resumeProofs, check.unevaluated, check.completion],
+    [true, [], [], 'local-merge'],
+    JSON.stringify(check),
+  );
+  assert.deepEqual([check.committed, check.remaining, check.next], [2, 0, 2]);
+  assert.deepEqual(
+    [check.releasable, check.releaseRoute, check.releaseProofs],
+    [true, 'clean', []],
+  );
+  assertUntouched(fixture, before, 'after resume-check');
+
+  const resumed = expectOk(await resume(fixture, { from: 'aborted' }));
+  assert.equal(resumed.resume.completion, 'local-merge');
+  assert.deepEqual(
+    [resumed.resume.next, resumed.resume.remaining, resumed.resume.tip],
+    [2, 0, second],
+  );
+  assert.deepEqual(resumed.resume.remainingGroups, []);
+
+  expectOk(
+    await call('worktree transition', {
+      cwd: fixture.root,
+      executionRoot: fixture.root,
+      recordId: fixture.record.recordId,
+      from: 'active',
+      to: 'aborted',
+      reason: 'local merge stopped again',
+      sessionId: OTHER_SESSION,
+    }),
+  );
+  const released = expectOk(await release(fixture, { from: 'aborted' }));
+  assert.deepEqual(released.release, { route: 'clean', restored: [] });
+  assert.equal(readRecord(fixture.root).status, 'cleanup-ready');
+  assert.equal(
+    git(fixture.root, 'rev-parse', `refs/heads/${fixture.worktree.branch}`),
+    second,
+    'the release keeps the branch and its commits',
+  );
+});
+
+// A fully committed `local-merge` delivery of the ledger fixture (the source is the main checkout
+// on `main`, the base), stopped and left `aborted`, with `completion` as given.
+async function committedAndStopped(t, completion = 'local-merge') {
+  const fixture = await delivery(t);
+  expectOk(await call('ledger init', initInput(fixture, completion ? { completion } : {})));
+  const first = commitGroup(fixture, ['a.txt']);
+  expectOk(await append(fixture, first));
+  const second = commitGroup(fixture, ['b.txt']);
+  expectOk(await append(fixture, second));
+  expectOk(
+    await call('worktree transition', {
+      cwd: fixture.root,
+      executionRoot: fixture.root,
+      recordId: fixture.record.recordId,
+      from: 'active',
+      to: 'aborted',
+      reason: 'local merge stopped, branch kept',
+      sessionId: SESSION,
+    }),
+  );
+  return { ...fixture, first, second };
+}
+
+// Commits `files` (path -> content) in the source checkout on its current branch, as a user
+// between two runs would, leaving every other change of the checkout as it is.
+function userCommit(fixture, files) {
+  for (const [name, content] of Object.entries(files)) write(fixture.root, name, content);
+  git(fixture.root, 'add', '--', ...Object.keys(files));
+  git(fixture.root, 'commit', '-q', '-m', 'user commit', '--', ...Object.keys(files));
+  return git(fixture.root, 'rev-parse', 'HEAD');
+}
+
+// The selection runner of the local-merge calls, keeping the environment a call adds itself (the
+// on-base alignment's temporary GIT_INDEX_FILE).
+const localMergeRunner = (request) =>
+  processRunner({ ...request, env: { ...GIT_ENV, ...request.env }, stdoutBuffer: true });
+
+// The loader the delivery-selection CLI injects, over the test's runner and environment.
+const ledgerManifest = ({ runtimeStateRoot, recordId, sessionId }) =>
+  ledgerBoundManifest(
+    { cwd: runtimeStateRoot, executionRoot: runtimeStateRoot, recordId, sessionId },
+    deps(),
+  );
+
+// Invariant (#914, on-base resume after a base commit): with the source on the base, a commit the
+// user made there between the runs is adopted for a `local-merge` ledger, the adoption and the
+// reconcile report the moved source HEAD, and the resumed local merge, which passes only the
+// ledger reference so the ledger-bound manifest is the one it uses (through the CLI's own loader
+// too), reaches `base-moved` with that HEAD as the current base, merges, and aligns the source.
+test('an on-base local-merge record resumes after a base commit and merges onto the moved HEAD', async (t) => {
+  const fixture = await committedAndStopped(t);
+  const moved = userCommit(fixture, { 'c.txt': 'committed on the base between runs\n' });
+
+  const check = expectOk(await resumeCheck(fixture));
+  assert.deepEqual([check.resumable, check.resumeProofs], [true, []], JSON.stringify(check));
+  assert.deepEqual([check.releasable, check.releaseRoute], [true, 'clean']);
+  const resumed = expectOk(await resume(fixture, { from: 'aborted' }));
+  assert.deepEqual(
+    [resumed.resume.completion, resumed.resume.sourceHeadOid, resumed.resume.sourceAdvanced],
+    ['local-merge', moved, true],
+  );
+  assert.equal(JSON.stringify(resumed.resume).includes('digest'), false, 'still content-free');
+  const reconciled = expectOk(await reconcile(fixture));
+  assert.deepEqual(
+    [reconciled.exact, reconciled.sourceHeadOid, reconciled.sourceAdvanced],
+    [true, moved, true],
+    JSON.stringify(reconciled),
+  );
+
+  const ledger = { recordId: fixture.record.recordId, sessionId: OTHER_SESSION };
+  const options = { runner: localMergeRunner, ledgerManifest };
+  const update = {
+    sourceRoot: fixture.root,
+    runtimeStateRoot: fixture.root,
+    localBranch: 'main',
+    ledger,
+    deliveryBranch: fixture.worktree.branch,
+    creationOid: fixture.worktree.head,
+    expectedOid: fixture.worktree.head,
+    targetOid: fixture.second,
+  };
+  const script = fileURLToPath(new URL('../src/scripts/delivery-selection.mjs', import.meta.url));
+  const cli = spawnSync(process.execPath, [script, 'local-merge'], {
+    input: JSON.stringify(update),
+    env: GIT_ENV,
+    encoding: 'utf8',
+  });
+  assert.equal(cli.status, 0, cli.stderr);
+  const previewed = JSON.parse(cli.stdout).data;
+  assert.equal(previewed.status, 'base-moved');
+  assert.deepEqual(previewed.baseMoved, {
+    creationOid: fixture.worktree.head,
+    currentBaseOid: resumed.resume.sourceHeadOid,
+    incomingPaths: ['c.txt'],
+    overlappingPaths: [],
+  });
+
+  const merged = await localMergeCommit(
+    {
+      ledger,
+      runtimeStateRoot: fixture.root,
+      deliveryRoot: fixture.worktree.worktreePath,
+      deliveryBranch: fixture.worktree.branch,
+      deliveryTipOid: fixture.second,
+      localBranch: 'main',
+      expectedOid: moved,
+      message: 'Merge the delivery branch into main',
+    },
+    { ...options, apply: true },
+  );
+  assert.equal(merged.status, 'merged');
+  await localMergeCommit(
+    {
+      runtimeStateRoot: fixture.root,
+      deliveryRoot: fixture.worktree.worktreePath,
+      deliveryBranch: fixture.worktree.branch,
+      deliveryTipOid: fixture.second,
+      mergeOid: merged.mergeOid,
+    },
+    { runner: localMergeRunner, restore: true, apply: true },
+  );
+  const applied = await localMerge(
+    {
+      ...update,
+      expectedOid: moved,
+      targetOid: merged.mergeOid,
+      expectedParents: [moved, fixture.second],
+    },
+    { ...options, apply: true },
+  );
+  assert.deepEqual(
+    [applied.status, applied.checkout, applied.alignedPaths],
+    ['applied', 'source-on-base', ['a.txt', 'b.txt']],
+  );
+  assert.equal(git(fixture.root, 'rev-parse', 'HEAD'), merged.mergeOid);
+  assert.equal(status(fixture.root), '', 'the selected paths are clean at the merge');
+});
+
+// Invariant (#914, the advance stays narrow): a moved source HEAD is refused as `source` exactly as
+// before for a `pr` ledger, and for a `local-merge` ledger whose source left the base or whose base
+// commit touched a selected path (`details.sourceAdvance` names why); the resume-mode reconcile of a
+// `pr` record stays exact-only too.
+test('a moved source HEAD still refuses the resume of a pr ledger and every other advance', async (t) => {
+  const pr = await committedAndStopped(t, null);
+  userCommit(pr, { 'c.txt': 'committed on the base\n' });
+  const prCheck = expectOk(await resumeCheck(pr));
+  assert.deepEqual([prCheck.completion, prCheck.resumeProofs], ['pr', ['source']]);
+  assert.equal(prCheck.details.resume.sourceAdvance, undefined);
+  assert.deepEqual(expectOutcome(await resume(pr, { from: 'aborted' }), 'NOT_ELIGIBLE').proofs, [
+    'source',
+  ]);
+
+  const overlap = await committedAndStopped(t);
+  userCommit(overlap, { 'a.txt': 'a changed\n' });
+  const overlapped = expectOutcome(await resume(overlap, { from: 'aborted' }), 'NOT_ELIGIBLE');
+  assert.deepEqual(
+    [overlapped.proofs, overlapped.sourceAdvance],
+    [['source'], { reason: 'overlap', overlappingPaths: ['a.txt'] }],
+  );
+
+  const offBase = await committedAndStopped(t);
+  git(offBase.root, 'switch', '-q', '-c', 'feature');
+  userCommit(offBase, { 'c.txt': 'committed off the base\n' });
+  const left = expectOk(await resumeCheck(offBase));
+  assert.deepEqual(
+    [left.resumeProofs, left.details.resume.sourceAdvance],
+    [['source'], { reason: 'not-on-branch', overlappingPaths: [] }],
+  );
+
+  const reconciledPr = await committedAndStopped(t, null);
+  expectOk(await resume(reconciledPr, { from: 'aborted' }));
+  userCommit(reconciledPr, { 'c.txt': 'committed after the adoption\n' });
+  const strict = expectOk(await reconcile(reconciledPr));
+  assert.deepEqual(
+    [strict.exact, strict.mismatches.sourceDrift, strict.sourceAdvanced],
+    [false, 1, false],
+  );
+});
+
+// The ledger fixture of `delivery` with the source checkout off the base at creation: `main` holds
+// `a.txt` and `b.txt`, the source sits on `feature` one commit ahead of it (`c.txt`) with both
+// files changed and selected, and the delivery worktree is created from `main`, so the manifest's
+// source HEAD is not the base's creation OID.
+async function offBaseDelivery(t) {
+  const root = repository(t, 'effective-flow-ledger-');
+  for (const name of ['a.txt', 'b.txt']) write(root, name, `${name} base\n`);
+  git(root, 'add', 'a.txt', 'b.txt');
+  git(root, 'commit', '-q', '-m', 'files');
+  git(root, 'switch', '-q', '-c', 'feature');
+  write(root, 'c.txt', 'feature work\n');
+  git(root, 'add', 'c.txt');
+  git(root, 'commit', '-q', '-m', 'feature');
+  const worktree = addWorktree(root, { purpose: 'partial-diff', base: 'main' });
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'b.txt', 'b changed\n');
+  const manifest = await bindSelectionManifest(
+    {
+      sourceRoot: root,
+      selection: ['a.txt', 'b.txt'].map((path) => ({ path, state: 'working' })),
+    },
+    { runner: selectionRunner },
+  );
+  const record = makeRecord(root, worktree, { purpose: 'partial-diff', workflow: 'deliver' });
+  expectOk(await call('worktree record-init', { cwd: root, executionRoot: root, record }));
+  await transferSelection(
+    {
+      manifest,
+      sourceRoot: root,
+      deliveryRoot: worktree.worktreePath,
+      deliveryReceipt: {
+        repositoryIdentity: commonDir(root),
+        executionRoot: worktree.worktreePath,
+        headOid: worktree.head,
+      },
+    },
+    { runner: selectionRunner, apply: true },
+  );
+  return { root, worktree, record, manifest };
+}
+
+// Invariant (#914, the on-base advance needs an on-base source): only a `local-merge` ledger whose
+// source HEAD was the base's creation OID admits a source HEAD that moved forward on the base. A
+// source that was off the base at creation and switched onto it between the runs keeps the
+// exact-HEAD rule even when its new HEAD descends from the old one and touches no selected path:
+// the resume proof `source` refuses with `sourceAdvance.reason` `not-on-base-at-creation`, and the
+// resume-mode reconcile of a record resumed before the switch is not exact.
+test('a local-merge source that switched onto the base between runs is not an advance', async (t) => {
+  const fixture = await offBaseDelivery(t);
+  assert.notEqual(fixture.manifest.source.headOid, fixture.worktree.head);
+  expectOk(await call('ledger init', initInput(fixture, { completion: 'local-merge' })));
+  expectOk(await append(fixture, commitGroup(fixture, ['a.txt'])));
+  expectOk(await append(fixture, commitGroup(fixture, ['b.txt'])));
+  expectOk(
+    await call('worktree transition', {
+      cwd: fixture.root,
+      executionRoot: fixture.root,
+      recordId: fixture.record.recordId,
+      from: 'active',
+      to: 'aborted',
+      reason: 'local merge stopped, branch kept',
+      sessionId: SESSION,
+    }),
+  );
+  // Control: with the source unchanged the record resumes.
+  const unchanged = expectOk(await resumeCheck(fixture));
+  assert.deepEqual([unchanged.resumable, unchanged.resumeProofs], [true, []]);
+  expectOk(await resume(fixture, { from: 'aborted' }));
+
+  // The user fast-forwards the base to the feature work, switches onto it and commits there.
+  git(fixture.root, 'switch', '-q', 'main');
+  git(fixture.root, 'merge', '-q', '--ff-only', 'feature');
+  userCommit(fixture, { 'd.txt': 'committed on the base\n' });
+  const reconciled = expectOk(await reconcile(fixture));
+  assert.deepEqual(
+    [reconciled.exact, reconciled.mismatches.sourceDrift, reconciled.sourceAdvanced],
+    [false, 1, false],
+    JSON.stringify(reconciled),
+  );
+
+  expectOk(
+    await call('worktree transition', {
+      cwd: fixture.root,
+      executionRoot: fixture.root,
+      recordId: fixture.record.recordId,
+      from: 'active',
+      to: 'aborted',
+      reason: 'source changed',
+      sessionId: OTHER_SESSION,
+    }),
+  );
+  const notOnBase = { reason: 'not-on-base-at-creation', overlappingPaths: [] };
+  const check = expectOk(await resumeCheck(fixture));
+  assert.deepEqual(
+    [check.resumeProofs, check.details.resume.sourceAdvance],
+    [['source'], notOnBase],
+    JSON.stringify(check),
+  );
+  const refused = expectOutcome(await resume(fixture, { from: 'aborted' }), 'NOT_ELIGIBLE');
+  assert.deepEqual([refused.proofs, refused.sourceAdvance], [['source'], notOnBase]);
+});
+
+// Invariant (#914, no caller manifest on resume): the ledger-bound manifest is read only for the
+// session owning the `active` record of a `deliver` run whose valid ledger records `local-merge`;
+// every other request is LEDGER_UNAVAILABLE with its reason, and nothing is written.
+test('the ledger-bound manifest is served only to the owner of an active local-merge record', async (t) => {
+  const fixture = await committedAndStopped(t);
+  const load = (sessionId = OTHER_SESSION, recordId = fixture.record.recordId) =>
+    ledgerManifest({ runtimeStateRoot: fixture.root, recordId, sessionId });
+  const reason = async (promise) => {
+    await assert.rejects(promise, (error) => error.code === 'LEDGER_UNAVAILABLE');
+    return await promise.catch((error) => error.details.reason);
+  };
+  assert.equal(await reason(load()), 'STATUS_MISMATCH', 'an aborted record is not served');
+  expectOk(await resume(fixture, { from: 'aborted' }));
+  const before = stateBytes(fixture);
+  const bound = await load();
+  assert.deepEqual(bound.manifest, fixture.manifest);
+  assert.deepEqual(
+    [bound.recordId, bound.creationOid, bound.branch, bound.worktreePath, bound.base],
+    [
+      fixture.record.recordId,
+      fixture.worktree.head,
+      fixture.worktree.branch,
+      fixture.worktree.worktreePath,
+      { branch: 'main', oid: fixture.worktree.head },
+    ],
+  );
+  assert.equal(await reason(load(SESSION)), 'NOT_OWNER');
+  assert.equal(await reason(load(OTHER_SESSION, 'record-9')), 'RECORD_NOT_FOUND');
+  assertUntouched(fixture, before, 'after the ledger-bound manifest reads');
+
+  const pr = await committedAndStopped(t, null);
+  expectOk(await resume(pr, { from: 'aborted' }));
+  await assert.rejects(
+    ledgerManifest({
+      runtimeStateRoot: pr.root,
+      recordId: pr.record.recordId,
+      sessionId: OTHER_SESSION,
+    }),
+    (error) => error.code === 'LEDGER_UNAVAILABLE' && error.details.reason === 'completion',
+  );
 });
 
 // Invariant: a record without a ledger is reported for release only (its route and residual),

@@ -1,21 +1,26 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   chmod,
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   readlink,
   realpath,
+  rename,
   rm,
   rmdir,
+  stat,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { readBoundedFile } from './runtime-file-primitives.mjs';
 
 export const DELIVERY_SELECTION_VERSION = 1;
 
@@ -29,10 +34,17 @@ export const DELIVERY_SELECTION_OPERATIONS = Object.freeze([
   'fast-forward',
   'committed-range',
   'publication-preflight',
+  'local-merge',
+  'local-merge-commit',
 ]);
 
 // Operations that only preview their write unless the caller passes `apply: true`.
-export const DELIVERY_SELECTION_DRY_RUN_OPERATIONS = Object.freeze(['transfer', 'fast-forward']);
+export const DELIVERY_SELECTION_DRY_RUN_OPERATIONS = Object.freeze([
+  'transfer',
+  'fast-forward',
+  'local-merge',
+  'local-merge-commit',
+]);
 
 export const DELIVERY_SELECTION_ERROR_CODES = Object.freeze([
   'INVALID_PAYLOAD',
@@ -47,6 +59,26 @@ export const DELIVERY_SELECTION_ERROR_CODES = Object.freeze([
   'DETACHED_HEAD',
   'BASE_UNRESOLVED',
   'HEAD_IS_BASE',
+  'BASE_NOT_LOCAL_BRANCH',
+  'SOURCE_OPERATION_IN_PROGRESS',
+  'SOURCE_INDEX_UNSUPPORTED',
+  'BASE_CHECKED_OUT_ELSEWHERE',
+  'BASE_IN_USE',
+  'BASE_REWRITTEN',
+  'BASE_CAS_LOST',
+  'NOT_FAST_FORWARD',
+  'MERGE_PARENTS_MISMATCH',
+  'TARGET_PATHS_MISMATCH',
+  'SOURCE_HEAD_MOVED',
+  'SOURCE_CHECKOUT_CHANGED',
+  'NOT_DELIVERY_TIP',
+  'SELECTED_PATH_DRIFT',
+  'INDEX_LOCKED',
+  'INDEX_ALIGNMENT_FAILED',
+  'MERGE_CONFLICT',
+  'MERGE_PATHS_MISMATCH',
+  'DELIVERY_WORKTREE_DIRTY',
+  'LEDGER_UNAVAILABLE',
 ]);
 
 const EXIT_CODES = Object.freeze({
@@ -63,6 +95,28 @@ const EXIT_CODES = Object.freeze({
   DETACHED_HEAD: 8,
   BASE_UNRESOLVED: 8,
   HEAD_IS_BASE: 8,
+  // A local-merge blocker: nothing was merged; the envelope code says why.
+  BASE_NOT_LOCAL_BRANCH: 9,
+  SOURCE_OPERATION_IN_PROGRESS: 9,
+  SOURCE_INDEX_UNSUPPORTED: 9,
+  BASE_CHECKED_OUT_ELSEWHERE: 9,
+  BASE_IN_USE: 9,
+  BASE_REWRITTEN: 9,
+  BASE_CAS_LOST: 9,
+  NOT_FAST_FORWARD: 9,
+  MERGE_PARENTS_MISMATCH: 9,
+  TARGET_PATHS_MISMATCH: 9,
+  SOURCE_HEAD_MOVED: 9,
+  SOURCE_CHECKOUT_CHANGED: 9,
+  NOT_DELIVERY_TIP: 9,
+  SELECTED_PATH_DRIFT: 9,
+  INDEX_LOCKED: 9,
+  MERGE_CONFLICT: 9,
+  MERGE_PATHS_MISMATCH: 9,
+  DELIVERY_WORKTREE_DIRTY: 9,
+  LEDGER_UNAVAILABLE: 9,
+  // The on-base index replacement failed; `mutationMayHaveSucceeded` says whether anything moved.
+  INDEX_ALIGNMENT_FAILED: 10,
 });
 
 const FILE_MODES = new Set(['100644', '100755', '120000']);
@@ -665,6 +719,12 @@ export async function bindSelectionManifest(input, options = {}) {
         ? null
         : await treeState(source.root, source.headOid, renameFrom, options.runner);
     const sourceTo = await treeState(source.root, source.headOid, selected.path, options.runner);
+    const indexEntry = async (repoPath) => {
+      const { oid, mode } = await indexState(source.root, repoPath, options.runner);
+      return { oid, mode };
+    };
+    const indexFrom = renameFrom === null ? null : await indexEntry(renameFrom);
+    const indexTo = await indexEntry(selected.path);
     const selectedSnapshot = await selectedState(
       source.root,
       selected.path,
@@ -694,6 +754,7 @@ export async function bindSelectionManifest(input, options = {}) {
         partiallyStaged: status.partiallyStaged,
       },
       sourceHead: { from: sourceFrom, to: sourceTo },
+      sourceIndex: { from: indexFrom, to: indexTo },
       selected: descriptor,
     });
   }
@@ -729,6 +790,13 @@ function validateTreeState(value, label, expectedPath) {
   return value;
 }
 
+// A bound index entry: the stage-0 `{oid, mode}` of an endpoint, both null for an absent one. It
+// carries no path, which its endpoint already names.
+function validateIndexEntry(value, label) {
+  exactKeys(value, ['oid', 'mode'], label);
+  validateTreeState({ path: '', ...value }, label, '');
+}
+
 export function validateSelectionManifest(value) {
   exactKeys(value, ['version', 'source', 'entries'], 'manifest');
   if (value.version !== DELIVERY_SELECTION_VERSION) {
@@ -745,9 +813,19 @@ export function validateSelectionManifest(value) {
   const endpoints = new Set();
   entries.forEach((entry, index) => {
     const label = `manifest.entries[${index}]`;
+    requireObject(entry, label);
+    // `sourceIndex` is absent from a manifest bound before it existed, which stays valid.
     exactKeys(
       entry,
-      ['path', 'renameFrom', 'selectionOrigin', 'inventory', 'sourceHead', 'selected'],
+      [
+        'path',
+        'renameFrom',
+        'selectionOrigin',
+        'inventory',
+        'sourceHead',
+        ...(Object.hasOwn(entry, 'sourceIndex') ? ['sourceIndex'] : []),
+        'selected',
+      ],
       label,
     );
     const repoPath = validateLiteralPath(entry.path, `${label}.path`);
@@ -778,6 +856,17 @@ export function validateSelectionManifest(value) {
       validateTreeState(entry.sourceHead.from, `${label}.sourceHead.from`, renameFrom);
     }
     validateTreeState(entry.sourceHead.to, `${label}.sourceHead.to`, repoPath);
+    if (Object.hasOwn(entry, 'sourceIndex')) {
+      exactKeys(entry.sourceIndex, ['from', 'to'], `${label}.sourceIndex`);
+      if (renameFrom === null) {
+        if (entry.sourceIndex.from !== null) {
+          fail('INVALID_PAYLOAD', `${label}.sourceIndex.from must be null without a rename`);
+        }
+      } else {
+        validateIndexEntry(entry.sourceIndex.from, `${label}.sourceIndex.from`);
+      }
+      validateIndexEntry(entry.sourceIndex.to, `${label}.sourceIndex.to`);
+    }
     requireObject(entry.selected, `${label}.selected`);
     if (entry.selected.kind === 'tombstone') {
       exactKeys(entry.selected, ['kind', 'mode'], `${label}.selected`);
@@ -848,6 +937,52 @@ export async function verifySourceEndpoint(input, options = {}) {
     fail('INVALID_PAYLOAD', 'path is not a manifest endpoint', { path: repoPath });
   }
   return await verifySourceEntries(manifest, entries, input.sourceRoot, options.runner);
+}
+
+// `verifySourceManifest` with one exception to an exact source HEAD, for the resume of a
+// `local-merge` delivery whose source checkout is on its base, where the user may have committed
+// between the runs: a source on `advanceBranch` whose HEAD equals `refs/heads/<advanceBranch>` and
+// is a strict descendant of `manifest.source.headOid` passes when the HEAD is the only drift, so
+// every selected entry still verifies as `verifySourceEntries` reads it, and no commit in between
+// touches a manifest endpoint, rename sources included (`incomingChanges` with `computeOverlap` and
+// the checkout's path folding). An overlap refuses here rather than at the workflow's later
+// base-moved stop, so no proof ever accepts a source whose HEAD changed a selected path. Read-only.
+// Returns `{exact, drift, headOid, advanced}`: `headOid` the source HEAD read, `advanced` true only
+// for an accepted advance (then `drift` is empty). A refused advance keeps the `head` drift and adds
+// `advance: {reason, overlappingPaths}`, reason `not-on-branch`, `ref-mismatch`, `not-descendant`
+// or `overlap`.
+export async function verifySourceAdvance(input, options = {}) {
+  requireObject(input);
+  const manifest = validateSelectionManifest(input.manifest);
+  const branch = requireString(input.advanceBranch, 'advanceBranch');
+  const runner = options.runner;
+  const verified = await verifySourceEntries(manifest, manifest.entries, input.sourceRoot, runner);
+  const head = verified.drift.find((entry) => entry.kind === 'head');
+  const headOid = head ? head.actual : manifest.source.headOid;
+  if (verified.exact || verified.drift.length !== 1 || !head) {
+    return { ...verified, headOid, advanced: false };
+  }
+  const root = normalizeAbsolute(input.sourceRoot ?? manifest.source.root, 'sourceRoot');
+  const refuse = (reason, overlappingPaths = []) => ({
+    ...verified,
+    headOid,
+    advanced: false,
+    advance: { reason, overlappingPaths },
+  });
+  if ((await currentBranch(root, runner)) !== branch) return refuse('not-on-branch');
+  if ((await readRefOid(root, `refs/heads/${branch}`, runner)) !== headOid) {
+    return refuse('ref-mismatch');
+  }
+  if (!(await isAncestor(root, manifest.source.headOid, headOid, runner))) {
+    return refuse('not-descendant');
+  }
+  const incoming = await incomingChanges(root, manifest.source.headOid, headOid, runner);
+  const folding = await pathFoldingConfig(root, runner);
+  const overlapping = computeOverlap(manifestEndpointPaths(manifest), incoming, folding);
+  if (overlapping.length !== 0) return refuse('overlap', overlapping);
+  // The HEAD read last: it must still be the advanced HEAD every check above compared.
+  if ((await readRefOid(root, 'HEAD', runner)) !== headOid) return refuse('ref-mismatch');
+  return { exact: true, drift: [], headOid, advanced: true };
 }
 
 // The `{exact, drift}` of the source's identity and of `entries` (manifest entries) at the source.
@@ -1827,9 +1962,12 @@ export async function inspectResidual(input, options = {}) {
 //   ignored    every endpoint, committed and residual, at whose place the checkout holds an
 //              ignored untracked file (`ignoredPathsAt`: the path itself, below a directory in its
 //              place, or in place of a parent directory), which `git status` never lists
-//   sourceDrift  the drift entries of `verifySourceManifest` (exact only without any)
+//   sourceDrift  the drift entries of `verifySourceManifest` (exact only without any), or of
+//              `verifySourceAdvance` when the input names `advanceBranch` (a resumed `local-merge`
+//              delivery), which also accepts that source HEAD moved forward on its base
 // and, beside them, `staged`: the residual endpoints whose index entry differs from HEAD
-// (`inspectResidual`'s `staged`). A staged entry holding its descriptor is no mismatch (a
+// (`inspectResidual`'s `staged`), and `source: {headOid, advanced}`, the source HEAD read and
+// whether it is an accepted advance. A staged entry holding its descriptor is no mismatch (a
 // hook-rejected group stays staged and exact), so a caller that unstaged such a group proves the
 // unstaging by an empty `staged`.
 export async function reconcileResume(input, options = {}) {
@@ -1871,7 +2009,13 @@ export async function reconcileResume(input, options = {}) {
   );
   const hidden = await hiddenWorktreeChanges({ root: deliveryRoot }, { runner: options.runner });
   const ignored = await ignoredAt(deliveryRoot, [...named], options.runner);
-  const source = await verifySourceManifest({ manifest, sourceRoot }, { runner: options.runner });
+  const source =
+    input.advanceBranch === undefined
+      ? await verifySourceManifest({ manifest, sourceRoot }, { runner: options.runner })
+      : await verifySourceAdvance(
+          { manifest, sourceRoot, advanceBranch: input.advanceBranch },
+          { runner: options.runner },
+        );
   const mismatches = {
     head: context.headOid !== input.commitOid,
     committed: committedMismatches.sort(),
@@ -1894,6 +2038,13 @@ export async function reconcileResume(input, options = {}) {
       source.exact,
     mismatches,
     staged: inspected.staged,
+    source: {
+      headOid:
+        source.headOid ??
+        source.drift.find((entry) => entry.kind === 'head')?.actual ??
+        manifest.source.headOid,
+      advanced: source.advanced === true,
+    },
   };
 }
 
@@ -2494,9 +2645,9 @@ function snapshotDifferences(before, after) {
 
 // Anything that fails before the merge runs cannot have changed the checkout. An unexpected
 // exception (for example from the process runner) becomes a COMMAND_FAILED that says so.
-function withNoMutation(error) {
+function withNoMutation(error, message = 'fast-forward precheck failed') {
   if (!(error instanceof DeliverySelectionError)) {
-    return new DeliverySelectionError('COMMAND_FAILED', 'fast-forward precheck failed', {
+    return new DeliverySelectionError('COMMAND_FAILED', message, {
       mutationMayHaveSucceeded: false,
       cause: error?.code ?? null,
     });
@@ -2731,6 +2882,36 @@ async function resolveOriginBase(root, baseRef, runner) {
   return { ref: fullRef, branch: fullRef.slice(ORIGIN_TRACKING_PREFIX.length), oid: baseOid };
 }
 
+// The base of the local completion path's committed-range read, where the caller passes the
+// resolved local base as both `baseRef` and `baseBranch`: a value that names no `origin` tracking
+// ref (`resolveOriginBase` would refuse it as `not-origin`) and is a real local branch
+// (`resolveLocalBranch`) resolves to `refs/heads/<baseRef>`, peeled without replace objects like
+// every other history read. Null for anything else, which then takes `resolveOriginBase`
+// unchanged, so no local branch ever stands in for an origin tracking ref.
+async function resolveLocalCommittedBase(root, baseRef, baseBranch, runner) {
+  if (baseRef !== baseBranch) return null;
+  const candidate = baseRef.startsWith('refs/') ? baseRef : `refs/remotes/${baseRef}`;
+  if (candidate.startsWith(ORIGIN_TRACKING_PREFIX)) return null;
+  let local;
+  try {
+    local = await resolveLocalBranch(root, baseRef, runner, 'baseRef');
+  } catch (error) {
+    if (error instanceof DeliverySelectionError && error.code === 'BASE_NOT_LOCAL_BRANCH') {
+      return null;
+    }
+    throw error;
+  }
+  const peeled = await historyGit(
+    runner,
+    root,
+    ['rev-parse', '--verify', '-q', `${local.ref}^{commit}`],
+    { allowedStatus: [0, 1, 128] },
+  );
+  const baseOid = asText(peeled.stdout).trim();
+  if (peeled.status !== 0 || !OBJECT_ID.test(baseOid)) baseUnresolved(baseRef, 'not-a-commit');
+  return { ref: local.ref, branch: local.branch, oid: baseOid };
+}
+
 function requireKnownOids(value) {
   requireArray(value, 'knownOids');
   // Duplicates are accepted: the list is a membership set, never a count.
@@ -2896,8 +3077,10 @@ async function rangePaths(root, baseOid, headOid, runner) {
   return [...new Set(paths)].sort();
 }
 
-// Read-only: lists the commits the attached branch holds beyond an `origin` remote-tracking base.
-// It never fetches and writes no ref, configuration, index, or worktree state.
+// Read-only: lists the commits the attached branch holds beyond an `origin` remote-tracking base,
+// or, on the local completion path (`baseRef === baseBranch`, a real local branch), beyond
+// `refs/heads/<baseBranch>` (`resolveLocalCommittedBase`). It never fetches and writes no ref,
+// configuration, index, or worktree state.
 export async function committedRange(input, options = {}) {
   exactKeys(input, ['root', 'baseRef', 'baseBranch', 'knownOids'], 'input');
   const baseRefInput = requireString(input.baseRef, 'baseRef');
@@ -2911,7 +3094,9 @@ export async function committedRange(input, options = {}) {
   if (branch === null) {
     fail('DETACHED_HEAD', 'HEAD is not attached to a branch', { headOid });
   }
-  const base = await resolveOriginBase(root, baseRefInput, runner);
+  const base =
+    (await resolveLocalCommittedBase(root, baseRefInput, baseBranch, runner)) ??
+    (await resolveOriginBase(root, baseRefInput, runner));
   if (branch === baseBranch || branch === base.branch) {
     fail('HEAD_IS_BASE', 'the current branch is the base branch', {
       branch,
@@ -3113,10 +3298,1372 @@ export function publicationPreflight(input) {
   };
 }
 
+// ---------------------------------------------------------------------------------------------
+// Local merge: the guarded base update (`local-merge`) and the merge commit
+// (`local-merge-commit`) of the local completion path
+//
+// Neither operation pushes, fetches or talks to a forge. Every Git command that can run a hook
+// runs with HOOKS_DISABLED, which also covers `reference-transaction`, so `hooksSkipped` is always
+// true. No message these helpers write names the workflow: the reflog messages below are neutral
+// and a merge commit carries the caller's message unchanged.
+
+// The files below the source worktree's Git directory that mark an operation in progress: a
+// merge, cherry-pick or revert, a multi-commit sequencer run, or an `am` (or apply-backend
+// rebase) session. A marker that exists, or whose state cannot be read, counts as present.
+export const SOURCE_OPERATION_MARKERS = Object.freeze([
+  'MERGE_HEAD',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+  'sequencer',
+  'rebase-apply',
+]);
+
+// The worktree lifecycle's BRANCH_IN_USE_FILES (`effective-flow-state-worktree-core.mjs`), whose
+// `branchesInUse` semantics the base-in-use check follows. That module imports this one, so the
+// list is mirrored here instead of imported; a unit test keeps both equal.
+export const LOCAL_MERGE_IN_USE_FILES = Object.freeze([
+  'rebase-merge/head-name',
+  'rebase-merge/update-refs',
+  'rebase-apply/head-name',
+  'BISECT_START',
+]);
+
+const MAX_IN_USE_FILE_BYTES = 1024 * 1024;
+
+// Reflog messages of the base update and its compare-and-swap restore.
+const LOCAL_MERGE_REFLOG = Object.freeze({
+  'fast-forward': 'local merge: fast-forward',
+  merge: 'local merge: merge commit',
+  restore: 'local merge: restore',
+});
+
+// The filesystem seam of both operations. `options.fs` may replace any of these functions (the
+// promise API of `node:fs`), for example to inject a failed index rename after the ref moved.
+const LOCAL_MERGE_FS = Object.freeze({
+  lstat,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+});
+
+function localMergeFs(options) {
+  return { ...LOCAL_MERGE_FS, ...(options.fs ?? {}) };
+}
+
+// The phase seam: `options.onPhase(name, detail)` is awaited at each named step, so a test can
+// move the base, write into the source or hold a lock between two steps.
+async function localMergePhase(options, name, detail) {
+  await options.onPhase?.(name, detail);
+}
+
+async function readRefOid(root, ref, runner) {
+  const result = await git(runner, root, ['rev-parse', '--verify', '-q', ref], {
+    allowedStatus: [0, 1, 128],
+  });
+  const oid = asText(result.stdout).trim();
+  return result.status === 0 && OBJECT_ID.test(oid) ? oid : null;
+}
+
+// Reads `ref` without conflating an absent ref with a failed read: `{state: 'oid', oid}`,
+// `{state: 'absent', oid: null}` (`rev-parse` status 1) or `{state: 'unreadable', oid: null}` (any
+// other status, an unusable answer or a runner exception).
+async function probeRefOid(root, ref, runner) {
+  let result;
+  try {
+    result = await git(runner, root, ['rev-parse', '--verify', '-q', ref], {
+      allowedStatus: [0, 1, 128],
+    });
+  } catch {
+    return { state: 'unreadable', oid: null };
+  }
+  const oid = asText(result.stdout).trim();
+  if (result.status === 0 && OBJECT_ID.test(oid)) return { state: 'oid', oid };
+  return { state: result.status === 1 ? 'absent' : 'unreadable', oid: null };
+}
+
+async function isAncestor(root, ancestor, descendant, runner) {
+  const result = await git(runner, root, ['merge-base', '--is-ancestor', ancestor, descendant], {
+    allowedStatus: [0, 1],
+  });
+  return result.status === 0;
+}
+
+async function commitParents(root, oid, runner) {
+  const fields = (await gitText(runner, root, ['rev-list', '--parents', '-n', '1', oid])).split(
+    ' ',
+  );
+  gitObjectId(fields[0], 'commit');
+  return fields.slice(1).map((parent) => gitObjectId(parent, 'parent'));
+}
+
+// Every endpoint of the manifest, rename sources included, sorted.
+function manifestEndpointPaths(manifest) {
+  return [...expectedEndpoints(manifest).keys()].sort();
+}
+
+// `localBranch` as a real local branch: a valid branch name that `check-ref-format --branch`
+// returns unchanged (so no `@{-1}` or other expansion), an existing non-symbolic
+// `refs/heads/<name>` holding a commit, and no `refs/tags/<name>` shadowing it. Anything else — a
+// tag, a raw object id, a revision expression — is BASE_NOT_LOCAL_BRANCH with its `reason`.
+async function resolveLocalBranch(root, value, runner, label = 'localBranch') {
+  const branch = requireString(value, label);
+  const refuse = (reason) =>
+    fail('BASE_NOT_LOCAL_BRANCH', `${label} is not a local branch`, { [label]: branch, reason });
+  if (branch.startsWith('-') || /[\0-\x20\x7f]/.test(branch)) refuse('malformed');
+  const format = await git(runner, root, ['check-ref-format', '--branch', branch], {
+    allowedStatus: [0, 1, 128],
+  });
+  if (format.status !== 0 || asText(format.stdout).trim() !== branch) refuse('malformed');
+  const ref = `refs/heads/${branch}`;
+  const exists = await git(runner, root, ['show-ref', '--verify', '--quiet', ref], {
+    allowedStatus: [0, 1, 128],
+  });
+  if (exists.status !== 0) refuse('missing');
+  const tag = await git(runner, root, ['show-ref', '--verify', '--quiet', `refs/tags/${branch}`], {
+    allowedStatus: [0, 1, 128],
+  });
+  if (tag.status === 0) refuse('shadowed-by-tag');
+  const symbolic = await git(runner, root, ['symbolic-ref', '-q', ref], {
+    allowedStatus: [0, 1, 128],
+  });
+  if (symbolic.status === 0) refuse('symbolic');
+  const oid = await readRefOid(root, ref, runner);
+  if (oid === null || (await resolveCommit(root, ref, runner)) !== oid) refuse('not-a-commit');
+  return { branch, ref, oid };
+}
+
+// The operations in progress in the worktree whose Git directory is `gitDir`, as `{marker, state}`
+// with state `present` or `unreadable`; an empty list when none is.
+async function sourceOperations(gitDir, fs) {
+  const found = [];
+  for (const marker of SOURCE_OPERATION_MARKERS) {
+    try {
+      await fs.lstat(path.join(gitDir, marker));
+      found.push({ marker, state: 'present' });
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        found.push({ marker, state: 'unreadable', code: error?.code ?? null });
+      }
+    }
+  }
+  return found;
+}
+
+function parseWorktreeListZ(value) {
+  const entries = [];
+  let current = null;
+  for (const field of asText(value).split('\0')) {
+    if (field === '') {
+      if (current !== null) entries.push(current);
+      current = null;
+    } else if (field.startsWith('worktree ')) {
+      if (current !== null) entries.push(current);
+      current = { path: field.slice('worktree '.length), branch: null };
+    } else if (current !== null && field.startsWith('branch ')) {
+      current.branch = field.slice('branch '.length);
+    }
+  }
+  if (current !== null) entries.push(current);
+  return entries;
+}
+
+async function canonicalOrResolved(value) {
+  try {
+    return await realpath(value);
+  } catch {
+    return path.resolve(value);
+  }
+}
+
+// Stops when the base is checked out in a worktree other than the source
+// (BASE_CHECKED_OUT_ELSEWHERE) or a rebase or bisect in any worktree, the source included, uses
+// it (BASE_IN_USE), each with that worktree's path. The rebase and bisect state is read from
+// LOCAL_MERGE_IN_USE_FILES below the common directory and every `worktrees/<id>/` directory, as
+// the lifecycle's `branchesInUse` reads it: an unreadable `worktrees/` directory or in-use file
+// counts as in use (`unreadable: true`, with the worktree path when it is known).
+async function requireBaseNotInUse(source, base, runner, fs) {
+  const listed = await git(runner, source.root, ['worktree', 'list', '--porcelain', '-z']);
+  const worktrees = [];
+  for (const entry of parseWorktreeListZ(listed.stdout)) {
+    worktrees.push({ ...entry, canonical: await canonicalOrResolved(entry.path) });
+  }
+  for (const entry of worktrees) {
+    if (entry.branch === base.ref && entry.canonical !== source.root) {
+      fail('BASE_CHECKED_OUT_ELSEWHERE', 'the base branch is checked out in another worktree', {
+        localBranch: base.branch,
+        worktreePath: entry.canonical,
+      });
+    }
+  }
+  const inUse = (worktreePath, details) =>
+    fail('BASE_IN_USE', 'a rebase or bisect uses the base branch', {
+      localBranch: base.branch,
+      worktreePath,
+      ...details,
+    });
+  const common = source.repositoryIdentity;
+  const directories = [{ directory: common, worktreePath: worktrees[0]?.canonical ?? null }];
+  let linked = [];
+  try {
+    linked = (await fs.readdir(path.join(common, 'worktrees'))).sort();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') inUse(null, { unreadable: true, code: error?.code ?? null });
+  }
+  for (const id of linked) {
+    const directory = path.join(common, 'worktrees', id);
+    const pointer = await readBoundedFile(fs, path.join(directory, 'gitdir'), 64 * 1024);
+    const worktreePath =
+      pointer.state === 'ok'
+        ? await canonicalOrResolved(path.dirname(pointer.content.toString('utf8').trim()))
+        : null;
+    directories.push({ directory, worktreePath });
+  }
+  for (const { directory, worktreePath } of directories) {
+    for (const file of LOCAL_MERGE_IN_USE_FILES) {
+      const read = await readBoundedFile(fs, path.join(directory, file), MAX_IN_USE_FILE_BYTES);
+      if (read.state === 'missing') continue;
+      if (read.state !== 'ok') inUse(worktreePath, { unreadable: true, file });
+      const lines = read.content
+        .toString('utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const named =
+        file === 'rebase-merge/update-refs'
+          ? lines.filter((line) => line.startsWith('refs/heads/'))
+          : lines.slice(0, 1);
+      if (named.some((line) => line === base.ref || line === base.branch)) {
+        inUse(worktreePath, { file });
+      }
+    }
+  }
+}
+
+// The reasons the on-base index alignment cannot run on the source's index: a split index
+// (`core.splitIndex`, or one already in use) or a sparse index (`index.sparse`).
+async function unsupportedIndexReasons(root, runner) {
+  const reasons = [];
+  if (await booleanConfig(root, 'core.splitIndex', runner)) reasons.push('core.splitIndex');
+  if (await booleanConfig(root, 'index.sparse', runner)) reasons.push('index.sparse');
+  const shared = await git(runner, root, ['rev-parse', '--shared-index-path'], {
+    allowedStatus: [0, 128],
+  });
+  if (shared.status !== 0 || asText(shared.stdout).trim() !== '') {
+    reasons.push('split-index-in-use');
+  }
+  return reasons;
+}
+
+function checkoutClass(sourceBranch, base) {
+  if (sourceBranch === base.branch) return 'source-on-base';
+  return sourceBranch === null ? 'source-detached' : 'source-off-base';
+}
+
+// The source checkout and the base branch, after proving that `runtimeStateRoot` belongs to the
+// same repository and that `localBranch` is a real local branch.
+async function localMergeRepository(input, runner) {
+  const source = await repositoryContext(input.sourceRoot, runner);
+  const state = await repositoryContext(input.runtimeStateRoot, runner);
+  if (state.repositoryIdentity !== source.repositoryIdentity) {
+    fail('INVALID_PAYLOAD', 'runtimeStateRoot belongs to a different repository', {
+      field: 'runtimeStateRoot',
+    });
+  }
+  const base = await resolveLocalBranch(source.root, input.localBranch, runner);
+  const sourceBranch = await currentBranch(source.root, runner);
+  return { source, base, sourceBranch, checkout: checkoutClass(sourceBranch, base) };
+}
+
+// Stops with SOURCE_OPERATION_IN_PROGRESS while an operation is in progress in the source
+// worktree at `root` (`sourceOperations` of its own Git directory).
+async function requireNoSourceOperation(root, runner, fs) {
+  const gitDir = await gitText(runner, root, ['rev-parse', '--absolute-git-dir']);
+  const operations = await sourceOperations(gitDir, fs);
+  if (operations.length !== 0) {
+    fail('SOURCE_OPERATION_IN_PROGRESS', 'an operation is in progress in the source worktree', {
+      operations,
+    });
+  }
+}
+
+// The source-operation, base-in-use and, on the base, index checks.
+async function localMergeGuards(repository, runner, fs) {
+  const { source, base, checkout } = repository;
+  await requireNoSourceOperation(source.root, runner, fs);
+  await requireBaseNotInUse(source, base, runner, fs);
+  if (checkout === 'source-on-base') {
+    const reasons = await unsupportedIndexReasons(source.root, runner);
+    if (reasons.length !== 0) {
+      fail('SOURCE_INDEX_UNSUPPORTED', 'the source index cannot be aligned safely', { reasons });
+    }
+  }
+}
+
+// The blob OID Git stores for the working-tree `state` of `repoPath`: `hash-object --path`, with
+// the path's filters, or a symbolic link's target text unfiltered; never written.
+async function workingBlobOid(root, repoPath, state, runner) {
+  const oid = await gitText(
+    runner,
+    root,
+    ['hash-object', '--stdin', ...(state.mode === '120000' ? [] : [`--path=${repoPath}`])],
+    { stdin: state.bytes },
+  );
+  return gitObjectId(oid, 'blob id');
+}
+
+// The selected paths whose source state no longer matches what `targetOid` delivers: the
+// selected state (read as `readSelectedState` reads it) must still be the manifest's descriptor,
+// and `targetOid` must hold exactly its blob OID and mode, or lack the path for a tombstone; a
+// rename source must be a tombstone in the source and absent from `targetOid`. Read-only.
+async function deliveredSelectionDrift(root, manifest, targetOid, runner) {
+  const drift = [];
+  for (const entry of manifest.entries) {
+    if (entry.renameFrom !== null) {
+      const prior = await readSelectedState(root, entry.renameFrom, entry.selectionOrigin, runner);
+      const delivered = await treeState(root, targetOid, entry.renameFrom, runner);
+      if (!prior.stable || prior.state.mode !== null || delivered.oid !== null) {
+        drift.push({ kind: 'rename-source', path: entry.renameFrom });
+      }
+    }
+    let read;
+    try {
+      read = await readSelectedState(root, entry.path, entry.selectionOrigin, runner);
+    } catch (error) {
+      if (!(error instanceof DeliverySelectionError) || error.code !== 'UNSUPPORTED_PATH') {
+        throw error;
+      }
+      drift.push({ kind: 'selected-state', path: entry.path });
+      continue;
+    }
+    const actual = read.stable ? selectedDescriptor(read.state) : null;
+    if (actual === null || !sameDescriptor(actual, entry.selected)) {
+      drift.push({ kind: 'selected-state', path: entry.path });
+      continue;
+    }
+    const delivered = await treeState(root, targetOid, entry.path, runner);
+    if (actual.kind === 'tombstone') {
+      if (delivered.oid !== null) drift.push({ kind: 'delivered', path: entry.path });
+      continue;
+    }
+    const oid =
+      entry.selectionOrigin === 'staged'
+        ? read.state.oid
+        : await workingBlobOid(root, entry.path, read.state, runner);
+    if (delivered.oid !== oid || delivered.mode !== actual.mode) {
+      drift.push({ kind: 'delivered', path: entry.path });
+    }
+  }
+  return drift;
+}
+
+// Every index entry as `path -> [{tag, mode, oid, stage}]` (`ls-files --stage -v`), read from the
+// index file `GIT_INDEX_FILE` names. The tag carries the skip-worktree (`S`) and assume-unchanged
+// (lowercase) flags.
+async function indexListing(root, indexFile, runner) {
+  const result = await git(runner, root, ['ls-files', '--stage', '-v', '-z'], {
+    env: { GIT_INDEX_FILE: indexFile },
+  });
+  const entries = new Map();
+  for (const record of asText(result.stdout).split('\0').filter(Boolean)) {
+    const tab = record.indexOf('\t');
+    const fields = tab === -1 ? [] : record.slice(0, tab).split(' ');
+    const repoPath = tab === -1 ? '' : record.slice(tab + 1);
+    if (fields.length !== 4 || repoPath === '') {
+      fail('COMMAND_FAILED', 'git returned an invalid ls-files -v -s entry');
+    }
+    const [tag, mode, oid, stage] = fields;
+    if (!entries.has(repoPath)) entries.set(repoPath, []);
+    entries.get(repoPath).push({ tag, mode, oid, stage });
+  }
+  return entries;
+}
+
+// The paths whose entries differ between `before` and `after` other than as intended: every
+// endpoint of `targets` must hold exactly its target entry (stage 0, the target's mode and OID,
+// or no entry for an absent target), every other path its `before` entries unchanged, flags
+// included.
+function indexAlignmentMismatches(before, after, targets) {
+  const mismatches = [];
+  for (const repoPath of new Set([...before.keys(), ...after.keys(), ...targets.keys()])) {
+    const actual = after.get(repoPath) ?? [];
+    if (targets.has(repoPath)) {
+      const target = targets.get(repoPath);
+      const holds =
+        target.oid === null
+          ? actual.length === 0
+          : actual.length === 1 &&
+            actual[0].stage === '0' &&
+            actual[0].mode === target.mode &&
+            actual[0].oid === target.oid;
+      if (!holds) mismatches.push(repoPath);
+    } else if (JSON.stringify(actual) !== JSON.stringify(before.get(repoPath) ?? [])) {
+      mismatches.push(repoPath);
+    }
+  }
+  return mismatches.sort();
+}
+
+// `update-ref -m <message> <ref> <newOid> <oldOid>` with hooks disabled. Returns once the ref holds
+// `newOid`; else BASE_CAS_LOST when another value replaced `oldOid`, or COMMAND_FAILED when Git
+// refused while the ref still holds `oldOid`. A ref that cannot be read back, or an update call the
+// runner lost, leaves the outcome unknown: COMMAND_FAILED with `mutationMayHaveSucceeded: true`.
+async function compareAndSwapRef(root, ref, newOid, oldOid, message, runner) {
+  let result = null;
+  let lost = null;
+  try {
+    result = await git(
+      runner,
+      root,
+      [...HOOKS_DISABLED, 'update-ref', '-m', message, ref, newOid, oldOid],
+      { allowedStatus: [0, 1, 128] },
+    );
+  } catch (error) {
+    lost = error;
+  }
+  const probe = await probeRefOid(root, ref, runner);
+  if (probe.oid === newOid) return;
+  if (probe.state === 'unreadable') {
+    fail('COMMAND_FAILED', 'the base branch could not be read back after the update', {
+      expectedOid: oldOid,
+      targetOid: newOid,
+      status: result?.status ?? null,
+      mutationMayHaveSucceeded: true,
+    });
+  }
+  const current = probe.oid;
+  if (lost !== null && current === oldOid) throw lost;
+  if (result === null || result.status === 0 || current !== oldOid) {
+    fail('BASE_CAS_LOST', 'the base branch moved before its compare-and-swap update', {
+      expectedOid: oldOid,
+      actualOid: current,
+      // Git reported the update, or the call was lost, before another writer replaced the value.
+      mutationMayHaveSucceeded: result === null || result.status === 0,
+    });
+  }
+  fail('COMMAND_FAILED', 'git refused the base update', {
+    status: result.status,
+    stderr: diagnosticText(result.stderr),
+  });
+}
+
+// Restores `ref` from `targetOid` to `expectedOid` by compare-and-swap; true once it holds
+// `expectedOid` again.
+async function restoreRef(root, ref, expectedOid, targetOid, runner) {
+  try {
+    await compareAndSwapRef(root, ref, expectedOid, targetOid, LOCAL_MERGE_REFLOG.restore, runner);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The `[atime, mtime]` of `stats` in seconds for `utimes`, each rounded down to a whole second.
+function indexTimes(stats) {
+  return [stats.atimeMs, stats.mtimeMs].map((ms) => Math.floor(ms / 1000));
+}
+
+// The endpoints of `manifest` selected from the working tree whose entry in `listing` (the index
+// read under the lock) is no longer the index entry bound when they were selected
+// (`sourceIndex`): aligning would replace a staged change the selection never covered, even one
+// staged after the selection that left the working bytes as selected. A path that was already
+// staged when selected is delivered from its working-tree state by choice, so only a change
+// since the bound entry counts. A manifest bound before `sourceIndex` existed falls back to the
+// source HEAD entry for a path that had nothing staged (`inventory.indexStatus` `.` or `?`) and
+// compares no other path.
+function stagedSincePathDrift(manifest, listing) {
+  const drift = [];
+  for (const entry of manifest.entries) {
+    if (entry.selectionOrigin !== 'working') continue;
+    const legacy = ['.', '?'].includes(entry.inventory.indexStatus) ? entry.sourceHead : null;
+    const bound = entry.sourceIndex ?? legacy;
+    if (bound === null) continue;
+    const endpoints = [[entry.path, bound.to]];
+    if (entry.renameFrom !== null) endpoints.push([entry.renameFrom, bound.from]);
+    for (const [repoPath, expected] of endpoints) {
+      const actual = listing.get(repoPath) ?? [];
+      const holds =
+        expected.oid === null
+          ? actual.length === 0
+          : actual.length === 1 &&
+            actual[0].stage === '0' &&
+            actual[0].mode === expected.mode &&
+            actual[0].oid === expected.oid;
+      if (!holds) drift.push({ kind: 'staged', path: repoPath });
+    }
+  }
+  return drift;
+}
+
+// The on-base write: under Git's own `index.lock`, the current index with exactly the selected
+// endpoints set to `targetOid`'s entries, then the compare-and-swap ref update, then the rename of
+// the lock onto the index (see the `localMerge` JSDoc for the order and the failure handling).
+async function alignSourceIndex(context, options) {
+  const { root, runner, fs, base, expectedOid, targetOid, manifest, kind } = context;
+  const indexPath = path.resolve(
+    root,
+    await gitText(runner, root, ['rev-parse', '--git-path', 'index']),
+  );
+  const lockPath = `${indexPath}.lock`;
+  const tempPath = path.join(
+    path.dirname(indexPath),
+    `index.local-merge-${process.pid}-${randomBytes(6).toString('hex')}.tmp`,
+  );
+  await localMergePhase(options, 'beforeIndexLock', { indexPath, lockPath });
+  let lock;
+  try {
+    lock = await fs.open(lockPath, 'wx');
+  } catch (error) {
+    if (error?.code === 'EEXIST') {
+      fail('INDEX_LOCKED', 'the source index is locked by another process', {
+        lockPath,
+        mutationMayHaveSucceeded: false,
+      });
+    }
+    fail('INDEX_ALIGNMENT_FAILED', 'the source index lock could not be created', {
+      code: error?.code ?? null,
+      mutationMayHaveSucceeded: false,
+    });
+  }
+  let lockOwned = true;
+  let tempCreated = false;
+  let refMoved = false;
+  const endpoints = manifestEndpointPaths(manifest);
+  try {
+    // The index as it stood when the lock was taken, with its timestamps: the rewritten index keeps
+    // them, so Git's racy-clean check still treats every entry whose file changed in the same
+    // timestamp window as possibly modified (an entry is trusted by its stat data only when the
+    // file is older than the index file). They are rounded down to whole seconds, which `utimes`
+    // sets exactly and which can only widen that check. The temporary index carries them too, so
+    // `update-index` smudges racily clean entries against the original timestamp as well.
+    const originalTimes = indexTimes(await fs.stat(indexPath));
+    const original = await fs.readFile(indexPath);
+    await fs.writeFile(tempPath, original, { flag: 'wx' });
+    tempCreated = true;
+    await fs.utimes(tempPath, ...originalTimes);
+    const before = await indexListing(root, tempPath, runner);
+    const targets = new Map();
+    for (const repoPath of endpoints) {
+      if ((before.get(repoPath) ?? []).some((entry) => entry.stage !== '0')) {
+        fail('SELECTED_PATH_DRIFT', 'a selected path has an unmerged index entry', {
+          drift: [{ kind: 'unmerged', path: repoPath }],
+        });
+      }
+      targets.set(repoPath, await treeState(root, targetOid, repoPath, runner));
+    }
+    const zero = '0'.repeat(targetOid.length);
+    const removals = endpoints.filter((repoPath) => targets.get(repoPath).oid === null);
+    const additions = endpoints.filter((repoPath) => targets.get(repoPath).oid !== null);
+    const stdin = [
+      ...removals.map((repoPath) => `0 ${zero}\t${repoPath}\0`),
+      ...additions.map((repoPath) => {
+        const target = targets.get(repoPath);
+        return `${target.mode} ${target.oid}\t${repoPath}\0`;
+      }),
+    ].join('');
+    await git(runner, root, ['update-index', '-z', '--index-info'], {
+      stdin,
+      env: { GIT_INDEX_FILE: tempPath },
+    });
+    const prepared = await fs.readFile(tempPath);
+    await lock.writeFile(prepared);
+    await lock.sync();
+    await lock.close();
+    lock = null;
+    await fs.utimes(lockPath, ...originalTimes);
+    await localMergePhase(options, 'afterIndexPrepared', { lockPath });
+    const written = await fs.readFile(lockPath);
+    const after = await indexListing(root, tempPath, runner);
+    const mismatches = indexAlignmentMismatches(before, after, targets);
+    if (!written.equals(prepared) || mismatches.length !== 0) {
+      fail(
+        'INDEX_ALIGNMENT_FAILED',
+        'the prepared index does not hold exactly the aligned entries',
+        {
+          paths: mismatches,
+          mutationMayHaveSucceeded: false,
+        },
+      );
+    }
+    // Right before the ref moves, under the held lock: the base is still free, no operation started
+    // in the source, the source HEAD is still the expected base, and every selected path still
+    // holds what the target delivers.
+    await localMergePhase(options, 'beforeApplyChecks', { checkout: 'source-on-base' });
+    await requireBaseNotInUse(context.source, base, runner, fs);
+    await requireNoSourceOperation(root, runner, fs);
+    const headOid = await readRefOid(root, 'HEAD', runner);
+    const branch = await currentBranch(root, runner);
+    if (headOid !== expectedOid || branch !== base.branch) {
+      fail('SOURCE_HEAD_MOVED', 'the source HEAD moved before the base update', {
+        expectedOid,
+        actualOid: headOid,
+        branch,
+      });
+    }
+    const drift = [
+      ...(await deliveredSelectionDrift(root, manifest, targetOid, runner)),
+      ...stagedSincePathDrift(manifest, before),
+    ];
+    if (drift.length !== 0) {
+      fail('SELECTED_PATH_DRIFT', 'a selected source path no longer matches the delivered head', {
+        drift,
+      });
+    }
+    await localMergePhase(options, 'beforeRefUpdate', { ref: base.ref, expectedOid, targetOid });
+    await compareAndSwapRef(
+      root,
+      base.ref,
+      targetOid,
+      expectedOid,
+      LOCAL_MERGE_REFLOG[kind],
+      runner,
+    );
+    refMoved = true;
+    await localMergePhase(options, 'afterRefUpdate', { ref: base.ref, expectedOid, targetOid });
+    await fs.rename(lockPath, indexPath);
+    lockOwned = false;
+  } catch (error) {
+    if (lock) await lock.close().catch(() => {});
+    // The ref is restored while this run still holds the lock, so no other process sees the
+    // delivered HEAD with the old index in between. An update whose outcome is unknown (the ref
+    // could not be read back) is restored like a moved one: the compare-and-swap back only acts
+    // while the ref holds the delivered head.
+    const unknownMove = !refMoved && error?.details?.mutationMayHaveSucceeded === true;
+    const restored =
+      refMoved || unknownMove
+        ? await restoreRef(root, base.ref, expectedOid, targetOid, runner)
+        : null;
+    if (lockOwned) await fs.rm(lockPath, { force: true }).catch(() => {});
+    if (tempCreated) await fs.rm(tempPath, { force: true }).catch(() => {});
+    if (refMoved) {
+      fail(
+        'INDEX_ALIGNMENT_FAILED',
+        'the source index could not be replaced after the base moved',
+        {
+          refRestored: restored,
+          mutationMayHaveSucceeded: !restored,
+          cause: error instanceof DeliverySelectionError ? error.code : (error?.code ?? null),
+        },
+      );
+    }
+    if (unknownMove) {
+      // A restored (or never moved) base leaves nothing changed; otherwise the outcome stays unknown.
+      error.details = {
+        ...error.details,
+        refRestored: restored,
+        mutationMayHaveSucceeded: !restored,
+      };
+      throw error;
+    }
+    throw withNoMutation(error, 'local merge failed before the base moved');
+  }
+  await fs.rm(tempPath, { force: true }).catch(() => {});
+  return endpoints;
+}
+
+const LOCAL_MERGE_PREFLIGHT_KEYS = Object.freeze(['sourceRoot', 'runtimeStateRoot', 'localBranch']);
+const LEDGER_REFERENCE_KEYS = Object.freeze(['recordId', 'sessionId']);
+
+// The closed key set of a call that takes the manifest: `keys`, with `ledger` in place of
+// `manifest` when the input names the ledger-bound manifest instead.
+function manifestKeys(input, keys) {
+  return Object.hasOwn(input, 'ledger')
+    ? keys.map((key) => (key === 'manifest' ? 'ledger' : key))
+    : keys;
+}
+
+// The manifest of an update or merge call: the caller's `manifest`, or, with `ledger: {recordId,
+// sessionId}`, the manifest bound in the ledger of that record, loaded through
+// `options.ledgerManifest` (the CLI injects the runtime-state helper's `ledgerBoundManifest`: the
+// caller's session must own the `active` `partial-diff` record of a `deliver` run whose valid
+// ledger records the `local-merge` completion). A resumed delivery holds no manifest of its own and
+// passes only the reference, so it cannot substitute another one. Returns `{manifest, bound}`,
+// `bound` being null for a caller manifest, else the ledger's `{recordId, creationOid, branch,
+// worktreePath, base}` that the operation matches against its own input. A loader refusal is
+// LEDGER_UNAVAILABLE with its `reason`.
+async function localMergeManifest(input, options) {
+  if (!Object.hasOwn(input, 'ledger')) {
+    return { manifest: validateSelectionManifest(input.manifest), bound: null };
+  }
+  exactKeys(input.ledger, LEDGER_REFERENCE_KEYS, 'ledger');
+  const recordId = requireString(input.ledger.recordId, 'ledger.recordId');
+  const sessionId = requireString(input.ledger.sessionId, 'ledger.sessionId');
+  if (typeof options.ledgerManifest !== 'function') {
+    fail('LEDGER_UNAVAILABLE', 'no ledger-bound manifest can be loaded here', {
+      recordId,
+      reason: 'no-loader',
+    });
+  }
+  const runtimeStateRoot = await canonicalDirectory(input.runtimeStateRoot, 'runtimeStateRoot');
+  const bound = await options.ledgerManifest({ runtimeStateRoot, recordId, sessionId });
+  if (bound?.recordId !== recordId) {
+    fail('LEDGER_UNAVAILABLE', 'the ledger loader returned another record', {
+      recordId,
+      reason: 'record-mismatch',
+    });
+  }
+  return { manifest: validateSelectionManifest(bound.manifest), bound };
+}
+
+// Fails INVALID_PAYLOAD when `actual` (the call's own input) differs from `expected` (the ledger's).
+function requireBound(field, actual, expected) {
+  if (actual !== expected) {
+    fail('INVALID_PAYLOAD', `${field} differs from the ledger of the record`, {
+      field,
+      expected,
+      actual,
+    });
+  }
+}
+const LOCAL_MERGE_UPDATE_KEYS = Object.freeze([
+  ...LOCAL_MERGE_PREFLIGHT_KEYS,
+  'manifest',
+  'deliveryBranch',
+  'creationOid',
+  'expectedOid',
+  'targetOid',
+]);
+
+// `deliveryBranch` of an update call as a plain branch name other than `localBranch`; checked
+// before any Git call (INVALID_PAYLOAD).
+function requireDeliveryBranchName(value, localBranch) {
+  const branch = requireString(value, 'deliveryBranch');
+  if (branch.startsWith('-') || /[\0-\x20\x7f]/.test(branch)) {
+    fail('INVALID_PAYLOAD', 'deliveryBranch must be a branch name', { field: 'deliveryBranch' });
+  }
+  if (branch === localBranch) {
+    fail('INVALID_PAYLOAD', 'deliveryBranch must differ from localBranch', {
+      field: 'deliveryBranch',
+    });
+  }
+  return branch;
+}
+
+// Stops with NOT_DELIVERY_TIP unless `refs/heads/<branch>` holds `tipOid`, so the base only ever
+// receives the head of the delivery branch (the fast-forward target, or the merge's second
+// parent). A name `check-ref-format --branch` does not return unchanged is INVALID_PAYLOAD.
+async function requireDeliveryTip(root, branch, tipOid, runner) {
+  const format = await git(runner, root, ['check-ref-format', '--branch', branch], {
+    allowedStatus: [0, 1, 128],
+  });
+  if (format.status !== 0 || asText(format.stdout).trim() !== branch) {
+    fail('INVALID_PAYLOAD', 'deliveryBranch must be a branch name', { field: 'deliveryBranch' });
+  }
+  const actualOid = await readRefOid(root, `refs/heads/${branch}`, runner);
+  if (actualOid !== tipOid) {
+    fail('NOT_DELIVERY_TIP', 'the delivery tip is not the head of the delivery branch', {
+      deliveryBranch: branch,
+      expectedOid: tipOid,
+      actualOid,
+      mutationMayHaveSucceeded: false,
+    });
+  }
+}
+
+/**
+ * `local-merge`: moves the local base branch to the delivered head, or only checks that it may.
+ * Dry run unless `options.apply` is true. Never fetches, pushes or contacts a forge.
+ *
+ * Preflight call (read-only, before any delivery artifact exists), exactly
+ *   `{sourceRoot, runtimeStateRoot, localBranch}`; `apply` is INVALID_PAYLOAD here.
+ *   Checks, in order: `runtimeStateRoot` is the same repository; `localBranch` is a real local
+ *   branch (BASE_NOT_LOCAL_BRANCH); no operation is in progress in the source worktree
+ *   (SOURCE_OPERATION_IN_PROGRESS); the base is checked out in no other worktree
+ *   (BASE_CHECKED_OUT_ELSEWHERE) and used by no rebase or bisect (BASE_IN_USE); with the source on
+ *   the base, no split or sparse index (SOURCE_INDEX_UNSUPPORTED). Returns
+ *   `{mode: 'preflight', status: 'ready', localBranch, baseRef, baseOid, sourceRoot, sourceBranch,
+ *   checkout, hooksSkipped: true, applied: false}`, `checkout` being `source-on-base`,
+ *   `source-off-base` or `source-detached`.
+ *
+ * Update call: the preflight fields plus `manifest` (the bound selection manifest),
+ *   `deliveryBranch` (the record's delivery branch, a branch name other than `localBranch`),
+ *   `creationOid` (the record's creation OID), `expectedOid` (the compare-and-swap value),
+ *   `targetOid` (the new base) and, for a merge commit only, `expectedParents: [firstParent,
+ *   secondParent]`, whose first must equal `expectedOid` and whose second is the delivery tip. A
+ *   fast-forward requires `expectedOid === creationOid`. A resumed delivery passes `ledger:
+ *   {recordId, sessionId}` in place of `manifest` (`localMergeManifest`); `localBranch`,
+ *   `deliveryBranch` and `creationOid` must then equal the ledger's base branch, branch and
+ *   creation OID. Order:
+ *   0. Delivery tip: `refs/heads/<deliveryBranch>` holds the delivery tip (`targetOid` for a
+ *      fast-forward, the merge's second parent for a merge), else NOT_DELIVERY_TIP.
+ *   1. Already integrated: when the delivery tip (`targetOid`, or the merge's second parent) is an
+ *      ancestor of `refs/heads/<localBranch>`, nothing else runs: `status: 'already-integrated'`.
+ *   2. The preflight guards above.
+ *   3. Expected base: a base other than `expectedOid` is, for a fast-forward, `status:
+ *      'base-moved'` when `creationOid` is a strict ancestor of it, with `baseMoved:
+ *      {creationOid, currentBaseOid, incomingPaths, overlappingPaths}` (`incomingChanges` from the
+ *      creation OID to the current base, `computeOverlap` against every manifest endpoint, rename
+ *      sources included), else BASE_REWRITTEN; for a merge it is BASE_CAS_LOST when the base moved
+ *      on from `expectedOid`, else BASE_REWRITTEN. Nothing is written for `base-moved`, `apply`
+ *      or not.
+ *   4. Target: a fast-forward of `expectedOid` (NOT_FAST_FORWARD), or a merge with exactly the
+ *      expected parents (MERGE_PARENTS_MISMATCH); either changes no path outside the manifest
+ *      endpoints (TARGET_PATHS_MISMATCH).
+ *   5. On the base: the source HEAD is `expectedOid` (SOURCE_HEAD_MOVED) and every selected path
+ *      still holds what the target delivers (SELECTED_PATH_DRIFT).
+ *   Dry run: `status: 'ready'`. Apply, off the base or detached: the source must still be on the
+ *   branch (or detached) it was on (SOURCE_CHECKOUT_CHANGED, with `expectedBranch`,
+ *   `actualBranch` and the new `checkout`, for example a source that switched onto the base), the
+ *   source-operation and base-in-use checks run again, then only `update-ref -m <neutral message>
+ *   refs/heads/<base> <targetOid> <expectedOid>` with hooks disabled; the source index lock is not
+ *   taken. Apply, on the base: create `index.lock` exclusively (an existing lock is
+ *   INDEX_LOCKED); copy the index read under it to a temporary `GIT_INDEX_FILE` in the same
+ *   directory, keeping the index's timestamps (rounded down to whole seconds) on it and on the
+ *   lock, so Git's racy-clean check is not narrowed; `update-index --index-info` for the selected
+ *   endpoints only; copy the result into the held lock; verify it entry by entry, skip-worktree
+ *   and assume-unchanged flags included (INDEX_ALIGNMENT_FAILED); re-run, under the lock, the
+ *   base-in-use, source-operation, source-HEAD and selected-path checks; the
+ *   compare-and-swap `update-ref` (BASE_CAS_LOST); rename the lock onto the index. A failure
+ *   removes only the lock this call created; after the ref moved it restores the ref by
+ *   compare-and-swap first (INDEX_ALIGNMENT_FAILED with `refRestored`), and reports
+ *   `mutationMayHaveSucceeded: true` when that restore fails. Success returns `status:
+ *   'applied'`, `newBaseOid`, and `alignedPaths` (the endpoints set in the source index, on the
+ *   base only). Every result carries `mode: 'update'`, `kind` (`fast-forward` or `merge`),
+ *   `localBranch`, `baseRef`, `baseOid`, `deliveryBranch`, `creationOid`, `expectedOid`,
+ *   `targetOid`, `deliveryTipOid`, `sourceRoot`, `sourceBranch`, `checkout`, `hooksSkipped: true`
+ *   and `applied`. Every blocker after validation carries `mutationMayHaveSucceeded` (false unless
+ *   stated).
+ *
+ * Seams: `options.fs` replaces the `node:fs` promise functions of LOCAL_MERGE_FS;
+ *   `options.onPhase(name, detail)` is awaited at `beforeIndexLock`, `afterIndexPrepared`,
+ *   `beforeApplyChecks` (right before the late re-checks of either apply path), `beforeRefUpdate`
+ *   and `afterRefUpdate`.
+ */
+export async function localMerge(input, options = {}) {
+  requireObject(input);
+  const runner = options.runner;
+  const fs = localMergeFs(options);
+  if (Object.keys(input).length === LOCAL_MERGE_PREFLIGHT_KEYS.length) {
+    exactKeys(input, LOCAL_MERGE_PREFLIGHT_KEYS, 'input');
+    if (options.apply === true) {
+      fail('INVALID_PAYLOAD', 'a local-merge preflight call cannot apply an update');
+    }
+    const repository = await localMergeRepository(input, runner);
+    await localMergeGuards(repository, runner, fs);
+    return {
+      mode: 'preflight',
+      status: 'ready',
+      localBranch: repository.base.branch,
+      baseRef: repository.base.ref,
+      baseOid: repository.base.oid,
+      sourceRoot: repository.source.root,
+      sourceBranch: repository.sourceBranch,
+      checkout: repository.checkout,
+      hooksSkipped: true,
+      applied: false,
+    };
+  }
+  const withParents = Object.hasOwn(input, 'expectedParents');
+  exactKeys(
+    input,
+    manifestKeys(
+      input,
+      withParents ? [...LOCAL_MERGE_UPDATE_KEYS, 'expectedParents'] : LOCAL_MERGE_UPDATE_KEYS,
+    ),
+    'input',
+  );
+  const deliveryBranch = requireDeliveryBranchName(input.deliveryBranch, input.localBranch);
+  const { manifest, bound } = await localMergeManifest(input, options);
+  const creationOid = requireObjectId(input.creationOid, 'creationOid');
+  if (bound !== null) {
+    requireBound('localBranch', input.localBranch, bound.base.branch);
+    requireBound('deliveryBranch', deliveryBranch, bound.branch);
+    requireBound('creationOid', creationOid, bound.creationOid);
+  }
+  const expectedOid = requireObjectId(input.expectedOid, 'expectedOid');
+  const targetOid = requireObjectId(input.targetOid, 'targetOid');
+  let parents = null;
+  if (withParents) {
+    const value = requireArray(input.expectedParents, 'expectedParents');
+    if (value.length !== 2) {
+      fail('INVALID_PAYLOAD', 'expectedParents must list exactly two commits');
+    }
+    parents = value.map((oid, index) => requireObjectId(oid, `expectedParents[${index}]`));
+    if (parents[0] !== expectedOid) {
+      fail('INVALID_PAYLOAD', 'expectedParents[0] must equal expectedOid', {
+        field: 'expectedParents',
+      });
+    }
+  } else if (expectedOid !== creationOid) {
+    fail('INVALID_PAYLOAD', 'a fast-forward expects the creation OID as expectedOid', {
+      field: 'expectedOid',
+    });
+  }
+  const kind = parents === null ? 'fast-forward' : 'merge';
+  const tipOid = parents === null ? targetOid : parents[1];
+  const repository = await localMergeRepository(input, runner);
+  const { source, base } = repository;
+  const root = source.root;
+  if (
+    source.repositoryIdentity !== manifest.source.repositoryIdentity ||
+    source.root !== manifest.source.root
+  ) {
+    fail('SOURCE_DRIFT', 'sourceRoot is not the source checkout of the manifest', {
+      expected: manifest.source.root,
+      actual: source.root,
+    });
+  }
+  for (const [field, oid] of [
+    ['creationOid', creationOid],
+    ['expectedOid', expectedOid],
+    ['targetOid', targetOid],
+    ['deliveryTipOid', tipOid],
+  ]) {
+    if ((await resolveCommit(root, oid, runner)) !== oid) {
+      fail('INVALID_PAYLOAD', `${field} must name a commit of the repository`, { field });
+    }
+  }
+  await requireDeliveryTip(root, deliveryBranch, tipOid, runner);
+  const summary = {
+    mode: 'update',
+    kind,
+    localBranch: base.branch,
+    baseRef: base.ref,
+    baseOid: base.oid,
+    deliveryBranch,
+    creationOid,
+    expectedOid,
+    targetOid,
+    deliveryTipOid: tipOid,
+    sourceRoot: root,
+    sourceBranch: repository.sourceBranch,
+    checkout: repository.checkout,
+    hooksSkipped: true,
+  };
+  if (await isAncestor(root, tipOid, base.ref, runner)) {
+    return { ...summary, status: 'already-integrated', applied: false };
+  }
+  try {
+    await localMergeGuards(repository, runner, fs);
+    if (base.oid !== expectedOid) {
+      if (kind === 'merge') {
+        const movedOn = await isAncestor(root, expectedOid, base.oid, runner);
+        fail(
+          movedOn ? 'BASE_CAS_LOST' : 'BASE_REWRITTEN',
+          'the base branch no longer holds the merge commit first parent',
+          { expectedOid, actualOid: base.oid },
+        );
+      }
+      if (!(await isAncestor(root, creationOid, base.oid, runner))) {
+        fail('BASE_REWRITTEN', 'the base branch was rewound or rewritten since creation', {
+          creationOid,
+          actualOid: base.oid,
+        });
+      }
+      const incoming = await incomingChanges(root, creationOid, base.oid, runner);
+      const folding = await pathFoldingConfig(root, runner);
+      return {
+        ...summary,
+        status: 'base-moved',
+        baseMoved: {
+          creationOid,
+          currentBaseOid: base.oid,
+          incomingPaths: incoming.paths,
+          overlappingPaths: computeOverlap(manifestEndpointPaths(manifest), incoming, folding),
+        },
+        applied: false,
+      };
+    }
+    if (kind === 'merge' && !(await isAncestor(root, creationOid, expectedOid, runner))) {
+      fail('BASE_REWRITTEN', 'the merge commit first parent does not descend from creation', {
+        creationOid,
+        expectedOid,
+      });
+    }
+    if (kind === 'fast-forward' && !(await isAncestor(root, expectedOid, targetOid, runner))) {
+      fail('NOT_FAST_FORWARD', 'targetOid is no fast-forward of expectedOid', {
+        expectedOid,
+        targetOid,
+      });
+    }
+    if (kind === 'merge') {
+      const actual = await commitParents(root, targetOid, runner);
+      if (actual.length !== 2 || actual[0] !== parents[0] || actual[1] !== parents[1]) {
+        fail('MERGE_PARENTS_MISMATCH', 'the merge commit does not have the expected parents', {
+          expected: parents,
+          actual,
+        });
+      }
+    }
+    const endpoints = new Set(manifestEndpointPaths(manifest));
+    const outside = (await incomingChanges(root, expectedOid, targetOid, runner)).paths.filter(
+      (repoPath) => !endpoints.has(repoPath),
+    );
+    if (outside.length !== 0) {
+      fail('TARGET_PATHS_MISMATCH', 'targetOid changes paths outside the manifest', { outside });
+    }
+    if (repository.checkout === 'source-on-base') {
+      if (source.headOid !== expectedOid) {
+        fail('SOURCE_HEAD_MOVED', 'the source HEAD is not the expected base', {
+          expectedOid,
+          actualOid: source.headOid,
+        });
+      }
+      const drift = await deliveredSelectionDrift(root, manifest, targetOid, runner);
+      if (drift.length !== 0) {
+        fail('SELECTED_PATH_DRIFT', 'a selected source path no longer matches the delivered head', {
+          drift,
+        });
+      }
+    }
+  } catch (error) {
+    throw withNoMutation(error, 'local merge failed before the base moved');
+  }
+  if (options.apply !== true) return { ...summary, status: 'ready', applied: false };
+
+  let alignedPaths = [];
+  if (repository.checkout === 'source-on-base') {
+    alignedPaths = await alignSourceIndex(
+      { root, runner, fs, source, base, expectedOid, targetOid, manifest, kind },
+      options,
+    );
+  } else {
+    try {
+      // Right before the ref moves: the source is still on the branch (or detached) it was on, so
+      // it did not switch onto the base, no operation started in it, and the base is still free.
+      // Off the base nothing but the ref is written, so the source index lock is not taken.
+      await localMergePhase(options, 'beforeApplyChecks', { checkout: repository.checkout });
+      const branch = await currentBranch(root, runner);
+      if (branch !== repository.sourceBranch) {
+        fail('SOURCE_CHECKOUT_CHANGED', 'the source checkout changed branch before the update', {
+          expectedBranch: repository.sourceBranch,
+          actualBranch: branch,
+          checkout: checkoutClass(branch, base),
+        });
+      }
+      await requireNoSourceOperation(root, runner, fs);
+      await requireBaseNotInUse(source, base, runner, fs);
+      await localMergePhase(options, 'beforeRefUpdate', { ref: base.ref, expectedOid, targetOid });
+      await compareAndSwapRef(
+        root,
+        base.ref,
+        targetOid,
+        expectedOid,
+        LOCAL_MERGE_REFLOG[kind],
+        runner,
+      );
+    } catch (error) {
+      throw withNoMutation(error, 'local merge failed before the base moved');
+    }
+  }
+  // Both update paths return only once the compare-and-swap read the ref back at `targetOid`, so no
+  // second read stands between a verified update and its report: a failure there would call an
+  // applied base update unknown.
+  const newBaseOid = targetOid;
+  return {
+    ...summary,
+    status: 'applied',
+    applied: true,
+    newBaseOid,
+    ...(repository.checkout === 'source-on-base' ? { alignedPaths } : {}),
+  };
+}
+
+const LOCAL_MERGE_COMMIT_KEYS = Object.freeze([
+  'manifest',
+  'runtimeStateRoot',
+  'deliveryRoot',
+  'deliveryBranch',
+  'deliveryTipOid',
+  'localBranch',
+  'expectedOid',
+  'message',
+]);
+const LOCAL_MERGE_RESTORE_KEYS = Object.freeze([
+  'runtimeStateRoot',
+  'deliveryRoot',
+  'deliveryBranch',
+  'deliveryTipOid',
+  'mergeOid',
+]);
+
+// The delivery checkout of `input.deliveryRoot`, proven to share the repository of
+// `runtimeStateRoot` (and of `manifest`, when given).
+async function localMergeDelivery(input, runner, manifest = null) {
+  const delivery = await repositoryContext(input.deliveryRoot, runner);
+  const state = await repositoryContext(input.runtimeStateRoot, runner);
+  if (
+    delivery.repositoryIdentity !== state.repositoryIdentity ||
+    (manifest !== null && delivery.repositoryIdentity !== manifest.source.repositoryIdentity)
+  ) {
+    fail('UNSAFE_DELIVERY_CHECKOUT', 'delivery checkout belongs to a different repository', {
+      expected: state.repositoryIdentity,
+      actual: delivery.repositoryIdentity,
+    });
+  }
+  return delivery;
+}
+
+async function dirtyPaths(root, runner) {
+  const inventory = await statusInventory(root, runner, false);
+  return localDirtyPaths(inventory).dirty;
+}
+
+// Switches the delivery worktree back to `branch` with hooks disabled, never forced, and reports
+// whether it then sits clean on `branch` at `tipOid`.
+async function switchBackToDeliveryBranch(root, branch, tipOid, runner) {
+  try {
+    await git(runner, root, [...HOOKS_DISABLED, 'checkout', '--quiet', branch], {
+      allowedStatus: [0, 1, 128],
+    });
+    return (
+      (await currentBranch(root, runner)) === branch &&
+      (await readRefOid(root, 'HEAD', runner)) === tipOid &&
+      (await dirtyPaths(root, runner)).length === 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `local-merge-commit`: builds the merge commit of the base-moved rule in the delivery worktree,
+ * or (`options.restore`) switches that worktree back to its branch. Dry run unless
+ * `options.apply` is true. Every Git command runs with hooks disabled; nothing is forced.
+ *
+ * Build input, exactly `{manifest, runtimeStateRoot, deliveryRoot, deliveryBranch,
+ *   deliveryTipOid, localBranch, expectedOid, message}`, or with `ledger: {recordId, sessionId}` in
+ *   place of `manifest` (`localMergeManifest`), whose ledger must then name `localBranch` as its
+ *   base, `deliveryBranch` and `deliveryRoot`. `localBranch` must be a real local branch
+ *   (BASE_NOT_LOCAL_BRANCH) holding `expectedOid` (BASE_CAS_LOST when it moved on, else
+ *   BASE_REWRITTEN); the delivery worktree must sit clean on `deliveryBranch` at
+ *   `deliveryTipOid` (UNSAFE_DELIVERY_CHECKOUT). A delivery tip the base already contains returns
+ *   `status: 'already-integrated'`. Apply: detach at `expectedOid`, then `merge --no-ff` of
+ *   `deliveryTipOid` with the caller's `message` unchanged (rerere off), so the base is the first
+ *   parent and the delivery tip the second. A conflict runs `merge --abort`, switches back to the
+ *   delivery branch and is MERGE_CONFLICT with `conflictPaths` and `worktreeRestored`. The paths
+ *   changed between the first parent and the merge must equal the manifest endpoints exactly,
+ *   else the worktree is switched back and the result is MERGE_PATHS_MISMATCH. Success leaves the
+ *   worktree detached at the merge: `{mode: 'merge', status: 'merged', mergeOid, firstParent,
+ *   secondParent, changedPaths, detached: true, hooksSkipped: true, applied: true}`.
+ *
+ * Restore input (`options.restore`), exactly `{runtimeStateRoot, deliveryRoot, deliveryBranch,
+ *   deliveryTipOid, mergeOid}`. The worktree must be detached at `mergeOid` and clean
+ *   (DELIVERY_WORKTREE_DIRTY with `dirtyPaths`, nothing changed) and `deliveryBranch` must still
+ *   point at `deliveryTipOid` (UNSAFE_DELIVERY_CHECKOUT). Apply switches back to the branch:
+ *   `{mode: 'restore', status: 'restored', branch, headOid, mergeOid, hooksSkipped: true,
+ *   applied: true}`. A worktree already clean on the branch at its tip is `status:
+ *   'already-restored'`.
+ */
+export async function localMergeCommit(input, options = {}) {
+  requireObject(input);
+  const runner = options.runner;
+  if (options.restore === true) return await restoreLocalMergeWorktree(input, options);
+  exactKeys(input, manifestKeys(input, LOCAL_MERGE_COMMIT_KEYS), 'input');
+  const { manifest, bound } = await localMergeManifest(input, options);
+  if (bound !== null) {
+    requireBound('localBranch', input.localBranch, bound.base.branch);
+    requireBound('deliveryBranch', input.deliveryBranch, bound.branch);
+  }
+  const deliveryTipOid = requireObjectId(input.deliveryTipOid, 'deliveryTipOid');
+  const expectedOid = requireObjectId(input.expectedOid, 'expectedOid');
+  const message = requireString(input.message, 'message');
+  if (message.includes('\0')) fail('INVALID_PAYLOAD', 'message must not contain NUL');
+  const delivery = await localMergeDelivery(input, runner, manifest);
+  const root = delivery.root;
+  if (bound !== null) requireBound('deliveryRoot', root, bound.worktreePath);
+  const base = await resolveLocalBranch(root, input.localBranch, runner);
+  const deliveryBranch = (
+    await resolveLocalBranch(root, input.deliveryBranch, runner, 'deliveryBranch')
+  ).branch;
+  if (deliveryBranch === base.branch) {
+    fail('INVALID_PAYLOAD', 'deliveryBranch must differ from localBranch', {
+      field: 'deliveryBranch',
+    });
+  }
+  if (
+    (await currentBranch(root, runner)) !== deliveryBranch ||
+    delivery.headOid !== deliveryTipOid
+  ) {
+    fail('UNSAFE_DELIVERY_CHECKOUT', 'delivery worktree is not on its branch at the delivery tip', {
+      expected: deliveryTipOid,
+      actual: delivery.headOid,
+    });
+  }
+  const dirty = await dirtyPaths(root, runner);
+  if (dirty.length !== 0) {
+    fail('UNSAFE_DELIVERY_CHECKOUT', 'delivery worktree must be clean before the merge', {
+      changedPaths: dirty,
+    });
+  }
+  if (base.oid !== expectedOid) {
+    const movedOn = await isAncestor(root, expectedOid, base.oid, runner);
+    fail(movedOn ? 'BASE_CAS_LOST' : 'BASE_REWRITTEN', 'the base branch moved', {
+      expectedOid,
+      actualOid: base.oid,
+    });
+  }
+  const summary = {
+    mode: 'merge',
+    localBranch: base.branch,
+    deliveryBranch,
+    firstParent: expectedOid,
+    secondParent: deliveryTipOid,
+    hooksSkipped: true,
+  };
+  if (await isAncestor(root, deliveryTipOid, base.ref, runner)) {
+    return { ...summary, status: 'already-integrated', applied: false };
+  }
+  if (options.apply !== true) return { ...summary, status: 'ready', applied: false };
+
+  const restore = async () =>
+    await switchBackToDeliveryBranch(root, deliveryBranch, deliveryTipOid, runner);
+  const detached = await git(
+    runner,
+    root,
+    [...HOOKS_DISABLED, 'checkout', '--quiet', '--detach', expectedOid],
+    { allowedStatus: [0, 1, 128] },
+  );
+  if (detached.status !== 0) {
+    const worktreeRestored = await restore();
+    fail('COMMAND_FAILED', 'git refused to detach the delivery worktree at the base', {
+      stderr: diagnosticText(detached.stderr),
+      worktreeRestored,
+      mutationMayHaveSucceeded: !worktreeRestored,
+    });
+  }
+  const merged = await git(
+    runner,
+    root,
+    [
+      ...HOOKS_DISABLED,
+      '-c',
+      'rerere.enabled=false',
+      'merge',
+      '--no-ff',
+      '--no-edit',
+      // `merge.log` would append a shortlog to the caller's message.
+      '--no-log',
+      '--no-autostash',
+      '--no-overwrite-ignore',
+      '--no-verify',
+      '--quiet',
+      '-m',
+      message,
+      deliveryTipOid,
+    ],
+    { allowedStatus: [0, 1, 2, 128] },
+  );
+  if (merged.status !== 0) {
+    const unmerged = await git(runner, root, ['ls-files', '--unmerged', '-z']);
+    const conflictPaths = [
+      ...new Set(
+        asText(unmerged.stdout)
+          .split('\0')
+          .filter(Boolean)
+          .map((record) => record.slice(record.indexOf('\t') + 1)),
+      ),
+    ].sort();
+    if ((await readRefOid(root, 'MERGE_HEAD', runner)) !== null) {
+      await git(runner, root, [...HOOKS_DISABLED, 'merge', '--abort'], {
+        allowedStatus: [0, 1, 128],
+      });
+    }
+    const worktreeRestored = await restore();
+    fail(
+      conflictPaths.length !== 0 ? 'MERGE_CONFLICT' : 'COMMAND_FAILED',
+      conflictPaths.length !== 0
+        ? 'the delivery tip does not merge into the base without conflicts'
+        : 'git refused the merge',
+      {
+        conflictPaths,
+        stderr: diagnosticText(merged.stderr),
+        worktreeRestored,
+        mutationMayHaveSucceeded: !worktreeRestored,
+      },
+    );
+  }
+  const mergeOid = await readRefOid(root, 'HEAD', runner);
+  const parents = mergeOid === null ? [] : await commitParents(root, mergeOid, runner);
+  const changedPaths =
+    mergeOid === null ? [] : (await incomingChanges(root, expectedOid, mergeOid, runner)).paths;
+  const endpoints = manifestEndpointPaths(manifest);
+  const parentsHold =
+    parents.length === 2 && parents[0] === expectedOid && parents[1] === deliveryTipOid;
+  if (!parentsHold || JSON.stringify(changedPaths) !== JSON.stringify(endpoints)) {
+    const worktreeRestored = await restore();
+    fail(
+      parentsHold ? 'MERGE_PATHS_MISMATCH' : 'MERGE_PARENTS_MISMATCH',
+      parentsHold
+        ? 'the merge changes other paths than the manifest'
+        : 'the merge commit does not have the expected parents',
+      {
+        mergeOid,
+        expected: parentsHold ? endpoints : [expectedOid, deliveryTipOid],
+        actual: parentsHold ? changedPaths : parents,
+        worktreeRestored,
+        mutationMayHaveSucceeded: !worktreeRestored,
+      },
+    );
+  }
+  return {
+    ...summary,
+    status: 'merged',
+    applied: true,
+    mergeOid,
+    changedPaths,
+    detached: true,
+  };
+}
+
+async function restoreLocalMergeWorktree(input, options) {
+  const runner = options.runner;
+  exactKeys(input, LOCAL_MERGE_RESTORE_KEYS, 'input');
+  const deliveryTipOid = requireObjectId(input.deliveryTipOid, 'deliveryTipOid');
+  const mergeOid = requireObjectId(input.mergeOid, 'mergeOid');
+  const delivery = await localMergeDelivery(input, runner);
+  const root = delivery.root;
+  const branch = (await resolveLocalBranch(root, input.deliveryBranch, runner, 'deliveryBranch'))
+    .branch;
+  const summary = { mode: 'restore', branch, mergeOid, hooksSkipped: true };
+  const attached = await currentBranch(root, runner);
+  const dirty = await dirtyPaths(root, runner);
+  if (attached === branch && delivery.headOid === deliveryTipOid && dirty.length === 0) {
+    return { ...summary, status: 'already-restored', headOid: deliveryTipOid, applied: false };
+  }
+  if (attached !== null || delivery.headOid !== mergeOid) {
+    fail('UNSAFE_DELIVERY_CHECKOUT', 'delivery worktree is not detached at the merge commit', {
+      expected: mergeOid,
+      actual: delivery.headOid,
+      branch: attached,
+    });
+  }
+  if (dirty.length !== 0) {
+    fail('DELIVERY_WORKTREE_DIRTY', 'delivery worktree is not clean at the merge commit', {
+      mergeOid,
+      dirtyPaths: dirty,
+    });
+  }
+  const branchOid = await readRefOid(root, `refs/heads/${branch}`, runner);
+  if (branchOid !== deliveryTipOid) {
+    fail('UNSAFE_DELIVERY_CHECKOUT', 'the delivery branch no longer points at the delivery tip', {
+      expected: deliveryTipOid,
+      actual: branchOid,
+    });
+  }
+  if (options.apply !== true) {
+    return { ...summary, status: 'ready', headOid: mergeOid, applied: false };
+  }
+  if (!(await switchBackToDeliveryBranch(root, branch, deliveryTipOid, runner))) {
+    fail('COMMAND_FAILED', 'the delivery worktree could not be switched back to its branch', {
+      branch,
+      mutationMayHaveSucceeded: true,
+    });
+  }
+  return { ...summary, status: 'restored', headOid: deliveryTipOid, applied: true };
+}
+
 export async function executeOperation(operation, input = {}, options = {}) {
   try {
     if (!DELIVERY_SELECTION_OPERATIONS.includes(operation)) {
       fail('INVALID_PAYLOAD', `unknown operation: ${operation}`, { operation });
+    }
+    if (options.restore === true && operation !== 'local-merge-commit') {
+      fail('INVALID_PAYLOAD', '--restore applies only to local-merge-commit', { operation });
     }
     let data;
     if (operation === 'inventory') data = await inventoryRepository(input, options);
@@ -3127,6 +4674,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
     else if (operation === 'fast-forward') data = await fastForwardUpstream(input, options);
     else if (operation === 'committed-range') data = await committedRange(input, options);
     else if (operation === 'publication-preflight') data = publicationPreflight(input);
+    else if (operation === 'local-merge') data = await localMerge(input, options);
+    else if (operation === 'local-merge-commit') data = await localMergeCommit(input, options);
     else data = await reconcileDelivery(input, options);
     return { ok: true, operation, data, dryRun: isDryRun(operation, options.apply) };
   } catch (error) {

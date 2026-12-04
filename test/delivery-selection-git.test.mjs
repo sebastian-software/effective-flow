@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   renameSync,
@@ -13,8 +14,10 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { lstat, rename as renameAsync } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,11 +32,15 @@ import {
   ignoredPathsAt,
   inspectResidual,
   inventoryRepository,
+  localMerge,
+  localMergeCommit,
   nonInteractiveFetchEnv,
+  parsePorcelainV2Z,
   reconcileDelivery,
   transferSelection,
   UPSTREAM_FETCH_TIMEOUT_MS,
   upstreamStatus,
+  verifySourceAdvance,
   verifySourceManifest,
 } from '../src/scripts/delivery-selection-core.mjs';
 
@@ -1992,7 +1999,9 @@ describe('committed-range', () => {
   });
 
   // The base-ref grammar: a missing, shadowed, option-like, revision, glob, or padded base ref is
-  // BASE_UNRESOLVED. Another remote's tracking ref has its own criterion test below.
+  // BASE_UNRESOLVED. Another remote's tracking ref has its own criterion test below. The base
+  // branch differs from every value, so the local form (`baseRef === baseBranch`, tested in its
+  // own case below) never applies here.
   test('a base ref that is no single origin tracking ref is BASE_UNRESOLVED and never shadowed', async (t) => {
     const { local } = createUpstreamFixture(t);
     ugit(local, 'checkout', '--quiet', '-b', 'feature');
@@ -2008,10 +2017,50 @@ describe('committed-range', () => {
       'origin/ma*',
       'origin/main ',
     ]) {
-      const error = await rejection(range(local, { baseRef }));
+      const error = await rejection(range(local, { baseRef, baseBranch: 'trunk' }));
       assert.equal(error.code, 'BASE_UNRESOLVED', baseRef);
       assert.equal(error.exitCode, 8);
     }
+  });
+
+  // Invariant (#914, local committed-range notice): on the local completion path deliver passes
+  // the resolved local base as both `baseRef` and `baseBranch`; a real `refs/heads/<name>` is
+  // then the range base, while a value that names an origin tracking ref keeps the origin
+  // resolution (a local branch named like one never stands in), and a tag, revision expression or
+  // a name shadowed by a tag stays BASE_UNRESOLVED.
+  test('a real local branch passed as both baseRef and baseBranch is the range base', async (t) => {
+    const { local } = createUpstreamFixture(t);
+    const mainOid = ugit(local, 'rev-parse', 'refs/heads/main');
+    ugit(local, 'checkout', '--quiet', '-b', 'feature');
+    const one = localCommit(local, 'one.txt', 'one\n');
+    // The tracking ref moves on, so a range against it would differ from the local one.
+    ugit(local, 'update-ref', 'refs/remotes/origin/main', one);
+
+    const data = await range(local, { baseRef: 'main', baseBranch: 'main', knownOids: [one] });
+    assert.deepEqual(
+      [data.branch, data.baseRef, data.baseOid, data.paths, data.foreignOids],
+      ['feature', 'refs/heads/main', mainOid, ['one.txt'], []],
+    );
+    assert.deepEqual(
+      data.commits.map((commit) => commit.oid),
+      [one],
+    );
+
+    ugit(local, 'checkout', '--quiet', 'main');
+    const onBase = await rejection(range(local, { baseRef: 'main', baseBranch: 'main' }));
+    assert.deepEqual([onBase.code, onBase.details.baseRef], ['HEAD_IS_BASE', 'refs/heads/main']);
+    ugit(local, 'checkout', '--quiet', 'feature');
+
+    ugit(local, 'branch', 'origin/release', mainOid);
+    ugit(local, 'tag', 'tagged', mainOid);
+    ugit(local, 'branch', 'shadowed', mainOid);
+    ugit(local, 'tag', 'shadowed', mainOid);
+    for (const value of ['origin/release', 'tagged', 'shadowed', 'main~1', 'missing']) {
+      const error = await rejection(range(local, { baseRef: value, baseBranch: value }));
+      assert.equal(error.code, 'BASE_UNRESOLVED', value);
+    }
+    const origin = await range(local, { baseRef: 'origin/main', baseBranch: 'origin/main' });
+    assert.equal(origin.baseRef, 'refs/remotes/origin/main');
   });
 
   // `%(symref)` names the end of a symbolic-ref chain, so the chain's final ref decides.
@@ -2515,5 +2564,1514 @@ describe('committed-range', () => {
     assert.equal(envelope.dryRun, false);
     assert.deepEqual(envelope.data.foreignOids, []);
     assert.deepEqual(envelope.data.paths, ['one.txt']);
+  });
+});
+
+describe('local-merge', () => {
+  // A repository without any remote. `sourceRoot` is the main checkout and the runtime-state root;
+  // `deliveryRoot` is a linked worktree on branch `delivery`, created from `main` at
+  // `creationOid`. With `onBase: false` the source sits on `work`, at the same commit, so no
+  // worktree has `main` checked out.
+  function createLocalFixture(t, { onBase = true } = {}) {
+    const container = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-local-merge-')));
+    t.after(() => rmSync(container, { recursive: true, force: true }));
+    const sourceRoot = join(container, 'source');
+    const deliveryRoot = join(container, 'delivery');
+    mkdirSync(sourceRoot);
+    ugit(sourceRoot, 'init', '--quiet', '--initial-branch=main');
+    configureClone(sourceRoot);
+    write(sourceRoot, '.gitignore', 'ignored.txt\n');
+    ugit(sourceRoot, 'add', '.');
+    ugit(sourceRoot, 'commit', '--quiet', '-m', 'initial');
+    for (const name of [
+      'working.txt',
+      'partial.txt',
+      'delete.txt',
+      'rename.txt',
+      'shared.txt',
+      'other-staged.txt',
+      'other-unstaged.txt',
+      'skip.txt',
+      'assume.txt',
+    ]) {
+      write(sourceRoot, name, `${name} first\nmiddle\n${name} last\n`);
+    }
+    ugit(sourceRoot, 'add', '.');
+    ugit(sourceRoot, 'commit', '--quiet', '-m', 'fixture');
+    if (!onBase) ugit(sourceRoot, 'checkout', '--quiet', '-b', 'work');
+    ugit(sourceRoot, 'worktree', 'add', '--quiet', '-b', 'delivery', deliveryRoot, 'main');
+    return {
+      container,
+      sourceRoot,
+      deliveryRoot,
+      creationOid: ugit(sourceRoot, 'rev-parse', 'main'),
+      hookLog: join(container, 'hook.log'),
+    };
+  }
+
+  // Installs every hook the local path could trigger; each appends its name to `hookLog`.
+  function installHooks(fixture) {
+    for (const name of [
+      'reference-transaction',
+      'post-checkout',
+      'post-merge',
+      'pre-merge-commit',
+      'prepare-commit-msg',
+      'commit-msg',
+    ]) {
+      const hook = join(fixture.sourceRoot, '.git', 'hooks', name);
+      write(
+        fixture.sourceRoot,
+        `.git/hooks/${name}`,
+        `#!/bin/sh\necho ${name} >> '${fixture.hookLog}'\n`,
+      );
+      chmodSync(hook, 0o755);
+    }
+  }
+
+  function gitWith(root, env, args, input) {
+    const result = spawnSync('git', ['-C', root, ...args], {
+      env: { ...UPSTREAM_GIT_ENV, ...env },
+      input,
+      encoding: null,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    assert.equal(result.status, 0, result.stderr?.toString('utf8'));
+    return result.stdout.toString('utf8').trim();
+  }
+
+  // Commits `files` (path -> content) on `branch` through plumbing, without any checkout.
+  function commitOnBranch(fixture, branch, files, message = 'base change') {
+    const parent = ugit(fixture.sourceRoot, 'rev-parse', `refs/heads/${branch}`);
+    const env = { GIT_INDEX_FILE: join(fixture.container, 'plumbing-index') };
+    gitWith(fixture.sourceRoot, env, ['read-tree', parent]);
+    for (const [repoPath, content] of Object.entries(files)) {
+      const oid = gitWith(fixture.sourceRoot, env, ['hash-object', '-w', '--stdin'], content);
+      gitWith(fixture.sourceRoot, env, [
+        'update-index',
+        '--add',
+        '--cacheinfo',
+        `100644,${oid},${repoPath}`,
+      ]);
+    }
+    const tree = gitWith(fixture.sourceRoot, env, ['write-tree']);
+    const commit = gitWith(fixture.sourceRoot, env, [
+      'commit-tree',
+      tree,
+      '-p',
+      parent,
+      '-m',
+      message,
+    ]);
+    ugit(fixture.sourceRoot, 'update-ref', `refs/heads/${branch}`, commit, parent);
+    rmSync(env.GIT_INDEX_FILE, { force: true });
+    return commit;
+  }
+
+  // Binds `selection` in the source, transfers it into the delivery worktree and commits it there.
+  async function deliver(fixture, selection) {
+    const { sourceRoot, deliveryRoot } = fixture;
+    const manifest = await bindSelectionManifest(
+      { sourceRoot, selection },
+      { runner: upstreamRunner },
+    );
+    await transferSelection(
+      { manifest, sourceRoot, deliveryRoot, deliveryReceipt: deliveryReceipt(deliveryRoot) },
+      { runner: upstreamRunner, apply: true },
+    );
+    const endpoints = manifest.entries.flatMap((entry) =>
+      entry.renameFrom === null ? [entry.path] : [entry.renameFrom, entry.path],
+    );
+    ugit(deliveryRoot, 'add', '-A', '--', ...endpoints);
+    ugit(deliveryRoot, 'commit', '--quiet', '-m', 'delivered');
+    return { manifest, tipOid: ugit(deliveryRoot, 'rev-parse', 'HEAD') };
+  }
+
+  function preflightPayload(fixture, localBranch = 'main') {
+    return { sourceRoot: fixture.sourceRoot, runtimeStateRoot: fixture.sourceRoot, localBranch };
+  }
+
+  function updatePayload(fixture, delivered, overrides = {}) {
+    return {
+      ...preflightPayload(fixture),
+      manifest: delivered.manifest,
+      deliveryBranch: 'delivery',
+      creationOid: fixture.creationOid,
+      expectedOid: fixture.creationOid,
+      targetOid: delivered.tipOid,
+      ...overrides,
+    };
+  }
+
+  function mergeCommitPayload(fixture, delivered, expectedOid, overrides = {}) {
+    return {
+      manifest: delivered.manifest,
+      runtimeStateRoot: fixture.sourceRoot,
+      deliveryRoot: fixture.deliveryRoot,
+      deliveryBranch: 'delivery',
+      deliveryTipOid: delivered.tipOid,
+      localBranch: 'main',
+      expectedOid,
+      message: 'Merge the delivered change',
+      ...overrides,
+    };
+  }
+
+  function restorePayload(fixture, tipOid, mergeOid) {
+    return {
+      runtimeStateRoot: fixture.sourceRoot,
+      deliveryRoot: fixture.deliveryRoot,
+      deliveryBranch: 'delivery',
+      deliveryTipOid: tipOid,
+      mergeOid,
+    };
+  }
+
+  const run = (operation, input, options = {}) =>
+    operation(input, { runner: upstreamRunner, ...options });
+
+  function statusMap(root) {
+    const result = spawnSync(
+      'git',
+      ['-C', root, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching'],
+      { env: UPSTREAM_GIT_ENV, encoding: null },
+    );
+    const parsed = parsePorcelainV2Z(result.stdout);
+    const map = Object.fromEntries(
+      parsed.entries.map((entry) => [
+        entry.path,
+        entry.untracked ? '??' : `${entry.indexStatus}${entry.worktreeStatus}`,
+      ]),
+    );
+    for (const ignored of parsed.ignored) map[ignored] = '!!';
+    return map;
+  }
+
+  function indexEntries(root, paths) {
+    return ugit(root, 'ls-files', '--stage', '-v', '--', ...paths);
+  }
+
+  function headEntry(root, repoPath) {
+    const line = ugit(root, 'ls-tree', 'HEAD', '--', repoPath);
+    if (line === '') return null;
+    const [mode, , oid] = line.split('\t')[0].split(' ');
+    return { mode, oid };
+  }
+
+  function stageZeroEntry(root, repoPath) {
+    const line = ugit(root, 'ls-files', '--stage', '--', repoPath);
+    if (line === '') return null;
+    const [mode, oid, stage] = line.split('\t')[0].split(' ');
+    assert.equal(stage, '0', repoPath);
+    return { mode, oid };
+  }
+
+  function leftoverLocks(root) {
+    return readdirSync(join(root, '.git')).filter(
+      (name) => name === 'index.lock' || name.startsWith('index.local-merge-'),
+    );
+  }
+
+  test('preflight classifies the source checkout of a repository without any remote', async (t) => {
+    const fixture = createLocalFixture(t);
+    assert.equal(ugit(fixture.sourceRoot, 'remote'), '');
+    const onBase = await run(localMerge, preflightPayload(fixture));
+    assert.deepEqual(onBase, {
+      mode: 'preflight',
+      status: 'ready',
+      localBranch: 'main',
+      baseRef: 'refs/heads/main',
+      baseOid: fixture.creationOid,
+      sourceRoot: fixture.sourceRoot,
+      sourceBranch: 'main',
+      checkout: 'source-on-base',
+      hooksSkipped: true,
+      applied: false,
+    });
+
+    ugit(fixture.sourceRoot, 'checkout', '--quiet', '-b', 'work');
+    const offBase = await run(localMerge, preflightPayload(fixture));
+    assert.equal(offBase.checkout, 'source-off-base');
+    assert.equal(offBase.sourceBranch, 'work');
+
+    ugit(fixture.sourceRoot, 'checkout', '--quiet', '--detach');
+    const detached = await run(localMerge, preflightPayload(fixture));
+    assert.equal(detached.checkout, 'source-detached');
+    assert.equal(detached.sourceBranch, null);
+
+    const applied = await rejection(run(localMerge, preflightPayload(fixture), { apply: true }));
+    assert.equal(applied.code, 'INVALID_PAYLOAD');
+  });
+
+  test('a tag, raw object id, revision expression or shadowing tag is BASE_NOT_LOCAL_BRANCH', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    ugit(fixture.sourceRoot, 'tag', 'v1', 'main');
+    const cases = [
+      ['v1', 'missing'],
+      [fixture.creationOid, 'missing'],
+      ['main~1', 'malformed'],
+      ['@{-1}', 'malformed'],
+      ['-main', 'malformed'],
+      ['refs/heads/main', 'missing'],
+    ];
+    for (const [localBranch, reason] of cases) {
+      const error = await rejection(run(localMerge, preflightPayload(fixture, localBranch)));
+      assert.equal(error.code, 'BASE_NOT_LOCAL_BRANCH', localBranch);
+      assert.equal(error.details.reason, reason, localBranch);
+    }
+    ugit(fixture.sourceRoot, 'tag', 'main', 'main');
+    const shadowed = await rejection(run(localMerge, preflightPayload(fixture)));
+    assert.equal(shadowed.code, 'BASE_NOT_LOCAL_BRANCH');
+    assert.equal(shadowed.details.reason, 'shadowed-by-tag');
+  });
+
+  test('an off-base fast-forward moves only the base ref, runs no hook and leaves the source untouched', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    const { sourceRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    write(sourceRoot, 'new.txt', 'selected untracked\n');
+    write(sourceRoot, 'other-staged.txt', 'unselected staged\n');
+    ugit(sourceRoot, 'add', '--', 'other-staged.txt');
+    write(sourceRoot, 'other-unstaged.txt', 'unselected unstaged\n');
+    write(sourceRoot, 'ignored.txt', 'ignored\n');
+    const delivered = await deliver(fixture, [
+      { path: 'working.txt', state: 'working' },
+      { path: 'new.txt', state: 'working' },
+    ]);
+    installHooks(fixture);
+    const paths = [
+      'working.txt',
+      'new.txt',
+      'other-staged.txt',
+      'other-unstaged.txt',
+      'ignored.txt',
+    ];
+    const before = { snapshot: checkoutSnapshot(sourceRoot, paths), status: statusMap(sourceRoot) };
+
+    const preview = await run(localMerge, updatePayload(fixture, delivered));
+    assert.equal(preview.status, 'ready');
+    assert.equal(preview.applied, false);
+    assert.equal(preview.kind, 'fast-forward');
+    assert.equal(preview.checkout, 'source-off-base');
+    assert.equal(preview.hooksSkipped, true);
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+
+    const applied = await run(localMerge, updatePayload(fixture, delivered), { apply: true });
+    assert.equal(applied.status, 'applied');
+    assert.equal(applied.newBaseOid, delivered.tipOid);
+    assert.equal(applied.hooksSkipped, true);
+    assert.equal(Object.hasOwn(applied, 'alignedPaths'), false);
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), delivered.tipOid);
+    assert.deepEqual(
+      { snapshot: checkoutSnapshot(sourceRoot, paths), status: statusMap(sourceRoot) },
+      before,
+    );
+    const reflog = ugit(sourceRoot, 'reflog', '-1', '--format=%gs', 'refs/heads/main');
+    assert.equal(reflog, 'local merge: fast-forward');
+    assert.doesNotMatch(reflog, /effective/i);
+    assert.equal(existsSync(fixture.hookLog), false);
+
+    const again = await run(localMerge, updatePayload(fixture, delivered), { apply: true });
+    assert.equal(again.status, 'already-integrated');
+    assert.equal(again.applied, false);
+
+    // Control: the installed reference-transaction hook does fire on an ordinary ref update.
+    ugit(sourceRoot, 'update-ref', 'refs/heads/control', 'HEAD');
+    assert.match(readFileSync(fixture.hookLog, 'utf8'), /reference-transaction/);
+  });
+
+  test('an on-base update aligns only the selected index entries and preserves all other state', async (t) => {
+    const fixture = createLocalFixture(t);
+    const { sourceRoot } = fixture;
+    write(sourceRoot, 'partial.txt', 'partial staged\n');
+    ugit(sourceRoot, 'add', '--', 'partial.txt');
+    write(sourceRoot, 'partial.txt', 'partial working remainder\n');
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    write(sourceRoot, 'new.txt', 'selected untracked\n');
+    unlinkSync(join(sourceRoot, 'delete.txt'));
+    ugit(sourceRoot, 'mv', 'rename.txt', 'renamed.txt');
+    write(sourceRoot, 'other-staged.txt', 'unselected staged\n');
+    ugit(sourceRoot, 'add', '--', 'other-staged.txt');
+    write(sourceRoot, 'other-unstaged.txt', 'unselected unstaged\n');
+    write(sourceRoot, 'scratch.txt', 'unselected untracked\n');
+    write(sourceRoot, 'ignored.txt', 'ignored bytes\n');
+    ugit(sourceRoot, 'update-index', '--skip-worktree', 'skip.txt');
+    write(sourceRoot, 'skip.txt', 'hidden by skip-worktree\n');
+    ugit(sourceRoot, 'update-index', '--assume-unchanged', 'assume.txt');
+    write(sourceRoot, 'assume.txt', 'hidden by assume-unchanged\n');
+    const delivered = await deliver(fixture, [
+      { path: 'partial.txt', state: 'staged' },
+      { path: 'working.txt', state: 'working' },
+      { path: 'new.txt', state: 'working' },
+      { path: 'delete.txt', state: 'working' },
+      { path: 'renamed.txt', state: 'staged' },
+    ]);
+    installHooks(fixture);
+    const unselected = [
+      '.gitignore',
+      'shared.txt',
+      'other-staged.txt',
+      'other-unstaged.txt',
+      'skip.txt',
+      'assume.txt',
+    ];
+    const files = [...unselected, 'scratch.txt', 'ignored.txt'];
+    const before = {
+      index: indexEntries(sourceRoot, unselected),
+      bytes: files.map((name) => readFileSync(join(sourceRoot, name), 'utf8')),
+    };
+    assert.match(before.index, /^S .*\tskip\.txt$/m);
+    assert.match(before.index, /^h .*\tassume\.txt$/m);
+
+    const preview = await run(localMerge, updatePayload(fixture, delivered));
+    assert.equal(preview.status, 'ready');
+    assert.equal(preview.checkout, 'source-on-base');
+    const applied = await run(localMerge, updatePayload(fixture, delivered), { apply: true });
+    assert.equal(applied.status, 'applied');
+    assert.deepEqual(applied.alignedPaths, [
+      'delete.txt',
+      'new.txt',
+      'partial.txt',
+      'rename.txt',
+      'renamed.txt',
+      'working.txt',
+    ]);
+
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'HEAD'), delivered.tipOid);
+    assert.equal(ugit(sourceRoot, 'symbolic-ref', 'HEAD'), 'refs/heads/main');
+    for (const repoPath of applied.alignedPaths) {
+      assert.deepEqual(
+        stageZeroEntry(sourceRoot, repoPath),
+        headEntry(sourceRoot, repoPath),
+        repoPath,
+      );
+    }
+    assert.equal(indexEntries(sourceRoot, unselected), before.index);
+    assert.deepEqual(
+      files.map((name) => readFileSync(join(sourceRoot, name), 'utf8')),
+      before.bytes,
+    );
+    assert.equal(
+      readFileSync(join(sourceRoot, 'partial.txt'), 'utf8'),
+      'partial working remainder\n',
+    );
+    assert.deepEqual(statusMap(sourceRoot), {
+      'partial.txt': '.M',
+      'other-staged.txt': 'M.',
+      'other-unstaged.txt': '.M',
+      'scratch.txt': '??',
+      'ignored.txt': '!!',
+    });
+    assert.deepEqual(leftoverLocks(sourceRoot), []);
+    assert.equal(existsSync(fixture.hookLog), false);
+  });
+
+  test('a held index.lock stops the on-base update and stays in place', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const lock = join(fixture.sourceRoot, '.git', 'index.lock');
+    writeFileSync(lock, 'held by another process');
+    const index = readFileSync(join(fixture.sourceRoot, '.git', 'index'));
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), { apply: true }),
+    );
+    assert.equal(error.code, 'INDEX_LOCKED');
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    assert.equal(readFileSync(lock, 'utf8'), 'held by another process');
+    assert.deepEqual(readFileSync(join(fixture.sourceRoot, '.git', 'index')), index);
+  });
+
+  test('a lost compare-and-swap keeps the other writer value and releases the index lock', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const index = readFileSync(join(fixture.sourceRoot, '.git', 'index'));
+    const other = ugit(
+      fixture.sourceRoot,
+      'commit-tree',
+      `${fixture.creationOid}^{tree}`,
+      '-p',
+      fixture.creationOid,
+      '-m',
+      'other writer',
+    );
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeRefUpdate') {
+            ugit(fixture.sourceRoot, 'update-ref', 'refs/heads/main', other);
+          }
+        },
+      }),
+    );
+    assert.equal(error.code, 'BASE_CAS_LOST');
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), other);
+    assert.deepEqual(readFileSync(join(fixture.sourceRoot, '.git', 'index')), index);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('a selected working path staged after it was selected stops the update and keeps the staged entry', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeIndexLock') {
+            write(fixture.sourceRoot, 'working.txt', 'concurrently staged\n');
+            ugit(fixture.sourceRoot, 'add', 'working.txt');
+            write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+          }
+        },
+      }),
+    );
+    assert.equal(error.code, 'SELECTED_PATH_DRIFT');
+    assert.deepEqual(error.details.drift, [{ kind: 'staged', path: 'working.txt' }]);
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    const staged = ugit(fixture.sourceRoot, 'cat-file', 'blob', ':working.txt');
+    assert.equal(staged, 'concurrently staged');
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('a partially staged working selection restaged with other content after it was selected stops the update and keeps the staged entry', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'partial.txt', 'staged when selected\n');
+    ugit(fixture.sourceRoot, 'add', 'partial.txt');
+    write(fixture.sourceRoot, 'partial.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'partial.txt', state: 'working' }]);
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeIndexLock') {
+            write(fixture.sourceRoot, 'partial.txt', 'concurrently staged\n');
+            ugit(fixture.sourceRoot, 'add', 'partial.txt');
+            write(fixture.sourceRoot, 'partial.txt', 'selected working\n');
+          }
+        },
+      }),
+    );
+    assert.equal(error.code, 'SELECTED_PATH_DRIFT');
+    assert.deepEqual(error.details.drift, [{ kind: 'staged', path: 'partial.txt' }]);
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    assert.equal(
+      ugit(fixture.sourceRoot, 'cat-file', 'blob', ':partial.txt'),
+      'concurrently staged',
+    );
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('a manifest bound without source index entries still catches a path staged after it was selected', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    for (const entry of delivered.manifest.entries) delete entry.sourceIndex;
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeIndexLock') {
+            write(fixture.sourceRoot, 'working.txt', 'concurrently staged\n');
+            ugit(fixture.sourceRoot, 'add', 'working.txt');
+            write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+          }
+        },
+      }),
+    );
+    assert.equal(error.code, 'SELECTED_PATH_DRIFT');
+    assert.deepEqual(error.details.drift, [{ kind: 'staged', path: 'working.txt' }]);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+  });
+
+  test('a partially staged working selection whose staged entry is unchanged is delivered and aligned', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'partial.txt', 'staged when selected\n');
+    ugit(fixture.sourceRoot, 'add', 'partial.txt');
+    write(fixture.sourceRoot, 'partial.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'partial.txt', state: 'working' }]);
+
+    const result = await run(localMerge, updatePayload(fixture, delivered), { apply: true });
+    assert.equal(result.applied, true);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), delivered.tipOid);
+    assert.equal(ugit(fixture.sourceRoot, 'cat-file', 'blob', ':partial.txt'), 'selected working');
+  });
+
+  test('a base ref that cannot be read back after the update is restored or reported as possibly moved', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const indexPath = join(fixture.sourceRoot, '.git', 'index');
+    const index = readFileSync(indexPath);
+    const flaky = (unreadableReads) => {
+      let updated = false;
+      let remaining = unreadableReads;
+      return async (call) => {
+        const result = await upstreamRunner(call);
+        if (call.args.includes('update-ref') && call.args.includes(delivered.tipOid)) {
+          updated = true;
+        }
+        if (updated && call.args.includes('rev-parse') && call.args.at(-1) === 'refs/heads/main') {
+          if (remaining > 0) {
+            remaining -= 1;
+            return { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal\n') };
+          }
+        }
+        return result;
+      };
+    };
+
+    const restored = await rejection(
+      localMerge(updatePayload(fixture, delivered), { runner: flaky(1), apply: true }),
+    );
+    assert.equal(restored.code, 'COMMAND_FAILED');
+    assert.equal(restored.details.refRestored, true);
+    assert.equal(restored.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    assert.deepEqual(readFileSync(indexPath), index);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+
+    const unknown = await rejection(
+      localMerge(updatePayload(fixture, delivered), { runner: flaky(99), apply: true }),
+    );
+    assert.equal(unknown.code, 'COMMAND_FAILED');
+    assert.equal(unknown.details.refRestored, false);
+    assert.equal(unknown.details.mutationMayHaveSucceeded, true);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('an index replacement that fails after the ref moved restores the base or reports a possible mutation', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const indexPath = join(fixture.sourceRoot, '.git', 'index');
+    const index = readFileSync(indexPath);
+    const failingRename = {
+      rename: async () => {
+        throw Object.assign(new Error('injected rename failure'), { code: 'EIO' });
+      },
+    };
+
+    const restored = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), { apply: true, fs: failingRename }),
+    );
+    assert.equal(restored.code, 'INDEX_ALIGNMENT_FAILED');
+    assert.equal(restored.details.refRestored, true);
+    assert.equal(restored.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    assert.deepEqual(readFileSync(indexPath), index);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+
+    const other = ugit(
+      fixture.sourceRoot,
+      'commit-tree',
+      `${delivered.tipOid}^{tree}`,
+      '-p',
+      delivered.tipOid,
+      '-m',
+      'moved after the update',
+    );
+    const unrestorable = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        fs: failingRename,
+        onPhase: (name) => {
+          if (name === 'afterRefUpdate') {
+            ugit(fixture.sourceRoot, 'update-ref', 'refs/heads/main', other);
+          }
+        },
+      }),
+    );
+    assert.equal(unrestorable.code, 'INDEX_ALIGNMENT_FAILED');
+    assert.equal(unrestorable.details.refRestored, false);
+    assert.equal(unrestorable.details.mutationMayHaveSucceeded, true);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), other);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('a split or sparse index stops only the on-base path', async (t) => {
+    const fixture = createLocalFixture(t);
+    for (const [key, reason] of [
+      ['core.splitIndex', 'core.splitIndex'],
+      ['index.sparse', 'index.sparse'],
+    ]) {
+      ugit(fixture.sourceRoot, 'config', key, 'true');
+      const error = await rejection(run(localMerge, preflightPayload(fixture)));
+      assert.equal(error.code, 'SOURCE_INDEX_UNSUPPORTED', key);
+      assert.ok(error.details.reasons.includes(reason), error.details.reasons.join());
+      ugit(fixture.sourceRoot, 'checkout', '--quiet', '-b', `off-${reason.replace('.', '-')}`);
+      assert.equal((await run(localMerge, preflightPayload(fixture))).checkout, 'source-off-base');
+      ugit(fixture.sourceRoot, 'checkout', '--quiet', 'main');
+      ugit(fixture.sourceRoot, 'config', '--unset', key);
+      if (key === 'core.splitIndex') {
+        // A split index already in use stops the path without the setting too.
+        ugit(fixture.sourceRoot, 'update-index', '--split-index');
+        const inUse = await rejection(run(localMerge, preflightPayload(fixture)));
+        assert.deepEqual(inUse.details.reasons, ['split-index-in-use']);
+        ugit(fixture.sourceRoot, 'update-index', '--no-split-index');
+      }
+      assert.equal((await run(localMerge, preflightPayload(fixture))).status, 'ready');
+    }
+  });
+
+  test('a merge, cherry-pick, revert, sequencer or am session in the source stops the local path', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    const gitDir = join(fixture.sourceRoot, '.git');
+    for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
+      writeFileSync(join(gitDir, marker), `${fixture.creationOid}\n`);
+      const error = await rejection(run(localMerge, preflightPayload(fixture)));
+      assert.equal(error.code, 'SOURCE_OPERATION_IN_PROGRESS', marker);
+      assert.deepEqual(error.details.operations, [{ marker, state: 'present' }]);
+      unlinkSync(join(gitDir, marker));
+    }
+    for (const marker of ['sequencer', 'rebase-apply']) {
+      mkdirSync(join(gitDir, marker));
+      const error = await rejection(run(localMerge, preflightPayload(fixture)));
+      assert.equal(error.code, 'SOURCE_OPERATION_IN_PROGRESS', marker);
+      rmSync(join(gitDir, marker), { recursive: true });
+    }
+
+    // A real merge in progress, and a marker whose state cannot be read.
+    const side = commitOnBranch(fixture, 'main', { 'shared.txt': 'side change\n' });
+    ugit(fixture.sourceRoot, 'merge', '--quiet', '--no-ff', '--no-commit', side);
+    const merging = await rejection(run(localMerge, preflightPayload(fixture)));
+    assert.equal(merging.code, 'SOURCE_OPERATION_IN_PROGRESS');
+    ugit(fixture.sourceRoot, 'merge', '--abort');
+    assert.equal((await run(localMerge, preflightPayload(fixture))).status, 'ready');
+
+    const unreadable = await rejection(
+      run(localMerge, preflightPayload(fixture), {
+        fs: {
+          lstat: async (target, ...rest) => {
+            if (target.endsWith('CHERRY_PICK_HEAD')) {
+              throw Object.assign(new Error('denied'), { code: 'EACCES' });
+            }
+            return await lstat(target, ...rest);
+          },
+        },
+      }),
+    );
+    assert.equal(unreadable.code, 'SOURCE_OPERATION_IN_PROGRESS');
+    assert.deepEqual(unreadable.details.operations, [
+      { marker: 'CHERRY_PICK_HEAD', state: 'unreadable', code: 'EACCES' },
+    ]);
+  });
+
+  test('a rewound or rewritten base is BASE_REWRITTEN and keeps every ref', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const parent = ugit(fixture.sourceRoot, 'rev-parse', `${fixture.creationOid}~1`);
+    const rewritten = ugit(
+      fixture.sourceRoot,
+      'commit-tree',
+      `${fixture.creationOid}^{tree}`,
+      '-m',
+      'rewritten history',
+    );
+    for (const value of [parent, rewritten]) {
+      ugit(fixture.sourceRoot, 'update-ref', 'refs/heads/main', value);
+      const error = await rejection(
+        run(localMerge, updatePayload(fixture, delivered), { apply: true }),
+      );
+      assert.equal(error.code, 'BASE_REWRITTEN');
+      assert.equal(error.details.mutationMayHaveSucceeded, false);
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), value);
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'delivery'), delivered.tipOid);
+    }
+  });
+
+  test('a base that moved forward reports its incoming paths and their overlap without writing', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    ugit(fixture.sourceRoot, 'mv', 'rename.txt', 'renamed.txt');
+    const delivered = await deliver(fixture, [
+      { path: 'working.txt', state: 'working' },
+      { path: 'renamed.txt', state: 'staged' },
+    ]);
+    const moved = commitOnBranch(fixture, 'main', { 'shared.txt': 'base moved\n' });
+
+    for (const apply of [false, true]) {
+      const result = await run(localMerge, updatePayload(fixture, delivered), { apply });
+      assert.equal(result.status, 'base-moved');
+      assert.equal(result.applied, false);
+      assert.deepEqual(result.baseMoved, {
+        creationOid: fixture.creationOid,
+        currentBaseOid: moved,
+        incomingPaths: ['shared.txt'],
+        overlappingPaths: [],
+      });
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), moved);
+    }
+
+    const overlapping = commitOnBranch(fixture, 'main', {
+      'rename.txt': 'base edits the source\n',
+    });
+    const result = await run(localMerge, updatePayload(fixture, delivered));
+    assert.equal(result.status, 'base-moved');
+    assert.equal(result.baseMoved.currentBaseOid, overlapping);
+    assert.deepEqual(result.baseMoved.incomingPaths, ['rename.txt', 'shared.txt']);
+    assert.deepEqual(result.baseMoved.overlappingPaths, ['rename.txt']);
+  });
+
+  test('selected-path drift on the base stops before the ref moves, also right before the update', async (t) => {
+    const fixture = createLocalFixture(t);
+    const { sourceRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const index = readFileSync(join(sourceRoot, '.git', 'index'));
+
+    write(sourceRoot, 'working.txt', 'edited after delivery\n');
+    const drifted = await rejection(run(localMerge, updatePayload(fixture, delivered)));
+    assert.equal(drifted.code, 'SELECTED_PATH_DRIFT');
+    assert.deepEqual(drifted.details.drift, [{ kind: 'selected-state', path: 'working.txt' }]);
+    assert.equal(drifted.details.mutationMayHaveSucceeded, false);
+
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    const late = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'afterIndexPrepared') write(sourceRoot, 'working.txt', 'late edit\n');
+        },
+      }),
+    );
+    assert.equal(late.code, 'SELECTED_PATH_DRIFT');
+    assert.equal(late.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    assert.deepEqual(readFileSync(join(sourceRoot, '.git', 'index')), index);
+    assert.deepEqual(leftoverLocks(sourceRoot), []);
+    assert.equal(readFileSync(join(sourceRoot, 'working.txt'), 'utf8'), 'late edit\n');
+  });
+
+  test('a base checked out in another worktree is BASE_CHECKED_OUT_ELSEWHERE with its path', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    const other = join(fixture.container, 'other');
+    ugit(fixture.sourceRoot, 'worktree', 'add', '--quiet', other, 'main');
+    const error = await rejection(run(localMerge, preflightPayload(fixture)));
+    assert.equal(error.code, 'BASE_CHECKED_OUT_ELSEWHERE');
+    assert.equal(error.details.worktreePath, other);
+    ugit(fixture.sourceRoot, 'worktree', 'remove', other);
+    assert.equal((await run(localMerge, preflightPayload(fixture))).status, 'ready');
+  });
+
+  test('a rebase or bisect that uses the base is BASE_IN_USE in any worktree', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    const adminDir = ugit(fixture.deliveryRoot, 'rev-parse', '--absolute-git-dir');
+    const commonDir = join(fixture.sourceRoot, '.git');
+    const cases = [
+      [adminDir, 'rebase-merge/head-name', 'refs/heads/main\n', fixture.deliveryRoot],
+      [
+        adminDir,
+        'rebase-merge/update-refs',
+        'refs/heads/other\nrefs/heads/main\n',
+        fixture.deliveryRoot,
+      ],
+      [adminDir, 'rebase-apply/head-name', 'refs/heads/main\n', fixture.deliveryRoot],
+      [commonDir, 'BISECT_START', 'main\n', fixture.sourceRoot],
+    ];
+    for (const [directory, file, content, worktreePath] of cases) {
+      write(directory, file, content);
+      const error = await rejection(run(localMerge, preflightPayload(fixture)));
+      assert.equal(error.code, 'BASE_IN_USE', file);
+      assert.equal(error.details.worktreePath, worktreePath, file);
+      assert.equal(error.details.file, file);
+      rmSync(join(directory, file.split('/')[0]), { recursive: true, force: true });
+    }
+    write(adminDir, 'rebase-merge/head-name', 'refs/heads/work\n');
+    assert.equal((await run(localMerge, preflightPayload(fixture))).status, 'ready');
+    rmSync(join(adminDir, 'rebase-merge'), { recursive: true, force: true });
+
+    const unreadable = await rejection(
+      run(localMerge, preflightPayload(fixture), {
+        fs: {
+          readdir: async () => {
+            throw Object.assign(new Error('denied'), { code: 'EACCES' });
+          },
+        },
+      }),
+    );
+    assert.equal(unreadable.code, 'BASE_IN_USE');
+    assert.equal(unreadable.details.unreadable, true);
+  });
+
+  test('local-merge-commit builds a detached merge without hooks, restores the branch, and local-merge applies it', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    const { sourceRoot, deliveryRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const moved = commitOnBranch(fixture, 'main', { 'shared.txt': 'base moved\n' });
+    installHooks(fixture);
+    assert.deepEqual(
+      (await run(localMerge, updatePayload(fixture, delivered))).baseMoved.overlappingPaths,
+      [],
+    );
+
+    const preview = await run(localMergeCommit, mergeCommitPayload(fixture, delivered, moved));
+    assert.equal(preview.status, 'ready');
+    assert.equal(preview.applied, false);
+    assert.equal(ugit(deliveryRoot, 'symbolic-ref', 'HEAD'), 'refs/heads/delivery');
+
+    const merged = await run(localMergeCommit, mergeCommitPayload(fixture, delivered, moved), {
+      apply: true,
+    });
+    assert.equal(merged.status, 'merged');
+    assert.equal(merged.firstParent, moved);
+    assert.equal(merged.secondParent, delivered.tipOid);
+    assert.deepEqual(merged.changedPaths, ['working.txt']);
+    assert.equal(merged.detached, true);
+    assert.equal(merged.hooksSkipped, true);
+    assert.equal(ugit(deliveryRoot, 'rev-parse', 'HEAD'), merged.mergeOid);
+    assert.equal(runGit(deliveryRoot, ['symbolic-ref', '-q', 'HEAD']).status, 1);
+    assert.equal(
+      ugit(deliveryRoot, 'rev-list', '--parents', '-n', '1', merged.mergeOid),
+      `${merged.mergeOid} ${moved} ${delivered.tipOid}`,
+    );
+    assert.equal(ugit(deliveryRoot, 'log', '-1', '--format=%B'), 'Merge the delivered change');
+    assert.equal(existsSync(fixture.hookLog), false);
+
+    const restore = restorePayload(fixture, delivered.tipOid, merged.mergeOid);
+    const restorePreview = await run(localMergeCommit, restore, { restore: true });
+    assert.equal(restorePreview.status, 'ready');
+    assert.equal(ugit(deliveryRoot, 'rev-parse', 'HEAD'), merged.mergeOid);
+    const restored = await run(localMergeCommit, restore, { restore: true, apply: true });
+    assert.equal(restored.status, 'restored');
+    assert.equal(ugit(deliveryRoot, 'symbolic-ref', 'HEAD'), 'refs/heads/delivery');
+    assert.equal(ugit(deliveryRoot, 'rev-parse', 'HEAD'), delivered.tipOid);
+    assert.equal(ugit(deliveryRoot, 'status', '--porcelain'), '');
+    assert.equal(
+      (await run(localMergeCommit, restore, { restore: true, apply: true })).status,
+      'already-restored',
+    );
+
+    const mergePayload = updatePayload(fixture, delivered, {
+      expectedOid: moved,
+      targetOid: merged.mergeOid,
+      expectedParents: [moved, delivered.tipOid],
+    });
+    const applied = await run(localMerge, mergePayload, { apply: true });
+    assert.equal(applied.status, 'applied');
+    assert.equal(applied.kind, 'merge');
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), merged.mergeOid);
+    assert.equal(
+      ugit(sourceRoot, 'reflog', '-1', '--format=%gs', 'refs/heads/main'),
+      'local merge: merge commit',
+    );
+    assert.equal(existsSync(fixture.hookLog), false);
+    assert.equal((await run(localMerge, mergePayload)).status, 'already-integrated');
+  });
+
+  test('a conflicting merge commit aborts and switches the delivery worktree back to its branch', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected first\nmiddle\nworking.txt last\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const moved = commitOnBranch(fixture, 'main', {
+      'working.txt': 'base first\nmiddle\nworking.txt last\n',
+    });
+
+    const error = await rejection(
+      run(localMergeCommit, mergeCommitPayload(fixture, delivered, moved), { apply: true }),
+    );
+    assert.equal(error.code, 'MERGE_CONFLICT');
+    assert.deepEqual(error.details.conflictPaths, ['working.txt']);
+    assert.equal(error.details.worktreeRestored, true);
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.deliveryRoot, 'symbolic-ref', 'HEAD'), 'refs/heads/delivery');
+    assert.equal(ugit(fixture.deliveryRoot, 'rev-parse', 'HEAD'), delivered.tipOid);
+    assert.equal(ugit(fixture.deliveryRoot, 'status', '--porcelain'), '');
+    assert.equal(
+      runGit(fixture.deliveryRoot, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status,
+      1,
+    );
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), moved);
+  });
+
+  test('a merge that changes other paths than the manifest is MERGE_PATHS_MISMATCH and restores the branch', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    write(fixture.deliveryRoot, 'extra.txt', 'not selected\n');
+    ugit(fixture.deliveryRoot, 'add', '--', 'extra.txt');
+    ugit(fixture.deliveryRoot, 'commit', '--quiet', '-m', 'extra');
+    const tipOid = ugit(fixture.deliveryRoot, 'rev-parse', 'HEAD');
+    const moved = commitOnBranch(fixture, 'main', { 'shared.txt': 'base moved\n' });
+
+    const error = await rejection(
+      run(localMergeCommit, mergeCommitPayload(fixture, { ...delivered, tipOid }, moved), {
+        apply: true,
+      }),
+    );
+    assert.equal(error.code, 'MERGE_PATHS_MISMATCH');
+    assert.deepEqual(error.details.expected, ['working.txt']);
+    assert.deepEqual(error.details.actual, ['extra.txt', 'working.txt']);
+    assert.equal(error.details.worktreeRestored, true);
+    assert.equal(ugit(fixture.deliveryRoot, 'symbolic-ref', 'HEAD'), 'refs/heads/delivery');
+    assert.equal(ugit(fixture.deliveryRoot, 'rev-parse', 'HEAD'), tipOid);
+  });
+
+  test('restore refuses a dirtied merge worktree, and a base that moves before --apply loses the compare-and-swap', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const moved = commitOnBranch(fixture, 'main', { 'shared.txt': 'base moved\n' });
+    const merged = await run(localMergeCommit, mergeCommitPayload(fixture, delivered, moved), {
+      apply: true,
+    });
+    const restore = restorePayload(fixture, delivered.tipOid, merged.mergeOid);
+
+    write(fixture.deliveryRoot, 'validation-output.txt', 'left by validation\n');
+    const dirty = await rejection(run(localMergeCommit, restore, { restore: true, apply: true }));
+    assert.equal(dirty.code, 'DELIVERY_WORKTREE_DIRTY');
+    assert.deepEqual(dirty.details.dirtyPaths, ['validation-output.txt']);
+    assert.equal(ugit(fixture.deliveryRoot, 'rev-parse', 'HEAD'), merged.mergeOid);
+    unlinkSync(join(fixture.deliveryRoot, 'validation-output.txt'));
+    await run(localMergeCommit, restore, { restore: true, apply: true });
+
+    const movedAgain = commitOnBranch(fixture, 'main', { 'other-staged.txt': 'moved again\n' });
+    const error = await rejection(
+      run(
+        localMerge,
+        updatePayload(fixture, delivered, {
+          expectedOid: moved,
+          targetOid: merged.mergeOid,
+          expectedParents: [moved, delivered.tipOid],
+        }),
+        { apply: true },
+      ),
+    );
+    assert.equal(error.code, 'BASE_CAS_LOST');
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), movedAgain);
+  });
+
+  test('an on-base resume after a base commit merges and aligns the source index', async (t) => {
+    const fixture = createLocalFixture(t);
+    const { sourceRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    write(sourceRoot, 'other-unstaged.txt', 'unselected unstaged\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    write(sourceRoot, 'shared.txt', 'committed on the base between runs\n');
+    ugit(sourceRoot, 'commit', '--quiet', '-m', 'user commit', '--', 'shared.txt');
+    const resumed = ugit(sourceRoot, 'rev-parse', 'HEAD');
+
+    const moved = await run(localMerge, updatePayload(fixture, delivered));
+    assert.equal(moved.status, 'base-moved');
+    assert.deepEqual(moved.baseMoved.overlappingPaths, []);
+    const merged = await run(localMergeCommit, mergeCommitPayload(fixture, delivered, resumed), {
+      apply: true,
+    });
+    await run(localMergeCommit, restorePayload(fixture, delivered.tipOid, merged.mergeOid), {
+      restore: true,
+      apply: true,
+    });
+    const applied = await run(
+      localMerge,
+      updatePayload(fixture, delivered, {
+        expectedOid: resumed,
+        targetOid: merged.mergeOid,
+        expectedParents: [resumed, delivered.tipOid],
+      }),
+      { apply: true },
+    );
+    assert.equal(applied.status, 'applied');
+    assert.equal(applied.checkout, 'source-on-base');
+    assert.deepEqual(applied.alignedPaths, ['working.txt']);
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'HEAD'), merged.mergeOid);
+    assert.deepEqual(statusMap(sourceRoot), { 'other-unstaged.txt': '.M' });
+    assert.equal(
+      readFileSync(join(sourceRoot, 'shared.txt'), 'utf8'),
+      'committed on the base between runs\n',
+    );
+  });
+
+  // Invariant (#914, on-base resume): the source proof of a resumed local merge accepts a source
+  // HEAD that moved forward on the base only while it is the base ref's commit, every selected
+  // entry still verifies, and no commit in between touches a selected path; `verifySourceManifest`
+  // itself stays exact, and every other shape keeps the head drift with the refused reason.
+  test('verifySourceAdvance accepts only a base advance that touches no selected path', async (t) => {
+    const fixture = createLocalFixture(t);
+    const { sourceRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    const { manifest } = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const advance = (advanceBranch = 'main') =>
+      verifySourceAdvance({ manifest, sourceRoot, advanceBranch }, { runner: upstreamRunner });
+    assert.deepEqual(await advance(), {
+      exact: true,
+      drift: [],
+      headOid: fixture.creationOid,
+      advanced: false,
+    });
+
+    write(sourceRoot, 'shared.txt', 'committed on the base between runs\n');
+    ugit(sourceRoot, 'commit', '--quiet', '-m', 'user commit', '--', 'shared.txt');
+    const moved = ugit(sourceRoot, 'rev-parse', 'HEAD');
+    assert.deepEqual(await advance(), { exact: true, drift: [], headOid: moved, advanced: true });
+    const strict = await verifySourceManifest({ manifest, sourceRoot }, { runner: upstreamRunner });
+    assert.equal(strict.exact, false, 'verifySourceManifest keeps an exact source HEAD');
+    const elsewhere = await advance('other');
+    assert.deepEqual(
+      [elsewhere.exact, elsewhere.advanced, elsewhere.advance, elsewhere.drift.map((d) => d.kind)],
+      [false, false, { reason: 'not-on-branch', overlappingPaths: [] }, ['head']],
+    );
+
+    ugit(sourceRoot, 'commit', '--quiet', '-m', 'selected path committed', '--', 'working.txt');
+    const overlap = await advance();
+    assert.deepEqual(
+      [overlap.exact, overlap.advance],
+      [false, { reason: 'overlap', overlappingPaths: ['working.txt'] }],
+      'a base commit touching a selected path refuses even though the selected bytes still verify',
+    );
+  });
+
+  // Invariant (#914, resume in a new session): `ledger: {recordId, sessionId}` replaces the
+  // caller's manifest with the one the injected loader reads from the record's ledger, never beside
+  // it; without a loader it is LEDGER_UNAVAILABLE, and a base branch, creation OID, delivery branch
+  // (of either operation) or delivery root other than the ledger's is INVALID_PAYLOAD before
+  // anything runs.
+  test('a ledger reference replaces the manifest of local-merge and local-merge-commit', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const reference = { recordId: 'record-1', sessionId: 'deliver-0123456789abcdef' };
+    const bound = (overrides = {}) => ({
+      recordId: 'record-1',
+      manifest: delivered.manifest,
+      creationOid: fixture.creationOid,
+      branch: 'delivery',
+      worktreePath: fixture.deliveryRoot,
+      base: { branch: 'main', oid: fixture.creationOid },
+      ...overrides,
+    });
+    const loads = [];
+    const loader = (overrides) => async (input) => {
+      loads.push(input);
+      return bound(overrides);
+    };
+    const { manifest: _update, ...update } = updatePayload(fixture, delivered);
+    const { manifest: _merge, ...merge } = mergeCommitPayload(
+      fixture,
+      delivered,
+      fixture.creationOid,
+    );
+
+    const missing = await rejection(run(localMerge, { ...update, ledger: reference }));
+    assert.deepEqual([missing.code, missing.details.reason], ['LEDGER_UNAVAILABLE', 'no-loader']);
+    const both = await rejection(
+      run(
+        localMerge,
+        { ...update, manifest: delivered.manifest, ledger: reference },
+        { ledgerManifest: loader() },
+      ),
+    );
+    assert.equal(both.code, 'INVALID_PAYLOAD');
+
+    const ready = await run(
+      localMerge,
+      { ...update, ledger: reference },
+      { ledgerManifest: loader() },
+    );
+    assert.equal(ready.status, 'ready');
+    assert.deepEqual(loads.at(-1), { runtimeStateRoot: fixture.sourceRoot, ...reference });
+    const creation = await rejection(
+      run(
+        localMerge,
+        { ...update, ledger: reference },
+        { ledgerManifest: loader({ creationOid: delivered.tipOid }) },
+      ),
+    );
+    assert.deepEqual([creation.code, creation.details.field], ['INVALID_PAYLOAD', 'creationOid']);
+    const base = await rejection(
+      run(
+        localMerge,
+        { ...update, ledger: reference },
+        { ledgerManifest: loader({ base: { branch: 'work', oid: fixture.creationOid } }) },
+      ),
+    );
+    assert.deepEqual([base.code, base.details.field], ['INVALID_PAYLOAD', 'localBranch']);
+    const branch = await rejection(
+      run(
+        localMerge,
+        { ...update, ledger: reference },
+        { ledgerManifest: loader({ branch: 'other' }) },
+      ),
+    );
+    assert.deepEqual([branch.code, branch.details.field], ['INVALID_PAYLOAD', 'deliveryBranch']);
+
+    const mergeReady = await run(
+      localMergeCommit,
+      { ...merge, ledger: reference },
+      { ledgerManifest: loader() },
+    );
+    assert.equal(mergeReady.status, 'ready');
+    for (const [overrides, field] of [
+      [{ branch: 'other' }, 'deliveryBranch'],
+      [{ worktreePath: fixture.sourceRoot }, 'deliveryRoot'],
+    ]) {
+      const refused = await rejection(
+        run(
+          localMergeCommit,
+          { ...merge, ledger: reference },
+          { ledgerManifest: loader(overrides) },
+        ),
+      );
+      assert.deepEqual([refused.code, refused.details.field], ['INVALID_PAYLOAD', field]);
+    }
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+  });
+
+  // Invariant (#914, the base only receives the delivery branch head): the update call names the
+  // delivery branch, and `refs/heads/<deliveryBranch>` must hold the delivery tip (the
+  // fast-forward target, or the merge's second parent); any other commit, a branch that moved on,
+  // another or a missing branch is NOT_DELIVERY_TIP before anything is written, and a malformed
+  // name or the base itself is INVALID_PAYLOAD.
+  test('a delivery tip that is not the head of the delivery branch is NOT_DELIVERY_TIP', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    const { sourceRoot, deliveryRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const refused = async (overrides, actualOid) => {
+      const error = await rejection(
+        run(localMerge, updatePayload(fixture, delivered, overrides), { apply: true }),
+      );
+      assert.equal(error.code, 'NOT_DELIVERY_TIP', JSON.stringify(overrides));
+      assert.equal(error.exitCode, 9);
+      assert.equal(error.details.actualOid, actualOid, JSON.stringify(overrides));
+      assert.equal(error.details.mutationMayHaveSucceeded, false);
+      return error;
+    };
+    // The delivered tree as a fast-forward of the creation OID, but on no delivery branch.
+    const stray = ugit(
+      sourceRoot,
+      'commit-tree',
+      `${delivered.tipOid}^{tree}`,
+      '-p',
+      fixture.creationOid,
+      '-m',
+      'stray',
+    );
+    const strayError = await refused({ targetOid: stray }, delivered.tipOid);
+    assert.deepEqual(
+      [strayError.details.deliveryBranch, strayError.details.expectedOid],
+      ['delivery', stray],
+    );
+    await refused({ deliveryBranch: 'work' }, fixture.creationOid);
+    await refused({ deliveryBranch: 'gone' }, null);
+    for (const deliveryBranch of ['main', 'bad..name', '-delivery', '']) {
+      const error = await rejection(
+        run(localMerge, updatePayload(fixture, delivered, { deliveryBranch })),
+      );
+      assert.deepEqual(
+        [error.code, error.details.field],
+        ['INVALID_PAYLOAD', 'deliveryBranch'],
+        deliveryBranch,
+      );
+    }
+
+    const moved = commitOnBranch(fixture, 'main', { 'shared.txt': 'base moved\n' });
+    await refused(
+      { expectedOid: moved, targetOid: delivered.tipOid, expectedParents: [moved, stray] },
+      delivered.tipOid,
+    );
+    write(deliveryRoot, 'working.txt', 'committed after the tip\n');
+    ugit(deliveryRoot, 'commit', '--quiet', '-am', 'later');
+    const later = ugit(deliveryRoot, 'rev-parse', 'HEAD');
+    ugit(sourceRoot, 'update-ref', 'refs/heads/main', fixture.creationOid, moved);
+    await refused({}, later);
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+  });
+
+  // Invariant (#914, the update path validates its target): with the base at the expected OID, a
+  // fast-forward target that does not descend from it is NOT_FAST_FORWARD, a target that changes a
+  // path outside the manifest endpoints is TARGET_PATHS_MISMATCH, and a merge target whose parents
+  // are not exactly the expected ones is MERGE_PARENTS_MISMATCH; each moves nothing.
+  test('the update path refuses a non-fast-forward, a foreign path and other merge parents', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    const { sourceRoot, deliveryRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const refused = async (overrides, code, baseOid) => {
+      const error = await rejection(
+        run(localMerge, updatePayload(fixture, delivered, overrides), { apply: true }),
+      );
+      assert.equal(error.code, code);
+      assert.equal(error.details.mutationMayHaveSucceeded, false);
+      assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), baseOid);
+      return error;
+    };
+
+    // The delivered tree on top of the creation OID's parent: the branch head, but no fast-forward.
+    const sideways = ugit(
+      sourceRoot,
+      'commit-tree',
+      `${delivered.tipOid}^{tree}`,
+      '-p',
+      `${fixture.creationOid}~1`,
+      '-m',
+      'sideways',
+    );
+    ugit(sourceRoot, 'update-ref', 'refs/heads/delivery', sideways);
+    await refused({ targetOid: sideways }, 'NOT_FAST_FORWARD', fixture.creationOid);
+
+    ugit(sourceRoot, 'update-ref', 'refs/heads/delivery', delivered.tipOid);
+    write(deliveryRoot, 'extra.txt', 'not selected\n');
+    ugit(deliveryRoot, 'add', '--', 'extra.txt');
+    ugit(deliveryRoot, 'commit', '--quiet', '-m', 'extra');
+    const extra = ugit(deliveryRoot, 'rev-parse', 'HEAD');
+    const outside = await refused(
+      { targetOid: extra },
+      'TARGET_PATHS_MISMATCH',
+      fixture.creationOid,
+    );
+    assert.deepEqual(outside.details.outside, ['extra.txt']);
+
+    ugit(sourceRoot, 'update-ref', 'refs/heads/delivery', delivered.tipOid);
+    const moved = commitOnBranch(fixture, 'main', { 'shared.txt': 'base moved\n' });
+    const single = ugit(
+      sourceRoot,
+      'commit-tree',
+      `${delivered.tipOid}^{tree}`,
+      '-p',
+      moved,
+      '-m',
+      'one parent only',
+    );
+    const parents = await refused(
+      { expectedOid: moved, targetOid: single, expectedParents: [moved, delivered.tipOid] },
+      'MERGE_PARENTS_MISMATCH',
+      moved,
+    );
+    assert.deepEqual(
+      [parents.details.expected, parents.details.actual],
+      [[moved, delivered.tipOid], [moved]],
+    );
+  });
+
+  // Invariant (#914, the source HEAD on the base is re-verified): a source HEAD that is not the
+  // expected base is SOURCE_HEAD_MOVED both in the check every call runs (here the HEAD read races
+  // a base that is moved back before the base read) and under the held index lock right before
+  // the ref update; neither moves the base or replaces the index, and the lock is released.
+  test('a moved source HEAD on the base is SOURCE_HEAD_MOVED before the apply and under the lock', async (t) => {
+    const fixture = createLocalFixture(t);
+    const { sourceRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const indexPath = join(sourceRoot, '.git', 'index');
+    const other = ugit(
+      sourceRoot,
+      'commit-tree',
+      `${fixture.creationOid}^{tree}`,
+      '-p',
+      fixture.creationOid,
+      '-m',
+      'other writer',
+    );
+
+    ugit(sourceRoot, 'update-ref', 'refs/heads/main', other);
+    let movedBack = false;
+    const racing = async (request) => {
+      if (
+        !movedBack &&
+        request.args.includes('check-ref-format') &&
+        request.args.includes('main')
+      ) {
+        movedBack = true;
+        ugit(sourceRoot, 'update-ref', 'refs/heads/main', fixture.creationOid, other);
+      }
+      return await upstreamRunner(request);
+    };
+    const early = await rejection(
+      localMerge(updatePayload(fixture, delivered), { runner: racing, apply: true }),
+    );
+    assert.equal(movedBack, true);
+    assert.equal(early.code, 'SOURCE_HEAD_MOVED');
+    assert.deepEqual(
+      [early.details.expectedOid, early.details.actualOid, early.details.mutationMayHaveSucceeded],
+      [fixture.creationOid, other, false],
+    );
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+
+    const index = readFileSync(indexPath);
+    let locked = null;
+    const late = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeApplyChecks') {
+            locked = existsSync(`${indexPath}.lock`);
+            ugit(sourceRoot, 'update-ref', 'refs/heads/main', other, fixture.creationOid);
+          }
+        },
+      }),
+    );
+    assert.equal(locked, true, 'the late check runs under the held index lock');
+    assert.equal(late.code, 'SOURCE_HEAD_MOVED');
+    assert.deepEqual([late.details.actualOid, late.details.branch], [other, 'main']);
+    assert.equal(late.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(sourceRoot, 'rev-parse', 'main'), other);
+    assert.deepEqual(readFileSync(indexPath), index);
+    assert.deepEqual(leftoverLocks(sourceRoot), []);
+  });
+
+  // Invariant (#914, late source re-checks): right before the ref update the apply re-reads the
+  // source. Off the base, a source that changed branch (here onto the base, which would need the
+  // index alignment) is SOURCE_CHECKOUT_CHANGED and an operation started in it is
+  // SOURCE_OPERATION_IN_PROGRESS, without taking the source index lock; on the base, an operation
+  // started while the lock is held is SOURCE_OPERATION_IN_PROGRESS. None moves the base.
+  test('a source that switched onto the base or started an operation stops the apply late', async (t) => {
+    const offBase = createLocalFixture(t, { onBase: false });
+    write(offBase.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(offBase, [{ path: 'working.txt', state: 'working' }]);
+    const late = async (fixture, payload, act) => {
+      let locked = null;
+      const error = await rejection(
+        run(localMerge, payload, {
+          apply: true,
+          onPhase: (name) => {
+            if (name === 'beforeApplyChecks') {
+              locked = existsSync(join(fixture.sourceRoot, '.git', 'index.lock'));
+              act();
+            }
+          },
+        }),
+      );
+      assert.equal(error.details.mutationMayHaveSucceeded, false);
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+      assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+      return { error, locked };
+    };
+
+    const switched = await late(offBase, updatePayload(offBase, delivered), () =>
+      ugit(offBase.sourceRoot, 'checkout', '--quiet', 'main'),
+    );
+    assert.equal(switched.locked, false, 'off the base the source index lock is never taken');
+    assert.equal(switched.error.code, 'SOURCE_CHECKOUT_CHANGED');
+    assert.equal(switched.error.exitCode, 9);
+    assert.deepEqual(
+      [
+        switched.error.details.expectedBranch,
+        switched.error.details.actualBranch,
+        switched.error.details.checkout,
+      ],
+      ['work', 'main', 'source-on-base'],
+    );
+    ugit(offBase.sourceRoot, 'checkout', '--quiet', 'work');
+
+    const mergeHead = join(offBase.sourceRoot, '.git', 'MERGE_HEAD');
+    const offOperation = await late(offBase, updatePayload(offBase, delivered), () =>
+      writeFileSync(mergeHead, `${offBase.creationOid}\n`),
+    );
+    assert.equal(offOperation.error.code, 'SOURCE_OPERATION_IN_PROGRESS');
+    unlinkSync(mergeHead);
+
+    const onBase = createLocalFixture(t);
+    write(onBase.sourceRoot, 'working.txt', 'selected working\n');
+    const onDelivered = await deliver(onBase, [{ path: 'working.txt', state: 'working' }]);
+    const index = readFileSync(join(onBase.sourceRoot, '.git', 'index'));
+    const onOperation = await late(onBase, updatePayload(onBase, onDelivered), () =>
+      writeFileSync(join(onBase.sourceRoot, '.git', 'CHERRY_PICK_HEAD'), `${onBase.creationOid}\n`),
+    );
+    assert.equal(onOperation.locked, true);
+    assert.equal(onOperation.error.code, 'SOURCE_OPERATION_IN_PROGRESS');
+    assert.deepEqual(onOperation.error.details.operations, [
+      { marker: 'CHERRY_PICK_HEAD', state: 'present' },
+    ]);
+    assert.deepEqual(readFileSync(join(onBase.sourceRoot, '.git', 'index')), index);
+  });
+
+  // Invariant (#914, racy-clean protection): the rewritten source index keeps the timestamps of the
+  // index it replaces (rounded down to whole seconds), so Git's racy-clean check of every entry
+  // it did not change is as strict as before; a later index timestamp would let a file changed in
+  // the same window pass by its stat data.
+  test('the on-base index replacement keeps the replaced index timestamps', async (t) => {
+    const fixture = createLocalFixture(t);
+    const { sourceRoot } = fixture;
+    write(sourceRoot, 'working.txt', 'selected working\n');
+    write(sourceRoot, 'other-unstaged.txt', 'unselected unstaged\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const indexPath = join(sourceRoot, '.git', 'index');
+    const past = Math.floor(Date.now() / 1000) - 3600;
+    utimesSync(indexPath, past, past);
+    const seen = [];
+    const applied = await run(localMerge, updatePayload(fixture, delivered), {
+      apply: true,
+      fs: {
+        rename: async (from, to) => {
+          seen.push({ lock: statSync(from).mtimeMs, index: statSync(to).mtimeMs });
+          await renameAsync(from, to);
+        },
+      },
+    });
+    assert.equal(applied.status, 'applied');
+    assert.equal(seen.length, 1);
+    const [{ lock, index }] = seen;
+    assert.equal(lock, Math.floor(index / 1000) * 1000, 'the lock carries the replaced timestamp');
+    assert.equal(statSync(indexPath).mtimeMs, lock);
+    assert.deepEqual(statusMap(sourceRoot), { 'other-unstaged.txt': '.M' });
+  });
+
+  // Invariant (#914, the merge message stays the caller's): a configured `merge.log` appends no
+  // shortlog, so the merge commit message is exactly the hidden-mode-safe message deliver wrote.
+  test('local-merge-commit keeps the caller message unchanged under merge.log', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const moved = commitOnBranch(fixture, 'main', { 'shared.txt': 'base moved\n' });
+    ugit(fixture.sourceRoot, 'config', 'merge.log', 'true');
+    const merged = await run(localMergeCommit, mergeCommitPayload(fixture, delivered, moved), {
+      apply: true,
+    });
+    assert.equal(merged.status, 'merged');
+    assert.equal(
+      ugit(fixture.deliveryRoot, 'log', '-1', '--format=%B', merged.mergeOid),
+      'Merge the delivered change',
+    );
+  });
+
+  test('the CLI previews local-merge by default, applies it only with --apply, and admits --restore only for local-merge-commit', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const script = fileURLToPath(new URL('../src/scripts/delivery-selection.mjs', import.meta.url));
+    const cli = (args, input) =>
+      spawnSync(process.execPath, [script, ...args], {
+        input: JSON.stringify(input),
+        env: UPSTREAM_GIT_ENV,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    const payload = updatePayload(fixture, delivered);
+
+    const preview = cli(['local-merge'], payload);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.equal(JSON.parse(preview.stdout).dryRun, true);
+    assert.equal(JSON.parse(preview.stdout).data.status, 'ready');
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+
+    const misplaced = cli(['local-merge', '--restore', '--apply'], payload);
+    assert.equal(misplaced.status, 2);
+    assert.equal(JSON.parse(misplaced.stdout).error.code, 'INVALID_PAYLOAD');
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+
+    const blocked = cli(['local-merge'], { ...preflightPayload(fixture), localBranch: 'main~1' });
+    assert.equal(blocked.status, 9);
+    assert.equal(JSON.parse(blocked.stdout).error.code, 'BASE_NOT_LOCAL_BRANCH');
+
+    const applied = cli(['local-merge', '--apply'], payload);
+    assert.equal(applied.status, 0, applied.stderr);
+    const envelope = JSON.parse(applied.stdout);
+    assert.equal(envelope.dryRun, false);
+    assert.equal(envelope.data.status, 'applied');
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), delivered.tipOid);
   });
 });

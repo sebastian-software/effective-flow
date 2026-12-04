@@ -776,8 +776,12 @@ and
 [Continuing on a published plan's pull request](./worktree-and-delivery.md#continuing-on-a-published-plans-pull-request).
 
 `/effective-flow deliver` is deliberately narrower: invoking it is itself affirmative `pr` intent.
-It always targets a pull request after its confirmed commits, ignores `delivery.completion` as an
-action default, and reports when its `pr` outcome replaces a different configured value. The other
+It targets a pull request after its confirmed commits, ignores `delivery.completion` as an action
+default, and reports when its `pr` outcome replaces a different configured value. The one exception
+is the [local completion path](./tools-deliver.md#local-merge-completion): when `delivery.completion`
+is `merge` and `delivery.baseBranch` resolves as a local branch, it merges into that branch instead,
+without pushing. A project with `merge`, a local base and an `origin` therefore merges locally now
+where it used to open a pull request; set `delivery.completion: pr` to keep pull requests. The other
 delivery settings still control its refreshed base, branch prefix, setup, and worktree location.
 
 **Retired `worktree.*` spellings.** `worktree.baseBranch`, `worktree.branchPrefix`, and
@@ -788,8 +792,9 @@ old row at its first configuration read, before any fetch, branch,
 worktree, or commit. If the `delivery.*` row is absent, the run stops and names both keys and
 [`/effective-flow setup`](./tools-setup.md), which rewrites the row in place. If the `delivery.*`
 row is present, it wins and the inert row is reported once. `/effective-flow deliver` only reports a
-retired `worktree.completion`, because its own pull-request intent overrides the completion setting
-anyway. `worktree.enabled`, `worktree.setup`, and `worktree.baseDir` are current keys and are
+retired `worktree.completion` and never stops on it, because a pull-request delivery ignores the
+setting; its local merge reads only the migrated `delivery.completion: merge`, so a project with
+only the retired row delivers through a pull request until [setup](./tools-setup.md) migrates it. `worktree.enabled`, `worktree.setup`, and `worktree.baseDir` are current keys and are
 unaffected.
 
 ## Block `worktree`
