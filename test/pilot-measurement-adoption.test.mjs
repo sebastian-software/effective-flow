@@ -48,6 +48,9 @@ const PROTOCOL_1_1_DIGEST =
 // The digest every release from 1.68.0 through 1.76.0 persisted generations under.
 const PROTOCOL_1_2_DIGEST =
   'sha256:a39232140a24ffcfb95f1165cea2343e4593c32dc3594ef81a6d9295505b099c';
+// The digest every release from 1.77.0 through 1.85.0 persisted generations under.
+const PROTOCOL_1_3_DIGEST =
+  'sha256:63833dd552183f5d3464c66f99466366915300bd810c9f6a5025a455c0028cc6';
 const INCIDENTS = [
   ['safety', 'critical-safety-incident'],
   ['data-integrity', 'critical-data-integrity-incident'],
@@ -199,6 +202,7 @@ function terminalPayload(reservation, overrides = {}, packetOverrides = []) {
       packetCapability: packet.packetCapability,
       fallback: 'none',
       escalated: false,
+      tierEscalation: 'none',
       costProxy: { kind: 'executor-unit', unit: 'microcredit', value: '10' },
       ...packetOverrides[index],
     })),
@@ -410,6 +414,7 @@ function storedPacket(ordinal, index, options = {}) {
         : { status: 'available', milliseconds: duration },
     fallback,
     escalated: fallback !== 'none' && fallback !== 'admission-changed',
+    tierEscalation: 'none',
     costProxy:
       cost === null
         ? { status: 'unavailable' }
@@ -433,7 +438,7 @@ function storedRecord(generationId, ordinal, packets, options = {}) {
       : 'native',
   } = options;
   return {
-    schema: 3,
+    schema: 4,
     kind: 'workflow-record',
     runId: opaqueId(200, ordinal),
     workflowCapabilityHash: canonicalDigest({ capability: `adoption-${ordinal}` }),
@@ -484,17 +489,24 @@ function treeBytes(root) {
   }, 0);
 }
 
-// Invariant: protocol 1.3.0 keeps the Quality-mapping identity in the digest, drops the baseline
-// window, and carries the short-baseline minima, the fix workflow, and the 1.3.0 record fields, so
-// its digest differs from every earlier one.
-test('protocol versions move to 1.3.0 with the short-baseline parameters in the digest', async (t) => {
-  assert.equal(PILOT_MEASUREMENT_PROTOCOL_VERSION, '1.3.0');
-  assert.equal(PILOT_MEASUREMENT_PROTOCOL.version, '1.3.0');
+// Invariant: protocol 1.4.0 binds the Quality-mapping identity of both tiers a Quality packet runs
+// on (`deep-fast`, and `deep` after a tier escalation) into the digest, keeps the short-baseline
+// minima, the fix workflow, and the 1.3.0 record fields, and adds the tierEscalation enum, so its
+// digest differs from every earlier one.
+test('protocol versions move to 1.4.0 with the deep-fast and deep Quality identity in the digest', async (t) => {
+  assert.equal(PILOT_MEASUREMENT_PROTOCOL_VERSION, '1.4.0');
+  assert.equal(PILOT_MEASUREMENT_PROTOCOL.version, '1.4.0');
   assert.equal(
     PILOT_MEASUREMENT_PROTOCOL.qualityMappingIdentity,
     canonicalDigest({
-      claude: { model: 'opus', effort: 'high' },
-      codex: { model: 'gpt-6.1-sol', reasoning_effort: 'high' },
+      'deep-fast': {
+        claude: { model: 'opus', effort: 'medium' },
+        codex: { model: 'gpt-6.2-sol', reasoning_effort: 'medium' },
+      },
+      deep: {
+        claude: { model: 'opus', effort: 'high' },
+        codex: { model: 'gpt-6.2-sol', reasoning_effort: 'high' },
+      },
     }),
   );
   assert.equal(
@@ -527,7 +539,13 @@ test('protocol versions move to 1.3.0 with the short-baseline parameters in the 
       .threshold.numerator,
     10,
   );
-  for (const digest of [PROTOCOL_1_0_DIGEST, PROTOCOL_1_1_DIGEST, PROTOCOL_1_2_DIGEST]) {
+  assert.deepEqual(enums.tierEscalations, ['none', 'deep']);
+  for (const digest of [
+    PROTOCOL_1_0_DIGEST,
+    PROTOCOL_1_1_DIGEST,
+    PROTOCOL_1_2_DIGEST,
+    PROTOCOL_1_3_DIGEST,
+  ]) {
     assert.notEqual(PILOT_MEASUREMENT_PROTOCOL_DIGEST, digest);
   }
   assert.match(PILOT_MEASUREMENT_PROTOCOL_DIGEST, /^sha256:[0-9a-f]{64}$/);
@@ -553,20 +571,89 @@ test('protocol versions move to 1.3.0 with the short-baseline parameters in the 
   const reservation = await reserveAndFinish(fx, generationId);
   const target = join(generationRoot(fx, generationId), 'records', `${reservation.runId}.json`);
   const reserved = readJsonFile(target);
-  assert.equal(reserved.schema, 3);
+  assert.equal(reserved.schema, 4);
   assert.equal(reserved.installKind, 'native');
   assert.equal(reserved.overlapFlag, false);
   assert.match(reserved.ownerDigest, /^sha256:[0-9a-f]{64}$/);
   assert.equal(reserved.reservedAt, new Date(fx.clock.wallMs - 125).toISOString());
   await executeOperation('finalize', finalizeInput(fx, generationId, reservation), fx.deps);
   const record = readJsonFile(target);
-  assert.equal(record.schema, 3);
+  assert.equal(record.schema, 4);
   assert.equal(record.packets[0].attempt, 'started');
+  assert.equal(record.packets[0].tierEscalation, 'none');
   assert.equal(record.packets[0].modelCompliance, 'not-applicable');
   assert.equal(record.overlapped, false);
   for (const field of ['ownerSalt', 'ownerDigest', 'reservedAt', 'overlapFlag']) {
     assert.equal(Object.hasOwn(record, field), false, field);
   }
+});
+
+// Invariant: record schema 4 carries the closed tierEscalation marker on every final packet,
+// independent of the Fast-to-Quality `escalated` field: `deep` is accepted on a Quality baseline
+// packet, a Quality packet still rejects `escalated: true`, a packet that never started only takes
+// `none`, and a missing or unknown marker fails the closed schema.
+test('finalize records tierEscalation independently of escalated', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const escalatedRun = await reserveAndFinish(fx, generationId);
+  const target = join(generationRoot(fx, generationId), 'records', `${escalatedRun.runId}.json`);
+  for (const packet of [
+    { tierEscalation: 'high' },
+    { tierEscalation: undefined },
+    { tierEscalation: 'deep', escalated: true, fallback: 'spawn-rejected' },
+  ]) {
+    const input = finalizeInput(fx, generationId, escalatedRun, {}, [packet]);
+    if (packet.tierEscalation === undefined) delete input.packets[0].tierEscalation;
+    assert.equal(
+      (await rejection('finalize', input, fx.deps)).error.code,
+      'INVALID_PAYLOAD',
+      JSON.stringify(packet),
+    );
+  }
+  await executeOperation(
+    'finalize',
+    finalizeInput(fx, generationId, escalatedRun, {}, [{ tierEscalation: 'deep' }]),
+    fx.deps,
+  );
+  const record = readJsonFile(target);
+  assert.deepEqual(
+    [record.schema, record.cohort, record.packets[0].selectedProfile],
+    [4, 'baseline', 'quality'],
+  );
+  assert.deepEqual(
+    [record.packets[0].tierEscalation, record.packets[0].escalated, record.packets[0].fallback],
+    ['deep', false, 'none'],
+  );
+
+  const unstarted = await startWorkflow(fx, generationId);
+  assert.equal(
+    (
+      await rejection(
+        'finalize',
+        finalizeInput(fx, generationId, unstarted, { completionStatus: 'aborted' }, [
+          { tierEscalation: 'deep', costProxy: null },
+        ]),
+        fx.deps,
+      )
+    ).error.code,
+    'INVALID_PAYLOAD',
+  );
+  await executeOperation(
+    'finalize',
+    finalizeInput(fx, generationId, unstarted, { completionStatus: 'aborted' }, [
+      { costProxy: null },
+    ]),
+    fx.deps,
+  );
+  const aborted = readJsonFile(
+    join(generationRoot(fx, generationId), 'records', `${unstarted.runId}.json`),
+  );
+  assert.deepEqual(
+    [aborted.packets[0].attempt, aborted.packets[0].tierEscalation],
+    ['not-started', 'none'],
+  );
+  // The inventory revalidates both stored records in the schema-4 shape.
+  assert.equal((await inventory(fx, generationId)).generationStatus, 'present');
 });
 
 // Invariant: a generation persisted under protocol 1.2.0 (no 1.3.0 fields) stays readable: the
@@ -636,7 +723,9 @@ function legacyShape(value) {
       return {
         ...rest,
         schema: 2,
-        packets: rest.packets.map(({ modelCompliance: _, ...packet }) => packet),
+        packets: rest.packets.map(
+          ({ modelCompliance: _, tierEscalation: __, ...packet }) => packet,
+        ),
       };
     case 'gate-observation':
     case 'gate-observation-reservation':
@@ -677,6 +766,213 @@ function persistUnderProtocol(fx, generationId, version, digest, stateOverrides 
     }
   }
 }
+
+// The shape protocol 1.3.0 persisted: the current state, observation, and timing shapes, and record
+// schema 3, whose final packets carry no tierEscalation.
+function protocol13Shape(value) {
+  if (value.kind !== 'workflow-reservation' && value.kind !== 'workflow-record') return value;
+  return {
+    ...value,
+    schema: 3,
+    packets: value.packets.map(({ tierEscalation: _, ...packet }) => packet),
+  };
+}
+
+// The Codex Fast-mapping identity the 1.3.0 releases shipped in fast-harness-qualification.json,
+// before the Codex Fast profile moved to gpt-6.1-terra.
+const PROTOCOL_1_3_CODEX_FAST_MAPPING_IDENTITY =
+  'd31f77c7a7c662a4b440419a5b2f1867ffaf6864010b10e9f0735143d3464eb3';
+const PROTOCOL_1_3_QUALIFICATION_SNAPSHOT = Object.freeze({
+  status: 'available',
+  schemaVersion: 1,
+  records: [
+    {
+      installKind: 'portable',
+      harnessFamily: 'claude',
+      outcome: 'qualified',
+      hostVersion: '2.1',
+      probedOn: '2026-11-21',
+      fastMappingIdentity: 'c44bca229590200420783d89007d5f6b8f3b0898fa48dc091f655d1cbaeb9e8f',
+    },
+    {
+      installKind: 'portable',
+      harnessFamily: 'codex',
+      outcome: 'unproven',
+      hostVersion: null,
+      probedOn: '2026-11-21',
+      fastMappingIdentity: PROTOCOL_1_3_CODEX_FAST_MAPPING_IDENTITY,
+    },
+  ],
+});
+
+// Rewrites a generation's state and evidence exactly as a release from 1.77.0 through 1.85.0
+// (protocol 1.3.0) leaves them behind, including the qualification snapshot it took.
+function persistUnderProtocol13(fx, generationId) {
+  const root = generationRoot(fx, generationId);
+  const stateTarget = join(root, 'state.json');
+  writeFileSync(
+    stateTarget,
+    `${canonicalizeJson({
+      ...readJsonFile(stateTarget),
+      protocolVersion: '1.3.0',
+      protocolDigest: PROTOCOL_1_3_DIGEST,
+      harnessQualification: PROTOCOL_1_3_QUALIFICATION_SNAPSHOT,
+    })}\n`,
+  );
+  for (const directory of ['records', 'gate-observations']) {
+    for (const name of readdirSync(join(root, directory))) {
+      if (name.startsWith('.tmp-')) continue;
+      const target = join(root, directory, name);
+      const value = protocol13Shape(readJsonFile(target));
+      writeFileSync(
+        target,
+        `${canonicalizeJson(
+          Object.hasOwn(value, 'protocolDigest')
+            ? { ...value, protocolDigest: PROTOCOL_1_3_DIGEST }
+            : value,
+        )}\n`,
+      );
+    }
+  }
+}
+
+// Invariant: a generation persisted under protocol 1.3.0 (record schema 3, qualification snapshot,
+// overlap and model-compliance fields) is validated in its own shape, never as unsafe storage: the
+// first locked operation suspends it, not closes it, with quality-mapping-changed, its 1.3.0 binding
+// intact, and it can be inspected, reviewed, and discarded but never extended or resumed.
+test('a generation persisted under protocol 1.3.0 migrates once to suspended(quality-mapping-changed)', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  await finalizeOne(fx, generationId);
+  const observation = await executeOperation(
+    'start-gate-observation',
+    gateInput(fx, generationId),
+    fx.deps,
+  );
+  await executeOperation(
+    'finalize-gate-observation',
+    finalizeGateInput(fx, generationId, observation.result),
+    fx.deps,
+  );
+  persistUnderProtocol13(fx, generationId);
+  const persisted = snapshot(fx, generationId);
+
+  const pending = await inventory(fx, generationId);
+  assert.deepEqual(
+    [pending.generationState, pending.transitionPending, pending.protocolCurrent],
+    ['suspended', true, false],
+  );
+  assert.deepEqual(pending.incompleteCounts, {
+    workflowRecords: 0,
+    packetTimings: 0,
+    gateObservations: 0,
+    temporaries: 0,
+  });
+  // The snapshot keeps the old Codex Fast-mapping identity and still loads.
+  assert.deepEqual(pending.qualification.snapshot, PROTOCOL_1_3_QUALIFICATION_SNAPSHOT);
+  assert.equal(
+    pending.qualification.snapshot.records.find((record) => record.harnessFamily === 'codex')
+      .fastMappingIdentity,
+    PROTOCOL_1_3_CODEX_FAST_MAPPING_IDENTITY,
+  );
+  assert.deepEqual(snapshot(fx, generationId), persisted, 'read paths never migrate');
+
+  assert.equal(
+    (
+      await rejection(
+        'start',
+        {
+          ...fx.common,
+          generationId,
+          configState: 'enabled',
+          workflow: 'build',
+          harnessFamily: 'codex',
+          installKind: 'native',
+          packets: [packetReservation()],
+        },
+        fx.deps,
+      )
+    ).error.code,
+    'PROTOCOL_DRIFT',
+  );
+  const state = readState(fx, generationId);
+  assert.deepEqual(
+    [state.generationState, state.protocolVersion, state.protocolDigest, state.schema],
+    ['suspended', '1.3.0', PROTOCOL_1_3_DIGEST, 2],
+  );
+  const suspension = readSuspension(fx, generationId);
+  assert.deepEqual(suspension.reasons, ['quality-mapping-changed']);
+  assert.equal(suspension.resumeTo, 'baseline');
+  const migrated = await inventory(fx, generationId);
+  assert.equal(migrated.generationState, 'suspended');
+  assert.equal(migrated.transitionPending, false);
+  assert.equal(
+    (
+      await rejection(
+        'resume',
+        {
+          ...fx.common,
+          generationId,
+          configState: 'enabled',
+          expectedSuspensionDigest: migrated.suspensionDigest,
+          expectedInventoryDigest: migrated.inventoryDigest,
+          confirmation: true,
+        },
+        fx.deps,
+      )
+    ).error.code,
+    'PROTOCOL_DRIFT',
+  );
+  await reviewAndDiscard(fx, generationId, migrated.inventoryDigest, PROTOCOL_1_3_DIGEST);
+});
+
+// Invariant: prior-protocol evidence is validated per version. A 1.3.0 record carrying the 1.4.0
+// tierEscalation field, or a 1.3.0 state in the legacy 1.2.0 shape, is not the shape 1.3.0 shipped
+// and fails closed instead of migrating.
+test('prior-protocol evidence validates against the shape of its own protocol version', async (t) => {
+  const recordFx = fixture(t);
+  const recordGeneration = (await beginBaseline(recordFx)).generationId;
+  const reservation = await finalizeOne(recordFx, recordGeneration);
+  persistUnderProtocol13(recordFx, recordGeneration);
+  const recordTarget = join(
+    generationRoot(recordFx, recordGeneration),
+    'records',
+    `${reservation.runId}.json`,
+  );
+  const record = readJsonFile(recordTarget);
+  writeFileSync(
+    recordTarget,
+    `${canonicalizeJson({
+      ...record,
+      packets: record.packets.map((packet) => ({ ...packet, tierEscalation: 'none' })),
+    })}\n`,
+  );
+  assert.equal(
+    (
+      await rejection(
+        'inventory',
+        { ...recordFx.common, generationId: recordGeneration },
+        recordFx.deps,
+      )
+    ).error.code,
+    'INCOMPLETE_EVIDENCE',
+  );
+
+  const stateFx = fixture(t);
+  const stateGeneration = (await beginBaseline(stateFx)).generationId;
+  await finalizeOne(stateFx, stateGeneration);
+  persistUnderProtocol(stateFx, stateGeneration, '1.3.0', PROTOCOL_1_3_DIGEST);
+  assert.equal(
+    (
+      await rejection(
+        'inventory',
+        { ...stateFx.common, generationId: stateGeneration },
+        stateFx.deps,
+      )
+    ).error.code,
+    'UNSAFE_STORAGE',
+  );
+});
 
 function writeSuspension(fx, generationId, resumeTo, reasons) {
   writeFileSync(

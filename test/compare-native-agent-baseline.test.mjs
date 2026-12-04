@@ -91,7 +91,7 @@ test('a deep worker may show the deep-tier configuration delta and the mandate b
       'codex',
       'effective-flow-rust-reviewer',
       codex({ body: BASE_BODY }),
-      codex({ model: 'gpt-6.1-sol', body: MANDATE_BODY }),
+      codex({ model: 'gpt-6.2-sol', body: MANDATE_BODY }),
     ),
     ['codex-deep-tier-model', 'delegation-mandate-model-tiers'],
   );
@@ -409,8 +409,8 @@ test('a delta outside the allowlist fails', () => {
       'codex',
       'effective-flow-code-validator',
       codex({ worker: 'effective-flow-code-validator', body: BASE_BODY }),
-      codex({ worker: 'effective-flow-code-validator', model: 'gpt-6.1-sol', body: BASE_BODY }),
-      /configuration drift outside the expected deltas: effective-flow-code-validator \(codex\): key "model": "gpt-5\.6-sol" -> "gpt-6\.1-sol"/,
+      codex({ worker: 'effective-flow-code-validator', model: 'gpt-6.2-sol', body: BASE_BODY }),
+      /configuration drift outside the expected deltas: effective-flow-code-validator \(codex\): key "model": "gpt-5\.6-sol" -> "gpt-6\.2-sol"/,
     ],
     [
       'Codex model moved to another model',
@@ -425,8 +425,8 @@ test('a delta outside the allowlist fails', () => {
       'codex',
       'effective-flow-rust-reviewer',
       codex({ body: BASE_BODY }),
-      codex({ model: 'gpt-6.1-sol', effort: 'xhigh', body: BASE_BODY }),
-      /key "model": "gpt-5\.6-sol" -> "gpt-6\.1-sol"; key "model_reasoning_effort": "high" -> "xhigh"/,
+      codex({ model: 'gpt-6.2-sol', effort: 'xhigh', body: BASE_BODY }),
+      /key "model": "gpt-5\.6-sol" -> "gpt-6\.2-sol"; key "model_reasoning_effort": "high" -> "xhigh"/,
     ],
     [
       'Codex reasoning effort change',
@@ -479,30 +479,81 @@ test('a delta outside the allowlist fails', () => {
   }
 });
 
-// Invariant: both configuration allowlists name exactly the agents existing at base whose source
-// declares `tier: deep` (workers added since base have no base sidecar to edit), and each changes
-// only its one deep-tier key.
-test('the deep-tier configuration deltas cover exactly the deep-tier workers', () => {
-  const deep = readdirSync(new URL('../src/agents/', import.meta.url))
-    .filter((name) => name.endsWith('.md'))
-    .filter((name) =>
-      /^tier: deep$/m.test(readFileSync(new URL(`../src/agents/${name}`, import.meta.url), 'utf8')),
-    )
-    .map((name) => `effective-flow-${name.slice(0, -3)}`)
-    .filter((worker) => !EXPECTED_ADDED_WORKERS.includes(worker))
-    .sort();
-  assert.equal(deep.length, 10);
-  const [effort, model] = EXPECTED_NATIVE_DELTAS.configuration;
-  assert.deepEqual(EXPECTED_NATIVE_DELTAS.configuration.slice(0, 2), [effort, model]);
-  assert.deepEqual([...effort.workers].sort(), deep);
-  assert.deepEqual([...model.workers].sort(), deep);
-  assert.deepEqual(
-    [effort.id, effort.harness, effort.key, effort.from, effort.to],
-    ['claude-deep-tier-effort', 'claude', 'effort', 'xhigh', 'high'],
+// Invariant: each tier configuration allowlist names exactly the agents existing at base whose
+// source declares that tier (workers added since base have no base sidecar to edit): `deep` workers
+// change the Claude effort and the Codex model, `deep-fast` implementers the Claude effort and the
+// Codex model and reasoning effort, `standard` workers only the Codex model (the base build had no
+// Codex Fast sidecars to compare). Each delta changes only its one key.
+test('the tier configuration deltas cover exactly the workers of each tier', () => {
+  const ofTier = (tier) =>
+    readdirSync(new URL('../src/agents/', import.meta.url))
+      .filter((name) => name.endsWith('.md'))
+      .filter((name) =>
+        new RegExp(`^tier: ${tier}$`, 'm').test(
+          readFileSync(new URL(`../src/agents/${name}`, import.meta.url), 'utf8'),
+        ),
+      )
+      .map((name) => `effective-flow-${name.slice(0, -3)}`)
+      .filter((worker) => !EXPECTED_ADDED_WORKERS.includes(worker))
+      .sort();
+  const deep = ofTier('deep');
+  const deepFast = ofTier('deep-fast');
+  const standard = ofTier('standard');
+  assert.equal(deep.length, 5);
+  assert.equal(deepFast.length, 5);
+  const tierDeltas = EXPECTED_NATIVE_DELTAS.configuration.filter(
+    ({ id }) => !id.startsWith('claude-parent-messaging-'),
   );
   assert.deepEqual(
-    [model.id, model.harness, model.key, model.from, model.to],
-    ['codex-deep-tier-model', 'codex', 'model', 'gpt-5.6-sol', 'gpt-6.1-sol'],
+    tierDeltas.map(({ id, harness, key, from, to, workers }) => [
+      id,
+      harness,
+      key,
+      from,
+      to,
+      [...workers].sort(),
+    ]),
+    [
+      ['claude-deep-tier-effort', 'claude', 'effort', 'xhigh', 'high', deep],
+      ['codex-deep-tier-model', 'codex', 'model', 'gpt-5.6-sol', 'gpt-6.2-sol', deep],
+      ['claude-deep-fast-tier-effort', 'claude', 'effort', 'xhigh', 'medium', deepFast],
+      ['codex-deep-fast-tier-model', 'codex', 'model', 'gpt-5.6-sol', 'gpt-6.2-sol', deepFast],
+      [
+        'codex-deep-fast-tier-reasoning',
+        'codex',
+        'model_reasoning_effort',
+        'high',
+        'medium',
+        deepFast,
+      ],
+      ['codex-standard-tier-model', 'codex', 'model', 'gpt-5.6-luna', 'gpt-6.1-terra', standard],
+    ],
+  );
+  // A deep-fast implementer shows its Codex model and reasoning deltas together.
+  assert.deepEqual(
+    compareNativeSidecar(
+      'codex',
+      'effective-flow-nodejs-implementer',
+      codex({ worker: 'effective-flow-nodejs-implementer', body: BASE_BODY }),
+      codex({
+        worker: 'effective-flow-nodejs-implementer',
+        model: 'gpt-6.2-sol',
+        effort: 'medium',
+        body: BASE_BODY,
+      }),
+    ),
+    ['codex-deep-fast-tier-model', 'codex-deep-fast-tier-reasoning'],
+  );
+  // A reviewer keeps its deep reasoning effort: the deep-fast reasoning delta is not its own.
+  assert.throws(
+    () =>
+      compareNativeSidecar(
+        'codex',
+        'effective-flow-rust-reviewer',
+        codex({ body: BASE_BODY }),
+        codex({ model: 'gpt-6.2-sol', effort: 'medium', body: BASE_BODY }),
+      ),
+    /configuration drift/,
   );
 });
 
@@ -543,7 +594,9 @@ test('the report names each used delta with its workers', () => {
 // Invariant: messaging approvals cover exactly the Claude base/Fast roles existing at base and change only
 // the leading SendMessage capability; unrelated tool, model, sandbox and prompt drift still fail.
 test('four reviewed messaging deltas grant only SendMessage to the exact source-derived roster', () => {
-  const groups = EXPECTED_NATIVE_DELTAS.configuration.slice(2);
+  const groups = EXPECTED_NATIVE_DELTAS.configuration.filter(({ id }) =>
+    id.startsWith('claude-parent-messaging-'),
+  );
   assert.deepEqual(
     groups.map(({ id }) => id),
     [

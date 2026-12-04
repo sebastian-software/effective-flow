@@ -577,7 +577,7 @@ The build aborts with an error message if any of these guards is violated:
   five Fast-capable route IDs to five unique implementation workers. Missing, extra, duplicate,
   unsupported, or colliding entries abort before the atomic swap.
 - **Model-tier guards:** `MODEL_TIER_MAPPINGS` must have exactly the tiers `mechanical`,
-  `standard` and `deep`, each with a Claude and a Codex entry; a Claude model must be `haiku`,
+  `standard`, `deep-fast` and `deep`, each with a Claude and a Codex entry; a Claude model must be `haiku`,
   `sonnet` or `opus`, a Claude effort must pass the effort guard, and each Codex model and
   reasoning-effort pair must be a supported combination. Each agent source needs exactly one
   top-level `tier:` with a known value, and any of the removed per-agent fields `claude.model`,
@@ -586,13 +586,15 @@ The build aborts with an error message if any of these guards is violated:
   cross-provider guard, the portable provider-name guard (which exempts the Fast tier line by its
   name, not by any equality of its values with the `standard` tier) and the pilot Quality-identity
   guard are described under "Model tiers".
-- **Native-agent inventory guard:** The build emits canonical schema-version-2
+- **Native-agent inventory guard:** The build emits canonical schema-version-3
   `native-agent-inventory.json` files inside the Claude and Codex skill targets. Both inventories
   must use the exact key order `schemaVersion`, `harness`, `baseWorkers`, `fastWorkers`,
-  `tierWorkers`, `standardWorkers`, sorted unique worker stems, and identical base membership. Each
-  inventory has `baseWorkers`, `fastWorkers`, `standardWorkers`, and `tierWorkers`; `standardWorkers`
-  lists the six standard roles on both targets. Claude has five Fast stems and an empty tier list,
-  while Codex has five Fast stems and twelve tier variants for those six roles. The shared parser
+  `tierWorkers`, `standardWorkers`, `deepFastWorkers`, sorted unique worker stems, and identical
+  base, standard and deep-fast membership. `standardWorkers` lists the six `standard` roles and
+  `deepFastWorkers` the five `deep-fast` implementers on both targets. Claude has five Fast stems
+  and an empty tier list, while Codex has five Fast stems and seventeen tier variants: a
+  `-tier-mechanical` and a `-tier-deep` variant per standard role and a `-tier-deep` variant per
+  deep-fast role. The shared parser
   and reconciler require each inventory to match its agent directory
   exactly, while portable output must contain no inventory. The inventory proves build/install
   consistency, not signed provenance or runtime discovery.
@@ -802,7 +804,7 @@ The build aborts with an error message if any of these guards is violated:
   separate from the rendered native capability: the build emits the sanctioned Claude sidecars
   and native inventories, `build` Phase 2, `refactor` Phase 3 and `fix` Phase 3 are the only phases that lazy-load
   the policy fragment and request Fast, and portable output contains no native profile artifact. Every Fast reference of such a phase must
-  bind to one spawn-site marker, which must resolve to `deep` alone and is the only site that
+  bind to one spawn-site marker, which must resolve to `deep-fast` alone and is the only site that
   renders the portable Fast tier line (the Fast tier line guard rejects it anywhere else).
 - **Pilot-measurement projection guards:** The execution-profile contract is projected into
   `src/scripts/pilot-measurement-protocol.mjs`; `assertPilotMeasurementPolicyProjection` rejects
@@ -2142,9 +2144,10 @@ an equivalent per-role tool list, so their rendered instructions carry the same 
 contract explicitly.
 
 The native frontmatter also owns role-based model selection, derived from each agent's `tier:`:
-implementers, reviewers and the merge-conflict resolver (`deep`) use Claude `opus`/`high` and
-Codex `gpt-6.1-sol`/`high`; support roles (`standard`) use Claude `sonnet`/`medium` and Codex
-`gpt-5.6-luna`/`medium`. The source agent files are the canonical per-role assignments. Portable
+the five Quality implementers (`deep-fast`) use Claude `opus`/`medium` and Codex
+`gpt-6.2-sol`/`medium`; reviewers and the merge-conflict resolver (`deep`) use Claude
+`opus`/`high` and Codex `gpt-6.2-sol`/`high`; support roles (`standard`) use Claude
+`sonnet`/`medium` and Codex `gpt-6.1-terra`/`medium`. The source agent files are the canonical per-role assignments. Portable
 workers carry no native frontmatter, so a portable manager cannot enforce a worker profile
 natively; instead each portable spawn site passes the tier's values for the harness that runs it,
 and the authorized first implementation spawns add a Fast tier line (see "Model tiers").
@@ -2157,16 +2160,17 @@ model, and effort. The current generated stems are
 `effective-flow-generic-implementer-fast`, `effective-flow-ui-implementer-fast`,
 `effective-flow-nodejs-implementer-fast`, `effective-flow-rust-implementer-fast`, and
 `effective-flow-generic-product-implementer-fast`. No `src/agents/*-fast.md` source exists. Codex
-also generates `-tier-mechanical` and `-tier-deep` TOML variants for the six standard roles. A
+also generates `-tier-mechanical` and `-tier-deep` TOML variants for the six standard roles and a
+`-tier-deep` variant for each of the five `deep-fast` implementers. A
 Codex role file's model and reasoning settings take precedence over matching spawn parameters,
 which keeps direct base-role invocation safe. The provider mappings live only in `build.mjs` and
 are validated before rendering. The current operational mapping is Claude `sonnet`/`medium` and Codex
-`gpt-5.6-luna`/`medium`; these aliases are replaceable build metadata, not part of project
+`gpt-6.1-terra`/`medium`; these aliases are replaceable build metadata, not part of project
 configuration or the durable representation decision.
 
 On the portable target the same token renders the routed worker contract "at the Fast tier", and
 the one spawn site its phase binds to renders a **Fast tier line** from
-`AGENT_PROFILE_MAPPINGS.fast` beside its Quality (`deep`) line. The orchestrator uses exactly one of
+`AGENT_PROFILE_MAPPINGS.fast` beside its Quality (`deep-fast`) line. The orchestrator uses exactly one of
 them per the packet's selected profile; the harness family and the qualification decide, at run
 time, whether Fast is allowed (see the protocol guide). A portable build is measured: the pilot
 fragments read `{{BUILD_TARGET}}` only for `installKind`. Build guards reject native metadata,
@@ -2178,17 +2182,18 @@ five Fast-capable implementers.
 
 Native builds also write `native-agent-inventory.json` beside each skill. Its `baseWorkers` list is
 identical across harnesses. Claude's `fastWorkers` and Codex's `fastWorkers` each list the five
-generated sidecars; Claude's `tierWorkers` is empty and Codex's lists twelve generated variants.
-`standardWorkers` lists the six standard base roles on both targets.
+generated sidecars; Claude's `tierWorkers` is empty and Codex's lists the seventeen generated
+variants. `standardWorkers` lists the six `standard` roles and `deepFastWorkers` the five
+`deep-fast` implementers on both targets.
 `scripts/native-agent-inventory.mjs validate <claude-inventory> <claude-agents-dir>
 <codex-inventory> <codex-agents-dir>` exposes the shared strict validation for the local installer.
 Success is silent; usage, read, schema, canonical-byte, or reconciliation failures produce one
 stable diagnostic on standard error and exit with status 1.
 
-New builds emit schema 2. The historical baseline utility may opt into schema-1 read compatibility
-explicitly; current installation and inventory validation remain schema-2 strict. Legacy reads do
-not authorize schema-1 generation or omit `standardWorkers` or `tierWorkers` from a current
-inventory.
+New builds emit schema 3. The historical baseline utility may opt into schema-1 and schema-2 read
+compatibility explicitly; current installation and inventory validation remain schema-3 strict.
+Legacy reads do not authorize schema-1 or schema-2 generation or omit `standardWorkers`,
+`tierWorkers` or `deepFastWorkers` from a current inventory.
 
 Portable tool references use the harness-neutral notation `effective-flow <tool>`. Its router
 also states the executable forms `/effective-flow` (Claude Code) and `$effective-flow` (Codex,
@@ -2241,7 +2246,7 @@ focus digest guard hashes the file without it. Any other edit to `src/tools/focu
 
 ## Model tiers
 
-Every spawn runs on a provider-neutral model tier: `mechanical`, `standard` or `deep`. Rationale
+Every spawn runs on a provider-neutral model tier: `mechanical`, `standard`, `deep-fast` or `deep`. Rationale
 and decisions: [Per-spawn model tiers](../adr/per-spawn-model-tiers.md). The mechanics are:
 
 The build also emits `scripts/model-selection-contract.json` in each target, derived from the
@@ -2301,21 +2306,23 @@ record; an `INVALID_*` error records `unverified`. A Fast
   `model`/`effort` and Codex `model`/`reasoning_effort` (frozen, next to `AGENT_PROFILE_MAPPINGS`,
   which keeps the Fast values). It is validated against the supported vocabularies before any
   rendering (see "Guards"). The current values are `mechanical` Claude `haiku`/`low` and Codex
-  `gpt-5.6-luna`/`low`, `standard` `sonnet`/`medium` and `gpt-5.6-luna`/`medium`, `deep`
-  `opus`/`high` and `gpt-6.1-sol`/`high`.
+  `gpt-6-luna`/`low`, `standard` `sonnet`/`medium` and `gpt-6.1-terra`/`medium`, `deep-fast`
+  `opus`/`medium` and `gpt-6.2-sol`/`medium`, `deep` `opus`/`high` and `gpt-6.2-sol`/`high`.
 - **Role default.** An agent's `tier:` is the single source of its native Claude and Codex model
   and effort. `{{MODEL_TIER_ROLE_DEFAULTS}}` renders the role table into `model-tiers` from the same
   field. `{{MODEL_TIER_ROLE_SELECTION}}` then renders the target-specific selection rule: Codex
-  chooses a generated mechanical/deep variant only for an allowed one-step move of a standard
-  role, returns to the base role for standard, and uses the base role for retries and corrections.
-  A mechanical variant is never a new retry default; deep roles have no tier variants. Named Codex
+  chooses a generated mechanical/deep variant only for an allowed move of a standard role and the
+  `-tier-deep` variant only for an eligible escalation of a `deep-fast` role, returns to the base
+  role for standard, and uses the base role for retries and corrections otherwise. A mechanical
+  variant is never a new retry default; deep roles have no tier variants. Named Codex
   roles must not be overridden with spawn model or effort parameters because the role file wins.
 - **Spawn sites.** `src/shared/model-tiers.md` holds the `## Spawn sites` table with the columns
   `Site | Spawn | Tier | Down | Panel`. `Site` is `` `<tool>/<id>` ``, `Spawn` a short description without
   placeholders, `Tier` one of `` `mechanical` ``, `` `standard` ``, `` `deep` `` or
-  `` `role:<agent>[,<agent>…]` `` (worker spawns resolve to the agents' `tier:`), and `Down`
-  `` `yes` `` or `` `no` ``. `no` marks a site whose one-step margin may not move down; a site
-  resolving only to `deep` must say `no`. A `standard` site with `Down: no` renders "no downward
+  `` `role:<agent>[,<agent>…]` `` (worker spawns resolve to the agents' `tier:`; a literal
+  `` `deep-fast` `` fails, so that tier is reachable only through a role), and `Down` `` `yes` `` or
+  `` `no` ``. `no` marks a site that may not move down; a site resolving only to `deep-fast` or
+  `deep` must say `no`. A `standard` site with `Down: no` renders "no downward
   move". `Panel` is `` `yes` `` or `` `no` ``; a `yes` site (today `backlog-audit/panel`) must be the
   literal `deep` tier with `Down: no`, and takes its model from the panel allowlist instead of the tier
   mapping. Differing role tiers at one site render one clause per role. At the two Fast-adopting
@@ -2340,15 +2347,21 @@ record; an `INVALID_*` error records `unverified`. A Fast
   directly before the site's `Model selection site:` line; a rendered Fast tier line anywhere else,
   in a native target or in a worker body fails the build. Native targets keep their Fast sidecars.
 - **Pilot identity.** The pilot protocol module is copied byte for byte and cannot import
-  `build.mjs`, so it carries the SHA-256 digest of the canonical `MODEL_TIER_MAPPINGS.deep`
-  (`PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY`). The build fails when it differs from the
-  digest it computes, so a change of the `deep` values needs a new protocol version and migration
-  ([protocol guide](model-tiering-pilot-protocol.md#quality-mapping-identity)). Every Fast-capable
-  implementer must declare `tier: deep`, the tier that identity binds.
+  `build.mjs`, so it carries the SHA-256 digest of the canonical `MODEL_TIER_MAPPINGS` `deep-fast`
+  and `deep` entries (`PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY`). The build fails when it
+  differs from the digest it computes, so a change of either tier's values needs a new protocol
+  version and migration ([protocol guide](model-tiering-pilot-protocol.md#quality-mapping-identity)).
+  Every Fast-capable implementer must declare `tier: deep-fast`, the Quality tier that identity
+  binds, and every Fast site must resolve to it.
 - **Baseline proof.** `scripts/compare-native-agent-baseline.mjs --base <commit>` no longer skips
-  a changed worker: `EXPECTED_NATIVE_DELTAS` allows only, in the ten `deep` workers, the Claude
-  `effort` change `xhigh` to `high` (`claude-deep-tier-effort`) and the Codex `model` change
-  `gpt-5.6-sol` to `gpt-6.1-sol` (`codex-deep-tier-model`), plus the delegation-mandate delta (the
+  a changed worker: `EXPECTED_NATIVE_DELTAS` allows only, in the five reviewer and resolver
+  workers, the Claude `effort` change `xhigh` to `high` (`claude-deep-tier-effort`) and the Codex
+  `model` change `gpt-5.6-sol` to `gpt-6.2-sol` (`codex-deep-tier-model`); in the five Quality
+  implementers, the Claude `effort` change `xhigh` to `medium` (`claude-deep-fast-tier-effort`), the
+  Codex `model` change `gpt-5.6-sol` to `gpt-6.2-sol` (`codex-deep-fast-tier-model`) and the Codex
+  reasoning change `high` to `medium` (`codex-deep-fast-tier-reasoning`); in the six standard
+  workers, the Codex `model` change `gpt-5.6-luna` to `gpt-6.1-terra` (`codex-standard-tier-model`);
+  plus the delegation-mandate delta (the
   tier sentence closing the worker-start bullet, plus the `model-tiers` pointer), the
   lean-orchestrator sentence, the conditional `subagent-progress` pointer and its exact replacement
   by the parent-only compact-checkpoint instruction, then that instruction's exact approved

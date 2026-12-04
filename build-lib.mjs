@@ -322,8 +322,9 @@ const CODEX_REASONING_EFFORT_LEVELS = new Set([
   'ultra',
 ]);
 const CODEX_MODEL_REASONING_EFFORTS = Object.freeze({
-  'gpt-6.1-sol': Object.freeze(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
-  'gpt-5.6-luna': Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']),
+  'gpt-6-luna': Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']),
+  'gpt-6.1-terra': Object.freeze(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+  'gpt-6.2-sol': Object.freeze(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
 });
 const AGENT_PROFILE_REF_RE = /\{\{AGENT_PROFILE:([^:}]+):([^}]+)\}\}/g;
 
@@ -386,13 +387,17 @@ export function validateAgentProfileMappings(mappings, { context } = {}) {
 
 // --- Model tiers (per-spawn model and reasoning effort) ---
 //
-// Three provider-neutral tiers name the model class a spawn runs on. Build metadata
+// Four provider-neutral tiers, ordered `mechanical < standard < deep-fast < deep`, name the model
+// class a spawn runs on. `deep-fast` is reachable only through a role default (`tier:`), never as a
+// literal spawn-site tier, and moves only to `deep` on an eligible escalation. Build metadata
 // (`MODEL_TIER_MAPPINGS` in build.mjs) maps each tier once to its Claude Code and Codex values; an
 // agent source declares only its default `tier:`, and every spawn instruction in `src/tools` or
 // `src/shared` carries a `<!-- spawn-site:<owner>/<id> -->` marker line whose site resolves through
 // the `## Spawn sites` table in `src/shared/model-tiers.md`. The build replaces each marker line
 // with that site's rendered tier line in the target's own form.
-export const MODEL_TIERS = Object.freeze(['mechanical', 'standard', 'deep']);
+export const MODEL_TIERS = Object.freeze(['mechanical', 'standard', 'deep-fast', 'deep']);
+// The tiers that never move down: `deep` never moves, and `deep-fast` moves only up to `deep`.
+const NO_DOWNWARD_MOVE_TIERS = Object.freeze(['deep-fast', 'deep']);
 export const CLAUDE_TIER_MODELS = Object.freeze(['haiku', 'sonnet', 'opus']);
 const MODEL_TIER_HARNESS_KEYS = Object.freeze({
   claude: Object.freeze(['model', 'effort']),
@@ -698,6 +703,11 @@ export function parseSpawnSiteTable(markdown, { agentTiers, context } = {}) {
       );
     }
     const tierValue = spawnSiteCode(tierCell, 'Tier', where);
+    if (tierValue === 'deep-fast') {
+      throw new Error(
+        `Spawn-site "${id}" names the literal tier \`deep-fast\` (in ${where}); it is reachable only through role:<agent>`,
+      );
+    }
     let clauses;
     if (MODEL_TIERS.includes(tierValue)) {
       clauses = [{ role: null, tier: tierValue }];
@@ -705,7 +715,7 @@ export function parseSpawnSiteTable(markdown, { agentTiers, context } = {}) {
       const roleMatch = tierValue.match(new RegExp(`^role:(${KEBAB}(?:,${KEBAB})*)$`));
       if (!roleMatch) {
         throw new Error(
-          `Unknown spawn-site tier "${tierValue}" for "${id}" (in ${where}); expected ${MODEL_TIERS.join(', ')} or role:<agent>[,<agent>…]`,
+          `Unknown spawn-site tier "${tierValue}" for "${id}" (in ${where}); expected ${MODEL_TIERS.filter((tier) => tier !== 'deep-fast').join(', ')} or role:<agent>[,<agent>…]`,
         );
       }
       const roles = roleMatch[1].split(',');
@@ -723,9 +733,9 @@ export function parseSpawnSiteTable(markdown, { agentTiers, context } = {}) {
     if (down !== 'yes' && down !== 'no') {
       throw new Error(`Spawn-site "${id}" Down must be \`yes\` or \`no\` (in ${where}): ${down}`);
     }
-    if (down === 'yes' && clauses.every(({ tier }) => tier === 'deep')) {
+    if (down === 'yes' && clauses.every(({ tier }) => NO_DOWNWARD_MOVE_TIERS.includes(tier))) {
       throw new Error(
-        `Spawn-site "${id}" resolves to tier "deep", which never moves down; its Down must be \`no\` (in ${where})`,
+        `Spawn-site "${id}" resolves to tier ${[...new Set(clauses.map(({ tier }) => `"${tier}"`))].join(' and ')}, which never moves down; its Down must be \`no\` (in ${where})`,
       );
     }
     const panel = spawnSiteCode(panelCell, 'Panel', where);
@@ -812,7 +822,7 @@ function panelValuesPhrase(harness, mappings, context) {
 // The shape of a rendered spawn-site line; the portable provider-name guard exempts inside it only
 // the exact two-harness values phrases rendered from the mappings.
 const RENDERED_SPAWN_SITE_LINE_RE =
-  /^[ \t]*Tier `[a-z]+`.* \(rules: `model-tiers`(?:, no downward move)?\)\.$/;
+  /^[ \t]*Tier `[a-z]+(?:-[a-z]+)*`.* \(rules: `model-tiers`(?:, no downward move)?\)\.$/;
 // The portable Fast tier line, rendered only beside the Quality line of an authorized first
 // implementation spawn. The provider-name guard identifies it by this name, never by its values.
 export const FAST_TIER_LINE_PREFIX = 'Fast tier: ';
@@ -971,7 +981,7 @@ export function renderModelTierDirectives(
     .replaceAll('{{MODEL_TIER_TABLE}}', () => renderModelTierTable(harness, mappings, { context }))
     .replaceAll('{{MODEL_TIER_ROLE_SELECTION}}', () =>
       harness === 'codex'
-        ? 'For a named native role, select its base sidecar at the role default. For an allowed move of a standard role, choose `effective-flow-<role>-tier-mechanical` or `effective-flow-<role>-tier-deep`; use the base role again for standard. These variants preserve the worker instructions and pin the selected tier. A variant retains its underlying base role for defaults and retry rules; a mechanical variant is never a new retry default. Never override a named role with spawn model or effort parameters: Codex loads the role configuration after those parameters and can silently replace them. Deep roles have no tier variants. Built-in/default spawns use the Harness values directly.'
+        ? 'For a named native role, select its base sidecar at the role default. For an allowed move of a standard role, choose `effective-flow-<role>-tier-mechanical` or `effective-flow-<role>-tier-deep`; use the base role again for standard. For an eligible escalation of a deep-fast role, choose `effective-flow-<role>-tier-deep`. These variants preserve the worker instructions and pin the selected tier. A variant retains its underlying base role for defaults and retry rules; a mechanical variant is never a new retry default. Never override a named role with spawn model or effort parameters: Codex loads the role configuration after those parameters and can silently replace them. Deep roles have no tier variants. Built-in/default spawns use the Harness values directly.'
         : 'Pass the Harness values directly on the spawn.',
     );
 }
@@ -1072,7 +1082,16 @@ const NATIVE_AGENT_INVENTORY_KEYS = Object.freeze([
   'fastWorkers',
   'tierWorkers',
   'standardWorkers',
+  'deepFastWorkers',
 ]);
+// The keys of each accepted schema version, in canonical order. Schema 1 and 2 are accepted only as
+// a legacy baseline (`allowLegacy`); a fresh build writes schema 3.
+const NATIVE_AGENT_INVENTORY_SCHEMA_KEYS = Object.freeze({
+  1: NATIVE_AGENT_INVENTORY_KEYS.slice(0, 4),
+  2: NATIVE_AGENT_INVENTORY_KEYS.slice(0, 6),
+  3: NATIVE_AGENT_INVENTORY_KEYS,
+});
+export const NATIVE_AGENT_INVENTORY_SCHEMA_VERSION = 3;
 const NATIVE_AGENT_STEM_RE = /^effective-flow-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function assertCanonicalStringArray(value, label, context) {
@@ -1100,9 +1119,10 @@ function canonicalNativeAgentInventory(inventory) {
       harness: inventory.harness,
       baseWorkers: inventory.baseWorkers,
       fastWorkers: inventory.fastWorkers,
-      ...(inventory.schemaVersion === 2
+      ...(inventory.schemaVersion >= 2
         ? { tierWorkers: inventory.tierWorkers, standardWorkers: inventory.standardWorkers }
         : {}),
+      ...(inventory.schemaVersion >= 3 ? { deepFastWorkers: inventory.deepFastWorkers } : {}),
     },
     null,
     2,
@@ -1123,10 +1143,10 @@ export function parseNativeAgentInventory(content, { context, allowLegacy = fals
   }
   assertPlainObject(inventory, 'Native agent inventory', context);
   const keys = Object.keys(inventory);
-  const expectedKeys =
-    allowLegacy && inventory.schemaVersion === 1
-      ? NATIVE_AGENT_INVENTORY_KEYS.slice(0, -2)
-      : NATIVE_AGENT_INVENTORY_KEYS;
+  const legacy = allowLegacy && (inventory.schemaVersion === 1 || inventory.schemaVersion === 2);
+  const expectedKeys = legacy
+    ? NATIVE_AGENT_INVENTORY_SCHEMA_KEYS[inventory.schemaVersion]
+    : NATIVE_AGENT_INVENTORY_KEYS;
   if (
     keys.length !== expectedKeys.length ||
     keys.some((key, index) => key !== expectedKeys[index])
@@ -1135,8 +1155,10 @@ export function parseNativeAgentInventory(content, { context, allowLegacy = fals
       `Native agent inventory keys must be exactly ${expectedKeys.join(', ')} in canonical order${contextSuffix(context)}`,
     );
   }
-  if (inventory.schemaVersion !== 2 && !(allowLegacy && inventory.schemaVersion === 1)) {
-    throw new Error(`Native agent inventory schemaVersion must be 2${contextSuffix(context)}`);
+  if (inventory.schemaVersion !== NATIVE_AGENT_INVENTORY_SCHEMA_VERSION && !legacy) {
+    throw new Error(
+      `Native agent inventory schemaVersion must be ${NATIVE_AGENT_INVENTORY_SCHEMA_VERSION}${contextSuffix(context)}`,
+    );
   }
   if (!['claude', 'codex'].includes(inventory.harness)) {
     throw new Error(
@@ -1145,12 +1167,25 @@ export function parseNativeAgentInventory(content, { context, allowLegacy = fals
   }
   assertCanonicalStringArray(inventory.baseWorkers, 'Native baseWorkers', context);
   assertCanonicalStringArray(inventory.fastWorkers, 'Native fastWorkers', context);
-  if (inventory.schemaVersion === 2) {
+  if (inventory.schemaVersion >= 2) {
     assertCanonicalStringArray(inventory.tierWorkers, 'Native tierWorkers', context);
     assertCanonicalStringArray(inventory.standardWorkers, 'Native standardWorkers', context);
     if (inventory.standardWorkers.some((worker) => !inventory.baseWorkers.includes(worker))) {
       throw new Error(
         `Native standardWorkers must be declared base workers${contextSuffix(context)}`,
+      );
+    }
+  }
+  if (inventory.schemaVersion >= 3) {
+    assertCanonicalStringArray(inventory.deepFastWorkers, 'Native deepFastWorkers', context);
+    if (inventory.deepFastWorkers.some((worker) => !inventory.baseWorkers.includes(worker))) {
+      throw new Error(
+        `Native deepFastWorkers must be declared base workers${contextSuffix(context)}`,
+      );
+    }
+    if (inventory.deepFastWorkers.some((worker) => inventory.standardWorkers.includes(worker))) {
+      throw new Error(
+        `Native standardWorkers and deepFastWorkers must be disjoint${contextSuffix(context)}`,
       );
     }
   }
@@ -1257,13 +1292,24 @@ export function reconcileNativeAgentInventories(
       `Native agent inventories disagree on standardWorkers${contextSuffix(context)}`,
     );
   }
-  const standardWorkers = codexInventory.standardWorkers;
-  const expectedTierWorkers = standardWorkers
-    .flatMap((name) => [`${name}-tier-mechanical`, `${name}-tier-deep`])
-    .sort();
+  if (
+    JSON.stringify(claudeInventory.deepFastWorkers) !==
+    JSON.stringify(codexInventory.deepFastWorkers)
+  ) {
+    throw new Error(
+      `Native agent inventories disagree on deepFastWorkers${contextSuffix(context)}`,
+    );
+  }
+  const expectedTierWorkers = [
+    ...codexInventory.standardWorkers.flatMap((name) => [
+      `${name}-tier-mechanical`,
+      `${name}-tier-deep`,
+    ]),
+    ...codexInventory.deepFastWorkers.map((name) => `${name}-tier-deep`),
+  ].sort();
   if (JSON.stringify(codexInventory.tierWorkers) !== JSON.stringify(expectedTierWorkers)) {
     throw new Error(
-      `Codex tierWorkers must exactly match standard role variants${contextSuffix(context)}`,
+      `Codex tierWorkers must exactly match standard and deep-fast role variants${contextSuffix(context)}`,
     );
   }
 

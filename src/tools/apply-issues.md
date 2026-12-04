@@ -465,6 +465,7 @@ Report to the user:
 - created PRs with URL
 - skipped issues (`effective-flow-needs-planning`) with the reason each one was not implementable
 - container entries retained for post-merge reconciliation, if containers were processed
+- the sum of the delegated runs' `deep-fast` → `deep` escalation counts with reasons (`model-tiers`)
 - on T3 Code, each pull-request link that failed, or was not made because the target PR is not
   open or not of this repository, in one line, which does not fail the run
 

@@ -174,6 +174,19 @@ function sourceWorkers() {
     .sort();
 }
 
+function sourceWorkersOfTier(tier) {
+  return readdirSync(join(ROOT_DIR, 'src', 'agents'))
+    .filter(
+      (name) =>
+        name.endsWith('.md') &&
+        new RegExp(`^tier: ${tier}$`, 'm').test(
+          readFileSync(join(ROOT_DIR, 'src', 'agents', name), 'utf8'),
+        ),
+    )
+    .map((name) => `${AGENT_PREFIX}${basename(name, '.md')}`)
+    .sort();
+}
+
 function assertSameMembers(actual, expected, label) {
   const left = [...actual].sort();
   const right = [...expected].sort();
@@ -697,6 +710,15 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
   });
   assertSameMembers(claudeInventory.baseWorkers, workers, 'Claude inventory base workers');
   assertSameMembers(codexInventory.baseWorkers, workers, 'Codex inventory base workers');
+  // Schema 3: both inventories list exactly the source agents declaring `tier: deep-fast`, and the
+  // Codex inventory carries one `-tier-deep` escalation sidecar for each of them.
+  const deepFastWorkers = sourceWorkersOfTier('deep-fast');
+  assertSameMembers(claudeInventory.deepFastWorkers, deepFastWorkers, 'Claude deepFastWorkers');
+  assertSameMembers(codexInventory.deepFastWorkers, deepFastWorkers, 'Codex deepFastWorkers');
+  for (const worker of deepFastWorkers) {
+    if (!codexInventory.tierWorkers.includes(`${worker}-tier-deep`))
+      fail(`Codex inventory lacks the deep escalation sidecar of ${worker}`);
+  }
 
   assertSameMembers(
     readdirSync(claudeAgents).filter((name) => name.endsWith('.md')),

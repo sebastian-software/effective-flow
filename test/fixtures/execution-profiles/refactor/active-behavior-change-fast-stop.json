@@ -51,7 +51,8 @@
       "packets": [
         {
           "fallback": "new-decision",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         }
       ]
     },

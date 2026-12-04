@@ -801,6 +801,7 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
     assignment = 'Review the actual source independently.',
     read = null,
     native = true,
+    agentRole = 'effective-flow-nodejs-reviewer',
   } = {}) {
     const parentExtra = [
       user('Run the actual workflow.'),
@@ -835,7 +836,7 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
       ...(native
         ? {
             source: {
-              subagent: { thread_spawn: { agent_role: 'effective-flow-nodejs-reviewer' } },
+              subagent: { thread_spawn: { agent_role: agentRole } },
             },
           }
         : {}),
@@ -881,6 +882,20 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
   assert.equal(
     observe({ ...portableArgs, read: 'workers/effective-flow-nodejs-reviewer.md' }).role,
     'unclassified',
+  );
+  // An escalated Codex implementer runs on its generated `-tier-deep` variant and keeps its role.
+  const variant = 'effective-flow-nodejs-implementer-tier-deep',
+    variantBody = readFileSync(resolve(nativeSkill, '../agents', variant + '.toml'), 'utf8').match(
+      /developer_instructions = '''\n([\s\S]*?)\n'''/,
+    )?.[1];
+  assert.ok(variantBody?.includes('\n'));
+  assert.equal(
+    observe({
+      instructions: variantBody,
+      agentRole: variant,
+      assignment: 'Implement the approved packet.',
+    }).role,
+    'implementer',
   );
 });
 
@@ -2051,12 +2066,13 @@ test('Claude native registration preserves exact generated models/efforts and re
     resolve(skill, 'native-agent-inventory.json'),
     JSON.stringify(
       {
-        schemaVersion: 2,
+        schemaVersion: 3,
         harness: 'claude',
         baseWorkers: ['effective-flow-nodejs-implementer'],
         fastWorkers: [name],
         tierWorkers: [],
         standardWorkers: [],
+        deepFastWorkers: ['effective-flow-nodejs-implementer'],
       },
       null,
       2,
@@ -2800,21 +2816,26 @@ test('observed immutable const exec alias emits only its literal actual result, 
   );
 });
 
-// Native evidence must bind all schema-2 role variants without admitting unmeasured sidecars.
+// Native evidence must bind all schema-3 role variants without admitting unmeasured sidecars.
 import { nativeWorkerNames } from '../evals/build-context/_scaffold/native-workers.mjs';
-test('native evidence registers schema-2 base, Fast and tier roles and rejects stale or extra inventories', (t) => {
+test('native evidence registers schema-3 base, Fast and tier roles and rejects stale or extra inventories', (t) => {
   const root = temporary(t),
     skill = resolve(root, 'skill'),
     agents = resolve(root, 'agents');
   mkdirSync(skill);
   mkdirSync(agents);
   const inventory = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     harness: 'codex',
     baseWorkers: ['effective-flow-alpha', 'effective-flow-beta'],
     fastWorkers: ['effective-flow-alpha-fast'],
-    tierWorkers: ['effective-flow-beta-tier-deep', 'effective-flow-beta-tier-mechanical'],
+    tierWorkers: [
+      'effective-flow-alpha-tier-deep',
+      'effective-flow-beta-tier-deep',
+      'effective-flow-beta-tier-mechanical',
+    ],
     standardWorkers: ['effective-flow-beta'],
+    deepFastWorkers: ['effective-flow-alpha'],
   };
   const save = (value) =>
     writeFileSync(
@@ -2829,6 +2850,9 @@ test('native evidence registers schema-2 base, Fast and tier roles and rejects s
   assert.throws(() => nativeWorkerNames(skill, 'claude'), /harness differs/);
   save({ ...inventory, schemaVersion: 1 });
   assert.throws(() => nativeWorkerNames(skill, 'codex'), /schemaVersion/);
+  const { deepFastWorkers: _deepFast, ...schemaTwo } = inventory;
+  save({ ...schemaTwo, schemaVersion: 2 });
+  assert.throws(() => nativeWorkerNames(skill, 'codex'), /keys must be exactly/);
   save(inventory);
   writeFileSync(resolve(agents, 'effective-flow-extra.toml'), 'unmeasured');
   assert.throws(() => nativeWorkerNames(skill, 'codex'), /membership differs/);

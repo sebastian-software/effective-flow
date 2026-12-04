@@ -169,7 +169,7 @@ const refConfig = {
 const profileMappings = {
   fast: {
     claude: { model: 'sonnet', effort: 'medium' },
-    codex: { model: 'gpt-5.6-luna', reasoning_effort: 'medium' },
+    codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
   },
 };
 
@@ -297,7 +297,7 @@ test('normalizeClaudeEffort rejects unsupported, whitespace, and case-variant va
 test('Codex profile mappings accept only supported model/reasoning pairs', () => {
   assert.equal(
     normalizeCodexReasoningEffort(
-      'gpt-5.6-luna',
+      'gpt-6.1-terra',
       'medium',
       'nodejs-implementer',
       'profile fixture',
@@ -306,18 +306,13 @@ test('Codex profile mappings accept only supported model/reasoning pairs', () =>
   );
   assert.throws(
     () =>
-      normalizeCodexReasoningEffort(
-        'gpt-5.6-luna',
-        'ultra',
-        'nodejs-implementer',
-        'profile fixture',
-      ),
+      normalizeCodexReasoningEffort('gpt-6-luna', 'ultra', 'nodejs-implementer', 'profile fixture'),
     /Unsupported Codex model\/reasoning combination.*profile fixture/,
   );
   assert.throws(
     () =>
       normalizeCodexReasoningEffort(
-        'gpt-5.6-luna',
+        'gpt-6.1-terra',
         'Medium',
         'nodejs-implementer',
         'profile fixture',
@@ -357,7 +352,7 @@ test('validateAgentProfileMappings rejects incomplete, extra, or malformed mappi
       {
         fast: {
           ...profileMappings.fast,
-          codex: { model: 'gpt-5.6-luna', reasoning_effort: 'ultra' },
+          codex: { model: 'gpt-6-luna', reasoning_effort: 'ultra' },
         },
       },
       /Unsupported Codex model\/reasoning combination/,
@@ -7323,10 +7318,64 @@ function tierMappings(mutate = (mappings) => mappings) {
   return mutate(structuredClone(MODEL_TIER_MAPPINGS));
 }
 
-test('the declared model-tier mapping is valid and covers exactly the three tiers', () => {
+test('the declared model-tier mapping is valid and covers exactly the four tiers in scale order', () => {
   assert.equal(validateModelTierMappings(MODEL_TIER_MAPPINGS), MODEL_TIER_MAPPINGS);
   assert.deepEqual(Object.keys(MODEL_TIER_MAPPINGS), [...MODEL_TIERS]);
-  assert.deepEqual(MODEL_TIERS, ['mechanical', 'standard', 'deep']);
+  assert.deepEqual(MODEL_TIERS, ['mechanical', 'standard', 'deep-fast', 'deep']);
+});
+
+// Invariant: the tier values are the approved per-harness mapping. `deep-fast` and `deep` share
+// their model and differ only in effort, and every Codex model is one of the three current ones.
+test('the declared model-tier mapping carries the approved harness values', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(MODEL_TIER_MAPPINGS)), {
+    mechanical: {
+      claude: { model: 'haiku', effort: 'low' },
+      codex: { model: 'gpt-6-luna', reasoning_effort: 'low' },
+    },
+    standard: {
+      claude: { model: 'sonnet', effort: 'medium' },
+      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
+    },
+    'deep-fast': {
+      claude: { model: 'opus', effort: 'medium' },
+      codex: { model: 'gpt-6.2-sol', reasoning_effort: 'medium' },
+    },
+    deep: {
+      claude: { model: 'opus', effort: 'high' },
+      codex: { model: 'gpt-6.2-sol', reasoning_effort: 'high' },
+    },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(AGENT_PROFILE_MAPPINGS)), {
+    fast: {
+      claude: { model: 'sonnet', effort: 'medium' },
+      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
+    },
+  });
+});
+
+// Invariant: the Codex allowlist names exactly the models in use with the efforts the host catalog
+// offers; a retired model is rejected for every effort.
+test('the Codex model/reasoning allowlist covers exactly the current models', () => {
+  for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol']) {
+      assert.equal(normalizeCodexReasoningEffort(model, effort, 'fixture'), effort);
+    }
+  }
+  for (const model of ['gpt-6.1-terra', 'gpt-6.2-sol']) {
+    assert.equal(normalizeCodexReasoningEffort(model, 'ultra', 'fixture'), 'ultra');
+  }
+  assert.throws(
+    () => normalizeCodexReasoningEffort('gpt-6-luna', 'ultra', 'fixture'),
+    /Unsupported Codex model\/reasoning combination/,
+  );
+  for (const model of ['gpt-5.6-luna', 'gpt-6.1-sol']) {
+    for (const effort of ['low', 'medium', 'high']) {
+      assert.throws(
+        () => normalizeCodexReasoningEffort(model, effort, 'fixture'),
+        /Unsupported Codex model\/reasoning combination/,
+      );
+    }
+  }
 });
 
 test('validateModelTierMappings rejects a missing tier', () => {
@@ -7399,7 +7448,7 @@ test('validateModelTierMappings rejects a missing or extra per-harness value key
 });
 
 test('validateModelTierMappings rejects a Claude model outside haiku, sonnet and opus', () => {
-  for (const model of ['claude-opus-5-5', 'Opus', 'gpt-6.1-sol', '']) {
+  for (const model of ['claude-opus-5-5', 'Opus', 'gpt-6.2-sol', '']) {
     assert.throws(
       () =>
         validateModelTierMappings(
@@ -7432,11 +7481,11 @@ test('validateModelTierMappings rejects a Codex model/effort pair outside the su
     () =>
       validateModelTierMappings(
         tierMappings((m) => {
-          m.standard.codex.reasoning_effort = 'ultra';
+          m.mechanical.codex.reasoning_effort = 'ultra';
           return m;
         }),
       ),
-    /Unsupported Codex model\/reasoning combination for model tier "standard": gpt-5\.6-luna\/ultra/,
+    /Unsupported Codex model\/reasoning combination for model tier "mechanical": gpt-6-luna\/ultra/,
   );
   assert.throws(
     () =>
@@ -7474,7 +7523,7 @@ test('resolveAgentTier rejects a missing tier', () => {
 test('resolveAgentTier rejects an unknown tier', () => {
   assert.throws(
     () => resolveAgentTier(tierFrontmatter(['tier: premium']), { agentName: 'a' }),
-    /Unknown tier "premium" for agent "a".*expected one of: mechanical, standard, deep/,
+    /Unknown tier "premium" for agent "a".*expected one of: mechanical, standard, deep-fast, deep/,
   );
 });
 
@@ -7505,14 +7554,16 @@ test('every checked-in agent declares the planned default tier', () => {
     deep: [
       'acceptance-reviewer',
       'frontend-reviewer',
-      'generic-implementer',
-      'generic-product-implementer',
       'generic-product-reviewer',
       'merge-conflict-resolver',
-      'nodejs-implementer',
       'nodejs-reviewer',
-      'rust-implementer',
       'rust-reviewer',
+    ],
+    'deep-fast': [
+      'generic-implementer',
+      'generic-product-implementer',
+      'nodejs-implementer',
+      'rust-implementer',
       'ui-implementer',
     ],
     standard: [
@@ -7524,7 +7575,7 @@ test('every checked-in agent declares the planned default tier', () => {
       'test-writer',
     ],
   };
-  const actual = { deep: [], standard: [] };
+  const actual = { deep: [], 'deep-fast': [], standard: [] };
   for (const name of checkedInAgentNames) {
     const source = readFileSync(new URL(`../src/agents/${name}.md`, import.meta.url), 'utf8');
     const tier = resolveAgentTier(extractFrontmatter(source), { agentName: name });
@@ -7597,7 +7648,8 @@ test('collectSpawnSiteMarkers rejects a marker inside a fenced block', () => {
 const spawnAgentTiers = new Map([
   ['code-validator', 'standard'],
   ['test-writer', 'standard'],
-  ['nodejs-implementer', 'deep'],
+  ['nodejs-implementer', 'deep-fast'],
+  ['nodejs-reviewer', 'deep'],
 ]);
 
 function spawnTable(rows, { header = '| Site | Spawn | Tier | Down | Panel |' } = {}) {
@@ -7661,7 +7713,7 @@ test('parseSpawnSiteTable resolves literal tiers and role tiers in table order',
         id: 'build/mixed',
         spawn: 'Implementer then validator',
         clauses: [
-          { role: 'nodejs-implementer', tier: 'deep' },
+          { role: 'nodejs-implementer', tier: 'deep-fast' },
           { role: 'code-validator', tier: 'standard' },
         ],
         downAllowed: true,
@@ -7747,12 +7799,41 @@ test('parseSpawnSiteTable rejects a malformed Down value and a deep site that ma
     /resolves to tier "deep", which never moves down/,
   );
   assert.throws(
+    () => parseSites(['| `build/review` | Reviewer | `role:nodejs-reviewer` | `yes` | `no` |']),
+    /resolves to tier "deep", which never moves down/,
+  );
+  // A `deep-fast` role moves only up to `deep`, so its site may never move down either.
+  assert.throws(
     () =>
       parseSites([
         '| `build/implement` | Implementer | `role:nodejs-implementer` | `yes` | `no` |',
       ]),
-    /resolves to tier "deep", which never moves down/,
+    /resolves to tier "deep-fast", which never moves down/,
   );
+  assert.throws(
+    () =>
+      parseSites([
+        '| `build/pair` | Implementer and reviewer | `role:nodejs-implementer,nodejs-reviewer` | `yes` | `no` |',
+      ]),
+    /resolves to tier "deep-fast" and "deep", which never moves down/,
+  );
+});
+
+// Invariant: `deep-fast` is reachable only through a role default, never as a literal site tier.
+test('parseSpawnSiteTable rejects a literal deep-fast tier', () => {
+  assert.throws(
+    () => parseSites(['| `build/implement` | Implementer | `deep-fast` | `no` | `no` |']),
+    /names the literal tier `deep-fast`.*reachable only through role:<agent>/,
+  );
+  const [site] = parseSites([
+    '| `build/implement` | Implementer | `role:nodejs-implementer` | `no` | `no` |',
+  ]);
+  assert.deepEqual(site.clauses, [{ role: 'nodejs-implementer', tier: 'deep-fast' }]);
+  for (const harness of ['claude', 'portable']) {
+    const line = renderSpawnSiteLine(site, harness, { mappings: MODEL_TIER_MAPPINGS });
+    assert.match(line, /^Tier `deep-fast`: /);
+    assert.deepEqual(findRenderedSpawnSiteLines(line), [1], harness);
+  }
 });
 
 // Invariant: only a literal `deep`, `Down: no` site may be a panel site, and its rendered line
@@ -7795,7 +7876,7 @@ test('validatePanelModelAllowlist requires both harnesses and rejects the primar
     /equals the claude deep model/,
   );
   assert.throws(
-    () => validatePanelModelAllowlist({ claude: [], codex: ['gpt-6.1-sol'] }, MODEL_TIER_MAPPINGS),
+    () => validatePanelModelAllowlist({ claude: [], codex: ['gpt-6.2-sol'] }, MODEL_TIER_MAPPINGS),
     /equals the codex deep model/,
   );
   assert.throws(
@@ -7928,11 +8009,11 @@ test('renderSpawnSiteLine renders the target form for a standard site', () => {
   );
   assert.equal(
     renderSite(row, 'codex'),
-    'Tier `standard`: pass `model: gpt-5.6-luna` and `reasoning_effort: medium` on the spawn (rules: `model-tiers`).',
+    'Tier `standard`: pass `model: gpt-6.1-terra` and `reasoning_effort: medium` on the spawn (rules: `model-tiers`).',
   );
   assert.equal(
     renderSite(row, 'portable'),
-    'Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).',
+    'Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).',
   );
 });
 
@@ -7943,7 +8024,7 @@ test('renderSpawnSiteLine flags a Down: no standard site and never a deep or mec
   );
   assert.equal(
     renderSite('| `build/plan-review` | Plan review | `deep` | `no` | `no` |', 'codex'),
-    'Tier `deep`: pass `model: gpt-6.1-sol` and `reasoning_effort: high` on the spawn (rules: `model-tiers`).',
+    'Tier `deep`: pass `model: gpt-6.2-sol` and `reasoning_effort: high` on the spawn (rules: `model-tiers`).',
   );
   assert.equal(
     renderSite('| `cleanup/scan` | Scan | `mechanical` | `no` | `no` |', 'claude'),
@@ -7962,16 +8043,16 @@ test('renderSpawnSiteLine renders several roles of one tier once and differing t
   const mixed = '| `build/mixed` | Both | `role:nodejs-implementer,code-validator` | `no` | `no` |';
   assert.equal(
     renderSite(mixed, 'claude'),
-    'Tier `deep` for {{AGENT:nodejs-implementer}}: pass `model: opus` and `effort: high` on the Agent tool. ' +
+    'Tier `deep-fast` for {{AGENT:nodejs-implementer}}: pass `model: opus` and `effort: medium` on the Agent tool. ' +
       'Tier `standard` for {{AGENT:code-validator}}: pass `model: sonnet` and `effort: medium` on the Agent tool ' +
       '(rules: `model-tiers`, no downward move).',
   );
   assert.equal(
     renderSite(mixed, 'portable'),
-    'Tier `deep` for {{AGENT:nodejs-implementer}}: Claude Code Agent tool `model: opus`, `effort: high`; ' +
-      'Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high`. ' +
+    'Tier `deep-fast` for {{AGENT:nodejs-implementer}}: Claude Code Agent tool `model: opus`, `effort: medium`; ' +
+      'Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium`. ' +
       'Tier `standard` for {{AGENT:code-validator}}: Claude Code Agent tool `model: sonnet`, `effort: medium`; ' +
-      'Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).',
+      'Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).',
   );
 });
 
@@ -8010,7 +8091,8 @@ test('the generated model-tiers parts render role defaults and the per-target ha
       '| Role | Tier |',
       '| ---- | ---- |',
       '| `code-validator` | `standard` |',
-      '| `nodejs-implementer` | `deep` |',
+      '| `nodejs-implementer` | `deep-fast` |',
+      '| `nodejs-reviewer` | `deep` |',
       '| `test-writer` | `standard` |',
     ].join('\n'),
   );
@@ -8022,6 +8104,7 @@ test('the generated model-tiers parts render role defaults and the per-target ha
       '| ---- | ---- |',
       '| `mechanical` | `model: haiku`, `effort: low` |',
       '| `standard` | `model: sonnet`, `effort: medium` |',
+      '| `deep-fast` | `model: opus`, `effort: medium` |',
       '| `deep` | `model: opus`, `effort: high` |',
       MODEL_TIER_TABLE_END,
     ].join('\n'),
@@ -8032,9 +8115,10 @@ test('the generated model-tiers parts render role defaults and the per-target ha
       MODEL_TIER_TABLE_START,
       '| Tier | Codex spawn |',
       '| ---- | ---- |',
-      '| `mechanical` | `model: gpt-5.6-luna`, `reasoning_effort: low` |',
-      '| `standard` | `model: gpt-5.6-luna`, `reasoning_effort: medium` |',
-      '| `deep` | `model: gpt-6.1-sol`, `reasoning_effort: high` |',
+      '| `mechanical` | `model: gpt-6-luna`, `reasoning_effort: low` |',
+      '| `standard` | `model: gpt-6.1-terra`, `reasoning_effort: medium` |',
+      '| `deep-fast` | `model: gpt-6.2-sol`, `reasoning_effort: medium` |',
+      '| `deep` | `model: gpt-6.2-sol`, `reasoning_effort: high` |',
       MODEL_TIER_TABLE_END,
     ].join('\n'),
   );
@@ -8044,9 +8128,10 @@ test('the generated model-tiers parts render role defaults and the per-target ha
       MODEL_TIER_TABLE_START,
       '| Tier | Claude Code Agent tool | Codex spawn |',
       '| ---- | ---- | ---- |',
-      '| `mechanical` | `model: haiku`, `effort: low` | `model: gpt-5.6-luna`, `reasoning_effort: low` |',
-      '| `standard` | `model: sonnet`, `effort: medium` | `model: gpt-5.6-luna`, `reasoning_effort: medium` |',
-      '| `deep` | `model: opus`, `effort: high` | `model: gpt-6.1-sol`, `reasoning_effort: high` |',
+      '| `mechanical` | `model: haiku`, `effort: low` | `model: gpt-6-luna`, `reasoning_effort: low` |',
+      '| `standard` | `model: sonnet`, `effort: medium` | `model: gpt-6.1-terra`, `reasoning_effort: medium` |',
+      '| `deep-fast` | `model: opus`, `effort: medium` | `model: gpt-6.2-sol`, `reasoning_effort: medium` |',
+      '| `deep` | `model: opus`, `effort: high` | `model: gpt-6.2-sol`, `reasoning_effort: high` |',
       MODEL_TIER_TABLE_END,
     ].join('\n'),
   );
@@ -8056,7 +8141,7 @@ test('the generated model-tiers parts render role defaults and the per-target ha
     { sites: new Map(), mappings: MODEL_TIER_MAPPINGS, agentTiers: spawnAgentTiers },
   );
   assert.doesNotMatch(rendered, /\{\{MODEL_TIER_/);
-  assert.match(rendered, /\| `nodejs-implementer` \| `deep` \|/);
+  assert.match(rendered, /\| `nodejs-implementer` \| `deep-fast` \|/);
   assert.doesNotMatch(rendered, /\b(?:haiku|sonnet|opus)\b/);
 });
 
@@ -8064,7 +8149,7 @@ test('the generated model-tiers parts render role defaults and the per-target ha
 // marked harness table and the two-harness values of a rendered spawn-site line); anywhere else,
 // and in any native target for the other provider, they are findings.
 
-const PROVIDER_NAMES = ['haiku', 'sonnet', 'opus', 'gpt-5.6-luna', 'gpt-6.1-sol'];
+const PROVIDER_NAMES = ['haiku', 'sonnet', 'opus', 'gpt-6.1-terra', 'gpt-6.2-sol'];
 const GENERATED = {
   modelNames: PROVIDER_NAMES,
   allowGenerated: true,
@@ -8080,9 +8165,9 @@ test('findProviderModelNames exempts only build-generated tier text in portable 
   ].join('\n');
   assert.deepEqual(findProviderModelNames(generated, GENERATED), []);
   assert.ok(findProviderModelNames(generated, { modelNames: PROVIDER_NAMES }).length > 0);
-  assert.deepEqual(findProviderModelNames('Prefer Sonnet here.\nUse gpt-6.1-sol.', GENERATED), [
+  assert.deepEqual(findProviderModelNames('Prefer Sonnet here.\nUse gpt-6.2-sol.', GENERATED), [
     { line: 1, name: 'Sonnet' },
-    { line: 2, name: 'gpt-6.1-sol' },
+    { line: 2, name: 'gpt-6.2-sol' },
   ]);
   assert.deepEqual(findProviderModelNames(site.replace('(rules:', 'or opus (rules:'), GENERATED), [
     { line: 1, name: 'opus' },
@@ -8090,12 +8175,12 @@ test('findProviderModelNames exempts only build-generated tier text in portable 
   // A hand-written line in the rendered shape whose values are no mapped pair is still caught.
   assert.deepEqual(
     findProviderModelNames(
-      'Tier `deep`: Claude Code Agent tool `model: sonnet`, `effort: high`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: high` (rules: `model-tiers`).',
+      'Tier `deep`: Claude Code Agent tool `model: sonnet`, `effort: high`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: high` (rules: `model-tiers`).',
       GENERATED,
     ),
     [
       { line: 1, name: 'sonnet' },
-      { line: 1, name: 'gpt-5.6-luna' },
+      { line: 1, name: 'gpt-6.1-terra' },
     ],
   );
   // Inside the markers only an exact rendered table line is exempt.
@@ -8133,7 +8218,7 @@ test('findProviderModelNames rejects an unbalanced generated-table marker', () =
 const FAST_PROFILE_MAPPINGS = Object.freeze({
   fast: Object.freeze({
     claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),
-    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' }),
+    codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'medium' }),
   }),
 });
 
@@ -8156,7 +8241,7 @@ test('renderSpawnSiteMarkers adds the Fast tier line only at portable Fast sites
   assert.equal(portable[1], `   ${renderFastTierLine(FAST_PROFILE_MAPPINGS)}`);
   assert.equal(
     portable[1],
-    '   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `execution-profiles`).',
+    '   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `execution-profiles`).',
   );
   assert.match(portable[2], /Model selection site: `build\/impl`/);
   assert.deepEqual(findRenderedFastTierLines(portable.join('\n')), [2]);
@@ -8180,7 +8265,7 @@ test('findProviderModelNames exempts the Fast tier line by name, not by tier equ
   const distinct = {
     fast: {
       claude: { model: 'haiku', effort: 'high' },
-      codex: { model: 'gpt-5.6-luna', reasoning_effort: 'high' },
+      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'high' },
     },
   };
   assert.deepEqual(

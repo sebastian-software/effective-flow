@@ -18,9 +18,18 @@ function inventory(
     fastWorkers = [],
     tierWorkers = [],
     standardWorkers = [],
+    deepFastWorkers = [],
   } = {},
 ) {
-  return { schemaVersion: 2, harness, baseWorkers, fastWorkers, tierWorkers, standardWorkers };
+  return {
+    schemaVersion: 3,
+    harness,
+    baseWorkers,
+    fastWorkers,
+    tierWorkers,
+    standardWorkers,
+    deepFastWorkers,
+  };
 }
 
 function canonical(value) {
@@ -85,7 +94,7 @@ function runCli(fixture, args) {
   );
 }
 
-test('parseNativeAgentInventory accepts only the canonical schema-2 bytes', () => {
+test('parseNativeAgentInventory accepts only the canonical schema-3 bytes', () => {
   const expected = inventory('claude', {
     baseWorkers: ['effective-flow-alpha', 'effective-flow-beta'],
     fastWorkers: ['effective-flow-alpha-fast'],
@@ -94,7 +103,8 @@ test('parseNativeAgentInventory accepts only the canonical schema-2 bytes', () =
   assert.deepEqual(parseNativeAgentInventory(Buffer.from(canonical(expected))), expected);
 
   for (const [content, diagnostic] of [
-    [canonical({ ...expected, schemaVersion: 1 }), /schemaVersion must be 2/],
+    [canonical({ ...expected, schemaVersion: 1 }), /schemaVersion must be 3/],
+    [canonical({ ...expected, schemaVersion: 2 }), /schemaVersion must be 3/],
     [canonical({ ...expected, extra: true }), /keys must be exactly/],
     [
       canonical({
@@ -104,6 +114,7 @@ test('parseNativeAgentInventory accepts only the canonical schema-2 bytes', () =
         fastWorkers: expected.fastWorkers,
         tierWorkers: expected.tierWorkers,
         standardWorkers: expected.standardWorkers,
+        deepFastWorkers: expected.deepFastWorkers,
       }),
       /keys must be exactly.*canonical order/,
     ],
@@ -273,8 +284,8 @@ test('the inventory CLI is silent on success and stable, non-echoing on every fa
   }
 });
 
-// Only the baseline proof opts into the legacy bytes; installation stays schema-2-only.
-test('legacy schema-1 inventories require an explicit read-only compatibility option', () => {
+// Only the baseline proof opts into the legacy bytes; installation stays schema-3-only.
+test('legacy schema-1 and schema-2 inventories require an explicit read-only compatibility option', () => {
   const legacy = {
     schemaVersion: 1,
     harness: 'codex',
@@ -285,6 +296,16 @@ test('legacy schema-1 inventories require an explicit read-only compatibility op
   assert.deepEqual(parseNativeAgentInventory(canonical(legacy), { allowLegacy: true }), legacy);
   assert.throws(
     () => parseNativeAgentInventory(canonical({ ...legacy, extra: true }), { allowLegacy: true }),
+    /keys must be exactly/,
+  );
+  const schema2 = { ...legacy, schemaVersion: 2, tierWorkers: [], standardWorkers: [] };
+  assert.throws(() => parseNativeAgentInventory(canonical(schema2)), /keys must be exactly/);
+  assert.deepEqual(parseNativeAgentInventory(canonical(schema2), { allowLegacy: true }), schema2);
+  assert.throws(
+    () =>
+      parseNativeAgentInventory(canonical({ ...schema2, deepFastWorkers: [] }), {
+        allowLegacy: true,
+      }),
     /keys must be exactly/,
   );
 });
@@ -312,7 +333,7 @@ test('tier inventories require exact pairs for declared standard roles and rejec
     assert.throws(
       () =>
         reconcileNativeAgentInventories(claude, inventory('codex', { ...metadata, tierWorkers })),
-      /exactly match standard role variants/,
+      /exactly match standard and deep-fast role variants/,
     );
   }
   assert.throws(
@@ -359,5 +380,57 @@ test('tier inventories require exact pairs for declared standard roles and rejec
         codexArtifacts: metadata.baseWorkers.map((name) => `${name}.toml`),
       }),
     /Codex native artifacts do not match/,
+  );
+});
+
+// Invariant: schema 3 lists the `deep-fast` roles identically in both inventories; the Codex
+// inventory carries exactly one `-tier-deep` escalation sidecar per deep-fast role beside the
+// standard pairs, and Claude none.
+test('deep-fast inventories require one deep variant per declared deep-fast role', () => {
+  const standard = 'effective-flow-alpha';
+  const deepFast = 'effective-flow-beta';
+  const metadata = {
+    baseWorkers: [standard, deepFast],
+    standardWorkers: [standard],
+    deepFastWorkers: [deepFast],
+  };
+  const tiers = [`${standard}-tier-deep`, `${standard}-tier-mechanical`, `${deepFast}-tier-deep`];
+  const claude = inventory('claude', metadata);
+  const codex = inventory('codex', { ...metadata, tierWorkers: tiers });
+  assert.deepEqual(parseNativeAgentInventory(canonical(codex)), codex);
+  assert.doesNotThrow(() =>
+    reconcileNativeAgentInventories(claude, codex, {
+      claudeArtifacts: metadata.baseWorkers.map((name) => `${name}.md`),
+      codexArtifacts: [...metadata.baseWorkers, ...tiers].map((name) => `${name}.toml`),
+    }),
+  );
+  for (const tierWorkers of [tiers.slice(0, 2), [...tiers, `${deepFast}-tier-mechanical`].sort()]) {
+    assert.throws(
+      () =>
+        reconcileNativeAgentInventories(claude, inventory('codex', { ...metadata, tierWorkers })),
+      /exactly match standard and deep-fast role variants/,
+    );
+  }
+  assert.throws(
+    () =>
+      reconcileNativeAgentInventories(
+        claude,
+        inventory('codex', { ...metadata, deepFastWorkers: [], tierWorkers: tiers.slice(0, 2) }),
+      ),
+    /disagree on deepFastWorkers/,
+  );
+  assert.throws(
+    () =>
+      parseNativeAgentInventory(
+        canonical(inventory('codex', { ...metadata, deepFastWorkers: ['effective-flow-orphan'] })),
+      ),
+    /deepFastWorkers must be declared base workers/,
+  );
+  assert.throws(
+    () =>
+      parseNativeAgentInventory(
+        canonical(inventory('codex', { ...metadata, deepFastWorkers: [standard, deepFast] })),
+      ),
+    /standardWorkers and deepFastWorkers must be disjoint/,
   );
 });

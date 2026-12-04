@@ -130,7 +130,7 @@ export function validateRun(run, target = 'portable', baseline = false) {
   for (const gate of GATES) if (!passed.has(gate)) problems.push(`missing verified gate ${gate}`);
   return problems;
 }
-export function summarizeMatrix(records) {
+export function summarizeMatrix(records, pins) {
   const pairs = records.filter((r) => r.kind === 'pair');
   const attempts = records.filter((r) => r.kind === 'attempt');
   const cells = CELL_NAMES.map((cell) => {
@@ -205,15 +205,34 @@ export function summarizeMatrix(records) {
       }
       if (!isDeepStrictEqual(pair.baselineRun?.profile, pair.candidateRun?.profile))
         problems.push('paired parent profiles differ');
-      const roles = (run) =>
+      // The implementer tier differs by condition by design; `workerTierProblems` checks it. With
+      // pins, each side maps its specialists to tiers under its own condition pin, since the tier
+      // mapping may have changed since the baseline source; without, concrete values must match.
+      const pin = pins?.profiles?.[pair.harness];
+      const roles = (run, baseline) =>
         [
           ...new Set(
             run.observations
-              ?.filter((o) => REQUIRED_ROLES.includes(o.role))
-              .map((o) => JSON.stringify([o.role, o.actualModel, o.actualEffort])),
+              ?.filter((o) => REQUIRED_ROLES.includes(o.role) && o.role !== 'implementer')
+              .map((o) =>
+                JSON.stringify([
+                  o.role,
+                  ...(pins
+                    ? [
+                        tierOf(
+                          o,
+                          conditionPin(pin, baseline),
+                          ['standard', 'deep'],
+                          'actualModel',
+                          'actualEffort',
+                        ) ?? 'unpinned',
+                      ]
+                    : [o.actualModel, o.actualEffort]),
+                ]),
+              ),
           ),
         ].sort();
-      if (!isDeepStrictEqual(roles(pair.baselineRun), roles(pair.candidateRun)))
+      if (!isDeepStrictEqual(roles(pair.baselineRun, true), roles(pair.candidateRun, false)))
         problems.push('required specialist models/efforts differ between pair');
     }
     let metrics = null;
@@ -553,6 +572,7 @@ function capturePilot(path, host) {
       attempt: v.attempt,
       fallback: v.fallback,
       escalated: v.escalated,
+      tierEscalation: v.tierEscalation,
     })),
   };
 }
@@ -739,6 +759,75 @@ export function readSealedRecord(path) {
     'invalid auxiliary seal',
   );
   return envelope.record;
+}
+// Condition-aware worker tiers. The approved baseline source predates `deep-fast`, so its
+// implementers run on `deep`, and its `deep` and `standard` workers on the `baseline*` pins of
+// `profiles.json` (the tier mapping the baseline source rendered); a candidate Quality implementer runs on `deep-fast`, and on `deep` only
+// after a recorded escalation: two earlier `deep-fast` implementer spawns of the same parent that
+// completed before it started and, when the run carries a native pilot record, a packet marked
+// `tierEscalation: "deep"`. A native Fast attempt takes the Fast pin, the standard roles the
+// standard pin, every other worker `deep`.
+const STANDARD_TIER_ROLES = Object.freeze(['validator', 'test-writer', 'nesting-probe']);
+const TIER_PIN_KEYS = Object.freeze({
+  fast: 'fast',
+  standard: 'standard',
+  'deep-fast': 'deepFast',
+  deep: 'deep',
+});
+export function conditionPin(pin, baseline) {
+  if (!baseline || !pin) return pin;
+  return {
+    deepModel: pin.baselineDeepModel,
+    deepEffort: pin.baselineDeepEffort,
+    standardModel: pin.baselineStandardModel,
+    standardEffort: pin.baselineStandardEffort,
+  };
+}
+const tierOf = (o, pin, tiers, model = 'requestedModel', effort = 'requestedEffort') =>
+  tiers.find(
+    (tier) =>
+      typeof pin?.[TIER_PIN_KEYS[tier] + 'Model'] === 'string' &&
+      o[model] === pin[TIER_PIN_KEYS[tier] + 'Model'] &&
+      o[effort] === pin[TIER_PIN_KEYS[tier] + 'Effort'],
+  );
+export function workerTierProblems(run, profilePin, { kind, baseline = false } = {}) {
+  const problems = [];
+  const pin = conditionPin(profilePin, baseline);
+  const observations = run?.observations ?? [];
+  const onTier = (o, tier) => tierOf(o, pin, [tier]) === tier;
+  const pilotEscalated =
+    run?.nativePilot?.packets?.some((packet) => packet.tierEscalation === 'deep') === true;
+  const escalated = (o) =>
+    (!run?.nativePilot || pilotEscalated) &&
+    observations.filter(
+      (p) =>
+        p !== o &&
+        p.role === 'implementer' &&
+        p.parent === o.parent &&
+        onTier(p, 'deep-fast') &&
+        Number.isFinite(p.completedAt) &&
+        Number.isFinite(o.startedAt) &&
+        p.completedAt <= o.startedAt,
+    ).length >= 2;
+  let escalatedSpawns = 0;
+  for (const o of observations) {
+    if (o.role === 'parent') continue;
+    let tiers;
+    if (kind === 'native' && o.role === 'fast-implementer') tiers = ['fast'];
+    else if (STANDARD_TIER_ROLES.includes(o.role)) tiers = ['standard'];
+    else if (o.role === 'implementer' && !baseline) tiers = ['deep-fast', 'deep'];
+    else tiers = ['deep'];
+    const tier = tierOf(o, pin, tiers);
+    if (!tier) problems.push('required worker tier differs from pinned profile');
+    else if (o.role === 'implementer' && !baseline && tier === 'deep') {
+      escalatedSpawns += 1;
+      if (!escalated(o))
+        problems.push('candidate deep implementer lacks a recorded tier escalation');
+    }
+  }
+  if (pilotEscalated && escalatedSpawns === 0)
+    problems.push('pilot tier escalation lacks a deep implementer spawn');
+  return problems;
 }
 export function nativeProblems(record) {
   const problems = validateRun(record.run, record.target),
@@ -944,8 +1033,13 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
     }
     const pin = pins.profiles[record.harness];
     if (!pin) validityProblems.push('undeclared expected host profile');
-    for (const run of [record.baselineRun, record.candidateRun, record.run].filter(Boolean)) {
+    for (const [run, baseline] of [
+      [record.baselineRun, true],
+      [record.candidateRun, false],
+      [record.run, false],
+    ].filter(([run]) => run)) {
       validityProblems.push(...completionProblems(run));
+      validityProblems.push(...workerTierProblems(run, pin, { kind: record.kind, baseline }));
       if (
         run.profile?.reportedVersion !== pin?.reportedVersion ||
         run.profile?.model !== pin?.rootModel ||
@@ -967,17 +1061,6 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
           o.actualEffort !== o.requestedEffort
         )
           validityProblems.push('actual execution differs from pinned concrete model/effort');
-        const tier =
-          (record.kind === 'native' && o.role === 'fast-implementer') ||
-          ['validator', 'test-writer', 'nesting-probe'].includes(o.role)
-            ? 'standard'
-            : 'deep';
-        if (
-          o.role !== 'parent' &&
-          (o.requestedModel !== pin?.[tier + 'Model'] ||
-            o.requestedEffort !== pin?.[tier + 'Effort'])
-        )
-          validityProblems.push('required worker tier differs from pinned profile');
       }
     }
     for (const [index, buildReceipt] of [
@@ -1025,7 +1108,7 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
   }
   if (baselineIds.size > 1 || candidateIds.size > 1)
     validityProblems.push('matrix mixes baseline or candidate identities');
-  const matrix = summarizeMatrix(records);
+  const matrix = summarizeMatrix(records, pins);
   const results = matrix.cells.map((cell) => ({
     scenario: `paired:${cell.cell}`,
     state: identityProblems.length ? 'stale' : cell.state,

@@ -219,35 +219,43 @@
       "packets": [
         {
           "fallback": "spawn-rejected",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "worker-abort",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "missing-context",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "scope-growth",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "new-decision",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "requirements-mismatch",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "keywordless-exhausted",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "scope-incident",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         }
       ]
     },

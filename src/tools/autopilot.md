@@ -364,6 +364,7 @@ Report in the chat language, with project paths relative to the project root:
   for an `overlap` or `undecidable` verdict its reason and overlapping paths as an unresolved move
   left to review; or a stopping `baseMoves` entry's range, reason, overlapping paths and way out
   from the pass report;
+- the routed workflow's `deep-fast` → `deep` escalation count with reasons (`model-tiers`);
 - the delivery base: `run-close`'s `deliveryBase` with its range, result, merge commit or
   unresolved reason and conflicted paths, and the `ask` disclosure.
 

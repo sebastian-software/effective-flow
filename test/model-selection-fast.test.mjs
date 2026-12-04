@@ -12,7 +12,7 @@ import {
 
 const FAST = Object.freeze({
   claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),
-  codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' }),
+  codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'medium' }),
 });
 const SITE = 'build-delegated-run/initial-implementation';
 const CONTRACT = Object.freeze({
@@ -21,25 +21,29 @@ const CONTRACT = Object.freeze({
   mappings: {
     mechanical: {
       claude: { model: 'haiku', effort: 'low' },
-      codex: { model: 'gpt-5.6-luna', reasoning_effort: 'low' },
+      codex: { model: 'gpt-6-luna', reasoning_effort: 'low' },
     },
     standard: {
       claude: { model: 'sonnet', effort: 'medium' },
-      codex: { model: 'gpt-5.6-luna', reasoning_effort: 'medium' },
+      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
+    },
+    'deep-fast': {
+      claude: { model: 'opus', effort: 'medium' },
+      codex: { model: 'gpt-6.2-sol', reasoning_effort: 'medium' },
     },
     deep: {
       claude: { model: 'opus', effort: 'high' },
-      codex: { model: 'gpt-6.1-sol', reasoning_effort: 'high' },
+      codex: { model: 'gpt-6.2-sol', reasoning_effort: 'high' },
     },
   },
   panelModels: { claude: [], codex: [] },
-  roles: { 'nodejs-implementer': 'deep' },
+  roles: { 'nodejs-implementer': 'deep-fast' },
   sites: [
     {
       id: SITE,
       downAllowed: false,
       panel: false,
-      clauses: [{ role: 'nodejs-implementer', tier: 'deep' }],
+      clauses: [{ role: 'nodejs-implementer', tier: 'deep-fast' }],
     },
     {
       id: 'build-delegated-run/review',
@@ -86,7 +90,7 @@ test('fast returns only the rendered Fast values and refuses native builds and o
     { contract: CONTRACT },
   );
   assert.deepEqual(codex.data.spawn.parameters, {
-    model: 'gpt-5.6-luna',
+    model: 'gpt-6.1-terra',
     reasoning_effort: 'medium',
   });
   const other = await executeOperation(
@@ -116,6 +120,37 @@ test('fast returns only the rendered Fast values and refuses native builds and o
     { contract: { ...native, t3Pins: CONTRACT.t3Pins } },
   );
   assert.equal(missing.error.code, 'INVALID_CONTRACT');
+});
+
+// Invariant: the Fast tier stands beside the Quality `deep-fast` implementer tier, so a Fast site
+// must resolve to `deep-fast` alone and the Fast model must differ from the `deep-fast` model.
+test('the contract binds Fast sites and the Fast model to the deep-fast Quality tier', async () => {
+  const invalid = async (contract) => {
+    const envelope = await executeOperation(
+      'fast',
+      { harness: 'claude', site: SITE },
+      { contract },
+    );
+    assert.equal(envelope.error?.code, 'INVALID_CONTRACT');
+  };
+  await invalid({
+    ...CONTRACT,
+    roles: { 'nodejs-implementer': 'deep' },
+    sites: CONTRACT.sites.map((site) =>
+      site.id === SITE
+        ? { ...site, clauses: [{ role: 'nodejs-implementer', tier: 'deep' }] }
+        : site,
+    ),
+  });
+  await invalid({
+    ...CONTRACT,
+    fast: {
+      ...CONTRACT.fast,
+      mappings: { ...FAST, codex: { model: 'gpt-6.2-sol', reasoning_effort: 'low' } },
+    },
+  });
+  const { 'deep-fast': _deepFast, ...threeTiers } = CONTRACT.mappings;
+  await invalid({ ...CONTRACT, mappings: threeTiers });
 });
 
 // Invariant: the build-validated qualification record has exactly one portable record per harness
@@ -448,7 +483,7 @@ const CODEX_QUALIFICATION = Object.freeze({
   records: [record('claude'), record('codex', { hostVersion: '0.98' })],
 });
 
-async function verifyCodex({ cliVersion = '0.98.2', model = 'gpt-5.6-luna', qualification } = {}) {
+async function verifyCodex({ cliVersion = '0.98.2', model = 'gpt-6.1-terra', qualification } = {}) {
   // `cliVersion: null` omits the field from the session metadata.
   const directory = await mkdtemp(join(tmpdir(), 'model-selection-fast-rollout-'));
   const file = join(directory, 'rollout.jsonl');
@@ -495,9 +530,9 @@ test('the Codex rollout adapter returns verified, mismatch, and unverified for F
   assert.equal(verified.ok, true);
   assert.equal(verified.data.modelCompliance, 'verified');
   assert.deepEqual(verified.data.observed, [
-    { model: 'gpt-5.6-luna', effort: 'medium', hostVersion: '0.98.2' },
+    { model: 'gpt-6.1-terra', effort: 'medium', hostVersion: '0.98.2' },
   ]);
-  const deep = await verifyCodex({ model: 'gpt-6.1-sol' });
+  const deep = await verifyCodex({ model: 'gpt-6.2-sol' });
   assert.equal(deep.data.modelCompliance, 'mismatch');
   assert.deepEqual(deep.data.reasons, ['model']);
   const host = await verifyCodex({ cliVersion: '0.99.0' });

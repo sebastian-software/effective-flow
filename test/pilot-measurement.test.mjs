@@ -183,6 +183,7 @@ function terminalPayload(reservation, overrides = {}) {
       packetCapability: packet.packetCapability,
       fallback: 'none',
       escalated: false,
+      tierEscalation: 'none',
       costProxy: { kind: 'executor-unit', unit: 'microcredit', value: '10' },
     })),
     validation: { status: 'passed', requiredCount: 1, totalCount: 1, satisfiedCount: 1 },
@@ -1837,7 +1838,7 @@ test('persisted evidence validation binds filenames, schemas, identities, ordina
 test('persisted cardinality and ordinal bounds use next counters without requiring contiguous ordinals', async (t) => {
   function workflowRecord(generationId, ordinal) {
     return {
-      schema: 3,
+      schema: 4,
       kind: 'workflow-record',
       runId: opaqueId(1, ordinal),
       workflowCapabilityHash: canonicalDigest({ capability: `workflow-${ordinal}` }),
@@ -1859,6 +1860,7 @@ test('persisted cardinality and ordinal bounds use next counters without requiri
           implementationDuration: { status: 'unavailable' },
           fallback: 'none',
           escalated: false,
+          tierEscalation: 'none',
           costProxy: { status: 'unavailable' },
           attempt: 'started',
           modelCompliance: 'not-applicable',
@@ -2559,7 +2561,7 @@ test('aggregate keeps private rational evidence while suppressing small public c
     `${canonicalizeJson({ ...state, generationState: 'review', nextWorkflowOrdinal: 4 })}\n`,
   );
   const record = (cohort, ordinal, duration, corrections) => ({
-    schema: 3,
+    schema: 4,
     kind: 'workflow-record',
     runId: Buffer.alloc(24, ordinal).toString('base64url'),
     workflowCapabilityHash: canonicalDigest({ capability: `cap-${ordinal}` }),
@@ -2581,6 +2583,7 @@ test('aggregate keeps private rational evidence while suppressing small public c
         implementationDuration: { status: 'available', milliseconds: duration },
         fallback: 'none',
         escalated: false,
+        tierEscalation: 'none',
         costProxy: { status: 'available', kind: 'executor-unit', unit: 'microcredit', value: '10' },
         attempt: 'started',
         modelCompliance: cohort === 'baseline' ? 'not-applicable' : 'unverified',
@@ -2681,7 +2684,7 @@ test('aggregation preserves private counts and atomically suppresses public 5+1 
   const { generationId } = await beginBaseline(fx);
   const generation = generationRoot(fx, generationId);
   const record = (ordinal) => ({
-    schema: 3,
+    schema: 4,
     kind: 'workflow-record',
     runId: Buffer.alloc(24, ordinal).toString('base64url'),
     workflowCapabilityHash: canonicalDigest({ capability: `workflow-${ordinal}` }),
@@ -2706,6 +2709,7 @@ test('aggregation preserves private counts and atomically suppresses public 5+1 
             : { status: 'available', milliseconds: ordinal * 100 },
         fallback: ordinal === 6 ? 'spawn-rejected' : 'none',
         escalated: ordinal === 6,
+        tierEscalation: 'none',
         costProxy: { status: 'available', kind: 'executor-unit', unit: 'microcredit', value: '10' },
         attempt: 'started',
         modelCompliance: ordinal === 1 ? 'not-applicable' : 'unverified',
@@ -2871,7 +2875,7 @@ test('publication suppresses sub-threshold ratio cells and publishes protected r
       for (let index = 0; index < 5; index += 1) {
         const subsetMember = completionStatus === 'completed' || completionStatus === 'failed';
         const value = {
-          schema: 3,
+          schema: 4,
           kind: 'workflow-record',
           runId: opaqueId(cohort === 'baseline' ? 70 : 71, ordinal),
           workflowCapabilityHash: canonicalDigest({ capability: `ratio-${ordinal}` }),
@@ -2892,6 +2896,7 @@ test('publication suppresses sub-threshold ratio cells and publishes protected r
               firstGateReason: subsetMember ? null : 'profile-unavailable',
               fallback: 'none',
               escalated: false,
+              tierEscalation: 'none',
               ...(completionStatus === 'abandoned'
                 ? {
                     implementationDuration: { status: 'unavailable' },
@@ -3099,7 +3104,7 @@ test('evaluation applies metric minima to actual validation contributors', async
     for (let index = 0; index < 20; index += 1) {
       const runId = Buffer.alloc(24, ordinal).toString('base64url');
       const record = {
-        schema: 3,
+        schema: 4,
         kind: 'workflow-record',
         runId,
         workflowCapabilityHash: canonicalDigest({ capability: `minimum-${ordinal}` }),
@@ -3121,6 +3126,7 @@ test('evaluation applies metric minima to actual validation contributors', async
             implementationDuration: { status: 'available', milliseconds: 100 },
             fallback: 'none',
             escalated: false,
+            tierEscalation: 'none',
             costProxy: {
               status: 'available',
               kind: 'executor-unit',
@@ -3189,7 +3195,7 @@ test('evaluation rejects a shared cost group when either cohort has incompatible
       const unit =
         index < 10 ? 'microcredit' : cohort === 'baseline' ? 'baseline-credit' : 'pilot-credit';
       const record = {
-        schema: 3,
+        schema: 4,
         kind: 'workflow-record',
         runId,
         workflowCapabilityHash: canonicalDigest({ capability: `cost-group-${ordinal}` }),
@@ -3211,6 +3217,7 @@ test('evaluation rejects a shared cost group when either cohort has incompatible
             implementationDuration: { status: 'available', milliseconds: 100 },
             fallback: 'none',
             escalated: false,
+            tierEscalation: 'none',
             costProxy: {
               status: 'available',
               kind: 'executor-unit',

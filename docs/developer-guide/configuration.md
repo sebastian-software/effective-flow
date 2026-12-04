@@ -438,7 +438,7 @@ state. `none`, `suspended`, and `review`
 select Quality without a record; only `baseline` and `active` classify and measure packets, and a
 `baseline` is first offered to the helper's automatic `activate`. The
 build emits the native capability this needs—five generated Fast sidecars for each native harness,
-Codex tier variants, strict schema-2 native inventories, and the local measurement helper. Portable
+Codex tier variants, strict schema-3 native inventories, and the local measurement helper. Portable
 output renders a per-spawn Fast tier line at the same two sites and is measured; it selects Fast only
 on a harness that the shipped qualification record marks `qualified` and the generation snapshot
 recorded. The key stays the only configuration: it carries no harness, install kind or threshold,
@@ -462,12 +462,12 @@ rationale.
 ### Model tiers
 
 The model tier of a spawn is build metadata and has no configuration key. `MODEL_TIER_MAPPINGS` in
-`build.mjs` maps the provider-neutral tiers `mechanical`, `standard` and `deep` to Claude Code and
+`build.mjs` maps the provider-neutral tiers `mechanical`, `standard`, `deep-fast` and `deep` to Claude Code and
 Codex values, each agent source declares its default `tier:`, and the spawn-site table in
 [`src/shared/model-tiers.md`](../../src/shared/model-tiers.md) assigns a tier to every other spawn.
 `executionProfiles.fast.enabled` stays the only model-related key and the owner of the Fast pilot
-opt-in; it neither selects nor changes a tier, and the Quality intent runs on the role's `deep`
-tier. See [Per-spawn model tiers](../adr/per-spawn-model-tiers.md).
+opt-in; it neither selects nor changes a tier, and the Quality intent runs on the implementers'
+`deep-fast` tier, escalating to `deep` only per the `model-tiers` escalation rule. See [Per-spawn model tiers](../adr/per-spawn-model-tiers.md).
 
 The host's own variables interact with a per-spawn tier as follows. A per-spawn `model` now wins
 over `CLAUDE_CODE_SUBAGENT_MODEL`. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is the opt-out: when it is
@@ -684,7 +684,7 @@ unaffected.
 
 ### Precedence tiers
 
-Precedence runs in three tiers — declared, then observed, then the Effective Flow default:
+Precedence runs in three levels — declared, then observed, then the Effective Flow default:
 
 1. **Declared.** An explicit statement about ADR file naming in `AGENTS.md` or `CLAUDE.md`, or in
    a repository decision register: `DECISIONS.md` at the repository root or at `docs/DECISIONS.md`

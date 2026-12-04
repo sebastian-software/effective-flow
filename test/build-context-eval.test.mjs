@@ -27,12 +27,14 @@ import {
   validateSpawnObservations,
 } from '../evals/build-context/_scaffold/transcript.mjs';
 import {
+  conditionPin,
   median,
   nearestRank,
   nativeProblems,
   readSealedRecord,
   summarizeMatrix,
   verifyAdditionalEvidence,
+  workerTierProblems,
 } from '../evals/build-context/_scaffold/evidence.mjs';
 import { parseState } from '../evals/build-context/_scaffold/capture.mjs';
 import suite from '../evals/build-context/suite.config.mjs';
@@ -892,6 +894,188 @@ test('sealed evidence and state readers reject missing, malformed, and tampered 
   const missing = verifyAdditionalEvidence(suite, { skillRoot: root, resultsDir: root });
   assert.equal(missing[1].state, 'absent');
   assert.match(missing[1].details, /20 pairs/);
+});
+
+// Decision 9 of the deep-fast plan: the instrument maps each worker by condition, so a baseline
+// implementer stays on `deep`, a candidate implementer runs on `deep-fast`, and a candidate `deep`
+// implementer needs a recorded escalation.
+test('worker tiers are condition-aware: baseline deep, candidate deep-fast, deep only after a recorded escalation', () => {
+  const profiles = JSON.parse(
+    readFileSync(path.join(import.meta.dirname, '../evals/build-context/profiles.json'), 'utf8'),
+  ).profiles;
+  for (const [harness, pin] of Object.entries(profiles)) {
+    const tier = (name, source = pin) => {
+      const key = name === 'deep-fast' ? 'deepFast' : name;
+      return { requestedModel: source[key + 'Model'], requestedEffort: source[key + 'Effort'] };
+    };
+    let clock = 0;
+    const worker = (role, tierName, parent = 'parent', source = pin) => ({
+      session: role + '-' + clock,
+      parent,
+      role,
+      ...tier(tierName, source),
+      startedAt: ++clock,
+      completedAt: ++clock,
+    });
+    const run = (...workers) => ({
+      observations: [{ session: 'parent', parent: null, role: 'parent' }, ...workers],
+    });
+    const specialists = [
+      worker('validator', 'standard'),
+      worker('test-writer', 'standard'),
+      worker('independent-review', 'deep'),
+    ];
+    const ok = (value, options) =>
+      assert.deepEqual(workerTierProblems(value, pin, options), [], harness);
+    const fails = (value, options, problem) =>
+      assert.ok(
+        workerTierProblems(value, pin, options).includes(problem),
+        harness + ': ' + problem,
+      );
+    const mismatch = 'required worker tier differs from pinned profile';
+    const unescalated = 'candidate deep implementer lacks a recorded tier escalation';
+
+    const baselinePin = conditionPin(pin, true);
+    const baselineWorker = (role, tierName) => worker(role, tierName, 'parent', baselinePin);
+    ok(
+      run(
+        baselineWorker('implementer', 'deep'),
+        baselineWorker('validator', 'standard'),
+        baselineWorker('test-writer', 'standard'),
+        baselineWorker('independent-review', 'deep'),
+      ),
+      { kind: 'pair', baseline: true },
+    );
+    fails(run(worker('implementer', 'deep-fast')), { kind: 'pair', baseline: true }, mismatch);
+    ok(run(worker('implementer', 'deep-fast'), ...specialists), { kind: 'pair' });
+    fails(run(worker('implementer', 'deep')), { kind: 'pair' }, unescalated);
+    fails(
+      run(worker('implementer', 'deep-fast'), worker('implementer', 'deep')),
+      { kind: 'pair' },
+      unescalated,
+    );
+    ok(
+      run(
+        worker('implementer', 'deep-fast'),
+        worker('implementer', 'deep-fast'),
+        worker('implementer', 'deep'),
+      ),
+      { kind: 'pair' },
+    );
+    fails(
+      run(
+        worker('implementer', 'deep-fast', 'other'),
+        worker('implementer', 'deep-fast', 'other'),
+        worker('implementer', 'deep'),
+      ),
+      { kind: 'pair' },
+      unescalated,
+    );
+    fails(run(worker('implementer', 'standard')), { kind: 'pair' }, mismatch);
+    fails(run(worker('validator', 'deep')), { kind: 'pair' }, mismatch);
+    fails(run(worker('independent-review', 'deep-fast')), { kind: 'pair' }, mismatch);
+
+    const escalatedNative = run(
+      worker('fast-implementer', 'fast'),
+      worker('implementer', 'deep-fast'),
+      worker('implementer', 'deep-fast'),
+      worker('implementer', 'deep'),
+    );
+    ok(run(worker('fast-implementer', 'fast'), worker('implementer', 'deep-fast')), {
+      kind: 'native',
+    });
+    fails(run(worker('fast-implementer', 'deep-fast')), { kind: 'native' }, mismatch);
+    fails(
+      { ...escalatedNative, nativePilot: { packets: [{ tierEscalation: 'none' }] } },
+      { kind: 'native' },
+      unescalated,
+    );
+    ok(
+      { ...escalatedNative, nativePilot: { packets: [{ tierEscalation: 'deep' }] } },
+      {
+        kind: 'native',
+      },
+    );
+    fails(
+      {
+        ...run(worker('fast-implementer', 'fast'), worker('implementer', 'deep-fast')),
+        nativePilot: { packets: [{ tierEscalation: 'deep' }] },
+      },
+      { kind: 'native' },
+      'pilot tier escalation lacks a deep implementer spawn',
+    );
+  }
+});
+
+// The approved baseline source de23f9b2 rendered Codex `deep` as gpt-6.1-sol/high and `standard` as
+// gpt-5.6-luna/medium; its workers are checked against those baseline pins, never the current
+// mapping, and a pair compares each side's specialists against its own condition pin.
+test('baseline workers are checked against the de23f9b2 Codex tier pins, not the current mapping', () => {
+  const pins = JSON.parse(
+    readFileSync(path.join(import.meta.dirname, '../evals/build-context/profiles.json'), 'utf8'),
+  );
+  const pin = pins.profiles['codex-cli'];
+  assert.deepEqual(
+    [
+      pin.baselineDeepModel,
+      pin.baselineDeepEffort,
+      pin.baselineStandardModel,
+      pin.baselineStandardEffort,
+    ],
+    ['gpt-6.1-sol', 'high', 'gpt-5.6-luna', 'medium'],
+  );
+  const spawn = (role, requestedModel, requestedEffort) => ({
+    session: role,
+    parent: 'parent',
+    role,
+    requestedModel,
+    requestedEffort,
+    actualModel: requestedModel,
+    actualEffort: requestedEffort,
+    startedAt: 1,
+    completedAt: 2,
+  });
+  const run = (...workers) => ({
+    observations: [{ session: 'parent', parent: null, role: 'parent' }, ...workers],
+  });
+  const baselineRun = run(
+    spawn('implementer', 'gpt-6.1-sol', 'high'),
+    spawn('validator', 'gpt-5.6-luna', 'medium'),
+    spawn('test-writer', 'gpt-5.6-luna', 'medium'),
+    spawn('independent-review', 'gpt-6.1-sol', 'high'),
+  );
+  const candidateRun = run(
+    spawn('implementer', 'gpt-6.2-sol', 'medium'),
+    spawn('validator', 'gpt-6.1-terra', 'medium'),
+    spawn('test-writer', 'gpt-6.1-terra', 'medium'),
+    spawn('independent-review', 'gpt-6.2-sol', 'high'),
+  );
+  const mismatch = 'required worker tier differs from pinned profile';
+  assert.deepEqual(workerTierProblems(baselineRun, pin, { kind: 'pair', baseline: true }), []);
+  assert.deepEqual(workerTierProblems(candidateRun, pin, { kind: 'pair' }), []);
+  assert.ok(
+    workerTierProblems(candidateRun, pin, { kind: 'pair', baseline: true }).includes(mismatch),
+  );
+  assert.ok(workerTierProblems(baselineRun, pin, { kind: 'pair' }).includes(mismatch));
+
+  const pairProblem = 'required specialist models/efforts differ between pair';
+  const problemsOf = (baseline, candidate, withPins) =>
+    summarizeMatrix(
+      [
+        {
+          kind: 'pair',
+          harness: 'codex-cli',
+          complexity: 'simple',
+          slot: 1,
+          baselineRun: baseline,
+          candidateRun: candidate,
+        },
+      ],
+      withPins ? pins : undefined,
+    ).cells.find((cell) => cell.cell === 'codex-cli:simple').problems;
+  assert.ok(!problemsOf(baselineRun, candidateRun, true).includes(pairProblem));
+  assert.ok(problemsOf(baselineRun, candidateRun, false).includes(pairProblem));
+  assert.ok(problemsOf(baselineRun, baselineRun, true).includes(pairProblem));
 });
 
 test('native compatibility validation requires the pinned target, active pilot, Fast consumption, Quality continuation and one same-agent resume', () => {

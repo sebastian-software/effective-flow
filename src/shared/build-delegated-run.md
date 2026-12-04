@@ -330,7 +330,7 @@ when: Phase 5 is about to dispatch its first validator, or the run was invoked w
    result is no error and goes to no implementer. Neither does a failure annotated `pre-existing` or
    approved `expected`: it counts as no failed verification and starts no correction round, and the
    gate's receipt stays `passed` with a `reason` naming the attribution.
-4. Fix and re-verify per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the validator still does not pass afterwards, instead of repeating indefinitely. Render the diff baseline again after every correction round, then a Delta with `sinceTree` the pre-round render's `currentTree`, and re-verify targeted: the previously failing tests by identity plus the affected tests of the Delta, never their suite command, with the non-test checks at repository-native breadth.
+4. Fix and re-verify per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the validator still does not pass afterwards, instead of repeating indefinitely. Render the diff baseline again after every correction round, then a Delta with `sinceTree` the pre-round render's `currentTree`, and re-verify targeted: the previously failing tests by identity plus the affected tests of the Delta, never their suite command, with the non-test checks at repository-native breadth. A packet's second counted failure retries on `deep` per the `model-tiers` escalation rule.
 
 ### Phase 6: Review
 
@@ -529,7 +529,7 @@ Rules for the findings report:
    (Phase 5, before later corrections), never a snapshot tree id, that later changes were verified
    targeted, and every attribution and approved expected failure
    invoked, and never say "fully verified" while a gap exists; for an active delivery/worktree mode, additionally name the plan's archive path, or `unarchived` when archival was blocked, the delivery branch, the final checkout state and the result of the completion action (PR URL, merge or retained branch); name the report path Phase 6 step 9 recorded, also after a merge; state the worktree-record exit self-check result.
-10. Prepare the next-step block per `next-steps`. For inline execution emit it last; for delegated execution persist the terminal/continuation evidence per `build-run-contract` and return only the bounded result reference so the caller can render the conclusion and next step. A delegated execution's `ABORT` emits nothing; the caller alone applies the retrospective slot.
+10. Prepare the next-step block per `next-steps`. For inline execution emit it last; for delegated execution persist the terminal/continuation evidence per `build-run-contract` and return only the bounded result reference so the caller can render the conclusion and next step. Either way, report the `deep-fast` → `deep` escalation count with reasons (`model-tiers`). A delegated execution's `ABORT` emits nothing; the caller alone applies the retrospective slot.
 
 ## Rules
 

@@ -58,7 +58,8 @@
       "packets": [
         {
           "fallback": "scope-incident",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         }
       ]
     },

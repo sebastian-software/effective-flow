@@ -18,21 +18,26 @@ const CONTRACT = Object.freeze({
   mappings: {
     mechanical: {
       claude: { model: 'haiku', effort: 'low' },
-      codex: { model: 'gpt-5.6-luna', reasoning_effort: 'low' },
+      codex: { model: 'gpt-6-luna', reasoning_effort: 'low' },
     },
     standard: {
       claude: { model: 'sonnet', effort: 'medium' },
-      codex: { model: 'gpt-5.6-luna', reasoning_effort: 'medium' },
+      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
+    },
+    'deep-fast': {
+      claude: { model: 'opus', effort: 'medium' },
+      codex: { model: 'gpt-6.2-sol', reasoning_effort: 'medium' },
     },
     deep: {
       claude: { model: 'opus', effort: 'high' },
-      codex: { model: 'gpt-6.1-sol', reasoning_effort: 'high' },
+      codex: { model: 'gpt-6.2-sol', reasoning_effort: 'high' },
     },
   },
   panelModels: { claude: ['fable'], codex: [] },
   roles: {
     'code-documenter': 'standard',
-    'nodejs-implementer': 'deep',
+    'nodejs-implementer': 'deep-fast',
+    'nodejs-reviewer': 'deep',
   },
   sites: [
     {
@@ -51,7 +56,13 @@ const CONTRACT = Object.freeze({
       id: 'apply-issues/nodejs-implementer',
       downAllowed: false,
       panel: false,
-      clauses: [{ role: 'nodejs-implementer', tier: 'deep' }],
+      clauses: [{ role: 'nodejs-implementer', tier: 'deep-fast' }],
+    },
+    {
+      id: 'apply-issues/nodejs-reviewer',
+      downAllowed: false,
+      panel: false,
+      clauses: [{ role: 'nodejs-reviewer', tier: 'deep' }],
     },
     {
       id: 'backlog-audit/panel',
@@ -113,7 +124,7 @@ function rolloutIdentity({ parentId, childId }) {
 function rolloutTurn(overrides = {}) {
   return {
     type: 'turn_context',
-    payload: { turn_id: 'turn-1', model: 'gpt-5.6-luna', effort: 'medium', ...overrides },
+    payload: { turn_id: 'turn-1', model: 'gpt-6.1-terra', effort: 'medium', ...overrides },
   };
 }
 
@@ -143,10 +154,10 @@ test('selects the standard Codex tier and emits provider-native spawn parameters
 
   assert.equal(selection.defaultTier, 'standard');
   assert.equal(selection.tier, 'standard');
-  assert.deepEqual(selection.expected, { model: 'gpt-5.6-luna', effort: 'medium' });
+  assert.deepEqual(selection.expected, { model: 'gpt-6.1-terra', effort: 'medium' });
   assert.deepEqual(selection.spawn, {
     role: null,
-    parameters: { model: 'gpt-5.6-luna', reasoning_effort: 'medium' },
+    parameters: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
   });
   assert.match(selection.contractDigest, /^[a-f0-9]{64}$/);
   assert.deepEqual(selection.request, {
@@ -163,7 +174,7 @@ test('unmarked unnamed handoffs require an explicit reasoned standard fallback',
   });
   assert.equal(selection.defaultTier, 'standard');
   assert.deepEqual(selection.spawn.parameters, {
-    model: 'gpt-5.6-luna',
+    model: 'gpt-6.1-terra',
     reasoning_effort: 'medium',
   });
   await rejected('select', { harness: 'codex', fallback: true }, 'INVALID_INPUT');
@@ -190,13 +201,13 @@ test('unmarked unnamed handoffs require an explicit reasoned standard fallback',
 });
 
 test('selects a role default and uses Claude model/effort keys', async () => {
-  const selection = await select({ harness: 'claude', role: 'nodejs-implementer' });
+  const selection = await select({ harness: 'claude', role: 'nodejs-reviewer' });
 
   assert.equal(selection.defaultTier, 'deep');
   assert.equal(selection.tier, 'deep');
   assert.deepEqual(selection.expected, { model: 'opus', effort: 'high' });
   assert.deepEqual(selection.spawn, {
-    role: 'nodejs-implementer',
+    role: 'nodejs-reviewer',
     parameters: { model: 'opus', effort: 'high' },
   });
 });
@@ -218,14 +229,14 @@ test('native Claude retains its effective-flow role and explicit provider parame
 test('rejects every downshift from a deep default, even with an explicit reason', async () => {
   await rejected(
     'select',
-    { harness: 'codex', role: 'nodejs-implementer', tier: 'standard' },
+    { harness: 'codex', role: 'nodejs-reviewer', tier: 'standard' },
     'TIER_POLICY',
   );
   await rejected(
     'select',
     {
       harness: 'codex',
-      role: 'nodejs-implementer',
+      role: 'nodejs-reviewer',
       tier: 'standard',
       reason: 'bounded first implementation attempt',
     },
@@ -246,7 +257,7 @@ test('allows a reasoned one-step standard move and rejects forbidden retry/porta
     'select',
     {
       harness: 'codex',
-      role: 'nodejs-implementer',
+      role: 'nodejs-reviewer',
       tier: 'standard',
       retry: true,
       reason: 'retry',
@@ -284,7 +295,7 @@ test('rejects missing selectors and site/role mismatches without guessing a defa
   await rejected('select', { harness: 'codex' }, 'INVALID_INPUT');
   await rejected(
     'select',
-    { harness: 'codex', site: 'apply-issues/code-documenter', role: 'nodejs-implementer' },
+    { harness: 'codex', site: 'apply-issues/code-documenter', role: 'nodejs-reviewer' },
     'INVALID_INPUT',
   );
   await rejected('select', { harness: 'codex', site: 'unknown/site' }, 'INVALID_INPUT');
@@ -303,12 +314,12 @@ test('rejects missing selectors and site/role mismatches without guessing a defa
 test('native Codex roles select a tiered role file and omit model parameters', async () => {
   const selection = await select({
     harness: 'codex',
-    role: 'nodejs-implementer',
+    role: 'nodejs-reviewer',
     native: true,
   });
 
   assert.deepEqual(selection.spawn, {
-    role: 'effective-flow-nodejs-implementer',
+    role: 'effective-flow-nodejs-reviewer',
     parameters: {},
   });
 });
@@ -340,6 +351,130 @@ test('native Codex standard defaults use the base role and reasoned moves use ti
     role: 'effective-flow-code-documenter-tier-deep',
     parameters: {},
   });
+});
+
+// Invariant: `model-tiers` moves follow the per-default table. A `deep-fast` implementer default
+// never moves down and is never the target of a `standard` move; it reaches `deep` only as a fresh
+// retry (`retry: true`) with a reason after the packet's second counted failure (`failures` >= 2),
+// so a first-failure retry and a resume (no `retry`) cannot escalate. Codex selects the
+// `-tier-deep` sidecar for that escalation; Claude passes the `deep` values on the spawn.
+test('a deep-fast default escalates to deep only on a reasoned second-failure retry', async () => {
+  const initial = await select({
+    harness: 'claude',
+    site: 'apply-issues/nodejs-implementer',
+    role: 'nodejs-implementer',
+  });
+  assert.equal(initial.defaultTier, 'deep-fast');
+  assert.equal(initial.tier, 'deep-fast');
+  assert.deepEqual(initial.spawn.parameters, { model: 'opus', effort: 'medium' });
+
+  const base = {
+    harness: 'codex',
+    site: 'apply-issues/nodejs-implementer',
+    role: 'nodejs-implementer',
+  };
+  for (const tier of ['mechanical', 'standard']) {
+    await rejected('select', { ...base, tier, reason: 'cheaper attempt' }, 'TIER_POLICY');
+    await rejected(
+      'select',
+      { ...base, tier, reason: 'cheaper attempt', retry: true, failures: 2 },
+      'TIER_POLICY',
+    );
+  }
+  const escalation = { ...base, tier: 'deep', reason: 'second failing validation run' };
+  await rejected('select', { ...escalation, retry: true, failures: 1 }, 'TIER_POLICY');
+  await rejected('select', { ...escalation, retry: true }, 'TIER_POLICY');
+  await rejected('select', { ...escalation, failures: 2 }, 'TIER_POLICY');
+  await rejected('select', { ...escalation, retry: false, failures: 2 }, 'TIER_POLICY');
+  await rejected('select', { ...base, tier: 'deep', retry: true, failures: 2 }, 'TIER_POLICY');
+  for (const failures of [-1, 1.5, '2', 1001]) {
+    await rejected('select', { ...escalation, retry: true, failures }, 'INVALID_INPUT');
+  }
+
+  const escalated = await select({ ...escalation, retry: true, failures: 2 });
+  assert.equal(escalated.defaultTier, 'deep-fast');
+  assert.equal(escalated.tier, 'deep');
+  assert.deepEqual(escalated.spawn.parameters, { model: 'gpt-6.2-sol', reasoning_effort: 'high' });
+  assert.equal(escalated.request.failures, 2);
+  const later = await select({ ...escalation, retry: true, failures: 3 });
+  assert.equal(later.tier, 'deep');
+
+  const native = await select({ ...escalation, retry: true, failures: 2, native: true });
+  assert.deepEqual(native.spawn, {
+    role: 'effective-flow-nodejs-implementer-tier-deep',
+    parameters: {},
+  });
+  const nativeDefault = await select({ ...base, native: true });
+  assert.deepEqual(nativeDefault.spawn, {
+    role: 'effective-flow-nodejs-implementer',
+    parameters: {},
+  });
+  // A first-failure retry stays on the default and needs no failure count.
+  const retry = await select({ ...base, retry: true, failures: 1 });
+  assert.equal(retry.tier, 'deep-fast');
+});
+
+// Invariant: the Fast attempt's failure is not counted (`model-tiers` Escalation), so the
+// Fast→Quality continuation is a plain site-default Quality spawn: the packet's first `deep-fast`
+// attempt, with no failure count and no tier move. Its own failures count from one, so its first
+// failure retries on `deep-fast` and only its second escalates to `deep`.
+test('the Fast→Quality continuation selects deep-fast', async () => {
+  const base = { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' };
+  const claude = await select({ ...base, harness: 'claude' });
+  assert.equal(claude.tier, 'deep-fast');
+  assert.deepEqual(claude.spawn.parameters, { model: 'opus', effort: 'medium' });
+  const codex = await select({ ...base, harness: 'codex', native: true });
+  assert.equal(codex.tier, 'deep-fast');
+  assert.deepEqual(codex.spawn, { role: 'effective-flow-nodejs-implementer', parameters: {} });
+  const escalation = { ...base, harness: 'codex', tier: 'deep', reason: 'continuation failed' };
+  await rejected('select', { ...escalation, retry: true, failures: 1 }, 'TIER_POLICY');
+  const firstRetry = await select({ ...base, harness: 'codex', retry: true, failures: 1 });
+  assert.equal(firstRetry.tier, 'deep-fast');
+  assert.equal((await select({ ...escalation, retry: true, failures: 2 })).tier, 'deep');
+});
+
+test('a standard default never moves to deep-fast and its up-moves land on deep', async () => {
+  const base = { harness: 'codex', site: 'apply-issues/code-documenter', role: 'code-documenter' };
+  await rejected(
+    'select',
+    { ...base, tier: 'deep-fast', reason: 'failing cross-module validation' },
+    'TIER_POLICY',
+  );
+  await rejected(
+    'select',
+    {
+      ...base,
+      tier: 'deep-fast',
+      reason: 'failing cross-module validation',
+      retry: true,
+      failures: 2,
+    },
+    'TIER_POLICY',
+  );
+  const up = await select({ ...base, tier: 'deep', reason: 'failing cross-module validation' });
+  assert.equal(up.tier, 'deep');
+  assert.deepEqual(up.spawn.parameters, { model: 'gpt-6.2-sol', reasoning_effort: 'high' });
+  await rejected(
+    'select',
+    { harness: 'codex', site: 'apply-issues/issue-analysis', tier: 'deep-fast', reason: 'x' },
+    'TIER_POLICY',
+  );
+  await rejected(
+    'select',
+    { harness: 'codex', role: 'nodejs-reviewer', tier: 'deep-fast', reason: 'x' },
+    'TIER_POLICY',
+  );
+});
+
+// Invariant: the T3 transport resolves an implementer to the `deep-fast` values of its harness.
+test('a transport selection resolves an implementer to its deep-fast values per harness', async () => {
+  const request = { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' };
+  const claude = await transportSelect(transportRequest(request));
+  assert.equal(claude.tier, 'deep-fast');
+  assert.deepEqual(claude.expected, { model: 'claude-opus-5-5', effort: 'medium' });
+  const codex = await transportSelect(transportRequest(request, codexProjection()));
+  assert.equal(codex.tier, 'deep-fast');
+  assert.deepEqual(codex.expected, { model: 'gpt-6.2-sol', effort: 'medium' });
 });
 
 // Invariant: a panel site names its model from the harness allowlist only, never the primary deep
@@ -421,8 +556,8 @@ test('verify recomputes the selection and requires an exact child rollout proof'
   await writeFile(
     fixture,
     `${JSON.stringify({ type: 'session_meta', payload: { id: 'child-1', source: { subagent: { thread_spawn: { parent_thread_id: 'parent-1' } } }, message: canary } })}\n` +
-      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-5.6-luna', effort: 'medium' } })}\n` +
-      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-2', model: 'gpt-5.6-luna', effort: 'medium' } })}\n`,
+      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.1-terra', effort: 'medium' } })}\n` +
+      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-2', model: 'gpt-6.1-terra', effort: 'medium' } })}\n`,
   );
 
   const envelope = await executeOperation(
@@ -440,7 +575,7 @@ test('verify recomputes the selection and requires an exact child rollout proof'
   assert.deepEqual(envelope.data.observed, {
     childId: 'child-1',
     parentId: 'parent-1',
-    model: 'gpt-5.6-luna',
+    model: 'gpt-6.1-terra',
     effort: 'medium',
   });
   assert.deepEqual(envelope.data.observedTurnIds, ['turn-1', 'turn-2']);
@@ -450,7 +585,7 @@ test('verify recomputes the selection and requires an exact child rollout proof'
 test('verify rejects tampered selections and missing or unsupported proof as unverified', async () => {
   const selection = await select({ harness: 'codex', site: 'apply-issues/issue-analysis' });
   const tampered = structuredClone(selection);
-  tampered.expected.model = 'gpt-6.1-sol';
+  tampered.expected.model = 'gpt-6.2-sol';
   await rejected(
     'verify',
     { selection: tampered, parentId: 'parent-1', childId: 'child-1' },
@@ -507,14 +642,14 @@ test('verify distinguishes stale identity, model mismatch, missing effort, and c
     },
     {
       name: 'missing effort',
-      record: { type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-5.6-luna' } },
+      record: { type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.1-terra' } },
       code: 'UNVERIFIED',
     },
     {
       name: 'model mismatch',
       record: {
         type: 'turn_context',
-        payload: { turn_id: 'turn-1', model: 'gpt-6.1-sol', effort: 'medium' },
+        payload: { turn_id: 'turn-1', model: 'gpt-6.2-sol', effort: 'medium' },
       },
       code: 'MODEL_MISMATCH',
     },
@@ -522,13 +657,13 @@ test('verify distinguishes stale identity, model mismatch, missing effort, and c
       name: 'effort mismatch',
       record: {
         type: 'turn_context',
-        payload: { turn_id: 'turn-1', model: 'gpt-5.6-luna', effort: 'high' },
+        payload: { turn_id: 'turn-1', model: 'gpt-6.1-terra', effort: 'high' },
       },
       code: 'MODEL_MISMATCH',
     },
     {
       name: 'missing turn id',
-      record: { type: 'turn_context', payload: { model: 'gpt-5.6-luna', effort: 'medium' } },
+      record: { type: 'turn_context', payload: { model: 'gpt-6.1-terra', effort: 'medium' } },
       code: 'UNVERIFIED',
     },
     {
@@ -540,7 +675,7 @@ test('verify distinguishes stale identity, model mismatch, missing effort, and c
       name: 'resume model mismatch',
       record: {
         type: 'turn_context',
-        payload: { turn_id: 'turn-2', model: 'gpt-6.1-sol', effort: 'medium' },
+        payload: { turn_id: 'turn-2', model: 'gpt-6.2-sol', effort: 'medium' },
       },
       code: 'MODEL_MISMATCH',
     },
@@ -570,7 +705,7 @@ test('verify distinguishes stale identity, model mismatch, missing effort, and c
               item.record,
               {
                 type: 'turn_context',
-                payload: { turn_id: 'turn-1', model: 'gpt-5.6-luna', effort: 'medium' },
+                payload: { turn_id: 'turn-1', model: 'gpt-6.1-terra', effort: 'medium' },
               },
             ]
           : [
@@ -610,8 +745,8 @@ test('verify distinguishes stale identity, model mismatch, missing effort, and c
   await writeFile(
     duplicate,
     `${JSON.stringify({ type: 'session_meta', payload: { id: 'child-1', source: { subagent: { thread_spawn: { parent_thread_id: 'parent-1' } } } } })}\n` +
-      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-5.6-luna', effort: 'medium' } })}\n` +
-      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.1-sol', effort: 'medium' } })}\n`,
+      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.1-terra', effort: 'medium' } })}\n` +
+      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.2-sol', effort: 'medium' } })}\n`,
   );
   const duplicateEnvelope = await executeOperation(
     'verify',
@@ -700,7 +835,7 @@ test('CLI reports model mismatch and rejects conflicting top-level parent identi
   await writeFile(
     mismatchFixture,
     `${JSON.stringify({ type: 'session_meta', payload: { id: 'child-1', source: { subagent: { thread_spawn: { parent_thread_id: 'parent-1' } } } } })}\n` +
-      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.1-sol', effort: 'medium' } })}\n`,
+      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.2-sol', effort: 'medium' } })}\n`,
   );
   const result = await cli(
     ['verify'],
@@ -721,7 +856,7 @@ test('CLI reports model mismatch and rejects conflicting top-level parent identi
   await writeFile(
     parentFixture,
     `${JSON.stringify({ type: 'session_meta', payload: { id: 'child-1', parent_thread_id: 'other-parent', source: { subagent: { thread_spawn: { parent_thread_id: 'parent-1' } } } } })}\n` +
-      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-5.6-luna', effort: 'medium' } })}\n`,
+      `${JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-1', model: 'gpt-6.1-terra', effort: 'medium' } })}\n`,
   );
   const parentResult = await cli(
     ['verify'],
@@ -897,7 +1032,7 @@ test('encoded host IDs preserve exact identity binding and conflicting-context r
     ['contradictory top-level parent', [contradiction, rolloutTurn()]],
     [
       'conflicting duplicate context',
-      [rolloutIdentity(ENCODED_IDS), rolloutTurn(), rolloutTurn({ model: 'gpt-6.1-sol' })],
+      [rolloutIdentity(ENCODED_IDS), rolloutTurn(), rolloutTurn({ model: 'gpt-6.2-sol' })],
     ],
   ];
   for (const [name, records] of cases) {
@@ -914,7 +1049,7 @@ test('encoded host IDs preserve exact identity binding and conflicting-context r
 
 test('matching encoded identity with wrong model or effort remains MODEL_MISMATCH with CLI exit 1', async (t) => {
   const selection = await select({ harness: 'codex', site: 'apply-issues/issue-analysis' });
-  for (const overrides of [{ model: 'gpt-6.1-sol' }, { effort: 'high' }]) {
+  for (const overrides of [{ model: 'gpt-6.2-sol' }, { effort: 'high' }]) {
     await t.test(Object.keys(overrides)[0], async (t) => {
       const evidence = await syntheticRollout(t, [
         rolloutIdentity(ENCODED_IDS),
@@ -957,7 +1092,7 @@ test('percent evidence fields remain structurally UNVERIFIED ahead of an earlier
       await t.test(`${host} host IDs: ${name}`, async (t) => {
         const evidence = await syntheticRollout(t, [
           rolloutIdentity(ids),
-          rolloutTurn({ model: 'gpt-6.1-sol' }),
+          rolloutTurn({ model: 'gpt-6.2-sol' }),
           record,
         ]);
         const envelope = await rejectedVerificationCli(
@@ -993,7 +1128,7 @@ const T3_CONTRACT = Object.freeze({
   fast: {
     mappings: {
       claude: { model: 'sonnet', effort: 'medium' },
-      codex: { model: 'gpt-5.6-luna', reasoning_effort: 'medium' },
+      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
     },
     sites: ['apply-issues/nodejs-implementer'],
   },
@@ -1024,7 +1159,7 @@ const projectionOf = (models, overrides = {}) => ({
   ...overrides,
 });
 const claudeProjection = (models = CLAUDE_OFFERS, overrides) => projectionOf(models, overrides);
-const codexProjection = (models = [codexOffer('gpt-6.1-sol'), codexOffer('gpt-5.6-luna')]) =>
+const codexProjection = (models = [codexOffer('gpt-6.2-sol'), codexOffer('gpt-6.1-terra')]) =>
   projectionOf(models, { inheritedProviderInstanceId: CODEX_INSTANCE });
 const transportRequest = (extra = {}, capabilities = claudeProjection()) => ({
   transport: 't3-delegate',
@@ -1048,8 +1183,8 @@ async function assertUnavailable(input, reason, extra = {}, options = T3_OPTIONS
 
 test('a transport selection targets the inherited instance with the pinned catalog ID and the tier effort', async () => {
   const input = transportRequest({
-    site: 'apply-issues/nodejs-implementer',
-    role: 'nodejs-implementer',
+    site: 'apply-issues/nodejs-reviewer',
+    role: 'nodejs-reviewer',
   });
   const selection = await transportSelect(input);
 
@@ -1077,7 +1212,7 @@ test('a transport selection targets the inherited instance with the pinned catal
 test('a transport selection resolves each tier through its own pin', async () => {
   for (const [site, role, tier, model, effort] of [
     ['apply-issues/issue-analysis', undefined, 'standard', 'claude-sonnet-5-5', 'medium'],
-    ['apply-issues/nodejs-implementer', 'nodejs-implementer', 'deep', 'claude-opus-5-5', 'high'],
+    ['apply-issues/nodejs-reviewer', 'nodejs-reviewer', 'deep', 'claude-opus-5-5', 'high'],
   ]) {
     const selection = await transportSelect(transportRequest({ site, ...(role ? { role } : {}) }));
     assert.equal(selection.tier, tier);
@@ -1104,16 +1239,16 @@ test('a transport selection resolves each tier through its own pin', async () =>
 test('a Codex driver passes its model through unchanged and gets reasoningEffort, not effort', async () => {
   const selection = await transportSelect(
     transportRequest(
-      { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' },
+      { site: 'apply-issues/nodejs-reviewer', role: 'nodejs-reviewer' },
       codexProjection(),
     ),
   );
   assert.deepEqual(selection.spawn.target, {
     providerInstanceId: CODEX_INSTANCE,
-    model: 'gpt-6.1-sol',
+    model: 'gpt-6.2-sol',
     options: { reasoningEffort: 'high' },
   });
-  assert.deepEqual(selection.expected, { model: 'gpt-6.1-sol', effort: 'high' });
+  assert.deepEqual(selection.expected, { model: 'gpt-6.2-sol', effort: 'high' });
   assert.equal(Object.hasOwn(selection.spawn.target.options, 'effort'), false);
 
   // A renamed instance keeps its own ID: the target is the inherited instance, whatever it is called.
@@ -1121,7 +1256,7 @@ test('a Codex driver passes its model through unchanged and gets reasoningEffort
     transportRequest(
       { site: 'apply-issues/issue-analysis' },
       projectionOf(
-        [offerOf('gpt-5.6-luna', 'codex_personal', [optionOf('reasoningEffort', ['medium'])])],
+        [offerOf('gpt-6.1-terra', 'codex_personal', [optionOf('reasoningEffort', ['medium'])])],
         {
           inheritedProviderInstanceId: 'codex_personal',
           providers: [{ providerInstanceId: 'codex_personal', driverKind: 'codex' }],
@@ -1130,7 +1265,7 @@ test('a Codex driver passes its model through unchanged and gets reasoningEffort
     ),
   );
   assert.equal(renamed.spawn.target.providerInstanceId, 'codex_personal');
-  assert.equal(renamed.spawn.target.model, 'gpt-5.6-luna');
+  assert.equal(renamed.spawn.target.model, 'gpt-6.1-terra');
 });
 
 test('the request echoes the complete transport input and no derived harness', async () => {
@@ -1155,7 +1290,7 @@ test('the request echoes the complete transport input and no derived harness', a
 });
 
 test('a role-only transport selection takes the role default and applies the tier rules unchanged', async () => {
-  const selection = await transportSelect(transportRequest({ role: 'nodejs-implementer' }));
+  const selection = await transportSelect(transportRequest({ role: 'nodejs-reviewer' }));
   assert.equal(selection.defaultTier, 'deep');
   assert.equal(selection.spawn.target.model, 'claude-opus-5-5');
 
@@ -1171,7 +1306,7 @@ test('a role-only transport selection takes the role default and applies the tie
   assert.equal(unknown.error.code, 'INVALID_INPUT');
   // The same policy as a plain select: a deep role never moves down, and a move needs a reason.
   for (const extra of [
-    { role: 'nodejs-implementer', tier: 'standard', reason: 'Cheaper please' },
+    { role: 'nodejs-reviewer', tier: 'standard', reason: 'Cheaper please' },
     { role: 'code-documenter', tier: 'mechanical' },
     { role: 'code-documenter', tier: 'mechanical', reason: 'Tiny edit', retry: true },
   ]) {
@@ -1212,7 +1347,7 @@ test('a panel transport selection resolves panelModel through its pin or passes 
   const codexPanel = await transportSelect(
     transportRequest(
       { site: 'backlog-audit/panel', panelModel: 'gpt-6-astra' },
-      codexProjection([codexOffer('gpt-6.1-sol'), codexOffer('gpt-6-astra')]),
+      codexProjection([codexOffer('gpt-6.2-sol'), codexOffer('gpt-6-astra')]),
     ),
   );
   assert.equal(codexPanel.spawn.target.model, 'gpt-6-astra');
@@ -1244,7 +1379,7 @@ test('a panel transport selection resolves panelModel through its pin or passes 
 test('fastMode false is set exactly where the model offers it, and Fast is never selected', async () => {
   const withFast = await transportSelect(
     transportRequest(
-      { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' },
+      { site: 'apply-issues/nodejs-reviewer', role: 'nodejs-reviewer' },
       claudeProjection([
         claudeOffer('claude-opus-5-5', [
           optionOf('effort', CLAUDE_EFFORTS),
@@ -1256,16 +1391,16 @@ test('fastMode false is set exactly where the model offers it, and Fast is never
   assert.deepEqual(withFast.spawn.target.options, { effort: 'high', fastMode: false });
 
   const withoutFast = await transportSelect(
-    transportRequest({ site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' }),
+    transportRequest({ site: 'apply-issues/nodejs-reviewer', role: 'nodejs-reviewer' }),
   );
   assert.deepEqual(withoutFast.spawn.target.options, { effort: 'high' });
   assert.equal(Object.hasOwn(withoutFast.spawn.target.options, 'fastMode'), false);
 
   const codexFast = await transportSelect(
     transportRequest(
-      { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' },
+      { site: 'apply-issues/nodejs-reviewer', role: 'nodejs-reviewer' },
       codexProjection([
-        codexOffer('gpt-6.1-sol', [
+        codexOffer('gpt-6.2-sol', [
           optionOf('reasoningEffort', CODEX_EFFORTS),
           optionOf('fastMode', [true]),
         ]),
@@ -1305,10 +1440,10 @@ test('a model the inherited instance does not advertise is unavailable, with the
   await assertUnavailable(
     transportRequest(
       { site: 'apply-issues/issue-analysis' },
-      codexProjection([codexOffer('gpt-6.1-sol')]),
+      codexProjection([codexOffer('gpt-6.2-sol')]),
     ),
     'model-not-advertised',
-    { model: 'gpt-5.6-luna' },
+    { model: 'gpt-6.1-terra' },
   );
 });
 
@@ -1341,7 +1476,7 @@ test('a repeated select with the search-result projection finds a pin the short 
 });
 
 test('a model that does not offer the tier effort is unavailable', async () => {
-  const input = { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' };
+  const input = { site: 'apply-issues/nodejs-reviewer', role: 'nodejs-reviewer' };
   // Deep needs `high`; the model offers only lower efforts.
   await assertUnavailable(
     transportRequest(
@@ -1360,7 +1495,7 @@ test('a model that does not offer the tier effort is unavailable', async () => {
   await assertUnavailable(
     transportRequest(
       input,
-      codexProjection([codexOffer('gpt-6.1-sol', [optionOf('effort', ['high'])])]),
+      codexProjection([codexOffer('gpt-6.2-sol', [optionOf('effort', ['high'])])]),
     ),
     'effort-not-offered',
   );
@@ -1373,7 +1508,7 @@ test('an offer on another provider instance only is rejected, never adopted', as
       { site: 'apply-issues/issue-analysis' },
       claudeProjection([
         offerOf('claude-sonnet-5-5', CODEX_INSTANCE, [optionOf('effort', CLAUDE_EFFORTS)]),
-        codexOffer('gpt-5.6-luna'),
+        codexOffer('gpt-6.1-terra'),
       ]),
     ),
     'model-not-advertised',
@@ -1465,7 +1600,7 @@ test('invalid input and a tier-policy refusal precede every TRANSPORT_UNAVAILABL
     [{ fallback: true }, 'INVALID_INPUT'],
     [{ site: 'apply-issues/issue-analysis', tier: 'ultra', reason: 'x' }, 'INVALID_INPUT'],
     [{ site: 'backlog-audit/panel' }, 'INVALID_INPUT'],
-    [{ role: 'nodejs-implementer', tier: 'standard', reason: 'Cheaper please' }, 'TIER_POLICY'],
+    [{ role: 'nodejs-reviewer', tier: 'standard', reason: 'Cheaper please' }, 'TIER_POLICY'],
     [{ role: 'code-documenter', tier: 'mechanical' }, 'TIER_POLICY'],
   ];
   // A panel model the allowlist refuses is a TIER_POLICY refusal once the harness is derived.
@@ -1704,7 +1839,7 @@ test('the projection size bound is exact and a bound-sized selection still verif
 });
 
 test('verify on a transport selection returns UNVERIFIED without handles, with handles and with rollout evidence', async (t) => {
-  const request = { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' };
+  const request = { site: 'apply-issues/nodejs-reviewer', role: 'nodejs-reviewer' };
   const selection = await transportSelect(transportRequest(request, codexProjection()));
   const unverified = async (input) => {
     const envelope = await executeOperation('verify', input, T3_OPTIONS);
@@ -1721,7 +1856,7 @@ test('verify on a transport selection returns UNVERIFIED without handles, with h
   // which no runtime adapter reads, while the same rollout verifies a plain Codex selection.
   const evidence = await syntheticRollout(t, [
     rolloutIdentity(SIMPLE_IDS),
-    rolloutTurn({ model: 'gpt-6.1-sol', effort: 'high' }),
+    rolloutTurn({ model: 'gpt-6.2-sol', effort: 'high' }),
   ]);
   await unverified({ selection, ...SIMPLE_IDS, evidence });
   await unverified({ selection, evidence });
@@ -1774,7 +1909,7 @@ test('verify on a transport selection still checks handles, selection integrity 
 test('fast with a transport key is rejected as invalid input with exit code 2', async () => {
   const input = {
     harness: 'claude',
-    site: 'apply-issues/nodejs-implementer',
+    site: 'apply-issues/nodejs-reviewer',
     transport: 't3-delegate',
   };
   const envelope = await executeOperation('fast', input, T3_OPTIONS);
@@ -1787,7 +1922,7 @@ test('fast with a transport key is rejected as invalid input with exit code 2', 
   // A transport-only request has no harness and so never reaches a Fast lookup either.
   const transportOnly = await executeOperation(
     'fast',
-    transportRequest({ site: 'apply-issues/nodejs-implementer' }),
+    transportRequest({ site: 'apply-issues/nodejs-reviewer' }),
     T3_OPTIONS,
   );
   assert.equal(transportOnly.error.code, 'INVALID_INPUT');
@@ -1876,8 +2011,9 @@ test('the CLI reports TRANSPORT_UNAVAILABLE with its reason, the model and exit 
 });
 
 test('plain select output is unchanged by the transport path, except the portable contract digest', async () => {
-  // The digest of a native contract has no t3Pins term, so it stays what the base commit computed.
-  const NATIVE_DIGEST = '0e816d093c3cc1f6a1899b41c07627d3189ee2b9096727bd5f925188681c3432';
+  // The digest of a native contract has no t3Pins term, so the transport path never changes it; it
+  // moves only with the fixture contract itself (here: the four-tier fixture with `deep-fast`).
+  const NATIVE_DIGEST = 'fb5608b064b35fbafd4a8a31ad7fe35aa83ded54a49ca8acb41b1c3121d9895b';
   const native = await executeOperation(
     'select',
     { harness: 'codex', site: 'apply-issues/issue-analysis' },
@@ -1889,23 +2025,23 @@ test('plain select output is unchanged by the transport path, except the portabl
     contractDigest: NATIVE_DIGEST,
     defaultTier: 'standard',
     tier: 'standard',
-    expected: { model: 'gpt-5.6-luna', effort: 'medium' },
-    spawn: { role: null, parameters: { model: 'gpt-5.6-luna', reasoning_effort: 'medium' } },
+    expected: { model: 'gpt-6.1-terra', effort: 'medium' },
+    spawn: { role: null, parameters: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' } },
   });
   const portable = await executeOperation(
     'select',
-    { harness: 'claude', role: 'nodejs-implementer' },
+    { harness: 'claude', role: 'nodejs-reviewer' },
     T3_OPTIONS,
   );
   assert.deepEqual(
     { ...portable.data, contractDigest: undefined },
     {
-      request: { harness: 'claude', role: 'nodejs-implementer' },
+      request: { harness: 'claude', role: 'nodejs-reviewer' },
       contractDigest: undefined,
       defaultTier: 'deep',
       tier: 'deep',
       expected: { model: 'opus', effort: 'high' },
-      spawn: { role: 'nodejs-implementer', parameters: { model: 'opus', effort: 'high' } },
+      spawn: { role: 'nodejs-reviewer', parameters: { model: 'opus', effort: 'high' } },
     },
     'a harness select on the portable contract names the alias and no transport target',
   );

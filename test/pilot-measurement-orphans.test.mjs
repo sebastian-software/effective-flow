@@ -613,6 +613,7 @@ test('a reservation older than 24 hours is abandoned after confirmed staleness e
         packetCapability,
         fallback: 'none',
         escalated: false,
+        tierEscalation: 'none',
         costProxy: null,
       })),
       validation: { status: 'passed', requiredCount: 1, totalCount: 1, satisfiedCount: 1 },

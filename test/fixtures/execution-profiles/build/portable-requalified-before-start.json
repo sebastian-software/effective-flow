@@ -80,11 +80,13 @@
       "packets": [
         {
           "fallback": "none",
-          "escalated": false
+          "escalated": false,
+          "tierEscalation": "none"
         },
         {
           "fallback": "none",
-          "escalated": false
+          "escalated": false,
+          "tierEscalation": "none"
         }
       ]
     },

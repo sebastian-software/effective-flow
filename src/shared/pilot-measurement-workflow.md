@@ -221,6 +221,7 @@ keys:
       "packetCapability": "<transient packetCapability>",
       "fallback": "none",
       "escalated": false,
+      "tierEscalation": "none",
       "costProxy": null
     }
   ],
@@ -236,6 +237,10 @@ keys:
 - `fallback` is the packet's exact decision-map value, and `escalated` is `true` exactly for a
   fallback other than `none` and `admission-changed`. Baseline and Quality-selected packets, and
   every packet that never spawned, always send `none`.
+- `tierEscalation` is `deep` exactly when any implementer spawn of the packet, initial or
+  correction, ran on `deep` after a `model-tiers` escalation, otherwise `none`, independent of
+  `escalated` and of the profile; a packet that never spawned sends `none`. Its reasons stay in the
+  run summary, never in a pilot payload.
 - `costProxy` is `null`, recorded as unavailable, unless the harness exposes a cost measure; then
   it is `{kind, unit, value}` from that measure: `kind` and `unit` are tokens, and `value` is a
   canonical unsigned decimal string (`0` or no leading zero, at most 39 digits). Never invent a

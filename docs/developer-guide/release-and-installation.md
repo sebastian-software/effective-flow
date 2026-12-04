@@ -682,9 +682,10 @@ Builds the current source checkout and copies both native targets into the local
 directories. This is useful for testing unpublished native output during development. Before any
 skill or agent mutation, the shared installer validates both native
 `native-agent-inventory.json` files and reconciles them with the complete Claude and Codex agent
-directories. The two schema-2 inventories must agree on base workers; each declares five Fast
-sidecars, while Codex additionally declares twelve mechanical/deep tier variants for the six
-standard roles.
+directories. The two schema-3 inventories must agree on base, standard and deep-fast workers; each
+declares five Fast sidecars, while Codex additionally declares seventeen tier variants: mechanical
+and deep variants for the six standard roles and a deep variant for each of the five deep-fast
+implementers.
 
 ### Install and update through DALO
 
@@ -765,9 +766,9 @@ sorted unique membership, declared names, extensions, base parity, and exact dir
 must all pass through the shared dependency-free Node validator. Validation success is consistency
 evidence only; it is not a signed-provenance or runtime-discovery claim.
 
-Current installation accepts schema 2 only. Schema 1 remains readable only when a historical
-baseline utility explicitly enables its legacy-reader option; it is never generated or accepted by
-the installer as current inventory.
+Current installation accepts schema 3 only. Schemas 1 and 2 remain readable only when a historical
+baseline utility explicitly enables its legacy-reader option; they are never generated or accepted
+by the installer as current inventory.
 
 After validation, copy and link installs record every installed base, Fast sidecar, and tier variant
 in the existing harness ownership manifest. A later valid inventory can therefore remove an owned

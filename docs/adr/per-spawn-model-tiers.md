@@ -43,27 +43,30 @@ role remains safe for direct invocation.
 
 ## Decision
 
-**Three provider-neutral tiers.** `mechanical`, `standard` and `deep` name the class of model a
-spawn runs on. Workflow prose names only the tier. `MODEL_TIER_MAPPINGS` in `build.mjs`, next to
-`AGENT_PROFILE_MAPPINGS`, is the one place that maps each tier to concrete values:
+**Four provider-neutral tiers.** `mechanical`, `standard`, `deep-fast` and `deep` name the class
+of model a spawn runs on. Workflow prose names only the tier. `MODEL_TIER_MAPPINGS` in `build.mjs`,
+next to `AGENT_PROFILE_MAPPINGS`, is the one place that maps each tier to concrete values:
 
-| Tier         | Claude Code         | Codex                     |
-| ------------ | ------------------- | ------------------------- |
-| `mechanical` | `haiku` / `low`     | `gpt-5.6-luna` / `low`    |
-| `standard`   | `sonnet` / `medium` | `gpt-5.6-luna` / `medium` |
-| `deep`       | `opus` / `high`     | `gpt-6.1-sol` / `high`    |
+| Tier         | Claude Code         | Codex                      |
+| ------------ | ------------------- | -------------------------- |
+| `mechanical` | `haiku` / `low`     | `gpt-6-luna` / `low`       |
+| `standard`   | `sonnet` / `medium` | `gpt-6.1-terra` / `medium` |
+| `deep-fast`  | `opus` / `medium`   | `gpt-6.2-sol` / `medium`   |
+| `deep`       | `opus` / `high`     | `gpt-6.2-sol` / `high`     |
+
+Amended 2026-12-04: a fourth tier, `deep-fast`, sits between `standard` and `deep`, and the Codex
+values changed; see the review note of that date.
 
 The build validates the mapping: exactly these tiers, Claude models limited to `haiku`, `sonnet`
 and `opus`, and only supported effort and Codex model and reasoning-effort combinations. `deep`
-lowers the Claude effort of implementers, reviewers and the merge-conflict resolver from `xhigh` to
-`high`, a deliberate cost decision. On Codex, `deep` moves the same roles from `gpt-5.6-sol` to
-`gpt-6.1-sol` at unchanged `high` reasoning. The concrete values are build metadata and may
-change without superseding this record, except for the `deep` values, which the pilot protocol
-binds (below).
+lowers the Claude effort of reviewers and the merge-conflict resolver from `xhigh` to `high`, a
+deliberate cost decision; Quality implementers run on `deep-fast` and reach `deep` only through an
+eligible escalation. The concrete values are build metadata and may change without superseding
+this record, except for the `deep` values, which the pilot protocol binds (below).
 
 **The role default is the single source.** Each `src/agents/*.md` declares one top-level `tier:`.
-Implementers, reviewers and the merge-conflict resolver are `deep`; the validator, test, end-to-end,
-documentation and marketing writers are `standard`. The native Claude and Codex frontmatter is
+Quality implementers are `deep-fast`; reviewers and the merge-conflict resolver are `deep`; the
+validator, test, end-to-end, documentation and marketing writers are `standard`. The native Claude and Codex frontmatter is
 derived from it and remains the harness-enforced fallback for a spawn that passes nothing. The
 generated Codex role files are authoritative when a spawn also carries model or reasoning
 parameters. A per-agent model or effort field in source fails the build.
@@ -342,6 +345,26 @@ medium` ran the child on `claude-sonnet-5-5` at `medium` (host 2.1, under T3 Cod
 - **Protocol `1.3.0`** replaces `1.2.0`, the digest shipped from v1.68.0 to v1.76.0. A generation
   persisted under `1.2.0` is suspended once with `protocol-parameters-changed` and can only be
   inspected, reviewed and discarded.
+
+**2026-12-04: `deep-fast` tier for Quality implementers.** This exercises the review triggers on a
+fourth tier and on a changed `deep` identity.
+
+- **Four tiers** in scale order `mechanical < standard < deep-fast < deep`. `deep-fast` is Claude
+  `opus`/`medium` and Codex `gpt-6.2-sol`/`medium`. The five Quality implementers declare it as
+  their role default; reviewers, `acceptance-reviewer`, `merge-conflict-resolver`, every `deep`
+  spawn site, including the delegated implementation workflow runs, and the panel keep `deep`. A
+  spawn site never names `deep-fast` literally; it is reachable only through `role:`.
+- **Moves are per default.** `standard` moves to `mechanical` or `deep` with a reason, `deep-fast`
+  only to `deep`, on the second failure of the same packet, as a fresh spawn with `retry: true`;
+  `mechanical` and `deep` never move. Codex escalates through a generated `-tier-deep` variant of
+  each `deep-fast` role, because the role file sets the reasoning effort.
+- **Bundled Codex mapping update.** `mechanical` is `gpt-6-luna`/`low`, `standard` and the Fast
+  profile `gpt-6.1-terra`/`medium`, `deep` `gpt-6.2-sol`/`high`; the Claude values and the panel
+  models are unchanged.
+- **Pilot protocol `1.4.0`.** The Quality-mapping identity hashes both `deep-fast` and `deep`,
+  because a tier-escalated Quality packet runs on `deep`; a generation persisted under `1.3.0`
+  (v1.77.0 to v1.85.0) is suspended once with `quality-mapping-changed`. Final packets carry
+  `tierEscalation` (record schema 4), and runs report the escalation count.
 
 ## References
 

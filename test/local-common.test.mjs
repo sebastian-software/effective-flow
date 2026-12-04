@@ -42,7 +42,7 @@ function isolatedEnvironment(root, mode, distRoot) {
 function nativeInventory(harness, baseWorkers, fastWorkers = [], standardWorkers = []) {
   return `${JSON.stringify(
     {
-      schemaVersion: 2,
+      schemaVersion: 3,
       harness,
       baseWorkers: baseWorkers.map((worker) => `effective-flow-${worker}`).sort(),
       fastWorkers: fastWorkers.map((worker) => `effective-flow-${worker}-fast`).sort(),
@@ -56,6 +56,7 @@ function nativeInventory(harness, baseWorkers, fastWorkers = [], standardWorkers
               .sort()
           : [],
       standardWorkers: standardWorkers.map((worker) => `effective-flow-${worker}`).sort(),
+      deepFastWorkers: [],
     },
     null,
     2,

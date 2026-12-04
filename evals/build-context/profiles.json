@@ -6,10 +6,18 @@
       "reportedVersion": "0.163.0",
       "rootModel": "gpt-6.1-sol",
       "rootEffort": "high",
-      "deepModel": "gpt-6.1-sol",
+      "deepModel": "gpt-6.2-sol",
       "deepEffort": "high",
-      "standardModel": "gpt-5.6-luna",
-      "standardEffort": "medium"
+      "deepFastModel": "gpt-6.2-sol",
+      "deepFastEffort": "medium",
+      "standardModel": "gpt-6.1-terra",
+      "standardEffort": "medium",
+      "fastModel": "gpt-6.1-terra",
+      "fastEffort": "medium",
+      "baselineDeepModel": "gpt-6.1-sol",
+      "baselineDeepEffort": "high",
+      "baselineStandardModel": "gpt-5.6-luna",
+      "baselineStandardEffort": "medium"
     },
     "claude-code": {
       "reportedVersion": "2.1.292",
@@ -17,8 +25,16 @@
       "rootEffort": "high",
       "deepModel": "opus",
       "deepEffort": "high",
+      "deepFastModel": "opus",
+      "deepFastEffort": "medium",
       "standardModel": "sonnet",
-      "standardEffort": "medium"
+      "standardEffort": "medium",
+      "fastModel": "sonnet",
+      "fastEffort": "medium",
+      "baselineDeepModel": "opus",
+      "baselineDeepEffort": "high",
+      "baselineStandardModel": "sonnet",
+      "baselineStandardEffort": "medium"
     }
   },
   "toolPolicy": "isolated fixture; no network; local forge stub; candidate skill explicitly supplied; no installed user skills; portable Quality only",
