@@ -876,7 +876,7 @@ export function validateWorkflowIsolation(workflows, { candidate = true } = {}) 
     '.github/workflows/readme.yml': '  pull_request:\n  push:\n    branches: [develop]',
     '.github/workflows/release.yml': '  push:\n    branches: [develop]\n  workflow_dispatch:',
     '.github/workflows/close-develop-issues.yml':
-      '  pull_request_target:\n    types: [closed]\n    branches: [develop]',
+      '  pull_request:\n    types: [closed]\n    branches: [develop]',
     [WORKFLOW_PATH]: "  push:\n    branches: ['effective-flow/validation/*']\n  create:",
   };
   for (const entry of workflows) {
