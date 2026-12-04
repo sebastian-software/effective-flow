@@ -259,16 +259,20 @@ test('aggregates unexpected failures after attempting every reference', async ()
   }
 });
 
-test('workflow has the narrow trusted-event trigger, guard, and permission contract', () => {
+// Invariant: the workflow runs only for closed pull requests on develop through the plain
+// `pull_request` event (`pull_request_target` is blocked by the default Actions policy), acts only
+// on merged ones, and holds only contents: read plus issues: write with no secrets.
+test('workflow has the narrow merged-pull-request trigger, guard, and permission contract', () => {
   const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
   const trigger = workflow.match(/^on:\s*\n([\s\S]*?)(?=^permissions:)/m)?.[0];
   const permissions = workflow.match(/^permissions:\s*\n([\s\S]*?)(?=^jobs:)/m)?.[1];
 
   assert.ok(trigger, 'workflow must define its trigger before permissions');
-  assert.match(trigger, /^on:\s*\n\s+pull_request_target:\s*$/m);
+  assert.match(trigger, /^on:\s*\n\s+pull_request:\s*$/m);
+  assert.doesNotMatch(workflow, /pull_request_target/);
   assert.match(trigger, /^\s+types:\s*\[closed\]\s*$/m);
   assert.match(trigger, /^\s+branches:\s*\[develop\]\s*$/m);
-  assert.doesNotMatch(trigger, /^\s{2}(?:push|pull_request|workflow_dispatch|schedule):/m);
+  assert.doesNotMatch(trigger, /^\s{2}(?:push|pull_request_target|workflow_dispatch|schedule):/m);
 
   assert.ok(permissions, 'workflow must define top-level permissions before jobs');
   const permissionLines = permissions
@@ -363,7 +367,9 @@ test('workflow guards each step, not the job, so an unmerged close concludes SUC
   }
 });
 
-test('workflow pins actions and checks out only the trusted event commit', () => {
+// Invariant: every action is SHA-pinned and the checkout reads only the merge commit that landed
+// on develop, never the pull request head, its ref, or a moving branch or `github.sha`.
+test('workflow pins actions and checks out only the merged pull request commit', () => {
   const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
   const actionReferences = [...workflow.matchAll(/^\s+uses:\s*([^\s#]+)/gm)].map(
     ([, reference]) => reference,
@@ -375,12 +381,10 @@ test('workflow pins actions and checks out only the trusted event commit', () =>
   }
   assert.match(
     workflow,
-    /uses:\s*actions\/checkout@[0-9a-f]{40}[\s\S]{0,300}?ref:\s*["']?\$\{\{\s*github\.sha\s*\}\}["']?/,
+    /uses:\s*actions\/checkout@[0-9a-f]{40}[\s\S]{0,300}?ref:\s*\$\{\{\s*github\.event\.pull_request\.merge_commit_sha\s*\}\}\s*$/m,
   );
-  assert.doesNotMatch(
-    workflow,
-    /github\.(?:head_ref|event\.pull_request\.(?:head|merge_commit_sha))|refs\/pull\//,
-  );
+  assert.doesNotMatch(workflow, /ref:\s*["']?\$\{\{\s*github\.sha\s*\}\}/);
+  assert.doesNotMatch(workflow, /github\.(?:head_ref|event\.pull_request\.head)|refs\/pull\//);
   assert.doesNotMatch(workflow, /^\s+ref:\s*develop\s*$/m);
 });
 

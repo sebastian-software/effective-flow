@@ -63,7 +63,7 @@ The release workflow (`.github/workflows/release.yml`) runs on every push to the
    publication comes before delivery in step 7. Immutable releases are enabled on the repository,
    and a published immutable release accepts no asset.
 7. Also only on a created release, `scripts/stage-delivery.mjs` pushes the portable
-   `effective-flow/` skill, `README.md`, `docs/user-guide/`, and the two trusted issue-closing
+   `effective-flow/` skill, `README.md`, `docs/user-guide/`, and the two issue-closing
    automation files as a fresh commit to `main` (no force push). The push
    authenticates with a dedicated delivery GitHub App installation token (the
    `DELIVERY_APP_CLIENT_ID` repository variable plus the `DELIVERY_APP_PRIVATE_KEY` secret) rather
@@ -287,9 +287,9 @@ Effective Flow separates source and built delivery across two branches:
   `dist/` stays gitignored). PRs, CI, and release-please run here.
 - **`main`** is the **delivery/default branch**: it carries exactly one portable
   `effective-flow/` skill candidate **and the consumer-facing documentation**, written
-  mechanically by the release workflow. It also carries the narrowly scoped
+  mechanically by the release workflow. It also carries a copy of the
   `.github/workflows/close-develop-issues.yml` workflow and its
-  `.github/scripts/close-develop-issues.mjs` helper. It contains no `claude/`, `codex/`, or
+  `.github/scripts/close-develop-issues.mjs` helper, which the automation no longer needs there. It contains no `claude/`, `codex/`, or
   `portable/` wrapper and therefore no competing same-name candidate.
 
 The delivered branch additionally carries a generated `AGENTS.md` and a one-line `CLAUDE.md`
@@ -488,22 +488,26 @@ workflow does. Then publish the draft with `gh release edit <tag> --draft=false`
 that verification, because the published release accepts no further asset. Finally repair the
 delivery as described above, by cutting the next release deliberately.
 
-### Trusted default-branch automation
+### Issue-closing automation for `develop`
 
 GitHub evaluates native closing keywords only when a pull request targets the default branch.
 Effective Flow keeps `main` as the default because consumers install its built payload, while
-source pull requests target `develop`. The delivered `close-develop-issues.yml` workflow bridges
-that branch split by closing same-repository issues referenced with GitHub-compatible closing
-keywords after a pull request is merged into `develop`.
+source pull requests target `develop`. The `close-develop-issues.yml` workflow bridges that branch
+split by closing same-repository issues referenced with GitHub-compatible closing keywords after a
+pull request is merged into `develop`.
 
-The workflow uses `pull_request_target`, so its workflow definition and executable helper must be
-trusted default-branch content. `develop` remains their source of truth. Delivery stages only
-these two named `.github` files byte-for-byte onto `main`; source-only workflows such as CI and
-release are not delivered. The automation therefore becomes active only after the first release
-that contains a workflow or helper change has published those files to `main`.
+The workflow runs on `pull_request` (type `closed`, base branch `develop`) and each step runs only
+for merged pull requests. GitHub's default Actions event policy blocks `pull_request_target` on
+public repositories without an allowing policy, which is why the workflow does not use it. Under
+`pull_request` GitHub reads the workflow definition from the merged `develop` side, so the
+workflow and its helper come from `develop` and a change takes effect with the merge, not with a
+release. Delivery still stages the two named `.github` files byte-for-byte onto `main`, but that
+copy is no longer consulted; source-only workflows such as CI and release are not delivered.
 
-The workflow checks out the exact default-branch commit supplied as `github.sha` and never checks
-out a pull-request head or merge ref. Pull-request text is passed as data through the Actions
+The workflow checks out the merge commit created on `develop`
+(`github.event.pull_request.merge_commit_sha`) and never the pull-request head. A pull request
+from a fork gets a read-only token; the helper treats the resulting 403 as non-fatal, so it
+closes nothing and does not fail the run. Pull-request text is passed as data through the Actions
 JavaScript context, not interpolated into shell code. Its token permissions are limited to
 reading repository contents and writing issues.
 

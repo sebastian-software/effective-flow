@@ -156,7 +156,7 @@ jobs:
         # The delivery branch `main` is the default branch, so it carries what a
         # consumer sees: exactly one portable `effective-flow/` skill candidate
         # PLUS the canonical root LICENSE, the consumer-facing docs — the
-        # marketing-entry README.md and docs/user-guide/ — and the trusted
+        # marketing-entry README.md and docs/user-guide/ — and a copy of the
         # issue-closing workflow/helper. It deliberately does NOT carry
         # docs/developer-guide/ (develop-only), CI, or release workflows.
         # Consumers that do not run a build (dalo, `npx skills`) grab finished
