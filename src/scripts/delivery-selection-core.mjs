@@ -719,6 +719,9 @@ export async function bindSelectionManifest(input, options = {}) {
         ? null
         : await treeState(source.root, source.headOid, renameFrom, options.runner);
     const sourceTo = await treeState(source.root, source.headOid, selected.path, options.runner);
+    const indexFrom =
+      renameFrom === null ? null : await indexState(source.root, renameFrom, options.runner);
+    const indexTo = await indexState(source.root, selected.path, options.runner);
     const selectedSnapshot = await selectedState(
       source.root,
       selected.path,
@@ -748,6 +751,7 @@ export async function bindSelectionManifest(input, options = {}) {
         partiallyStaged: status.partiallyStaged,
       },
       sourceHead: { from: sourceFrom, to: sourceTo },
+      sourceIndex: { from: indexFrom, to: indexTo },
       selected: descriptor,
     });
   }
@@ -799,9 +803,18 @@ export function validateSelectionManifest(value) {
   const endpoints = new Set();
   entries.forEach((entry, index) => {
     const label = `manifest.entries[${index}]`;
+    // `sourceIndex` is absent from a manifest bound before it existed, which stays valid.
     exactKeys(
       entry,
-      ['path', 'renameFrom', 'selectionOrigin', 'inventory', 'sourceHead', 'selected'],
+      [
+        'path',
+        'renameFrom',
+        'selectionOrigin',
+        'inventory',
+        'sourceHead',
+        ...(Object.hasOwn(entry, 'sourceIndex') ? ['sourceIndex'] : []),
+        'selected',
+      ],
       label,
     );
     const repoPath = validateLiteralPath(entry.path, `${label}.path`);
@@ -832,6 +845,17 @@ export function validateSelectionManifest(value) {
       validateTreeState(entry.sourceHead.from, `${label}.sourceHead.from`, renameFrom);
     }
     validateTreeState(entry.sourceHead.to, `${label}.sourceHead.to`, repoPath);
+    if (Object.hasOwn(entry, 'sourceIndex')) {
+      exactKeys(entry.sourceIndex, ['from', 'to'], `${label}.sourceIndex`);
+      if (renameFrom === null) {
+        if (entry.sourceIndex.from !== null) {
+          fail('INVALID_PAYLOAD', `${label}.sourceIndex.from must be null without a rename`);
+        }
+      } else {
+        validateTreeState(entry.sourceIndex.from, `${label}.sourceIndex.from`, renameFrom);
+      }
+      validateTreeState(entry.sourceIndex.to, `${label}.sourceIndex.to`, repoPath);
+    }
     requireObject(entry.selected, `${label}.selected`);
     if (entry.selected.kind === 'tombstone') {
       exactKeys(entry.selected, ['kind', 'mode'], `${label}.selected`);
@@ -3732,28 +3756,32 @@ function indexTimes(stats) {
   return [stats.atimeMs, stats.mtimeMs].map((ms) => Math.floor(ms / 1000));
 }
 
-// The endpoints of `manifest` selected from the working tree that had nothing staged when they were
-// selected (`inventory.indexStatus` `.` or `?`), whose entry in `listing` (the index read under the
-// lock) is no longer their source HEAD state: aligning would replace that staged change, which
-// the selection never covered. A path that was already staged when selected is delivered from
-// its working-tree state by choice, so its index entry is not compared.
+// The endpoints of `manifest` selected from the working tree whose entry in `listing` (the index
+// read under the lock) is no longer the index entry bound when they were selected
+// (`sourceIndex`): aligning would replace a staged change the selection never covered, even one
+// staged after the selection that left the working bytes as selected. A path that was already
+// staged when selected is delivered from its working-tree state by choice, so only a change
+// since the bound entry counts. A manifest bound before `sourceIndex` existed falls back to the
+// source HEAD entry for a path that had nothing staged (`inventory.indexStatus` `.` or `?`) and
+// compares no other path.
 function stagedSincePathDrift(manifest, listing) {
   const drift = [];
   for (const entry of manifest.entries) {
-    if (entry.selectionOrigin !== 'working' || !['.', '?'].includes(entry.inventory.indexStatus)) {
-      continue;
-    }
-    const endpoints = [[entry.path, entry.sourceHead.to]];
-    if (entry.renameFrom !== null) endpoints.push([entry.renameFrom, entry.sourceHead.from]);
-    for (const [repoPath, head] of endpoints) {
+    if (entry.selectionOrigin !== 'working') continue;
+    const legacy = ['.', '?'].includes(entry.inventory.indexStatus) ? entry.sourceHead : null;
+    const bound = entry.sourceIndex ?? legacy;
+    if (bound === null) continue;
+    const endpoints = [[entry.path, bound.to]];
+    if (entry.renameFrom !== null) endpoints.push([entry.renameFrom, bound.from]);
+    for (const [repoPath, expected] of endpoints) {
       const actual = listing.get(repoPath) ?? [];
       const holds =
-        head.oid === null
+        expected.oid === null
           ? actual.length === 0
           : actual.length === 1 &&
             actual[0].stage === '0' &&
-            actual[0].mode === head.mode &&
-            actual[0].oid === head.oid;
+            actual[0].mode === expected.mode &&
+            actual[0].oid === expected.oid;
       if (!holds) drift.push({ kind: 'staged', path: repoPath });
     }
   }

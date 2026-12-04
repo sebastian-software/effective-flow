@@ -182,6 +182,33 @@ test('manifest validation binds a strict, non-overlapping schema', () => {
   );
 });
 
+test('manifest validation binds an optional source index entry per endpoint', () => {
+  const bound = validManifest();
+  bound.entries[0].sourceIndex = {
+    from: null,
+    to: { path: 'src/file.txt', oid: OTHER_OID, mode: '100644' },
+  };
+  assert.equal(validateSelectionManifest(bound), bound);
+
+  const unbound = structuredClone(bound);
+  unbound.entries[0].sourceIndex.to = { path: 'src/file.txt', oid: null, mode: null };
+  assert.equal(validateSelectionManifest(unbound), unbound);
+
+  for (const mutate of [
+    (value) => (value.from = { path: 'src/old.txt', oid: OID, mode: '100644' }),
+    (value) => (value.to = { path: 'src/other.txt', oid: OID, mode: '100644' }),
+    (value) => (value.extra = true),
+    (value) => delete value.to,
+  ]) {
+    const invalid = structuredClone(bound);
+    mutate(invalid.entries[0].sourceIndex);
+    assert.throws(
+      () => validateSelectionManifest(invalid),
+      (error) => error.code === 'INVALID_PAYLOAD',
+    );
+  }
+});
+
 test('error envelopes redact content-bearing details and retain stable diagnostics', () => {
   const error = new DeliverySelectionError('SOURCE_DRIFT', 'selection changed', {
     path: 'src/file.txt',

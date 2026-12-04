@@ -3042,6 +3042,49 @@ describe('local-merge', () => {
     assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
   });
 
+  test('a partially staged working selection restaged with other content after it was selected stops the update and keeps the staged entry', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'partial.txt', 'staged when selected\n');
+    ugit(fixture.sourceRoot, 'add', 'partial.txt');
+    write(fixture.sourceRoot, 'partial.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'partial.txt', state: 'working' }]);
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeIndexLock') {
+            write(fixture.sourceRoot, 'partial.txt', 'concurrently staged\n');
+            ugit(fixture.sourceRoot, 'add', 'partial.txt');
+            write(fixture.sourceRoot, 'partial.txt', 'selected working\n');
+          }
+        },
+      }),
+    );
+    assert.equal(error.code, 'SELECTED_PATH_DRIFT');
+    assert.deepEqual(error.details.drift, [{ kind: 'staged', path: 'partial.txt' }]);
+    assert.equal(error.details.mutationMayHaveSucceeded, false);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    assert.equal(
+      ugit(fixture.sourceRoot, 'cat-file', 'blob', ':partial.txt'),
+      'concurrently staged',
+    );
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('a partially staged working selection whose staged entry is unchanged is delivered and aligned', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'partial.txt', 'staged when selected\n');
+    ugit(fixture.sourceRoot, 'add', 'partial.txt');
+    write(fixture.sourceRoot, 'partial.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'partial.txt', state: 'working' }]);
+
+    const result = await run(localMerge, updatePayload(fixture, delivered), { apply: true });
+    assert.equal(result.applied, true);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), delivered.tipOid);
+    assert.equal(ugit(fixture.sourceRoot, 'cat-file', 'blob', ':partial.txt'), 'selected working');
+  });
+
   test('a base ref that cannot be read back after the update is restored or reported as possibly moved', async (t) => {
     const fixture = createLocalFixture(t);
     write(fixture.sourceRoot, 'working.txt', 'selected working\n');
