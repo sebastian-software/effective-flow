@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.86.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.85.0...effective-flow-v1.86.0) (2026-12-04)
+
+
+### Features
+
+* **cleanup:** recover orphaned pilot gate observations without discarding the generation ([#923](https://github.com/sebastian-software/effective-flow/issues/923)) ([c6a53eb](https://github.com/sebastian-software/effective-flow/commit/c6a53ebbdf134cbd7c1b7cbcc92f7c0ef8fd499b))
+* **deliver:** merge into the local base branch when completion is merge ([#920](https://github.com/sebastian-software/effective-flow/issues/920)) ([95c504a](https://github.com/sebastian-software/effective-flow/commit/95c504af3a43a730daa4c52182c3cc48cc3b8444))
+* **merge-gate:** check that plans changed by the pull request are closed out before merging ([#925](https://github.com/sebastian-software/effective-flow/issues/925)) ([8bdb802](https://github.com/sebastian-software/effective-flow/commit/8bdb802181a8530c6915b1a1fa4264b1a0d130d3)), closes [#921](https://github.com/sebastian-software/effective-flow/issues/921)
+* **model-tiers:** add a deep-fast tier for Quality implementers ([#922](https://github.com/sebastian-software/effective-flow/issues/922)) ([144b038](https://github.com/sebastian-software/effective-flow/commit/144b038f7211bec10dea08de334cdfafe701f55d))
+* **plan:** check standard workflow fit before plan approval ([#917](https://github.com/sebastian-software/effective-flow/issues/917)) ([c1ec478](https://github.com/sebastian-software/effective-flow/commit/c1ec478733d937d20c72790dc719c849119c8045)), closes [#913](https://github.com/sebastian-software/effective-flow/issues/913)
+* **setup:** group optional setup decisions and wait for answers ([#916](https://github.com/sebastian-software/effective-flow/issues/916)) ([6e85e3c](https://github.com/sebastian-software/effective-flow/commit/6e85e3cabce09f885c8ce32a7296174d1c6ed3cb)), closes [#915](https://github.com/sebastian-software/effective-flow/issues/915)
+
+
+### Bug Fixes
+
+* **ci:** close develop issues on merged pull_request events ([#924](https://github.com/sebastian-software/effective-flow/issues/924)) ([7dfaf41](https://github.com/sebastian-software/effective-flow/commit/7dfaf413ad0d691c63deca8197cd8ad2fe419d69))
+
 ## [1.85.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.84.0...effective-flow-v1.85.0) (2026-12-02)
 
 
