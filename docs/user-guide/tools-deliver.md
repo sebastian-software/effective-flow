@@ -697,6 +697,16 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    run keeps waiting and the report names the reason. Marking ready edits the title to drop the
    prefix, and the merge happens only after the forge itself reports the pull request mergeable.
 
+   **Plan close-out.** Before merging, every run outside hidden mode checks that every plan the pull
+   request changes is closed out: marked implemented, moved to `<plan.dir>/archive/` and, unless it
+   is a bugfix or refactoring plan, carrying a completion record. It reads the diff against the
+   merge base locally through `plan-closeout-check` and changes no plan. A pull request that touches
+   only plans passes. For a plan that is not closed out an interactive run asks `plan-closeout` with
+   `Merge anyway` or `Stop`; a non-interactive run cannot ask and does not merge. Open acceptance
+   criteria never block the merge. Declared post-merge criteria, `Post-merge (<verifier>):` (German
+   `Nach dem Merge (<Prüfer>):`), count among a plan's open criteria in the report, and after a merge
+   the report lists them as pending.
+
 5. **Linked-issue observation, completion assessment, and the offered transition** – after a
    confirmed merge, validates the pull request's lifecycle receipt, read through the tracker
    helper's `pr-read` rather than from a copied body, and gives tracker automation one fixed

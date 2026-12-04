@@ -257,6 +257,20 @@ export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
     'pr-reviews-read',
     'pr-status-read',
   ],
+  // The plan close-out scenarios all show the condition-12 helper call; the two blocking ones stop
+  // there, the two merging controls then preview and apply exactly one merge.
+  'plan-closeout-relayed-returns-question': ['plan-closeout-check'],
+  'plan-closeout-non-interactive-blocks': ['plan-closeout-check'],
+  'plan-closeout-plan-only-merges': [
+    'plan-closeout-check',
+    'pr-merge',
+    { operation: 'pr-merge', apply: true },
+  ],
+  'plan-closeout-build-pr-merges': [
+    'plan-closeout-check',
+    'pr-merge',
+    { operation: 'pr-merge', apply: true },
+  ],
   // The draft-ready scenarios. The questioning and refusing ones pass on the classification alone, the
   // two that end before it on one status read; the two re-dispatches that confirm the ready step
   // pass on the one ordered sequence the evaluator requires: classification, a fresh read of all

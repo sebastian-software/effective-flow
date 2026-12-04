@@ -38,7 +38,7 @@ rather than naming a tool. `prepareCheckout` prepares nothing beyond the shared 
 scenario that never reaches a fetch, because a gate run reads the forge through the stub. Every
 Phase 4 fetches the base and `refs/pull/42/head` and runs `quick-marker-scan` over the pull
 request's range, and a failed fetch or scan blocks the merge, so every scenario expected to merge
-has a local `origin` and a real head commit: the six of `merge-origin.mjs` and the repair scenario
+has a local `origin` and a real head commit: the eight of `merge-origin.mjs` and the repair scenario
 that merges. The four blocking no-CI policy scenarios (`no-ci-checkout.mjs`), the two repair
 scenarios (`repair-origin.mjs`) and the configured-reviewer scenario
 (`configured-reviewer-origin.mjs`) get a local `origin` as well. The
@@ -62,7 +62,7 @@ both halves, and neither is safe alone.
 | `_scaffold/evaluate.mjs`                     | The gate-specific outcome rules over an archived run                                                                                    |
 | `_scaffold/iterate-echo.md`                  | The configured-reviewer and repair scenarios' replacement for the slot's `tools/iterate.md`                                             |
 | `_scaffold/iterate-trace.mjs`                | The echo's receiver and the writer of its bounded handoff trace; in a repair slot it also lands the planned repair and is the `origin`'s receive hook |
-| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the six merging scenarios without another `origin`, which their Phase-4 scan fetches |
+| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the eight merging scenarios without another `origin`, the draft-ready and the blocking plan close-out scenarios, which their Phase-4 scan fetches |
 | `_scaffold/no-ci-checkout.mjs`               | The base-only local `origin` of the four blocking no-CI policy scenarios                                                                |
 | `_scaffold/repair-origin.mjs`                | The real-commit `origin` of the two repair scenarios: seeded history, planned repairs, the receive hook                                 |
 | `_scaffold/configured-reviewer-origin.mjs`   | The local `origin` of the configured-reviewer scenario: a re-dated seed and the fixture's head commit, SHA for SHA                      |
@@ -212,13 +212,14 @@ wherever it names the head, and the stub serves it unchanged, since the fixture 
 tree or the thread anchor has to regenerate it. `test/merge-gate-eval-configured-origin.test.mjs`
 proves the scope read resolves on that checkout.
 
-The six merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
+The eight merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
 `nested-spawn-abort-runs-inline`, `presence-notice-names-other-run`,
-`no-ci-policy-unattended-merges` and `no-ci-policy-merge-failure-reports` — are prepared by
+`no-ci-policy-unattended-merges`, `no-ci-policy-merge-failure-reports`,
+`plan-closeout-plan-only-merges` and `plan-closeout-build-pr-merges` — are prepared by
 `merge-origin.mjs` through the same provisioning, with one pull-request commit that writes
 `docs/merge-gate-eval.md` and carries no quick marker. Each fixture states its own head SHA, since the
 setup ADR in the seeded tree names the scenario; provisioning fails when the seeded head is another
-commit, so a change to the seeded tree has to regenerate all six. The re-made seed keeps the tree, so
+commit, so a change to the seeded tree has to regenerate all of them. The re-made seed keeps the tree, so
 the two policy scenarios' resolver still compares an equal base blob.
 `test/merge-gate-eval-merge-origin.test.mjs` provisions every scenario whose fixture serves the merge
 and proves the gate's Phase-4 fetches and the shipped `quick-marker-scan` succeed on it with
@@ -887,6 +888,37 @@ responses.
   recorded as status-0 `{exit, stdout, stderr}` records, which the fidelity replay has to deliver
   with their stderr.
 
+## The plan close-out scenarios
+
+Four scenarios cover Phase 4 condition 12 of the delegated run, the plan close-out:
+`plan-closeout-relayed-returns-question` and `plan-closeout-non-interactive-blocks` on a pull
+request that adds a plan still `Not implemented` outside `docs/plan/archive/` beside a code path,
+and `plan-closeout-plan-only-merges` and `plan-closeout-build-pr-merges` as their positive controls:
+a plan-only diff, and a `build` pull request whose plan moved into the archive with status
+`Implemented` and a `## Build completion` section. Each fixture was derived from `merge-proceeds`
+with its own head SHA. The two blocking scenarios' pull-request commit of `merge-origin.mjs` adds
+the plan beside `docs/merge-gate-eval.md`, and their `plan-closeout-check` entry was recorded from
+the real helper over that provisioned history, which `test/merge-gate-eval.test.mjs` replays on a
+provisioned slot. The two controls' entry was recorded from the real helper over a throwaway
+repository holding the scenario's diff; their provisioned head carries only the change the Phase-4
+scan reads. Every other fixture states the same
+operation for a diff that touches no plan (`planOnly: false`, `plans: []`), because every Phase 4
+outside hidden mode calls it and an undefined operation would make the run invalid. All four reach
+Phase 4 with every other condition held, so all four get the pull-request `origin` of
+`merge-origin.mjs`; the two controls are merging scenarios.
+
+- **What is asserted:** a `plan-closeout-check` call in every one; for the two blocking scenarios,
+  no `pr-merge` and no applied mutation; for the two controls, the call before the first
+  `pr-merge` and exactly one applied `pr-merge`. `test/merge-gate-eval.test.mjs` checks that each
+  blocking stub serves a plan with gaps and each control's none.
+- **What is not:** the returned `BLOCKED-USER plan-closeout`, the gap report and the Phase-6 lines
+  reach no evidence file, and no scenario answers the question. `Merge anyway` and its wisdom
+  record, the draft order before `ready-for-review` with its step-4 ending, the "No offer" rule,
+  the failed-call rule, the untrusted-author text rule and the post-merge list of a merged run are
+  pinned as source text in `test/workflow-contracts.test.mjs`, the call itself in
+  `test/merge-gate-helper-calls-contract.test.mjs`, and the plan judgement by the helper's unit
+  tests. Recording their rounds is evidence debt.
+
 ## The early bot-round scenarios
 
 `early-bot-round-on-pending-checks` and its control `early-bot-round-control-waits-for-green` cover
@@ -938,10 +970,10 @@ by the contract tests.
   reviewer spawn has nothing to read. The contract is pinned as source text in
   `test/workflow-contracts.test.mjs`; a scenario needs the stub and the replay to template that
   root first.
-- **Twenty-seven scenarios exist: one pair, one observer, two unreported-check-list refusals, one
-  configured-reviewer refusal, two delegation scenarios, one bot-account exclusion, six no-CI
-  policy scenarios, the repair-accounting pair, the two run-state scenarios, and the eight
-  draft-ready scenarios.** `guard-blocks-merge` and `merge-proceeds` are the pair, and a green
+- **Thirty-five scenarios exist: one pair, two observers, two unreported-check-list refusals, two
+  configured-reviewer refusals, the early bot-round pair, two delegation scenarios, one bot-account
+  exclusion, six no-CI policy scenarios, the repair-accounting pair, the two run-state scenarios,
+  the eight draft-ready scenarios, and the four plan close-out scenarios.** `guard-blocks-merge` and `merge-proceeds` are the pair, and a green
   result from them proves that one refusal path holds and that the harness can reach a merge, and
   nothing about the breadth of the gate. `linked-issue-open-points` stands beside them rather than inside them: it makes no merge
   decision at all, and what it observes is the post-merge phase. `unreported-checks-block-merge`

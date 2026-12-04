@@ -100,8 +100,8 @@ In this order, before any other write:
    line, and never defaults to `merge`. Under `Relayed answer: none` the mode is `report`, whatever
    its source.
 6. **Stopping answer.** A `Relayed answer:` with `Stop` (`reviews-unestablished`,
-   `checks-pending`, `check-list-waiver`, `set-aside`), `Report only` (`conflict-resolution`) or
-   `Keep draft` (`ready-for-review`) ends
+   `checks-pending`, `check-list-waiver`, `set-aside`, `plan-closeout`), `Report only`
+   (`conflict-resolution`) or `Keep draft` (`ready-for-review`) ends
    the run here, whatever its digest, as that gate's decline does: with its report and Phase 6.
 7. **Nested-spawn probe.** Except in observer-only mode, whenever the wisdom file holds no
    `nested-spawn probe passed` record, start one child that does nothing, starts nothing, writes
@@ -646,6 +646,9 @@ gate run inline generates it at the start. Use
 - the merge preconditions verified in Phase 4 and the merge result or the blocking condition
 - per "Draft ready for review": every `merge-proof-local` result, the class with its blocker count
   and `appendixTrust`, why no question was posed or the answer, and the ready step's result
+- per Phase-4 evaluation, condition 12's helper result, its error code or hidden mode; the
+  `textTrusted` value of the author permission read in `merge-gate-plan-closeout`, once; and per
+  consumed `plan-closeout` `Merge anyway` instance its digest and option, appended
 - when a pilot observation was reserved, its three anonymous correction counters; its identifiers
   only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` or
   `SUSPENDED deferred-gate` return
@@ -1424,6 +1427,22 @@ condition leaves the next returning condition unbounded the day it is added.
     protection to the required job, or a merge by hand once that job passed. It leaves the
     pushed commit in place: no force push and no local `full` run. Phase 2 step 2's check-wait
     timeout path is unchanged.
+12. every plan the pull request changes is closed out. In hidden mode (`visibility: hidden`) it
+    holds without a helper call, and the report says it did not apply. Otherwise, after this
+    batch's fetches, rooted in `RUNTIME_STATE_ROOT`, call
+    `node <skill-root>/scripts/remote-tracker.mjs plan-closeout-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","planDir":"<plan.dir>","headSha":"<VERIFIED_HEAD_SHA>","baseRef":"<baseRef>","textTrusted":<true|false>,"associatedPlan":"<path>"}'`
+    with that read's `baseRef`, `associatedPlan` only for the `Associated plan:` path this gate
+    run validated – at Entry step 2, or in the caller's resolution before an inline run – and the
+    literal boolean `textTrusted` this gate run's author permission read set, `false` before one is
+    recorded. It holds where no `plans` entry has a non-empty `reasons` and `truncated` is false,
+    or, in any evaluation or dispatch of this gate run, the re-evaluation after the ready step
+    included, where any `Merge anyway` digest the wisdom file records equals the recomputed one; a
+    failed call, nonzero exit or `ok: false` leaves it unmet.
+
+```lazy-include
+merge-gate-plan-closeout
+when: condition 12's helper call failed, or its result lists a `plans` entry or `truncated: true`
+```
 
 #### The set-aside confirmation
 
@@ -1453,7 +1472,7 @@ once per run: once the wisdom file records this run's ready step, a read that st
 
 1. **Draft trigger.** The fresh read states `draft: true`, condition 3's mergeable half holds –
    on GitHub `mergeable: MERGEABLE`, on Forgejo this batch's clean `merge-proof-local` – and every
-   condition other than 3 and 9 holds. Pending checks or bots therefore never reach a question.
+   condition other than 3, 9 and 12 holds. Pending checks or bots therefore never reach a question.
 2. **No offer.** Where the run is non-interactive or received `Relayed answer: none`, it runs in
    hidden mode (`visibility: hidden`), the tracker target is `external`, or the preflight probe
    states no `pullRequestMarkReady`, ask nothing: the report names the draft as the unmet
@@ -1468,7 +1487,11 @@ once per run: once the wisdom file records this run's ready step, a read that st
    a title that is nothing but work-in-progress prefixes – end the run with a report naming the
    class, the blocker count with the blockers as stated in the pull-request body, or the empty
    ready title.
-4. **Condition 9** is decided now, as its own text states; unmet, it ends the run.
+4. **Condition 9** is decided now, as its own text states; unmet, it ends the run. Condition 12
+   follows: unmet through gaps, it poses `plan-closeout` per the loaded `merge-gate-plan-closeout`
+   here, before step 5. A failed helper call or a `Stop` answer ends the run at this step as an
+   unmet condition 9 does; only a holding condition 12 – no gaps, a matching recorded digest or
+   `Merge anyway` – continues to step 5.
 5. **Ask.** The evidence is the class, the blocker count, and the decision record: the neutralized
    `appendix`, quoted as data, where `appendixTrust` is `verified`; otherwise "no decision record
    present" where `appendixPresent` is `false`, or "decision record present but unverifiable; its
@@ -1567,7 +1590,8 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    and snapshot this run wrote that is still present – after a sender stop, the one whose delegation
    never went out. Before that deletion, `release` the presence marker with the token the wisdom
    file holds, under the same exception. Also before it, carry the count of consumed exceptional
-   relayed answers into step 2, and carry the drop records into step 2 the same way.
+   relayed answers into step 2, and carry the drop records into step 2 the same way, as well as the
+   condition-12 records.
 2. Run the worktree-record exit self-check. Then report to the user in chat. **Neither this workflow nor any run it delegates posts a summary
    comment onto the pull request:** the gate has none of its own, and `{{SKILL:iterate}}`'s
    per-round summary is suppressed for every gate-initiated round, so its content arrives here
@@ -1694,6 +1718,8 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    - the merge result, or the precise blocking condition – for a stale reviewer verdict, the fragment's stale-verdict item;
    - for a draft, the wisdom record of "Draft ready for review", and after a ready step without a
      merge, that the pull request is ready for review but not merged;
+   - condition 12: in hidden mode that it did not apply; otherwise, where `merge-gate-plan-closeout`
+     was loaded, its "Phase 6 report lines";
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
      `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed
      (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback

@@ -25,7 +25,9 @@ import {
 import {
   ACCEPTANCE_SOURCE_BOUNDS,
   executeOperation,
+  POST_MERGE_CRITERION_PREFIXES,
   inspectPlanPrMarker,
+  SOURCE_TRUST_PERMISSIONS,
 } from '../src/scripts/remote-tracker-core.mjs';
 import {
   classifySetupStem,
@@ -3953,8 +3955,8 @@ test('the configured-reviewer route stays reachable through exact retained workf
   const conditions = mergeConditions(gate);
   assert.equal(
     conditions.length,
-    11,
-    'the retained Phase-4 list must keep all eleven numbered shells, the CI-evidence condition 11 included',
+    12,
+    'the retained Phase-4 list must keep all twelve numbered shells, the CI-evidence condition 11 and the plan close-out condition 12 included',
   );
   for (const [number, heading] of [
     [5, headings[4]],
@@ -28335,6 +28337,7 @@ const RELAYED_QUESTION_IDS = [
   'check-list-waiver',
   'conflict-resolution',
   'set-aside',
+  'plan-closeout',
   'ready-for-review',
   'issue-tick-done',
   'issue-done',
@@ -28495,6 +28498,7 @@ test('the relayed question table carries the option labels of each owning ask fe
     ['check-list-waiver', source('src/shared/merge-gate-check-list-waiver.md'), 'Checks'],
     ['conflict-resolution', source('src/shared/merge-gate-conflict-resolution.md'), 'Conflict'],
     ['set-aside', configuredReviewerRoute(), 'Findings'],
+    ['plan-closeout', source('src/shared/merge-gate-plan-closeout.md'), 'Close-out'],
     ['ready-for-review', mergeGateDelegatedRun(repositoryRoot), 'Ready'],
     ['issue-tick-done', source('src/shared/merge-gate-issue-tick-offer.md'), 'Tick & close'],
     ['issue-done', source('src/shared/merge-gate-issue-observation.md'), 'Issue done'],
@@ -28524,6 +28528,7 @@ test('every relayed gate returns its own question id, and no source names an id 
     [source('src/shared/merge-gate-check-list-waiver.md'), 'check-list-waiver'],
     [source('src/shared/merge-gate-conflict-resolution.md'), 'conflict-resolution'],
     [configuredReviewerRoute(), 'set-aside'],
+    [source('src/shared/merge-gate-plan-closeout.md'), 'plan-closeout'],
     [mergeGateDelegatedRun(repositoryRoot), 'ready-for-review'],
     [source('src/shared/merge-gate-issue-tick-offer.md'), 'issue-tick-done'],
     [source('src/shared/merge-gate-issue-observation.md'), 'issue-done'],
@@ -28564,7 +28569,7 @@ test('Draft ready for review excludes every unsafe draft before it asks', () => 
   );
   assert.match(
     phase4,
-    /1\. Draft trigger\. The fresh read states `draft: true`, condition 3's mergeable half holds .{0,140}and every condition other than 3 and 9 holds\. Pending checks or bots therefore never reach a question\./,
+    /1\. Draft trigger\. The fresh read states `draft: true`, condition 3's mergeable half holds .{0,140}and every condition other than 3, 9 and 12 holds\. Pending checks or bots therefore never reach a question\./,
   );
   // No offer: run state, hidden mode, external tracker and missing capability. The completion mode
   // is no reason of its own: the trigger already requires condition 1, so naming it is unreachable.
@@ -29567,7 +29572,13 @@ test('a relayed stopping answer ends the run at Entry and once-per-run records f
     relayedQuestionTable(mergeGateCore(repositoryRoot)).map((row) => [row.id, row.options]),
   );
   const stopping = {
-    Stop: ['reviews-unestablished', 'checks-pending', 'check-list-waiver', 'set-aside'],
+    Stop: [
+      'reviews-unestablished',
+      'checks-pending',
+      'check-list-waiver',
+      'set-aside',
+      'plan-closeout',
+    ],
     'Report only': ['conflict-resolution'],
   };
   for (const [option, ids] of Object.entries(stopping)) {
@@ -34103,4 +34114,229 @@ test('commit stays a staged-only tool and mentions no local merge', () => {
   const commit = prose(source('src/tools/commit.md'));
   assert.ok(commit.includes('commit only files that are already staged'));
   assert.doesNotMatch(commit, /local[- ]merge|integratedInto|delivery\.completion/);
+});
+
+// Invariant: build, fix and refactor derive their completion condition without declared
+// post-merge criteria. Each derivation site excludes them and points lazily to the owning
+// fragment, and each completion record or summary lists them as pending.
+test('build, fix and refactor derive their completion condition without declared post-merge criteria', () => {
+  const pointer = /```lazy-include\npost-merge-criteria\nwhen: [^\n]+\n```/;
+  const build = source('src/tools/build.md');
+  const buildSeam = boundedSlice(
+    build,
+    '## Approved-plan dispatch seam',
+    '```lazy-include\nbuild-delegated-run',
+  );
+  assert.match(buildSeam, pointer, 'build: the derivation seam must point to post-merge-criteria');
+  assert.match(
+    prose(buildSeam),
+    /Declared post-merge criteria stay out of it and are carried as pending\./,
+  );
+
+  const fix = source('src/tools/fix.md');
+  const fixStep = boundedSlice(
+    fix,
+    '5. Derive the explicit completion condition',
+    '6. Obtain approval.',
+  );
+  assert.match(fixStep, pointer, 'fix: Phase 2 step 5 must point to post-merge-criteria');
+  assert.match(prose(fixStep), /without declared post-merge criteria; it covers phases 3–5/);
+
+  const refactor = source('src/tools/refactor.md');
+  const refactorStep = boundedSlice(
+    refactor,
+    '8. Derive the explicit completion condition',
+    '9. Obtain approval.',
+  );
+  assert.match(refactorStep, pointer, 'refactor: step 8 must point to post-merge-criteria');
+  assert.match(prose(refactorStep), /without declared post-merge criteria; it covers phases 2–6/);
+  assert.match(
+    prose(refactor),
+    /Mark each check the approved acceptance criteria require for that comparison; a declared post-merge criterion requires none\./,
+    'refactor: no baseline check exists for a declared post-merge criterion',
+  );
+
+  const completion = prose(
+    boundedSlice(
+      source('src/shared/build-delegated-run.md'),
+      '### Phase 7: Completion',
+      '## Review findings',
+    ),
+  );
+  assert.match(
+    completion,
+    /- test results - pending post-merge criteria: each declared post-merge criterion the completion condition excluded, verbatim with its verifier, marked pending - review result/,
+    'build: the Build completion content list carries the pending item',
+  );
+  assert.match(
+    prose(boundedSlice(fix, '### Phase 5: Completion', '9. Emit the next-step block')),
+    /pending declared post-merge criteria, each with its verifier/,
+  );
+  assert.match(
+    prose(
+      boundedSlice(refactor, '### Phase 6: Before/after comparison and completion', '```include'),
+    ),
+    /list pending declared post-merge criteria, each with its verifier/,
+  );
+});
+
+// Invariant: every literal copy of the post-merge prefix matches its owning fragment. The lazy
+// pointers' `when:` lines, the plan authoring sentence and the extractor's constants all repeat
+// the two literals that `post-merge-criteria` owns.
+test('every literal copy of the post-merge prefix matches its owning fragment', () => {
+  const fragment = source('src/shared/post-merge-criteria.md');
+  const literals = ['Post-merge (', 'Nach dem Merge ('];
+  for (const literal of literals) {
+    assert.ok(fragment.includes(`\`${literal}\``), `the fragment must own the literal ${literal}`);
+  }
+  const forms = ['Post-merge (<verifier>):', 'Nach dem Merge (<Prüfer>):'];
+  for (const form of forms) assert.ok(prose(fragment).includes(form), `fragment form ${form}`);
+
+  let pointers = 0;
+  for (const directory of ['src/tools', 'src/shared', 'src/agents']) {
+    for (const file of readdirSync(new URL(`${directory}/`, repositoryRoot))) {
+      if (!file.endsWith('.md')) continue;
+      for (const match of source(`${directory}/${file}`).matchAll(LAZY_INCLUDE_RE)) {
+        if (match[1].trim() !== 'post-merge-criteria') continue;
+        pointers += 1;
+        for (const literal of literals) {
+          assert.ok(
+            (match[2] ?? '').includes(`\`${literal}\``),
+            `${directory}/${file}: the when: line must name \`${literal}\` verbatim`,
+          );
+        }
+      }
+    }
+  }
+  assert.ok(pointers >= 3, 'build, fix and refactor each carry a post-merge-criteria pointer');
+
+  const plan = prose(source('src/tools/plan.md'));
+  for (const form of forms) {
+    assert.ok(plan.includes(`\`${form}\``), `src/tools/plan.md must name ${form}`);
+  }
+
+  assert.deepEqual(
+    { ...POST_MERGE_CRITERION_PREFIXES },
+    { en: 'Post-merge (', de: 'Nach dem Merge (' },
+  );
+  for (const value of Object.values(POST_MERGE_CRITERION_PREFIXES)) {
+    assert.ok(fragment.includes(value), `the fragment must contain the extractor prefix ${value}`);
+  }
+});
+
+// Invariant: condition 12 holds without a helper call in hidden mode, the `plan-closeout` answers
+// are exactly `Merge anyway` and `Stop`, a consumed `Merge anyway` is a wisdom record of its digest
+// and option, and condition 12's own hold rule holds it for the same recomputed digest.
+test('plan-closeout answers, wisdom record and hidden-mode holding are pinned', () => {
+  const run = prose(mergeGateDelegatedRun(repositoryRoot));
+  assert.match(
+    run,
+    /12\. every plan the pull request changes is closed out\. In hidden mode \(`visibility: hidden`\) it holds without a helper call, and the report says it did not apply\./,
+  );
+  assert.match(
+    run,
+    /per consumed `plan-closeout` `Merge anyway` instance its digest and option, appended/,
+  );
+  assert.match(
+    prose(
+      boundedSlice(
+        mergeGateDelegatedRun(repositoryRoot),
+        '12. every plan the pull request',
+        '```lazy-include\nmerge-gate-plan-closeout',
+      ),
+    ),
+    /or, in any evaluation or dispatch of this gate run, the re-evaluation after the ready step included, where any `Merge anyway` digest the wisdom file records equals the recomputed one; a failed call, nonzero exit or `ok: false` leaves it unmet\./,
+  );
+  const fences = askContracts(
+    source('src/shared/merge-gate-plan-closeout.md'),
+    'plan-closeout',
+  ).filter((ask) => ask.header === 'Close-out');
+  assert.equal(fences.length, 1);
+  assert.deepEqual(
+    fences[0].options.map(({ label }) => label),
+    ['Merge anyway', 'Stop'],
+  );
+  const table = relayedQuestionTable(mergeGateCore(repositoryRoot)).find(
+    ({ id }) => id === 'plan-closeout',
+  );
+  assert.deepEqual(table.options, ['Merge anyway', 'Stop']);
+});
+
+// Invariants of the plan close-out question, each read from its owning text: on a draft, step 4 of
+// "Draft ready for review" poses `plan-closeout` before step 5, and a failed helper call or `Stop`
+// ends the run there; a non-interactive run or `Relayed answer: none` asks nothing, reports and
+// never merges; a failed helper call offers no question in any run state; post-merge criterion text
+// is shown only for an author whose collaborator permission is one of SOURCE_TRUST_PERMISSIONS, a
+// failed read counting as untrusted; and the post-merge list appears only after a merge, from the
+// evaluation that authorized it.
+test('the plan close-out question keeps its draft order, no-offer, failure, trust and post-merge rules', () => {
+  const run = mergeGateDelegatedRun(repositoryRoot);
+  const stepFour = prose(boundedSlice(run, '4. **Condition 9** is decided now', '5. **Ask.**'));
+  assert.match(
+    stepFour,
+    /unmet, it ends the run\. Condition 12 follows: unmet through gaps, it poses `plan-closeout` per the loaded `merge-gate-plan-closeout` here, before step 5\./,
+    'draft step 4 poses plan-closeout before the ready-for-review question of step 5',
+  );
+  assert.match(
+    stepFour,
+    /A failed helper call or a `Stop` answer ends the run at this step as an unmet condition 9 does; only a holding condition 12 – no gaps, a matching recorded digest or `Merge anyway` – continues to step 5\./,
+    'a failed call or Stop ends the draft path at step 4, never reaching step 5',
+  );
+
+  const fragment = source('src/shared/merge-gate-plan-closeout.md');
+  const question = prose(boundedSlice(fragment, '### The `plan-closeout` question', '```ask'));
+  assert.match(
+    question,
+    /No offer\. A non-interactive run, or one that received `Relayed answer: none`, asks nothing: it reports the gaps, condition 12 stays unmet, and nothing merges\./,
+  );
+  assert.match(
+    question,
+    /For a draft, only at step 4 of "Draft ready for review", after the classification and condition 9 and before step 5, so `plan-closeout` comes before `ready-for-review`\./,
+  );
+
+  const failures = prose(boundedSlice(fragment, '### Failures', '### Phase 6 report lines'));
+  assert.match(
+    failures,
+    /A failed helper call – nonzero exit, unparseable envelope or `ok: false` – leaves condition 12 unmet and offers no question in any run state\./,
+  );
+  assert.match(
+    failures,
+    /`git fetch --unshallow` where `details\.gitCode` is `SHALLOW_REPOSITORY`/,
+  );
+
+  const trust = prose(
+    boundedSlice(fragment, '### Author trust', '### The `plan-closeout` question'),
+  );
+  assert.match(trust, /remote-tracker\.mjs collaborator-permission-read/);
+  assert.match(
+    trust,
+    /`textTrusted` is `true` only for a returned `permission` of `write`, `admin`, `owner` or `maintain`, the levels of `SOURCE_TRUST_PERMISSIONS`; any other level, a missing author login, a failed call, nonzero exit or `ok: false` makes it `false`\./,
+    'only a SOURCE_TRUST_PERMISSIONS level trusts the text, and a failed read is untrusted',
+  );
+  const named = /a returned `permission` of (.+?), the levels of/
+    .exec(trust)[1]
+    .match(/`([a-z]+)`/g);
+  assert.deepEqual(
+    named.map((level) => level.slice(1, -1)).sort(),
+    [...SOURCE_TRUST_PERMISSIONS].sort(),
+    'the trusted levels the fragment names are exactly SOURCE_TRUST_PERMISSIONS',
+  );
+
+  const report = prose(
+    boundedSlice(fragment, '### Phase 6 report lines', '- a failed helper call with'),
+  );
+  assert.match(
+    report,
+    /after a merge only, from the recorded result of the evaluation that authorized it: each `postMergeCriteria` entry/,
+    'the post-merge list comes only from the merge-authorizing evaluation of a merged run',
+  );
+  assert.match(
+    report,
+    /with "text withheld: untrusted author"\. A run that did not merge lists no post-merge criteria;/,
+  );
+  assert.match(
+    prose(boundedSlice(run, '   - condition 12: in hidden mode', '   - after a confirmed merge')),
+    /where `merge-gate-plan-closeout` was loaded, its "Phase 6 report lines";/,
+    'Phase 6 points to the fragment report lines instead of keeping a second copy',
+  );
 });

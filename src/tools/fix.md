@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the bugfix workflow: investigation, reproduction, gap analysis, diagnosis validation, routed minimal fix, regression tests, validation and completion."
 catalogHint: "Fixes a specific bug with a minimal, regression-guarded intervention."
-contextBudget: 620
+contextBudget: 624
 ---
 
 # Effective Flow Fix
@@ -209,7 +209,13 @@ Run the read-only investigation per "Investigation method", section "Investigate
    - how it can be reproduced
    - gap-analysis insights
    - validation scorecard
-5. Derive the explicit completion condition from the diagnosis, fix scope and acceptance criteria (see "Goal-driven completion control"); it covers phases 3–5.
+5. Derive the explicit completion condition from the diagnosis, fix scope and acceptance criteria (see "Goal-driven completion control"), without declared post-merge criteria; it covers phases 3–5.
+
+```lazy-include
+post-merge-criteria
+when: an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived
+```
+
 6. Obtain approval.
 
 ```ask
@@ -383,6 +389,7 @@ that ends the run, a missing outcome, or an exhausted correction loop.
    - changes
    - new or adjusted tests
    - residual risks
+   - pending declared post-merge criteria, each with its verifier
    - for an active delivery/worktree mode: delivery branch, final checkout state and result of the completion action (PR URL, merge or retained branch)
    - worktree-record exit self-check result
 9. Emit the next-step block per `next-steps` as the last element of the report.

@@ -157,6 +157,11 @@ undecided critical point stays a blocking open point: the plan is still written,
 `Revision required`, and the deep review is not offered. Unattended runs ask nothing: every
 collected point becomes a blocking open point.
 
+**Post-merge criteria:** An acceptance criterion that can only be verified after the merge starts
+with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`). `build`, `fix` and
+`refactor` do not count it towards their completion condition and list it as pending; `merge-gate`
+lists it in its report after the merge.
+
 **Standard workflow fit:** When a requirement adopts a tool or service that prescribes its own
 workflow, or replaces an established one, the plan gains an optional `### Standard workflow fit`
 subsection (German `### Standard-Workflow-Abgleich`) that checks each acceptance criterion against

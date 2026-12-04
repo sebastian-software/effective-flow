@@ -478,6 +478,7 @@ when: this site is about to start a gate-running worker in any validation mode, 
      - affected files
      - implementation details
      - test results
+     - pending post-merge criteria: each declared post-merge criterion the completion condition excluded, verbatim with its verifier, marked pending
      - review result and reference to external review reports if open findings were offloaded
 3. **Plan-file findings summary:** Write only a compact summary in the plan file. Open or unimplemented findings are not copied in full into the plan file, but written into the external review report from Phase 6.
 

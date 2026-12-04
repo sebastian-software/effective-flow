@@ -13,7 +13,8 @@ Everything else in that fragment stays off:
 
 - no new branch name; the head branch is the pull request's existing branch;
 - no plan-file status switch and no archiving, and no deferred pointer to `plan-archival` – this
-  workflow holds no plan file;
+  workflow reads plans at the pull request's head and its merge base only through condition 12's
+  `plan-closeout-check`, and holds and writes none;
 - no completion action (`pr`, `merge`, `branch`) and no `{{SKILL:pr}}` call – the pull request
   already exists, and Phase 5 merges it on the forge instead;
 - no "PR review publication" and no lazily loaded `pr-review-integration`. Its trigger condition –

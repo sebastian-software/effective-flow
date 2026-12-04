@@ -702,6 +702,7 @@ test('the runtime-state exception list is complete for the helper local operatio
       'label-query-variants',
       'marker-patch',
       'merge-proof-local',
+      'plan-closeout-check',
       'planning-comment-build',
       'pr-comment-build',
       'pr-review-comment-build',
