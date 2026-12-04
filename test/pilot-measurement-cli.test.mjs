@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -606,4 +607,103 @@ test('the spawned CLI started through a wrapper keeps its reservation off dead',
     { cwd: fixture.root },
   );
   assert.equal(parseSingleEnvelope(refused).error.code, 'INVALID_STATE');
+});
+
+// Invariant: a later cleanup session lists an open gate observation by an opaque item only, never
+// its id or a wisdom file name, and removes it only once it is older than 24 hours.
+test('the spawned CLI lists an open observation without its identity and removes it once stale', (t) => {
+  const fixture = repository(t);
+  const common = {
+    runtimeStateRoot: fixture.root,
+    repositoryIdentity: fixture.repositoryIdentity,
+  };
+  const { generationId } = parseSingleEnvelope(
+    runCli(
+      ['begin-baseline'],
+      {
+        ...common,
+        configState: 'enabled',
+        fastEnabled: true,
+        protocolVersion: PILOT_MEASUREMENT_PROTOCOL_VERSION,
+        protocolDigest: PILOT_MEASUREMENT_PROTOCOL_DIGEST,
+        confirmation: true,
+      },
+      { cwd: fixture.root },
+    ),
+  ).result;
+  const { observationId } = parseSingleEnvelope(
+    runCli(
+      ['start-gate-observation'],
+      {
+        ...common,
+        generationId,
+        configState: 'enabled',
+        generationState: 'baseline',
+        mode: 'report',
+        harnessFamily: 'claude',
+        installKind: 'portable',
+      },
+      { cwd: fixture.root },
+    ),
+  ).result;
+  const wisdom = '.wisdom-accumulation-20261204120000.tmp.md';
+  writeFileSync(join(fixture.root, '.effective-flow', wisdom), 'no observation handle\n');
+  const reservation = join(
+    fixture.root,
+    '.effective-flow/model-tiering-pilot/generations',
+    generationId,
+    'gate-observations',
+    `${observationId}.json`,
+  );
+  const handle = join(
+    fixture.root,
+    '.effective-flow/pilot-observation-handles',
+    generationId,
+    `${observationId}.json`,
+  );
+  const list = () => {
+    const listed = runCli(['list-observations'], common, { cwd: fixture.root });
+    assert.equal(listed.status, 0, listed.stderr);
+    for (const value of [observationId, wisdom, '20261204120000']) {
+      assert.equal(listed.stdout.includes(value), false);
+    }
+    const { result } = parseSingleEnvelope(listed);
+    assert.equal(result.observations.length, 1);
+    return result.observations[0];
+  };
+  const abandon = (item) =>
+    runCli(
+      ['abandon-observation'],
+      {
+        ...common,
+        generationId,
+        itemId: item.itemId,
+        recordDigest: item.recordDigest,
+        confirmation: true,
+      },
+      { cwd: fixture.root },
+    );
+
+  const fresh = list();
+  assert.deepEqual(
+    [fresh.mode, fresh.stale, fresh.referenced, fresh.handle, fresh.eligible],
+    ['report', false, false, 'present', false],
+  );
+  const refused = abandon(fresh);
+  assert.equal(refused.status, 4);
+  assert.equal(parseSingleEnvelope(refused).error.code, 'INVALID_STATE');
+  assert.equal(existsSync(reservation), true);
+
+  const dayAgo = (Date.now() - 25 * 3_600_000) / 1000;
+  utimesSync(reservation, dayAgo, dayAgo);
+  const stale = list();
+  assert.deepEqual([stale.stale, stale.eligible], [true, true]);
+  const removed = abandon(stale);
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.deepEqual(parseSingleEnvelope(removed).result, {
+    status: 'abandoned',
+    itemId: stale.itemId,
+  });
+  assert.deepEqual([existsSync(reservation), existsSync(handle)], [false, false]);
+  assert.equal(git(fixture.root, 'status', '--porcelain'), '');
 });

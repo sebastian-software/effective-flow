@@ -478,14 +478,14 @@ test('a missing CI evidence reason waits in the round and a pending one starts a
 });
 
 // Invariant: the presence marker is released before the wisdom file holding its token is deleted,
-// so no completed run leaves a live marker behind; the two keeping returns keep both.
+// so no completed run leaves a live marker behind; the three keeping returns keep both.
 test('Phase 6 releases the presence marker before deleting the wisdom file', () => {
   const presence = prose(
     slice(delegatedRun, '### Run presence', '## `effective-delivery`', 'delegated run'),
   );
   assert.match(
     presence,
-    /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return\./,
+    /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
   );
   const step1 = prose(
     slice(
@@ -533,7 +533,10 @@ test('the presence marker lifecycle follows the wisdom file', () => {
   );
   assert.match(presence, /never a message to a session/);
   assert.match(presence, /`register` runs once Entry step 4's read completed/);
-  assert.match(presence, /except on a `BLOCKED-USER` or `SUSPENDED host-pr-watch` return/);
+  assert.match(
+    presence,
+    /except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return/,
+  );
   assert.match(presence, /pass none of its fields to a command/);
   assert.match(presence, /`git diff --name-only origin\/<base>\.\.\.<head>` for each run/);
   assert.match(presence, /"possibly stale" with its age, never active/);

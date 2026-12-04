@@ -13,6 +13,7 @@ import {
   statSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
@@ -1219,6 +1220,67 @@ test('activate reports busy alone while a reservation, packet timing, or observa
     fx.deps,
   );
   assert.equal((await inventory(fx, generationId)).busyCause, null);
+  assert.deepEqual((await executeOperation('activate', input, fx.deps)).result, {
+    status: 'activated',
+    generationId,
+    generationState: 'active',
+  });
+});
+
+// Invariant: removing the last orphaned gate observation through `abandon-observation` clears the
+// busy cause, so a baseline whose minima are met activates without discarding its evidence.
+test('activate succeeds once the last orphaned observation is removed', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const input = activateInput(fx, generationId);
+  for (let index = 0; index < 2; index += 1) {
+    const { observationId } = (
+      await executeOperation('start-gate-observation', gateInput(fx, generationId), fx.deps)
+    ).result;
+    // The age is the reservation file's modification time, so it follows the injected clock.
+    const seconds = fx.clock.wallMs / 1000;
+    utimesSync(
+      join(generationRoot(fx, generationId), 'gate-observations', `${observationId}.json`),
+      seconds,
+      seconds,
+    );
+  }
+  writeRecords(fx, generationId, [
+    ...oneRecordShortSample(generationId),
+    storedRecord(generationId, 5, [storedPacket(5, 0)]),
+  ]);
+  const busy = {
+    status: 'not-ready',
+    generationId,
+    generationState: 'baseline',
+    unmet: ['busy'],
+  };
+  assert.deepEqual((await executeOperation('activate', input, fx.deps)).result, busy);
+  fx.clock.wallMs += 25 * 3_600_000;
+  const { observations } = (await executeOperation('list-observations', fx.common, fx.deps)).result;
+  assert.deepEqual(
+    observations.map(({ eligible }) => eligible),
+    [true, true],
+  );
+  const abandon = (item) =>
+    executeOperation(
+      'abandon-observation',
+      {
+        ...fx.common,
+        generationId,
+        itemId: item.itemId,
+        recordDigest: item.recordDigest,
+        confirmation: true,
+      },
+      fx.deps,
+    );
+  await abandon(observations[0]);
+  assert.equal((await inventory(fx, generationId)).busyCause, 'open-observations');
+  assert.deepEqual((await executeOperation('activate', input, fx.deps)).result, busy);
+  await abandon(observations[1]);
+  const settled = await inventory(fx, generationId);
+  assert.deepEqual([settled.busyCause, settled.incompleteCounts.gateObservations], [null, 0]);
+  assert.equal(readSuspension(fx, generationId), null);
   assert.deepEqual((await executeOperation('activate', input, fx.deps)).result, {
     status: 'activated',
     generationId,

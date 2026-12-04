@@ -75,7 +75,7 @@ not run. Native records keep the sidecar rendering and need no probe.
 The helper accepts one closed-schema JSON object on standard input and returns one stable JSON
 envelope. Its operation roster covers protocol inspection, inventory, baseline creation,
 activation, workflow and packet recording, anonymous gate observations, suspension, incident
-recording, explicit resume, reconciliation, orphaned-reservation listing and abandonment, review, aggregation, evaluation, purge, and exceptional
+recording, explicit resume, reconciliation, orphaned-reservation and orphaned-observation listing and removal, review, aggregation, evaluation, purge, and exceptional
 generation discard. Mutation is guarded by repository identity, the runtime-state migration prerequisite,
 protocol version and digest, generation capability, capacity limits, and per-generation locking.
 
@@ -186,7 +186,7 @@ which holds no run capability:
   `state: "pending-drain"` with `proof: "already-abandoned"`, `reservedAt`, `ageMs` and `liveness`
   `null` and `stale` `false`; its leftover receipts would otherwise fail every later `start` and
   `start-gate-observation` with `INCOMPLETE_EVIDENCE`. Open gate observations carry no owner or
-  time fields and are never listed.
+  time fields and are listed by `list-observations` instead (see "Orphaned observations").
 - **`abandon-reservation`** takes the common keys plus `itemId`, `recordDigest`,
   `confirmation: true` and exactly one basis: `proof: "process-dead"`,
   `proof: "already-abandoned"` or `confirmStale: true`. Under the lifecycle lock it finds the item
@@ -248,19 +248,60 @@ and returns `abandoned` instead of `finalized`. A 1.77.0 helper sharing the stat
 `finalized` for such a record instead: the stored abandoned record stays correct, only that run's
 report differs. Terminal writes strip the salt with the other transient fields.
 
-The observation limitation stays: an open `merge-gate` observation carries no owner proof, is never
-listed, and clears only by `begin-review` followed by `discard-generation`.
-
-An open gate observation is `open-observations`. `merge-gate` under T3 Code keeps its observation
-open across `SUSPENDED host-pr-watch` re-dispatches, so a waiting gate run blocks activation until
-it finalizes the observation at its end; `reconcile-record` handles only workflow records. An
-orphan arises when `merge-gate` crashes between `start-gate-observation` and
-`finalize-gate-observation`, or when releasing the lock fails after the reservation was written.
-It keeps `activate` at `not-ready` with `unmet: ["busy"]` and makes `aggregate` fail
+An open gate observation is `open-observations`. `merge-gate` keeps its observation open across
+`SUSPENDED host-pr-watch` (T3 Code) and `SUSPENDED deferred-gate` re-dispatches, so a waiting gate
+run blocks activation until it finalizes the observation at its end; `reconcile-record` handles only
+workflow records. An orphan arises when `merge-gate` crashes between `start-gate-observation` and
+`finalize-gate-observation`, when releasing the lock fails after the reservation was written, or
+when a gate run ends without finalizing, such as one whose pull request was merged by hand. It
+keeps `activate` at `not-ready` with `unmet: ["busy"]` and makes `aggregate` fail
 `INCOMPLETE_EVIDENCE`; it no longer blocks `start` or later observations. It is visible through
-`busyCause` and `incompleteCounts.gateObservations`. Its only way out is the same `begin-review`
-followed by `discard-generation`, which also removes the generation's capability files (see
-"Evidence and consent").
+`busyCause` and `incompleteCounts.gateObservations`.
+
+### Orphaned observations
+
+Neither an observation record nor its capability file carries an owner or a time field, and the
+1.3.0 stored shapes stay fixed. Two further operations serve `cleanup` without one:
+
+- **`list-observations`** is read-only, takes the keys of `list-reservations` and discovers the
+  generation the same way. Each item carries an opaque `itemId` (a digest of kind, generation and
+  observation, naming no observation), `mode`, `cohort`, `ordinal`, `ageMs`, `stale` (older than 24
+  hours), `referenced`, `handle` (`present`, `consumed`, `missing` or `invalid`; an invalid
+  capability file fails no listing), `eligible` and `recordDigest`. The age is the reservation
+  file's modification time against the helper clock, clamped to 0 for a future time: no path
+  rewrites an open reservation, and a copied or restored file can only look younger. `referenced`
+  comes from a generation-independent, read-only scan of the regular files directly below
+  `.effective-flow/` whose name matches `.wisdom-accumulation-*.tmp.md`, as `merge-gate` accepts it
+  with a free-form session id, since reading one more file can only turn `referenced: false` into
+  `true` or `unknown`, never the reverse. The scan follows no link,
+  stays within the runtime read limit and matches each literal `observationId` in memory, since
+  "Suspended observation" of `pilot-measurement` writes both identifiers verbatim into the handle.
+  An unreadable, oversized, linked or non-regular match makes every item `unknown`, and the result
+  names no file, session id or count. `eligible` means `stale`, `referenced: false`, a capability
+  file that is not `invalid`, and a generation not under review.
+- **`abandon-observation`** takes the common keys plus `itemId`, `recordDigest` and
+  `confirmation: true`. It refuses a generation under review with `INVALID_STATE`, because the
+  review binding digests the inventory. Under the lifecycle lock it finds the item again, fails
+  `STALE_REVIEW` for a changed record and `INVALID_STATE` when the item is no longer eligible, then
+  removes the capability file with its errors surfaced and syncs its directory, and only then
+  removes the reservation and syncs that directory. It returns `abandoned` with the `itemId`, fails
+  `NOT_FOUND` for an unknown or finalized item, `PROTOCOL_DRIFT` for an earlier protocol's
+  generation, and a retryable `LOCKED` when the lock is held. A crash between the two removals
+  leaves a reservation without a capability file, which the next listing shows and a repeated call
+  completes under the same proofs. It locks under the `reconcile-record` name and stages nothing,
+  so a 1.3.0 helper of an earlier release reads its held lock as an ordinary reconciliation, and it
+  never persists an `evidence-gap` suspension.
+
+Removal records no outcome and introduces none: the observation leaves the evidence, its ordinal
+stays consumed as a gap the evidence inventory tolerates, and the protocol digest is unchanged. Its
+own run's later `finalize-gate-observation` fails with a control-neutral `NOT_FOUND`.
+**Survivorship:** aggregates count only observed endings, and removed orphans skew toward failed,
+blocked or manually merged gate runs, so each removal biases the aggregates toward the endings a
+gate run reached on its own. An observation a wisdom file still names belongs to a possibly suspended
+`merge-gate` session: stopping or resuming that session finalizes it under the caller rule. A live
+run older than 24 hours that never suspended reads as eligible, and the cleanup confirmation warns
+about it. `begin-review` followed by `discard-generation`, which also removes the generation's
+capability files (see "Evidence and consent"), stays the last resort.
 
 The readiness sample and aggregation's `eligibleBaselinePackets` count alike: the
 `wouldBeFastEligible` packets of **completed** baseline records. Aggregation reports the metric
@@ -389,11 +430,13 @@ fragment that owns its exact payloads:
 - **`cleanup`**
   ([`src/shared/cleanup-pilot-reservations.md`](../../src/shared/cleanup-pilot-reservations.md))
   lists open reservations with `list-reservations` and, after a dry run and one confirmation per
-  item, closes each with `abandon-reservation`; it reports only operation, error code and outcome.
+  item, closes each with `abandon-reservation`. It lists open gate observations with
+  `list-observations` and removes each eligible one after its own confirmation with
+  `abandon-observation`. It reports only operation, error code and outcome.
 - **`merge-gate`** records the anonymous period observation described under "Evidence and
   consent", also under T3 Code. Its `harnessFamily` follows the same rule as above, and the
-  observation carries `installKind`. Under T3 Code the observation survives
-  `SUSPENDED host-pr-watch` re-dispatches through the gate run's wisdom file, whose handle carries
+  observation carries `installKind`. The observation survives `SUSPENDED host-pr-watch` (T3 Code)
+  and `SUSPENDED deferred-gate` re-dispatches through the gate run's wisdom file, whose handle carries
   only `generationId`, `observationId` and the counters, and is finalized once at the end of the
   gate run; the capability never leaves the helper's capability file.
 
@@ -447,7 +490,8 @@ its directory. `finalized` confirms both the durable record and the handle inval
 failed. Repeating the request with the same identifiers finishes cleanup without changing the
 record: it replaces a surviving raw file or syncs the directory of a matching marker. If cleanup
 still fails, the status stays pending. Discard and purge also remove the requested generation's
-handles; `abandon-reservation` applies to workflow reservations, not gate observations.
+handles; `abandon-reservation` applies to workflow reservations, while `abandon-observation`
+removes an orphaned gate observation together with its capability file.
 The capability check therefore detects only
 a capability file inconsistent with its reservation: an unknown identifier fails `NOT_FOUND` when
 the reservation is read, and the identifier pair is a bearer reference inside the private, ignored
@@ -459,10 +503,11 @@ with unavailable check evidence; a reserved merge-mode run without a verified me
 `failed` rather than silently dropping the observation.
 
 A delegated `merge-gate` run that returns `BLOCKED-USER` before a verified merge finalizes its
-reservation as `reported-blocked` in either mode, and the caller's re-dispatch reserves afresh.
+reservation as `reported-blocked` in either mode and removes its handle, so the caller's re-dispatch
+reserves afresh, also when it still carries a `Deferred gate result:` line.
 One logical gate run can therefore leave several observations, each counted on its own in the
-per-mode medians of the correction counters. A `SUSPENDED host-pr-watch` return under T3 Code is
-not such an ending: the observation continues across it.
+per-mode medians of the correction counters. A `SUSPENDED host-pr-watch` return under T3 Code and a
+`SUSPENDED deferred-gate` return are not such endings: the observation continues across them.
 
 If reservation or finalization fails, the helper classifies the failure as described under
 [Failure semantics](#failure-semantics); a fault in either gate-observation operation persists an
@@ -594,6 +639,10 @@ validation included, into exactly one class:
 | Neutral     | `INVALID_PAYLOAD`, `AUTHENTICATION_FAILED`, `LOCKED`, `UNSAFE_RUNTIME_ROOT`, `MIGRATION_REQUIRED`, `PROTOCOL_DRIFT`, and `NOT_FOUND` from a generation or record read                                    | Retryable error with `pilotControlOutcome: "none"`; no suspension. An `UNSAFE_RUNTIME_ROOT` retry succeeds only once the check its `details.reason` names passes |
 | Passthrough | `CAPACITY_EXHAUSTED`                                                                                                                                                                                     | Unchanged; the capacity handler suspends exactly once                                                                                                            |
 | Fault       | `NOT_FOUND` from the timing-receipt read, and every other code, including `UNSAFE_STORAGE`, `WRITE_FAILED`, `INCOMPLETE_EVIDENCE`, and `INVALID_STATE`; a non-helper error is reported as `WRITE_FAILED` | Persists `finalization-failed` (`finalize`) or `evidence-gap` (gate observations), keeping the original code                                                     |
+
+`abandon-observation` is outside this classification: it runs no control path, so none of its
+refusals or faults persists a suspension, except a `CAPACITY_EXHAUSTED` failure, which the shared
+capacity handler suspends as for every operation.
 
 `finalize` checks that the generation exists before it takes its lock, so a missing generation is
 neutral. Its classification runs after that lock is released, because persisting control state

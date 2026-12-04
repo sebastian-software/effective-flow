@@ -821,7 +821,7 @@ may create one anonymous period observation. It counts actual CI-repair delegati
 reviewer implementation delegations, and conflict-resolution attempts, then records the closed
 `merge|report` mode, terminal outcome, harness family, install kind (native or portable), and
 required-check summary. This includes a gate run under T3 Code, whose observation is kept across the
-wait suspensions and recorded once when the gate run ends. Pending
+wait suspensions, and a gate run handed up to the top-level thread, and recorded once when the gate run ends. Pending
 waits, ordinary rounds, keyword-less resumes, and Phase-4 returns without implementation are not
 corrections.
 

@@ -2560,7 +2560,8 @@ test('setup generation actions are confirmed, digest-bound, disclosed, and state
   );
   assert.match(flatFragment, /a provider gateway may map the model aliases differently/);
   // Block 10 names the real exits: cleanup abandons an orphaned reservation under its proof or
-  // confirmed staleness, while an orphaned gate observation still clears only by review and discard.
+  // confirmed staleness and removes an orphaned gate observation once stale and named by no wisdom
+  // file; review and discard stay the last resort.
   assert.match(
     flatFragment,
     /When `busyCause` names open reservations, report that they block activation until finalized/,
@@ -2571,8 +2572,9 @@ test('setup generation actions are confirmed, digest-bound, disclosed, and state
   );
   assert.match(
     flatFragment,
-    /an orphaned observation clears only by `begin-review` then `discard-generation` with the pilot disabled/,
+    /`\{\{SKILL:cleanup\}\}` removes an orphaned one after confirmation once it is older than 24 hours and no wisdom file names it\. `begin-review` then `discard-generation` with the pilot disabled, which loses the generation, stays the last resort/,
   );
+  assert.doesNotMatch(flatFragment, /an orphaned observation clears only by/);
   assert.doesNotMatch(flatFragment, /An orphan of either kind clears only by/);
   assert.match(
     fragment,
@@ -30688,7 +30690,83 @@ test('pilot-measurement keeps one observation across host-pr-watch T3 suspension
   );
   assert.match(
     prose(source('src/shared/merge-gate-delegated-run.md')),
-    /a `SUSPENDED host-pr-watch` return writes its handle per "Suspended observation" instead/,
+    /a `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return writes or replaces its handle per "Suspended observation" instead/,
+  );
+});
+
+// Invariant: a `SUSPENDED deferred-gate` return keeps the gate run's single observation exactly
+// like `SUSPENDED host-pr-watch`: it finalizes nothing and writes or replaces the one handle, its
+// `Deferred gate result:` re-dispatch holding the handle restores it and reserves nothing, and a
+// finalizing return after a restore removes the handle so no re-dispatch restores a finalized
+// observation: one without a handle, still carrying that line, reserves afresh. The
+// handle holds both identifiers verbatim, which the cleanup wisdom scan matches literally.
+// "Suspended observation" owns the rule; the four delegated-run sites point to it.
+test('pilot-measurement keeps one observation across deferred-gate suspensions', () => {
+  const suspended = prose(
+    section(source('src/shared/pilot-measurement.md'), '### Suspended observation', '\n### '),
+  );
+  assert.match(
+    suspended,
+    /A `SUSPENDED deferred-gate` return, on every host that may return it, does exactly the same\./,
+  );
+  assert.match(
+    suspended,
+    /Both identifiers stand verbatim in the handle, and a later suspension of either kind replaces the single handle, never appending a second one\./,
+  );
+  assert.match(
+    suspended,
+    /A `Deferred gate result:` re-dispatch whose wisdom file holds the handle restores it the same way and reserves nothing\./,
+  );
+  assert.match(
+    suspended,
+    /Every return that finalizes after a restore, `BLOCKED-USER` included, removes the handle, so no later re-dispatch restores a finalized observation; a re-dispatch that still carries a `Deferred gate result:` line then reserves afresh\./,
+  );
+  assert.match(
+    prose(source('src/shared/pilot-measurement.md')),
+    /A `Resumed wait:` dispatch, or another re-dispatch \(a `Deferred gate result:` one included\) whose wisdom file holds an observation handle, reserves nothing and continues that observation per "Suspended observation"\. A `Deferred gate result:` dispatch whose wisdom file holds no handle, as after a finalizing `BLOCKED-USER`, is a fresh run and reserves afresh\./,
+  );
+
+  const fragment = source('src/shared/merge-gate-delegated-run.md');
+  const text = prose(fragment);
+  // Site 1: the return rules.
+  assert.match(
+    text,
+    /`SUSPENDED deferred-gate` ends like `SUSPENDED host-pr-watch`, writing or replacing the observation handle per "Suspended observation" of `pilot-measurement`/,
+  );
+  // Site 2: the identifier rule.
+  assert.match(
+    text,
+    /its identifiers only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return/,
+  );
+  // Site 3: the wisdom-deletion exception.
+  assert.match(
+    text,
+    /Delete the file at the end, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
+  );
+  // Site 4: the presence release keeps the marker whose token the kept wisdom file holds.
+  assert.match(
+    text,
+    /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
+  );
+  // Site 5: Phase 6 finalization.
+  const phase6 = prose(boundedSlice(fragment, '### Phase 6: Summary', '\n## Rules'));
+  assert.match(
+    phase6,
+    /a `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return writes or replaces its handle per "Suspended observation" instead, and a finalizing return after a restore removes it\./,
+  );
+  assert.match(phase6, /Keep the wisdom file on a `SUSPENDED deferred-gate` return/);
+  // The restore load point: the deferred-gate re-dispatch passes the pilot-measurement load.
+  assert.match(
+    fragment,
+    /```lazy-include\npilot-measurement\nwhen: Phase 0 has resolved a non-observer `merge\|report` mode, immediately before Phase 1 begins, also on a re-dispatch \(`Resumed wait:` or `Deferred gate result:`\) before it re-enters its recorded step\n```/,
+  );
+  assert.match(
+    text,
+    /At that point, which every re-dispatch passes after "Entry" before it continues its recorded step, apply/,
+  );
+  assert.match(
+    prose(source('src/shared/deferred-gate-continuation.md')),
+    /A re-dispatched `merge-gate` run whose wisdom file holds a pilot observation handle restores it per "Suspended observation" of `pilot-measurement` and reserves nothing; one without a handle reserves afresh\./,
   );
 });
 

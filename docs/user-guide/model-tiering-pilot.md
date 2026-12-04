@@ -39,8 +39,8 @@ conflict-resolution work. It contains no PR, repository, branch, workflow-record
 comment, finding, or path identifier and cannot be linked to a `build`, `refactor` or `fix` run. An
 observer-only re-entry records nothing. An observation is also skipped, without affecting the
 pilot, when admission closes as it starts (for example because the baseline is activating at that
-moment). An observation under T3 Code is kept across the gate's wait suspensions and recorded once
-at the end of the gate run. Records and observations may be open at the same time.
+moment). An observation is kept across the gate's wait suspensions under T3 Code and across a hand-up of
+a gate run to the top-level thread, and recorded once at the end of the gate run. Records and observations may be open at the same time.
 
 Observation setup sends the verified runtime root and repository identity together with the
 generation, configuration and generation states, `merge|report` mode, harness family, and install kind.
@@ -74,8 +74,8 @@ at least 10 eligible packets in at least 5 completed baseline records. Records o
 minimum. Until then the generation stays in its baseline and the run continues as a baseline run.
 Activation also needs an idle generation: while another record or observation is open, the
 generation stays in its baseline, but runs keep recording. A `merge-gate` run that waits for a PR
-under T3 Code keeps its observation open until the gate run ends; setup reports that as open
-observations. An orphaned reservation (a crashed or aborted run that never finalized) keeps the
+under T3 Code, or that hands a gate run up to the top-level thread, keeps its observation open
+until the gate run ends; setup reports that as open observations. An orphaned reservation (a crashed or aborted run that never finalized) keeps the
 generation from activating, and setup reports it as open reservations. Only the run that
 made a reservation can reconcile it; `/effective-flow cleanup` abandons an orphan after your
 confirmation (see below), and otherwise it clears only by reviewing and then discarding the
@@ -168,9 +168,19 @@ own completion report shows the record as `abandoned`. Records written before th
 below existed can only be cleared by the 24-hour path. If an abandonment is interrupted after it
 closed the record but before it removed the run's timing receipts, the next cleanup lists that
 record again and finishes the removal after your confirmation. Cleanup changes no product file and
-no other record. An open `merge-gate` observation has no owner proof and is not offered; it, and
-leftover timing receipts behind a record its own run finished, still clear only by reviewing and
-discarding the generation with the pilot disabled.
+no other record. Leftover timing receipts behind a record its own run finished still clear only by
+reviewing and discarding the generation with the pilot disabled.
+
+An open `merge-gate` observation that its gate run never finished, for example after a crash or a
+pull request merged by hand, has no owner proof either. Cleanup offers it only once it is older
+than 24 hours and no merge-gate wisdom file still names it, asks once per observation, and then
+removes it entirely: it records no outcome, and the measurement leaves a gap. An observation a
+wisdom file still names belongs to a merge-gate session that may be suspended; stop or resume that
+session to finish it. A gate run that is still working without any suspension cannot be ruled out,
+so read the question before confirming. Removed observations are missing from the aggregates,
+which then count only the endings a gate run reached itself; orphans tend to be failed, blocked or
+manually merged runs, so the remaining data look better than the full period was. Discarding the
+generation stays the last resort.
 
 A packet that a run never started, because the run stopped earlier, is recorded as not
 started and left out of every packet metric, so it cannot count as a Fast attempt.

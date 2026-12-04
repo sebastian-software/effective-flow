@@ -52,6 +52,8 @@ export const PILOT_MEASUREMENT_OPERATIONS = Object.freeze([
   'reconcile-temporary',
   'list-reservations',
   'abandon-reservation',
+  'list-observations',
+  'abandon-observation',
   'begin-review',
   'aggregate',
   'evaluate',
@@ -1970,14 +1972,17 @@ async function reservationOwner(deps) {
 // evidence is otherwise sound. Only its owning run can finalize or reconcile a reservation
 // (reconcile-record needs that run's workflow capability); a later cleanup session abandons a
 // crashed run's reservation through abandon-reservation once its owner is proven gone or it is
-// stale. An orphaned gate observation stays busy until the generation is discarded.
+// stale. A later cleanup session removes an orphaned gate observation through abandon-observation
+// once it is older than 24 hours and no wisdom file names it; discarding the generation is the
+// last resort.
 function evidenceBusy(evidence) {
   return busyCause(evidence) !== null;
 }
 
 // The busy cause: `open-reservations` while a workflow reservation or packet timing is open, and
 // `open-observations` while only gate observations are, such as one a `merge-gate` run keeps open
-// across `SUSPENDED host-pr-watch` re-dispatches until that run finalizes it.
+// across `SUSPENDED host-pr-watch` and `SUSPENDED deferred-gate` re-dispatches until that run
+// finalizes it.
 function busyCause(evidence) {
   if (evidence.invalidMembers.length > 0 || evidence.orphanTemporaries.length > 0) return null;
   if (evidence.incompleteRecords.length > 0 || evidence.incompleteTimings.length > 0) {
@@ -3151,8 +3156,8 @@ async function inventoryOperation(input, deps) {
     // Activation needs an idle generation: an open workflow reservation, packet timing, or gate
     // observation blocks it until its own run finalizes it (or reconciles a workflow reservation
     // with `reconcile-record`). An orphaned reservation clears through `abandon-reservation`, an
-    // orphaned observation only by discarding the generation; purge needs a complete aggregate and
-    // is unreachable while anything is open.
+    // orphaned observation through `abandon-observation` (discarding the generation stays the last
+    // resort); purge needs a complete aggregate and is unreachable while anything is open.
     busyCause: busyCause(evidence),
     normalTombstones,
     discardTombstones,
@@ -4903,8 +4908,8 @@ function pendingDrain(record, leftoverTimings) {
 // the `proof` an abandonment may cite (`process-dead`, or null), and the `recordDigest` the
 // abandonment binds to. An abandoned record with leftover timing receipts is listed too, as
 // `state: "pending-drain"` with `proof: "already-abandoned"` and no age, staleness, or liveness, so
-// cleanup can finish its abandonment. Gate observations carry no owner or time fields and are not
-// listed.
+// cleanup can finish its abandonment. Gate observations carry no owner or time fields and are
+// listed by `list-observations` instead.
 async function listReservations(input, deps) {
   exactObject(input, ['runtimeStateRoot', 'repositoryIdentity'], ['generationId']);
   stringValue(input.runtimeStateRoot, 4096);
@@ -5034,6 +5039,233 @@ async function abandonReservation(input, deps) {
       itemId: input.itemId,
       basis: input.proof === 'process-dead' ? 'process-dead' : 'stale',
     };
+  });
+}
+
+// The opaque handle of one open gate observation in the cleanup listing; it names no observation.
+function observationItemId(generationId, observationId) {
+  return canonicalDigest({ kind: 'gate-observation', generationId, observationId });
+}
+
+// The age of an open gate observation. Neither its record nor its capability file carries a time,
+// and no path rewrites an open reservation (finalization replaces it), so the age is the reservation
+// file's modification time against the injected clock, clamped to 0 for a future time. A copied or
+// restored file can only look younger, which fails safe. Null when the file is gone.
+async function observationAgeMs(root, observationId, deps) {
+  let info;
+  try {
+    info = await lstat(path.join(root, 'gate-observations', `${observationId}.json`));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    fail('UNSAFE_STORAGE', { cause: error });
+  }
+  if (!info.isFile()) fail('UNSAFE_STORAGE');
+  return Math.max(0, nowMs(deps) - Math.floor(info.mtimeMs));
+}
+
+const WISDOM_PREFIX = '.wisdom-accumulation-';
+const WISDOM_SUFFIX = '.tmp.md';
+
+// The wisdom-file name `merge-gate` accepts, `.wisdom-accumulation-*.tmp.md`, with any SESSION_ID: the
+// session id is free-form there, so a narrower shape would skip a live file, and reading one more
+// file can only turn `referenced: false` into `true` or `unknown`, never the reverse.
+function isWisdomFileName(name) {
+  return (
+    name.length >= WISDOM_PREFIX.length + WISDOM_SUFFIX.length &&
+    name.startsWith(WISDOM_PREFIX) &&
+    name.endsWith(WISDOM_SUFFIX)
+  );
+}
+
+// Which of `observationIds` a wisdom file still names, as a map of booleans, or null (`unknown` for
+// every id) when any wisdom file cannot be read safely. The scan is generation-independent and
+// read-only: it reads only regular files directly below `.effective-flow/` whose name matches
+// `.wisdom-accumulation-*.tmp.md`, follows no link, stays within the runtime read limit, and matches each literal
+// `observationId` in memory. Nothing it saw, no file name, session id or count, leaves it.
+async function wisdomReferences(context, observationIds) {
+  const referenced = new Map(observationIds.map((observationId) => [observationId, false]));
+  if (observationIds.length === 0) return referenced;
+  let entries;
+  try {
+    if (!(await directoryState(context.runtimeDirectory))) return referenced;
+    entries = await readdir(context.runtimeDirectory, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries) {
+    if (!isWisdomFileName(entry.name)) continue;
+    if (!entry.isFile()) return null;
+    let source;
+    try {
+      source = await readRegular(path.join(context.runtimeDirectory, entry.name), {
+        missing: true,
+      });
+    } catch {
+      return null;
+    }
+    // A wisdom file deleted since the directory read names nothing any more.
+    if (source === null) continue;
+    for (const observationId of observationIds) {
+      if (source.includes(observationId)) referenced.set(observationId, true);
+    }
+  }
+  return referenced;
+}
+
+// The generation states in which `abandon-observation` may remove an observation; a generation under
+// review refuses, since its binding digests the inventory.
+const ABANDONABLE_GENERATION_STATES = ['baseline', 'active', 'suspended'];
+
+const INVALID_HANDLE_CODES = new Set(['UNSAFE_STORAGE', 'AUTHENTICATION_FAILED', 'NOT_FOUND']);
+
+// The state of one open observation's capability file: `present` (raw), `consumed`, `missing`, or
+// `invalid` for a malformed, unsafely stored, or foreign-bound file, which never fails a listing.
+// The caller has run `observationHandleGuard` for the capability-file root.
+async function observationHandleState(context, generationId, observationId) {
+  try {
+    if (!(await observationHandleDirectoryExists(context, generationId))) return 'missing';
+    const source = await readRegular(observationHandlePath(context, generationId, observationId), {
+      missing: true,
+      maximum: HANDLE_MAX_BYTES,
+    });
+    if (source === null) return 'missing';
+    const handle = validateObservationHandle(JSON.parse(source), generationId, observationId);
+    return handle.kind === HANDLE_KIND ? 'present' : 'consumed';
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      (error instanceof PilotMeasurementError && INVALID_HANDLE_CODES.has(error.code))
+    ) {
+      return 'invalid';
+    }
+    throw error;
+  }
+}
+
+// The cleanup view of every open gate observation in `evidence`, sorted by `itemId`. An item is
+// `eligible` for `abandon-observation` only when it is older than 24 hours, no wisdom file names it
+// (`referenced: false`; `unknown` when the scan failed), its capability file is not `invalid`, and
+// the generation is not under review, which `abandon-observation` refuses.
+async function observationItems(context, generationId, evidence, deps) {
+  const open = evidence.observations.filter(({ kind }) => kind === 'gate-observation-reservation');
+  if (open.length === 0) return [];
+  await observationHandleGuard(context, deps, { mutation: false });
+  const abandonable = ABANDONABLE_GENERATION_STATES.includes(evidence.state.generationState);
+  const references = await wisdomReferences(
+    context,
+    open.map(({ observationId }) => observationId),
+  );
+  const items = [];
+  for (const record of open) {
+    const ageMs = await observationAgeMs(evidence.root, record.observationId, deps);
+    if (ageMs === null) continue;
+    const stale = ageMs > RESERVATION_STALE_AFTER_MS;
+    const referenced = references === null ? 'unknown' : references.get(record.observationId);
+    const handle = await observationHandleState(context, generationId, record.observationId);
+    items.push({
+      itemId: observationItemId(generationId, record.observationId),
+      mode: record.mode,
+      cohort: record.cohort,
+      ordinal: record.ordinal,
+      ageMs,
+      stale,
+      referenced,
+      handle,
+      eligible: abandonable && stale && referenced === false && handle !== 'invalid',
+      recordDigest: canonicalDigest(record),
+      observationId: record.observationId,
+    });
+  }
+  return items.sort((left, right) => left.itemId.localeCompare(right.itemId));
+}
+
+// Read-only listing of the open gate observations of the current-protocol generation for a later
+// cleanup session, which holds no observation capability. Each item carries an opaque `itemId`, the
+// observation's `mode`, `cohort` and `ordinal`, its age, `stale` (older than 24 hours), whether a
+// wisdom file still names it (`referenced`), its capability file's state (`handle`), `eligible`,
+// and the `recordDigest` the abandonment binds to; never the observation id or a wisdom file name.
+// Generation discovery matches `list-reservations`.
+async function listObservations(input, deps) {
+  exactObject(input, ['runtimeStateRoot', 'repositoryIdentity'], ['generationId']);
+  stringValue(input.runtimeStateRoot, 4096);
+  stringValue(input.repositoryIdentity, 4096);
+  if (input.generationId !== undefined) opaque(input.generationId);
+  const context = await inspectNamespace(input, deps);
+  const discovered = await discoverGenerationIds(context);
+  if (input.generationId === undefined && discovered.length > 1) fail('INVALID_STATE');
+  const generationId = input.generationId ?? discovered[0] ?? null;
+  const staleAfterHours = RESERVATION_STALE_AFTER_MS / 3_600_000;
+  if (
+    generationId === null ||
+    !context.exists ||
+    !(await directoryState(generationPath(context, generationId)))
+  ) {
+    return { generationId, generationStatus: 'absent', staleAfterHours, observations: [] };
+  }
+  const evidence = await evidenceInventory(context, generationId, { previousProtocol: true });
+  const protocolCurrent = evidence.state.protocolDigest === PILOT_MEASUREMENT_PROTOCOL_DIGEST;
+  const observations = protocolCurrent
+    ? (await observationItems(context, generationId, evidence, deps)).map(
+        ({ observationId, ...item }) => item,
+      )
+    : [];
+  return {
+    generationId,
+    generationStatus: 'present',
+    generationState: evidence.state.generationState,
+    protocolCurrent,
+    staleAfterHours,
+    observations,
+  };
+}
+
+// Removes one orphaned gate observation a later session listed, without its capability: under the
+// lifecycle lock it finds the item again, requires the unchanged record (`recordDigest`), and
+// re-proves both conditions, older than 24 hours and named by no wisdom file. The removal leaves no
+// outcome: the ordinal stays consumed as a gap, and the aggregates never see the observation. The
+// capability file goes first, durably, then the reservation; a crash between them leaves a
+// reservation without a capability file, which the next listing shows and a repeated call removes
+// under the same proofs. A generation under review refuses, since its binding digests the
+// inventory. The lock names the `reconcile-record` operation, whose lock name every 1.3.0 helper
+// accepts, and nothing is staged, so no temporary name appears. It never runs inside
+// `guardedObservationMutation`: a refused or confirmed cleanup persists no suspension of its own;
+// only the shared `CAPACITY_EXHAUSTED` handler of `executeOperation` suspends, as for every operation.
+async function abandonObservation(input, deps) {
+  commonInput(input, ['itemId', 'recordDigest', 'confirmation']);
+  digestValue(input.itemId);
+  digestValue(input.recordDigest);
+  if (!booleanValue(input.confirmation)) fail('INVALID_PAYLOAD');
+  if (!(await inspectNamespace(input, deps)).exists) fail('NOT_FOUND');
+  const context = await ensureNamespace(input, deps);
+  await assertGenerationExists(context, input.generationId);
+  return await withLock(context, input.generationId, 'reconcile-record', deps, async () => {
+    const evidence = await evidenceInventory(context, input.generationId);
+    if (!ABANDONABLE_GENERATION_STATES.includes(evidence.state.generationState)) {
+      fail('INVALID_STATE');
+    }
+    const item = (await observationItems(context, input.generationId, evidence, deps)).find(
+      ({ itemId }) => itemId === input.itemId,
+    );
+    if (item === undefined) fail('NOT_FOUND');
+    if (item.recordDigest !== input.recordDigest) fail('STALE_REVIEW');
+    if (!item.eligible) fail('INVALID_STATE');
+    const handleDirectory = observationHandleDirectory(context, input.generationId);
+    if (item.handle !== 'missing') {
+      await observationHandleGuard(context, deps);
+      await unlink(observationHandlePath(context, input.generationId, item.observationId)).catch(
+        (error) => {
+          if (error?.code !== 'ENOENT') fail('WRITE_FAILED', { cause: error });
+        },
+      );
+      await syncDirectory(context, handleDirectory, deps);
+    }
+    const directory = path.join(evidence.root, 'gate-observations');
+    await repositoryGuard(context.input, deps, { mutation: true });
+    await unlink(path.join(directory, `${item.observationId}.json`)).catch((error) =>
+      fail('WRITE_FAILED', { cause: error }),
+    );
+    await syncDirectory(context, directory, deps);
+    return { status: 'abandoned', itemId: input.itemId };
   });
 }
 
@@ -6229,6 +6461,12 @@ async function executeOperationUnchecked(operation, input, deps) {
       break;
     case 'abandon-reservation':
       result = await abandonReservation(input, deps);
+      break;
+    case 'list-observations':
+      result = await listObservations(input, deps);
+      break;
+    case 'abandon-observation':
+      result = await abandonObservation(input, deps);
       break;
     case 'begin-review':
       result = await beginReview(input, deps);

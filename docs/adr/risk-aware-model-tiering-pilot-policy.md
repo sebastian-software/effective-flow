@@ -132,10 +132,14 @@ recorded.
 >   suspended once with `protocol-parameters-changed` and can only be inspected, reviewed and
 >   discarded. Activation still requires an idle generation, so an orphaned open reservation or
 >   observation blocks it; the inventory reports that cause. Only the owning run can reconcile a
->   reservation, so an orphaned observation clears only by discarding the generation, while a later
->   `cleanup` run abandons an orphaned reservation once its owner process is proven gone on the
->   same host, boot and pid namespace (bound inside the reservation's salt, so the stored 1.3.0
->   shape is unchanged) or after 24 hours with confirmation.
+>   reservation, so a later `cleanup` run abandons an orphaned reservation once its owner process
+>   is proven gone on the same host, boot and pid namespace (bound inside the reservation's salt,
+>   so the stored 1.3.0 shape is unchanged) or after 24 hours with confirmation.
+> - **Orphaned observations (amendment).** A later `cleanup` run removes an orphaned gate
+>   observation with confirmation once it is older than 24 hours and no wisdom file names it,
+>   without a new outcome and without changing the protocol digest: the observation leaves the
+>   evidence and its ordinal stays a gap. Aggregates then count only observed endings, a
+>   survivorship limitation; discarding the generation stays the last resort.
 
 Configuration, generation state, trace consent, native capability, and publication approval remain
 separate decisions. Review freezes new reservations; private aggregate evaluation precedes any
