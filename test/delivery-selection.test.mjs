@@ -184,19 +184,24 @@ test('manifest validation binds a strict, non-overlapping schema', () => {
 
 test('manifest validation binds an optional source index entry per endpoint', () => {
   const bound = validManifest();
-  bound.entries[0].sourceIndex = {
-    from: null,
-    to: { path: 'src/file.txt', oid: OTHER_OID, mode: '100644' },
-  };
+  bound.entries[0].sourceIndex = { from: null, to: { oid: OTHER_OID, mode: '100644' } };
   assert.equal(validateSelectionManifest(bound), bound);
 
-  const unbound = structuredClone(bound);
-  unbound.entries[0].sourceIndex.to = { path: 'src/file.txt', oid: null, mode: null };
-  assert.equal(validateSelectionManifest(unbound), unbound);
+  const absent = structuredClone(bound);
+  absent.entries[0].sourceIndex.to = { oid: null, mode: null };
+  assert.equal(validateSelectionManifest(absent), absent);
+
+  const renamed = structuredClone(bound);
+  renamed.entries[0].renameFrom = 'src/old.txt';
+  renamed.entries[0].sourceHead.from = { path: 'src/old.txt', oid: OID, mode: '100644' };
+  renamed.entries[0].sourceIndex.from = { oid: null, mode: null };
+  assert.equal(validateSelectionManifest(renamed), renamed);
 
   for (const mutate of [
-    (value) => (value.from = { path: 'src/old.txt', oid: OID, mode: '100644' }),
-    (value) => (value.to = { path: 'src/other.txt', oid: OID, mode: '100644' }),
+    (value) => (value.from = { oid: OID, mode: '100644' }),
+    (value) => (value.to = { path: 'src/file.txt', oid: OID, mode: '100644' }),
+    (value) => (value.to = { oid: OID, mode: null }),
+    (value) => (value.to = null),
     (value) => (value.extra = true),
     (value) => delete value.to,
   ]) {
@@ -207,6 +212,12 @@ test('manifest validation binds an optional source index entry per endpoint', ()
       (error) => error.code === 'INVALID_PAYLOAD',
     );
   }
+  const notObject = structuredClone(bound);
+  notObject.entries = [null];
+  assert.throws(
+    () => validateSelectionManifest(notObject),
+    (error) => error.code === 'INVALID_PAYLOAD',
+  );
 });
 
 test('error envelopes redact content-bearing details and retain stable diagnostics', () => {

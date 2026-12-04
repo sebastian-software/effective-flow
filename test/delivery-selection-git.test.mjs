@@ -3072,6 +3072,29 @@ describe('local-merge', () => {
     assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
   });
 
+  test('a manifest bound without source index entries still catches a path staged after it was selected', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    for (const entry of delivered.manifest.entries) delete entry.sourceIndex;
+
+    const error = await rejection(
+      run(localMerge, updatePayload(fixture, delivered), {
+        apply: true,
+        onPhase: (name) => {
+          if (name === 'beforeIndexLock') {
+            write(fixture.sourceRoot, 'working.txt', 'concurrently staged\n');
+            ugit(fixture.sourceRoot, 'add', 'working.txt');
+            write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+          }
+        },
+      }),
+    );
+    assert.equal(error.code, 'SELECTED_PATH_DRIFT');
+    assert.deepEqual(error.details.drift, [{ kind: 'staged', path: 'working.txt' }]);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+  });
+
   test('a partially staged working selection whose staged entry is unchanged is delivered and aligned', async (t) => {
     const fixture = createLocalFixture(t);
     write(fixture.sourceRoot, 'partial.txt', 'staged when selected\n');

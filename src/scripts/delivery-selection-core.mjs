@@ -719,9 +719,12 @@ export async function bindSelectionManifest(input, options = {}) {
         ? null
         : await treeState(source.root, source.headOid, renameFrom, options.runner);
     const sourceTo = await treeState(source.root, source.headOid, selected.path, options.runner);
-    const indexFrom =
-      renameFrom === null ? null : await indexState(source.root, renameFrom, options.runner);
-    const indexTo = await indexState(source.root, selected.path, options.runner);
+    const indexEntry = async (repoPath) => {
+      const { oid, mode } = await indexState(source.root, repoPath, options.runner);
+      return { oid, mode };
+    };
+    const indexFrom = renameFrom === null ? null : await indexEntry(renameFrom);
+    const indexTo = await indexEntry(selected.path);
     const selectedSnapshot = await selectedState(
       source.root,
       selected.path,
@@ -787,6 +790,13 @@ function validateTreeState(value, label, expectedPath) {
   return value;
 }
 
+// A bound index entry: the stage-0 `{oid, mode}` of an endpoint, both null for an absent one. It
+// carries no path, which its endpoint already names.
+function validateIndexEntry(value, label) {
+  exactKeys(value, ['oid', 'mode'], label);
+  validateTreeState({ path: '', ...value }, label, '');
+}
+
 export function validateSelectionManifest(value) {
   exactKeys(value, ['version', 'source', 'entries'], 'manifest');
   if (value.version !== DELIVERY_SELECTION_VERSION) {
@@ -803,6 +813,7 @@ export function validateSelectionManifest(value) {
   const endpoints = new Set();
   entries.forEach((entry, index) => {
     const label = `manifest.entries[${index}]`;
+    requireObject(entry, label);
     // `sourceIndex` is absent from a manifest bound before it existed, which stays valid.
     exactKeys(
       entry,
@@ -852,9 +863,9 @@ export function validateSelectionManifest(value) {
           fail('INVALID_PAYLOAD', `${label}.sourceIndex.from must be null without a rename`);
         }
       } else {
-        validateTreeState(entry.sourceIndex.from, `${label}.sourceIndex.from`, renameFrom);
+        validateIndexEntry(entry.sourceIndex.from, `${label}.sourceIndex.from`);
       }
-      validateTreeState(entry.sourceIndex.to, `${label}.sourceIndex.to`, repoPath);
+      validateIndexEntry(entry.sourceIndex.to, `${label}.sourceIndex.to`);
     }
     requireObject(entry.selected, `${label}.selected`);
     if (entry.selected.kind === 'tombstone') {

@@ -799,9 +799,9 @@ async function bigDelivery(t) {
   const fixture = await delivery(t, { files });
   return { fixture, group: Object.keys(files) };
 }
-const BIG_FILES = 74;
-const BIG_TUNER = 65;
-const BIG_DIR_PAD = 9;
+const BIG_FILES = 72;
+const BIG_TUNER = 45;
+const BIG_DIR_PAD = 8;
 
 // Invariant (size bound): `ledger init` bounds the ledger's worst case (every group committed with
 // a 64-hex OID). A ledger whose worst case is exactly LEDGER_MAX_BYTES is written, accepts the
