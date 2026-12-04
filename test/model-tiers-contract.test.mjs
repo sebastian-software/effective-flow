@@ -781,7 +781,8 @@ test('spawn-site markers and model-tiers table rows reconcile in both directions
 
 // The plan's floor: the validator that verifies a merge-gate conflict resolution, every
 // validation of a Fast-pilot packet and build's base-attribution run, whose verdict decides whether
-// a failure is repaired, may not be moved below its default, and `deep` never moves.
+// a failure is repaired, may not be moved below its default; `deep` never moves and `deep-fast`
+// moves only up to `deep`.
 test('conflict-resolution verification, Fast-packet validation and deep sites never move down', () => {
   const sites = new Map(spawnSites().map((site) => [site.id, site]));
   for (const id of [
@@ -803,8 +804,12 @@ test('conflict-resolution verification, Fast-packet validation and deep sites ne
     assert.equal(sites.get(id).downAllowed, false, `${id} must be Down: no`);
   }
   for (const site of sites.values()) {
-    if (site.clauses.every(({ tier }) => tier === 'deep')) {
-      assert.equal(site.downAllowed, false, `${site.id} resolves to deep and must be Down: no`);
+    if (site.clauses.every(({ tier }) => tier === 'deep' || tier === 'deep-fast')) {
+      assert.equal(
+        site.downAllowed,
+        false,
+        `${site.id} resolves to deep or deep-fast and must be Down: no`,
+      );
     }
   }
 });
@@ -1025,11 +1030,13 @@ function walk(dir) {
 // The tier rules have one owner. A second copy would drift from model-tiers.md, the file the
 // mandate's lazy pointer loads. The Fast pilot's own presence-only check of the force variable in
 // execution-profiles.md predates the tiers and is the one other place that variable may appear.
-test('margin, floor, retry and host-override rules live only in model-tiers.md', () => {
+test('move table, floor, escalation, retry and host-override rules live only in model-tiers.md', () => {
   const anchors = [
-    [/one step up or down/i, 'the +-1 margin'],
+    [/only to the targets its default allows/i, 'the per-default move table'],
+    [/only on an eligible escalation/i, 'the deep-fast escalation target'],
+    [/A failure is a failing validation or test result/i, 'the escalation failure definition'],
+    [/every caller relaying a delegated run's summary/i, 'the escalation-count relay rule'],
     [/never moves down/i, 'the deep and Down: no floor'],
-    [/past either end/i, 'the no-op past the scale ends'],
     [/at least on the role or site default/i, 'the retry floor'],
     [/Agent tool without a `model` parameter/i, 'the host-forced model rule'],
     [/rejected because of a tier parameter/i, 'the rejected-parameter rule'],
@@ -1211,7 +1218,7 @@ test('every shipped selector resolves every generated site from the canonical bu
             fast: {
               mappings: {
                 claude: { model: 'sonnet', effort: 'medium' },
-                codex: { model: 'gpt-5.6-luna', reasoning_effort: 'medium' },
+                codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
               },
               sites: [
                 'build-delegated-run/initial-implementation',
@@ -1446,7 +1453,7 @@ test('the initial-implementation tier line renders right after its Quality-only 
       ).split('\n');
       const at = lines.findIndex((line) => line.endsWith(QUALITY_BINDING));
       assert.ok(at >= 0, `${where}: the Quality-only binding renders`);
-      assert.match(lines[at + 1], /^ {3}Tier `deep`: /, `${where}: ${lines[at + 1]}`);
+      assert.match(lines[at + 1], /^ {3}Tier `deep-fast`: /, `${where}: ${lines[at + 1]}`);
       // Only portable renders the Fast tier line, between the Quality line and the site line.
       const fastLines = target === 'portable' ? 1 : 0;
       if (fastLines) {
@@ -1468,17 +1475,17 @@ test('the initial-implementation tier line renders right after its Quality-only 
           id: site,
           downAllowed: false,
           panel: false,
-          clauses: qualityRoles.map((role) => ({ role, tier: 'deep' })),
+          clauses: qualityRoles.map((role) => ({ role, tier: 'deep-fast' })),
         },
       );
       for (const harness of target === 'portable' ? ['claude', 'codex'] : [target]) {
         for (const role of qualityRoles) {
           const request = { harness, site: renderedSite, role, native: target !== 'portable' },
             selected = await executeOperation('select', request, { contract }),
-            mapping = MODEL_TIER_MAPPINGS.deep[harness];
+            mapping = MODEL_TIER_MAPPINGS['deep-fast'][harness];
           assert.equal(selected.ok, true, JSON.stringify(selected));
-          assert.equal(selected.data.defaultTier, 'deep');
-          assert.equal(selected.data.tier, 'deep');
+          assert.equal(selected.data.defaultTier, 'deep-fast');
+          assert.equal(selected.data.tier, 'deep-fast');
           assert.deepEqual(selected.data.expected, {
             model: mapping.model,
             effort: mapping.reasoning_effort ?? mapping.effort,

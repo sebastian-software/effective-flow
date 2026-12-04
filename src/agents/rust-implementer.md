@@ -1,6 +1,6 @@
 ---
 description: "Implements Rust code, CLI tools and server-side applications under Effective Flow conventions for file splitting, dependency policy and handoff; Cargo, ownership, trait, concurrency and unsafe depth comes from the central effective-engineering skill."
-tier: deep
+tier: deep-fast
 claude:
   color: cyan
   tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]

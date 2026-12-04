@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-export const PILOT_MEASUREMENT_PROTOCOL_VERSION = '1.3.0';
+export const PILOT_MEASUREMENT_PROTOCOL_VERSION = '1.4.0';
 
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -19,13 +19,14 @@ export function canonicalizeJson(value) {
     .join(',')}}`;
 }
 
-// The Quality-mapping identity: the SHA-256 of the canonical JSON of the `deep` model-tier values
-// per harness, which every Quality packet runs on. It is part of the protocol digest, so changing it
-// starts a new protocol generation. A digest keeps provider model names out of the portable copy.
-// This module is copied byte for byte and cannot import build.mjs; the build fails when this
-// identity differs from the digest of `MODEL_TIER_MAPPINGS.deep` there.
+// The Quality-mapping identity: the SHA-256 of the canonical JSON of the `deep-fast` and `deep`
+// model-tier values per harness; a Quality packet runs on `deep-fast` and, after a tier escalation,
+// on `deep`. It is part of the protocol digest, so changing either mapping starts a new protocol
+// generation. A digest keeps provider model names out of the portable copy. This module is copied
+// byte for byte and cannot import build.mjs; the build fails when this identity differs from the
+// digest of `MODEL_TIER_MAPPINGS` `deep-fast` and `deep` there.
 export const PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY =
-  'sha256:ad6935d2580ca99243b79d4cf8d730a400d6452236404a4324491780771fdb96';
+  'sha256:8582a5e94bc4bd7de648abc02373b195ede85e50cfe740a685bc78de5998d28f';
 
 const statePrecedence = [
   ['disabled', '*', 'not-evaluated', 'quality', 'fail-closed'],
@@ -335,6 +336,7 @@ const protocolSource = deepFreeze({
     observationOutcomes: ['merged', 'reported-ready', 'reported-blocked', 'failed'],
     completionStatuses: ['completed', 'aborted', 'failed', 'abandoned'],
     packetAttempts: ['started', 'not-started', 'unknown'],
+    tierEscalations: ['none', 'deep'],
     validationStatuses: ['passed', 'failed', 'not-required', 'unavailable'],
     reviewStatuses: ['completed', 'not-run', 'unavailable'],
     requirementStatuses: ['completed', 'incomplete', 'not-applicable'],

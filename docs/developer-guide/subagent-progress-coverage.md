@@ -69,7 +69,7 @@ are recorded separately in the acceptance guide; full completion remains open.
 
 ## Roles and generated variants
 
-The source has 17 base roles and currently renders 22 Claude, 34 Codex, and 17 portable artifacts.
+The source has 17 base roles and currently renders 22 Claude, 39 Codex, and 17 portable artifacts.
 
 | Role identifier               | Source                                      | Claude      | Codex                  | Portable | Execution mode and owner                                           |
 | ----------------------------- | ------------------------------------------- | ----------- | ---------------------- | -------- | ------------------------------------------------------------------ |
@@ -79,17 +79,17 @@ The source has 17 base roles and currently renders 22 Claude, 34 Codex, and 17 p
 | `docs-writer`                 | `src/agents/docs-writer.md`                 | base        | base + mechanical/deep | base     | write-capable documentation leaf; immediate parent owns overview   |
 | `e2e-tester`                  | `src/agents/e2e-tester.md`                  | base        | base + mechanical/deep | base     | write-capable test worker; immediate parent owns overview          |
 | `frontend-reviewer`           | `src/agents/frontend-reviewer.md`           | base        | base                   | base     | read-only review worker; immediate parent owns overview            |
-| `generic-implementer`         | `src/agents/generic-implementer.md`         | base + fast | base + fast            | base     | write-capable implementer; immediate parent owns overview          |
-| `generic-product-implementer` | `src/agents/generic-product-implementer.md` | base + fast | base + fast            | base     | write-capable implementer; immediate parent owns overview          |
+| `generic-implementer`         | `src/agents/generic-implementer.md`         | base + fast | base + fast + deep     | base     | write-capable implementer; immediate parent owns overview          |
+| `generic-product-implementer` | `src/agents/generic-product-implementer.md` | base + fast | base + fast + deep     | base     | write-capable implementer; immediate parent owns overview          |
 | `generic-product-reviewer`    | `src/agents/generic-product-reviewer.md`    | base        | base                   | base     | read-only review worker; immediate parent owns overview            |
 | `marketing-writer`            | `src/agents/marketing-writer.md`            | base        | base + mechanical/deep | base     | write-capable documentation worker; immediate parent owns overview |
 | `merge-conflict-resolver`     | `src/agents/merge-conflict-resolver.md`     | base        | base                   | base     | write-capable conflict worker; immediate parent owns overview      |
-| `nodejs-implementer`          | `src/agents/nodejs-implementer.md`          | base + fast | base + fast            | base     | write-capable implementer; immediate parent owns overview          |
+| `nodejs-implementer`          | `src/agents/nodejs-implementer.md`          | base + fast | base + fast + deep     | base     | write-capable implementer; immediate parent owns overview          |
 | `nodejs-reviewer`             | `src/agents/nodejs-reviewer.md`             | base        | base                   | base     | read-only review worker; immediate parent owns overview            |
-| `rust-implementer`            | `src/agents/rust-implementer.md`            | base + fast | base + fast            | base     | write-capable implementer; immediate parent owns overview          |
+| `rust-implementer`            | `src/agents/rust-implementer.md`            | base + fast | base + fast + deep     | base     | write-capable implementer; immediate parent owns overview          |
 | `rust-reviewer`               | `src/agents/rust-reviewer.md`               | base        | base                   | base     | read-only review worker; immediate parent owns overview            |
 | `test-writer`                 | `src/agents/test-writer.md`                 | base        | base + mechanical/deep | base     | write-capable test worker; immediate parent owns overview          |
-| `ui-implementer`              | `src/agents/ui-implementer.md`              | base + fast | base + fast            | base     | write-capable implementer; immediate parent owns overview          |
+| `ui-implementer`              | `src/agents/ui-implementer.md`              | base + fast | base + fast + deep     | base     | write-capable implementer; immediate parent owns overview          |
 
 <!-- coverage-roles:end -->
 

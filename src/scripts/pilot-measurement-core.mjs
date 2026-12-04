@@ -147,18 +147,42 @@ const ERROR_MESSAGES = Object.freeze({
 
 const OWNER = Object.freeze({ schema: 1, owner: 'effective-flow-model-tiering-pilot' });
 // Schemas of the current protocol's evidence. A generation bound to a prior protocol keeps the
-// LEGACY_* shapes: its state has no qualification snapshot, its records no `installKind`,
-// `overlapped` or `modelCompliance`, its reservations no transient owner or overlap fields, and its
-// observations and timing receipts none of the 1.3.0 fields.
+// evidence shape of its protocol (EVIDENCE_SHAPES): a 1.1.0 or 1.2.0 generation the legacy shapes,
+// whose state has no qualification snapshot, whose records have no `installKind`, `overlapped` or
+// `modelCompliance`, whose reservations have no transient owner or overlap fields, and whose
+// observations and timing receipts have none of the 1.3.0 fields; a 1.3.0 generation the current
+// shapes except that its final packets carry no `tierEscalation` (record schema 3).
 const STATE_SCHEMA = 2;
-const RECORD_SCHEMA = 3;
+const RECORD_SCHEMA = 4;
 const TRACE_SCHEMA = 1;
 const OBSERVATION_SCHEMA = 2;
 const TIMING_SCHEMA = 2;
-const LEGACY_STATE_SCHEMA = 1;
-const LEGACY_RECORD_SCHEMA = 2;
-const LEGACY_OBSERVATION_SCHEMA = 1;
-const LEGACY_TIMING_SCHEMA = 1;
+const EVIDENCE_SHAPES = Object.freeze({
+  current: Object.freeze({
+    legacy: false,
+    tierEscalation: true,
+    state: STATE_SCHEMA,
+    record: RECORD_SCHEMA,
+    observation: OBSERVATION_SCHEMA,
+    timing: TIMING_SCHEMA,
+  }),
+  '1.3.0': Object.freeze({
+    legacy: false,
+    tierEscalation: false,
+    state: 2,
+    record: 3,
+    observation: 2,
+    timing: 2,
+  }),
+  legacy: Object.freeze({
+    legacy: true,
+    tierEscalation: false,
+    state: 1,
+    record: 2,
+    observation: 1,
+    timing: 1,
+  }),
+});
 const QUALIFICATION_MAX_BYTES = 64 * 1024;
 const HOST_VERSION = /^(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})$/;
 const PROBE_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
@@ -195,22 +219,45 @@ const PROTOCOL_PARAMETERS_CHANGED = 'protocol-parameters-changed';
 // by importing src/scripts/pilot-measurement-protocol.mjs at a release tag and reading
 // PILOT_MEASUREMENT_PROTOCOL_DIGEST: 1.1.0 shipped in releases 1.66.0 through 1.67.1 (the
 // Quality-mapping identity changed after it), 1.2.0 in releases 1.68.0 through 1.76.0 (the
-// baseline, cohort, workflow, and record parameters changed after it).
+// baseline, cohort, workflow, and record parameters changed after it), 1.3.0 in releases 1.77.0
+// through 1.85.0 (the Quality-mapping identity changed after it: Quality implementers moved to
+// `deep-fast` and the Codex mappings changed).
 const PRIOR_PROTOCOLS = new Map([
   [
     'sha256:18ff022103e4ff0f5d5aebb492f58e738fdabbbfe367f6594b8dad2c80f15e3d',
-    Object.freeze({ version: '1.1.0', reason: QUALITY_MAPPING_CHANGED }),
+    Object.freeze({
+      version: '1.1.0',
+      reason: QUALITY_MAPPING_CHANGED,
+      evidence: EVIDENCE_SHAPES.legacy,
+    }),
   ],
   [
     'sha256:a39232140a24ffcfb95f1165cea2343e4593c32dc3594ef81a6d9295505b099c',
-    Object.freeze({ version: '1.2.0', reason: PROTOCOL_PARAMETERS_CHANGED }),
+    Object.freeze({
+      version: '1.2.0',
+      reason: PROTOCOL_PARAMETERS_CHANGED,
+      evidence: EVIDENCE_SHAPES.legacy,
+    }),
+  ],
+  [
+    'sha256:63833dd552183f5d3464c66f99466366915300bd810c9f6a5025a455c0028cc6',
+    Object.freeze({
+      version: '1.3.0',
+      reason: QUALITY_MAPPING_CHANGED,
+      evidence: EVIDENCE_SHAPES['1.3.0'],
+    }),
   ],
 ]);
 function priorProtocol(digest) {
   return PRIOR_PROTOCOLS.get(digest) ?? null;
 }
-function isLegacyDigest(digest) {
+function isPriorDigest(digest) {
   return PRIOR_PROTOCOLS.has(digest);
+}
+// The evidence shape a generation bound to `digest` stores; every digest that is no prior protocol
+// gets the current shape, whose digest equality each validator checks on its own.
+function evidenceShape(digest) {
+  return priorProtocol(digest)?.evidence ?? EVIDENCE_SHAPES.current;
 }
 // Every suspension reason the protocol defines, plus the migrations', may leave a transition marker
 // behind, and each of them bypasses the raw-capacity check so a suspension can still be written at
@@ -1525,8 +1572,9 @@ const LEGACY_STATE_FIELDS = Object.freeze([
 // `previousProtocol` also admits a state bound to a prior protocol in PRIOR_PROTOCOLS, in that
 // protocol's shape; every other protocol identity stays UNSAFE_STORAGE.
 function validatePersistedState(state, generationId, { previousProtocol = false } = {}) {
-  const prior = isObject(state) ? priorProtocol(state.protocolDigest) : null;
-  const legacy = previousProtocol && prior !== null;
+  const prior = previousProtocol && isObject(state) ? priorProtocol(state.protocolDigest) : null;
+  const shape = prior?.evidence ?? EVIDENCE_SHAPES.current;
+  const legacy = shape.legacy;
   exactObject(
     state,
     legacy ? LEGACY_STATE_FIELDS : [...LEGACY_STATE_FIELDS, 'harnessQualification'],
@@ -1539,10 +1587,10 @@ function validatePersistedState(state, generationId, { previousProtocol = false 
     }
   }
   if (
-    state.schema !== (legacy ? LEGACY_STATE_SCHEMA : STATE_SCHEMA) ||
+    state.schema !== shape.state ||
     state.kind !== 'pilot-generation-state' ||
     state.generationId !== generationId ||
-    !(legacy
+    !(prior !== null
       ? state.protocolVersion === prior.version
       : state.protocolVersion === PILOT_MEASUREMENT_PROTOCOL_VERSION &&
         state.protocolDigest === PILOT_MEASUREMENT_PROTOCOL_DIGEST) ||
@@ -2007,7 +2055,7 @@ async function loadState(context, generationId, { previousProtocol = false } = {
     if (error instanceof PilotMeasurementError && error.code === 'PROTOCOL_DRIFT') throw error;
     fail('UNSAFE_STORAGE', { cause: error });
   }
-  if (!isLegacyDigest(state.protocolDigest)) {
+  if (!isPriorDigest(state.protocolDigest)) {
     return { root, state, migrationPending: false };
   }
   if (!previousProtocol) fail('PROTOCOL_DRIFT');
@@ -2035,7 +2083,7 @@ async function previousProtocolMigrationPending(root, state) {
 
 async function storedPreviousProtocolState(root, generationId) {
   const stored = await readJson(path.join(root, 'state.json'), { missing: true });
-  if (!isObject(stored) || !isLegacyDigest(stored.protocolDigest)) return null;
+  if (!isObject(stored) || !isPriorDigest(stored.protocolDigest)) return null;
   try {
     return validatePersistedState(stored, generationId, { previousProtocol: true });
   } catch (error) {
@@ -2045,8 +2093,9 @@ async function storedPreviousProtocolState(root, generationId) {
 
 // One-step migration across a protocol generation boundary. withLock runs it under the lifecycle
 // lock before every locked operation except the review exit; it moves a pending prior-protocol
-// generation to suspended with the reason of its digest (`quality-mapping-changed` for 1.1.0,
-// `protocol-parameters-changed` for 1.2.0) through the marker-guarded suspension write, keeps the stored protocol binding of all its evidence, and is a no-op once that
+// generation to suspended with the reason of its digest (`quality-mapping-changed` for 1.1.0 and
+// 1.3.0, `protocol-parameters-changed` for 1.2.0) through the marker-guarded suspension write, keeps
+// the stored protocol binding of all its evidence, and is a no-op once that
 // state is persisted. A leftover suspension-reason marker is completed first; a leftover suspend or
 // resume marker cannot be adopted, so the migration leaves it in place without failing: the read
 // view already reports the generation suspended, and only review and discard remain.
@@ -2169,7 +2218,7 @@ async function inspectGenerationInitialization(root, generationId) {
         previousProtocol: true,
       });
       // A prior-protocol generation is never adopted as a new baseline.
-      if (isLegacyDigest(state.protocolDigest)) fail('INVALID_STATE');
+      if (isPriorDigest(state.protocolDigest)) fail('INVALID_STATE');
       continue;
     }
     if (
@@ -2391,9 +2440,10 @@ function validateStoredFinalPacket(
   value,
   generationState,
   completionStatus,
-  legacy = false,
+  shape = EVIDENCE_SHAPES.current,
   installKind = undefined,
 ) {
+  const { legacy } = shape;
   const fields = [
     'packetId',
     'selectedProfile',
@@ -2405,7 +2455,9 @@ function validateStoredFinalPacket(
     'costProxy',
     'attempt',
   ];
-  exactObject(value, legacy ? fields : [...fields, 'modelCompliance']);
+  if (!legacy) fields.push('modelCompliance');
+  if (shape.tierEscalation) fields.push('tierEscalation');
+  exactObject(value, fields);
   opaque(value.packetId);
   const attempt = enumValue(value.attempt, PILOT_MEASUREMENT_PROTOCOL.enums.packetAttempts);
   if (!ATTEMPTS_BY_COMPLETION[completionStatus]?.includes(attempt)) fail('INVALID_PAYLOAD');
@@ -2446,13 +2498,17 @@ function validateStoredFinalPacket(
   }
   validateStoredCost(value.costProxy);
   // An abandoned packet keeps the pre-spawn `admission-changed` fallback its receipt proved; it
-  // still has no duration, escalation, or cost.
+  // still has no duration, escalation, tier escalation, or cost.
   const unstartedFallbacks = attempt === 'unknown' ? ['none', 'admission-changed'] : ['none'];
+  const tierEscalation = shape.tierEscalation
+    ? enumValue(value.tierEscalation, PILOT_MEASUREMENT_PROTOCOL.enums.tierEscalations)
+    : 'none';
   if (
     attempt !== 'started' &&
     (value.implementationDuration.status !== 'unavailable' ||
       !unstartedFallbacks.includes(fallback) ||
       escalated ||
+      tierEscalation !== 'none' ||
       value.costProxy.status !== 'unavailable')
   ) {
     fail('INVALID_PAYLOAD');
@@ -2469,9 +2525,10 @@ function assertCorrectionPassUniform(firstReasons) {
 
 // The transient reservation fields: the owning session process as a reservation-salted digest of
 // host name, pid, and pid start time, the reservation time, and the overlap flag. They live only in
-// an open reservation and never reach a terminal record. The shape is fixed by protocol 1.3.0: a
-// helper of every release under that protocol reads the same reservation, so the host binding of
-// the orphan check lives inside the opaque salt (`reservationOwner`) instead of a field of its own.
+// an open reservation and never reach a terminal record. The field set is fixed since protocol
+// 1.3.0 (1.4.0 changed only the record schema number): a helper of every release under one protocol
+// reads the same reservation, so the host binding of the orphan check lives inside the opaque salt
+// (`reservationOwner`) instead of a field of its own.
 const RESERVATION_TRANSIENT_FIELDS = Object.freeze([
   'ownerSalt',
   'ownerDigest',
@@ -2486,7 +2543,8 @@ function validateStoredWorkflow(
   protocolDigest = PILOT_MEASUREMENT_PROTOCOL_DIGEST,
 ) {
   return incompleteStoredValue(() => {
-    const legacy = isLegacyDigest(protocolDigest);
+    const shape = evidenceShape(protocolDigest);
+    const { legacy } = shape;
     const common = [
       'schema',
       'kind',
@@ -2521,7 +2579,7 @@ function validateStoredWorkflow(
         : [...common, ...terminal],
     );
     if (
-      value.schema !== (legacy ? LEGACY_RECORD_SCHEMA : RECORD_SCHEMA) ||
+      value.schema !== shape.record ||
       !['workflow-reservation', 'workflow-record'].includes(value.kind) ||
       value.runId !== runId ||
       value.generationId !== generationId ||
@@ -2571,7 +2629,7 @@ function validateStoredWorkflow(
           packet,
           value.generationState,
           completionStatus,
-          legacy,
+          shape,
           value.installKind,
         );
       }
@@ -2622,7 +2680,7 @@ function validateStoredTiming(value, generationId, runId, packetId, legacy = fal
     if (!legacy) finished.push('modelCompliance');
     exactObject(value, value.status === 'finished' ? [...common, ...finished] : common);
     if (
-      value.schema !== (legacy ? LEGACY_TIMING_SCHEMA : TIMING_SCHEMA) ||
+      value.schema !== (legacy ? EVIDENCE_SHAPES.legacy.timing : TIMING_SCHEMA) ||
       value.kind !== 'packet-timing-receipt' ||
       !['started', 'finished'].includes(value.status) ||
       value.generationId !== generationId ||
@@ -2657,7 +2715,8 @@ function validateStoredObservation(
   protocolDigest = PILOT_MEASUREMENT_PROTOCOL_DIGEST,
 ) {
   return incompleteStoredValue(() => {
-    const legacy = isLegacyDigest(protocolDigest);
+    const shape = evidenceShape(protocolDigest);
+    const { legacy } = shape;
     const common = [
       'schema',
       'kind',
@@ -2686,7 +2745,7 @@ function validateStoredObservation(
           ],
     );
     if (
-      value.schema !== (legacy ? LEGACY_OBSERVATION_SCHEMA : OBSERVATION_SCHEMA) ||
+      value.schema !== shape.observation ||
       !['gate-observation-reservation', 'gate-observation'].includes(value.kind) ||
       value.observationId !== observationId ||
       value.generationId !== generationId ||
@@ -2838,7 +2897,7 @@ async function evidenceInventory(context, generationId, options) {
           generationId,
           timingMatch[1],
           timingMatch[2],
-          isLegacyDigest(state.protocolDigest),
+          evidenceShape(state.protocolDigest).legacy,
         ),
       );
     } else {
@@ -3141,7 +3200,7 @@ async function inventoryOperation(input, deps) {
     };
   }
   const evidence = await evidenceInventory(context, generationId, { previousProtocol: true });
-  const legacy = isLegacyDigest(evidence.state.protocolDigest);
+  const { legacy } = evidenceShape(evidence.state.protocolDigest);
   return {
     generationId,
     generationStatus: 'present',
@@ -3882,13 +3941,28 @@ function validateCostProxy(value) {
   return { kind, unit, value: value.value };
 }
 
+// `tierEscalation` is independent of `escalated`: `deep` marks a packet any of whose implementer
+// spawns, initial or correction, ran on the `deep` tier after a `deep-fast` escalation, whatever its
+// profile; `escalated` keeps marking the Fast-to-Quality fallback. Escalation reasons never enter
+// pilot state.
 function validatePacketOutcome(value) {
-  exactObject(value, ['packetId', 'packetCapability', 'fallback', 'escalated', 'costProxy']);
+  exactObject(value, [
+    'packetId',
+    'packetCapability',
+    'fallback',
+    'escalated',
+    'tierEscalation',
+    'costProxy',
+  ]);
   return {
     packetId: opaque(value.packetId),
     packetCapability: stringValue(value.packetCapability, 256),
     fallback: enumValue(value.fallback, PILOT_MEASUREMENT_POLICY_PROJECTION.fallbacks),
     escalated: booleanValue(value.escalated),
+    tierEscalation: enumValue(
+      value.tierEscalation,
+      PILOT_MEASUREMENT_PROTOCOL.enums.tierEscalations,
+    ),
     costProxy: validateCostProxy(value.costProxy),
   };
 }
@@ -4116,7 +4190,12 @@ async function finalizeWorkflow(input, deps) {
         // Adopters call start-packet immediately before every implementation spawn, so a missing
         // receipt proves the packet never started. A completed run must have started all of them.
         if (completionStatus === 'completed') receiptNotFound();
-        if (outcome.fallback !== 'none' || outcome.escalated || outcome.costProxy !== null) {
+        if (
+          outcome.fallback !== 'none' ||
+          outcome.escalated ||
+          outcome.tierEscalation !== 'none' ||
+          outcome.costProxy !== null
+        ) {
           fail('INVALID_PAYLOAD');
         }
         attempt = 'not-started';
@@ -4159,6 +4238,7 @@ async function finalizeWorkflow(input, deps) {
         implementationDuration,
         fallback: outcome.fallback,
         escalated: outcome.escalated,
+        tierEscalation: outcome.tierEscalation,
         costProxy:
           outcome.costProxy === null
             ? { status: 'unavailable' }
@@ -4746,6 +4826,7 @@ async function writeAbandonedRecord(context, root, target, record, input, operat
       implementationDuration: { status: 'unavailable' },
       fallback: abandonedFallback(packet),
       escalated: false,
+      tierEscalation: 'none',
       costProxy: { status: 'unavailable' },
       attempt: 'unknown',
       modelCompliance: allowedModelCompliance(

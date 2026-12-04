@@ -577,6 +577,7 @@ function runRecordScenario(fixture) {
     packets: packets.map(({ fallback }) => ({
       fallback,
       escalated: fallback !== 'none' && fallback !== 'admission-changed',
+      tierEscalation: 'none',
     })),
   };
   const finalizeResult = fixture.finalizeResult ?? 'finalized';
@@ -981,6 +982,7 @@ async function completedRecord(rt, scoped, sample) {
       packetCapability: packet.packetCapability,
       fallback: 'none',
       escalated: false,
+      tierEscalation: 'none',
       costProxy: null,
     });
   }
@@ -2107,8 +2109,13 @@ test('every correction seam after the initial phase is Quality-only', () => {
     rules,
     /Every correction after the initial implementation phase – requirements, validator, review, final-validator, conflict-resolution, retry, and bounded completion corrections – is Quality-only/,
   );
+  // The `deep-fast` model tier is a Quality tier, not the Fast profile, so its name is exempt.
   for (const later of [phase5, phase6, phase7, rules]) {
-    assert.doesNotMatch(later, /AGENT_PROFILE|\bfast\b/i, 'no later phase may request Fast');
+    assert.doesNotMatch(
+      later,
+      /AGENT_PROFILE|(?<!deep-)\bfast\b/i,
+      'no later phase may request Fast',
+    );
   }
 });
 
@@ -2324,14 +2331,23 @@ test('the workflow-record fragment pins the helper contract, wire mapping, and p
     'fallback',
     'packetCapability',
     'packetId',
+    'tierEscalation',
   ]);
   assert.equal(payload.packets[0].costProxy, null);
+  assert.equal(payload.packets[0].tierEscalation, 'none');
   assert.equal(payload.detailOptIn, payload.trace !== null);
   const rules = flat(finalization);
   assert.match(
     rules,
     /`escalated` is `true` exactly for a fallback other than `none` and `admission-changed`/,
   );
+  // The tier-escalation marker is a closed enum beside `escalated`, and its reasons stay out of
+  // pilot state.
+  assert.match(
+    rules,
+    /`tierEscalation` is `deep` exactly when any implementer spawn of the packet, initial or correction, ran on `deep` after a `model-tiers` escalation, otherwise `none`, independent of `escalated`/,
+  );
+  assert.match(rules, /Its reasons stay in the run summary, never in a pilot payload/);
   assert.match(rules, /Never invent a cost source/);
   // The closed finalize values, as the helper validates them.
   assert.match(
@@ -2914,6 +2930,7 @@ test('the fragment token rule matches the helper for every token slot', async ()
       packetCapability,
       fallback: 'none',
       escalated: false,
+      tierEscalation: 'none',
       costProxy: costProxies[index],
     })),
     validation: { status: 'passed', requiredCount: 1, totalCount: 1, satisfiedCount: 1 },

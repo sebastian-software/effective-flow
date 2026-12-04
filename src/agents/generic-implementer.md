@@ -1,6 +1,6 @@
 ---
 description: "Implements tooling-only changes: CI/CD, GitHub Actions, build and release tooling, configuration, dependency manifests, containers, and repository metadata; never serves as the fallback for unsupported product code."
-tier: deep
+tier: deep-fast
 claude:
   color: cyan
   tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]

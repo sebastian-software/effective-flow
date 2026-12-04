@@ -1189,13 +1189,19 @@ test('an isolated build ships Fast only through the adopted build, refactor and 
     [...EXPECTED_WORKERS, ...EXPECTED_FAST_WORKERS.map((worker) => `${worker}-fast`)].sort(),
     'Claude capability must add only the five sanctioned Fast sidecars',
   );
-  const tierWorkers = EXPECTED_WORKERS.filter(
-    (worker) =>
-      resolveAgentTier(
-        extractFrontmatter(readFileSync(new URL(`src/agents/${worker}.md`, ROOT), 'utf8')),
-        { agentName: worker },
-      ) === 'standard',
-  ).flatMap((worker) => [`${worker}-tier-mechanical`, `${worker}-tier-deep`]);
+  // A standard role gets mechanical and deep variants, a deep-fast implementer its deep escalation
+  // variant, and a deep role none.
+  const tierVariants = { standard: ['mechanical', 'deep'], 'deep-fast': ['deep'] };
+  const tierWorkers = EXPECTED_WORKERS.flatMap((worker) =>
+    (
+      tierVariants[
+        resolveAgentTier(
+          extractFrontmatter(readFileSync(new URL(`src/agents/${worker}.md`, ROOT), 'utf8')),
+          { agentName: worker },
+        )
+      ] ?? []
+    ).map((tier) => `${worker}-tier-${tier}`),
+  );
   assert.deepEqual(
     generatedWorkers.codex.sort(),
     [
@@ -1203,7 +1209,7 @@ test('an isolated build ships Fast only through the adopted build, refactor and 
       ...EXPECTED_FAST_WORKERS.map((worker) => `${worker}-fast`),
       ...tierWorkers,
     ].sort(),
-    'Codex must retain Quality workers and add exactly the sanctioned Fast and standard-role tier sidecars',
+    'Codex must retain Quality workers and add exactly the sanctioned Fast, standard-role and deep-fast tier sidecars',
   );
   assert.deepEqual(
     generatedWorkers.portable.sort(),

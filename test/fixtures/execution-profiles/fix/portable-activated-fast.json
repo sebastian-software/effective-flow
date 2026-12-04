@@ -53,7 +53,8 @@
       "packets": [
         {
           "fallback": "none",
-          "escalated": false
+          "escalated": false,
+          "tierEscalation": "none"
         }
       ]
     },

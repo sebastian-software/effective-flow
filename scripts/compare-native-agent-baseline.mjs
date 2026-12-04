@@ -104,20 +104,39 @@ const CLASSIFY_ONLY_POINTER =
 // difference fails the proof. A delta is permitted, never required: a worker that builds
 // byte-identically always passes. A configuration delta changes exactly one key line; body deltas
 // compose, each applied at most once and in declared order.
+// The base-build workers that now default to `deep`: reviewers and the merge-conflict resolver.
 const DEEP_TIER_WORKERS = Object.freeze(
   [
     'frontend-reviewer',
-    'generic-implementer',
-    'generic-product-implementer',
     'generic-product-reviewer',
     'merge-conflict-resolver',
-    'nodejs-implementer',
     'nodejs-reviewer',
-    'rust-implementer',
     'rust-reviewer',
+  ].map((name) => `${WORKER_PREFIX}${name}`),
+);
+// The base-build Quality implementers, which now default to `deep-fast`.
+const DEEP_FAST_TIER_WORKERS = Object.freeze(
+  [
+    'generic-implementer',
+    'generic-product-implementer',
+    'nodejs-implementer',
+    'rust-implementer',
     'ui-implementer',
   ].map((name) => `${WORKER_PREFIX}${name}`),
 );
+// The base-build `standard` workers. The base build had no Codex Fast sidecars, so the Codex Fast
+// model change has no baseline bytes and needs no delta.
+const STANDARD_TIER_WORKERS = Object.freeze(
+  [
+    'code-documenter',
+    'code-validator',
+    'docs-writer',
+    'e2e-tester',
+    'marketing-writer',
+    'test-writer',
+  ].map((name) => `${WORKER_PREFIX}${name}`),
+);
+
 // Base workers added since the pinned base. Each must be absent from the base inventory and present
 // in both working native inventories; it has no baseline bytes to compare, so the inventory
 // reconciliation alone covers it. Any other base-worker membership change fails the proof.
@@ -149,8 +168,11 @@ export function reconcileAddedBaseWorkers(
 }
 
 export const EXPECTED_NATIVE_DELTAS = Object.freeze({
-  // Per-spawn model tiers move the ten `deep` workers to the `deep` tier: Claude effort xhigh to
-  // high, and the Codex model gpt-5.6-sol to gpt-6.1-sol (reasoning effort stays high).
+  // Per-spawn model tiers move the five reviewer and resolver workers to the `deep` tier: Claude
+  // effort xhigh to high, and the Codex model gpt-5.6-sol to gpt-6.2-sol (reasoning effort stays
+  // high). The five Quality implementers move to `deep-fast`: Claude effort xhigh to medium, the
+  // Codex model gpt-5.6-sol to gpt-6.2-sol and its reasoning effort high to medium. The Codex
+  // `standard` tier moves from gpt-5.6-luna to gpt-6.1-terra.
   configuration: Object.freeze([
     Object.freeze({
       id: 'claude-deep-tier-effort',
@@ -165,9 +187,42 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
       harness: 'codex',
       key: 'model',
       from: 'gpt-5.6-sol',
-      to: 'gpt-6.1-sol',
+      to: 'gpt-6.2-sol',
       workers: DEEP_TIER_WORKERS,
     }),
+    Object.freeze({
+      id: 'claude-deep-fast-tier-effort',
+      harness: 'claude',
+      key: 'effort',
+      from: 'xhigh',
+      to: 'medium',
+      workers: DEEP_FAST_TIER_WORKERS,
+    }),
+    Object.freeze({
+      id: 'codex-deep-fast-tier-model',
+      harness: 'codex',
+      key: 'model',
+      from: 'gpt-5.6-sol',
+      to: 'gpt-6.2-sol',
+      workers: DEEP_FAST_TIER_WORKERS,
+    }),
+    Object.freeze({
+      id: 'codex-deep-fast-tier-reasoning',
+      harness: 'codex',
+      key: 'model_reasoning_effort',
+      from: 'high',
+      to: 'medium',
+      workers: DEEP_FAST_TIER_WORKERS,
+    }),
+    Object.freeze({
+      id: 'codex-standard-tier-model',
+      harness: 'codex',
+      key: 'model',
+      from: 'gpt-5.6-luna',
+      to: 'gpt-6.1-terra',
+      workers: STANDARD_TIER_WORKERS,
+    }),
+
     Object.freeze({
       id: 'claude-parent-messaging-1',
       harness: 'claude',

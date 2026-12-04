@@ -1123,7 +1123,10 @@ export class HostCoordinator {
       fastModels:
         prepared.target === 'portable'
           ? []
-          : [prepared.profile.model === 'gpt-6.1-sol' ? 'gpt-5.6-luna' : 'sonnet'],
+          : [
+              JSON.parse(readRegular(resolve(import.meta.dirname, '../profiles.json'), 256 * 1024))
+                .profiles[prepared.harness].fastModel,
+            ],
     };
     const sourceRepository = realpathSync(
       resolve(

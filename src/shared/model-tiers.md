@@ -2,8 +2,9 @@
 
 ## Vocabulary
 
-Three provider-neutral tiers name the model class a spawn runs on: `mechanical`, `standard` and
-`deep`.
+Four provider-neutral tiers name the model class a spawn runs on, in scale order: `mechanical`,
+`standard`, `deep-fast` and `deep`. `deep-fast` is the Quality implementers' role default; no spawn
+site names it literally.
 
 ## Tier rules
 
@@ -11,15 +12,33 @@ Three provider-neutral tiers name the model class a spawn runs on: `mechanical`,
   "Spawn sites" below is its source. A spawn without a rendered line, such as a correction or
   respawn, takes its role default for a named worker, otherwise the tier of the row whose Spawn
   entry describes it; without one, `standard`.
-- A `deep` role or site never moves down; a cheaper implementer exists only through the gated Fast
-  selector of `execution-profiles`.
-- A `standard` role or site may move one step up or down for a stated reason, which appears in the
-  spawn handoff and in the run summary: a validator re-run after a pure documentation change moves
-  down, a failing cross-module validation moves up. A `Down: no` site, rendered as "no downward
-  move", never moves down.
+- A role or site moves only to the targets its default allows; every move states a reason, which
+  appears in the spawn handoff and in the run summary:
+
+  | Default      | Allowed targets                                                                                                                   |
+  | ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+  | `mechanical` | none                                                                                                                              |
+  | `standard`   | `mechanical` (a validator re-run after a pure documentation change) or `deep` (a failing cross-module validation)                 |
+  | `deep-fast`  | `deep`, only on an eligible escalation; a cheaper implementer exists only through the gated Fast selector of `execution-profiles` |
+  | `deep`       | none                                                                                                                              |
+
+  A `Down: no` site, rendered as "no downward move", never moves down.
+
+- **Escalation.** A failure is a failing validation or test result on the implementer's packet, or
+  the implementer's `ABORT` on it; review incorporation, a requirements-mismatch repair without a
+  failing check, conflict resolution and scope-growth continuation are none. After the packet's
+  first failure, its newly spawned retry, correction or validation repair (the
+  `execution-profiles` correction kinds) stays on `deep-fast`; after the second, it runs on `deep`,
+  as a fresh spawn with `retry: true`, the packet's failure count as `failures` and the failure as
+  reason, never as a resume; later failures stay on `deep`.
+  The Fast attempt's failure is not counted; the Fast→Quality continuation is the packet's first
+  `deep-fast` attempt and its failures count.
+- **Escalation count.** A run summary of `build`, `fix`, `refactor` or `maintain` reports the number
+  of `deep-fast` → `deep` escalations with their reasons, `0` included. A delegated build runner
+  reports its count in its terminal result; every caller relaying a delegated run's summary sums
+  the counts it relays.
 - A `Panel: yes` site is `deep`, never moves, and takes its model from `model-selection`; a
   spawn whose model parameter is rejected skips that member and is never retried without it.
-- A move past either end of the scale is a no-op.
 - A retry or correction after a failed attempt runs at least on the role or site default.
 - A Fast spawn's values, and their exception from the site line, belong to "Initial implementation
   phase" of `execution-profiles`.

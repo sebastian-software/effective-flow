@@ -87,11 +87,13 @@
       "packets": [
         {
           "fallback": "scope-incident",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         },
         {
           "fallback": "admission-changed",
-          "escalated": false
+          "escalated": false,
+          "tierEscalation": "none"
         }
       ]
     },

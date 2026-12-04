@@ -59,7 +59,8 @@ except `capabilities`, now the bounded projection of the `search` result, never 
 `retry: true`. A second miss is final. `TRANSPORT_UNAVAILABLE` for any reason, after at most that
 one round, means the host offers no delegation mechanism for this worker: follow the delegation
 mandate's no-mechanism path, or the tool's existing stop where it has one, in one visible line. It
-is no selection error that stops dispatch; every other error still is one.
+is no selection error that stops dispatch; every other error still is one. A missing `deep-fast`
+model or effort is never replaced by the `deep` values or any other tier.
 
 ## Handoff
 

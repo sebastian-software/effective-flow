@@ -651,6 +651,7 @@ options:
 | Rejected without ADR (non-permanent) | V |
 | Failed | Z |
 | Skipped (already implemented) | W |
+| `deep-fast` → `deep` escalations (sum of the delegated runs' counts, `model-tiers`) | E |
 
 [If findings failed:]
 **Failed findings:**

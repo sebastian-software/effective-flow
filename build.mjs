@@ -98,6 +98,7 @@ import {
   parseSkillOwnershipRelevanceGateOwners,
   assertSkillOwnershipContract,
   assertAgentSkillRecommendationRoster,
+  NATIVE_AGENT_INVENTORY_SCHEMA_VERSION,
   parseNativeAgentInventory,
   reconcileNativeAgentInventories,
   readContextBudget,
@@ -277,7 +278,7 @@ const FAST_PROFILE_DESCRIPTION_SUFFIX =
 const AGENT_PROFILE_MAPPINGS = Object.freeze({
   fast: Object.freeze({
     claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),
-    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' }),
+    codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'medium' }),
   }),
 });
 // Provider-neutral model tiers: the one place each tier's Claude Code and Codex values live. Agent
@@ -286,15 +287,19 @@ const AGENT_PROFILE_MAPPINGS = Object.freeze({
 const MODEL_TIER_MAPPINGS = Object.freeze({
   mechanical: Object.freeze({
     claude: Object.freeze({ model: 'haiku', effort: 'low' }),
-    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'low' }),
+    codex: Object.freeze({ model: 'gpt-6-luna', reasoning_effort: 'low' }),
   }),
   standard: Object.freeze({
     claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),
-    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' }),
+    codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'medium' }),
+  }),
+  'deep-fast': Object.freeze({
+    claude: Object.freeze({ model: 'opus', effort: 'medium' }),
+    codex: Object.freeze({ model: 'gpt-6.2-sol', reasoning_effort: 'medium' }),
   }),
   deep: Object.freeze({
     claude: Object.freeze({ model: 'opus', effort: 'high' }),
-    codex: Object.freeze({ model: 'gpt-6.1-sol', reasoning_effort: 'high' }),
+    codex: Object.freeze({ model: 'gpt-6.2-sol', reasoning_effort: 'high' }),
   }),
 });
 // The host-native models a panel spawn site (`Panel: yes` in src/shared/model-tiers.md) may name,
@@ -1240,13 +1245,20 @@ try {
   });
   // The pilot protocol script is copied byte for byte and cannot import this file, so its
   // Quality-mapping identity is checked here: a drift would let one generation span a Quality change.
+  // Quality packets run on `deep-fast` and a tier-escalated one on `deep`, so both mappings count.
   const qualityMappingIdentity = `sha256:${createHash('sha256')
-    .update(canonicalizeJson(MODEL_TIER_MAPPINGS.deep), 'utf8')
+    .update(
+      canonicalizeJson({
+        'deep-fast': MODEL_TIER_MAPPINGS['deep-fast'],
+        deep: MODEL_TIER_MAPPINGS.deep,
+      }),
+      'utf8',
+    )
     .digest('hex')}`;
   if (PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY !== qualityMappingIdentity) {
     throw new Error(
       `Pilot protocol Quality-mapping identity ${PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY} ` +
-        `(scripts/pilot-measurement-protocol.mjs) differs from MODEL_TIER_MAPPINGS.deep ` +
+        `(scripts/pilot-measurement-protocol.mjs) differs from MODEL_TIER_MAPPINGS deep-fast and deep ` +
         `${qualityMappingIdentity}; a change needs a new protocol version and migration`,
     );
   }
@@ -1740,14 +1752,14 @@ try {
     const name = basename(file, '.md');
     agents.push({ name, fm, body, tier: resolveAgentTier(fm, { agentName: name, context }) });
   }
-  // The pilot protocol's Quality-mapping identity binds MODEL_TIER_MAPPINGS.deep, so every
-  // Fast-capable implementer's Quality run must resolve to that tier.
+  // The pilot protocol's Quality-mapping identity binds MODEL_TIER_MAPPINGS deep-fast (and deep for
+  // a tier escalation), so every Fast-capable implementer's Quality run must resolve to deep-fast.
   for (const name of fastProfileAgents) {
     const tier = agents.find((agent) => agent.name === name)?.tier;
-    if (tier !== 'deep') {
+    if (tier !== 'deep-fast') {
       throw new Error(
         `Fast-capable implementer "${name}" resolves to tier "${tier}"; the pilot protocol's ` +
-          'Quality-mapping identity binds MODEL_TIER_MAPPINGS.deep, so it must declare "tier: deep"',
+          'Quality-mapping identity binds MODEL_TIER_MAPPINGS deep-fast, so it must declare "tier: deep-fast"',
       );
     }
   }
@@ -1817,12 +1829,12 @@ try {
     }
   }
   reconcileSpawnSites(spawnSites, spawnSiteMarkers, { context: 'shared/model-tiers.md' });
-  // A Fast tier line stands beside a Quality line: every Fast site must resolve to `deep` alone.
+  // A Fast tier line stands beside a Quality line: every Fast site must resolve to `deep-fast` alone.
   for (const id of fastSpawnSites) {
     const site = spawnSites.find((entry) => entry.id === id);
-    if (!site || site.clauses.some(({ tier }) => tier !== 'deep')) {
+    if (!site || site.clauses.some(({ tier }) => tier !== 'deep-fast')) {
       throw new Error(
-        `Fast spawn site "${id}" must resolve to the Quality tier \`deep\` in shared/model-tiers.md`,
+        `Fast spawn site "${id}" must resolve to the Quality tier \`deep-fast\` in shared/model-tiers.md`,
       );
     }
   }
@@ -2328,8 +2340,11 @@ try {
             AGENT_PROFILE_MAPPINGS.fast.codex,
           );
         }
-        if (a.tier === 'standard') {
-          for (const tier of ['mechanical', 'deep']) {
+        // Codex loads the role file after spawn parameters, so every allowed tier move needs its own
+        // sidecar: a standard role moves to mechanical or deep, a deep-fast role escalates to deep.
+        const variantTiers = { standard: ['mechanical', 'deep'], 'deep-fast': ['deep'] }[a.tier];
+        if (variantTiers) {
+          for (const tier of variantTiers) {
             writeCodexAgent(
               `${codexAgentName}-tier-${tier}`,
               `${tomlDesc} ${tier} tier variant; use only for an allowed tier move.`,
@@ -2365,29 +2380,32 @@ try {
     .filter(({ tier }) => tier === 'standard')
     .map(({ name }) => `${AGENT_PREFIX}${name}`)
     .sort();
-  const codexTierWorkerStems = agents
-    .filter(({ tier }) => tier === 'standard')
-    .flatMap(({ name }) => [
-      `${AGENT_PREFIX}${name}-tier-mechanical`,
-      `${AGENT_PREFIX}${name}-tier-deep`,
-    ])
+  const deepFastWorkerStems = agents
+    .filter(({ tier }) => tier === 'deep-fast')
+    .map(({ name }) => `${AGENT_PREFIX}${name}`)
     .sort();
+  const codexTierWorkerStems = [
+    ...standardWorkerStems.flatMap((stem) => [`${stem}-tier-mechanical`, `${stem}-tier-deep`]),
+    ...deepFastWorkerStems.map((stem) => `${stem}-tier-deep`),
+  ].sort();
   const nativeInventories = {
     claude: {
-      schemaVersion: 2,
+      schemaVersion: NATIVE_AGENT_INVENTORY_SCHEMA_VERSION,
       harness: 'claude',
       baseWorkers: baseWorkerStems,
       fastWorkers: claudeFastWorkerStems,
       tierWorkers: [],
       standardWorkers: standardWorkerStems,
+      deepFastWorkers: deepFastWorkerStems,
     },
     codex: {
-      schemaVersion: 2,
+      schemaVersion: NATIVE_AGENT_INVENTORY_SCHEMA_VERSION,
       harness: 'codex',
       baseWorkers: baseWorkerStems,
       fastWorkers: claudeFastWorkerStems,
       tierWorkers: codexTierWorkerStems,
       standardWorkers: standardWorkerStems,
+      deepFastWorkers: deepFastWorkerStems,
     },
   };
   const nativeInventoryPaths = {
@@ -2837,7 +2855,7 @@ process.stdout.write(
   `  Claude Code (native): ${exposedCount} tools (+${internalCount} internal) -> dist/claude/${SKILL_NAME}/, ${agents.length} base + ${fastProfileAgents.size} Fast agents -> dist/claude/agents/${AGENT_PREFIX}*.md\n`,
 );
 process.stdout.write(
-  `  Codex (native):      ${exposedCount} tools (+${internalCount} internal) -> dist/codex/${SKILL_NAME}/, ${agents.length} base + ${fastProfileAgents.size} Fast + ${agents.filter(({ tier }) => tier === 'standard').length * 2} tier agents -> dist/codex/agents/${AGENT_PREFIX}*.toml\n`,
+  `  Codex (native):      ${exposedCount} tools (+${internalCount} internal) -> dist/codex/${SKILL_NAME}/, ${agents.length} base + ${fastProfileAgents.size} Fast + ${agents.filter(({ tier }) => tier === 'standard').length * 2 + agents.filter(({ tier }) => tier === 'deep-fast').length} tier agents -> dist/codex/agents/${AGENT_PREFIX}*.toml\n`,
 );
 process.stdout.write(
   `  Managers (portable): ${exposedCount} tools (+${internalCount} internal), ${agents.length} worker contracts -> dist/portable/${SKILL_NAME}/\n`,

@@ -1,6 +1,6 @@
 ---
 description: "Implements Node.js backend code, CLI tools and server-side applications under Effective Flow conventions for the Node runtime surface, package manager, file splitting and handoff; TypeScript type, module, async and error-contract depth comes from the central effective-engineering skill."
-tier: deep
+tier: deep-fast
 claude:
   color: cyan
   tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]

@@ -227,7 +227,7 @@ options:
    <!-- spawn-site:maintain/api-adaptation -->
    Emit the reduced-depth notice before `{{AGENT:generic-product-implementer}}`; reserve `{{AGENT:generic-implementer}}` for tooling/CI/configuration. The task is only to adapt to the changed API, with no new behavior. Afterwards `maintain` compares against the baseline:
    - green → **one clean commit per group** (see commit rules), with the description in resolved `language.git` and a stable Conventional Commit type, e.g. `chore(deps): …`.
-   - red and repairable → follow up with an adaptation via the implementer, validate again – limit the internal correction rounds per "Goal-driven completion control"; if the group stays red afterwards, treat it as "not sensibly repairable" instead of repeating indefinitely.
+   - red and repairable → follow up with an adaptation via the implementer, validate again – limit the internal correction rounds per "Goal-driven completion control"; if the group stays red afterwards, treat it as "not sensibly repairable" instead of repeating indefinitely. A group's second failed validation re-adapts on `deep` per the `model-tiers` escalation rule.
    - red and not sensibly repairable → roll the group back (manifest and lockfile to the state before the group) and mark it as "manual".
 4. Record the result and rationale per group in the wisdom file.
 
@@ -278,7 +278,8 @@ when: this site is about to start a gate-running worker in any validation mode, 
    - which groups were implemented and committed (with version jumps),
    - which audit findings were fixed,
    - which updates were deferred as "manual" and why,
-   - a reference to an offloaded review report, if present.
+   - a reference to an offloaded review report, if present,
+   - the `deep-fast` → `deep` escalation count with reasons (`model-tiers`).
 3. Confirm that the behavior stayed unchanged (baseline comparison green).
 4. Delete the wisdom file.
 5. If delivery or worktree execution was active: run the handback per "Delivery and worktree integration". The per-group commits already sit on the delivery branch; the handback performs ownership-safe worktree cleanup if applicable, runs the completion action `pr`/`merge`/`branch`, and restores only an in-place checkout it switched. Hand only the **admitted residual** Phase-4 finding set to that handback; never pass `current-scope`, `closed`, or unresolved `uncertain` candidates. If Phase 4 did not run at all (pure dependency bumps without code adaptation), declare **no** complete finding set, so an automatic PR review reviews the pull request itself. Name the delivery branch, the final checkout state, and the result in the summary.

@@ -672,3 +672,27 @@ labels, loaded contracts, later messages and hook registration cannot replace it
 The new instrument needs a fresh clean candidate/baseline pin. Existing failed archives remain
 unchanged and ineligible. Both PRs stay draft; full behavioral, paired, native continuation and
 capability acceptance remains outstanding.
+
+## 2026-12-04 condition-aware worker tiers
+
+Quality implementers moved to the `deep-fast` tier, and the Codex mappings moved to `gpt-6-luna`,
+`gpt-6.1-terra` and `gpt-6.2-sol`. `profiles.json` pins `deep`, `deep-fast`, `standard` and Fast
+values per harness; `rootModel` names the recording host's own model and stays unchanged. The
+verifier maps each worker by condition: an implementer of the approved baseline source runs on
+`deep`, which predates `deep-fast`; a candidate implementer runs on `deep-fast`, and on `deep` only
+after a recorded escalation: two earlier `deep-fast` implementer spawns of the same parent that
+completed before it, plus a pilot packet marked `tierEscalation: "deep"` when the run carries a
+native pilot record. A pilot escalation without a `deep` implementer spawn is invalid. A native
+Fast attempt runs on the Fast pin, validators, test writers and nesting probes on the standard pin,
+every other worker on `deep`. Baseline workers are checked against the `baseline*` pins, the
+`deep` and `standard` values the approved baseline source rendered (Codex `gpt-6.1-sol`/high and
+`gpt-5.6-luna`/medium, Claude equal to the current pins); these pins are the accepted exception to
+the plan's acceptance grep for retired Codex model names in `profiles.json`, beside `rootModel`.
+`gpt-5.6-luna` is no longer in the T3 catalog, so a Codex baseline run may be unlaunchable until a
+new baseline is approved. Paired runs map the other required specialists to tiers, each side under
+its own condition pin, and compare those tiers; the implementer differs by condition. Escalation
+is inferred per parent and run, not per packet: two completed `deep-fast` implementer spawns of one
+parent and any escalated pilot packet in the run admit a later `deep` implementer of that parent,
+even when they belong to different packets. Native adapters read schema-3 inventories, and
+a Codex `-tier-deep` or `-tier-mechanical` variant keeps its base role. This changes the
+instrument identity; earlier archives stay ineligible, and recording is a manual follow-up.

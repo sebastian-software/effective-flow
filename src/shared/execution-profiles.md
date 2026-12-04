@@ -1,7 +1,7 @@
 # Execution profiles
 
 This provider-neutral contract defines two implementation intents. **Quality** uses the strongest
-available configured implementation capability, the role's `deep` model tier, and is the safe
+available configured implementation capability, the implementer role's `deep-fast` model tier, and is the safe
 default. **Fast** uses a distinct lower-cost, lower-latency implementation capability only for a
 bounded packet that passes every gate below: a native build's `-fast` sidecar, or a portable
 build's rendered **Fast tier** on a qualified harness. Neither name identifies a provider model, and
@@ -179,7 +179,7 @@ reconciliation leaves the generation in review and `resume` rejects. Opt-in chan
 successful Quality run never clear suspension. Later runs check both suspension and incomplete
 inventory before Fast.
 
-A change of the Quality-mapping identity, the `deep` tier values per harness, starts a new protocol
+A change of the Quality-mapping identity, the `deep-fast` and `deep` tier values per harness, starts a new protocol
 generation: the helper suspends a generation recorded under the previous identity with
 `quality-mapping-changed` and never resumes it or mixes its evidence into a later generation.
 
@@ -343,7 +343,9 @@ Fast→Quality transition.
 exactly one transition: revalidate the receipt, then continue once with the routed Quality
 implementer in the same checkout from the retained dirty state. The worktree stays `active`;
 packet identity, scope, receipt, and Fast-consumed state never reset, every later spawn stays
-Quality within the existing bounds, and a Quality failure never returns to Fast. After
+Quality within the existing bounds, and a Quality failure never returns to Fast. The continuation
+runs on the site default `deep-fast` and is no `model-tiers` escalation; `model-tiers` owns how
+its failures count. After
 `missing-context`, `scope-growth`, or `new-decision` the continuation first only inspects; a write
 outside the original packet waits for orchestrator or user approval, and authorized growth stays
 in that packet. Never append genuinely independent new work: stop and ask whether to capture it as

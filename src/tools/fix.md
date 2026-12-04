@@ -364,7 +364,7 @@ the run, or a missing outcome – per the loaded `pilot-measurement-workflow` fr
 condition holds, `aborted` after a controlled stop or a user abort, and `failed` after an incident
 that ends the run, a missing outcome, or an exhausted correction loop.
 
-1. If errors were found in Phase 4: fix them through the routed Quality implementer and re-verify Phase 4, including its render, per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the completion condition still does not hold afterwards, instead of repeating indefinitely.
+1. If errors were found in Phase 4: fix them through the routed Quality implementer and re-verify Phase 4, including its render, per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the completion condition still does not hold afterwards, instead of repeating indefinitely. A packet's second counted failure retries on `deep` per the `model-tiers` escalation rule; the completion summary reports the escalation count with reasons.
 2. If admitted findings or residual risks with a canonical open or unimplemented status in the complete
    report language (`Open` / `Not implemented` or `Offen` / `Nicht umgesetzt`) remain from
    verification, regression test or review-like check:

@@ -44,7 +44,8 @@
       "packets": [
         {
           "fallback": "scope-growth",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         }
       ]
     },

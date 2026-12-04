@@ -55,7 +55,8 @@
       "packets": [
         {
           "fallback": "spawn-rejected",
-          "escalated": true
+          "escalated": true,
+          "tierEscalation": "none"
         }
       ]
     },

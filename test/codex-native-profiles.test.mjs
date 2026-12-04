@@ -28,16 +28,13 @@ const STANDARD_ROLES = [
 const DEEP_ROLES = [
   'effective-flow-acceptance-reviewer',
   'effective-flow-frontend-reviewer',
-  'effective-flow-generic-implementer',
-  'effective-flow-generic-product-implementer',
   'effective-flow-generic-product-reviewer',
   'effective-flow-merge-conflict-resolver',
-  'effective-flow-nodejs-implementer',
   'effective-flow-nodejs-reviewer',
-  'effective-flow-rust-implementer',
   'effective-flow-rust-reviewer',
-  'effective-flow-ui-implementer',
 ];
+// The Quality implementers default to `deep-fast` and escalate only to `deep`.
+const DEEP_FAST_ROLES = FAST_IMPLEMENTERS;
 let sandbox;
 let distRoot;
 
@@ -117,7 +114,7 @@ test('Codex emits Fast implementer sidecars with the Fast mapping and unchanged 
     const base = readToml(worker);
     const fast = readToml(`${worker}-fast`);
     assert.equal(tomlField(fast, 'name'), `${worker}-fast`);
-    assert.equal(tomlField(fast, 'model'), 'gpt-5.6-luna');
+    assert.equal(tomlField(fast, 'model'), 'gpt-6.1-terra');
     assert.equal(tomlField(fast, 'model_reasoning_effort'), 'medium');
     assert.equal(
       developerInstructions(fast),
@@ -127,26 +124,36 @@ test('Codex emits Fast implementer sidecars with the Fast mapping and unchanged 
   }
 });
 
-test('Codex emits mechanical and deep variants only for standard roles', () => {
+// Invariant: Codex loads the role file after spawn parameters, so every allowed tier move has its
+// own sidecar: a standard role gets mechanical and deep variants, a deep-fast implementer only the
+// deep escalation variant, and a deep role none.
+test('Codex emits mechanical and deep variants for standard roles and deep variants for deep-fast roles', () => {
   const artifacts = new Set(readdirSync(codexAgentsPath()));
-  for (const worker of STANDARD_ROLES) {
-    for (const [suffix, model, effort] of [
-      ['tier-mechanical', 'gpt-5.6-luna', 'low'],
-      ['tier-deep', MODEL_TIER_MAPPINGS.deep.codex.model, 'high'],
-    ]) {
-      const variant = `${worker}-${suffix}`;
-      assert.equal(artifacts.has(`${variant}.toml`), true, `${variant}: sidecar must be emitted`);
-      const source = readToml(variant);
-      assert.equal(tomlField(source, 'name'), variant);
-      assert.equal(tomlField(source, 'model'), model);
-      assert.equal(tomlField(source, 'model_reasoning_effort'), effort);
-      assert.equal(
-        developerInstructions(source),
-        developerInstructions(readToml(worker)),
-        `${variant}: tier selection must preserve worker instructions`,
-      );
+  for (const [workers, variants] of [
+    [
+      STANDARD_ROLES,
+      [
+        ['tier-mechanical', 'gpt-6-luna', 'low'],
+        ['tier-deep', MODEL_TIER_MAPPINGS.deep.codex.model, 'high'],
+      ],
+    ],
+    [DEEP_FAST_ROLES, [['tier-deep', MODEL_TIER_MAPPINGS.deep.codex.model, 'high']]],
+  ])
+    for (const worker of workers) {
+      for (const [suffix, model, effort] of variants) {
+        const variant = `${worker}-${suffix}`;
+        assert.equal(artifacts.has(`${variant}.toml`), true, `${variant}: sidecar must be emitted`);
+        const source = readToml(variant);
+        assert.equal(tomlField(source, 'name'), variant);
+        assert.equal(tomlField(source, 'model'), model);
+        assert.equal(tomlField(source, 'model_reasoning_effort'), effort);
+        assert.equal(
+          developerInstructions(source),
+          developerInstructions(readToml(worker)),
+          `${variant}: tier selection must preserve worker instructions`,
+        );
+      }
     }
-  }
   for (const worker of DEEP_ROLES) {
     assert.equal(
       artifacts.has(`${worker}-tier-mechanical.toml`),
@@ -164,14 +171,24 @@ test('Codex emits mechanical and deep variants only for standard roles', () => {
       .filter((name) => /-tier-(?:mechanical|deep)\.toml$/.test(name))
       .map((name) => basename(name, '.toml'))
       .sort(),
-    STANDARD_ROLES.flatMap((worker) => [`${worker}-tier-mechanical`, `${worker}-tier-deep`]).sort(),
+    [
+      ...STANDARD_ROLES.flatMap((worker) => [`${worker}-tier-mechanical`, `${worker}-tier-deep`]),
+      ...DEEP_FAST_ROLES.map((worker) => `${worker}-tier-deep`),
+    ].sort(),
   );
+  for (const worker of DEEP_FAST_ROLES) {
+    assert.equal(
+      artifacts.has(`${worker}-tier-mechanical.toml`),
+      false,
+      `${worker}: a deep-fast role never moves down`,
+    );
+  }
 });
 
 test('base Codex sidecars retain role defaults while tier guidance names allowed variants', () => {
   for (const worker of STANDARD_ROLES) {
     const source = readToml(worker);
-    assert.equal(tomlField(source, 'model'), 'gpt-5.6-luna', `${worker}: standard base model`);
+    assert.equal(tomlField(source, 'model'), 'gpt-6.1-terra', `${worker}: standard base model`);
     assert.equal(
       tomlField(source, 'model_reasoning_effort'),
       'medium',
@@ -180,11 +197,20 @@ test('base Codex sidecars retain role defaults while tier guidance names allowed
   }
   for (const worker of DEEP_ROLES) {
     const source = readToml(worker);
-    assert.equal(tomlField(source, 'model'), 'gpt-6.1-sol', `${worker}: deep base model`);
+    assert.equal(tomlField(source, 'model'), 'gpt-6.2-sol', `${worker}: deep base model`);
     assert.equal(
       tomlField(source, 'model_reasoning_effort'),
       'high',
       `${worker}: deep base reasoning effort`,
+    );
+  }
+  for (const worker of DEEP_FAST_ROLES) {
+    const source = readToml(worker);
+    assert.equal(tomlField(source, 'model'), 'gpt-6.2-sol', `${worker}: deep-fast base model`);
+    assert.equal(
+      tomlField(source, 'model_reasoning_effort'),
+      'medium',
+      `${worker}: deep-fast base reasoning effort`,
     );
   }
   const guidance = readFileSync(
@@ -194,6 +220,10 @@ test('base Codex sidecars retain role defaults while tier guidance names allowed
   assert.match(guidance, /(?:role|worker).*(?:select|choose|use)/is);
   assert.match(guidance, /tier-mechanical/);
   assert.match(guidance, /tier-deep/);
+  assert.match(
+    guidance,
+    /escalation of a deep-fast role, choose `effective-flow-<role>-tier-deep`/,
+  );
 });
 
 test('Codex Fast selectors choose Fast sidecars without inline model overrides', () => {

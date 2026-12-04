@@ -51,21 +51,24 @@ const FAST_WORKERS = [
   'effective-flow-rust-implementer-fast',
   'effective-flow-ui-implementer-fast',
 ];
-const STANDARD_WORKERS = readdirSync(join(ROOT_DIR, 'src/agents'))
-  .filter(
-    (name) =>
-      name.endsWith('.md') &&
-      getField(
-        extractFrontmatter(readFileSync(join(ROOT_DIR, 'src/agents', name), 'utf8')),
-        'tier',
-      ) === 'standard',
-  )
-  .map((name) => `effective-flow-${name.slice(0, -3)}`)
-  .sort();
-const TIER_WORKERS = STANDARD_WORKERS.flatMap((role) => [
-  `${role}-tier-mechanical`,
-  `${role}-tier-deep`,
-]).sort();
+const workersOfTier = (tier) =>
+  readdirSync(join(ROOT_DIR, 'src/agents'))
+    .filter(
+      (name) =>
+        name.endsWith('.md') &&
+        getField(
+          extractFrontmatter(readFileSync(join(ROOT_DIR, 'src/agents', name), 'utf8')),
+          'tier',
+        ) === tier,
+    )
+    .map((name) => `effective-flow-${name.slice(0, -3)}`)
+    .sort();
+const STANDARD_WORKERS = workersOfTier('standard');
+const DEEP_FAST_WORKERS = workersOfTier('deep-fast');
+const TIER_WORKERS = [
+  ...STANDARD_WORKERS.flatMap((role) => [`${role}-tier-mechanical`, `${role}-tier-deep`]),
+  ...DEEP_FAST_WORKERS.map((role) => `${role}-tier-deep`),
+].sort();
 
 let sandbox;
 let outputRoot;
@@ -186,20 +189,22 @@ test('native inventories are canonical and reconcile to exact asymmetric artifac
   assert.equal(codexBytes.endsWith('\n'), true);
   assert.equal(codexBytes.endsWith('\n\n'), false);
   assert.deepEqual(claudeInventory, {
-    schemaVersion: 2,
+    schemaVersion: 3,
     harness: 'claude',
     baseWorkers,
     fastWorkers: FAST_WORKERS,
     tierWorkers: [],
     standardWorkers: STANDARD_WORKERS,
+    deepFastWorkers: DEEP_FAST_WORKERS,
   });
   assert.deepEqual(codexInventory, {
-    schemaVersion: 2,
+    schemaVersion: 3,
     harness: 'codex',
     baseWorkers,
     fastWorkers: FAST_WORKERS,
     tierWorkers: TIER_WORKERS,
     standardWorkers: STANDARD_WORKERS,
+    deepFastWorkers: DEEP_FAST_WORKERS,
   });
   assert.deepEqual(
     reconcileNativeAgentInventories(claudeInventory, codexInventory, {
@@ -518,7 +523,8 @@ test('the pilot fragments render their own build target and measure portable run
 
 // Invariant: against release 6055c94 every native worker sidecar, base and Fast, is byte-identical
 // apart from the declared deltas of per-spawn model tiers (the `deep` workers' Claude effort and
-// Codex model, the mandate body), the lean-orchestrator sentence, conditional progress pointer and compact checkpoint replacement,
+// Codex model, the `deep-fast` implementers' Claude effort and Codex model and reasoning effort, the
+// `standard` workers' Codex model, the mandate body), the lean-orchestrator sentence, conditional progress pointer and compact checkpoint replacement,
 // the generic-product reviewer's tooling and bounded implementation full-pass wording, and the
 // merge gate's conflict-commit scope and validation-mode wording in the code validator and the
 // merge-conflict resolver, and the unsupported-environment pointers and forbidden substitutes in the
@@ -543,8 +549,12 @@ test('the executable baseline proof preserves every Quality native configuration
     result.stdout,
     'Native agents match 6055c94\n' +
       'Expected added workers: effective-flow-acceptance-reviewer\n' +
-      'Expected delta claude-deep-tier-effort: effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-product-implementer, effective-flow-generic-product-reviewer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-reviewer, effective-flow-ui-implementer\n' +
-      'Expected delta codex-deep-tier-model: effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-product-implementer, effective-flow-generic-product-reviewer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-reviewer, effective-flow-ui-implementer\n' +
+      'Expected delta claude-deep-tier-effort: effective-flow-frontend-reviewer, effective-flow-generic-product-reviewer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-reviewer, effective-flow-rust-reviewer\n' +
+      'Expected delta codex-deep-tier-model: effective-flow-frontend-reviewer, effective-flow-generic-product-reviewer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-reviewer, effective-flow-rust-reviewer\n' +
+      'Expected delta claude-deep-fast-tier-effort: effective-flow-generic-implementer, effective-flow-generic-product-implementer, effective-flow-nodejs-implementer, effective-flow-rust-implementer, effective-flow-ui-implementer\n' +
+      'Expected delta codex-deep-fast-tier-model: effective-flow-generic-implementer, effective-flow-generic-product-implementer, effective-flow-nodejs-implementer, effective-flow-rust-implementer, effective-flow-ui-implementer\n' +
+      'Expected delta codex-deep-fast-tier-reasoning: effective-flow-generic-implementer, effective-flow-generic-product-implementer, effective-flow-nodejs-implementer, effective-flow-rust-implementer, effective-flow-ui-implementer\n' +
+      'Expected delta codex-standard-tier-model: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-marketing-writer, effective-flow-test-writer\n' +
       'Expected delta claude-parent-messaging-1: effective-flow-code-validator\n' +
       'Expected delta claude-parent-messaging-2: effective-flow-frontend-reviewer, effective-flow-generic-product-reviewer, effective-flow-nodejs-reviewer, effective-flow-rust-reviewer\n' +
       'Expected delta claude-parent-messaging-3: effective-flow-code-documenter\n' +
@@ -696,8 +706,8 @@ test('route policy, authorization, eligibility, and generated-name errors fail b
     (checkout) =>
       replaceOnce(
         join(checkout, 'build.mjs'),
-        "  fast: Object.freeze({\n    claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),\n    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' }),",
-        "  fast: Object.freeze({\n    claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),\n    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'ultra' }),",
+        "  fast: Object.freeze({\n    claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),\n    codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'medium' }),",
+        "  fast: Object.freeze({\n    claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),\n    codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'minimal' }),",
       ),
     /Unsupported Codex model\/reasoning combination for Fast profile/,
   );
@@ -965,18 +975,23 @@ test('a missing, unused or invalid T3 pin and a pinned catalog ID in prose fail 
 });
 
 // Invariant: the pilot protocol binds the Quality identity of the Fast-capable implementers to
-// MODEL_TIER_MAPPINGS.deep, so a Fast-capable implementer on another tier fails before swap.
-test('a Fast-capable implementer that does not resolve to the deep tier fails before swap', () => {
-  assertMutatedBuildFails(
-    'fast-capable-implementer-not-deep',
-    (checkout) =>
-      replaceOnce(
-        join(checkout, 'src/agents/nodejs-implementer.md'),
-        'tier: deep\n',
-        'tier: standard\n',
+// MODEL_TIER_MAPPINGS deep-fast, so a Fast-capable implementer on another tier, `deep` included,
+// fails before swap.
+test('a Fast-capable implementer that does not resolve to the deep-fast tier fails before swap', () => {
+  for (const tier of ['standard', 'deep']) {
+    assertMutatedBuildFails(
+      `fast-capable-implementer-${tier}`,
+      (checkout) =>
+        replaceOnce(
+          join(checkout, 'src/agents/nodejs-implementer.md'),
+          'tier: deep-fast\n',
+          `tier: ${tier}\n`,
+        ),
+      new RegExp(
+        `Fast-capable implementer "nodejs-implementer" resolves to tier "${tier}"; the pilot protocol's Quality-mapping identity binds MODEL_TIER_MAPPINGS deep-fast`,
       ),
-    /Fast-capable implementer "nodejs-implementer" resolves to tier "standard"; the pilot protocol's Quality-mapping identity binds MODEL_TIER_MAPPINGS\.deep/,
-  );
+    );
+  }
 });
 
 // Invariant: workers spawn nothing, so neither a marked fragment in an agent's eager includes nor a
@@ -1007,11 +1022,12 @@ test('a spawn-site tier line in a worker fails before swap', () => {
   );
 });
 
-// Invariant: the copied pilot protocol's Quality-mapping identity equals MODEL_TIER_MAPPINGS.deep,
-// whichever side drifts, so no protocol generation can span a Quality-mapping change.
-test('a pilot Quality-mapping identity that differs from the deep tier fails before swap', () => {
+// Invariant: the copied pilot protocol's Quality-mapping identity equals the digest of
+// MODEL_TIER_MAPPINGS deep-fast and deep, whichever side drifts, so no protocol generation can span a
+// Quality-mapping change.
+test('a pilot Quality-mapping identity that differs from the deep-fast and deep tiers fails before swap', () => {
   const expected =
-    /Pilot protocol Quality-mapping identity .* differs from MODEL_TIER_MAPPINGS\.deep/;
+    /Pilot protocol Quality-mapping identity .* differs from MODEL_TIER_MAPPINGS deep-fast and deep/;
   assertMutatedBuildFails(
     'pilot-quality-mapping-drift',
     (checkout) =>
@@ -1027,8 +1043,19 @@ test('a pilot Quality-mapping identity that differs from the deep tier fails bef
     (checkout) =>
       replaceOnce(
         join(checkout, 'build.mjs'),
-        "codex: Object.freeze({ model: 'gpt-6.1-sol', reasoning_effort: 'high' }),",
-        "codex: Object.freeze({ model: 'gpt-6.1-sol', reasoning_effort: 'xhigh' }),",
+        "codex: Object.freeze({ model: 'gpt-6.2-sol', reasoning_effort: 'high' }),",
+        "codex: Object.freeze({ model: 'gpt-6.2-sol', reasoning_effort: 'xhigh' }),",
+      ),
+    expected,
+  );
+  // Quality packets run on `deep-fast`, so its mapping is part of the identity as well.
+  assertMutatedBuildFails(
+    'deep-fast-tier-without-pilot-identity',
+    (checkout) =>
+      replaceOnce(
+        join(checkout, 'build.mjs'),
+        "codex: Object.freeze({ model: 'gpt-6.2-sol', reasoning_effort: 'medium' }),",
+        "codex: Object.freeze({ model: 'gpt-6.2-sol', reasoning_effort: 'low' }),",
       ),
     expected,
   );
@@ -1045,8 +1072,8 @@ test('a qualification record that differs from AGENT_PROFILE_MAPPINGS.fast fails
     (checkout) =>
       replaceOnce(
         join(checkout, 'build.mjs'),
-        "claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),\n    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' }),\n  }),\n});\n// Provider-neutral",
-        "claude: Object.freeze({ model: 'sonnet', effort: 'low' }),\n    codex: Object.freeze({ model: 'gpt-5.6-luna', reasoning_effort: 'medium' }),\n  }),\n});\n// Provider-neutral",
+        "claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),\n    codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'medium' }),\n  }),\n});\n// Provider-neutral",
+        "claude: Object.freeze({ model: 'sonnet', effort: 'low' }),\n    codex: Object.freeze({ model: 'gpt-6.1-terra', reasoning_effort: 'medium' }),\n  }),\n});\n// Provider-neutral",
       ),
     /claude fastMappingIdentity differs from the current Fast mapping/,
   );
@@ -1091,18 +1118,18 @@ test('spawn-site markers and the model-tiers fragment render per target', (t) =>
   const expected = {
     claude: [
       'Tier `standard`: pass `model: sonnet` and `effort: medium` on the Agent tool (rules: `model-tiers`, no downward move).',
-      '   Tier `deep` for `effective-flow-nodejs-implementer`: pass `model: opus` and `effort: high` on the Agent tool. ' +
+      '   Tier `deep-fast` for `effective-flow-nodejs-implementer`: pass `model: opus` and `effort: medium` on the Agent tool. ' +
         'Tier `standard` for `effective-flow-code-validator`: pass `model: sonnet` and `effort: medium` on the Agent tool (rules: `model-tiers`).',
     ],
     codex: [
-      'Tier `standard`: pass `model: gpt-5.6-luna` and `reasoning_effort: medium` on the spawn (rules: `model-tiers`, no downward move).',
-      '   Tier `deep` for `effective-flow-nodejs-implementer`: select the named role’s configured sidecar. ' +
+      'Tier `standard`: pass `model: gpt-6.1-terra` and `reasoning_effort: medium` on the spawn (rules: `model-tiers`, no downward move).',
+      '   Tier `deep-fast` for `effective-flow-nodejs-implementer`: select the named role’s configured sidecar. ' +
         'Tier `standard` for `effective-flow-code-validator`: select the named role’s configured sidecar (rules: `model-tiers`).',
     ],
     portable: [
-      'Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).',
-      '   Tier `deep` for `effective-flow-nodejs-implementer`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high`. ' +
-        'Tier `standard` for `effective-flow-code-validator`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).',
+      'Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).',
+      '   Tier `deep-fast` for `effective-flow-nodejs-implementer`: Claude Code Agent tool `model: opus`, `effort: medium`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium`. ' +
+        'Tier `standard` for `effective-flow-code-validator`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).',
     ],
   };
   const headers = {
@@ -1120,16 +1147,16 @@ test('spawn-site markers and the model-tiers fragment render per target', (t) =>
     assert.ok(tiers.includes(headers[target]), `${target}: harness table header`);
     assert.doesNotMatch(tiers, /\{\{MODEL_TIER_/, `${target}: generated parts rendered`);
     assert.equal(
-      (tiers.match(/^\| `[a-z0-9-]+` \| `(?:standard|deep)` \|$/gm) ?? []).length,
+      (tiers.match(/^\| `[a-z0-9-]+` \| `(?:standard|deep-fast|deep)` \|$/gm) ?? []).length,
       sourceAgentNames().length,
       `${target}: one role-default row per agent`,
     );
-    if (target === 'claude') assert.doesNotMatch(tiers, /gpt-5\.6/, target);
+    if (target === 'claude') assert.doesNotMatch(tiers, /gpt-\d/, target);
     if (target === 'codex') assert.doesNotMatch(tiers, /\b(?:haiku|sonnet|opus)\b/, target);
     if (target === 'portable') {
       assert.match(
         tiers,
-        /`model: haiku`, `effort: low` \| `model: gpt-5\.6-luna`, `reasoning_effort: low`/,
+        /`model: haiku`, `effort: low` \| `model: gpt-6-luna`, `reasoning_effort: low`/,
       );
     }
   }
@@ -1167,7 +1194,9 @@ test('documented role variants reconcile with all generated native and portable 
           ...(row[column].includes('fast') ? [`${base}-fast`] : []),
           ...(row[column].includes('mechanical/deep')
             ? [`${base}-tier-mechanical`, `${base}-tier-deep`]
-            : []),
+            : /\+ deep\b/.test(row[column])
+              ? [`${base}-tier-deep`]
+              : []),
         ];
       })
       .sort();

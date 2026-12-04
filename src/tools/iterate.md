@@ -1144,6 +1144,7 @@ when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` an
      `HEAD` its last validator run validated) and the detection verbatim where Phase 4 ran one; an
      effective `full` with its one reason line
    - every rejected item's paths still left uncommitted, reported as a dirty checkout
+   - the sum of the item runs' `deep-fast` → `deep` escalation counts with reasons (`model-tiers`)
    - the worktree-record exit self-check result – in this summary, which is also the content
      handed back under `Summary comment: suppressed`, never in the returned outcome record
 4. Emit the next-step block per `next-steps` as the last element of the report — unless Phase 0

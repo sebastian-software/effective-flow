@@ -80,6 +80,16 @@ its recorded candidate.
   rule forbids nothing that leaf may do and grants nothing; the visible inline fallback, which the
   record ran, keeps the same limits. The observer is the orchestrator, not a leaf, so the rule does
   not reach it.
+- **Codex tier model update (2026-12-04, deep-fast tier).** Changed file: the built
+  `dist/portable/effective-flow/tools/focus.md` (`8b4ee491…` to `5db9f68e…`); no focus source
+  changed. Cause: the rendered Tier `standard` line of the `focus/session-analysis` spawn site now
+  names Codex `gpt-6.1-terra` instead of `gpt-5.6-luna` (effort `medium` and the Claude values
+  unchanged), because `MODEL_TIER_MAPPINGS` in `build.mjs` moved the Codex `standard` tier;
+  `gpt-5.6-luna` is no longer offered by the T3 catalog. Restoring that one model ID in the built
+  file restores the recorded digest. The difference is nonbehavioral for the qualified path: the F
+  record for `87851907` spawned no analysis leaf, so no leaf model applies to it ("Model and
+  effort" and "Inline analysis" of that record); the observers' own model is set by the host, not
+  by this line.
 
 ## Observed run and corrections
 

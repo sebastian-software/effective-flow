@@ -1,6 +1,6 @@
 ---
 description: "Implements UI components and frontend code (HTML, CSS, JavaScript, TypeScript, React) under Effective Flow conventions for readability, file splitting, package manager and handoff; accessibility, responsive and design-system depth come from the central effective-web skill."
-tier: deep
+tier: deep-fast
 claude:
   color: cyan
   tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]

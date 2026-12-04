@@ -334,16 +334,19 @@ function deriveRole({ entry, parsed, manifest, requestedModel }) {
       ) ||
       (candidate.native && parsed.loadedInstructions.includes(body.trim()));
     if (!assignment.trim() || !body.trim() || !loaded) continue;
+    // A generated Codex tier variant (`-tier-mechanical`, `-tier-deep`) keeps its base role; its
+    // tier is checked against the pins, never inferred from the name.
+    const stem = candidate.name.replace(/-tier-(?:mechanical|deep)$/, '');
     let role =
-      candidate.name === 'build-delegated-run'
+      stem === 'build-delegated-run'
         ? 'build-runner'
-        : candidate.name === 'effective-flow-test-writer'
+        : stem === 'effective-flow-test-writer'
           ? 'test-writer'
-          : candidate.name === 'effective-flow-code-validator'
+          : stem === 'effective-flow-code-validator'
             ? 'validator'
-            : /-reviewer$/.test(candidate.name)
+            : /-reviewer$/.test(stem)
               ? 'independent-review'
-              : /-implementer(?:-fast)?$/.test(candidate.name)
+              : /-implementer(?:-fast)?$/.test(stem)
                 ? 'implementer'
                 : 'unclassified';
     if (

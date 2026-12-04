@@ -279,9 +279,10 @@ cross-run control could not be proven without echoing the rejected value.
 
 After an update that changes the model that Quality runs use (protocol `1.2.0`, which lowers the
 Claude effort of the strongest tier from `xhigh` to `high` and moves its Codex model to
-`gpt-6.1-sol`), or the pilot parameters (protocol `1.3.0`: shorter baseline, new record fields), a
-pilot generation recorded before it is not continued. It is suspended once with the reason
-`quality-mapping-changed` (`1.1.0`) or `protocol-parameters-changed` (`1.2.0`), stays out of every
+`gpt-6.1-sol`; protocol `1.4.0`, which moves Quality implementers to the `deep-fast` tier and
+updates the Codex models), or the pilot parameters (protocol `1.3.0`: shorter baseline, new record
+fields), a pilot generation recorded before it is not continued. It is suspended once with the
+reason `quality-mapping-changed` (`1.1.0`, `1.3.0`) or `protocol-parameters-changed` (`1.2.0`), stays out of every
 later run, and cannot be resumed; setup reports it and offers no action. Its only exit is the
 helper's `begin-review`, then `discard-generation` with the pilot disabled, which no workflow offers
 yet: run both through `scripts/pilot-measurement.mjs` directly, then start a new baseline from

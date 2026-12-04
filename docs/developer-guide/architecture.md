@@ -975,16 +975,17 @@ step.
 
 The build generates three independent outputs from the same source:
 
-| Consumer                     | Skill target                    | Worker resolution                                                                                                                                                                               |
-| ---------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native Claude artifact       | `dist/claude/effective-flow/`   | native base `.md` agents plus five generated `-fast` implementer sidecars under `dist/claude/agents/`, deployed by `./install-skill.sh local` and `./local-link.sh`                             |
-| Native Codex artifact        | `dist/codex/effective-flow/`    | native base `.toml` agents plus five generated `-fast` sidecars and twelve generated tier variants under `dist/codex/agents/`; role-file model and reasoning settings win over spawn parameters |
-| DALO / Skills CLI (end user) | `dist/portable/effective-flow/` | bundled `workers/effective-flow-<name>.md` contracts, loaded one at a time and delegated through the harness's built-in general-purpose subagent mechanism                                      |
+| Consumer                     | Skill target                    | Worker resolution                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native Claude artifact       | `dist/claude/effective-flow/`   | native base `.md` agents plus five generated `-fast` implementer sidecars under `dist/claude/agents/`, deployed by `./install-skill.sh local` and `./local-link.sh`                                |
+| Native Codex artifact        | `dist/codex/effective-flow/`    | native base `.toml` agents plus five generated `-fast` sidecars and seventeen generated tier variants under `dist/codex/agents/`; role-file model and reasoning settings win over spawn parameters |
+| DALO / Skills CLI (end user) | `dist/portable/effective-flow/` | bundled `workers/effective-flow-<name>.md` contracts, loaded one at a time and delegated through the harness's built-in general-purpose subagent mechanism                                         |
 
 All outputs use the same `effective-flow-<name>` base-worker namespace and carry the same version
-stamp. Each native skill directory also carries a schema-2 `native-agent-inventory.json`; its
-`baseWorkers`, `fastWorkers`, `standardWorkers`, and `tierWorkers` lists are canonical, the two
-inventories agree on the complete base-worker and standard-worker sets, list five Fast sidecars
+stamp. Each native skill directory also carries a schema-3 `native-agent-inventory.json`; its
+`baseWorkers`, `fastWorkers`, `standardWorkers`, `deepFastWorkers`, and `tierWorkers` lists are
+canonical, the two inventories agree on the complete base-worker, standard-worker and
+deep-fast-worker sets, list five Fast sidecars
 each, and reconcile
 against the actual agent directories. They are build and installation consistency manifests, not
 proof that a running host discovered or accepted an agent. Rendered-reference guards ensure every
@@ -1004,12 +1005,14 @@ skill at `effective-flow/`, which is the payload consumed by DALO and Skills CLI
 
 The model running the Effective Flow tool is the **caller**: it interprets the workflow,
 delegates work, and integrates the results. Native worker sidecars have independent,
-role-specific profiles. Every profile is one of three provider-neutral **model tiers**:
-`mechanical`, `standard` and `deep`. Implementers, reviewers, and the merge-conflict resolver
-declare `deep` (Claude `opus` with `high` effort, Codex `gpt-6.1-sol` with `high` reasoning
-effort); documentation, testing, validation, and other support roles declare `standard` (Claude
-`sonnet`/`medium`, Codex `gpt-5.6-luna`/`medium`). `mechanical` (Claude `haiku`/`low`, Codex
-`gpt-5.6-luna`/`low`) is reserved for read-only drafts or fact returns that meet the eligibility criteria in
+role-specific profiles. Every profile is one of four provider-neutral **model tiers**:
+`mechanical`, `standard`, `deep-fast` and `deep`. The five Quality implementers declare
+`deep-fast` (Claude `opus` with `medium` effort, Codex `gpt-6.2-sol` with `medium` reasoning
+effort) and escalate to `deep` only on a packet's second failure; reviewers and the merge-conflict
+resolver declare `deep` (Claude `opus` with `high` effort, Codex `gpt-6.2-sol` with `high`
+reasoning effort); documentation, testing, validation, and other support roles declare `standard`
+(Claude `sonnet`/`medium`, Codex `gpt-6.1-terra`/`medium`). `mechanical` (Claude `haiku`/`low`,
+Codex `gpt-6-luna`/`low`) is reserved for read-only drafts or fact returns that meet the eligibility criteria in
 [Build system](./build-system.md#model-tiers); the PR body draft in `pr` step 9 is the first such
 site, besides the no-op nested-spawn probe. The individual
 files under `src/agents/` remain the exhaustive source of truth for which role belongs to which
@@ -1047,7 +1050,8 @@ inherits the parent's model and says so once.
 The native execution-profile capability is deliberately asymmetric. For the five implementation
 roles selected by the validated project-routing table, Claude and Codex receive generated `-fast`
 sidecars whose worker body, tools, color, and leaf boundary match the base role. Codex also receives
-mechanical and deep tier variants for the six standard roles. Codex role-file model and reasoning
+mechanical and deep tier variants for the six standard roles and a deep tier variant for each
+`deep-fast` implementer. Codex role-file model and reasoning
 settings take precedence over spawn parameters, so generated role names carry the effective native
 selection while direct base-role invocation remains safe. The mappings and eligible route
 classification are centralized in `build.mjs`.
