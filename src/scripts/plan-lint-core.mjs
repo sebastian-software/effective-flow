@@ -97,6 +97,7 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
   { meaning: 'Open points', de: ['## Offene Punkte'], en: ['## Open points'] },
   { meaning: 'Empty open points', de: ['- Keine offenen Punkte.'], en: ['- No open points.'] },
   { meaning: 'Test results', de: ['## Testergebnisse'], en: ['## Test results'] },
+  { meaning: 'Build completion', de: ['## Workflow-Abschluss'], en: ['## Build completion'] },
   { meaning: 'Review findings', de: ['## Review-Befunde'], en: ['## Review findings'] },
 ]);
 

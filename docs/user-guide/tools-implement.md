@@ -28,6 +28,8 @@ router, `maintain` runs recurring maintenance without plan input (see below), an
   acceptance criteria and the validation plan, and they verify it through the validator and the
   routed reviewers rather than by self-assessment. Correction rounds are bounded; if the condition
   still does not hold, the tool escalates to you instead of looping on.
+  An acceptance criterion declared as `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`)
+  is left out of that condition and listed as pending in the completion record or summary.
 - Every run maintains a visible overview of the known remaining phases and reconciles it before
   reporting completion. After each major phase, it reports the result and next step in chat, then
   continues with the next step unless an approval gate or a genuine blocker requires input. If task

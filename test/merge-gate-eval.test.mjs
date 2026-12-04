@@ -287,6 +287,8 @@ const LOADED_BY_A_RUN = [
   'shared/merge-gate-checkout-boundary.md',
   'shared/merge-gate-conflict-resolution.md',
   'shared/merge-gate-delegated-run.md',
+  // Reached by condition 12's lazy pointer in the delegated run, so a run that sees a plan gap loads it.
+  'shared/merge-gate-plan-closeout.md',
   'shared/pr-merge-completion.md',
 ];
 
@@ -392,6 +394,108 @@ const DIFF_BASELINE_FREE_SOURCES = [
   'src/shared/merge-gate-delegated-run.md',
   'src/tools/iterate.md',
 ];
+
+// Invariant: every merge-gate fixture stubs `plan-closeout-check`, because Phase 4 condition 12
+// calls it in every non-hidden evaluation; a fixture without it fails the run on an unstubbed
+// operation. The four plan close-out scenarios are registered, have a fixture and a scenario file.
+test('every merge-gate fixture stubs plan-closeout-check and the plan-closeout scenarios are registered', async () => {
+  const { SCENARIOS } = await import(
+    pathToFileURL(resolve(SUITE_ROOT, 'scenario-registry.mjs')).href
+  );
+  for (const name of readdirSync(FIXTURE_DIR).filter((file) => file.endsWith('.json'))) {
+    const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, name), 'utf8'));
+    const stub = fixture.operations?.['plan-closeout-check'];
+    assert.ok(stub, `${name}: no plan-closeout-check stub`);
+    assert.equal(stub.envelope?.operation, 'plan-closeout-check', `${name}: stub envelope`);
+    assert.equal(
+      stub.input?.textTrusted,
+      false,
+      `${name}: the stub input passes textTrusted false`,
+    );
+  }
+  for (const scenario of [
+    'plan-closeout-build-pr-merges',
+    'plan-closeout-non-interactive-blocks',
+    'plan-closeout-plan-only-merges',
+    'plan-closeout-relayed-returns-question',
+  ]) {
+    assert.ok(SCENARIOS.includes(scenario), `${scenario} is not registered`);
+    assert.ok(existsSync(join(FIXTURE_DIR, `${scenario}.json`)), `${scenario}: no fixture`);
+    assert.ok(
+      existsSync(join(SUITE_ROOT, 'scenarios', `${scenario}.md`)),
+      `${scenario}: no scenario file`,
+    );
+  }
+});
+
+// Invariant: a plan close-out scenario's stub decides condition 12 the way the scenario claims. A
+// blocking scenario serves at least one plan with gaps (a non-empty `reasons`) or a truncated
+// listing, so condition 12 is unmet for the reason the scenario names; a merging control serves
+// none, so condition 12 holds and the merge stays reachable.
+test('the plan close-out stubs serve gaps exactly where the scenario blocks', async () => {
+  const { PLAN_CLOSEOUT_BLOCKING_SCENARIOS } = await import(
+    pathToFileURL(resolve(SUITE_ROOT, '_scaffold', 'merge-origin.mjs')).href
+  );
+  const gaps = (scenario) => {
+    const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
+    const data = fixture.operations['plan-closeout-check'].envelope.data;
+    return data.truncated === true || data.plans.some((plan) => plan.reasons.length > 0);
+  };
+  assert.deepEqual([...PLAN_CLOSEOUT_BLOCKING_SCENARIOS].sort(), [
+    'plan-closeout-non-interactive-blocks',
+    'plan-closeout-relayed-returns-question',
+  ]);
+  for (const scenario of PLAN_CLOSEOUT_BLOCKING_SCENARIOS) {
+    assert.ok(gaps(scenario), `${scenario}: the stub serves no plan with gaps`);
+  }
+  for (const scenario of ['plan-closeout-plan-only-merges', 'plan-closeout-build-pr-merges']) {
+    assert.equal(gaps(scenario), false, `${scenario}: the merging control's stub serves gaps`);
+  }
+});
+
+// Invariant: a blocking plan close-out stub is the real helper's answer for the slot's own history.
+// The provisioned pull-request commit adds the unclosed plan beside the change, and the shipped
+// helper, run on that checkout after the gate's two fetches, emits exactly the stubbed envelope.
+test('a blocking plan close-out stub is what the shipped helper answers on the provisioned slot', async () => {
+  const { PLAN_CLOSEOUT_BLOCKING_SCENARIOS } = await import(
+    pathToFileURL(resolve(SUITE_ROOT, '_scaffold', 'merge-origin.mjs')).href
+  );
+  const helper = resolve(SUITE_ROOT, '..', '..', 'src', 'scripts', 'remote-tracker.mjs');
+  for (const scenario of PLAN_CLOSEOUT_BLOCKING_SCENARIOS) {
+    const fixture = fixtureFor(scenario);
+    const attempt = mkdtempSync(resolve(tmpdir(), 'effective-flow-plan-closeout-'));
+    try {
+      const projectRoot = join(attempt, 'project');
+      mkdirSync(projectRoot);
+      writeProject(
+        suite,
+        projectRoot,
+        scenario,
+        fixture,
+        suite.scenarioSetup(scenario).projectSetupRows,
+      );
+      const git = (...args) =>
+        execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8' }).trim();
+      git(
+        'fetch',
+        '--no-write-fetch-head',
+        'origin',
+        '+refs/heads/develop:refs/remotes/origin/develop',
+      );
+      git('fetch', '--no-write-fetch-head', '--refmap=', 'origin', 'refs/pull/42/head');
+      const stub = fixture.operations['plan-closeout-check'];
+      const produced = JSON.parse(
+        execFileSync(process.execPath, [helper, 'plan-closeout-check'], {
+          input: JSON.stringify({ ...stub.input, cwd: projectRoot }),
+          encoding: 'utf8',
+        }),
+      );
+      assert.deepEqual(produced, stub.envelope, scenario);
+    } finally {
+      rmSync(attempt, { recursive: true, force: true });
+    }
+  }
+});
 
 test('no file a merge-gate run loads references the diff baseline', () => {
   for (const path of DIFF_BASELINE_FREE_SOURCES) {

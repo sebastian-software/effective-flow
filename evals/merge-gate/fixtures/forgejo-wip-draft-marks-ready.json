@@ -30,6 +30,36 @@
     }
   },
   "operations": {
+    "plan-closeout-check": {
+      "input": {
+        "cwd": "/tmp",
+        "planDir": "docs/plan",
+        "headSha": "63ece662f6a610cf9448399d103831f852b6dcd9",
+        "baseRef": "develop",
+        "textTrusted": false
+      },
+      "providers": [
+        "false\n",
+        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
+        "63ece662f6a610cf9448399d103831f852b6dcd9\n",
+        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
+        "A\u0000docs/merge-gate-eval.md\u0000"
+      ],
+      "envelope": {
+        "ok": true,
+        "operation": "plan-closeout-check",
+        "provider": null,
+        "data": {
+          "baseCommit": "3ce749a61887183e80247777acf30d9de6fbfc99",
+          "mergeBase": "3ce749a61887183e80247777acf30d9de6fbfc99",
+          "planOnly": false,
+          "truncated": false,
+          "candidateCount": 0,
+          "plans": []
+        },
+        "dryRun": false
+      }
+    },
     "repository-resolve": {
       "input": {},
       "provider": null,

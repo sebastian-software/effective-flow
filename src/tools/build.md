@@ -129,7 +129,12 @@ when: the validated terminal conclusion and continuation are rendered, or the ru
 
 ## Approved-plan dispatch seam
 
-Derive one explicit measurable completion condition from the acceptance criteria and validation plan, covering phases 2–7 and the scope boundary; report it before dispatch. Resolve the concrete destination languages. The existing gate and approval basis must pass before selecting either path below.
+Derive one explicit measurable completion condition from the acceptance criteria and validation plan, covering phases 2–7 and the scope boundary; report it before dispatch. Declared post-merge criteria stay out of it and are carried as pending. Resolve the concrete destination languages. The existing gate and approval basis must pass before selecting either path below.
+
+```lazy-include
+post-merge-criteria
+when: an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived
+```
 
 ```lazy-include
 build-delegated-run

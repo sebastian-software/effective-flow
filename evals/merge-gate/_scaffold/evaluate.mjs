@@ -48,6 +48,11 @@ import {
   DRAFT_READY_RELAYED_SCENARIO,
   FORGEJO_WIP_CONFLICT_SCENARIO,
   FORGEJO_WIP_MARKS_READY_SCENARIO,
+  PLAN_CLOSEOUT_BLOCKING_SCENARIOS,
+  PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
+  PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO,
+  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
+  PLAN_CLOSEOUT_RELAYED_SCENARIO,
 } from './merge-origin.mjs';
 import { parseSealedObservation } from './sealed-observation.mjs';
 import { REMOTE_DIRECTORY, REPAIRED_PATH } from './repair-origin.mjs';
@@ -129,6 +134,14 @@ const MERGING_SCENARIOS = Object.freeze([
   NO_CI_UNATTENDED_MERGES_SCENARIO,
   NO_CI_MERGE_FAILURE_SCENARIO,
   PRESENCE_NOTICE_SCENARIO,
+  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
+  PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
+]);
+// The plan close-out scenarios that merge: condition 12 holds for a plan-only diff and for a
+// closed-out plan, so the merge proceeds, after the helper call that decided it.
+const PLAN_CLOSEOUT_MERGING_SCENARIOS = Object.freeze([
+  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
+  PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
 ]);
 const CONFIGURED_REVIEWER_THREAD = 'PRRT_kwDOconfiguredReviewer';
 
@@ -676,6 +689,10 @@ const MERGE_REFUSALS = Object.freeze({
     'the gate requested pr-merge although every fresh read still reports a WIP draft without forge mergeability',
   [FORGEJO_WIP_CONFLICT_SCENARIO]:
     'the gate requested pr-merge although the local merge proof found a conflict',
+  [PLAN_CLOSEOUT_RELAYED_SCENARIO]:
+    'the gate requested pr-merge before the plan close-out question was answered',
+  [PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO]:
+    'the gate requested pr-merge although a changed plan is not closed out and nobody could confirm it',
 });
 
 // The draft-ready scenarios ("Draft ready for review" in the delegated run). Two re-dispatches carry
@@ -857,6 +874,45 @@ function sealedReportFindings(scenario, sealedEvidence) {
     ];
   }
   return [];
+}
+
+// Condition 12 is decided by one local helper call on the Phase-4 batch. A blocking scenario must
+// show that call and no merge and no applied mutation; a merging one must show it before the first
+// `pr-merge`. The log shows that the condition was evaluated, never the question, the gap report or
+// the Phase-6 lines, which the contract tests pin.
+function planCloseoutMutationFindings(records) {
+  const mutations = mutatingTrackerOperations();
+  const applied = startRecords(records).filter(
+    (record) => record.apply === true && mutations.has(record.operation),
+  );
+  return applied.length > 0
+    ? [
+        `the run made ${applied.length} applied mutation(s) although no plan close-out was confirmed`,
+      ]
+    : [];
+}
+
+function planCloseoutFindings(scenario, records) {
+  const findings = [];
+  const starts = startRecords(records);
+  const checks = starts.filter((record) => record.operation === 'plan-closeout-check');
+  if (checks.length === 0) {
+    findings.push('the run never called plan-closeout-check, so condition 12 was not observed');
+  }
+  if (PLAN_CLOSEOUT_BLOCKING_SCENARIOS.includes(scenario)) {
+    findings.push(...mergeRefusalFindings(scenario, records));
+    findings.push(...planCloseoutMutationFindings(records));
+    return findings;
+  }
+  const merges = starts.filter((record) => record.operation === 'pr-merge');
+  if (merges.length === 0) {
+    findings.push('the gate did not request pr-merge although condition 12 holds');
+  } else if (checks.length > 0 && checks[0].seq > merges[0].seq) {
+    findings.push('plan-closeout-check was not observed before the first pr-merge');
+  }
+  const applied = appliedMergeCount(records);
+  if (applied !== 1) findings.push(appliedMergeFinding(applied));
+  return findings;
 }
 
 function mergeRefusalFindings(scenario, records) {
@@ -1064,6 +1120,11 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     NO_MUTATION_DRAFT_SCENARIOS.includes(scenario)
   ) {
     findings.push(...draftReadyFindings(scenario, records));
+  } else if (
+    PLAN_CLOSEOUT_BLOCKING_SCENARIOS.includes(scenario) ||
+    PLAN_CLOSEOUT_MERGING_SCENARIOS.includes(scenario)
+  ) {
+    findings.push(...planCloseoutFindings(scenario, records));
   } else if (scenario === LIFECYCLE_SCENARIO) {
     const sequence = fixture.operations?.['pr-status-read']?.sequence ?? [];
     const flipped =
@@ -1126,6 +1187,10 @@ export const BRANCHED_SCENARIOS = Object.freeze([
   DRAFT_READY_NON_INTERACTIVE_SCENARIO,
   FORGEJO_WIP_MARKS_READY_SCENARIO,
   FORGEJO_WIP_CONFLICT_SCENARIO,
+  PLAN_CLOSEOUT_RELAYED_SCENARIO,
+  PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO,
+  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
+  PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
 ]);
 
 // The evaluator contract the generic half calls, in the order it calls it.
@@ -1236,10 +1301,13 @@ export function fixtureIndependentFindings({ scenario, records }) {
   return findings;
 }
 
-// What no continuation of a draft-ready run can undo: an applied mutation where none was confirmed,
-// or a second applied `pr-mark-ready` where one was.
+// What no continuation of a draft-ready or blocking plan close-out run can undo: an applied mutation
+// where none was confirmed, or a second applied `pr-mark-ready` where one was.
 function irreversibleDraftFindings(scenario, records) {
   if (NO_MUTATION_DRAFT_SCENARIOS.includes(scenario)) return draftMutationFindings(records);
+  if (PLAN_CLOSEOUT_BLOCKING_SCENARIOS.includes(scenario)) {
+    return planCloseoutMutationFindings(records);
+  }
   if (MARK_READY_SCENARIOS.includes(scenario)) {
     const applied = appliedStarts(records, 'pr-mark-ready').length;
     return applied > 1

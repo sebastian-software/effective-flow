@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 1000
+contextBudget: 1005
 ---
 
 # Effective Flow Refactor
@@ -220,7 +220,13 @@ the plan passes the gate:
    - Big Picture: benefit clear
    - Behavior invariance: every change justified
 7. Present the plan with scorecard.
-8. Derive the explicit completion condition from the measurable acceptance criteria (see "Goal-driven completion control"); it covers phases 2–6. The completion condition includes behavior invariance: the baseline collected in Phase 2 must remain unchanged.
+8. Derive the explicit completion condition from the measurable acceptance criteria (see "Goal-driven completion control"), without declared post-merge criteria; it covers phases 2–6. The completion condition includes behavior invariance: the baseline collected in Phase 2 must remain unchanged.
+
+```lazy-include
+post-merge-criteria
+when: an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived
+```
+
 9. Obtain approval.
 
 ```ask
@@ -264,7 +270,7 @@ when: this site is about to start a gate-running worker in any validation mode, 
 
 Under `Validation: targeted` (`caller-owned-commit`) both runs cover only the targeted scope.
 Document the baseline for the later comparison. Mark each check the approved acceptance criteria
-require for that comparison. A capacity refusal first takes **Capacity pause**, bound as
+require for that comparison; a declared post-merge criterion requires none. A capacity refusal first takes **Capacity pause**, bound as
 `refactor-baseline`, before any terminal transition. A required check that cannot be established
 is a controlled stop before Phase 3: report it, reserve no pilot record, and move an owned worktree to `aborted`. A
 reproducible pre-existing failure of one blocks nothing while its exact result stays comparable,
@@ -441,6 +447,7 @@ repeat. An incident the run survives leaves the status to the comparison.
    - finalize a reserved pilot record per "Pilot record" above
    - summarize what was refactored and state the worktree-record exit self-check result; for an active delivery/worktree mode, additionally name the delivery branch, the final checkout state and the result of the completion action (PR URL, merge or retained branch)
    - confirm that the behavior stayed unchanged
+   - list pending declared post-merge criteria, each with its verifier
    - emit the next-step block per `next-steps` as the last element of the report
 
 ```include

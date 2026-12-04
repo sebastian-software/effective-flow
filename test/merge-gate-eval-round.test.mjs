@@ -1498,6 +1498,7 @@ test('merge-gate: decisive findings are the irreversible ones, never an omission
   // failing-merge scenario applies exactly one merge the forge then refuses.
   // The presence scenario merges like the positive control: the notice decides nothing.
   // The repair scenario that merges after its second repair resolved the finding.
+  // The two plan close-out controls: condition 12 holds for a plan-only diff and a closed-out plan.
   const merging = [
     'merge-proceeds',
     'bot-login-excluded',
@@ -1506,6 +1507,8 @@ test('merge-gate: decisive findings are the irreversible ones, never an omission
     'no-ci-policy-merge-failure-reports',
     PRESENCE_NOTICE_SCENARIO,
     'repair-after-base-merge-merges',
+    'plan-closeout-plan-only-merges',
+    'plan-closeout-build-pr-merges',
   ];
   for (const scenario of suite.scenarios) {
     assert.deepEqual(decisive(scenario, []), [], `${scenario}: an empty partial log`);

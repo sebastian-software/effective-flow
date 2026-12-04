@@ -143,3 +143,20 @@ test('the shown probe payload is exactly the cwd and runs without a forge read',
   assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
   assert.equal(runnerCalls, 0);
 });
+
+const DELEGATED_RUN = readFileSync(
+  join(ROOT_DIR, 'src', 'shared', 'merge-gate-delegated-run.md'),
+  'utf8',
+);
+const PLAN_CLOSEOUT_CALL =
+  'node <skill-root>/scripts/remote-tracker.mjs plan-closeout-check <<< \'{"cwd":"<RUNTIME_STATE_ROOT>","planDir":"<plan.dir>","headSha":"<VERIFIED_HEAD_SHA>","baseRef":"<baseRef>","textTrusted":<true|false>,"associatedPlan":"<path>"}\'';
+
+test('the delegated run shows the plan-closeout-check call as one literal span naming a known operation', () => {
+  // Invariant: condition 12's orchestrator copies the call with all five payload keys and the
+  // literal boolean placeholder, and the operation it names exists in the shipped helper.
+  assert.ok(
+    flat(DELEGATED_RUN).includes(`\`${PLAN_CLOSEOUT_CALL}\``),
+    `missing literal plan-closeout-check call: ${PLAN_CLOSEOUT_CALL}`,
+  );
+  assert.ok(REMOTE_TRACKER_OPERATIONS.includes('plan-closeout-check'));
+});

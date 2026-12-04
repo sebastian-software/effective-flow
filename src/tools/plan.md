@@ -463,7 +463,7 @@ Rules:
   `### Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies
   and is otherwise removed, never written as "Not relevant".
 - Use concrete file references as soon as they can be derived from the codebase.
-- Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check.
+- Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check. Start a criterion only verifiable after the merge with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`) exactly per `shared/post-merge-criteria.md`, so executing workflows carry it as pending.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
   repair is one exact line (German `Erwarteter Fehlschlag:`):
   `Expected failure: <test file path> › <title path>`, the runner-reported title path joined by

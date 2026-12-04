@@ -58,7 +58,10 @@ const COMMON_KEYS = ['cwd'];
 // `skipProbe` leave them nothing to run.
 const ZERO_RUNNER_READS = ['repository-resolve', 'probe'];
 // Local operations that may return a non-validation failure under the sentinel runner.
-const LOCAL_FAILURE_CODES = { 'merge-proof-local': ['COMMAND_FAILED'] };
+const LOCAL_FAILURE_CODES = {
+  'merge-proof-local': ['COMMAND_FAILED'],
+  'plan-closeout-check': ['COMMAND_FAILED'],
+};
 // Operations that read `input.X ?? input` with a multi-field schema: the container key is listed.
 const STRUCTURED_ROWS = {
   'finding-build': 'finding',
@@ -283,6 +286,12 @@ const FIXTURES = {
   'thread-ledger-lookup': { repository: LEDGER_REPOSITORY, pr: 1, threads: [] },
   'thread-ledger-record': { repository: LEDGER_REPOSITORY, pr: 1, threads: ['T1'] },
   'merge-proof-local': { headSha: SHA, baseRef: 'develop' },
+  'plan-closeout-check': {
+    planDir: 'docs/plan',
+    headSha: SHA,
+    baseRef: 'develop',
+    textTrusted: true,
+  },
 };
 
 // ---- table parsing -----------------------------------------------------------------------------

@@ -1656,3 +1656,33 @@ test('planSectionsByMeaning: fence-aware, both languages, ends at the next level
   assert.deepEqual(planSectionsByMeaning('# T\n```\n## Test results\n```\n', 'Test results'), []);
   assert.throws(() => planSectionsByMeaning('', 'No such row'), /lacks the row/);
 });
+
+// Invariant: the `Build completion` row maps `## Build completion` and `## Workflow-Abschluss` as
+// one meaning, so a completion heading in the other language than the plan's labels classifies as
+// mixed, exactly like any other mapped heading, and the section reader finds both spellings.
+test('the Build completion mapping row classifies and reads both language spellings', () => {
+  const row = PLAN_CONTRACT_MAPPING.find((entry) => entry.meaning === 'Build completion');
+  assert.deepEqual(row, {
+    meaning: 'Build completion',
+    de: ['## Workflow-Abschluss'],
+    en: ['## Build completion'],
+  });
+  assert.equal(classifyPlanText(`${ENGLISH_PLAN}\n## Build completion\n\nDone.\n`).language, 'en');
+  assert.equal(
+    classifyPlanText(`${ENGLISH_PLAN}\n## Workflow-Abschluss\n\nFertig.\n`).language,
+    'mixed',
+  );
+  assert.equal(
+    classifyPlanText(`${GERMAN_PLAN}\n## Workflow-Abschluss\n\nFertig.\n`).language,
+    'de',
+  );
+  assert.equal(
+    classifyPlanText(`${GERMAN_PLAN}\n## Build completion\n\nDone.\n`).language,
+    'mixed',
+  );
+  const text = '# T\n\n## Build completion\n\nDone.\n\n## Workflow-Abschluss\nFertig.\n';
+  assert.deepEqual(
+    planSectionsByMeaning(text, 'Build completion').map((section) => section.heading),
+    ['## Build completion', '## Workflow-Abschluss'],
+  );
+});

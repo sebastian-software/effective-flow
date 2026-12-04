@@ -2165,6 +2165,16 @@ test('the plan-lint mapping guard fails on a drifted mapping table', () => {
       `^Error: plan-lint projection: mapping table has ${PLAN_CONTRACT_MAPPING.length - 1} rows; expected ${PLAN_CONTRACT_MAPPING.length} \\(missing row "Review findings"\\)`,
     ),
   );
+  const withoutCompletion = planContractSource
+    .split('\n')
+    .filter((line) => !line.startsWith('| Build completion '))
+    .join('\n');
+  assert.throws(
+    () => assertPlanContractProjection(planMappingRows(withoutCompletion), { context: 'drifted' }),
+    new RegExp(
+      `mapping table has ${PLAN_CONTRACT_MAPPING.length - 1} rows; expected ${PLAN_CONTRACT_MAPPING.length}`,
+    ),
+  );
   assert.throws(
     () => planMappingRows(planContractSource.replace(PLAN_CONTRACT_MAPPING_END, '')),
     /^Error: plan-lint projection: table requires exactly one/,

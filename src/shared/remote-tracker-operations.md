@@ -106,6 +106,7 @@ and workflow prose names keys only for its own step.
 | `thread-ledger-lookup`               | local          | `repository`, `pr`, `threads`                                                            | `viewer`                                                                                            | `ledger`, `degraded`, `skipped`, `pending`                                                 | `threads` from `review-threads-read`                                                 |
 | `thread-ledger-record`               | local write    | `repository`, `pr`, `threads` or `comments`                                              | —                                                                                                   | `path`, `written`, `added`, `present`                                                      | owner `pr-thread-ledger`                                                             |
 | `merge-proof-local`                  | local          | `headSha`, `baseRef`                                                                     | —                                                                                                   | `status`, `baseCommit`, `conflictCount`, `conflictedPaths`                                 | —                                                                                    |
+| `plan-closeout-check`                | local          | `planDir`, `headSha`, `baseRef`, `textTrusted`                                           | `associatedPlan`                                                                                    | `baseCommit`, `mergeBase`, `planOnly`, `truncated`, `candidateCount`, `plans`              | read-only; see list                                                                  |
 
 Notes that need more than a phrase:
 
@@ -157,6 +158,18 @@ Notes that need more than a phrase:
   for an untrusted pull request.
 - `review-create`: each `line` is a positive integer, and `side` is `LEFT` or `RIGHT` (default
   `RIGHT`).
+- `plan-closeout-check`: reads only the local refs the caller fetched: the merge-base diff of
+  `headSha` (a full object name) against `origin/<baseRef>`. `planOnly` is decided from that listing
+  alone, and a plan-only result has `plans: []`. Otherwise the candidates are the changed `.md`
+  files directly under `<planDir>/` or `<planDir>/archive/` (a move into the archive judged at its
+  head path) plus `associatedPlan`, which must be such a path; it comes first, the rest in path
+  order, at most 20 (`truncated`, `candidateCount`). Each plan carries `path` (null with `ordinal`
+  for an `unsafe-path`), `changeKind`, `status`, `location`, `workflow`, `completionRecord`,
+  `openCriteria`, `criteriaTruncated` (200 criteria read), `postMergeCriteria` (`key8`, `text`,
+  `verifier`, `truncated`), `textWithheld`, `skipped`, `skipReason` and the sorted `reasons`;
+  `text` and `verifier` are null unless `textTrusted` is `true`. A Git failure fails the call
+  with `COMMAND_FAILED`, `details.step` and `details.gitCode` (`SHALLOW_REPOSITORY` for a shallow
+  clone).
 
 ### Required policy evidence for a T3 checks wait
 

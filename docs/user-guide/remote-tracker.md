@@ -930,6 +930,20 @@ at most 20) or `unavailable`, and `reason` explains why. A Git older than 2.38, 
 a shallow repository, a Git failure or a merge that exceeds its time bound (`timeout`) gives
 `unavailable`; the caller then treats mergeability as unproven and never as clean.
 
+`plan-closeout-check` is a third local read, not tied to drafts: the merge gate calls it for every
+pull request it gates outside hidden mode, to check before it merges that the plans the pull request
+changes are closed out. It needs no capability beyond Git, fetches nothing and writes nothing.
+Input: `planDir`, `headSha`, `baseRef`, `textTrusted` and optionally `associatedPlan`. It reads the
+merge-base diff of the head from the refs the caller fetched. A diff that touches only `<planDir>/` is plan-only and returns no plans. Otherwise it judges every
+changed `.md` file directly under `<planDir>/` or `<planDir>/archive/`, plus the associated plan,
+at most 20, and reads each at the head and the merge base, at most 1 MiB per file. Each plan names
+the missing close-out steps (`status-open`, `status-unclear`, `not-archived`,
+`no-completion-record`, or `unreadable`, `unsafe-path`, `oversized`, `deleted`), its open criteria
+count and its declared post-merge criteria. Criterion and verifier text comes back only for
+`textTrusted: true`; otherwise only each criterion's count and `key8`. A plan already implemented
+in the archive that stays there is skipped, and so is an undated note that has no status line at
+the head and at the merge base; an undated file the pull request adds is judged.
+
 `pr-list` and `pr-read` add four fields to each normalized pull request:
 
 - **`sameRepository`**: whether the head branch lives in the base repository – the field that

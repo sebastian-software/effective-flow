@@ -32,9 +32,13 @@ import {
   branchTipProof,
   localMergeProof,
   meetsGitVersion,
+  parseCatFileBatchCheck,
   parseRangeInput,
+  planCloseoutListing,
   planOnlyEvidence,
   readGitVersion,
+  readPlanBlobs,
+  reportablePath,
   verifyBranchProof,
 } from '../src/scripts/pr-delivery-git-core.mjs';
 
@@ -1318,4 +1322,278 @@ test('the branch proofs reject invalid input and name only reasons from the clos
     'timeout',
     'proof-unavailable',
   ]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// planCloseoutListing and readPlanBlobs: the Git evidence of the tracker's `plan-closeout-check`.
+// Invariants protected: the listing is the merge-base diff as name-status entries with renames off
+// (a move is a delete plus an add), NUL-safe for any path; the blob reader sizes every request
+// before it reads, never buffers a blob above its bound, tells an absent base version from a failure,
+// and never lets one request line split into two.
+// ---------------------------------------------------------------------------------------------
+
+test('planCloseoutListing lists the merge-base diff as name-status entries, a move as delete plus add', async (t) => {
+  const { root, base } = repository(t);
+  commit(root, 'plan', { [PLAN]: 'plan\n' });
+  git(root, 'update-ref', 'refs/remotes/origin/develop', git(root, 'rev-parse', 'HEAD'));
+  const planned = git(root, 'rev-parse', 'HEAD');
+  branchFrom(root, planned, 'feature');
+  const head = commit(
+    root,
+    'archive and code',
+    { [ARCHIVE.replace('plan.md', 'moved.md')]: 'plan\n', 'src/a b.txt': 'x\n' },
+    [PLAN],
+  );
+  const listing = await planCloseoutListing(ROOT_INPUT(root, head), { runner });
+  assert.equal(listing.baseCommit, planned);
+  assert.equal(listing.mergeBase, planned);
+  assert.deepEqual(listing.entries, [
+    { status: 'D', path: PLAN },
+    { status: 'A', path: 'docs/plan/archive/2026-08-20-moved.md' },
+    { status: 'A', path: 'src/a b.txt' },
+  ]);
+  assert.ok(base);
+});
+
+test('planCloseoutListing diffs from the merge base and returns every Git failure as a PrDeliveryGitError', async (t) => {
+  const { root, base } = repository(t);
+  branchFrom(root, base, 'feature');
+  const head = commit(root, 'feature', { 'src/feature.txt': 'x\n' });
+  git(root, 'checkout', '-q', 'develop');
+  const moved = commit(root, 'base moved on', { 'src/other.txt': 'o\n' });
+  git(root, 'update-ref', 'refs/remotes/origin/develop', moved);
+  const listing = await planCloseoutListing(ROOT_INPUT(root, head), { runner });
+  assert.equal(listing.mergeBase, base);
+  assert.deepEqual(listing.entries, [{ status: 'A', path: 'src/feature.txt' }]);
+  const code = async (input, deps = { runner }) => {
+    try {
+      await planCloseoutListing(input, deps);
+    } catch (error) {
+      assert.ok(error instanceof PrDeliveryGitError);
+      return error.code;
+    }
+    return 'none';
+  };
+  assert.equal(await code({ ...ROOT_INPUT(root, head), baseRef: 'missing' }), 'BASE_REF_MISSING');
+  assert.equal(await code(ROOT_INPUT(root, 'e'.repeat(40))), 'HEAD_MISSING');
+  assert.equal(await code({ ...ROOT_INPUT(root, head), headSha: 'nope' }), 'INVALID_INPUT');
+  assert.equal(await code(ROOT_INPUT(root, head), {}), 'INVALID_INPUT');
+  // Unrelated histories share no merge base.
+  git(root, 'checkout', '-q', '--orphan', 'unrelated');
+  const orphan = commit(root, 'orphan', { 'o.txt': 'o\n' });
+  assert.equal(await code(ROOT_INPUT(root, orphan)), 'NO_MERGE_BASE');
+});
+
+test('planCloseoutListing refuses a shallow repository', async (t) => {
+  const { root } = repository(t);
+  commit(root, 'second', { 'second.txt': '2\n' });
+  const shallow = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-shallow-')));
+  t.after(() => rmSync(shallow, { recursive: true, force: true }));
+  git(shallow, 'init', '-q', '--initial-branch=develop');
+  git(shallow, 'fetch', '-q', '--depth=1', `file://${root}`, 'develop:refs/remotes/origin/develop');
+  await assert.rejects(
+    () =>
+      planCloseoutListing(
+        ROOT_INPUT(shallow, git(shallow, 'rev-parse', 'refs/remotes/origin/develop')),
+        {
+          runner,
+        },
+      ),
+    (error) => error.code === 'SHALLOW_REPOSITORY',
+  );
+});
+
+test('planCloseoutListing rejects a malformed diff listing', async (t) => {
+  const { root, base } = repository(t);
+  branchFrom(root, base, 'feature');
+  const head = commit(root, 'feature', { 'src/feature.txt': 'x\n' });
+  for (const stdout of ['A\0', 'lower\0a.txt\0', 'A\0\0']) {
+    const stub = async (call) =>
+      call.args.includes('--name-status') ? { status: 0, stdout, stderr: '' } : runner(call);
+    await assert.rejects(
+      () => planCloseoutListing(ROOT_INPUT(root, head), { runner: stub }),
+      (error) => error.code === 'GIT_FAILED',
+      JSON.stringify(stdout),
+    );
+  }
+  const failing = async (call) =>
+    call.args.includes('--name-status')
+      ? { status: 128, stdout: '', stderr: 'fatal' }
+      : runner(call);
+  await assert.rejects(
+    () => planCloseoutListing(ROOT_INPUT(root, head), { runner: failing }),
+    (error) => error.code === 'GIT_FAILED',
+  );
+});
+
+function blobRepository(t, files) {
+  const { root, base } = repository(t, { files });
+  return { root, base };
+}
+
+const blobInput = (root, headSha, mergeBase, paths, maxBytes = 1024) => ({
+  cwd: root,
+  headSha,
+  mergeBase,
+  maxBytes,
+  paths,
+});
+
+test('readPlanBlobs reads text at the head and the merge base, sizing before reading', async (t) => {
+  const { root, base } = blobRepository(t, { 'a.md': 'base a\n', 'same.md': 'same\n' });
+  branchFrom(root, base, 'feature');
+  const head = commit(root, 'feature', { 'a.md': 'head a\n', 'new.md': 'new\n' });
+  const results = await readPlanBlobs(
+    blobInput(root, head, base, [
+      { side: 'head', path: 'a.md' },
+      { side: 'base', path: 'a.md' },
+      { side: 'head', path: 'same.md' },
+      { side: 'base', path: 'same.md' },
+      { side: 'head', path: 'new.md' },
+      { side: 'base', path: 'new.md' },
+      { side: 'head', path: 'gone.md' },
+      { side: 'head', path: 'docs' },
+    ]),
+    { runner },
+  );
+  assert.deepEqual(results, [
+    { side: 'head', path: 'a.md', state: 'text', text: 'head a\n', size: 7 },
+    { side: 'base', path: 'a.md', state: 'text', text: 'base a\n', size: 7 },
+    { side: 'head', path: 'same.md', state: 'text', text: 'same\n', size: 5 },
+    { side: 'base', path: 'same.md', state: 'text', text: 'same\n', size: 5 },
+    { side: 'head', path: 'new.md', state: 'text', text: 'new\n', size: 4 },
+    { side: 'base', path: 'new.md', state: 'absent' },
+    { side: 'head', path: 'gone.md', state: 'unreadable', missing: true },
+    { side: 'head', path: 'docs', state: 'unreadable', missing: true },
+  ]);
+});
+
+test('readPlanBlobs never reads a blob above maxBytes and reads an unchanged blob once', async (t) => {
+  const { root, base } = blobRepository(t, { 'big.md': 'x'.repeat(100), 'same.md': 'same\n' });
+  const calls = [];
+  const recording = async (call) => {
+    calls.push(call);
+    return runner(call);
+  };
+  const results = await readPlanBlobs(
+    blobInput(
+      root,
+      base,
+      base,
+      [
+        { side: 'head', path: 'big.md' },
+        { side: 'head', path: 'same.md' },
+        { side: 'base', path: 'same.md' },
+      ],
+      50,
+    ),
+    { runner: recording },
+  );
+  assert.deepEqual(results[0], { side: 'head', path: 'big.md', state: 'oversized', size: 100 });
+  assert.equal(results[1].state, 'text');
+  assert.equal(results[2].state, 'text');
+  const reads = calls.filter((call) => call.args.includes('blob'));
+  assert.equal(reads.length, 1, 'only the small blob is read, once');
+});
+
+test('readPlanBlobs reports a tree as unreadable and a failed batch as unreadable for every request', async (t) => {
+  const { root, base } = blobRepository(t, { 'dir/a.md': 'a\n' });
+  const tree = await readPlanBlobs(blobInput(root, base, base, [{ side: 'head', path: 'dir' }]), {
+    runner,
+  });
+  assert.deepEqual(tree, [{ side: 'head', path: 'dir', state: 'unreadable' }]);
+  const paths = [
+    { side: 'head', path: 'dir/a.md' },
+    { side: 'base', path: 'dir/a.md' },
+  ];
+  const failing = async (call) =>
+    call.args.includes('--batch-check')
+      ? { status: 128, stdout: '', stderr: 'fatal' }
+      : runner(call);
+  const failed = await readPlanBlobs(blobInput(root, base, base, paths), { runner: failing });
+  assert.deepEqual(
+    failed.map((entry) => entry.state),
+    ['unreadable', 'unreadable'],
+  );
+  const truncated = async (call) =>
+    call.args.includes('--batch-check') ? { status: 0, stdout: '', stderr: '' } : runner(call);
+  const short = await readPlanBlobs(blobInput(root, base, base, paths), { runner: truncated });
+  assert.deepEqual(
+    short.map((entry) => entry.state),
+    ['unreadable', 'unreadable'],
+  );
+  const wrongSize = async (call) =>
+    call.args.includes('blob')
+      ? { status: 0, stdout: Buffer.from('zzz'), stderr: '' }
+      : runner(call);
+  const mismatch = await readPlanBlobs(blobInput(root, base, base, [paths[0]]), {
+    runner: wrongSize,
+  });
+  assert.equal(mismatch[0].state, 'unreadable');
+  assert.deepEqual(await readPlanBlobs(blobInput(root, base, base, []), { runner }), []);
+});
+
+test('readPlanBlobs rejects invalid input before any Git call', async (t) => {
+  const { root, base } = blobRepository(t, { 'a.md': 'a\n' });
+  const calls = [];
+  const recording = async (call) => {
+    calls.push(call);
+    return runner(call);
+  };
+  const good = { side: 'head', path: 'a.md' };
+  const invalid = [
+    blobInput(root, 'nope', base, [good]),
+    blobInput(root, base, 'nope', [good]),
+    blobInput(root, base, base, [good], -1),
+    blobInput(root, base, base, [good], 1.5),
+    { ...blobInput(root, base, base, [good]), paths: 'a.md' },
+    blobInput(root, base, base, [{ side: 'middle', path: 'a.md' }]),
+    blobInput(root, base, base, [{ side: 'head', path: '/abs.md' }]),
+    blobInput(root, base, base, [{ side: 'head', path: 'a/../b.md' }]),
+    blobInput(root, base, base, [{ side: 'head', path: 'a\nb.md' }]),
+    blobInput(root, base, base, [{ side: 'head', path: 'a\0b.md' }]),
+  ];
+  for (const input of invalid) {
+    await assert.rejects(
+      () => readPlanBlobs(input, { runner: recording }),
+      (error) => error instanceof PrDeliveryGitError && error.code === 'INVALID_INPUT',
+      JSON.stringify(input.paths),
+    );
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('parseCatFileBatchCheck returns the object id with type and size and null for a missing object', () => {
+  const oid = 'a'.repeat(40);
+  assert.deepEqual(parseCatFileBatchCheck(`${oid} blob 12\nx:y missing\n`, 2), [
+    { oid, type: 'blob', size: 12 },
+    null,
+  ]);
+  for (const text of ['', `${oid} blob\n`, 'nonsense\n']) {
+    assert.throws(
+      () => parseCatFileBatchCheck(text, 1),
+      (error) => error instanceof PrDeliveryGitError && error.code === 'GIT_FAILED',
+    );
+  }
+});
+
+test('reportablePath refuses empty, over-long, control-character, backtick and non-string paths', () => {
+  assert.equal(reportablePath('docs/plan/2026-08-20-plan.md'), true);
+  assert.equal(reportablePath('docs/plan/ünï.md'), true);
+  for (const bad of [
+    '',
+    '   ',
+    'a'.repeat(513),
+    'a\nb',
+    'a`b',
+    'a\\b',
+    'a\u0085b',
+    'a\u2028b',
+    5,
+    null,
+    undefined,
+  ]) {
+    assert.equal(reportablePath(bad), false, JSON.stringify(bad));
+  }
+  assert.equal(reportablePath('a'.repeat(512)), true);
 });

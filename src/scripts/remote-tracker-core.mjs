@@ -83,7 +83,12 @@ import {
   normalizeGithubChangedFile,
   PR_CLOSING_REFERENCES_LIMIT,
 } from './remote-tracker-github-core.mjs';
-import { classifyPlanText, planSectionsByMeaning, readIssueHeader } from './plan-lint-core.mjs';
+import {
+  classifyPlanText,
+  planForgeFields,
+  planSectionsByMeaning,
+  readIssueHeader,
+} from './plan-lint-core.mjs';
 import { lookupThreadLedgerFile, recordThreadLedgerFile } from './remote-tracker-ledger-core.mjs';
 import {
   appendixDigest,
@@ -96,8 +101,12 @@ import {
   PrDeliveryGitError,
   archivePathFor,
   localMergeProof,
+  parseCatFileBatchCheck as parseGitCatFileBatchCheck,
   parseRangeInput,
+  planCloseoutListing,
   planOnlyEvidence,
+  readPlanBlobs,
+  reportablePath,
 } from './pr-delivery-git-core.mjs';
 import { APPENDIX_BEGIN, APPENDIX_END, sanitizeField } from './autopilot-core.mjs';
 import {
@@ -251,6 +260,7 @@ const LOCAL_OPERATIONS = Object.freeze([
   'thread-ledger-lookup',
   'thread-ledger-record',
   'merge-proof-local',
+  'plan-closeout-check',
 ]);
 
 // The classification the CLI's argv check and the allow-rule writer read: the forge mutations,
@@ -4615,6 +4625,10 @@ function localOperation(operation, input, options) {
     // local operation, with the injected runner as its only process boundary.
     case 'merge-proof-local':
       return () => executeMergeProofLocal(input, options);
+    // A read of local Git state only, like `merge-proof-local`: the caller's fetches updated the
+    // refs it lists and reads, and it writes nothing.
+    case 'plan-closeout-check':
+      return () => executePlanCloseoutCheck(input, options);
     default:
       return undefined;
   }
@@ -5667,6 +5681,9 @@ export const ACCEPTANCE_SOURCE_BOUNDS = Object.freeze({
   adrScan: 200,
   closeDecisionLines: 100,
   displayLineChars: 1000,
+  // The criteria `plan-closeout-check` reads per plan, so a declared post-merge criterion beyond
+  // `criteriaPerSource` still reaches the merge report.
+  planCloseoutCriteria: 200,
 });
 // Appended to a snapshot criterion line whose display text was cut at `displayLineChars`; the
 // reviewer never rules such a criterion `complete`.
@@ -6123,18 +6140,62 @@ export function tickTaskListCriteria(body, keys) {
   };
 }
 
+// The literal prefixes of a declared post-merge criterion, owned by
+// `src/shared/post-merge-criteria.md`: case-sensitive, at the very start of the criterion text after
+// its checkbox, followed by a non-blank verifier and then `):`. Anything else is an ordinary
+// criterion.
+export const POST_MERGE_CRITERION_PREFIXES = Object.freeze({
+  en: 'Post-merge (',
+  de: 'Nach dem Merge (',
+});
+
+// The verifier a criterion text declares as post-merge, or null when it declares none.
+function postMergeVerifier(text) {
+  const prefix = Object.values(POST_MERGE_CRITERION_PREFIXES).find((value) =>
+    text.startsWith(value),
+  );
+  if (prefix === undefined) return null;
+  const end = text.indexOf('):', prefix.length);
+  if (end === -1) return null;
+  const verifier = text.slice(prefix.length, end);
+  return verifier.trim() === '' ? null : verifier;
+}
+
 // A plan's criteria: the top-level checkbox items under `## Acceptance criteria` or
 // `## Akzeptanzkriterien` (level two exactly, case-insensitive). A plain list item is no criterion.
+// With `details: true` the result also carries `details`, one entry per kept criterion in the same
+// order: `{ key8, checked, declaredPostMerge, verifier, verifierTruncated }`, read from the first
+// occurrence of the criterion, `verifier` neutralized like `displayText` (null when none is
+// declared). Without it the result keeps exactly the shape `pr-acceptance-sources` returns.
 export function extractPlanAcceptanceCriteria(
   text,
   limit = ACCEPTANCE_SOURCE_BOUNDS.criteriaPerSource,
+  { details = false } = {},
 ) {
   const { items, headingFound } = sectionListItems(text, {
     headings: PLAN_CRITERIA_HEADINGS,
     level: 2,
   });
-  const texts = items.map((item) => item.match(MARKDOWN_CHECKBOX)?.[2]).filter(Boolean);
-  return { headingFound, ...boundedCriteria(texts, limit) };
+  const checkboxes = items
+    .map((item) => item.match(MARKDOWN_CHECKBOX))
+    .filter((match) => match?.[2]);
+  const texts = checkboxes.map((match) => match[2]);
+  if (!details) return { headingFound, ...boundedCriteria(texts, limit) };
+  const { criteria, truncated, outcomes } = classifyCriteria(texts, limit);
+  const itemDetails = [];
+  for (const [index, outcome] of outcomes.entries()) {
+    if (outcome.kind !== 'kept') continue;
+    const verifier = postMergeVerifier(texts[index]);
+    const shown = verifier === null ? null : sanitizeField(verifier).text;
+    itemDetails.push({
+      key8: outcome.criterion.key8,
+      checked: checkboxes[index][1] !== ' ',
+      declaredPostMerge: verifier !== null,
+      verifier: shown?.slice(0, ACCEPTANCE_SOURCE_BOUNDS.displayLineChars) ?? null,
+      verifierTruncated: (shown?.length ?? 0) > ACCEPTANCE_SOURCE_BOUNDS.displayLineChars,
+    });
+  }
+  return { headingFound, criteria, truncated, details: itemDetails };
 }
 
 function cleanStatusValue(value) {
@@ -6483,23 +6544,15 @@ function parseCatFileBatch(buffer, count) {
   return contents;
 }
 
-// `git cat-file --batch-check` output: one `<oid> <type> <size>` or `<name> missing` line per
-// requested object, in request order; a missing object is `null`.
+// `git cat-file --batch-check` output through the Git module's parser (`pr-delivery-git-core.mjs`
+// owns it); a batch it refuses stays this helper's INVALID_PAYLOAD.
 function parseCatFileBatchCheck(text, count) {
-  const lines = text.split('\n');
-  const entries = [];
-  for (let index = 0; index < count; index += 1) {
-    const line = lines[index];
-    if (line === undefined) fail('INVALID_PAYLOAD', 'git cat-file returned a truncated batch');
-    if (/ missing$/.test(line)) {
-      entries.push(null);
-      continue;
-    }
-    const match = line.match(/^[0-9a-f]{40,64} ([a-z]+) (\d+)$/);
-    if (!match) fail('INVALID_PAYLOAD', 'git cat-file returned a malformed batch header');
-    entries.push({ type: match[1], size: Number(match[2]) });
+  try {
+    return parseGitCatFileBatchCheck(text, count);
+  } catch (error) {
+    if (error instanceof PrDeliveryGitError) fail('INVALID_PAYLOAD', error.message);
+    throw error;
   }
-  return entries;
 }
 
 function requireAcceptanceHeadSha(value) {
@@ -9966,6 +10019,338 @@ async function executeMergeProofLocal(input, options) {
   } catch (error) {
     throw trackerGitError(error, 'merge-proof');
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// plan-closeout-check: whether the plans a pull request changes are closed out
+//
+// A local read-only check over the refs the caller fetched: it lists the merge-base diff of
+// `headSha` against `origin/<baseRef>` and decides `planOnly` from that listing alone, before any
+// blob is read and before any bound applies; a plan-only diff (every changed path under
+// `<plan.dir>/`, an empty diff included) returns no plans. Otherwise the candidates are the changed
+// `.md` files directly under `<plan.dir>/` or `<plan.dir>/archive/`, a plan the diff moves into the
+// archive (`planArchivePath`) judged once at its head path; every other changed path is ignored,
+// never counted or echoed, and a deleted plan is ignored. The caller's associated plan is a
+// candidate as well, unless its path or archive path already is one; it is selected first, the rest
+// in path order, and at most `PLAN_CLOSEOUT_CANDIDATES` are judged (`truncated`). A candidate path
+// that is not reportable is judged `unsafe-path` without being read or echoed. Every other candidate
+// is sized before it is read at the head and at the merge base, never beyond `planBytes`.
+//
+// A plan is closed out when its head version is implemented, lies in the archive and, unless its
+// workflow is Bugfix or Refactoring, carries a completion record; each missing step is one sorted
+// reason. A plan already implemented in the archive at the merge base that keeps both, and an
+// undated note without a status line at both commits, are skipped; an added note has no merge-base
+// version and is judged. A failed merge-base read never skips, and a modified or moved plan
+// missing at the merge base counts as one. Criterion and verifier text leaves the helper only for `textTrusted: true`.
+
+export const PLAN_CLOSEOUT_CANDIDATES = MERGED_PLAN_EVIDENCE_BOUNDS.candidates;
+export const PLAN_CLOSEOUT_REASONS = Object.freeze([
+  'status-open',
+  'status-unclear',
+  'not-archived',
+  'no-completion-record',
+  'unreadable',
+  'unsafe-path',
+  'oversized',
+  'deleted',
+]);
+// The workflows whose executing tool archives a plan without a completion record.
+const PLAN_CLOSEOUT_RECORDLESS_WORKFLOWS = Object.freeze(['Bugfix', 'Refactoring']);
+// The dated plan file name (`YYYY-MM-DD-…`), or the legacy numbered one (`NNNN-…`).
+const PLAN_CLOSEOUT_DATED_NAME = /^(?:\d{4}-\d{2}-\d{2}|\d{4})-/;
+
+// `plan-dir` or `archive` for a `.md` file directly under `<plan.dir>/` or `<plan.dir>/archive/`,
+// null for every other path.
+function planCloseoutLocation(path, planDir) {
+  const prefix = `${planDir}/`;
+  if (!path.startsWith(prefix)) return null;
+  const rest = path.slice(prefix.length);
+  const archived = rest.startsWith('archive/');
+  const name = archived ? rest.slice('archive/'.length) : rest;
+  if (name === '' || name.includes('/') || !name.endsWith('.md')) return null;
+  return archived ? 'archive' : 'plan-dir';
+}
+
+function planCloseoutPathSafe(path) {
+  return isSafePlanPath(path) && !PATH_UNSAFE_CHARACTERS.test(path) && reportablePath(path);
+}
+
+// Validated before any Git call, so a malformed request never reads the repository.
+function validatePlanCloseoutInput(input) {
+  let range;
+  try {
+    range = parseRangeInput(input);
+  } catch (error) {
+    throw trackerGitError(error, 'input');
+  }
+  const planDir = normalizeAcceptancePlanDir(requireString(input.planDir, 'planDir'));
+  if (typeof input.textTrusted !== 'boolean') {
+    fail('INVALID_PAYLOAD', 'textTrusted must be a boolean', { field: 'textTrusted' });
+  }
+  let associatedPlan = null;
+  if (input.associatedPlan !== undefined) {
+    associatedPlan = input.associatedPlan;
+    if (
+      typeof associatedPlan !== 'string' ||
+      !planCloseoutPathSafe(associatedPlan) ||
+      planCloseoutLocation(associatedPlan, planDir) === null
+    ) {
+      fail(
+        'INVALID_PAYLOAD',
+        'associatedPlan must be a reportable .md path directly under planDir or planDir/archive',
+        { field: 'associatedPlan' },
+      );
+    }
+  }
+  return { range, planDir, textTrusted: input.textTrusted, associatedPlan };
+}
+
+// The judged candidates in selection order: `{ path, changeKind, basePath, fallbackPath }`, where
+// `basePath` is the path read at the merge base (null for an added plan) and `fallbackPath` the
+// archive path tried at the head for an associated plan the diff does not change or deletes.
+function planCloseoutCandidates(entries, planDir, associatedPlan) {
+  const movedFrom = new Map();
+  for (const entry of entries) {
+    if (entry.status !== 'D' || planCloseoutLocation(entry.path, planDir) !== 'plan-dir') continue;
+    movedFrom.set(planArchivePath(entry.path, planDir), entry.path);
+  }
+  const changed = [];
+  for (const entry of entries) {
+    if (entry.status === 'D' || planCloseoutLocation(entry.path, planDir) === null) continue;
+    if (entry.status === 'A') {
+      const from = movedFrom.get(entry.path);
+      changed.push(
+        from === undefined
+          ? { path: entry.path, changeKind: 'added', basePath: null }
+          : { path: entry.path, changeKind: 'moved', basePath: from },
+      );
+    } else {
+      changed.push({ path: entry.path, changeKind: 'modified', basePath: entry.path });
+    }
+  }
+  const byPath = (left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
+  if (associatedPlan === null) return changed.sort(byPath);
+  const archivePath = planArchivePath(associatedPlan, planDir);
+  const covering =
+    changed.find((candidate) => candidate.path === associatedPlan) ??
+    changed.find((candidate) => archivePath !== null && candidate.path === archivePath);
+  const rest = changed.filter((candidate) => candidate !== covering).sort(byPath);
+  if (covering !== undefined) return [covering, ...rest];
+  const deleted = entries.some((entry) => entry.status === 'D' && entry.path === associatedPlan);
+  return [
+    {
+      path: associatedPlan,
+      changeKind: deleted ? 'deleted' : 'unchanged',
+      basePath: associatedPlan,
+      fallbackPath: archivePath,
+    },
+    ...rest,
+  ];
+}
+
+function planCloseoutEntry(path, changeKind, location, textTrusted, extra = {}) {
+  return {
+    path,
+    changeKind,
+    status: null,
+    location,
+    workflow: null,
+    completionRecord: false,
+    openCriteria: 0,
+    criteriaTruncated: false,
+    postMergeCriteria: [],
+    textWithheld: !textTrusted,
+    skipped: false,
+    skipReason: null,
+    reasons: [],
+    ...extra,
+  };
+}
+
+// The skip rule over a readable head version; null when the plan is judged.
+function planCloseoutSkip(candidate, location, headClass, base) {
+  if (base?.state === 'unreadable' || base?.state === 'oversized') return null;
+  const baseClass = base?.state === 'text' ? classifyPlanText(base.text) : null;
+  if (
+    location === 'archive' &&
+    candidate.basePath === candidate.path &&
+    headClass.status === 'implemented' &&
+    baseClass?.status === 'implemented'
+  ) {
+    return 'archived-implemented';
+  }
+  const name = candidate.path.slice(candidate.path.lastIndexOf('/') + 1);
+  // Only a readable merge-base version proves a note predates the pull request: an added undated
+  // file without a status line is judged, so a new plan cannot pass as a note.
+  if (
+    headClass.statusReason === 'missing' &&
+    baseClass?.statusReason === 'missing' &&
+    !PLAN_CLOSEOUT_DATED_NAME.test(name)
+  ) {
+    return 'non-plan-note';
+  }
+  return null;
+}
+
+// One judged candidate from its head and merge-base reads (`base` null without a base version).
+function judgePlanCloseout(candidate, head, base, planDir, textTrusted) {
+  const location = planCloseoutLocation(candidate.path, planDir);
+  const plan = planCloseoutEntry(candidate.path, candidate.changeKind, location, textTrusted);
+  const reasons = new Set();
+  for (const read of [head, base]) {
+    if (read?.state === 'unreadable') reasons.add('unreadable');
+    if (read?.state === 'oversized') reasons.add('oversized');
+  }
+  if (head.state === 'text') {
+    const headClass = classifyPlanText(head.text);
+    plan.status = headClass.status;
+    plan.workflow = planForgeFields(head.text).workflow;
+    plan.completionRecord =
+      planSectionsByMeaning(head.text, 'Build completion').length > 0 ||
+      planSectionsByMeaning(head.text, 'Test results').length > 0;
+    plan.skipReason = planCloseoutSkip(candidate, location, headClass, base);
+    if (plan.skipReason !== null) {
+      plan.skipped = true;
+      return plan;
+    }
+    if (plan.status === 'open') reasons.add('status-open');
+    if (plan.status === 'unclear') reasons.add('status-unclear');
+    if (location !== 'archive') reasons.add('not-archived');
+    if (!plan.completionRecord && !PLAN_CLOSEOUT_RECORDLESS_WORKFLOWS.includes(plan.workflow)) {
+      reasons.add('no-completion-record');
+    }
+    const extracted = extractPlanAcceptanceCriteria(
+      head.text,
+      ACCEPTANCE_SOURCE_BOUNDS.planCloseoutCriteria,
+      { details: true },
+    );
+    plan.criteriaTruncated = extracted.truncated;
+    for (const [index, detail] of extracted.details.entries()) {
+      if (detail.checked) continue;
+      plan.openCriteria += 1;
+      if (!detail.declaredPostMerge) continue;
+      const criterion = extracted.criteria[index];
+      plan.postMergeCriteria.push({
+        key8: criterion.key8,
+        text: textTrusted ? criterion.displayText : null,
+        verifier: textTrusted ? detail.verifier : null,
+        truncated: criterion.displayTruncated || detail.verifierTruncated,
+      });
+    }
+  }
+  plan.reasons = [...reasons].sort();
+  return plan;
+}
+
+async function executePlanCloseoutCheck(input, options) {
+  if (typeof options?.runner !== 'function') {
+    fail('INVALID_PAYLOAD', 'plan-closeout-check requires an injected process runner');
+  }
+  const { range, planDir, textTrusted, associatedPlan } = validatePlanCloseoutInput(input);
+  const deps = { runner: options.runner };
+  let listing;
+  try {
+    listing = await planCloseoutListing(range, deps);
+  } catch (error) {
+    throw trackerGitError(error, 'listing');
+  }
+  const result = {
+    baseCommit: listing.baseCommit,
+    mergeBase: listing.mergeBase,
+    planOnly: false,
+    truncated: false,
+    candidateCount: 0,
+    plans: [],
+  };
+  if (listing.entries.every((entry) => entry.path.startsWith(`${planDir}/`))) {
+    return { ...result, planOnly: true };
+  }
+
+  const candidates = planCloseoutCandidates(listing.entries, planDir, associatedPlan);
+  result.candidateCount = candidates.length;
+  result.truncated = candidates.length > PLAN_CLOSEOUT_CANDIDATES;
+  const sortedPaths = candidates.map((candidate) => candidate.path).sort();
+  const kept = candidates.slice(0, PLAN_CLOSEOUT_CANDIDATES);
+
+  // Every read of every kept, reportable candidate in one sized batch; `slots` maps each candidate
+  // to its request indices.
+  const requests = [];
+  const request = (side, path) => {
+    if (path === null || path === undefined) return null;
+    requests.push({ side, path });
+    return requests.length - 1;
+  };
+  const slots = kept.map((candidate) => {
+    if (!planCloseoutPathSafe(candidate.path)) return null;
+    return {
+      head: candidate.changeKind === 'deleted' ? null : request('head', candidate.path),
+      base: request('base', candidate.basePath),
+      fallbackHead: request('head', candidate.fallbackPath),
+      fallbackBase: request('base', candidate.fallbackPath),
+    };
+  });
+  let reads = [];
+  try {
+    reads = await readPlanBlobs(
+      {
+        cwd: range.cwd,
+        headSha: range.headSha,
+        mergeBase: listing.mergeBase,
+        maxBytes: ACCEPTANCE_SOURCE_BOUNDS.planBytes,
+        paths: requests,
+      },
+      deps,
+    );
+  } catch (error) {
+    throw trackerGitError(error, 'read');
+  }
+  const readAt = (index) => (index === null ? null : reads[index]);
+
+  for (const [index, candidate] of kept.entries()) {
+    const slot = slots[index];
+    if (slot === null) {
+      result.plans.push(
+        planCloseoutEntry(null, candidate.changeKind, null, textTrusted, {
+          ordinal: sortedPaths.indexOf(candidate.path) + 1,
+          reasons: ['unsafe-path'],
+        }),
+      );
+      continue;
+    }
+    const head = readAt(slot.head);
+    // An associated plan absent at the head is looked for at its archive path before it is
+    // reported: a plan the diff deletes without one is `deleted`, any other is `unreadable`.
+    const missing = head === null || (head.state === 'unreadable' && head.missing === true);
+    const fallback = readAt(slot.fallbackHead);
+    if (missing && fallback !== null && !(fallback.state === 'unreadable' && fallback.missing)) {
+      const archived = { ...candidate, path: candidate.fallbackPath, changeKind: 'unchanged' };
+      archived.basePath = candidate.fallbackPath;
+      result.plans.push(
+        judgePlanCloseout(archived, fallback, readAt(slot.fallbackBase), planDir, textTrusted),
+      );
+      continue;
+    }
+    if (candidate.changeKind === 'deleted') {
+      const location = planCloseoutLocation(candidate.path, planDir);
+      result.plans.push(
+        planCloseoutEntry(candidate.path, 'deleted', location, textTrusted, {
+          reasons: ['deleted'],
+        }),
+      );
+      continue;
+    }
+    // A modified or moved plan exists at the merge base by its diff entry, so a base read that finds
+    // no object there is a failed read, never "no base version".
+    let base = readAt(slot.base);
+    if (
+      base?.state === 'absent' &&
+      (candidate.changeKind === 'modified' || candidate.changeKind === 'moved')
+    ) {
+      base = { ...base, state: 'unreadable' };
+    }
+    result.plans.push(judgePlanCloseout(candidate, head, base, planDir, textTrusted));
+  }
+  return result;
 }
 
 // The author's collaborator permission as the forge states it (`none` when the forge knows no such
