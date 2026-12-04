@@ -40,12 +40,12 @@ run returns `ABORT: RUN_NOT_OPEN`), never fall back to the behaviour without the
    `decision-classify`. A declined or failed spawn, malformed output, or an error envelope
    (`INVALID_SCORE`, `ESCAPE_SCORED`) gets one retry with the problem named. A second failure is
    a `scoring-failure` blocker. Never score inline.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `scored-decisions/score` (`shared/model-selection.md`).
 4. **Break a tie.** On the outcome `tie`, spawn one read-only re-score leaf that receives only the
    tied options. Classify again with its scores as `tieScores`. On `DUPLICATE_RESCORE`, retry once
    with the conflict named. A second duplicate is a `duplicate-rescore` blocker.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `scored-decisions/tie-rescore` (`shared/model-selection.md`).
 5. **Floor and stop.** An outcome `blocker` (`floor`: a winner at or below 2 in either round;
    `stop-option`: the winner is the row's stop option; `decision-cap`) records that blocker.

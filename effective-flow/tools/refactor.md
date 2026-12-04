@@ -658,7 +658,10 @@ the plan passes the gate:
    - Big Picture: benefit clear
    - Behavior invariance: every change justified
 7. Present the plan with scorecard.
-8. Derive the explicit completion condition from the measurable acceptance criteria (see "Goal-driven completion control"); it covers phases 2–6. The completion condition includes behavior invariance: the baseline collected in Phase 2 must remain unchanged.
+8. Derive the explicit completion condition from the measurable acceptance criteria (see "Goal-driven completion control"), without declared post-merge criteria; it covers phases 2–6. The completion condition includes behavior invariance: the baseline collected in Phase 2 must remain unchanged.
+
+**Load on demand:** Read `shared/post-merge-criteria.md`, when an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived.
+
 9. Obtain approval.
 
 Ask the user: **Refactoring plan approved?**
@@ -700,13 +703,13 @@ post-validation); each write-capable boundary revalidates it and roots every ope
 Start in parallel:
 
 1. `effective-flow-code-validator`
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `refactor/baseline-checks` (`shared/model-selection.md`).
    - TypeScript errors
    - lint errors
    - build status
 2. `effective-flow-test-writer`
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `refactor/baseline-tests` (`shared/model-selection.md`).
    - run all existing tests and document the result
    - do not write new tests in this phase
@@ -715,7 +718,7 @@ Start in parallel:
 
 Under `Validation: targeted` (`caller-owned-commit`) both runs cover only the targeted scope.
 Document the baseline for the later comparison. Mark each check the approved acceptance criteria
-require for that comparison. A capacity refusal first takes **Capacity pause**, bound as
+require for that comparison; a declared post-merge criterion requires none. A capacity refusal first takes **Capacity pause**, bound as
 `refactor-baseline`, before any terminal transition. A required check that cannot be established
 is a controlled stop before Phase 3: report it, reserve no pilot record, and move an owned worktree to `aborted`. A
 reproducible pre-existing failure of one blocks nothing while its exact result stays comparable,
@@ -796,8 +799,8 @@ eligibility is never evaluated again.
 1. Start the appropriate implementer skill. The Quality selector is the default; the Fast reference
    serves only the first attempted spawn of a packet whose envelope selects `fast`, and `fastAttemptConsumed`
    is set immediately before that call. The `Tier` line below binds each Quality selector; a Fast reference takes only its own values (portable: the `Fast tier` line):
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
-   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `execution-profiles`).
+   Tier `deep-fast`: Claude Code Agent tool `model: opus`, `effort: medium`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `execution-profiles`).
    Model selection site: `refactor/initial-implementation` (`shared/model-selection.md`).
    - Frontend: `Use the effective-flow-ui-implementer skill for this phase.` Fast: `effective-flow-ui-implementer` at the Fast tier.
    - Backend/CLI: `Use the effective-flow-nodejs-implementer skill for this phase.` Fast: `effective-flow-nodejs-implementer` at the Fast tier.
@@ -848,7 +851,7 @@ surface prevents completion under the blocking rule of the detail contract.
    CI path goes to `effective-flow-generic-product-reviewer` with its reduced-depth notice, under an
    explicit bounded implementation full-pass assignment from `effective-flow refactor`; supply only the
    floor-hit tooling/CI path list and each path's confirmed route.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `refactor/review` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/review-depth.md`, when Phase 4 aggregates review findings for the incorporation pass.
@@ -889,10 +892,10 @@ surface prevents completion under the blocking rule of the detail contract.
 Render the diff baseline, then start in parallel:
 
 1. `effective-flow-code-validator` with the path list per "Diff baseline"
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `refactor/post-validation-checks` (`shared/model-selection.md`).
 2. `effective-flow-test-writer`
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `refactor/post-validation-tests` (`shared/model-selection.md`).
    - runs all existing tests again, or the targeted scope under `Validation: targeted`
    - writes no new tests
@@ -926,7 +929,7 @@ repeat. An incident the run survives leaves the status to the comparison.
 3. If regressions are found:
    - inform the user
    - back to Phase 3, then phases 4, 5 and 6 again – per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the baseline is still not reached afterwards, instead of repeating indefinitely
-   - each Phase 3 pass of this loop is a new correction through the routed Quality implementer from the retained diff and the observed regression delta, inside the approved scope
+   - each Phase 3 pass of this loop is a new correction through the routed Quality implementer from the retained diff and the observed regression delta, inside the approved scope; a packet's second counted failure runs on `deep` per the `model-tiers` escalation rule, and the completion summary reports the escalation count with reasons
 4. If no regressions:
    - finalize external review state from the latest provisional review only:
      - use the session ID as the stable finalization marker for this workflow run; in a generated report, include it after the reviewer or phase in the existing `Source review` field, for example `Phase 4 (run <SESSION_ID>)`
@@ -948,6 +951,7 @@ repeat. An incident the run survives leaves the status to the comparison.
    - finalize a reserved pilot record per "Pilot record" above
    - summarize what was refactored and state the worktree-record exit self-check result; for an active delivery/worktree mode, additionally name the delivery branch, the final checkout state and the result of the completion action (PR URL, merge or retained branch)
    - confirm that the behavior stayed unchanged
+   - list pending declared post-merge criteria, each with its verifier
    - emit the next-step block per `next-steps` as the last element of the report
 
 ## Pre-commit gate

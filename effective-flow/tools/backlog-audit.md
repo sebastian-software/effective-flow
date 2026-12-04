@@ -232,7 +232,7 @@ repository path, with a line where useful, for every claim. It returns `DONE` or
    the forge does not state other users' permission, so their items are flagged as unknown.
 2. Apply the runtime guard to `inventory.architectureSummaryPath`, then start one read-only leaf
    with the architecture-context brief, naming that path as its new file.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `backlog-audit/architecture-context` (`shared/model-selection.md`).
 3. Call `bounds-check` with `{runtimeStateRoot, inventoryFile, architectureSummaryPath}`. A stopped
    result is the same bound stop; the helper has already removed the snapshot.
@@ -277,7 +277,7 @@ never redefines a scale.
    still runs: record "deep tier not honored", with the actual model where the host exposes it, for
    the report header and the chat summary, and record every panel member as
    `{member, skipped: "host-forced-model"}`; no panel member starts.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `backlog-audit/assessment` (`shared/model-selection.md`).
 2. Call `verdicts-validate` with `{cwd, inventoryFile, primary, architectureSummaryPath}`. On
    `VERDICTS_INVALID`, retry the leaf once with `details.problems`; a second failure follows the
@@ -329,16 +329,16 @@ summary from the same data.
    no generation attribution; each leaf returns JSON only.
    - Epic: `{title, intro?, summary?}` for a new epic, `title` one line; `{summary?}` for a bound
      one. Its text holds no task-list line (`- [ ]`), since those are the epic's members.
-     Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+     Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
      Model selection site: `backlog-audit/epic-draft` (`shared/model-selection.md`).
    - Split, per `oversized` issue with a split outline, no active decomposition and no current,
      unresolved split marker, and only when `inventory.capabilities.decompose` is `true`:
      `{item, body}`, a split proposal for `effective-flow plan-issue` built from the outline.
-     Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+     Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
      Model selection site: `backlog-audit/split-draft` (`shared/model-selection.md`).
    - Obsolete, per `obsolete-architecture` issue: `{item, body}`, a rationale comment naming the
      cited files, or saying the user decided it without citations; the issue stays open.
-     Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+     Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
      Model selection site: `backlog-audit/obsolete-draft` (`shared/model-selection.md`).
 
 ## Phase 7: Write set and gates

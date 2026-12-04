@@ -108,6 +108,9 @@ that condition through independent instances (the validator, the routed reviewer
 self-assessment, and it bounds its correction rounds: if the condition still does not hold, it
 escalates to you instead of looping on.
 
+An acceptance criterion declared `Post-merge (<verifier>):` is not part of the condition; it is
+listed as pending.
+
 Effective Flow never hands the remaining phases to a harness-native autonomous mode; the regular
 approval gates of each workflow always apply.
 

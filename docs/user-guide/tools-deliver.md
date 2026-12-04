@@ -2,7 +2,8 @@
 
 This group brings finished changes into the repository and all the way to the merge. `deliver`
 turns a confirmed selection of current-session local changes into coherent commits on a fresh
-branch and opens a pull request. The narrower tools keep strict boundaries: `commit` consumes only
+branch and opens a pull request, or merges them into a local base branch when
+[local completion](#local-merge-completion) applies. The narrower tools keep strict boundaries: `commit` consumes only
 an already staged diff, while `pr` consumes only commits on an already prepared branch.
 `merge-gate` then drives the pull request to merge-readiness and, if allowed, merges it.
 
@@ -19,8 +20,10 @@ by `/effective-flow iterate`. The one thing it has verified locally – a merge 
 ## `/effective-flow deliver`
 
 **Purpose:** Delivers an exact, user-confirmed selection of local changes as one or more coherent
-commits on a fresh delivery branch, then opens a pull request without changing the source checkout
-or its index. The one exception is an upstream fast-forward that you confirm before selection.
+commits on a fresh delivery branch, then opens a pull request, or merges them into the local base
+branch on the [local completion path](#local-merge-completion), without changing the source checkout
+or its index. The exceptions are an upstream fast-forward that you confirm before selection and, on
+the local path, the alignment of a source checkout that has the base checked out.
 
 **When to use:** After work was completed locally and the relevant files are not yet all staged or
 committed, especially when the checkout also contains unrelated changes. Use `commit` instead when
@@ -129,7 +132,9 @@ counts, and a record that another run still holds is reported and left alone.
   setup. It reruns the [publication-path check](#when-the-pull-request-cannot-target-the-delivery-branch)
   for the recorded branch, the repository validation, the exact-diff reconcile against the recorded
   progress, and the source comparisons against a fresh snapshot, then commits only the remaining groups from the
-  first uncommitted one and continues with the pull request and report as usual. Base branch and
+  first uncommitted one and continues with the pull request and report as usual. A delivery that
+  recorded the [local path](#local-merge-completion) instead reruns that path's checks and ends in
+  the local merge. Base branch and
   languages come from the recorded progress. A commit that was created but never recorded, for
   example after a helper failure, is accepted once the same proofs hold. A group that a failing commit
   hook left staged is unstaged by the resume itself while it holds the worktree's Git index lock,
@@ -163,7 +168,8 @@ counts, and a record that another run still holds is reported and left alone.
   (256 KiB), the delivery shows this notice once and continues unchanged. If it fails later, it can
   only be released.
 
-These two questions are the only routine approvals `deliver` adds. Selection approval is not asked
+These two questions are the only routine approvals `deliver` adds, besides the
+[base-moved question](#local-merge-completion) of the local path. Selection approval is not asked
 again, and a resumed run reports its model evidence as observed, with no claim of its own.
 
 **Isolation and result:** `deliver` refreshes `delivery.baseBranch` and creates a collision-safe
@@ -172,17 +178,77 @@ confirmed states are transferred, and any conflict with newer base content stops
 overwriting it. From the moment `deliver` records its evidence, the dirty, detached, base-branch, or
 harness-managed source checkout remains the immutable source of evidence: `deliver` never switches,
 stages, commits in, or removes it. The only earlier write is an upstream fast-forward you
-confirmed.
+confirmed; the one later exception is the local path's alignment below.
 
 After every group is a verified commit and the delivery checkout is clean, `deliver` removes only
 its verified clean worktree, retains the local branch, and hands the exact branch, base, and head
-commit to `pr`. The invocation itself is an affirmative request for a pull request, so `deliver`
-does not inherit a different `delivery.completion`; when the configured value differs, the result
-reports both values without changing the configuration. Updating an existing pull request belongs
+commit to `pr`. Outside the [local path](#local-merge-completion), the invocation itself is an
+affirmative request for a pull request, so `deliver` does not inherit a different
+`delivery.completion`; when the configured value differs, the result reports both values without
+changing the configuration. Updating an existing pull request belongs
 to `/effective-flow iterate`, not this fresh-branch workflow.
 
 Once `pr` opens the pull request, the closing block recommends `/effective-flow merge-gate <PR>`
 first and `/effective-flow review <PR>` as the second option.
+
+#### Local merge completion
+
+When `delivery.completion` is `merge` and the configured `delivery.baseBranch` resolves as a local
+branch, `deliver` merges the verified commits into that branch instead of opening a pull request.
+The base resolves locally when the repository has no remote of that name, or when the value is a bare
+local branch name. This is how a [Fully local](./tools-setup.md#profile-mode) project, which has no
+GitHub or Forgejo remote, delivers. Selection, grouping, the isolated worktree, validation and the
+per-group commits run as above. Every other configuration, including `pr`, an unset completion and a
+base that names a configured remote, keeps the pull-request path unchanged.
+
+A project that already has `merge` with a local base branch and also has an `origin` remote changes
+behaviour with this path: `deliver` used to open a pull request there and now merges locally. Set
+`delivery.completion` to `pr` (and a remote base) to keep pull requests for that project; see
+[Configuration](./configuration.md#block-delivery).
+
+- **No forge and nothing pushed.** The local path skips the provider question, the
+  [publication-path check](#when-the-pull-request-cannot-target-the-delivery-branch) and every
+  forge call, so it needs no forge authentication. It pushes nothing, even when the base branch has
+  an upstream, and the final report says so.
+- **Where it works.** The base branch moves only from the checkout that has it checked out, or when
+  no checkout has it. When the base is checked out in a different worktree, or a rebase or bisect in
+  any worktree uses it, `deliver` stops before it creates anything, or later before it moves the
+  base, names that worktree's path, keeps the delivery branch and writes nothing to that worktree;
+  run `deliver` again from the checkout that has the base. A tag, a raw commit ID or another value
+  that is not a real local branch stops as well, and never falls back to a pull request.
+- **A source checkout on the base.** The base is updated by a fast-forward, guarded against a
+  concurrent move. When your source checkout has the base checked out, `deliver` then aligns it:
+  your `HEAD` becomes the delivered head and the selected paths match it in the index and working
+  tree (a selected `staged` state keeps its unstaged remainder, so the working tree does not match
+  there), while every other staged, unstaged, untracked and ignored change stays exactly as it was.
+  This is the one write to the source checkout after the evidence capture. A split or sparse index,
+  an unfinished merge, cherry-pick, revert or `am` in the source checkout, a held `index.lock`, or a
+  selected file that changed since the confirmation stops the run before the base moves.
+- **When the base moved meanwhile.** A base that moved forward since the delivery branch was
+  created stops the run without a question when its new changes touch the delivered paths, or, with
+  your source on the base, when that happened within the same run. Otherwise `deliver` asks **Stop
+  and keep branch** or **Create a merge commit**; no answer stops. A merge commit is built in the
+  delivery worktree, the validation runs again on the merged tree, and only then does the base
+  move. A base that was rewound or rewritten stops.
+- **Hooks.** The ref update and the merge commit run with hooks disabled. The report names the
+  skipped checkout, merge and reference-transaction hooks.
+- **Cleanup.** After the base moved, `deliver` removes the delivery worktree and deletes the
+  delivery branch, only because its tip is proven to be in the base. If that proof refuses the
+  deletion (`BRANCH_RETAINED`), the branch stays, the report says why, and the merge stands.
+- **Stops keep your work.** Every stop reports a stable reason and the retained delivery branch,
+  and nothing is stashed, reset, switched or forced. A delivery that stopped after its commits stays
+  [resumable or releasable](#resuming-or-releasing-a-failed-delivery); a resume asks the base-moved
+  question again and fails closed when the configuration, base or checks no longer match the
+  record. A progress record without a `completion` key, written before this path existed, counts as
+  a pull-request delivery and resumes normally; a delivery recorded by this version carries the key
+  and cannot be resumed by an older installed version. If validation of a merge commit left the
+  delivery worktree dirty, the run stops without restoring it and the record is `failed`: discard
+  the validation output and switch the delivery worktree back to its branch yourself before a later
+  run can resume or release it.
+
+The report names the base branch, whether it was a fast-forward or a merge commit, and the new base
+commit instead of a pull-request URL. The closing block recommends `/effective-flow open-plans`, or
+`/effective-flow deliver` again after a stop.
 
 #### When your branch is behind its upstream
 
@@ -242,7 +308,7 @@ worktree.
 
 #### When the pull request cannot target the delivery branch
 
-`deliver` promises a pull request, and `pr` opens one through the provider helper, which names
+On the pull-request path, `deliver` promises a pull request, and `pr` opens one through the provider helper, which names
 the head and the base branch explicitly, or, after your consent on T3 Code, through a publication
 thread (below). Before it changes anything, `deliver` checks that this
 path can work, and stops early when it cannot. It checks at two points:
@@ -631,6 +697,16 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    run keeps waiting and the report names the reason. Marking ready edits the title to drop the
    prefix, and the merge happens only after the forge itself reports the pull request mergeable.
 
+   **Plan close-out.** Before merging, every run outside hidden mode checks that every plan the pull
+   request changes is closed out: marked implemented, moved to `<plan.dir>/archive/` and, unless it
+   is a bugfix or refactoring plan, carrying a completion record. It reads the diff against the
+   merge base locally through `plan-closeout-check` and changes no plan. A pull request that touches
+   only plans passes. For a plan that is not closed out an interactive run asks `plan-closeout` with
+   `Merge anyway` or `Stop`; a non-interactive run cannot ask and does not merge. Open acceptance
+   criteria never block the merge. Declared post-merge criteria, `Post-merge (<verifier>):` (German
+   `Nach dem Merge (<Prüfer>):`), count among a plan's open criteria in the report, and after a merge
+   the report lists them as pending.
+
 5. **Linked-issue observation, completion assessment, and the offered transition** – after a
    confirmed merge, validates the pull request's lifecycle receipt, read through the tracker
    helper's `pr-read` rather than from a copied body, and gives tracker automation one fixed
@@ -755,7 +831,7 @@ may create one anonymous period observation. It counts actual CI-repair delegati
 reviewer implementation delegations, and conflict-resolution attempts, then records the closed
 `merge|report` mode, terminal outcome, harness family, install kind (native or portable), and
 required-check summary. This includes a gate run under T3 Code, whose observation is kept across the
-wait suspensions and recorded once when the gate run ends. Pending
+wait suspensions, and a gate run handed up to the top-level thread, and recorded once when the gate run ends. Pending
 waits, ordinary rounds, keyword-less resumes, and Phase-4 returns without implementation are not
 corrections.
 

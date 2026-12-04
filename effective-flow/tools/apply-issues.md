@@ -791,7 +791,7 @@ Do not expose internal tracking IDs or session details in comments.
 ### Phase 3: Analysis & classification (in parallel per work item)
 
 Start an analysis sub-agent in parallel for **each work item**. These sub-agents implement nothing and change no files — they only analyze.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `apply-issues/issue-analysis` (`shared/model-selection.md`).
 
 Each analysis sub-agent receives the issue body **and the issue comments** and the task to investigate the codebase and deliver a structured result:
@@ -902,7 +902,7 @@ Issues with the same target PR run sequentially so that new commits are created 
 
 1. **Immediately before delegation**, apply the started transition from "Issue implementation lifecycle" exactly once. On the forge add `effective-flow-issue-in-progress`; on an external target freshly list states, validate or gatedly confirm `tracker.externalStartedState`, and make the native transition. Preserve terminal or later-active states. A missing, stale, ambiguous, non-writable, or unconfirmable external state stops this item before code; a transition error likewise delegates nothing.
 2. Delegate to the target skill determined in Phase 3 and pass along the prompt suggestion as the task description:
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `apply-issues/issue-delegation` (`shared/model-selection.md`).
    - Feature: `Use the skill effective-flow build for this issue.`
    - Bugfix: `Use the skill effective-flow fix for this issue.`
@@ -1001,6 +1001,7 @@ Report to the user:
 - created PRs with URL
 - skipped issues (`effective-flow-needs-planning`) with the reason each one was not implementable
 - container entries retained for post-merge reconciliation, if containers were processed
+- the sum of the delegated runs' `deep-fast` → `deep` escalation counts with reasons (`model-tiers`)
 - on T3 Code, each pull-request link that failed, or was not made because the target PR is not
   open or not of this repository, in one line, which does not fail the run
 

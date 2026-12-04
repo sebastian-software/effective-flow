@@ -52,6 +52,8 @@ export const PILOT_MEASUREMENT_OPERATIONS = Object.freeze([
   'reconcile-temporary',
   'list-reservations',
   'abandon-reservation',
+  'list-observations',
+  'abandon-observation',
   'begin-review',
   'aggregate',
   'evaluate',
@@ -145,18 +147,42 @@ const ERROR_MESSAGES = Object.freeze({
 
 const OWNER = Object.freeze({ schema: 1, owner: 'effective-flow-model-tiering-pilot' });
 // Schemas of the current protocol's evidence. A generation bound to a prior protocol keeps the
-// LEGACY_* shapes: its state has no qualification snapshot, its records no `installKind`,
-// `overlapped` or `modelCompliance`, its reservations no transient owner or overlap fields, and its
-// observations and timing receipts none of the 1.3.0 fields.
+// evidence shape of its protocol (EVIDENCE_SHAPES): a 1.1.0 or 1.2.0 generation the legacy shapes,
+// whose state has no qualification snapshot, whose records have no `installKind`, `overlapped` or
+// `modelCompliance`, whose reservations have no transient owner or overlap fields, and whose
+// observations and timing receipts have none of the 1.3.0 fields; a 1.3.0 generation the current
+// shapes except that its final packets carry no `tierEscalation` (record schema 3).
 const STATE_SCHEMA = 2;
-const RECORD_SCHEMA = 3;
+const RECORD_SCHEMA = 4;
 const TRACE_SCHEMA = 1;
 const OBSERVATION_SCHEMA = 2;
 const TIMING_SCHEMA = 2;
-const LEGACY_STATE_SCHEMA = 1;
-const LEGACY_RECORD_SCHEMA = 2;
-const LEGACY_OBSERVATION_SCHEMA = 1;
-const LEGACY_TIMING_SCHEMA = 1;
+const EVIDENCE_SHAPES = Object.freeze({
+  current: Object.freeze({
+    legacy: false,
+    tierEscalation: true,
+    state: STATE_SCHEMA,
+    record: RECORD_SCHEMA,
+    observation: OBSERVATION_SCHEMA,
+    timing: TIMING_SCHEMA,
+  }),
+  '1.3.0': Object.freeze({
+    legacy: false,
+    tierEscalation: false,
+    state: 2,
+    record: 3,
+    observation: 2,
+    timing: 2,
+  }),
+  legacy: Object.freeze({
+    legacy: true,
+    tierEscalation: false,
+    state: 1,
+    record: 2,
+    observation: 1,
+    timing: 1,
+  }),
+});
 const QUALIFICATION_MAX_BYTES = 64 * 1024;
 const HOST_VERSION = /^(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})$/;
 const PROBE_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
@@ -193,22 +219,45 @@ const PROTOCOL_PARAMETERS_CHANGED = 'protocol-parameters-changed';
 // by importing src/scripts/pilot-measurement-protocol.mjs at a release tag and reading
 // PILOT_MEASUREMENT_PROTOCOL_DIGEST: 1.1.0 shipped in releases 1.66.0 through 1.67.1 (the
 // Quality-mapping identity changed after it), 1.2.0 in releases 1.68.0 through 1.76.0 (the
-// baseline, cohort, workflow, and record parameters changed after it).
+// baseline, cohort, workflow, and record parameters changed after it), 1.3.0 in releases 1.77.0
+// through 1.85.0 (the Quality-mapping identity changed after it: Quality implementers moved to
+// `deep-fast` and the Codex mappings changed).
 const PRIOR_PROTOCOLS = new Map([
   [
     'sha256:18ff022103e4ff0f5d5aebb492f58e738fdabbbfe367f6594b8dad2c80f15e3d',
-    Object.freeze({ version: '1.1.0', reason: QUALITY_MAPPING_CHANGED }),
+    Object.freeze({
+      version: '1.1.0',
+      reason: QUALITY_MAPPING_CHANGED,
+      evidence: EVIDENCE_SHAPES.legacy,
+    }),
   ],
   [
     'sha256:a39232140a24ffcfb95f1165cea2343e4593c32dc3594ef81a6d9295505b099c',
-    Object.freeze({ version: '1.2.0', reason: PROTOCOL_PARAMETERS_CHANGED }),
+    Object.freeze({
+      version: '1.2.0',
+      reason: PROTOCOL_PARAMETERS_CHANGED,
+      evidence: EVIDENCE_SHAPES.legacy,
+    }),
+  ],
+  [
+    'sha256:63833dd552183f5d3464c66f99466366915300bd810c9f6a5025a455c0028cc6',
+    Object.freeze({
+      version: '1.3.0',
+      reason: QUALITY_MAPPING_CHANGED,
+      evidence: EVIDENCE_SHAPES['1.3.0'],
+    }),
   ],
 ]);
 function priorProtocol(digest) {
   return PRIOR_PROTOCOLS.get(digest) ?? null;
 }
-function isLegacyDigest(digest) {
+function isPriorDigest(digest) {
   return PRIOR_PROTOCOLS.has(digest);
+}
+// The evidence shape a generation bound to `digest` stores; every digest that is no prior protocol
+// gets the current shape, whose digest equality each validator checks on its own.
+function evidenceShape(digest) {
+  return priorProtocol(digest)?.evidence ?? EVIDENCE_SHAPES.current;
 }
 // Every suspension reason the protocol defines, plus the migrations', may leave a transition marker
 // behind, and each of them bypasses the raw-capacity check so a suspension can still be written at
@@ -1523,8 +1572,9 @@ const LEGACY_STATE_FIELDS = Object.freeze([
 // `previousProtocol` also admits a state bound to a prior protocol in PRIOR_PROTOCOLS, in that
 // protocol's shape; every other protocol identity stays UNSAFE_STORAGE.
 function validatePersistedState(state, generationId, { previousProtocol = false } = {}) {
-  const prior = isObject(state) ? priorProtocol(state.protocolDigest) : null;
-  const legacy = previousProtocol && prior !== null;
+  const prior = previousProtocol && isObject(state) ? priorProtocol(state.protocolDigest) : null;
+  const shape = prior?.evidence ?? EVIDENCE_SHAPES.current;
+  const legacy = shape.legacy;
   exactObject(
     state,
     legacy ? LEGACY_STATE_FIELDS : [...LEGACY_STATE_FIELDS, 'harnessQualification'],
@@ -1537,10 +1587,10 @@ function validatePersistedState(state, generationId, { previousProtocol = false 
     }
   }
   if (
-    state.schema !== (legacy ? LEGACY_STATE_SCHEMA : STATE_SCHEMA) ||
+    state.schema !== shape.state ||
     state.kind !== 'pilot-generation-state' ||
     state.generationId !== generationId ||
-    !(legacy
+    !(prior !== null
       ? state.protocolVersion === prior.version
       : state.protocolVersion === PILOT_MEASUREMENT_PROTOCOL_VERSION &&
         state.protocolDigest === PILOT_MEASUREMENT_PROTOCOL_DIGEST) ||
@@ -1970,14 +2020,17 @@ async function reservationOwner(deps) {
 // evidence is otherwise sound. Only its owning run can finalize or reconcile a reservation
 // (reconcile-record needs that run's workflow capability); a later cleanup session abandons a
 // crashed run's reservation through abandon-reservation once its owner is proven gone or it is
-// stale. An orphaned gate observation stays busy until the generation is discarded.
+// stale. A later cleanup session removes an orphaned gate observation through abandon-observation
+// once it is older than 24 hours and no wisdom file names it; discarding the generation is the
+// last resort.
 function evidenceBusy(evidence) {
   return busyCause(evidence) !== null;
 }
 
 // The busy cause: `open-reservations` while a workflow reservation or packet timing is open, and
 // `open-observations` while only gate observations are, such as one a `merge-gate` run keeps open
-// across `SUSPENDED host-pr-watch` re-dispatches until that run finalizes it.
+// across `SUSPENDED host-pr-watch` and `SUSPENDED deferred-gate` re-dispatches until that run
+// finalizes it.
 function busyCause(evidence) {
   if (evidence.invalidMembers.length > 0 || evidence.orphanTemporaries.length > 0) return null;
   if (evidence.incompleteRecords.length > 0 || evidence.incompleteTimings.length > 0) {
@@ -2002,7 +2055,7 @@ async function loadState(context, generationId, { previousProtocol = false } = {
     if (error instanceof PilotMeasurementError && error.code === 'PROTOCOL_DRIFT') throw error;
     fail('UNSAFE_STORAGE', { cause: error });
   }
-  if (!isLegacyDigest(state.protocolDigest)) {
+  if (!isPriorDigest(state.protocolDigest)) {
     return { root, state, migrationPending: false };
   }
   if (!previousProtocol) fail('PROTOCOL_DRIFT');
@@ -2030,7 +2083,7 @@ async function previousProtocolMigrationPending(root, state) {
 
 async function storedPreviousProtocolState(root, generationId) {
   const stored = await readJson(path.join(root, 'state.json'), { missing: true });
-  if (!isObject(stored) || !isLegacyDigest(stored.protocolDigest)) return null;
+  if (!isObject(stored) || !isPriorDigest(stored.protocolDigest)) return null;
   try {
     return validatePersistedState(stored, generationId, { previousProtocol: true });
   } catch (error) {
@@ -2040,8 +2093,9 @@ async function storedPreviousProtocolState(root, generationId) {
 
 // One-step migration across a protocol generation boundary. withLock runs it under the lifecycle
 // lock before every locked operation except the review exit; it moves a pending prior-protocol
-// generation to suspended with the reason of its digest (`quality-mapping-changed` for 1.1.0,
-// `protocol-parameters-changed` for 1.2.0) through the marker-guarded suspension write, keeps the stored protocol binding of all its evidence, and is a no-op once that
+// generation to suspended with the reason of its digest (`quality-mapping-changed` for 1.1.0 and
+// 1.3.0, `protocol-parameters-changed` for 1.2.0) through the marker-guarded suspension write, keeps
+// the stored protocol binding of all its evidence, and is a no-op once that
 // state is persisted. A leftover suspension-reason marker is completed first; a leftover suspend or
 // resume marker cannot be adopted, so the migration leaves it in place without failing: the read
 // view already reports the generation suspended, and only review and discard remain.
@@ -2164,7 +2218,7 @@ async function inspectGenerationInitialization(root, generationId) {
         previousProtocol: true,
       });
       // A prior-protocol generation is never adopted as a new baseline.
-      if (isLegacyDigest(state.protocolDigest)) fail('INVALID_STATE');
+      if (isPriorDigest(state.protocolDigest)) fail('INVALID_STATE');
       continue;
     }
     if (
@@ -2386,9 +2440,10 @@ function validateStoredFinalPacket(
   value,
   generationState,
   completionStatus,
-  legacy = false,
+  shape = EVIDENCE_SHAPES.current,
   installKind = undefined,
 ) {
+  const { legacy } = shape;
   const fields = [
     'packetId',
     'selectedProfile',
@@ -2400,7 +2455,9 @@ function validateStoredFinalPacket(
     'costProxy',
     'attempt',
   ];
-  exactObject(value, legacy ? fields : [...fields, 'modelCompliance']);
+  if (!legacy) fields.push('modelCompliance');
+  if (shape.tierEscalation) fields.push('tierEscalation');
+  exactObject(value, fields);
   opaque(value.packetId);
   const attempt = enumValue(value.attempt, PILOT_MEASUREMENT_PROTOCOL.enums.packetAttempts);
   if (!ATTEMPTS_BY_COMPLETION[completionStatus]?.includes(attempt)) fail('INVALID_PAYLOAD');
@@ -2441,13 +2498,17 @@ function validateStoredFinalPacket(
   }
   validateStoredCost(value.costProxy);
   // An abandoned packet keeps the pre-spawn `admission-changed` fallback its receipt proved; it
-  // still has no duration, escalation, or cost.
+  // still has no duration, escalation, tier escalation, or cost.
   const unstartedFallbacks = attempt === 'unknown' ? ['none', 'admission-changed'] : ['none'];
+  const tierEscalation = shape.tierEscalation
+    ? enumValue(value.tierEscalation, PILOT_MEASUREMENT_PROTOCOL.enums.tierEscalations)
+    : 'none';
   if (
     attempt !== 'started' &&
     (value.implementationDuration.status !== 'unavailable' ||
       !unstartedFallbacks.includes(fallback) ||
       escalated ||
+      tierEscalation !== 'none' ||
       value.costProxy.status !== 'unavailable')
   ) {
     fail('INVALID_PAYLOAD');
@@ -2464,9 +2525,10 @@ function assertCorrectionPassUniform(firstReasons) {
 
 // The transient reservation fields: the owning session process as a reservation-salted digest of
 // host name, pid, and pid start time, the reservation time, and the overlap flag. They live only in
-// an open reservation and never reach a terminal record. The shape is fixed by protocol 1.3.0: a
-// helper of every release under that protocol reads the same reservation, so the host binding of
-// the orphan check lives inside the opaque salt (`reservationOwner`) instead of a field of its own.
+// an open reservation and never reach a terminal record. The field set is fixed since protocol
+// 1.3.0 (1.4.0 changed only the record schema number): a helper of every release under one protocol
+// reads the same reservation, so the host binding of the orphan check lives inside the opaque salt
+// (`reservationOwner`) instead of a field of its own.
 const RESERVATION_TRANSIENT_FIELDS = Object.freeze([
   'ownerSalt',
   'ownerDigest',
@@ -2481,7 +2543,8 @@ function validateStoredWorkflow(
   protocolDigest = PILOT_MEASUREMENT_PROTOCOL_DIGEST,
 ) {
   return incompleteStoredValue(() => {
-    const legacy = isLegacyDigest(protocolDigest);
+    const shape = evidenceShape(protocolDigest);
+    const { legacy } = shape;
     const common = [
       'schema',
       'kind',
@@ -2516,7 +2579,7 @@ function validateStoredWorkflow(
         : [...common, ...terminal],
     );
     if (
-      value.schema !== (legacy ? LEGACY_RECORD_SCHEMA : RECORD_SCHEMA) ||
+      value.schema !== shape.record ||
       !['workflow-reservation', 'workflow-record'].includes(value.kind) ||
       value.runId !== runId ||
       value.generationId !== generationId ||
@@ -2566,7 +2629,7 @@ function validateStoredWorkflow(
           packet,
           value.generationState,
           completionStatus,
-          legacy,
+          shape,
           value.installKind,
         );
       }
@@ -2617,7 +2680,7 @@ function validateStoredTiming(value, generationId, runId, packetId, legacy = fal
     if (!legacy) finished.push('modelCompliance');
     exactObject(value, value.status === 'finished' ? [...common, ...finished] : common);
     if (
-      value.schema !== (legacy ? LEGACY_TIMING_SCHEMA : TIMING_SCHEMA) ||
+      value.schema !== (legacy ? EVIDENCE_SHAPES.legacy.timing : TIMING_SCHEMA) ||
       value.kind !== 'packet-timing-receipt' ||
       !['started', 'finished'].includes(value.status) ||
       value.generationId !== generationId ||
@@ -2652,7 +2715,8 @@ function validateStoredObservation(
   protocolDigest = PILOT_MEASUREMENT_PROTOCOL_DIGEST,
 ) {
   return incompleteStoredValue(() => {
-    const legacy = isLegacyDigest(protocolDigest);
+    const shape = evidenceShape(protocolDigest);
+    const { legacy } = shape;
     const common = [
       'schema',
       'kind',
@@ -2681,7 +2745,7 @@ function validateStoredObservation(
           ],
     );
     if (
-      value.schema !== (legacy ? LEGACY_OBSERVATION_SCHEMA : OBSERVATION_SCHEMA) ||
+      value.schema !== shape.observation ||
       !['gate-observation-reservation', 'gate-observation'].includes(value.kind) ||
       value.observationId !== observationId ||
       value.generationId !== generationId ||
@@ -2833,7 +2897,7 @@ async function evidenceInventory(context, generationId, options) {
           generationId,
           timingMatch[1],
           timingMatch[2],
-          isLegacyDigest(state.protocolDigest),
+          evidenceShape(state.protocolDigest).legacy,
         ),
       );
     } else {
@@ -3136,7 +3200,7 @@ async function inventoryOperation(input, deps) {
     };
   }
   const evidence = await evidenceInventory(context, generationId, { previousProtocol: true });
-  const legacy = isLegacyDigest(evidence.state.protocolDigest);
+  const { legacy } = evidenceShape(evidence.state.protocolDigest);
   return {
     generationId,
     generationStatus: 'present',
@@ -3151,8 +3215,8 @@ async function inventoryOperation(input, deps) {
     // Activation needs an idle generation: an open workflow reservation, packet timing, or gate
     // observation blocks it until its own run finalizes it (or reconciles a workflow reservation
     // with `reconcile-record`). An orphaned reservation clears through `abandon-reservation`, an
-    // orphaned observation only by discarding the generation; purge needs a complete aggregate and
-    // is unreachable while anything is open.
+    // orphaned observation through `abandon-observation` (discarding the generation stays the last
+    // resort); purge needs a complete aggregate and is unreachable while anything is open.
     busyCause: busyCause(evidence),
     normalTombstones,
     discardTombstones,
@@ -3877,13 +3941,28 @@ function validateCostProxy(value) {
   return { kind, unit, value: value.value };
 }
 
+// `tierEscalation` is independent of `escalated`: `deep` marks a packet any of whose implementer
+// spawns, initial or correction, ran on the `deep` tier after a `deep-fast` escalation, whatever its
+// profile; `escalated` keeps marking the Fast-to-Quality fallback. Escalation reasons never enter
+// pilot state.
 function validatePacketOutcome(value) {
-  exactObject(value, ['packetId', 'packetCapability', 'fallback', 'escalated', 'costProxy']);
+  exactObject(value, [
+    'packetId',
+    'packetCapability',
+    'fallback',
+    'escalated',
+    'tierEscalation',
+    'costProxy',
+  ]);
   return {
     packetId: opaque(value.packetId),
     packetCapability: stringValue(value.packetCapability, 256),
     fallback: enumValue(value.fallback, PILOT_MEASUREMENT_POLICY_PROJECTION.fallbacks),
     escalated: booleanValue(value.escalated),
+    tierEscalation: enumValue(
+      value.tierEscalation,
+      PILOT_MEASUREMENT_PROTOCOL.enums.tierEscalations,
+    ),
     costProxy: validateCostProxy(value.costProxy),
   };
 }
@@ -4111,7 +4190,12 @@ async function finalizeWorkflow(input, deps) {
         // Adopters call start-packet immediately before every implementation spawn, so a missing
         // receipt proves the packet never started. A completed run must have started all of them.
         if (completionStatus === 'completed') receiptNotFound();
-        if (outcome.fallback !== 'none' || outcome.escalated || outcome.costProxy !== null) {
+        if (
+          outcome.fallback !== 'none' ||
+          outcome.escalated ||
+          outcome.tierEscalation !== 'none' ||
+          outcome.costProxy !== null
+        ) {
           fail('INVALID_PAYLOAD');
         }
         attempt = 'not-started';
@@ -4154,6 +4238,7 @@ async function finalizeWorkflow(input, deps) {
         implementationDuration,
         fallback: outcome.fallback,
         escalated: outcome.escalated,
+        tierEscalation: outcome.tierEscalation,
         costProxy:
           outcome.costProxy === null
             ? { status: 'unavailable' }
@@ -4741,6 +4826,7 @@ async function writeAbandonedRecord(context, root, target, record, input, operat
       implementationDuration: { status: 'unavailable' },
       fallback: abandonedFallback(packet),
       escalated: false,
+      tierEscalation: 'none',
       costProxy: { status: 'unavailable' },
       attempt: 'unknown',
       modelCompliance: allowedModelCompliance(
@@ -4903,8 +4989,8 @@ function pendingDrain(record, leftoverTimings) {
 // the `proof` an abandonment may cite (`process-dead`, or null), and the `recordDigest` the
 // abandonment binds to. An abandoned record with leftover timing receipts is listed too, as
 // `state: "pending-drain"` with `proof: "already-abandoned"` and no age, staleness, or liveness, so
-// cleanup can finish its abandonment. Gate observations carry no owner or time fields and are not
-// listed.
+// cleanup can finish its abandonment. Gate observations carry no owner or time fields and are
+// listed by `list-observations` instead.
 async function listReservations(input, deps) {
   exactObject(input, ['runtimeStateRoot', 'repositoryIdentity'], ['generationId']);
   stringValue(input.runtimeStateRoot, 4096);
@@ -5034,6 +5120,233 @@ async function abandonReservation(input, deps) {
       itemId: input.itemId,
       basis: input.proof === 'process-dead' ? 'process-dead' : 'stale',
     };
+  });
+}
+
+// The opaque handle of one open gate observation in the cleanup listing; it names no observation.
+function observationItemId(generationId, observationId) {
+  return canonicalDigest({ kind: 'gate-observation', generationId, observationId });
+}
+
+// The age of an open gate observation. Neither its record nor its capability file carries a time,
+// and no path rewrites an open reservation (finalization replaces it), so the age is the reservation
+// file's modification time against the injected clock, clamped to 0 for a future time. A copied or
+// restored file can only look younger, which fails safe. Null when the file is gone.
+async function observationAgeMs(root, observationId, deps) {
+  let info;
+  try {
+    info = await lstat(path.join(root, 'gate-observations', `${observationId}.json`));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    fail('UNSAFE_STORAGE', { cause: error });
+  }
+  if (!info.isFile()) fail('UNSAFE_STORAGE');
+  return Math.max(0, nowMs(deps) - Math.floor(info.mtimeMs));
+}
+
+const WISDOM_PREFIX = '.wisdom-accumulation-';
+const WISDOM_SUFFIX = '.tmp.md';
+
+// The wisdom-file name `merge-gate` accepts, `.wisdom-accumulation-*.tmp.md`, with any SESSION_ID: the
+// session id is free-form there, so a narrower shape would skip a live file, and reading one more
+// file can only turn `referenced: false` into `true` or `unknown`, never the reverse.
+function isWisdomFileName(name) {
+  return (
+    name.length >= WISDOM_PREFIX.length + WISDOM_SUFFIX.length &&
+    name.startsWith(WISDOM_PREFIX) &&
+    name.endsWith(WISDOM_SUFFIX)
+  );
+}
+
+// Which of `observationIds` a wisdom file still names, as a map of booleans, or null (`unknown` for
+// every id) when any wisdom file cannot be read safely. The scan is generation-independent and
+// read-only: it reads only regular files directly below `.effective-flow/` whose name matches
+// `.wisdom-accumulation-*.tmp.md`, follows no link, stays within the runtime read limit, and matches each literal
+// `observationId` in memory. Nothing it saw, no file name, session id or count, leaves it.
+async function wisdomReferences(context, observationIds) {
+  const referenced = new Map(observationIds.map((observationId) => [observationId, false]));
+  if (observationIds.length === 0) return referenced;
+  let entries;
+  try {
+    if (!(await directoryState(context.runtimeDirectory))) return referenced;
+    entries = await readdir(context.runtimeDirectory, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries) {
+    if (!isWisdomFileName(entry.name)) continue;
+    if (!entry.isFile()) return null;
+    let source;
+    try {
+      source = await readRegular(path.join(context.runtimeDirectory, entry.name), {
+        missing: true,
+      });
+    } catch {
+      return null;
+    }
+    // A wisdom file deleted since the directory read names nothing any more.
+    if (source === null) continue;
+    for (const observationId of observationIds) {
+      if (source.includes(observationId)) referenced.set(observationId, true);
+    }
+  }
+  return referenced;
+}
+
+// The generation states in which `abandon-observation` may remove an observation; a generation under
+// review refuses, since its binding digests the inventory.
+const ABANDONABLE_GENERATION_STATES = ['baseline', 'active', 'suspended'];
+
+const INVALID_HANDLE_CODES = new Set(['UNSAFE_STORAGE', 'AUTHENTICATION_FAILED', 'NOT_FOUND']);
+
+// The state of one open observation's capability file: `present` (raw), `consumed`, `missing`, or
+// `invalid` for a malformed, unsafely stored, or foreign-bound file, which never fails a listing.
+// The caller has run `observationHandleGuard` for the capability-file root.
+async function observationHandleState(context, generationId, observationId) {
+  try {
+    if (!(await observationHandleDirectoryExists(context, generationId))) return 'missing';
+    const source = await readRegular(observationHandlePath(context, generationId, observationId), {
+      missing: true,
+      maximum: HANDLE_MAX_BYTES,
+    });
+    if (source === null) return 'missing';
+    const handle = validateObservationHandle(JSON.parse(source), generationId, observationId);
+    return handle.kind === HANDLE_KIND ? 'present' : 'consumed';
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      (error instanceof PilotMeasurementError && INVALID_HANDLE_CODES.has(error.code))
+    ) {
+      return 'invalid';
+    }
+    throw error;
+  }
+}
+
+// The cleanup view of every open gate observation in `evidence`, sorted by `itemId`. An item is
+// `eligible` for `abandon-observation` only when it is older than 24 hours, no wisdom file names it
+// (`referenced: false`; `unknown` when the scan failed), its capability file is not `invalid`, and
+// the generation is not under review, which `abandon-observation` refuses.
+async function observationItems(context, generationId, evidence, deps) {
+  const open = evidence.observations.filter(({ kind }) => kind === 'gate-observation-reservation');
+  if (open.length === 0) return [];
+  await observationHandleGuard(context, deps, { mutation: false });
+  const abandonable = ABANDONABLE_GENERATION_STATES.includes(evidence.state.generationState);
+  const references = await wisdomReferences(
+    context,
+    open.map(({ observationId }) => observationId),
+  );
+  const items = [];
+  for (const record of open) {
+    const ageMs = await observationAgeMs(evidence.root, record.observationId, deps);
+    if (ageMs === null) continue;
+    const stale = ageMs > RESERVATION_STALE_AFTER_MS;
+    const referenced = references === null ? 'unknown' : references.get(record.observationId);
+    const handle = await observationHandleState(context, generationId, record.observationId);
+    items.push({
+      itemId: observationItemId(generationId, record.observationId),
+      mode: record.mode,
+      cohort: record.cohort,
+      ordinal: record.ordinal,
+      ageMs,
+      stale,
+      referenced,
+      handle,
+      eligible: abandonable && stale && referenced === false && handle !== 'invalid',
+      recordDigest: canonicalDigest(record),
+      observationId: record.observationId,
+    });
+  }
+  return items.sort((left, right) => left.itemId.localeCompare(right.itemId));
+}
+
+// Read-only listing of the open gate observations of the current-protocol generation for a later
+// cleanup session, which holds no observation capability. Each item carries an opaque `itemId`, the
+// observation's `mode`, `cohort` and `ordinal`, its age, `stale` (older than 24 hours), whether a
+// wisdom file still names it (`referenced`), its capability file's state (`handle`), `eligible`,
+// and the `recordDigest` the abandonment binds to; never the observation id or a wisdom file name.
+// Generation discovery matches `list-reservations`.
+async function listObservations(input, deps) {
+  exactObject(input, ['runtimeStateRoot', 'repositoryIdentity'], ['generationId']);
+  stringValue(input.runtimeStateRoot, 4096);
+  stringValue(input.repositoryIdentity, 4096);
+  if (input.generationId !== undefined) opaque(input.generationId);
+  const context = await inspectNamespace(input, deps);
+  const discovered = await discoverGenerationIds(context);
+  if (input.generationId === undefined && discovered.length > 1) fail('INVALID_STATE');
+  const generationId = input.generationId ?? discovered[0] ?? null;
+  const staleAfterHours = RESERVATION_STALE_AFTER_MS / 3_600_000;
+  if (
+    generationId === null ||
+    !context.exists ||
+    !(await directoryState(generationPath(context, generationId)))
+  ) {
+    return { generationId, generationStatus: 'absent', staleAfterHours, observations: [] };
+  }
+  const evidence = await evidenceInventory(context, generationId, { previousProtocol: true });
+  const protocolCurrent = evidence.state.protocolDigest === PILOT_MEASUREMENT_PROTOCOL_DIGEST;
+  const observations = protocolCurrent
+    ? (await observationItems(context, generationId, evidence, deps)).map(
+        ({ observationId, ...item }) => item,
+      )
+    : [];
+  return {
+    generationId,
+    generationStatus: 'present',
+    generationState: evidence.state.generationState,
+    protocolCurrent,
+    staleAfterHours,
+    observations,
+  };
+}
+
+// Removes one orphaned gate observation a later session listed, without its capability: under the
+// lifecycle lock it finds the item again, requires the unchanged record (`recordDigest`), and
+// re-proves both conditions, older than 24 hours and named by no wisdom file. The removal leaves no
+// outcome: the ordinal stays consumed as a gap, and the aggregates never see the observation. The
+// capability file goes first, durably, then the reservation; a crash between them leaves a
+// reservation without a capability file, which the next listing shows and a repeated call removes
+// under the same proofs. A generation under review refuses, since its binding digests the
+// inventory. The lock names the `reconcile-record` operation, whose lock name every 1.3.0 helper
+// accepts, and nothing is staged, so no temporary name appears. It never runs inside
+// `guardedObservationMutation`: a refused or confirmed cleanup persists no suspension of its own;
+// only the shared `CAPACITY_EXHAUSTED` handler of `executeOperation` suspends, as for every operation.
+async function abandonObservation(input, deps) {
+  commonInput(input, ['itemId', 'recordDigest', 'confirmation']);
+  digestValue(input.itemId);
+  digestValue(input.recordDigest);
+  if (!booleanValue(input.confirmation)) fail('INVALID_PAYLOAD');
+  if (!(await inspectNamespace(input, deps)).exists) fail('NOT_FOUND');
+  const context = await ensureNamespace(input, deps);
+  await assertGenerationExists(context, input.generationId);
+  return await withLock(context, input.generationId, 'reconcile-record', deps, async () => {
+    const evidence = await evidenceInventory(context, input.generationId);
+    if (!ABANDONABLE_GENERATION_STATES.includes(evidence.state.generationState)) {
+      fail('INVALID_STATE');
+    }
+    const item = (await observationItems(context, input.generationId, evidence, deps)).find(
+      ({ itemId }) => itemId === input.itemId,
+    );
+    if (item === undefined) fail('NOT_FOUND');
+    if (item.recordDigest !== input.recordDigest) fail('STALE_REVIEW');
+    if (!item.eligible) fail('INVALID_STATE');
+    const handleDirectory = observationHandleDirectory(context, input.generationId);
+    if (item.handle !== 'missing') {
+      await observationHandleGuard(context, deps);
+      await unlink(observationHandlePath(context, input.generationId, item.observationId)).catch(
+        (error) => {
+          if (error?.code !== 'ENOENT') fail('WRITE_FAILED', { cause: error });
+        },
+      );
+      await syncDirectory(context, handleDirectory, deps);
+    }
+    const directory = path.join(evidence.root, 'gate-observations');
+    await repositoryGuard(context.input, deps, { mutation: true });
+    await unlink(path.join(directory, `${item.observationId}.json`)).catch((error) =>
+      fail('WRITE_FAILED', { cause: error }),
+    );
+    await syncDirectory(context, directory, deps);
+    return { status: 'abandoned', itemId: input.itemId };
   });
 }
 
@@ -6229,6 +6542,12 @@ async function executeOperationUnchecked(operation, input, deps) {
       break;
     case 'abandon-reservation':
       result = await abandonReservation(input, deps);
+      break;
+    case 'list-observations':
+      result = await listObservations(input, deps);
+      break;
+    case 'abandon-observation':
+      result = await abandonObservation(input, deps);
       break;
     case 'begin-review':
       result = await beginReview(input, deps);

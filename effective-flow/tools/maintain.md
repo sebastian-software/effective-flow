@@ -559,10 +559,10 @@ worktree may already be withdrawn. The self-check never removes or claims a work
 Start in parallel with the verified execution-location receipt:
 
 1. `effective-flow-code-validator` – type checking, lint, build status.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `maintain/baseline-checks` (`shared/model-selection.md`).
 2. `effective-flow-test-writer` – run only the existing tests and document the result; write no new tests in this phase.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `maintain/baseline-tests` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
@@ -595,11 +595,11 @@ Before asking, score each option except "Selection" for this context: start its 
 
 2. From the chosen update selection, derive the explicit completion condition (implemented groups, baseline comparison green, reviewer with no open critical findings on code adaptations; see "Goal-driven completion control"); it covers phases 3–5.
 3. Work through the approved groups **one after another**. For each group the skill applies the version jump, updates the lockfile via the detected manager, researches breaking changes, and where needed adapts local code to the changed API – carried out via every implementer selected in phase 0.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep-fast`: Claude Code Agent tool `model: opus`, `effort: medium`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `maintain/api-adaptation` (`shared/model-selection.md`).
    Emit the reduced-depth notice before `effective-flow-generic-product-implementer`; reserve `effective-flow-generic-implementer` for tooling/CI/configuration. The task is only to adapt to the changed API, with no new behavior. Afterwards `maintain` compares against the baseline:
    - green → **one clean commit per group** (see commit rules), with the description in resolved `language.git` and a stable Conventional Commit type, e.g. `chore(deps): …`.
-   - red and repairable → follow up with an adaptation via the implementer, validate again – limit the internal correction rounds per "Goal-driven completion control"; if the group stays red afterwards, treat it as "not sensibly repairable" instead of repeating indefinitely.
+   - red and repairable → follow up with an adaptation via the implementer, validate again – limit the internal correction rounds per "Goal-driven completion control"; if the group stays red afterwards, treat it as "not sensibly repairable" instead of repeating indefinitely. A group's second failed validation re-adapts on `deep` per the `model-tiers` escalation rule.
    - red and not sensibly repairable → roll the group back (manifest and lockfile to the state before the group) and mark it as "manual".
 4. Record the result and rationale per group in the wisdom file.
 
@@ -634,7 +634,7 @@ Only if code was adapted for breaking changes in phase 3:
 
 1. Start every reviewer selected by project routing for the changed files, including
    `effective-flow-generic-product-reviewer` for degraded product buckets.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `maintain/review` (`shared/model-selection.md`).
 2. Fix critical findings before completion.
 3. Make exactly one automatic incorporation pass for new current-scope findings, then classify the
@@ -654,13 +654,14 @@ Pure dependency bumps without code adaptation need no reviewer pass; note that b
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
 1. Run `effective-flow-code-validator` one last time as a final check.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `maintain/final-validation` (`shared/model-selection.md`).
 2. Summarize based on the update-specific reporting from the skill:
    - which groups were implemented and committed (with version jumps),
    - which audit findings were fixed,
    - which updates were deferred as "manual" and why,
-   - a reference to an offloaded review report, if present.
+   - a reference to an offloaded review report, if present,
+   - the `deep-fast` → `deep` escalation count with reasons (`model-tiers`).
 3. Confirm that the behavior stayed unchanged (baseline comparison green).
 4. Delete the wisdom file.
 5. If delivery or worktree execution was active: run the handback per "Delivery and worktree integration". The per-group commits already sit on the delivery branch; the handback performs ownership-safe worktree cleanup if applicable, runs the completion action `pr`/`merge`/`branch`, and restores only an in-place checkout it switched. Hand only the **admitted residual** Phase-4 finding set to that handback; never pass `current-scope`, `closed`, or unresolved `uncertain` candidates. If Phase 4 did not run at all (pure dependency bumps without code adaptation), declare **no** complete finding set, so an automatic PR review reviews the pull request itself. Name the delivery branch, the final checkout state, and the result in the summary.

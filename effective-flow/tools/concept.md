@@ -271,7 +271,7 @@ that judgment outside this run:
 2. Start one read-only sub-agent with the artifact path, the scope (calling step and criteria), the
    resolved artifact language, the owners, relevance gate and fallback above, and the output
    contract. It loads the owning skills itself, starts no sub-agent and writes nothing.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `central-reasoning-delegation/judgment` (`shared/model-selection.md`).
 3. Normalize its findings into the tool's artifact form; incorporating them, user questions,
    writes, and the status decision stay with the orchestrator. No finding is dropped silently: each

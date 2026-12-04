@@ -197,7 +197,7 @@ Do not write a local report: the input stays in the session.
 For each input, start one standard read-only drafting leaf with the input, repository root,
 `baseSha`, forge language, filtered `labels`, the security fragment path and this body contract.
 It returns `{id, title, body, labels, classification, references, behaviourClaims}` JSON.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `capture/draft` (`shared/model-selection.md`).
 
 The body uses these sections in order: **Problem**, **Current state (verified references)**,
@@ -216,7 +216,7 @@ Start one standard read-only reference-check leaf for the whole input with the d
 root and the fetched `baseSha`. It checks every path, section and named symbol at that exact
 commit, using Git blob reads rather than the working tree, returns the verbatim verified token
 set per draft and marks each behaviour claim **verified** or **unverified**, with its evidence.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `capture/reference-check` (`shared/model-selection.md`).
 
 Correct or drop stale references. Put unverified behaviour claims in Open questions explicitly

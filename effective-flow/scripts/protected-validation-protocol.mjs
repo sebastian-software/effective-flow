@@ -876,8 +876,14 @@ export function validateWorkflowIsolation(workflows, { candidate = true } = {}) 
     '.github/workflows/readme.yml': '  pull_request:\n  push:\n    branches: [develop]',
     '.github/workflows/release.yml': '  push:\n    branches: [develop]\n  workflow_dispatch:',
     '.github/workflows/close-develop-issues.yml':
-      '  pull_request_target:\n    types: [closed]\n    branches: [develop]',
+      '  pull_request:\n    types: [closed]\n    branches: [develop]',
     [WORKFLOW_PATH]: "  push:\n    branches: ['effective-flow/validation/*']\n  create:",
+  };
+  // The delivered default-branch copy keeps the previous issue-closing trigger until the next
+  // delivery replaces it; a candidate never may.
+  const previousDefaultBranchHeaders = {
+    '.github/workflows/close-develop-issues.yml':
+      '  pull_request_target:\n    types: [closed]\n    branches: [develop]',
   };
   for (const entry of workflows) {
     assertExact(entry, ['path', 'bytes']);
@@ -899,7 +905,11 @@ export function validateWorkflowIsolation(workflows, { candidate = true } = {}) 
     )
       reject('INVALID_VALIDATION', 'ambiguous workflow top level');
     const block = text.match(/^on:\n((?:[ \t][^\n]*\n|\n)*)/m)?.[1]?.trimEnd();
-    if (!Object.hasOwn(headers, entry.path) || block !== headers[entry.path])
+    if (
+      !Object.hasOwn(headers, entry.path) ||
+      (block !== headers[entry.path] &&
+        !(!candidate && block === previousDefaultBranchHeaders[entry.path]))
+    )
       reject('INVALID_VALIDATION', 'unproved workflow trigger isolation');
     if (entry.path === WORKFLOW_PATH) {
       // This entire executor is fixed, including its job guard and only executable step.

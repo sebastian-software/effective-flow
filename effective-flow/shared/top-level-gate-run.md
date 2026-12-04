@@ -161,7 +161,7 @@ entry once, never install missing tooling, preserve generated changes, and repor
 On a nonzero exit, hand `effective-flow-code-validator`, freshly started, the line
 `Validation scope: classify-only` with the commands, `cwd`, log path, exit code, completion
 snapshot, the digest recipe above and the site's attribution inputs; its result feeds the site's existing correction loop.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
 Model selection site: `top-level-gate-run/classify` (`shared/model-selection.md`).
 
 ### Site bindings

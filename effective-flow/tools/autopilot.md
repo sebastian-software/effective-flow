@@ -432,7 +432,7 @@ carry-over, pre-commit security classification and handback follow `scored-decis
    malformed output gets one retry; after that make the literal `fit-record` call with
    `{cwd, runId, unavailable: true}`, so the appendix reads
    "Architecture fit: not assessed — scoring unavailable". It is never a blocker.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `autopilot/architecture-fit` (`shared/model-selection.md`).
 3. **Delivery record.** When `run-init` recorded a plan source, make the literal
    `autopilot.mjs delivery-record` call with `{cwd, runId, archivePath: <the reported archive path>}`,
@@ -512,6 +512,7 @@ Report in the chat language, with project paths relative to the project root:
   for an `overlap` or `undecidable` verdict its reason and overlapping paths as an unresolved move
   left to review; or a stopping `baseMoves` entry's range, reason, overlapping paths and way out
   from the pass report;
+- the routed workflow's `deep-fast` → `deep` escalation count with reasons (`model-tiers`);
 - the delivery base: `run-close`'s `deliveryBase` with its range, result, merge commit or
   unresolved reason and conflicted paths, and the `ask` disclosure.
 

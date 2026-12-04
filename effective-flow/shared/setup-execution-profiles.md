@@ -49,7 +49,8 @@ If the user chose the advanced settings and block 10 is being asked, or a Target
 ### Generation actions
 
 Offer these actions only in this setup run. Guided offers them after Step 6 has finished without
-stopping and before Step 7. Targeted offers them only at its pilot action step after its write
+stopping, in this order: these generation actions, then the allowlist step, then Step 7 (optional
+decisions). Targeted offers them only at its pilot action step after its write
 step, and only when all of these hold:
 
 - the run is interactive;
@@ -84,10 +85,11 @@ longer holds; nothing is claimed that the helper did not return.
    reconcile it (`reconcile-record`), and `effective-flow cleanup` abandons an orphaned one after
    confirmation once its process is proven dead or its staleness beyond 24 hours is confirmed. When
    it names open observations, report that a `merge-gate` run, also one waiting across
-   `SUSPENDED host-pr-watch` re-dispatches, holds a gate observation that blocks activation until
-   that run finalizes it; an orphaned observation clears only by `begin-review` then
-   `discard-generation` with the pilot disabled, which loses the generation. An ambiguous or failed
-   inventory offers no action.
+   `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` re-dispatches, holds a gate observation
+   that blocks activation until that run finalizes it; `effective-flow cleanup` removes an orphaned one
+   after confirmation once it is older than 24 hours and no wisdom file names it. `begin-review`
+   then `discard-generation` with the pilot disabled, which loses the generation, stays the last
+   resort. An ambiguous or failed inventory offers no action.
 2. Offer at most the one action the proven state allows, and only with `configState=enabled`:
 
    | Proven generation state                                                   | Offered action   |

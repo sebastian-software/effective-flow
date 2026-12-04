@@ -94,7 +94,8 @@ inventory-proven persisted state separately as the incident target.
    - `activated` makes the generation `active`, persisted and effective alike.
    - `not-ready` whose `unmet` is a nonempty subset of `busy` and `sample` keeps it `baseline`;
      `busy` means another run's reservation or a gate observation is open, which does not block
-     the `start` below; `effective-flow cleanup` closes a reservation that a crashed run left open.
+     the `start` below; `effective-flow cleanup` closes a reservation that a crashed run left open and
+     removes a gate observation older than 24 hours that no wisdom file names.
    - `LOCKED`, once its retry is exhausted, keeps it `baseline`: a held lock fails before any check.
    - `INVALID_STATE`, `WRITE_FAILED`, a lost or malformed response, or an unknown result is
      ambiguous: re-read `inventory` with the `generationId` and take its proven state as in step 3,
@@ -221,6 +222,7 @@ keys:
       "packetCapability": "<transient packetCapability>",
       "fallback": "none",
       "escalated": false,
+      "tierEscalation": "none",
       "costProxy": null
     }
   ],
@@ -236,6 +238,10 @@ keys:
 - `fallback` is the packet's exact decision-map value, and `escalated` is `true` exactly for a
   fallback other than `none` and `admission-changed`. Baseline and Quality-selected packets, and
   every packet that never spawned, always send `none`.
+- `tierEscalation` is `deep` exactly when any implementer spawn of the packet, initial or
+  correction, ran on `deep` after a `model-tiers` escalation, otherwise `none`, independent of
+  `escalated` and of the profile; a packet that never spawned sends `none`. Its reasons stay in the
+  run summary, never in a pilot payload.
 - `costProxy` is `null`, recorded as unavailable, unless the harness exposes a cost measure; then
   it is `{kind, unit, value}` from that measure: `kind` and `unit` are tokens, and `value` is a
   canonical unsigned decimal string (`0` or no leading zero, at most 39 digits). Never invent a

@@ -159,7 +159,7 @@ observed in the wisdom file first.
    two sides per file – determine the candidate mode per "Conflict validation mode", and delegate
    to `effective-flow-merge-conflict-resolver` per "Conflict-resolution delegation contract". The human-comment guard does **not** block this
    delegation, for the reason stated beside the CI repair.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `merge-gate-conflict-resolution/resolver` (`shared/model-selection.md`).
 3. **Consume the worker's outcome.** `ABORT: waiting for capacity` is read first and is no stop:
    the index and checkout stay as returned, no `git merge --abort` runs, and
@@ -180,14 +180,14 @@ observed in the wisdom file first.
    For a timeout-only stop, if the existing check data reports every failing check as `TIMEOUT`,
    or its decisive diagnostic shows only timeouts the role cannot attribute, say that a fresh
    `effective-flow merge-gate <PR>` re-validates from scratch and may pass.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `merge-gate-conflict-resolution/verification` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/capacity-refusal-retry.md`, when either role reports a check `not executed (capacity)` or returns `ABORT: waiting for capacity`, or the run was invoked with a `Capacity resume:` line.
 
 5. **Review the staged merge, third**, per that contract. A review that does not pass ends this
    step as a stop that commits nothing.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `merge-gate-conflict-resolution/review` (`shared/model-selection.md`).
 6. **Commit and push.** The gate – not the worker – completes the merge commit and pushes the head
    branch normally. Keep Git's default merge-commit message, which already lists the conflicted paths;

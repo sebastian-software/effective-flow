@@ -52,8 +52,8 @@ Release only on an explicit answer, with one `worktree transition` per chosen re
 also names `refs/effective-flow/released/<RECORD_ID>/`, where it kept every file it discarded. A
 refusal changes nothing and ends no run. An unanswered question releases nothing.
 
-Without a Resume answer, continue step 1.1 with `upstream-status` as a new delivery; every record
-not released stays retained.
+Without a Resume answer, continue step 1.1 as a new delivery from the completion-path selection
+(`Unless a record was resumed …`); every record not released stays retained.
 
 ### Resume
 
@@ -74,7 +74,13 @@ From the `resume` result the run continues without asking for the selection agai
 - **Runs, in this order:**
   1. Step 1.1's source evidence, recorded fresh; steps 4.5, 5 and 7 compare against it.
   2. Step 1.2, with hidden mode when the current visibility or `resume.visibility` is hidden.
-  3. Step 1.1's writer observation, carrying the provider override on every helper call, then the step 3.3 classification with `head` the record's
+  3. The completion path, recomputed from the current configuration as step 1.1 selects it, must
+     equal `resume.completion`; a ledger without the field counts as `pr`. For `local-merge`, in
+     place of the next item and step 3.3, run in this order: `base-branch-resolve` without fetch,
+     `data.localBranch` equal to `resume.base.branch`, and `deliver-local-merge`'s local host-policy
+     rule and `local-merge` preflight, every check its step 1.1 lists. A different path or a failed check is a controlled stop: move the
+     adopted record back to `aborted` with one `worktree transition`; the ledger keeps its entries.
+  4. Step 1.1's writer observation, carrying the provider override on every helper call, then the step 3.3 classification with `head` the record's
      branch, `base` `resume.base.branch`, and `source` that fresh observation. Every stop of
      either, an `unsupported` result, an unanswered provider question, or a helper or
      `publication-preflight` error envelope, is a controlled stop before step 4.3: move the
@@ -83,20 +89,23 @@ From the `resume` result the run continues without asking for the selection agai
      no `inventory` check; a
      declined, unanswered or non-interactive answer is such a controlled stop as well.
      The ledger keeps its entries, so a later run in a supported context resumes it the same way.
-  4. A fresh delivery execution-location receipt for the record's worktree and branch: origin
+  5. A fresh delivery execution-location receipt for the record's worktree and branch: origin
      `effective-flow-created`, workflow `deliver`, purpose `partial-diff`, creation OID
      `resume.base.oid` (the record's `creationOid`), setup status `externally managed` (the
      original run finished setup; this run never repeats it), and expected `HEAD` `resume.tip`.
-  5. Step 4.3. Its fresh result is this delivery's only verification evidence.
-  6. `ledger reconcile` in place of step 4.4: it must return `exact: true` and `staged.count` 0;
+  6. Step 4.3. Its fresh result is this delivery's only verification evidence.
+  7. `ledger reconcile` in place of step 4.4: it must return `exact: true` and `staged.count` 0;
      anything else is a failure that retains the artifacts. It is also the verification proof link.
-  7. Step 4.5.
-  8. Step 5 from group `resume.next` over `resume.remainingGroups` in order, with `ledger append`
+  8. Step 4.5.
+  9. Step 5 from group `resume.next` over `resume.remainingGroups` in order, with `ledger append`
      after each verified commit.
-  9. Step 6, its committed-handoff evidence covering every group: the ledger's commits and this
-     run's.
-  10. Step 7, naming the resumed record.
-- **From the ledger:** `resume.language` for both languages, `resume.base` for the base, and for
+  10. Step 6, its committed-handoff evidence covering every group: the ledger's commits and this
+      run's. It hands off to `effective-flow pr` or to the local merge by `resume.completion`. A record
+      with every group committed commits nothing in step 5, and its local merge asks the base-moved
+      question again when it applies.
+  11. Step 7, naming the resumed record.
+- **From the ledger:** the local merge's manifest through the `ledger` reference
+  `deliver-local-merge` names, `resume.language` for both languages, `resume.base` for the base, and for
   step 7 the selection from `resume.selection` and the commit list: `resume.groups` with this run's
   commit OIDs filled in (`committed` and `remainingGroups` are views of it).
 

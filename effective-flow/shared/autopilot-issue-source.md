@@ -38,7 +38,7 @@ or pull request was created, and the re-entry `effective-flow autopilot <issue>`
 Never promise a wake or continuation, poll, or retry in the background. A late completion of the
 stopped attempt never authorizes `run-init` or Issue Buddy; only a fresh invocation starts a new
 preflight.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
 Model selection site: `autopilot-issue-source/issue-classification` (`shared/model-selection.md`).
 
 ### Planning claim

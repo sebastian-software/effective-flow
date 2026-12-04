@@ -79,7 +79,7 @@ naming the affected sources, never a code such as `author-without-write-permissi
 
 With at least one trusted source, an ADR-only check included, spawn one `effective-flow-acceptance-reviewer`.
 Without one, spawn nothing.
-Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
 Model selection site: `review-acceptance-lens/acceptance-review` (`shared/model-selection.md`).
 
 The helper wrote the leaf's two inputs, `snapshot.diffPath` (the diff from the merge base to the

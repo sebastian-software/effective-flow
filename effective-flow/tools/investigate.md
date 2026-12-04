@@ -273,7 +273,7 @@ Diagnostic depth — competing hypotheses, a discriminating reproduction, episte
 
 1. Analyze the symptom or error description thoroughly: expected versus actual behavior.
 2. Delegate the read-only investigation of the relevant code to an internal Explore sub-agent; work inline only under the delegation mandate's triviality exception. Either way it stays read-only. For portable worker dispatch, this is a read-only leaf under shared/t3-delegation-transport.md, not a requirement for a native Explore role.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `investigation-method/explore` (`shared/model-selection.md`).
 3. Clarify open questions directly with the user:
    - when does the behavior occur
@@ -417,7 +417,7 @@ conclusion.
 
 1. Start one read-only skeptic sub-agent under the delegation mandate's worker handoff rule; its
    triviality exception does not apply. It starts no sub-agent and writes nothing.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `investigate/skeptic` (`shared/model-selection.md`).
 2. The handoff carries inline, and writes no file for it: the draft diagnosis (leading and
    competing hypotheses with their evidence, rejected hypotheses with their reasons) and the

@@ -29,8 +29,10 @@ Host prose, provider names and the client surface, T3 Code included, are no sign
    the allowlist, or equal to the harness's `deep` model, and takes the effort from `deep`.
 2. Omit `tier` for the default. A permitted move supplies `tier` and a concrete `reason`, retained
    in the handoff and run summary. A new attempt after failure supplies `retry: true`; a resume
-   of the same attempt is not a retry and retains its selection. The helper enforces the owning
-   `model-tiers` rules, including floors and the site's downward-move flag.
+   of the same attempt is not a retry and retains its selection. A `deep-fast` → `deep` escalation
+   also supplies the packet's counted `failures`; the helper rejects it below `2`, without
+   `retry: true`, and `standard` → `deep-fast` always. It enforces the owning `model-tiers` move
+   table, including floors and the site's downward-move flag.
 3. Use the returned `data.spawn.role` and `data.spawn.parameters` exactly, with the ordinary task
    handoff and smallest supported inherited history. Native Codex roles are selected through
    their returned sidecar, without model overrides. Built-in spawns receive the returned model
@@ -63,7 +65,7 @@ A Fast worker is never compared against a Quality expectation: `verify` with a `
 returns `data.modelCompliance` for every well-formed request, also without evidence or handles; the
 workflow records it at `finish-packet`, and an `INVALID_*` error records `unverified`.
 `verified` needs every observed turn on the Fast alias (a Claude alias resolves to `claude-<alias>-*`),
-not on the `deep` model, with the Fast effort, on a host whose major.minor equals the installed
+not on the `deep-fast` or `deep` model, with the Fast effort, on a host whose major.minor equals the installed
 qualified harness record; any failed check is `mismatch`, no observation or an unreadable installed record `unverified`. **A Fast
 `mismatch` is the one exception to `MODEL_MISMATCH` below:** keep the produced work, which still
 passes the run's validation and review, and only leave the Fast metrics.

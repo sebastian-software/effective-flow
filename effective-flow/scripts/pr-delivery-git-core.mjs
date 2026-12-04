@@ -1,7 +1,7 @@
 // Git evidence about a pull request's delivery, read from the local repository only: whether a plan
 // pull request's head carries anything beyond its plan, and whether its head merges into the base
-// without a conflict. The remote tracker's `pr-draft-classify` and `merge-proof-local` operations are
-// its callers; `autopilot-core.mjs` takes the archive-path rule from here. It lives apart from
+// without a conflict. The remote tracker's `pr-draft-classify`, `merge-proof-local` and `plan-closeout-check`
+// operations are its callers; `autopilot-core.mjs` takes the archive-path rule from here. It lives apart from
 // `conflict-validation-core.mjs`, whose subject is CI detection, and imports no tracker or autopilot
 // module, so every one of those can import it without a cycle.
 //
@@ -9,6 +9,11 @@
 // - `planOnlyEvidence` lists the paths that differ between the merge base of `origin/<baseRef>` and
 //   the head and the head itself (`--no-renames`), and reports `planOnly: true` when no path other
 //   than the plan path `P` and its archive path `A` is among them, whatever the archive state.
+// - `planCloseoutListing` lists the merge-base diff of the head against `origin/<baseRef>` as
+//   name-status entries (`--name-status -z --no-renames`), and `readPlanBlobs` sizes the paths its
+//   caller names at the head and the merge base with `cat-file --batch-check` and reads only the
+//   blobs within the caller's `maxBytes`: the evidence of the tracker's `plan-closeout-check`, which
+//   owns every plan rule; these two functions know no plan directory.
 // - `localMergeProof` runs `git merge-tree --write-tree` for the head against `origin/<baseRef>`.
 //   It needs Git 2.38 or newer. Because `--write-tree` writes the merged tree and blob objects, it
 //   runs against a temporary private object directory (`GIT_OBJECT_DIRECTORY`) with the repository's
@@ -229,6 +234,23 @@ export function parseRangeInput(input) {
   };
 }
 
+// The merge base of the base commit and the head. Throws NO_MERGE_BASE when they share no history
+// and GIT_FAILED on every other failure.
+async function resolveMergeBase(context, cwd, baseCommit, headSha) {
+  const base = await runGit(context, cwd, [
+    '--no-replace-objects',
+    'merge-base',
+    baseCommit,
+    headSha,
+  ]);
+  if (failed(base)) fail('GIT_FAILED', 'git merge-base could not run');
+  if (base.status === 1) fail('NO_MERGE_BASE', 'the head shares no history with the base');
+  if (base.status !== 0) fail('GIT_FAILED', `git merge-base failed: ${errorDetail(base.stderr)}`);
+  const mergeBase = stdoutText(base).toLowerCase();
+  if (!OBJECT_ID.test(mergeBase)) fail('GIT_FAILED', 'git merge-base printed no commit');
+  return mergeBase;
+}
+
 // Whether the head's merge-base diff against `origin/<baseRef>` touches only the plan path `P` and
 // its archive path `A` (`A` defaults to `archivePathFor(P)`). Returns
 // `{ planOnly, changedPathCount, baseCommit, mergeBase }`; an empty diff is plan-only too, because it
@@ -245,17 +267,7 @@ export async function planOnlyEvidence(input, deps = {}) {
       : requireRepositoryPath(input.archivePath, 'archivePath');
   const context = makeContext(deps);
   const { baseCommit } = await resolveRange(context, cwd, baseRef, headSha);
-  const base = await runGit(context, cwd, [
-    '--no-replace-objects',
-    'merge-base',
-    baseCommit,
-    headSha,
-  ]);
-  if (failed(base)) fail('GIT_FAILED', 'git merge-base could not run');
-  if (base.status === 1) fail('NO_MERGE_BASE', 'the head shares no history with the base');
-  if (base.status !== 0) fail('GIT_FAILED', `git merge-base failed: ${errorDetail(base.stderr)}`);
-  const mergeBase = stdoutText(base).toLowerCase();
-  if (!OBJECT_ID.test(mergeBase)) fail('GIT_FAILED', 'git merge-base printed no commit');
+  const mergeBase = await resolveMergeBase(context, cwd, baseCommit, headSha);
   const diff = await runGit(context, cwd, [
     '--no-replace-objects',
     'diff',
@@ -278,6 +290,163 @@ export async function planOnlyEvidence(input, deps = {}) {
     baseCommit,
     mergeBase,
   };
+}
+
+// `git cat-file --batch-check` output: one `<oid> <type> <size>` or `<name> missing` line per
+// requested object, in request order; a missing object is `null`, every other one
+// `{ oid, type, size }`. Output that does not state every requested object throws GIT_FAILED.
+export function parseCatFileBatchCheck(text, count) {
+  const lines = text.split('\n');
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    const line = lines[index];
+    if (line === undefined) fail('GIT_FAILED', 'git cat-file returned a truncated batch');
+    if (/ missing$/.test(line)) {
+      entries.push(null);
+      continue;
+    }
+    const match = line.match(/^([0-9a-f]{40,64}) ([a-z]+) (\d+)$/);
+    if (!match) fail('GIT_FAILED', 'git cat-file returned a malformed batch header');
+    entries.push({ oid: match[1], type: match[2], size: Number(match[3]) });
+  }
+  return entries;
+}
+
+// The head's merge-base diff against `origin/<baseRef>` as name-status entries, Git's sorted order:
+// `{ baseCommit, mergeBase, entries: [{ status, path }] }`, where `status` is the one-letter change
+// kind (`A`, `M`, `D`, `T`, …) and, with `--no-renames`, a move is a `D` plus an `A`. Throws
+// PrDeliveryGitError on invalid input and on every Git failure: a shallow repository, a missing base
+// ref or head, no merge base, or a failed or malformed diff.
+export async function planCloseoutListing(input, deps = {}) {
+  const { cwd, headSha, baseRef } = parseRangeInput(input);
+  const context = makeContext(deps);
+  const { baseCommit } = await resolveRange(context, cwd, baseRef, headSha);
+  const mergeBase = await resolveMergeBase(context, cwd, baseCommit, headSha);
+  const diff = await runGit(context, cwd, [
+    '--no-replace-objects',
+    'diff',
+    '--name-status',
+    '-z',
+    '--no-renames',
+    '--no-relative',
+    '--no-ext-diff',
+    '--no-textconv',
+    mergeBase,
+    headSha,
+    '--',
+  ]);
+  if (failed(diff) || diff.status !== 0) {
+    fail('GIT_FAILED', `git diff failed: ${errorDetail(diff?.stderr)}`);
+  }
+  const fields = asBuffer(diff.stdout).toString('utf8').split('\0');
+  if (fields.at(-1) === '') fields.pop();
+  if (fields.length % 2 !== 0) fail('GIT_FAILED', 'git diff returned a malformed listing');
+  const entries = [];
+  for (let index = 0; index < fields.length; index += 2) {
+    const status = fields[index];
+    const changed = fields[index + 1];
+    if (!/^[A-Z]\d*$/.test(status) || changed === '') {
+      fail('GIT_FAILED', 'git diff returned a malformed listing');
+    }
+    entries.push({ status: status.charAt(0), path: changed });
+  }
+  return { baseCommit, mergeBase, entries };
+}
+
+// One blob per requested `{ side, path }`, `side` `head` (at `headSha`) or `base` (at `mergeBase`),
+// sized in one `cat-file --batch-check` call before any read, so no blob above `maxBytes` is ever
+// buffered. Each result is `{ side, path, state }` plus:
+// - `text` and `size` for state `text` (a blob within `maxBytes`, decoded as UTF-8);
+// - `size` for state `oversized`;
+// - nothing more for state `absent`: the path does not exist at the merge base, so there is no base
+//   version, which is not a failure here; a caller that knows the path must exist there treats it
+//   as a failed read;
+// - `missing: true` for state `unreadable` when the path does not exist at the head, so a caller can
+//   try another path before it reports the plan unreadable.
+// Every other `unreadable` is a failed Git call (for every request that call covered) or an object
+// that is no blob. Reads run under the module's environment, which disables lazy fetch
+// (`GIT_NO_LAZY_FETCH`), so a partial clone never fetches a missing blob. Throws only PrDeliveryGitError INVALID_INPUT.
+export async function readPlanBlobs(input, deps = {}) {
+  const cwd = requireCwd(input?.cwd);
+  const headSha = requireHeadSha(input?.headSha);
+  const mergeBase = requireObjectId(input?.mergeBase, 'mergeBase');
+  const maxBytes = input?.maxBytes;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    fail('INVALID_INPUT', 'maxBytes must be a non-negative integer', { field: 'maxBytes' });
+  }
+  if (!Array.isArray(input?.paths)) {
+    fail('INVALID_INPUT', 'paths must be an array', { field: 'paths' });
+  }
+  const requests = input.paths.map((entry) => {
+    if (entry?.side !== 'head' && entry?.side !== 'base') {
+      fail('INVALID_INPUT', 'every path names side head or base', { field: 'paths' });
+    }
+    const blobPath = requireRepositoryPath(entry.path, 'paths');
+    // One object name per batch line: a line break would split it into two requests.
+    if (/[\n\r\0]/.test(blobPath)) {
+      fail('INVALID_INPUT', 'paths must not contain a line break', { field: 'paths' });
+    }
+    return { side: entry.side, path: blobPath };
+  });
+  if (requests.length === 0) return [];
+  const context = makeContext(deps);
+  const commitOf = (side) => (side === 'head' ? headSha : mergeBase);
+  const unreadable = ({ side, path: blobPath }) => ({ side, path: blobPath, state: 'unreadable' });
+  const checked = await runGit(
+    context,
+    cwd,
+    ['--no-replace-objects', 'cat-file', '--batch-check'],
+    {
+      stdin: `${requests.map(({ side, path: blobPath }) => `${commitOf(side)}:${blobPath}`).join('\n')}\n`,
+    },
+  );
+  if (failed(checked) || checked.status !== 0) return requests.map(unreadable);
+  let sizes;
+  try {
+    sizes = parseCatFileBatchCheck(asBuffer(checked.stdout).toString('utf8'), requests.length);
+  } catch (error) {
+    if (error instanceof PrDeliveryGitError) return requests.map(unreadable);
+    throw error;
+  }
+  const texts = new Map();
+  const results = [];
+  for (const [index, request] of requests.entries()) {
+    const entry = sizes[index];
+    if (entry === null) {
+      results.push(
+        request.side === 'base'
+          ? { ...request, state: 'absent' }
+          : { ...request, state: 'unreadable', missing: true },
+      );
+      continue;
+    }
+    if (entry.type !== 'blob') {
+      results.push(unreadable(request));
+      continue;
+    }
+    if (entry.size > maxBytes) {
+      results.push({ ...request, state: 'oversized', size: entry.size });
+      continue;
+    }
+    // One read per distinct blob: an unchanged plan is the same object at both commits.
+    if (!texts.has(entry.oid)) {
+      const read = await runGit(context, cwd, [
+        '--no-replace-objects',
+        'cat-file',
+        'blob',
+        entry.oid,
+      ]);
+      const bytes = failed(read) || read.status !== 0 ? null : asBuffer(read.stdout);
+      texts.set(entry.oid, bytes !== null && bytes.length === entry.size ? bytes : null);
+    }
+    const bytes = texts.get(entry.oid);
+    results.push(
+      bytes === null
+        ? unreadable(request)
+        : { ...request, state: 'text', text: bytes.toString('utf8'), size: entry.size },
+    );
+  }
+  return results;
 }
 
 function unavailable(reason, extra = {}) {
@@ -356,9 +525,14 @@ function stoppedByBound(result) {
   );
 }
 
-function reportablePath(value) {
+// Whether a path is safe to carry into a report, a ledger and a pull-request appendix (the rule
+// above `MAX_REPORTED_PATH_CHARS`).
+export function reportablePath(value) {
   return (
-    value.trim() !== '' && value.length <= MAX_REPORTED_PATH_CHARS && !UNREPORTABLE_PATH.test(value)
+    typeof value === 'string' &&
+    value.trim() !== '' &&
+    value.length <= MAX_REPORTED_PATH_CHARS &&
+    !UNREPORTABLE_PATH.test(value)
   );
 }
 

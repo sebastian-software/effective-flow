@@ -220,7 +220,7 @@ repository path, with a line where useful, for every claim. It returns `DONE` or
 
 Apply the runtime guard to `inventory.architectureSummaryPath`, then start one read-only leaf with
 the architecture-context brief, naming that path as its new file.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `triage/architecture-context` (`shared/model-selection.md`).
 
 ## Phase 4: Assessment
@@ -239,7 +239,7 @@ summary path; the repository root and `plan.dir`. It reads only those files and 
 `issue-assessment` defines and nothing else. If the host forces the subagent model
 (`model-tiers`, "Host overrides"), the assessment still runs: record "deep tier not honored", with
 the actual model where the host exposes it, for the report and the chat summary.
-Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
 Model selection site: `triage/assessment` (`shared/model-selection.md`).
 
 ## Phase 5: Validation
@@ -271,7 +271,7 @@ item's data. It returns `{item, body}` JSON only: for `needs-work` the author qu
 `reject` and `implement` the cited rationale. The body quotes no issue or comment text, names no
 author's permission status, contains no `<!--` (the helper adds the marker) and no AI attribution
 or generation footer.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `triage/comment-draft` (`shared/model-selection.md`).
 
 ## Phase 8: Write set and gate

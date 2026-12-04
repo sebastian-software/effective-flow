@@ -278,7 +278,7 @@ follows the last span. A message with no `Item:` line ends at the delimiter line
    child progress and relays material changes using its own upstream context; this gate does the
    same toward its parent, leaving only the active overview owner user-facing. Same-session/inline
    fallback uses no fabricated recipient/context and preserves all caller limits and terminal joins.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `merge-gate-delegation-contract/iterate-delegation` (`shared/model-selection.md`).
    No return-protocol text goes with it: how the return is read is this run's business under
    "Returned outcome record", never an instruction to the delegated run, with the one bounded

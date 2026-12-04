@@ -74,6 +74,11 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
   { meaning: 'Styling approach', de: ['### Styling-Ansatz'], en: ['### Styling approach'] },
   { meaning: 'Accessibility', de: ['### Barrierefreiheit'], en: ['### Accessibility'] },
   { meaning: 'Edge cases', de: ['### Randfälle'], en: ['### Edge cases'] },
+  {
+    meaning: 'Workflow fit',
+    de: ['### Standard-Workflow-Abgleich'],
+    en: ['### Standard workflow fit'],
+  },
   { meaning: 'Acceptance criteria', de: ['## Akzeptanzkriterien'], en: ['## Acceptance criteria'] },
   { meaning: 'Validation plan', de: ['## Validierungsplan'], en: ['## Validation plan'] },
   {
@@ -92,6 +97,7 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
   { meaning: 'Open points', de: ['## Offene Punkte'], en: ['## Open points'] },
   { meaning: 'Empty open points', de: ['- Keine offenen Punkte.'], en: ['- No open points.'] },
   { meaning: 'Test results', de: ['## Testergebnisse'], en: ['## Test results'] },
+  { meaning: 'Build completion', de: ['## Workflow-Abschluss'], en: ['## Build completion'] },
   { meaning: 'Review findings', de: ['## Review-Befunde'], en: ['## Review findings'] },
 ]);
 

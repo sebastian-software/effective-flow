@@ -6,7 +6,7 @@ argument-hint: "[capture|concept|investigate|plan|open-plans|plan-issue|triage|i
 
 # Effective Flow
 
-Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `effective-flow <tool>` (version 1.85.0 (1a0a8675)).
+Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `effective-flow <tool>` (version 1.86.0 (b488a21f)).
 
 This router skill is deliberately **thin**. It carries the tool catalog, the dispatch rule, and
 the minimal universal worker-resolution and leaf-handoff bootstrap under "Rules"; a tool's full,
@@ -76,7 +76,7 @@ _from a clarified plan/issue to code_
 
 ### Deliver changes
 
-- `effective-flow deliver` — Delivers confirmed local changes as coherent commits in a clean pull request.
+- `effective-flow deliver` — Delivers confirmed local changes as coherent commits in a clean pull request or a local merge.
 - `effective-flow commit` — Commits the staged changes with a fitting commit message.
 - `effective-flow pr` — Opens a pull request from your branch (GitHub or Forgejo).
 - `effective-flow merge-gate` — Drives an open pull request through checks, bot notes, and – if allowed – the merge.
@@ -89,7 +89,7 @@ _unattended from issue or plan to a draft pull request_
 ### Set up & info
 
 - `effective-flow setup` — Sets up Effective Flow from a workflow profile, Express defaults, or a guided wizard.
-- `effective-flow cleanup` — Cleans migration remnants and safely reports or removes verified Effective Flow worktrees, stopped merge-gate ones and schema-invalid records included, plus finished merge-gate presence markers, autopilot ledgers, orphaned planning claims and pilot reservations.
+- `effective-flow cleanup` — Cleans migration remnants and safely reports or removes verified Effective Flow worktrees, stopped merge-gate ones and schema-invalid records included, plus finished merge-gate presence markers, autopilot ledgers, orphaned planning claims, pilot reservations and pilot gate observations.
 - `effective-flow version` — Shows the installed Effective Flow version.
 
 ## Language support

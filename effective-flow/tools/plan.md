@@ -312,7 +312,7 @@ that judgment outside this run:
 2. Start one read-only sub-agent with the artifact path, the scope (calling step and criteria), the
    resolved artifact language, the owners, relevance gate and fallback above, and the output
    contract. It loads the owning skills itself, starts no sub-agent and writes nothing.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `central-reasoning-delegation/judgment` (`shared/model-selection.md`).
 3. Normalize its findings into the tool's artifact form; incorporating them, user questions,
    writes, and the status decision stay with the orchestrator. No finding is dropped silently: each
@@ -469,7 +469,7 @@ On a revision run:
 - Offer Phase 6b again, as on any other run.
 
 5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception:
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `plan/codebase-examination` (`shared/model-selection.md`).
    For an `issue` source use only the retained base OID, with `git ls-tree`,
    `git show '<oid>:<path>'` and `git grep <pattern> <oid>`; never examine the working tree as code context.
@@ -582,6 +582,10 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 
 - [Edge case and expected behavior]
 
+### Standard workflow fit
+
+[Only if relevant]
+
 ## Acceptance criteria
 
 - [ ] [measurable criterion]
@@ -622,8 +626,10 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 Rules:
 
 - Remove irrelevant optional subsections or write a brief "Not relevant" with a rationale.
+  `### Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies
+  and is otherwise removed, never written as "Not relevant".
 - Use concrete file references as soon as they can be derived from the codebase.
-- Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check.
+- Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check. Start a criterion only verifiable after the merge with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`) exactly per `shared/post-merge-criteria.md`, so executing workflows carry it as pending.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
   repair is one exact line (German `Erwarteter Fehlschlag:`):
   `Expected failure: <test file path> › <title path>`, the runner-reported title path joined by
@@ -655,6 +661,10 @@ Rules:
 
 Its roles here: gap step Phase 4, validation step Phase 5, internal review step Phase 6, open-points
 section `## Open points` / `## Offene Punkte`.
+
+**Load on demand:** Read `shared/standard-workflow-fit.md`, when the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow.
+
+Under it, an undecided material addition is recorded as excluded under `Standard workflow fit`, never an open point.
 
 The gap judgment rests with `effective-delivery` (see "Delegating the domain judgment to
 central skills"). Apply the skill to the plan and let it assess the generic gaps —
@@ -708,6 +718,8 @@ testability, scope, and maintainability. If the plan crosses a declared speciali
 (product, design, browser/accessibility, architecture, legal …), bring in the responsible owner
 via the relevance gate. If `effective-delivery` is missing, the minimal generic fallback from
 the building block applies instead of a local full checklist.
+
+**Load on demand:** Read `shared/standard-workflow-fit.md`, when the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow.
 
 Classify the findings reported by the skill into the Effective Flow severity (artifact form):
 

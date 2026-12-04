@@ -166,8 +166,9 @@ export const CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS = Object.freeze([
 ]);
 
 // The `remote-tracker.mjs` operations that get one allow rule each: the forge reads, the pure local
-// computations, `thread-ledger-lookup`, a local read of runtime state, and `merge-proof-local`, a
-// local Git read whose merged objects land only in a temporary private object directory. Never a
+// computations, `thread-ledger-lookup`, a local read of runtime state, `merge-proof-local`, a
+// local Git read whose merged objects land only in a temporary private object directory, and
+// `plan-closeout-check`, a local Git read of the merge-base diff and plan blobs. Never a
 // forge mutation. The `pr-acceptance-sources` operation writes a private runtime snapshot under
 // `.effective-flow/`. A remote-tracker read may also remove only the input file named by its own
 // guarded `{inputFile}` call below `.effective-flow/remote-tracker/inputs/`.
@@ -226,6 +227,7 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'issue-lifecycle-receipt-parse',
   'thread-ledger-lookup',
   'merge-proof-local',
+  'plan-closeout-check',
 ]);
 // The `remote-tracker.mjs` operations that never get a rule: every forge mutation, and the local
 // write `thread-ledger-record`. A rule that would also admit one of them, `--apply` included, is

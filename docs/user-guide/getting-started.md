@@ -93,12 +93,14 @@ Flow workers use separate role-specific assignments: implementers and reviewers 
 strongest configured capability, while documentation, testing, validation, and other support
 roles use a more economical assignment.
 
-These assignments are three provider-neutral **model tiers**: `mechanical`, `standard` and `deep`.
+These assignments are four provider-neutral **model tiers**: `mechanical`, `standard`,
+`deep-fast` and `deep`.
 Every subagent the workflows start, workers as well as read-only exploration and analysis
 fan-outs, runs on one of them in every installation type, so none silently inherits your caller
-model. `deep` is the strongest assignment (implementers, reviewers, merge-conflict resolution) and
-`standard` the economical one; a `standard` spawn may move one tier up or down for a stated reason,
-while a `deep` spawn never moves down. Native Claude Code and Codex installations take the values
+model. `deep` is the strongest assignment (reviewers, merge-conflict resolution), `deep-fast` the
+implementers' assignment (the same strong model at lower effort) and `standard` the economical one;
+a `standard` spawn may move one tier up or down for a stated reason, an implementer moves to `deep`
+only after the second failure of the same work packet, and a `deep` spawn never moves down. Native Claude Code and Codex installations take the values
 from the generated worker definitions and the spawn instruction; the portable installation names
 both harnesses' values at each spawn and uses the pair that belongs to the host. A host with
 neither mechanism inherits the caller model and says so once. When `effective-flow pr` has to draft
@@ -127,7 +129,7 @@ or weakens later validation and review.
 
 Native builds now contain the enforcement representation for that policy. Claude Code and Codex
 receive five generated Fast implementer sidecars; Codex also receives generated mechanical and
-deep tier variants for its standard roles. Codex role-file model and reasoning settings take
+deep tier variants for its standard roles and a deep tier variant for each implementer. Codex role-file model and reasoning settings take
 precedence over spawn parameters, so direct invocation of a base role remains safe. Native
 inventories let the local installer reject missing, extra, malformed, or cross-target-inconsistent
 generated roles before it changes an installation. Those artifacts establish build and installation
@@ -287,6 +289,11 @@ adopted it. Configuration, plans, and concepts then stay in the untracked `.effe
 directory, which is ignored through Git's `info/exclude`. Branch names, commits, pull requests, and
 forge comments do not mention Effective Flow. See
 [Hidden mode](configuration.md#hidden-mode) for what changes.
+
+After the configuration write, setup asks its optional questions, the `CLAUDE.md` import and the
+session-rename check, together and waits for your answers; a reply that ignores them counts as
+`No`. Hidden mode asks only the rename check, and a non-interactive run skips both and reports them.
+See [Optional questions](tools-setup.md#optional-questions).
 
 The tracker choice governs work that already has an issue reference. A natural-language
 `/effective-flow plan "…"` call still writes a local plan under `plan.dir`; choosing a forge or

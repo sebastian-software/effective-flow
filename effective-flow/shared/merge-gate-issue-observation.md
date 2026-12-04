@@ -265,7 +265,7 @@ recorded outcome and reported guidance, never in a stop.
    **Issues without stated criteria get at most one judgment.** Where the fragment loaded below
    leaves issues to judge, start exactly one `effective-flow-acceptance-reviewer` for all of them with
    zero inherited turns, never inline; in observer-only mode this attempt is also the spawn probe.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `merge-gate-issue-observation/acceptance-review` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/merge-gate-issue-judgment.md`, when step 3 recorded at least one open or timed-out forge issue `undetermined` only because it states no acceptance criteria, before that spawn and before step 4 lists or poses anything.

@@ -28,6 +28,8 @@ router, `maintain` runs recurring maintenance without plan input (see below), an
   acceptance criteria and the validation plan, and they verify it through the validator and the
   routed reviewers rather than by self-assessment. Correction rounds are bounded; if the condition
   still does not hold, the tool escalates to you instead of looping on.
+  An acceptance criterion declared as `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`)
+  is left out of that condition and listed as pending in the completion record or summary.
 - Every run maintains a visible overview of the known remaining phases and reconciles it before
   reporting completion. After each major phase, it reports the result and next step in chat, then
   continues with the next step unless an approval gate or a genuine blocker requires input. If task
@@ -162,10 +164,11 @@ under `.effective-flow/review/` for later processing through `/effective-flow ap
 appropriate implementation workflow.
 
 **Model tiers:** Every worker and sub-agent the workflow starts runs on a model tier
-(`mechanical`, `standard` or `deep`) in every installation type: routed implementers and reviewers
-run `deep`; tests, validation, and documentation run `standard`. This is the Quality assignment the
-Fast pilot below departs from. A `standard` spawn may move one tier for a stated reason, a `deep`
-spawn never moves down, and a retry or correction runs at least on the role or site default. Setting
+(`mechanical`, `standard`, `deep-fast` or `deep`) in every installation type: routed implementers
+run `deep-fast` and reviewers `deep`; tests, validation, and documentation run `standard`. This is
+the Quality assignment the Fast pilot below departs from. A `standard` spawn may move one tier for
+a stated reason, an implementer moves to `deep` only after the second failure of the same packet,
+and the summary reports how often that happened; a `deep` spawn never moves down, and a retry or correction runs at least on the role or site default. Setting
 `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` fixes the subagent model, so the workflow passes only the tier's
 effort, and
 `CLAUDE_CODE_EFFORT_LEVEL` overrides the effort. See

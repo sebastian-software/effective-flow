@@ -208,17 +208,17 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree remove <<< '{"cwd":"
   for it up front. `executionRoot` is never one of the listed worktrees. Its `publishedPlans`
   input, Issue Buddy's release of published plans before the removal, is `worktree-plan-release`'s.
 
-**Load on demand:** Read `shared/worktree-partial-diff-recovery.md`, when a `partial-diff` record's delivery ledger, `ledger init`, `ledger append`, `ledger reconcile`, `worktree resume-check`, or a `worktree transition` with `adoption`, `visibility` or `release` is used: that fragment owns them.
+**Load on demand:** Read `shared/worktree-partial-diff-recovery.md`, when a `partial-diff` record's delivery ledger, `ledger init`, `ledger append`, `ledger reconcile`, `worktree resume-check`, `worktree remove` with `integratedInto`, or a `worktree transition` with `adoption`, `visibility` or `release` is used: that fragment owns them.
 
 **Branch policy.** `retain` leaves the branch. `delete-after-integration` runs
-`git branch -d <BRANCH_NAME>`; when Git refuses, only an `apply-review` call carrying
-`integrationRoot` lets the helper prove every component commit by exact patch-id against the branch
-checked out there and then compare-and-delete the ref; a never-integrated `base-validation` branch
-is compare-and-deleted only while its tip is `creationOid` and another ref reaches it, else kept
+`git branch -d <BRANCH_NAME>`; when Git refuses, only an `apply-review` call carrying `integrationRoot`
+lets the helper prove every component commit by exact patch-id against the branch checked out there
+and then compare-and-delete the ref; a never-integrated `base-validation` branch is
+compare-and-deleted only while its tip is `creationOid` and another ref reaches it, else kept
 (`advanced`, `unreachable`), and so is an `issue-planning` branch; a local delivery branch is
 compare-and-deleted only as `effective-flow cleanup`'s confirmed `branch:` item, under its helper proof
-that the content landed in the base branch. Prose never runs `git branch -D`, and a forced deletion
-outside these proofs never happens.
+that the content landed in the base branch, or through `integratedInto`. Prose never runs
+`git branch -D`, and a forced deletion outside these proofs never happens.
 
 **`base-validation`** is the orchestrator's, at `baselineHead`; setup follows the worktree setup
 policy, the validator installs nothing. Every exit path – completion, failure or abort – restores

@@ -26,6 +26,8 @@ remove a worktree through a verified Effective Flow lifecycle record.
   confirmation per item, under an orphan proof or confirmed staleness
 - inventory open pilot measurement reservations and abandon one only after dry run and a
   confirmation per item, under a proof that its session is gone or confirmed staleness
+- inventory open pilot gate observations and remove one only after dry run and a confirmation per
+  item, when it is older than 24 hours and no wisdom file names it
 - inventory every linked worktree from Git's machine-readable output and match it to verified
   execution-location and lifecycle evidence
 - after a separate dry-run and confirmation, remove only independently proven cleanup-ready
@@ -308,17 +310,17 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree remove <<< '{"cwd":"
   for it up front. `executionRoot` is never one of the listed worktrees. Its `publishedPlans`
   input, Issue Buddy's release of published plans before the removal, is `worktree-plan-release`'s.
 
-**Load on demand:** Read `shared/worktree-partial-diff-recovery.md`, when a `partial-diff` record's delivery ledger, `ledger init`, `ledger append`, `ledger reconcile`, `worktree resume-check`, or a `worktree transition` with `adoption`, `visibility` or `release` is used: that fragment owns them.
+**Load on demand:** Read `shared/worktree-partial-diff-recovery.md`, when a `partial-diff` record's delivery ledger, `ledger init`, `ledger append`, `ledger reconcile`, `worktree resume-check`, `worktree remove` with `integratedInto`, or a `worktree transition` with `adoption`, `visibility` or `release` is used: that fragment owns them.
 
 **Branch policy.** `retain` leaves the branch. `delete-after-integration` runs
-`git branch -d <BRANCH_NAME>`; when Git refuses, only an `apply-review` call carrying
-`integrationRoot` lets the helper prove every component commit by exact patch-id against the branch
-checked out there and then compare-and-delete the ref; a never-integrated `base-validation` branch
-is compare-and-deleted only while its tip is `creationOid` and another ref reaches it, else kept
+`git branch -d <BRANCH_NAME>`; when Git refuses, only an `apply-review` call carrying `integrationRoot`
+lets the helper prove every component commit by exact patch-id against the branch checked out there
+and then compare-and-delete the ref; a never-integrated `base-validation` branch is
+compare-and-deleted only while its tip is `creationOid` and another ref reaches it, else kept
 (`advanced`, `unreachable`), and so is an `issue-planning` branch; a local delivery branch is
 compare-and-deleted only as `effective-flow cleanup`'s confirmed `branch:` item, under its helper proof
-that the content landed in the base branch. Prose never runs `git branch -D`, and a forced deletion
-outside these proofs never happens.
+that the content landed in the base branch, or through `integratedInto`. Prose never runs
+`git branch -D`, and a forced deletion outside these proofs never happens.
 
 **`base-validation`** is the orchestrator's, at `baselineHead`; setup follows the worktree setup
 policy, the validator installs nothing. Every exit path – completion, failure or abort – restores
@@ -526,11 +528,11 @@ If the project has an `AGENTS.md`, read it before cleaning up and follow its gui
   marker removed by `presence prune`, a confirmed autopilot run ledger removed by
   `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed
   Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by
-  `trusted-prune`, a confirmed finished triage report removed by `report-prune` and a confirmed
-  ended gate-run record with its log removed by `command-run prune`; no other active
-  runtime file is a cleanup target. The one current runtime-state
-  rewrite is a confirmed open pilot reservation, which `abandon-reservation` finalizes as
-  `abandoned` instead of deleting it.
+  `trusted-prune`, a confirmed finished triage report removed by `report-prune`, a confirmed ended
+  gate-run record with its log removed by `command-run prune` and a confirmed orphaned pilot gate
+  observation removed by `abandon-observation`; no other active runtime file is a cleanup target.
+  The one current runtime-state rewrite is a confirmed open pilot reservation, which
+  `abandon-reservation` finalizes as `abandoned` instead of deleting it.
 - **Never target the main or current execution worktree.** `RUNTIME_STATE_ROOT` and the worktree
   from which cleanup is running are never removal candidates. A linked current execution
   worktree still appears in the final retained-worktree report.
@@ -595,8 +597,9 @@ helper's proof `preserved-plan-superseded` can show it recoverable from the base
 Implemented archive copy of the same name; then the worktree is a candidate whose removal discards
 that one plan file.
 
-Open pilot measurement reservations (`.effective-flow/model-tiering-pilot/`) are a sixth class,
-owned by the fragment below; a crashed or aborted run leaves one that keeps pilot activation busy.
+Open pilot measurement reservations and gate observations (`.effective-flow/model-tiering-pilot/`)
+are a sixth class, owned by the fragment below; a crashed or aborted run leaves one that keeps pilot
+activation busy.
 
 **Load on demand:** Read `shared/cleanup-pilot-reservations.md`, when Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/model-tiering-pilot/`.
 
@@ -679,7 +682,7 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    Each `unclaimedTrusted` entry is a trusted-text candidate; `null` means a pass record is
    unreadable, so none is offered.
    **Pilot reservations:** when `.effective-flow/model-tiering-pilot/` exists, inventory them as
-   `cleanup-pilot-reservations` defines.
+   `cleanup-pilot-reservations` defines, gate observations included.
    **Triage reports:** when `.effective-flow/triage/reports/` exists, inventory them as
    `cleanup-triage-reports` defines.
    **Command runs:** when `.effective-flow/command-runs/` exists, inventory, list, confirm and prune
@@ -720,7 +723,8 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    diff baselines by run ID, presence markers by session ID and PR, autopilot ledgers by run
    ID, outcome and pull request, planning claims and pass records by issue, holder, age, `stale`
    and `liveness`, unclaimed trusted text by issue, pilot reservations by workflow, age,
-   `liveness` and `stale`, triage reports by run ID, finished or `run-in-progress`, and proven and
+   `liveness` and `stale`, pilot gate observations by mode, age, referenced state and eligibility,
+   triage reports by run ID, finished or `run-in-progress`, and proven and
    retained branches. Never end
    for lack of migration remnants; worktree preview and the final report still run.
 
@@ -795,7 +799,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    markers are not offered. List autopilot ledgers as `cleanup-autopilot-ledgers` defines. List
    planning-claim and pass-record candidates with their issue, workflow, holder id, age, `stale`,
    `liveness` and proof or "stale, needs confirmation"; kept ones with their reason; unclaimed
-   trusted text by issue and path. List pilot reservations as `cleanup-pilot-reservations` defines.
+   trusted text by issue and path. List pilot reservations as `cleanup-pilot-reservations` defines, gate observations included.
    List triage reports as `cleanup-triage-reports` defines.
 8. Explain that worktree removal uses only `git worktree remove <path>` without force. An
    `apply-review` branch is deleted only by `git branch -d`; when Git refuses, cleanup keeps it and
@@ -805,7 +809,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    every merge-gate branch, remains. Cleanup never runs `git worktree prune` or `git branch -D`.
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
-9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, ledger, claim, pass-record, trusted-text, triage-report, pilot-reservation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
+9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, ledger, claim, pass-record, trusted-text, triage-report, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
    action set a no-op, but continue to Phase 6 so the mandatory retained-worktree report is
    still produced.
 
@@ -888,7 +892,8 @@ Execute per class:
   `ledger-absent-in-grace` within 60 s of the claim). Last, send the issues "Trusted text" confirmed in one call
   `node <skill-root>/scripts/issue-buddy.mjs trusted-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","issues":[<N>]}'`;
   `claimed`, `missing`, `not-regular` and `unverifiable` files stay.
-- **Pilot reservations:** ask and abandon as `cleanup-pilot-reservations` defines.
+- **Pilot reservations:** ask and abandon as `cleanup-pilot-reservations` defines, gate
+  observations included.
 - **`.gitignore`:** leave every line untouched. Report the exact outdated entries and route the
   user to `effective-flow setup`, the sole owner of normalization and repair.
 - **`firmo-` labels:** only on the forge target with a successful helper probe; skipped on an external target. Build the full normalized label transitions through the remote helper: first add `effective-flow-<x>` on the issue, **then** detach `firmo-<x>` (add-new before remove-old, so an abort leaves no issue unclassified). The label **definition** in the tracker remains. Inspect the dry-run steps before applying; if a step fails, report the completed steps and preserve the still-classified issue.
@@ -928,9 +933,9 @@ Report to the user:
 - what was deleted, separated into tracked (via `git rm`, staged) and physically removed,
   including discarded stale diff baselines, pruned presence markers, removed autopilot
   ledgers, released planning claims, pruned pass records, removed trusted text, abandoned pilot
-  reservations and removed triage reports, plus every kept marker with its `prune` result or
-  `wisdomFile` state, every kept ledger, claim, pass record, pilot reservation and triage report
-  with its reason,
+  reservations, removed pilot gate observations and removed triage reports, plus every kept marker
+  with its `prune` result or `wisdomFile` state, every kept ledger, claim, pass record, pilot
+  reservation, pilot gate observation and triage report with its reason,
   and every kept `issue-planning` worktree with its path, issue and preserved plan path
 - which outdated `.gitignore` lines remain and that `effective-flow setup` owns their repair, not this run
 - whether the Git common directory's `info/exclude` carries the `.effective-flow/` line, reported as
@@ -1007,11 +1012,13 @@ report that found neither matches no row.
   confirmed stale diff-baseline discard, a confirmed `presence prune`, or a confirmed
   `ledger-prune`, a confirmed `planning-claim prune`, `pass-prune`, `trusted-prune`,
   `report-prune` or `command-run prune`, always
-  through runtime-state safety, or a confirmed `abandon-reservation`, which guards itself. Remove a presence marker only through `presence prune`. Remove an
+  through runtime-state safety, or a confirmed `abandon-reservation` or `abandon-observation`,
+  which guard themselves. Remove a presence marker only through `presence prune`. Remove an
   autopilot ledger only through `ledger-prune`. Remove a planning claim only through
   `planning-claim prune`, a pass record only through `pass-prune` (never `pass-close`) and
   trusted text only through `trusted-prune`. Close a pilot reservation only through
-  `abandon-reservation`, never by editing its record. Do not mutate the
+  `abandon-reservation`, never by editing its record, and remove a pilot gate observation only
+  through `abandon-observation`. Do not mutate the
   project setup ADR or a global skill installation.
 - Do not create commits or backup directories.
 - Do not write config yourself; config carry-over runs through `effective-flow setup`.

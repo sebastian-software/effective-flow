@@ -2,9 +2,11 @@
 # Effective Flow Deliver
 
 You turn an exact, user-confirmed selection of local changes into one or more coherent commits on a
-fresh delivery branch, then open a pull request. You leave the source checkout and its index
-unchanged from the moment the source evidence is captured; the only earlier write is an upstream
-fast-forward the user confirmed.
+fresh delivery branch, then open a pull request or, on the local path of the completion rule below,
+merge them into the local base branch. You leave the source checkout and its index unchanged from
+the moment the source evidence is captured; the only earlier write is an upstream fast-forward the
+user confirmed, and the one exception after it is the local path's alignment of a source checked out
+on the base.
 
 ## Task tracking
 
@@ -460,17 +462,17 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree remove <<< '{"cwd":"
   for it up front. `executionRoot` is never one of the listed worktrees. Its `publishedPlans`
   input, Issue Buddy's release of published plans before the removal, is `worktree-plan-release`'s.
 
-**Load on demand:** Read `shared/worktree-partial-diff-recovery.md`, when a `partial-diff` record's delivery ledger, `ledger init`, `ledger append`, `ledger reconcile`, `worktree resume-check`, or a `worktree transition` with `adoption`, `visibility` or `release` is used: that fragment owns them.
+**Load on demand:** Read `shared/worktree-partial-diff-recovery.md`, when a `partial-diff` record's delivery ledger, `ledger init`, `ledger append`, `ledger reconcile`, `worktree resume-check`, `worktree remove` with `integratedInto`, or a `worktree transition` with `adoption`, `visibility` or `release` is used: that fragment owns them.
 
 **Branch policy.** `retain` leaves the branch. `delete-after-integration` runs
-`git branch -d <BRANCH_NAME>`; when Git refuses, only an `apply-review` call carrying
-`integrationRoot` lets the helper prove every component commit by exact patch-id against the branch
-checked out there and then compare-and-delete the ref; a never-integrated `base-validation` branch
-is compare-and-deleted only while its tip is `creationOid` and another ref reaches it, else kept
+`git branch -d <BRANCH_NAME>`; when Git refuses, only an `apply-review` call carrying `integrationRoot`
+lets the helper prove every component commit by exact patch-id against the branch checked out there
+and then compare-and-delete the ref; a never-integrated `base-validation` branch is
+compare-and-deleted only while its tip is `creationOid` and another ref reaches it, else kept
 (`advanced`, `unreachable`), and so is an `issue-planning` branch; a local delivery branch is
 compare-and-deleted only as `effective-flow cleanup`'s confirmed `branch:` item, under its helper proof
-that the content landed in the base branch. Prose never runs `git branch -D`, and a forced deletion
-outside these proofs never happens.
+that the content landed in the base branch, or through `integratedInto`. Prose never runs
+`git branch -D`, and a forced deletion outside these proofs never happens.
 
 **`base-validation`** is the orchestrator's, at `baselineHead`; setup follows the worktree setup
 policy, the validator installs nothing. Every exit path – completion, failure or abort – restores
@@ -551,12 +553,17 @@ When an internal sub-agent ends without `DONE` or `ABORT`, its result counts as 
 - derive and display an exact ordered commit partition, then continue automatically
 - transfer only those states to a fresh branch/worktree based on the refreshed configured base
 - stage and commit one derived coherent group at a time through `effective-flow commit`
-- call commit-only `effective-flow pr` only after every group is a verified commit
-- preserve the source checkout byte-for-byte and index-for-index once its evidence is captured
+- publish only after every group is a verified commit: through commit-only `effective-flow pr`, or on
+  the local path by a guarded update of the local base branch
+- preserve the source checkout byte-for-byte and index-for-index once its evidence is captured,
+  except the local path's alignment of a source on the base
 
-This tool always targets a pull request. Its invocation is itself affirmative current-run PR intent,
-so it does not inherit `delivery.completion`. Existing pull-request updates belong to
-`effective-flow iterate`, not this fresh-branch workflow.
+**Completion rule.** This tool takes the local path only when `delivery.completion` is `merge` and
+step 1.1's early base resolution returns `resolved` or `resolved-substituted`; it then merges into
+that resolved local base branch. Every other configuration targets a pull request: there the
+invocation is itself affirmative current-run PR intent, so it does not inherit a different
+`delivery.completion`. Existing pull-request updates belong to `effective-flow iterate`, not this
+fresh-branch workflow.
 
 ## Recommended skills
 
@@ -623,8 +630,8 @@ no skill directory or none fits, this step is a no-op — continue without an er
 Read the project's `AGENTS.md` before any mutation. Use the repository's configured base, branch
 prefix, setup, validation, language, and forge conventions. Use the shipped, dependency-free
 `scripts/delivery-selection.mjs` helper for `upstream-status`, `fast-forward`, `bind-manifest`,
-`inventory`, `verify-source`, `transfer`, `reconcile`, `committed-range`, and `publication-preflight`
-operations.
+`inventory`, `verify-source`, `transfer`, `reconcile`, `committed-range`, `publication-preflight`,
+`local-merge`, and `local-merge-commit` operations.
 
 ## Selection contract
 
@@ -637,6 +644,8 @@ that a path belongs to this session.
 For every candidate, show the exact repository-relative literal path, state, and selection origin in
 a stable order. A partially staged path exposes its staged state and full working-tree state as two
 different choices. Never collapse them or infer which one the user means.
+
+On the local path, `deliver-local-merge` replaces the committed-range route below.
 
 **Load on demand:** Read `shared/deliver-committed-range.md`, when the reconciled candidate is empty and the source tree and index are clean, untracked paths included.
 
@@ -664,7 +673,9 @@ questions of step 1.1, which alone can precede it: the resume and release questi
 `partial-diff` record, the writer observation's provider question, whose unanswered, skipped, or
 non-interactive answer stops the run, the publication consent question under a `host-thread`
 writer, whose unanswered or non-interactive answer stops the run, and the upstream questions. The committed-range route
-replaces it with at most its provider question or its focused publish question. An
+replaces it with at most its provider question or its focused publish question. Only the local
+path's step 6 base-moved question follows the confirmation; its unanswered, skipped, or
+non-interactive answer stops the run. An
 affirmative answer authorizes automatic derivation, non-blocking display, validation, and
 sequential execution of coherent commit groups, subject to every drift check, invariant,
 verification step, and abort boundary below.
@@ -679,17 +690,33 @@ verification step, and abort boundary below.
 
 **Load on demand:** Read `shared/deliver-partial-diff-resume.md`, when `worktree inspect` lists a record with purpose `partial-diff` and status `aborted` or `failed`.
 
-Unless a record was resumed, observe the pull-request writer before any source or delivery mutation.
-Read `tracker.remoteToolOverride`, `delivery.baseBranch`, and `delivery.branchPrefix` through the
-shared configuration contract; step 1.2 reuses the latter two, and no base-branch resolution runs
-here. Set `hostPolicy` first, from explicit running-environment evidence only: the run's own host
-instructions, tool policy, or runtime information. It is `restricted` only when that evidence names
-a different PR-creation path as the allowed one or denies the helper's PR write; an approval prompt
-for a command is not a restriction, and a Git push capability, a checkout path, or a generic PR tool
-is never evidence. Under a `restricted` policy, resolve before the observation the current
-visibility as step 1.2 does, and whether this run is a delegated orchestrator or unattended.
+Unless a record was resumed, select the completion path and, on the pull-request path, observe the
+pull-request writer before any source or delivery mutation. Read `tracker.remoteToolOverride`,
+`delivery.completion`, `delivery.baseBranch`, and `delivery.branchPrefix` through the shared
+configuration contract; step 1.2 reuses the last two. Only when `delivery.completion` is `merge`,
+run `base-branch-resolve` here, without `base-branch-fetch`: `resolved` or `resolved-substituted`
+selects the local path into its `data.localBranch`, `fetch-required` the pull-request path without
+fetching (step 3.1 keeps the fetch), and `unresolvable` is a deliberate early stop naming the value,
+with nothing changed by this delivery. No other completion value resolves the base here.
 
-**Load on demand:** Read `shared/deliver-publication-preflight.md`, when the host policy is restricted or publication-preflight returns unsupported.
+**Load on demand:** Read `shared/base-branch-resolution.md`, when `delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, or a resume recomputes the completion path.
+
+**Load on demand:** Read `shared/deliver-local-merge.md`, when step 1.1's early base resolution selects the local path, or a resumed record's `resume.completion` is `local-merge`.
+
+On the local path, that fragment's local host policy, which is not the pull-request `hostPolicy`
+below, and its `local-merge` preflight checks replace the writer observation below:
+`repository-resolve`, the probe, both `publication-preflight` calls and the committed-range route
+never run, and the run continues with `upstream-status`.
+
+On the pull-request path, set `hostPolicy` first, from explicit running-environment evidence only:
+the run's own host instructions, tool policy, or runtime information. It is `restricted` only when
+that evidence names a different PR-creation path as the allowed one or denies the helper's PR write;
+an approval prompt for a command is not a restriction, and a Git push capability, a checkout path,
+or a generic PR tool is never evidence. Under a `restricted` policy, resolve before the observation
+the current visibility as step 1.2 does, and whether this run is a delegated orchestrator or
+unattended.
+
+**Load on demand:** Read `shared/deliver-publication-preflight.md`, when on the pull-request path, the host policy is restricted or publication-preflight returns unsupported.
 
 Only under an `unrestricted` policy, call the remote helper's `repository-resolve` and then its
 `probe`, each with `{cwd: <RUNTIME_STATE_ROOT>}`, the context in which `effective-flow pr` publishes, and
@@ -727,8 +754,9 @@ worktree state.
 
 2. Resolve `language.git` and `language.forge`. Read `delivery.baseBranch`, `delivery.branchPrefix`,
    `plan.dir`, and `worktree.setup` through the shared configuration contract.
-   `deliver` reports that its explicit PR intent replaces any different configured
-   `delivery.completion`; it does not change the stored value. Record whether hidden mode
+   On the pull-request path `deliver` reports that its explicit PR intent replaces any different
+   configured `delivery.completion`; on the local path it reports the local completion into
+   `<localBranch>`; it does not change the stored value. Record whether hidden mode
    (`visibility: hidden`, config locator step 0) is active: then no derived commit message, branch
    name, or pull-request title or body may name Effective Flow or reference a path under
    `.effective-flow/`, and this run hands that constraint on to `effective-flow commit` and `effective-flow pr`.
@@ -761,14 +789,17 @@ silently broaden the manifest, or restore a commit-group question as a fallback.
    exact OID before creating delivery artifacts. A non-empty `committed-range` read
    `{root: sourceRoot, baseRef: <refreshed base ref>, baseBranch: <resolved local base branch>, knownOids: []}`
    adds one notice line: that committed work is not included in this delivery and never enters or
-   replaces the manifest. A failed read adds no notice.
+   replaces the manifest. A failed read adds no notice. On the local path skip the refresh: the
+   creation OID is read fresh from `refs/heads/<localBranch>` and stands for the refreshed base in
+   every later step, and the read takes `<localBranch>` as both `baseRef` and `baseBranch`.
 2. Derive a collision-safe `<delivery.branchPrefix>/deliver/<slug>` name, or `deliver/<slug>` when
    the prefix is empty (the hidden-mode default), as `data.branch` of `named` from `node <skill-root>/scripts/effective-flow-mechanics.mjs delivery-branch-name` with one JSON object on stdin: `cwd` the repository root, `branchPrefix`, `skill: "deliver"`, `text` the confirmed delivery subject, `visibility` the resolver's `data.visibility`, passed verbatim, `excludeNames`. Report `data.originalSlug` and `data.slug` in one line when `data.sanitized`; `prefix-discloses` stops, naming `delivery.branchPrefix` and effective-flow setup; so do a nonzero exit, an unparsable envelope and `ok: false`, naming the error code — never derive the name by hand.
    Verify the branch and the `worktreePath` that `worktree path-resolve` returns for purpose `partial-diff` are unused in `git worktree list --porcelain`; a branch listed there goes into `excludeNames` for another call.
 3. Verify the publication path: call `publication-preflight` in pair scope with step 1.1's
    `hostPolicy`, `writer`, and `source`, `head` the step 3.2 branch, and `base` the resolved local
    base branch. On `unsupported`, stop with the pair-scope report before any branch, worktree,
-   index, commit, push, or forge mutation; on `supported`, continue with no question.
+   index, commit, push, or forge mutation; on `supported`, continue with no question. The local
+   path skips this step.
 4. Create a fresh branch/worktree from the refreshed base without switching, adopting, stashing,
    cleaning, resetting, or otherwise changing the source checkout, at that `worktreePath` once
    `worktree-conflict-stop` let the run continue and `worktree path-prepare` created its parents. Issue a separate
@@ -782,7 +813,8 @@ silently broaden the manifest, or restore a commit-group question as a fallback.
 
 The source may be detached, on the configured base, dirty, or harness-managed. Those states are why
 this tool creates its own verified delivery worktree; they never authorize switching or committing
-in the source checkout, or writing to it after its evidence is captured.
+in the source checkout, or writing to it after its evidence is captured beyond the local path's
+alignment.
 
 ### 4. Transfer and validate the confirmed selection
 
@@ -807,10 +839,11 @@ headOid}}` in its default redacted dry-run mode. Inspect the planned paths, mode
    manifest. Any selected drift, missing or extra path, different origin, or validation-produced
    change stops and requires a new selection; never silently refresh or broaden the manifest.
 5. Revalidate that the source receipt, source `HEAD`, complete source index, and non-selected source
-   paths are unchanged. A mismatch retains the delivery artifacts and blocks commit and PR.
+   paths are unchanged. A mismatch retains the delivery artifacts and blocks commit and publication.
 6. Call `ledger init` for the record with the bound manifest, step 2's groups in order (each with
    the source path of every rename in it), `base` the resolved base branch and the creation OID,
-   the visibility of step 1.2 as the recovery contract maps it, and both resolved languages.
+   the visibility of step 1.2 as the recovery contract maps it, both resolved languages, and
+   `completion`: `local-merge` on the local path, else `pr`.
    `written: false` (`reason: "size-bound"`) or `INPUT_TOO_LARGE` leaves no ledger: report once
    "resume unavailable for this run", skip every `ledger append`, and continue unchanged. After
    `INVALID_INPUT`, correct the input once; a second `INVALID_INPUT` takes that same path. Any other
@@ -845,12 +878,16 @@ commits, and never push or create a PR. A failed `ledger append` is such a failu
 
 After every group is a verified commit, require a clean delivery worktree and a non-empty commit
 range against the refreshed base. Record the final head OID and strongest Conventional Commit effect
-across the range. Withdraw only the run-owned worktree with one `worktree remove` call for its
-record, which removes only the verified clean worktree without force and retains the local branch;
-any not-`ok` item or failed call takes the lifecycle denial fallback to `cleanup-ready`. On the
-consented host-thread transport, withdraw only after `effective-flow pr` has returned and reported the
-publication thread idle or not launched and `publication worktree: withdraw`; any other report
-keeps the worktree, takes that fallback, and carries `pr`'s publication-thread lines.
+across the range. On the pull-request path,
+withdraw only the run-owned worktree with one `worktree remove` call for its record, which
+removes only the verified clean worktree without force and retains the local branch;
+any not-`ok` item or failed call takes the lifecycle denial fallback to `cleanup-ready`.
+On the consented host-thread transport, withdraw only after `effective-flow pr` has returned and
+reported the publication thread idle or not launched and `publication worktree: withdraw`; any other report keeps the worktree, takes
+that fallback, and carries `pr`'s publication-thread lines. On the local path, `deliver-local-merge`
+replaces this withdrawal and the delegation below: no worktree is withdrawn before the base update,
+the only `worktree remove` call, with `integratedInto`, follows a successful one, and
+`effective-flow pr` is not called.
 
 Delegate to `effective-flow pr` from the verified `RUNTIME_STATE_ROOT` with the exact head branch, base
 branch, final verified head OID, successful committed-handoff evidence, strongest type/effect hint,
@@ -871,7 +908,8 @@ its exact state.
 ### 7. Report
 
 Report the confirmed selected paths/states, ordered groups, created commit OIDs, delivery branch,
-base, pull-request URL, lifecycle result, upstream outcome (state, fast-forward done or skipped, and
+base, pull-request URL (on the local path the merge result or the kept branch, skipped hooks, and
+that nothing was pushed), lifecycle result, upstream outcome (state, fast-forward done or skipped, and
 skipped `post-merge` hooks when it ran), explicit-PR override when configuration differed, and the
 final source-checkout/index comparison. Never report file content or claim that `delivery.completion`
 was changed. Emit the `deliver` next-step block last unless this run itself received
@@ -890,8 +928,9 @@ boundary; never guess a recovery or call an unrecognized operation.
   followed by staged-only `effective-flow commit` and commit-only `effective-flow pr`.
 - Never treat all current dirt as session-owned, force-add ignored content, dereference an untracked
   symlink, overwrite newer base content, rewrite commit history, or force cleanup.
-- An unsupported publication path (step 1.1 or 3.3) stops before any artifact is created. Never
-  switch or push the source branch, bypass host tool policy, or merge to work around it.
+- On the pull-request path, an unsupported publication path (step 1.1 or 3.3) stops before any
+  artifact is created. Never switch or push the source branch, bypass host tool policy, or merge to
+  work around it; only the completion rule selects the local merge.
 - A failure after artifact creation calls `worktree transition` to `aborted` or `failed` and
   retains the artifacts; a call that is not `ok` is reported with the failed proof.
 

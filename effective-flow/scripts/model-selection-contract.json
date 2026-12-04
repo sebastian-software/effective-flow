@@ -8,7 +8,7 @@
         "effort": "low"
       },
       "codex": {
-        "model": "gpt-5.6-luna",
+        "model": "gpt-6-luna",
         "reasoning_effort": "low"
       }
     },
@@ -18,7 +18,17 @@
         "effort": "medium"
       },
       "codex": {
-        "model": "gpt-5.6-luna",
+        "model": "gpt-6.1-terra",
+        "reasoning_effort": "medium"
+      }
+    },
+    "deep-fast": {
+      "claude": {
+        "model": "opus",
+        "effort": "medium"
+      },
+      "codex": {
+        "model": "gpt-6.2-sol",
         "reasoning_effort": "medium"
       }
     },
@@ -28,7 +38,7 @@
         "effort": "high"
       },
       "codex": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning_effort": "high"
       }
     }
@@ -48,17 +58,17 @@
     "docs-writer": "standard",
     "e2e-tester": "standard",
     "frontend-reviewer": "deep",
-    "generic-implementer": "deep",
-    "generic-product-implementer": "deep",
+    "generic-implementer": "deep-fast",
+    "generic-product-implementer": "deep-fast",
     "generic-product-reviewer": "deep",
     "marketing-writer": "standard",
     "merge-conflict-resolver": "deep",
-    "nodejs-implementer": "deep",
+    "nodejs-implementer": "deep-fast",
     "nodejs-reviewer": "deep",
-    "rust-implementer": "deep",
+    "rust-implementer": "deep-fast",
     "rust-reviewer": "deep",
     "test-writer": "standard",
-    "ui-implementer": "deep"
+    "ui-implementer": "deep-fast"
   },
   "sites": [
     {
@@ -322,23 +332,23 @@
       "clauses": [
         {
           "role": "ui-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "nodejs-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "rust-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-product-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         }
       ]
     },
@@ -501,23 +511,23 @@
       "clauses": [
         {
           "role": "ui-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "nodejs-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "rust-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-product-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         }
       ]
     },
@@ -772,23 +782,23 @@
       "clauses": [
         {
           "role": "ui-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "nodejs-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "rust-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-product-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         }
       ]
     },
@@ -899,23 +909,23 @@
       "clauses": [
         {
           "role": "ui-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "nodejs-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "rust-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-product-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         },
         {
           "role": "generic-implementer",
-          "tier": "deep"
+          "tier": "deep-fast"
         }
       ]
     },
@@ -1249,7 +1259,7 @@
         "effort": "medium"
       },
       "codex": {
-        "model": "gpt-5.6-luna",
+        "model": "gpt-6.1-terra",
         "reasoning_effort": "medium"
       }
     },

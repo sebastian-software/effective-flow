@@ -71,18 +71,18 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
    `effective-flow-merge-conflict-resolver` per that contract. A capacity wait return takes the wait
    exit below, before independent verification;
    any other `ABORT` or a declined spawn is `resolver-abort`.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `autopilot-delivery-conflict/resolver` (`shared/model-selection.md`).
 8. **Reconcile, then verify independently**, in that order, through `effective-flow-code-validator` in
    the effective mode. Both handoffs use the run's `Capacity wait:` line. A `not executed (capacity)`
    check is read first and is neither a signature nor a failing verdict. If it still cannot start,
    take the wait exit below. A reconciliation mismatch, a failing or unverified verification and
    an environment signature remain `verification-failed`.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `autopilot-delivery-conflict/verification` (`shared/model-selection.md`).
 9. **Review** the staged merge with the routed reviewers that contract's review bullet selects
    through `pre-commit-review`. A review that does not pass is `review-failed`.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `autopilot-delivery-conflict/review` (`shared/model-selection.md`).
 10. **Complete or abort.** On success complete exactly one merge commit in the checkout. Under
     effective `full` keep Git's default message: `git -C <checkout> commit --no-edit`. Under

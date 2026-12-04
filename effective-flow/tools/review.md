@@ -584,7 +584,7 @@ Determine the active design-decision sources from `review.designDecisionSources`
 - `minimal`: ADRs and convention files.
 
 Start a dedicated sub-agent for each active source **in parallel**. Each sub-agent searches only its own source:
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `review/design-decision-sources` (`shared/model-selection.md`).
 
 - ADR — `docs/decisions/`, `docs/adr/`, `adr/`, `*.adr.md`. ADRs may exist in the living, slug-named format (`# <title>`, `## Status`) **or** in the numbered old format (`# NNNN — title`); both forms are read, and the search globs stay unchanged. **Exception:** the Effective Flow project-setup ADR (config, known slug `effective-flow-project-setup`, old `firmo-project-setup`, each matched after stripping an optional leading `^\d+[-_]` numeric prefix, e.g. `docs/adr/effective-flow-project-setup.md` or `docs/adr/0002-effective-flow-project-setup.md`) is configuration, not an architecture rationale, and is **not** collected as a design-decision source.
@@ -611,7 +611,7 @@ Write all results to the wisdom file under `## Design decisions` with sub-sectio
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
 1. Observe `review.validation`:
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `review/technical-validation` (`shared/model-selection.md`).
    - `full`: Start `effective-flow-code-validator` in check mode `full` (all safely discovered repository-native checks, no fixes).
    - `quick`: Start `effective-flow-code-validator` in check mode `quick` (prefer a fast combined repository-native check; otherwise run the safely discoverable fast checks and skip the rest with reasons).
@@ -622,7 +622,7 @@ Write all results to the wisdom file under `## Design decisions` with sub-sectio
 #### Phase 2c: Quality review
 
 1. **Reviewer selection per routing bucket:**
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `review/quality-review` (`shared/model-selection.md`).
    - Frontend → `effective-flow-frontend-reviewer`
    - Backend / CLI / Node.js → `effective-flow-nodejs-reviewer`

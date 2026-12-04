@@ -177,7 +177,7 @@ recommendations. Do not install the owner or broaden access to compensate.
 
 Delegate substantive judgment to one generic read-only analysis leaf using the host's built-in
 subagent mechanism, under the delegation mandate; no new named worker role is required.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `retro/session-analysis` (`shared/model-selection.md`).
 
 Supply the objective; selected redacted evidence or one bounded source handle; source identity,

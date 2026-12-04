@@ -79,7 +79,7 @@ reachable or has no assignment, return a constant `ABORT` before work at that si
 
 - **Context** (`flat-context`): Read the trusted issue and the bound checkout. Apply `plan` Phase 1's codebase
   examination; record verified context and unresolved context, without proposing an approval.
-  Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+  Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
   Model selection site: `issue-buddy-flat-planning/context` (`shared/model-selection.md`).
 - **Reader** (`flat-clarify`, `flat-seal-queue`): For clarification, apply `plan` Phase 2 and P-CLR/P-RUL; in scored mode seal the
   S-CLR/S-RUL queue, preserving decision lineage and evidence. On the last examination record
@@ -87,11 +87,11 @@ reachable or has no assignment, return a constant `ABORT` before work at that si
   the second reader considers only new Critical points. For deep review, validate and collect
   joined findings and seal the S-DEC/S-RRL queue. In each case apply the existing site classes,
   not the decisions themselves. Do not read more findings than the bound inputs.
-  Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+  Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
   Model selection site: `issue-buddy-flat-planning/reader` (`shared/model-selection.md`).
 - **Writer** (`flat-draft`, `flat-integrate`): Perform only the named draft, integration, normalization or finalization entry
   below. Read validated inputs in the leaf and write only the canonical plan.
-  Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+  Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
   Model selection site: `issue-buddy-flat-planning/writer` (`shared/model-selection.md`).
 - **Judgment** (`flat-continuation`, `flat-gap`, `flat-internal-review`, `flat-deep-review`):
   Apply `central-reasoning-delegation` to the independent continuation, gap,
@@ -100,22 +100,25 @@ reachable or has no assignment, return a constant `ABORT` before work at that si
   assignment from `planning-batch`; for deep apply `plan-review` at the normalized bytes.
   Write findings or checked scope, and seal applicability for the three fixed specialists below
   in the same result. Treat existing review outcomes as history, not a conclusion to preserve.
-  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
   Model selection site: `issue-buddy-flat-planning/judgment` (`shared/model-selection.md`).
+
+**Load on demand:** Read `shared/standard-workflow-fit.md`, when a flat-gap or flat-internal-review judgment leaf finds that the bound plan adopts a tool or service that prescribes its own workflow, or replaces an established workflow.
+
 - **Analysis** (`flat-specialist-product`, `flat-specialist-web`, `flat-specialist-engineering`):
   For the current judgment group, apply the single assigned specialist's domain
   contract (`effective-product`, `effective-web`, or `effective-engineering`) to the same bound
   input. This also supplies `plan-review` analysis fan-out. Return only independent findings
   or checked scope in the result file. Never extend or reseal the roster.
-  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
   Model selection site: `issue-buddy-flat-planning/analysis` (`shared/model-selection.md`).
 - **Score** (`flat-score`): Apply the scoring brief from `scored-decisions` to the one bound queue entry. Write
   candidate scores and rationales. Do not classify, decide, consume budget or dispatch a rescore.
-  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
   Model selection site: `issue-buddy-flat-planning/score` (`shared/model-selection.md`).
 - **Tie rescore** (`flat-tie-rescore`): Apply the independent rescore brief from `scored-decisions` to the bound tie
   input only. Do not read first-round scores, rationales or other options.
-  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+  Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
   Model selection site: `issue-buddy-flat-planning/tie-rescore` (`shared/model-selection.md`).
 
 ### Leaf boundary

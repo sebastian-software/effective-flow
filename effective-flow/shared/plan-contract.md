@@ -26,6 +26,7 @@ use it consistently throughout the artifact:
 | Styling approach     | `### Styling-Ansatz`                                | `### Styling approach`                       |
 | Accessibility        | `### Barrierefreiheit`                              | `### Accessibility`                          |
 | Edge cases           | `### Randfälle`                                     | `### Edge cases`                             |
+| Workflow fit         | `### Standard-Workflow-Abgleich`                    | `### Standard workflow fit`                  |
 | Acceptance criteria  | `## Akzeptanzkriterien`                             | `## Acceptance criteria`                     |
 | Validation plan      | `## Validierungsplan`                               | `## Validation plan`                         |
 | Assumptions          | `## Annahmen und offene Punkte`                     | `## Assumptions and open points`             |
@@ -36,6 +37,7 @@ use it consistently throughout the artifact:
 | Open points          | `## Offene Punkte`                                  | `## Open points`                             |
 | Empty open points    | `- Keine offenen Punkte.`                           | `- No open points.`                          |
 | Test results         | `## Testergebnisse`                                 | `## Test results`                            |
+| Build completion     | `## Workflow-Abschluss`                             | `## Build completion`                        |
 | Review findings      | `## Review-Befunde`                                 | `## Review findings`                         |
 
 <!-- plan-contract-mapping:end -->
@@ -89,6 +91,8 @@ formatter keeps this form:
   - The first nested condition holds.
   - The second nested condition holds.
 ```
+
+**Load on demand:** Read `shared/post-merge-criteria.md`, when an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, or one with that prefix is written.
 
 ### Single review-result line
 

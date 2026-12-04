@@ -284,7 +284,7 @@ handoff: keep its authorization limits, ask for any new decision, and stop local
 so the user can review and deliver the retained change explicitly.
 
 For a delegated run, apply “Helper invocation and failure handling” in `build-run-contract` before referenced reads, the nesting probe or any mutation. Validate the request with `build-run.mjs validate` and require its successful envelope before reading the bound plan/source artifacts and repository instructions; verify their digests, roots, receipt, languages and completion condition. A failed mandatory helper is not unavailable nesting and cannot select the inline fallback. Reject an unexpected invocation, changed approval basis or contradictory checkpoint. The caller's approval covers only the bound plan. Before any project/runtime mutation, start exactly one bounded read-only no-op nested child, await its completed result, and require its explicit success; it reads no project source, writes nothing and starts no children.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
 Model selection site: `build-delegated-run/nested-spawn-probe` (`shared/model-selection.md`).
 
 A refused/unavailable nesting probe returns `ABORT` with a bounded pre-mutation capability-failure result. The caller can then select the complete inline fallback. An actual failed probe cannot be called successful. The caller binds and supplies the actual opaque agent handle as soon as spawn returns; after the probe, require that validated binding before mutation. A lost agent or transient pilot capability after mutation causes a controlled stop, retained recovery artifacts and explicit pending/unproven pilot finalization; do not reconstruct capabilities or restart implementation.
@@ -359,8 +359,8 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
 1. Start the appropriate implementer skill with the agreed plan. The Quality selector is the default; the Fast
    reference serves only the first attempted spawn of a packet whose envelope selects `fast`, and `fastAttemptConsumed`
    is set immediately before that call. The `Tier` line below binds each Quality selector; a Fast reference takes only its own values (portable: the `Fast tier` line):
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
-   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `execution-profiles`).
+   Tier `deep-fast`: Claude Code Agent tool `model: opus`, `effort: medium`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `execution-profiles`).
    Model selection site: `build-delegated-run/initial-implementation` (`shared/model-selection.md`).
    - Frontend: `Use the effective-flow-ui-implementer skill for this phase.` Fast: `effective-flow-ui-implementer` at the Fast tier.
    - Backend/CLI: `Use the effective-flow-nodejs-implementer skill for this phase.` Fast: `effective-flow-nodejs-implementer` at the Fast tier.
@@ -401,10 +401,10 @@ change affects, never a whole-suite run; outside `Validation: targeted`, Phase 5
 run's one full-suite point:
 
 1. `effective-flow-test-writer` for unit tests and component tests
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `build-delegated-run/unit-tests` (`shared/model-selection.md`).
 2. `effective-flow-e2e-tester` for new user flows if a real flow was added
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `build-delegated-run/e2e-tests` (`shared/model-selection.md`).
 
 ### Phase 5: Validation
@@ -413,7 +413,7 @@ run's one full-suite point:
    Under `Validation: targeted` (`caller-owned-commit`) that list is its targeted scope, here and in
    Phase 7's final check, and none of the validation budget below applies: no full run in either
    phase, no (a) or (b), no `Failure attribution:` line, and signature handling stays with the caller.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `build-delegated-run/validation` (`shared/model-selection.md`).
 
    If the selected remote environment is the protected native macOS bridge, load the protected-validation
@@ -466,7 +466,7 @@ run's one full-suite point:
    reason step 2 ran. Pass the current `Capacity wait:` line. A base check that still cannot start
    pauses at base attribution with both checkouts intact, before the cleanup below; retain both
    checkout identities and the pending attribution set for re-entry.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `build-delegated-run/base-attribution` (`shared/model-selection.md`).
 
    Merge each returned `pre-existing`, `new` or `unknown` into the original annotation. Before
@@ -493,7 +493,7 @@ run's one full-suite point:
    result is no error and goes to no implementer. Neither does a failure annotated `pre-existing` or
    approved `expected`: it counts as no failed verification and starts no correction round, and the
    gate's receipt stays `passed` with a `reason` naming the attribution.
-4. Fix and re-verify per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the validator still does not pass afterwards, instead of repeating indefinitely. Render the diff baseline again after every correction round, then a Delta with `sinceTree` the pre-round render's `currentTree`, and re-verify targeted: the previously failing tests by identity plus the affected tests of the Delta, never their suite command, with the non-test checks at repository-native breadth.
+4. Fix and re-verify per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the validator still does not pass afterwards, instead of repeating indefinitely. Render the diff baseline again after every correction round, then a Delta with `sinceTree` the pre-round render's `currentTree`, and re-verify targeted: the previously failing tests by identity plus the affected tests of the Delta, never their suite command, with the non-test checks at repository-native breadth. A packet's second counted failure retries on `deep` per the `model-tiers` escalation rule.
 
 ### Phase 6: Review
 
@@ -502,7 +502,7 @@ run's one full-suite point:
    CI path goes to `effective-flow-generic-product-reviewer` with its reduced-depth notice, under an
    explicit bounded implementation full-pass assignment from `effective-flow build`; supply only the
    floor-hit tooling/CI path list and each path's confirmed route.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `build-delegated-run/review` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/review-depth.md`, when Phase 6 aggregates review findings for the incorporation pass, or a step 3 correction or containment is about to be accepted.
@@ -569,7 +569,7 @@ severity. An admitted Critical residual also requires the existing explicit comp
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
 1. Render the diff baseline and hand the path list to `effective-flow-code-validator` per "Diff baseline" one last time as a final check; repair a failure through the routed Quality implementer.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `build-delegated-run/final-validation` (`shared/model-selection.md`).
 
    **Final scope.** Hand the same lines as Phase 5 step 1; its attribution, base-attribution and
@@ -637,6 +637,7 @@ severity. An admitted Critical residual also requires the existing explicit comp
      - affected files
      - implementation details
      - test results
+     - pending post-merge criteria: each declared post-merge criterion the completion condition excluded, verbatim with its verifier, marked pending
      - review result and reference to external review reports if open findings were offloaded
 3. **Plan-file findings summary:** Write only a compact summary in the plan file. Open or unimplemented findings are not copied in full into the plan file, but written into the external review report from Phase 6.
 
@@ -676,7 +677,7 @@ Rules for the findings report:
 
 4. Persist the bounded required gate evidence per `build-run-contract`; keep wisdom until step 5 succeeds.
 5. Render the diff baseline and, if a formatter is configured, hand the path list to it per "Diff baseline". For delegated execution retain the exact before/after path digests. For delegated execution only, if product bytes changed, use `effective-flow-code-validator` for the bounded independent formatting-only check required by `build-run-contract`, passing just those changed paths and the retained basis; its judgment must name each exact digest and its actual independent handle. If this reveals a semantic correction, use the existing affected review/validation path and fresh receipts instead of preserving an old pass. Pure plan completion needs only the deterministic preservation proof. When step 6 will run a handback, build the verification record per `verification-evidence` from the step 1 render and only the checks this run observed; a step 1 repair without a fresh render before the passing validator run builds none. Then discard the diff baseline.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `build-delegated-run/completion-transform-check` (`shared/model-selection.md`).
    The formatting-only validator also shares the capacity line. If it leaves a check refused,
    preserve the formatter output and digests and stop before delivery. On verified resume repeat
@@ -689,7 +690,7 @@ Rules for the findings report:
    (Phase 5, before later corrections), never a snapshot tree id, that later changes were verified
    targeted, and every attribution and approved expected failure
    invoked, and never say "fully verified" while a gap exists; for an active delivery/worktree mode, additionally name the plan's archive path, or `unarchived` when archival was blocked, the delivery branch, the final checkout state and the result of the completion action (PR URL, merge or retained branch); name the report path Phase 6 step 9 recorded, also after a merge; state the worktree-record exit self-check result.
-10. Prepare the next-step block per `next-steps`. For inline execution emit it last; for delegated execution persist the terminal/continuation evidence per `build-run-contract` and return only the bounded result reference so the caller can render the conclusion and next step. A delegated execution's `ABORT` emits nothing; the caller alone applies the retrospective slot.
+10. Prepare the next-step block per `next-steps`. For inline execution emit it last; for delegated execution persist the terminal/continuation evidence per `build-run-contract` and return only the bounded result reference so the caller can render the conclusion and next step. Either way, report the `deep-fast` → `deep` escalation count with reasons (`model-tiers`). A delegated execution's `ABORT` emits nothing; the caller alone applies the retrospective slot.
 
 ## Rules
 

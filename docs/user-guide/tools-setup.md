@@ -23,7 +23,8 @@ individual settings with explanations (project and surface languages, worktree, 
 tracker details, advanced review/apply-review values, skill discovery, or the
 `build`/`refactor`/`fix` Fast pilot), and Express when you intentionally want the safe base without an interview. Use
 `status` to check whether the setup is healthy without changing anything. Any mode
-except Targeted, Status and Allowlist may offer the optional session-rename capability check described below.
+except Targeted, Status and Allowlist ends with the optional `CLAUDE.md` and session-rename
+questions described below, asked together.
 
 **Typical call:** `/effective-flow setup`
 
@@ -53,8 +54,8 @@ configuration, convention files, or runtime state. Without a configuration, the
 **Input/output:** Profile mode first asks **Chat**, then **Profile**. Local and forge profiles need
 no further configuration answers; the external profile additionally asks only for the external
 tool, exact connection context, and lifecycle states needed for a valid integration. Conditional
-write confirmations, safety decisions, `CLAUDE.md` consent, and the session-rename consent can
-still follow. The output is the normalized `.gitignore`, the project-setup ADR (by default
+write confirmations, safety decisions, and the grouped optional `CLAUDE.md` and session-rename
+questions can still follow. The output is the normalized `.gitignore`, the project-setup ADR (by default
 `docs/adr/effective-flow-project-setup.md`), and its convention-file marker. When configuration
 already exists, the wizard shows current values and changes them only after explicit
 confirmation. Unknown ADR rows are preserved.
@@ -89,7 +90,9 @@ conflicting values after the user confirms the complete before/after preview. Do
 external-tracker values stay in the ADR when their mode is inactive.
 
 The fully local profile uses the current named local branch as its base and keeps work local even
-when an `origin` exists. The two forge-backed profiles require an identifiable GitHub or Forgejo
+when an `origin` exists; with `delivery.completion: merge` and that local base,
+[`deliver`](./tools-deliver.md#local-merge-completion) merges locally without a forge. It does so
+only from the checkout that has the base checked out, or when no checkout has it. The two forge-backed profiles require an identifiable GitHub or Forgejo
 `origin` and a repository-derived base; setup never guesses a provider or silently falls back to a
 local topology. If that preflight is ambiguous, use `/effective-flow setup guided` to make the
 necessary provider or base choice explicitly.
@@ -203,8 +206,8 @@ route to take and still offers the remaining changes:
   run the pilot helper directly, with the pilot disabled, as the
   [Fast pilot block](#fast-pilot-block) names it. Measurement edits and model or provider names
   have no route, because the helper owns measurement and no model or provider is ever configured.
-- **First-time steps** (`.gitignore`, marker, `CLAUDE.md` import, session-rename check, legacy JSON
-  migration): run `/effective-flow setup`.
+- **First-time steps** (`.gitignore`, marker, legacy JSON migration, and the grouped optional
+  `CLAUDE.md` import and session-rename questions): run `/effective-flow setup`.
 - **In hidden mode**, every `tracker.*` key, the other
   [forced rows](configuration.md#hidden-mode), and a `delivery.branchPrefix` containing
   `effective-flow` are refused; answering `Standard` in `/effective-flow setup` leaves hidden mode.
@@ -438,12 +441,24 @@ ignores it. The values set here
 (`language.*`, `review.*`, `applyReview.*`, `plan.*`, `delivery.*`, `worktree.*`, `tracker.*`,
 `skills.*`, `executionProfiles.*`) drive the other tools; the complete schema is in [Configuration](configuration.md).
 
-As the last part of the configuration write, setup offers to add a `CLAUDE.md` whose whole content
-is the single line `@AGENTS.md`. Claude Code loads `CLAUDE.md` into every session but reads
-`AGENTS.md` only when something asks it to, so the import is what makes a project's guidance
-reliably present. The offer is a question in every mode except Targeted, Status and Allowlist, Express included, and a
-run that cannot
-ask it — unanswered, skipped, or non-interactive — writes nothing and says so. Setup creates the
+### Optional questions
+
+After the configuration write and the allow-rule step, setup asks its optional questions — the
+`CLAUDE.md` import and the session-rename check, both described below — together in one
+interaction, each answerable on its own; a question that does not apply is left out. Setup reports
+completion only after you have answered each one `Yes` or `No`. If your answers come later, setup
+lists the open questions, says that the configuration is already written, and continues with your
+next reply. Nothing is performed until every question is answered; then the `CLAUDE.md` write runs
+before the rename check. Asking about a question gets an answer and the questions again. A reply
+that ignores them, or a dismissed question, counts as `No`: setup reports completion first, naming
+them as not performed, and only then handles your reply. A non-interactive run performs neither
+action, and its summary names the questions it could not ask. Neither question adds a
+configuration key.
+
+The first question offers to add a `CLAUDE.md` whose whole content is the single line
+`@AGENTS.md`. Claude Code loads `CLAUDE.md` into every session but reads `AGENTS.md` only when
+something asks it to, so the import is what makes a project's guidance reliably present. The offer
+is a question in every mode except Targeted, Status, Allowlist and hidden mode, Express included. Setup creates the
 file only where none exists, and replaces an existing `CLAUDE.md` only where it holds nothing but a
 pointer to `AGENTS.md` and, where an earlier run left one there, setup's own marker line — and, when
 that marker line is present, only once `AGENTS.md` carries the marker too. That last condition is
@@ -452,17 +467,16 @@ the file alone. A `CLAUDE.md` with content of its own, or
 one that already imports `AGENTS.md`, is reported and left alone, and a symlink at that path stops
 the step rather than being written through — checked both against what setup saw before it asked
 and again on disk immediately before it writes, so a path that changed while the question was open
-is never written through. A symlink at that path also disqualifies the file as a host for the
+is never written through. A pointer file you edited while the question was open is left alone too:
+setup compares it with what it left there and writes nothing on any difference. A symlink at that path also disqualifies the file as a host for the
 project-setup marker itself: setup then writes that marker into a newly created `AGENTS.md` instead
 of through the link. Where the marker had to go into `CLAUDE.md` because no `AGENTS.md` existed,
 setup first creates the minimal `AGENTS.md` that carries it, and creates it exclusively so a file
 that appeared in the meantime is never overwritten. Should that pair of writes only half-succeed,
 setup says so, and because the marker then already lives in `AGENTS.md` a later run finishes the
-import rather than treating the leftover file as content of its own. Like the session-rename step
-below, this step adds no configuration key.
+import rather than treating the leftover file as content of its own.
 
-After the configuration write, setup offers an optional session-rename capability step. In the
-**T3 Code host**, the current-thread capability is selected before the model provider or harness,
+The second question is the session-rename capability check. In the **T3 Code host**, the current-thread capability is selected before the model provider or harness,
 so it applies whether T3 Code is running Codex or Claude. It needs no installation or configuration.
 After the user consents to the visible check, setup calls the host's current-thread operation once
 with the fixed title `Effective Flow setup check`, omitting both the thread and environment
@@ -490,8 +504,8 @@ back or let the next run retitle it. A declined or failed call means only that t
 and later runs still attempt the rename on their own. Codex CLI has no automatic title path in this
 scope. Choosing **No** skips only this visible setup check; it does not disable later host-specific
 title handling. Runs stay suggestion-only on Claude Code when the host declines the native rename,
-Codex CLI, and any other host without a supported title path. The step adds no configuration key,
-never edits harness configuration, and creates no title runtime file. If you still keep a separate
+Codex CLI, and any other host without a supported title path. The check never edits harness
+configuration and creates no title runtime file. If you still keep a separate
 session from the earlier helper-session arrangement, setup no longer contacts it and you can close
 it. See [Getting started](getting-started.md#keeping-sessions-tellable-apart) for each host's
 current behavior.
@@ -501,6 +515,8 @@ Users who installed the former Codex path must remove only the `Stop` handler wh
 unrelated handlers and the containing file. Setup gives this instruction but never opens, edits, or
 deletes the configuration. Old title request and receipt files are inert and may remain; setup does
 not remove them.
+
+### Runtime-state repair
 
 `setup` is the only repair path when runtime-state safety blocks a write. It validates the
 repaired ignore and index state before writing any migration marker below `.effective-flow/`;
@@ -558,9 +574,11 @@ of workflow runs, or open observations of a `merge-gate` run, which may be waiti
 re-dispatches. One host's probe qualifies the harness for every install of the release, and a
 provider gateway may map model aliases differently. Only the run that holds an open record can
 finalize or reconcile it. An orphaned workflow reservation blocks activation until
-[`/effective-flow cleanup`](#effective-flow-cleanup) abandons it; an orphaned `merge-gate`
-observation, or a leftover timing receipt, blocks it until the generation is reviewed and
-discarded with the pilot disabled, which loses its evidence. Portable (DALO) installations offer the same actions as
+[`/effective-flow cleanup`](#effective-flow-cleanup) abandons it, and an orphaned `merge-gate`
+observation until cleanup removes it once it is older than 24 hours and no wisdom file names it.
+A leftover timing receipt blocks it until the generation is reviewed and discarded with the pilot
+disabled, which loses its evidence; for an orphaned observation that discard is only the last
+resort. Portable (DALO) installations offer the same actions as
 native ones.
 
 Declining, skipping, or a non-interactive run sends nothing. No action changes the configuration
@@ -742,7 +760,11 @@ container with its own process namespace or before a reboot has unknown liveness
 24-hour confirmation; a run that is merely very long may still be alive and then records nothing
 more. Abandoning closes only that record as `abandoned`; no product file changes. An abandonment
 interrupted before it removed the run's timing receipts is listed again as pending and finished
-after your confirmation. An open `merge-gate` observation is never offered.
+after your confirmation. An open `merge-gate` observation is offered only once it is older than
+24 hours and no merge-gate wisdom file names it, one confirmation each; one a wisdom file still
+names is kept, with a pointer to stop or resume its possibly suspended merge-gate session. Removal
+deletes the observation without an outcome, so the pilot aggregates then count only the endings a
+gate run reached itself, and a gate run still working without a suspension cannot be ruled out.
 
 When Issue Buddy cannot publish a plan, it keeps its `issue-planning` worktree with the plan and
 the report names both. Cleanup lists that worktree as kept while the plan is still in it, because

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "1.85.0",
+  "version": "1.86.0",
   "exposedTools": [
     "capture",
     "concept",
@@ -1157,6 +1157,86 @@
         {
           "tool": "issue-buddy",
           "scope": "tools.issue-buddy"
+        }
+      ]
+    },
+    {
+      "skill": "effective-delivery",
+      "consumer": "standard-workflow-fit",
+      "consumerKind": "shared",
+      "classification": "delegate",
+      "tools": [
+        "autopilot",
+        "cleanup",
+        "issue-buddy",
+        "plan",
+        "plan-issue",
+        "review"
+      ],
+      "reach": [
+        {
+          "tool": "autopilot",
+          "scope": "tools.autopilot"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.issue-buddy"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.plan"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.plan-issue"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.plan-review"
+        },
+        {
+          "tool": "cleanup",
+          "scope": "tools.cleanup"
+        },
+        {
+          "tool": "issue-buddy",
+          "scope": "tools.issue-buddy"
+        },
+        {
+          "tool": "issue-buddy",
+          "scope": "tools.plan"
+        },
+        {
+          "tool": "issue-buddy",
+          "scope": "tools.plan-issue"
+        },
+        {
+          "tool": "issue-buddy",
+          "scope": "tools.plan-review"
+        },
+        {
+          "tool": "plan",
+          "scope": "tools.plan"
+        },
+        {
+          "tool": "plan",
+          "scope": "tools.plan-issue"
+        },
+        {
+          "tool": "plan",
+          "scope": "tools.plan-review"
+        },
+        {
+          "tool": "plan-issue",
+          "scope": "tools.plan-issue"
+        },
+        {
+          "tool": "plan-issue",
+          "scope": "tools.plan-review"
+        },
+        {
+          "tool": "review",
+          "scope": "tools.plan-review"
         }
       ]
     },

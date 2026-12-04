@@ -784,7 +784,7 @@ This phase consists of three sub-steps. Goal: maximize parallelism without break
 #### Phase 4.1: Pre-analysis (in parallel per finding)
 
 Start a pre-analysis sub-agent in parallel for **each implementable finding**. These sub-agents implement nothing and change no files — they only analyze.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `apply-review/finding-pre-analysis` (`shared/model-selection.md`).
 
 Each pre-analysis sub-agent receives:
@@ -835,7 +835,7 @@ Example (across actions) with five findings over multiple actions:
 #### Phase 4.3: Parallel delegation
 
 1. Start a delegation sub-agent for each **overlap component** from Phase 4.2. All components run in parallel (by construction they share no file); within a sub-agent its findings are worked through **sequentially** in component order — even if the component contains findings of multiple action groups.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `apply-review/component-delegation` (`shared/model-selection.md`).
    - With commit strategy `Individually with worktrees`: create the worktree and its separate
      execution-location receipt per component beforehand. Pass the sub-agent the canonical
@@ -1037,6 +1037,7 @@ Ask the user: **How should this stash be handled?**
 | Rejected without ADR (non-permanent) | V |
 | Failed | Z |
 | Skipped (already implemented) | W |
+| `deep-fast` → `deep` escalations (sum of the delegated runs' counts, `model-tiers`) | E |
 
 [If findings failed:]
 **Failed findings:**

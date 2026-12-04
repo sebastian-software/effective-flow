@@ -95,7 +95,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 **Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.
 
 This mandate authorizes **read-only** analysis fan-out only. The `Hard scope boundary` below is unaffected: never start an implementer, test writer, validator, code reviewer, or documentation specialist.
-Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
 Model selection site: `plan-review/analysis-fan-out` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/completion-protocol.md`, when an internal sub-agent's result is returned.
@@ -309,7 +309,7 @@ that judgment outside this run:
 2. Start one read-only sub-agent with the artifact path, the scope (calling step and criteria), the
    resolved artifact language, the owners, relevance gate and fallback above, and the output
    contract. It loads the owning skills itself, starts no sub-agent and writes nothing.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `central-reasoning-delegation/judgment` (`shared/model-selection.md`).
 3. Normalize its findings into the tool's artifact form; incorporating them, user questions,
    writes, and the status decision stay with the orchestrator. No finding is dropped silently: each
@@ -409,6 +409,10 @@ design questions to `effective-product`, system and data-model architecture to
 `effective-delivery` is missing, the minimal generic fallback from the building block applies
 instead of a local full checklist.
 
+**Load on demand:** Read `shared/standard-workflow-fit.md`, when the loaded artifact adopts a tool or service that prescribes its own workflow, or replaces an established workflow.
+
+Under that trigger, report the fragment's three Scope findings at their default severities.
+
 Split the reported findings into two groups (Effective Flow artifact handling):
 
 - **Directly incorporable:** a clear planning deficiency that can be corrected without a domain
@@ -450,6 +454,9 @@ After the user's answer:
   `## Open Points` when reading an existing file plan.
 - For "Decide later": add or update a precise entry in the artifact's open-points section with a
   re-entry note. An unresolved entry blocks implementation.
+- For a material addition under `standard-workflow-fit`, "Decide later" or no answer records its
+  exclusion and non-blocking re-entry note under `Standard workflow fit` instead, never an open
+  point.
 - Update the artifact's matching Plan-review section immediately.
 
 ### Phase 4: Persist through the artifact adapter

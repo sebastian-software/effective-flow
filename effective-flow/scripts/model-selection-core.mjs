@@ -18,7 +18,18 @@ export const MODEL_COMPLIANCE_VALUES = Object.freeze(['verified', 'mismatch', 'u
 export const MAX_STDIN_BYTES = 64 * 1024;
 export const MAX_EVIDENCE_BYTES = 16 * 1024 * 1024;
 const MAX_CONTRACT_BYTES = 1024 * 1024;
-const TIERS = Object.freeze(['mechanical', 'standard', 'deep']);
+const TIERS = Object.freeze(['mechanical', 'standard', 'deep-fast', 'deep']);
+// The tiers each default may move to under `model-tiers`; every other target is rejected.
+// A `deep-fast` default reaches `deep` solely through an escalation (`ESCALATION_FAILURES`).
+const TIER_MOVES = Object.freeze({
+  mechanical: Object.freeze([]),
+  standard: Object.freeze(['mechanical', 'deep']),
+  'deep-fast': Object.freeze(['deep']),
+  deep: Object.freeze([]),
+});
+// A `deep-fast` packet escalates to `deep` only on a fresh retry after its second counted failure.
+const ESCALATION_FAILURES = 2;
+const MAX_FAILURES = 1000;
 const SELECT_KEYS = [
   'harness',
   'site',
@@ -27,6 +38,7 @@ const SELECT_KEYS = [
   'tier',
   'reason',
   'retry',
+  'failures',
   'native',
   'panelModel',
 ];
@@ -40,6 +52,7 @@ const TRANSPORT_SELECT_KEYS = [
   'tier',
   'reason',
   'retry',
+  'failures',
   'panelModel',
   'capabilities',
 ];
@@ -284,7 +297,7 @@ function validateContract(contract) {
         Object.keys(mapping).length !== 2 ||
         !text(mapping.model) ||
         !text(mapping[EFFORT_KEY[harness]]) ||
-        mapping.model === contract.mappings.deep[harness].model
+        mapping.model === contract.mappings['deep-fast'][harness].model
       )
         invalid();
     }
@@ -293,7 +306,7 @@ function validateContract(contract) {
       new Set(fast.sites).size !== fast.sites.length ||
       fast.sites.some((id) => {
         const site = contract.sites.find((entry) => entry.id === id);
-        return !site || site.clauses.some(({ tier }) => tier !== 'deep');
+        return !site || site.clauses.some(({ tier }) => tier !== 'deep-fast');
       })
     )
       invalid();
@@ -400,6 +413,11 @@ function selectFields(input) {
     if (Object.hasOwn(input, key) && typeof input[key] !== 'boolean')
       fail('INVALID_INPUT', `${key} must be boolean`);
   }
+  if (
+    Object.hasOwn(input, 'failures') &&
+    (!Number.isInteger(input.failures) || input.failures < 0 || input.failures > MAX_FAILURES)
+  )
+    fail('INVALID_INPUT', `failures must be an integer from 0 to ${MAX_FAILURES}`);
 }
 
 // The panel model must be on the harness's build-generated panel allowlist and differ from the
@@ -462,13 +480,24 @@ function resolveTier(input, contract, harness) {
   if (!TIERS.includes(tier)) fail('INVALID_INPUT', 'Unknown model tier');
   const move = TIERS.indexOf(tier) - TIERS.indexOf(defaultTier);
   if (
-    (defaultTier === 'deep' && move < 0) ||
+    (move !== 0 && !TIER_MOVES[defaultTier].includes(tier)) ||
     (role !== null && contract.roles[role] === 'deep' && tier !== 'deep') ||
     (move < 0 && (!downAllowed || input.retry)) ||
-    (defaultTier === 'mechanical' && move !== 0) ||
     (move !== 0 && !input.reason)
   ) {
     fail('TIER_POLICY', 'The requested tier move is not allowed by the tier policy');
+  }
+  // A deep-fast escalation is always a fresh spawn after the packet's second counted failure; a
+  // resume keeps its selection and the first failure retries on deep-fast.
+  if (
+    defaultTier === 'deep-fast' &&
+    move !== 0 &&
+    (input.retry !== true || !(input.failures >= ESCALATION_FAILURES))
+  ) {
+    fail(
+      'TIER_POLICY',
+      `A deep-fast escalation to deep needs retry: true and failures of at least ${ESCALATION_FAILURES}`,
+    );
   }
   return { defaultTier, tier, role, panelSite };
 }
@@ -499,7 +528,7 @@ function select(input, contract) {
     spawnRole = `effective-flow-${role}`;
     if (input.harness === 'codex') {
       const roleTier = contract.roles[role];
-      if (tier !== roleTier && roleTier !== 'standard')
+      if (tier !== roleTier && roleTier !== 'standard' && roleTier !== 'deep-fast')
         fail('TIER_POLICY', 'No native sidecar exists for this tier move');
       if (tier !== roleTier) spawnRole += `-tier-${tier}`;
       parameters = {};
@@ -884,11 +913,16 @@ function majorMinor(version) {
 }
 
 // Fast compliance: `verified` only when every observed turn resolves to the Fast alias, not to the
-// `deep` model, with the Fast effort, on a host whose major.minor equals the installed qualified
+// Quality `deep-fast` or `deep` model, with the Fast effort, on a host whose major.minor equals the installed qualified
 // record of a matching Fast-mapping identity; otherwise `mismatch`.
 function judgeFast(harness, turns, contract, qualification) {
   const fast = contract.fast.mappings[harness];
-  const deep = contract.mappings.deep[harness].model;
+  const quality = [
+    ...new Set([
+      contract.mappings['deep-fast'][harness].model,
+      contract.mappings.deep[harness].model,
+    ]),
+  ];
   const record = qualification?.records.find(
     (entry) => entry.installKind === 'portable' && entry.harnessFamily === harness,
   );
@@ -903,8 +937,7 @@ function judgeFast(harness, turns, contract, qualification) {
   for (const turn of turns) {
     if (
       !aliasResolves(harness, turn.model, fast.model) ||
-      turn.model === deep ||
-      aliasResolves(harness, turn.model, deep)
+      quality.some((model) => aliasResolves(harness, turn.model, model))
     )
       reasons.add('model');
     if (turn.effort !== fast[EFFORT_KEY[harness]]) reasons.add('effort');

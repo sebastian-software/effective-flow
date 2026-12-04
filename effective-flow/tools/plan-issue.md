@@ -314,8 +314,8 @@ Write the planning result as an issue comment (operation "Add comment" from the 
 it. Begin every Effective Flow comment with the stable marker
 `<!-- effective-flow-plan-issues -->`. The English structure is shown below. The complete German
 form uses `Planung abgeschlossen`, `Empfohlener Workflow`, `Anforderung`,
-`Akzeptanzkriterien`, `Betroffene Bereiche/Dateien`, `Randfälle`, and `Annahmen`. Workflow
-values, paths, checklist syntax, and the HTML marker remain stable.
+`Akzeptanzkriterien`, `Betroffene Bereiche/Dateien`, `Randfälle`, `Standard-Workflow-Abgleich`,
+and `Annahmen`. Workflow values, paths, checklist syntax, and the HTML marker remain stable.
 
 ```markdown
 <!-- effective-flow-plan-issues -->
@@ -337,6 +337,9 @@ values, paths, checklist syntax, and the HTML marker remain stable.
 
 ### Edge cases
 - [Edge case and expected behavior]
+
+### Standard workflow fit
+- [criterion and its outcome per `standard-workflow-fit`]
 
 ### Assumptions
 - [deliberately documented remaining point]
@@ -385,6 +388,7 @@ The complete German form additionally uses `Plan-Review`, `Ergebnis`, `Freigegeb
 `Überarbeitung nötig`, `Zusammenfassung`, `Befunde`, `Offene Punkte`, and
 `Keine offenen Punkte.`. Preserve one complete language throughout the comment. An older comment
 without review/open-point sections remains readable; the next baseline update adds both sections.
+`Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies.
 The `Proposed decomposition` section is optional and is omitted when no split is proposed. Its
 versioned boundaries, safely encoded full records, and exact visible child rendering are stable
 machine data. Build the complete section through `decomposition-records-build`, supplying
@@ -552,7 +556,7 @@ that judgment outside this run:
 2. Start one read-only sub-agent with the artifact path, the scope (calling step and criteria), the
    resolved artifact language, the owners, relevance gate and fallback above, and the output
    contract. It loads the owning skills itself, starts no sub-agent and writes nothing.
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `central-reasoning-delegation/judgment` (`shared/model-selection.md`).
 3. Normalize its findings into the tool's artifact form; incorporating them, user questions,
    writes, and the status decision stay with the orchestrator. No finding is dropped silently: each
@@ -628,7 +632,7 @@ not `ok` or answers `NOT_OWNER`; never prune instead. A killed session leaves on
    (an invalid base or a failed fetch stops this issue and releases its claim), resolve its commit
    OID once, and hand the sub-agent only that OID; it reads with
    `git ls-tree`, `git show '<oid>:<path>'` and `git grep <pattern> <oid>`.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `plan-issue/codebase-examination` (`shared/model-selection.md`).
 2. Apply the clarification methodology from `effective-flow plan` (Phase 1/2): identify the genuinely relevant ambiguities — target behavior, domain rules, technical requirements, dependencies, edge cases, acceptance criteria — and ask the user about them specifically.
 3. Repeat the clarification until a reliable basis exists. Document unimportant remaining points as assumptions instead of blocking the process.
@@ -678,6 +682,11 @@ Under `planning-batch`, steps 1, 2 and 3 are its gap, validation and internal re
    over-engineering, scope creep, hidden assumptions, missing or non-measurable acceptance
    criteria, edge cases, implementation risks, and evidence versus guessing. Use another declared
    domain owner only when the issue crosses that specialist boundary.
+
+**Load on demand:** Read `shared/standard-workflow-fit.md`, when the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow.
+
+Under it, an undecided material addition is recorded as excluded under `Standard workflow fit`, never an open point.
+
 2. Incorporate directly resolvable gaps into the specification and defer decision-requiring ones
    per `planning-batch`. Normalize the validation judgment from `effective-flow plan` Phase 5: concrete
    scope and file references, measurable acceptance criteria, sufficient verified context, explicit
@@ -687,6 +696,8 @@ Under `planning-batch`, steps 1, 2 and 3 are its gap, validation and internal re
    Security, Data protection, Error cases, Testability, Scope, and Maintainability. Incorporate all
    critical findings and every directly resolvable important finding; remaining decision-requiring
    findings join the batch.
+
+**Load on demand:** Read `shared/standard-workflow-fit.md`, when the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow.
 
 Then run the batch round and its ladder for this issue only, per `planning-batch`, with no tracker
 write before Phase 4; unanswered points and "Decide later" become open points that feed step 6.

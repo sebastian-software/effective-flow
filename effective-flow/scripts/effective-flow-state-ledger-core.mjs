@@ -10,9 +10,9 @@
 // listing, `cleanup`, and the lifecycle-record scan of `build-run-core.mjs`). Only the state helper
 // reads or writes it, through the runtime-state guard; no operation takes ledger content as input.
 //
-// Schema version 1, exact keys at every level, compact JSON of at most LEDGER_MAX_BYTES. `ledger
-// init` checks that bound against the worst case (`worstCaseLedgerBytes`: every group committed
-// with a 64-hex OID), so no `ledger append` can grow a ledger past what `readLedger` reads:
+// Schema version 1, exact keys at every level (one optional top-level key), compact JSON of at
+// most LEDGER_MAX_BYTES. `ledger init` checks that bound against the worst case
+// (`worstCaseLedgerBytes`: every group committed with a 64-hex OID), so no `ledger append` can grow a ledger past what `readLedger` reads:
 //
 //   schemaVersion  1
 //   recordId, creationOid, worktreePath, branch   copied from the lifecycle record
@@ -29,6 +29,10 @@
 //                  `oid` Git stores for them at that path (`hash-object --path`, no `-w`), or
 //                  `kind` `tombstone` with `mode`, `digest` and `oid` null
 //   commits        [{group, oid}]: one entry per committed group, in group order
+//   completion     optional, the single optional key: `pr` | `local-merge`, how `deliver`
+//                  completes the delivery; a ledger without it counts as `pr`
+//                  (`ledgerCompletion`). A helper that predates the key refuses a ledger that
+//                  carries it (`keys`), so its resume and ledger route fail closed there.
 //
 // Everything but `commits` is immutable after `ledger init`; `ledger append` only adds one entry
 // to `commits`. The ledger holds no file content, credential or session token.
@@ -86,10 +90,18 @@ export const LEDGER_KEYS = Object.freeze([
   'groups',
   'commits',
 ]);
-// The keys `ledger append` never changes: everything but `commits`. The resume adoption compares
-// them (`sameImmutablePart`) to prove the ledger's immutable part unchanged since its proof before
-// it appends a recovered commit.
-export const LEDGER_IMMUTABLE_KEYS = Object.freeze(LEDGER_KEYS.filter((key) => key !== 'commits'));
+// The single optional top-level key, written after `commits` when `ledger init` received it.
+export const LEDGER_OPTIONAL_KEYS = Object.freeze(['completion']);
+// The completion paths a ledger records, and the one a ledger without `completion` counts as.
+export const LEDGER_COMPLETIONS = Object.freeze(['pr', 'local-merge']);
+export const DEFAULT_LEDGER_COMPLETION = 'pr';
+// The keys `ledger append` never changes: everything but `commits`, the optional `completion`
+// included. The resume adoption compares them (`sameImmutablePart`) to prove the ledger's immutable
+// part unchanged since its proof before it appends a recovered commit.
+export const LEDGER_IMMUTABLE_KEYS = Object.freeze([
+  ...LEDGER_KEYS.filter((key) => key !== 'commits'),
+  ...LEDGER_OPTIONAL_KEYS,
+]);
 export const LEDGER_BASE_KEYS = Object.freeze(['branch', 'oid']);
 export const LEDGER_LANGUAGE_KEYS = Object.freeze(['git', 'forge']);
 export const LEDGER_GROUP_KEYS = Object.freeze(['index', 'endpoints']);
@@ -228,8 +240,12 @@ function endpointProblem(endpoint) {
 // Why `value` is not a version 1 ledger bound to `binding` ({recordId, creationOid, worktreePath,
 // branch, receiptDigest} of the lifecycle record); null when it is. A ledger is never repaired.
 export function ledgerProblem(value, binding) {
-  if (!exactKeys(value, LEDGER_KEYS)) return 'keys';
+  const hasCompletion = isObject(value) && Object.hasOwn(value, 'completion');
+  if (!exactKeys(value, hasCompletion ? [...LEDGER_KEYS, ...LEDGER_OPTIONAL_KEYS] : LEDGER_KEYS)) {
+    return 'keys';
+  }
   if (value.schemaVersion !== LEDGER_SCHEMA_VERSION) return 'schema-version';
+  if (hasCompletion && !LEDGER_COMPLETIONS.includes(value.completion)) return 'completion';
   for (const key of ['recordId', 'creationOid', 'worktreePath', 'branch', 'receiptDigest']) {
     if (value[key] !== binding[key]) return `binding-${key}`;
   }
@@ -286,7 +302,12 @@ export function ledgerProblem(value, binding) {
   return null;
 }
 
-// The ledger with its keys in the written order, from its parts.
+// The effective completion path of a valid ledger: its `completion`, or `pr` without one.
+export function ledgerCompletion(ledger) {
+  return ledger?.completion ?? DEFAULT_LEDGER_COMPLETION;
+}
+
+// The ledger with its keys in the written order, from its parts; `completion` only when given.
 export function makeLedger({
   binding,
   base,
@@ -295,8 +316,9 @@ export function makeLedger({
   manifest,
   groups,
   commits = [],
+  completion,
 }) {
-  return {
+  const ledger = {
     schemaVersion: LEDGER_SCHEMA_VERSION,
     recordId: binding.recordId,
     creationOid: binding.creationOid,
@@ -310,11 +332,16 @@ export function makeLedger({
     groups,
     commits: commits.map((commit) => ({ group: commit.group, oid: commit.oid })),
   };
+  if (completion !== undefined) ledger.completion = completion;
+  return ledger;
 }
 
 export function serializeLedger(ledger) {
   const ordered = {};
   for (const key of LEDGER_KEYS) ordered[key] = ledger[key];
+  for (const key of LEDGER_OPTIONAL_KEYS) {
+    if (Object.hasOwn(ledger, key)) ordered[key] = ledger[key];
+  }
   return `${JSON.stringify(ordered)}\n`;
 }
 

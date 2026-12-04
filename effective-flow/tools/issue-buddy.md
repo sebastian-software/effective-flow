@@ -424,7 +424,7 @@ Require its `Reason` text in English when resolved `language.workflow` is `en`, 
 Give it `Run state: non-interactive`, `Next steps: suppressed` and “Do not call user-input tools or
 emit prose questions. Return unresolved information or decisions as findings or blocking context
 to the parent.” Await the result; no raw issue text returns to the parent.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
 Model selection site: `issue-buddy/readiness` (`shared/model-selection.md`).
 
 Require exactly the three lines defined by `planning-readiness`: `Verdict: ready|not-ready`,
@@ -456,14 +456,14 @@ generated-output command in `PLANNING_ROOT` (using, besides the plan write, only
 read-only Git and the skill's own helper scripts), restated as the authority limits of every child
 handoff it starts, outside any control-line payload, and no user questions as its separate brief.
 It owns planning/review craft through `effective-flow plan` and its discovered domain skills.
-Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
 Model selection site: `issue-buddy/plan-run` (`shared/model-selection.md`).
 
 Before loading/running `plan`, this delegated orchestrator must start and await one no-op child:
 no reads, writes, children or tool calls; return `DONE` only. A missing/refused/failed nested spawn
 returns `ABORT: NESTED_SPAWN_UNAVAILABLE` to the parent and stops the whole pass, without an issue
 verdict/retry. Never plan inline after that refusal. Every child must finish before its parent ends.
-Tier `mechanical`: Claude Code Agent tool `model: haiku`, `effort: low`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: low` (rules: `model-tiers`).
+Tier `mechanical`: Claude Code Agent tool `model: haiku`, `effort: low`; Codex spawn `model: gpt-6-luna`, `reasoning_effort: low` (rules: `model-tiers`).
 Model selection site: `issue-buddy/nested-spawn-probe` (`shared/model-selection.md`).
 
 After the probe, invoke `plan` with WP2's five required argument control lines, its

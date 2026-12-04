@@ -357,7 +357,7 @@ Cannot judge. Do not install the owner, widen access or execute checks to compen
 
 After usable evidence and a goal exist, delegate substantive judgment to exactly one generic
 read-only analysis leaf under the delegation mandate, with no new named worker.
-Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `focus/session-analysis` (`shared/model-selection.md`).
 
 Start with zero inherited turns when supported, otherwise the smallest supported history. Supply

@@ -569,7 +569,7 @@ worktree may already be withdrawn. The self-check never removes or claims a work
    - for target paths under `docs/user-guide/`, `docs/developer-guide/`, `docs/operations/` or `docs/runbooks/`, create missing directories before writing
    - do not create empty category directories if no file is written in them
 2. Start the appropriate agent:
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `docs/implementation` (`shared/model-selection.md`).
    - `effective-flow-marketing-writer` for the root `README.md` as the marketing entry point
    - `effective-flow-docs-writer` for category guides, category entry-point READMEs (e.g. `docs/user-guide/README.md`, `docs/developer-guide/README.md`), API/CLI docs, migration, changelog and skill documentation – **not** for the root marketing README
@@ -613,7 +613,7 @@ worktree may already be withdrawn. The self-check never removes or claims a work
    - existing unrelated README links are preserved and excluded from the final documentation
      follow-up-section invariant
 4. Start `effective-flow-code-validator` when doc changes affect technical artifacts or the project build can plausibly check the change; under `Validation: targeted` (`caller-owned-commit`) with the changed paths as its targeted scope.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `docs/validation` (`shared/model-selection.md`).
 5. If errors are found: fix them or delegate again to the appropriate doc agent – per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if validation still reports errors afterwards, instead of repeating indefinitely.
 

@@ -219,7 +219,7 @@ Diagnostic depth — competing hypotheses, a discriminating reproduction, episte
 
 1. Analyze the symptom or error description thoroughly: expected versus actual behavior.
 2. Delegate the read-only investigation of the relevant code to an internal Explore sub-agent; work inline only under the delegation mandate's triviality exception. Either way it stays read-only. For portable worker dispatch, this is a read-only leaf under shared/t3-delegation-transport.md, not a requirement for a native Explore role.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `investigation-method/explore` (`shared/model-selection.md`).
 3. Clarify open questions directly with the user:
    - when does the behavior occur
@@ -333,7 +333,7 @@ Run the read-only investigation per "Investigation method", section "Investigate
    possible, specify a failing test that documents the behavior (file, case, expected failure)
    without writing it; Phase 3 writes it once the diff baseline exists. Under `Validation: targeted`
    (`caller-owned-commit`) the reproduction stays, limited to the targeted scope.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `fix/reproduction` (`shared/model-selection.md`).
 2. Perform a gap analysis for the diagnosis and fix strategy:
    - over-engineering
@@ -349,7 +349,10 @@ Run the read-only investigation per "Investigation method", section "Investigate
    - how it can be reproduced
    - gap-analysis insights
    - validation scorecard
-5. Derive the explicit completion condition from the diagnosis, fix scope and acceptance criteria (see "Goal-driven completion control"); it covers phases 3–5.
+5. Derive the explicit completion condition from the diagnosis, fix scope and acceptance criteria (see "Goal-driven completion control"), without declared post-merge criteria; it covers phases 3–5.
+
+**Load on demand:** Read `shared/post-merge-criteria.md`, when an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived.
+
 6. Obtain approval.
 
 Ask the user: **Diagnosis and fix strategy approved?**
@@ -447,7 +450,7 @@ worktree may already be withdrawn. The self-check never removes or claims a work
    fails as expected, before any implementer starts; if it does not, start no implementer and
    return to Phase 2 with the result. Re-entering Phase 3 skips step 0, keeping the receipt and
    diff baseline, and resumes here: the test-writer revises the already written test in place.
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `fix/failing-test` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/execution-profiles.md`, when steps 0 and 1 are complete and the initial packets are about to be classified, or a Fast fallback is handled.
@@ -474,8 +477,8 @@ summary. `fastAttemptConsumed` survives every later entry, and eligibility is ne
 2. Start every implementer selected by the canonical routing contract. The Quality selector is the default; the Fast
    reference serves only the first attempted spawn of a packet whose envelope selects `fast`, and `fastAttemptConsumed`
    is set immediately before that call. The `Tier` line below binds each Quality selector; a Fast reference takes only its own values (portable: the `Fast tier` line):
-   Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
-   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `execution-profiles`).
+   Tier `deep-fast`: Claude Code Agent tool `model: opus`, `effort: medium`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium` (rules: `model-tiers`).
+   Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `execution-profiles`).
    Model selection site: `fix/initial-implementation` (`shared/model-selection.md`).
    - Frontend: `Use the effective-flow-ui-implementer skill for this phase.` Fast: `effective-flow-ui-implementer` at the Fast tier.
    - Backend/CLI: `Use the effective-flow-nodejs-implementer skill for this phase.` Fast: `effective-flow-nodejs-implementer` at the Fast tier.
@@ -513,11 +516,11 @@ surface prevents completion under the blocking rule of the detail contract.
 ### Phase 4: Verification
 
 1. First `effective-flow-test-writer`
-   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
+   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `fix/regression-test` (`shared/model-selection.md`).
    - confirms that the Phase 3 failing test now passes, or writes a regression test
 2. Then render the diff baseline, retain its `currentTree` as `reviewTree`, and hand the path list per "Diff baseline" to, in parallel if possible:
-   Tier `standard` for `effective-flow-code-validator`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-5.6-luna`, `reasoning_effort: medium`. Tier `deep` for `effective-flow-generic-product-reviewer`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`, no downward move).
+   Tier `standard` for `effective-flow-code-validator`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium`. Tier `deep` for `effective-flow-generic-product-reviewer`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`, no downward move).
    Model selection site: `fix/verification` (`shared/model-selection.md`).
    - `effective-flow-code-validator`: repository-native lint, type, build and documentation checks that
      can be discovered safely
@@ -535,7 +538,7 @@ surface prevents completion under the blocking rule of the detail contract.
      `effective-flow-nodejs-reviewer` or `effective-flow-rust-reviewer`): a read-only review of that packet's
      paths, reporting all severities. A degraded bucket has its review above, a tooling-only
      bucket keeps technical validation, and a Quality packet adds no reviewer
-     Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.1-sol`, `reasoning_effort: high` (rules: `model-tiers`).
+     Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
      Model selection site: `fix/routed-review` (`shared/model-selection.md`).
 
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
@@ -575,7 +578,7 @@ the run, or a missing outcome – per the loaded `pilot-measurement-workflow` fr
 condition holds, `aborted` after a controlled stop or a user abort, and `failed` after an incident
 that ends the run, a missing outcome, or an exhausted correction loop.
 
-1. If errors were found in Phase 4: fix them through the routed Quality implementer and re-verify Phase 4, including its render, per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the completion condition still does not hold afterwards, instead of repeating indefinitely.
+1. If errors were found in Phase 4: fix them through the routed Quality implementer and re-verify Phase 4, including its render, per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the completion condition still does not hold afterwards, instead of repeating indefinitely. A packet's second counted failure retries on `deep` per the `model-tiers` escalation rule; the completion summary reports the escalation count with reasons.
 2. If admitted findings or residual risks with a canonical open or unimplemented status in the complete
    report language (`Open` / `Not implemented` or `Offen` / `Nicht umgesetzt`) remain from
    verification, regression test or review-like check:
@@ -594,6 +597,7 @@ that ends the run, a missing outcome, or an exhausted correction loop.
    - changes
    - new or adjusted tests
    - residual risks
+   - pending declared post-merge criteria, each with its verifier
    - for an active delivery/worktree mode: delivery branch, final checkout state and result of the completion action (PR URL, merge or retained branch)
    - worktree-record exit self-check result
 9. Emit the next-step block per `next-steps` as the last element of the report.
