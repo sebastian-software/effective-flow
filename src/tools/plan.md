@@ -1,6 +1,6 @@
 ---
-description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it. Records the recommended implementation workflow in the plan header."
-catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan."
+description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."
+catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan (hidden mode: local plan directly)."
 contextBudget: 837
 ---
 
@@ -77,12 +77,12 @@ when: the gateway classified the argument as an existing plan file, or the local
 
 ```lazy-include
 plan-issue-local-source
-when: the gateway returned `issue` after the user chose Local plan file
+when: the gateway returned `issue`
 ```
 
 ```lazy-include
 issue-tracker
-when: the local issue source resolves the forge target
+when: the local issue source resolves the forge target or, in hidden mode, its read-only forge source
 ```
 
 This forge-only read deliberately carries **no** deferred `tracker-target` pointer; external targets go to `{{SKILL:plan-issue}}`.

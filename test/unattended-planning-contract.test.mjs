@@ -424,7 +424,7 @@ const QUESTION_INVENTORY = Object.freeze(
     'tools/plan.md': [
       [
         'P-GW',
-        'description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it. Records the recommended implementation workflow in the plan header."',
+        'description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."',
       ],
       [
         'P-RUL',

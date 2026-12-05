@@ -351,7 +351,9 @@ duties, the no-trace rule and the tracker-bound stops, stay in the prose of
   defaults `delivery.branchPrefix` to empty, rejecting a prefix that contains `effective-flow` in
   any letter case. A forced value carries `source: "forced"`, a contradicting row is reported once
   as `forced-value-override`, and a missing row takes the forced value silently. The tracker target is
-  pinned as well: an issue reference or per-run signal cannot override it. The tracker-bound
+  pinned as well: an issue reference or per-run signal cannot override it. The one exception is
+  `plan`'s local issue source, which reads one caller-named issue read-only while the target stays
+  `local`. The tracker-bound
   workflows (`plan-issue`, `apply-issues`, remote `apply-review`, and `review` with a forge or
   external target) stop before any tracker access. `apply-review` writes no tracked ADR for a
   rejected finding.

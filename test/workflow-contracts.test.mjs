@@ -375,10 +375,10 @@ test('plan offers one forge issue a choice after Stage A and preserves the other
     'If Stage A returns `issue-reference`',
     'exactly one parsed forge reference outside hidden mode',
     'Do not inspect tracker state, check claims, create or migrate a plan file',
-    'before the answer or handoff',
+    'before the answer, the hidden-mode return or the handoff',
     '`Abort` or no answer ends the run unchanged',
     'gateway-only result `issue`',
-    'hidden mode, multiple references or an external reference',
+    '`Plan on the issue`, multiple references or an external reference',
     'delegate to `{{SKILL:plan-issue}}`',
     'original argument unchanged',
     'end the local `{{SKILL:plan}}` workflow immediately',
@@ -388,6 +388,144 @@ test('plan offers one forge issue a choice after Stage A and preserves the other
   assert.match(ask.when, /Stage A.*exactly one forge issue reference.*hidden mode is not active/);
   assert.deepEqual(askLabels(ask), ['Plan on the issue', 'Local plan file', 'Abort']);
   assert.doesNotMatch(gateway, /Next steps: suppressed/);
+});
+
+test('plan gateway hidden-mode arm returns a single forge issue only after Stage A, without asking', () => {
+  // Invariant: hidden mode keeps the target local; the arm runs after Stage A, parses with the
+  // local helper, returns a lone issue without the ask, hands several references off and sends a
+  // parse failure to the local planning path.
+  const gateway = prose(source('src/shared/plan-input-gateway.md'));
+  ordered(
+    gateway,
+    'If Stage A returns `issue-reference`',
+    'In hidden mode, only after Stage A returned `issue-reference` or `ambiguous`',
+    'parse the complete argument with the local helper operation `reference-parse`',
+    '(`cwd: RUNTIME_STATE_ROOT`, `expectedKind: "issue"`)',
+    'Exactly one forge issue returns the gateway-only result `issue` with its number and its parsed repository, if any, to `{{SKILL:plan}}`, with no question and no handoff',
+    'several forge references hand off below',
+    'a parse failure or a non-issue result goes to step 4',
+    'The target stays `local`',
+    'before the answer, the hidden-mode return or the handoff',
+  );
+  const [ask] = askContracts(source('src/shared/plan-input-gateway.md'), 'plan-input-gateway');
+  assert.match(ask.when, /exactly one forge issue reference and hidden mode is not active/);
+  assert.match(gateway, /do not infer an issue beyond the hidden-mode arm of step 3/);
+  // Invariant: a bare four-digit value stays a legacy plan reference in hidden mode too, so the
+  // forge grammar of `reference-parse` never turns it into an issue.
+  assert.match(
+    gateway,
+    /a bare four-digit value without `#` or URL never enters this arm and goes to step 4, as step 2 requires/,
+    'a bare four-digit value must stay out of the hidden-mode issue arm',
+  );
+  // Stage A detection stays the single classifier the arm builds on.
+  assert.match(
+    source('src/shared/plan-input-gateway.md'),
+    /```include\napply-source-detection\n```/,
+  );
+});
+
+test('issue-tracker rule 1 allows only the read-only forge source of plan local issue planning in hidden mode', () => {
+  // Invariant: the hidden-mode stop keeps its force; the single exception is plan's local issue
+  // source, which reads one forge issue read-only and leaves the target local.
+  const rule = prose(
+    boundedSlice(
+      source('src/shared/issue-tracker.md'),
+      '1. **Argument type:**',
+      '2. **Per-run wish of the user:**',
+    ),
+  );
+  ordered(
+    rule,
+    'no argument overrides the forced `local` target: an issue reference stops the run instead.',
+    "The only exception is `plan`'s local issue source",
+    'exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, author permission and open pull requests) through a read-only forge source',
+    'no tracker target',
+    'runs no probe, label migration or tracker mutation',
+    'leaves the target `local`',
+  );
+});
+
+test('config-migration hidden-mode paragraph keeps issue references from overriding the target', () => {
+  // Invariant: the configuration contract states no plan exception; the exception lives only in
+  // issue-tracker rule 1.
+  const hidden = prose(
+    boundedSlice(
+      source('src/shared/config-migration-edge-cases.md'),
+      '### Hidden mode',
+      'A standard-mode {{SKILL:setup}} run',
+    ),
+  );
+  assert.match(
+    hidden,
+    /an issue reference or per-run signal that would otherwise select the forge or an external tool does not override it/,
+  );
+  assert.match(hidden, /stops before its first tracker access or write, naming hidden mode/);
+  assert.doesNotMatch(hidden, /local issue source|read-only forge|`plan`/);
+});
+
+test('plan local issue source hidden arms are read-only, search the hidden plan dir and skip the Issue Buddy warning', () => {
+  // Invariant: the hidden-mode path never writes to the forge, never determines tracker mode,
+  // looks for plans under the runtime-state plan dir only and omits the autopilot-collision warning.
+  const local = prose(source('src/shared/plan-issue-local-source.md'));
+  ordered(
+    local,
+    'on `Local plan file` or from its hidden-mode arm',
+    'In hidden mode this path performs no forge write: no comment, label, label migration, claim acquisition, branch, push or PR.',
+    'In hidden mode skip `issue-tracker` mode determination and resolve the read-only forge source of its rule 1 instead: host/CLI detection and `repository-resolve` only.',
+    '"(remote mode only)" heading and its offer of local mode on `CLI_MISSING` or `AUTH_FAILED` yield to that exception',
+    'In hidden mode search `<RUNTIME_STATE_ROOT>/<plan.dir>/` through absolute paths as the working tree and `<RUNTIME_STATE_ROOT>/<plan.dir>/archive/` as the archive, where a match counts as an archived match, and skip the base-OID plan search',
+    'Hidden mode omits this warning, because Issue Buddy and autopilot stop there',
+  );
+  // Invariant: an issue URL of another repository or host never plans against this repository;
+  // the helper re-parses the original reference against `repository-resolve` before any issue read.
+  ordered(
+    local,
+    'Then run `reference-parse` again on the original reference with `repository` set to that result and `expectedKind: "issue"`',
+    'stop on its `REFERENCE_REPOSITORY_MISMATCH` before any issue read',
+    'Read the issue with `issue-planning-input`',
+  );
+  // Invariant: hidden mode archives plans below the runtime-state plan dir, so skipping the
+  // base-OID search must not drop the archive-only check.
+  assert.match(
+    local,
+    /`<RUNTIME_STATE_ROOT>\/<plan\.dir>\/archive\/` as the archive, where a match counts as an archived match/,
+    'the hidden-mode plan search must include the runtime-state archive',
+  );
+});
+
+test('plan-issue hidden-mode stop keeps its message and points to the hash form of plan', () => {
+  // Invariant: plan-issue still stops before tracker access in hidden mode, and the stop message
+  // names the local alternative for a single forge issue.
+  const stop = prose(
+    boundedSlice(
+      source('src/tools/plan-issue.md'),
+      '**Hidden mode stops this skill.**',
+      '```include',
+    ),
+  );
+  assert.match(stop, /stop before any tracker access or write/);
+  assert.match(stop, /hidden mode is active, it pins the tracker to `local`/);
+  assert.match(
+    stop,
+    /To write a local plan from a single forge issue, use `\{\{SKILL:plan\}\} #<N>`/,
+  );
+  assert.match(stop, /`\{\{SKILL:plan\}\} <text>`/);
+});
+
+test('unattended rows P-LOC, P-TRK and S-PLA state why the hidden-mode issue path stays unreachable or read-only', () => {
+  // Invariant: the unattended contract and the scored-decision table explain the hidden-mode
+  // behaviour of the local issue source instead of describing only the interactive choice.
+  const unattended = source('src/shared/unattended-planning.md');
+  const loc = prose(tableRow(unattended, 'P-LOC'));
+  assert.match(loc, /entered only from the interactive gateway, which the envelope never loads/);
+  assert.match(loc, /in hidden mode the envelope aborts first, so the path is unreachable/);
+  const trk = prose(tableRow(unattended, 'P-TRK'));
+  assert.match(trk, /in hidden mode keeps `local` with a read-only forge source/);
+  const sPla = prose(tableRow(source('src/shared/scored-decisions.md'), 'S-PLA'));
+  assert.match(
+    sPla,
+    /entered only from the interactive gateway and is unreachable; stop if reached/,
+  );
 });
 
 test('local issue planning shares input guards and checks claims and duplicates before writing', () => {
