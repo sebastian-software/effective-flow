@@ -1,6 +1,6 @@
 # Plan a single forge issue reference as a local plan file in hidden mode
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -172,3 +172,43 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** In hidden mode, `effective-flow plan #<N>` with a single forge issue reference writes a local plan from the issue without the gateway question and without any forge write. Implemented as planned, continuing on plan pull request #927.
+
+**Architecture decisions:** As planned. The tracker target stays `local`. One named read-only exception in `src/shared/issue-tracker.md` rule 1 covers the issue, its comments, author permission and open pull requests. The gateway's hidden-mode arm parses with `reference-parse` only after Stage A returned `issue-reference` or `ambiguous`. `config-migration-edge-cases.md`, `issue-tracker-forge.md`, `remote-helper-contract.md`, `next-steps.md` and `apply-source-detection.md` are unchanged.
+
+**Affected files:** `src/shared/{issue-tracker,plan-input-gateway,plan-issue-local-source,scored-decisions,unattended-planning}.md`, `src/tools/{plan,plan-issue}.md`, `test/{workflow-contracts,unattended-planning-contract}.test.mjs`, and `docs/developer-guide/{plan-conventions,architecture,configuration}.md`, `docs/user-guide/{configuration,remote-tracker,tools-understand}.md`.
+
+**Implementation details:** Review hardening added three behaviors to the planned arms:
+
+- A bare four-digit value never enters the hidden-mode arm.
+- A parsed repository is re-checked with `reference-parse` against `repository-resolve`. A mismatch stops with `REFERENCE_REPOSITORY_MISMATCH` before any issue read.
+- The hidden search also covers `<RUNTIME_STATE_ROOT>/<plan.dir>/archive/`.
+
+Deviation from the affected-files list: `docs/user-guide/tools-understand.md` was updated because its `plan` section was invalidated (and already stale).
+
+No `contextBudget` changed.
+
+**Test results:**
+
+- Passed: `pnpm agent:check`, `pnpm test:preflight`, `node build.mjs` and `pnpm test:distribution`.
+- Passed: 21 affected test files, 2413 tests, 0 failures, 72 in-suite skips. This covers six new invariant-named hidden-mode tests plus three for the review edge cases.
+- Not executed: the full `pnpm test` (host-timeout: beyond the validator's foreground limit). No local full-suite evidence exists (environment: host-timeout); CI runs the full suite on the pull request.
+
+**Pending post-merge criteria:** None declared. The manual hidden-mode check in a hidden checkout (for example `effective-flow plan #1050` in Dalo) from the validation plan remains to be done.
+
+## Review findings
+
+**Date:** 2026-12-05
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     8 |
+| Open / Not implemented |     0 |
+
+One further Note (the out-of-list `tools-understand.md` edit) was kept as a documented deviation.

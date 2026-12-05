@@ -99,8 +99,11 @@ credible risk gets one bounded evidence/containment check and otherwise stops.
 
 ## `/effective-flow plan`
 
-**Purpose:** Acts as the planning gateway. Explicit issue references are handed to
-`/effective-flow plan-issue` unchanged; every other input creates an implementable, validated
+**Purpose:** Acts as the planning gateway. For a single forge issue reference outside hidden mode,
+it asks `Plan on the issue`, `Local plan file` or `Abort`; the first hands off to
+`/effective-flow plan-issue`. Multiple or external-tracker references are handed to `plan-issue`
+unchanged. In hidden mode, one forge issue reference writes a local plan directly from the issue,
+read-only, under the hidden plan directory. Every other input creates an implementable, validated
 implementation plan in `<plan.dir>/`, without generating code or changing existing implementation
 files. The local path clarifies open questions interactively with the user until a solid basis
 exists, and recommends the appropriate implementation workflow (feature, bugfix, refactoring, or
@@ -117,9 +120,9 @@ acceptance criteria, or architecture decisions are not yet settled.
 /effective-flow plan https://github.com/acme/product/issues/123
 ```
 
-The first call starts local planning. The other two calls hand the original reference to
-`plan-issue`; `plan` does not inspect or change tracker state itself. Natural-language requirements
-remain local planning input. A bare four-digit value such as `1234` retains precedence as a legacy
+The first call starts local planning. The other two calls ask the question above, or in hidden mode
+write the local plan without asking; `plan` itself never changes tracker state or labels. Natural-language
+requirements remain local planning input. A bare four-digit value such as `1234` retains precedence as a legacy
 plan reference; use `#1234` or an issue URL for a four-digit issue.
 
 **Input/output:** Natural-language input produces

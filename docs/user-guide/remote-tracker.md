@@ -1041,6 +1041,8 @@ message naming hidden mode:
 - `review` with an argument or wish that requests the forge or an external tool. A local review
   report works as usual.
 
+To plan from a single forge issue, run `/effective-flow plan #<N>`: it reads the issue read-only
+and writes a local plan without any forge write. Several references still stop with the message.
 Planning from pasted issue text stays available through `/effective-flow plan "<text>"`. When
 `apply` processes a rejected finding in hidden mode, it writes no tracked ADR. It records the
 decision in the local review report and reports that hidden mode withheld the ADR.

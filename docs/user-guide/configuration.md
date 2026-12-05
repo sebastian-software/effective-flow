@@ -157,8 +157,12 @@ once per run as overridden and never honoured. A missing row takes the forced va
 Every other key resolves from the local file exactly as it would from the ADR. The tracker target is
 pinned as well: an issue reference or a per-run signal cannot switch it to the forge or an external
 tool. The issue workflows that only work against such a target (`plan-issue`, issue-driven `apply`,
-remote `review`) stop before any tracker access and name hidden mode. You can still plan from pasted
-issue text with `/effective-flow plan "<text>"`.
+remote `review`) stop before any tracker access and name hidden mode. To plan from a single forge
+issue, run `/effective-flow plan #<N>` (with the `#`). It reads the issue and its comments
+read-only, skips the plan-target question, writes a local plan under `.effective-flow/plan/` and
+changes nothing on the forge. The revision, archive and planning-claim questions or stops of local
+issue planning still apply. A bare four-digit number is a legacy plan reference, so write `#1050`. You can also plan from
+pasted issue text with `/effective-flow plan "<text>"`.
 
 Hidden mode also keeps Effective Flow out of Git and forge prose. No commit message, branch name,
 pull-request title or body, or tracker-facing summary mentions a path under `.effective-flow/` or

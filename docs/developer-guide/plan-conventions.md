@@ -114,7 +114,14 @@ When `/effective-flow plan #<N>` is classified as a single forge issue reference
 mode, the [planning gateway](../../src/shared/plan-input-gateway.md) asks before accessing the
 tracker: **Plan on the issue** hands off to `plan-issue`, **Local plan file** continues in `plan`,
 and **Abort** stops. Multiple references and external-tracker references still hand off without
-this choice. In hidden mode the handoff still stops before tracker access.
+this choice. In hidden mode, exactly one forge issue reference goes straight to the local plan
+file without a question: the gateway returns the `issue` result, the issue and its comments are
+read through a read-only forge source while the tracker target stays `local`, and no forge write
+happens. The plan is written below `<RUNTIME_STATE_ROOT>/.effective-flow/plan/`, the base-OID plan
+search is skipped because the hidden `plan.dir` is never tracked, and the Issue Buddy warning is
+omitted because Issue Buddy and autopilot stop in hidden mode. Several forge references still hand
+off to `plan-issue`, which stops. A bare four-digit number stays a legacy plan reference, so write
+`#1050`.
 
 The local path reads the issue without changing it or its labels, including
 `effective-flow-needs-planning`. It checks for a live planning claim and an existing plan before
