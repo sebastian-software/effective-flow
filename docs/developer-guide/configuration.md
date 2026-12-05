@@ -364,6 +364,10 @@ duties, the no-trace rule and the tracker-bound stops, stay in the prose of
   processed-thread ledger in
   [`src/shared/pr-thread-ledger.md`](../../src/shared/pr-thread-ledger.md) replaces the `iterate`
   marker as the record of answered threads.
+- **Autopilot.** It takes a plan source only, keeps its decision record in the local run ledger
+  instead of the pull request, closes a blocker locally without a pull request, and archives the
+  plan after the verified push; the contract is
+  [`src/shared/autopilot-hidden-mode.md`](../../src/shared/autopilot-hidden-mode.md).
 - **Setup.** Only `/effective-flow setup hidden` or the Visibility answer `Hidden` creates the local
   file; a Targeted run only updates an existing one in place and never creates it or switches hidden
   mode on. Setup appends `.effective-flow/` to `$(git rev-parse --git-common-dir)/info/exclude`

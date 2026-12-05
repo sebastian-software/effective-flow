@@ -145,6 +145,20 @@ the group is absent, no source may emit.
 The exact control grammar, the question-site table and the record format live in
 [`scored-decisions`](../../src/shared/scored-decisions.md); this ADR records the category rule.
 
+### Amendment 2026-12-05: hidden mode
+
+Autopilot now runs on a plan source in hidden mode (`visibility: hidden`). The no-trace rule of
+hidden mode outranks two guardrails above, by the user's decision of 2026-12-05: the decision
+record stays local. The run ledger holds every close decision and blocker and is the
+authoritative record; the pull request documents neither, and carries no appendix. All other
+guardrails hold unchanged: draft only, never ready, never a merge, trusted local plan, no push on
+a public security blocker, no AI attribution.
+
+A hidden plan never reaches the forge, so a blocker closes the run locally without a pull request.
+That is a further end state without one, beside those listed under "Blockers and end states". The
+delivery base conflict validation is always `full`, and the plan is archived only after a verified
+push. The mechanics are in [`autopilot-hidden-mode`](../../src/shared/autopilot-hidden-mode.md).
+
 ## Consequences
 
 - The earlier decisions keep their rules for every tool outside the category. Each one carries

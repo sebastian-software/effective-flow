@@ -74,7 +74,10 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
    no wisdom file in the ordinary path, the record of step 11 replaces it; no push, `{{SKILL:pr}}` pushes, so every
    "push nothing" there means "commit nothing" here; no rounds, one attempt; no `Deferred gate:`
    line. The ceiling call keeps `tool: "merge-gate"`; where no pull request exists yet, the
-   `pr-status-read` alternative is unknown.
+   `pr-status-read` alternative is unknown. In hidden mode (`HIDDEN_MODE`) the ceiling is `full`
+   whatever that call returns, so step 10 keeps Git's default message: detection still runs, the
+   eligibility diagnostics record `full` with the reason `hidden mode`, and no proposal line for
+   `mergeGate.conflictValidation: quick` is emitted.
 7. **Resolve.** Capture the conflict state, determine the candidate mode and hand the conflict to
    `{{AGENT:merge-conflict-resolver}}` per that contract. A capacity wait return takes the wait
    exit below, before independent verification;

@@ -416,7 +416,8 @@ stop and report the conflict instead of overwriting history.
    If the workflow kept no plan file, this step does not apply. **Hidden mode**
    (`visibility: hidden`) is the exception: `plan-archival`'s hidden arm marks and moves the plan in the main
    checkout only, takes nothing into `EXECUTION_ROOT`, stages nothing, and contributes no plan state
-   to step 2.
+   to step 2. Under an Automation caller's scored decision mode, `scored-decisions` "Plan
+   carry-over" defers that arm to the caller: skip it and report the plan pending archival.
 2. **Ensure committed handoff:** Preserve every verified commit already created by the implementing
    workflow, such as `{{SKILL:maintain}}`'s per-group commits. Verify that each expected commit is
    still reachable in order from the exact delivery branch and never amend, squash, reorder, or

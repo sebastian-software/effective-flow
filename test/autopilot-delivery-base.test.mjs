@@ -512,3 +512,18 @@ test('delivery-confirm requires the pushed head to contain the resolved merge co
   assert.equal(descendant.ok, true, JSON.stringify(descendant));
   assert.equal(ledger(s.root, s.runId).delivery.headOid, later);
 });
+
+// Invariant: in hidden mode the delivery-base conflict validation ceiling is `full` whatever the
+// ceiling call returns, so no `quick` proposal is emitted and Git's default merge message stays.
+test('the hidden-mode delivery-base ceiling is full', () => {
+  const step = readFileSync(
+    new URL('../src/shared/autopilot-delivery-conflict.md', import.meta.url),
+    'utf8',
+  ).replace(/\s+/g, ' ');
+  const hidden = step.slice(step.indexOf('In hidden mode (`HIDDEN_MODE`)'));
+  assert.ok(hidden.startsWith('In hidden mode'), 'the hidden ceiling sentence exists');
+  assert.match(hidden, /^In hidden mode \(`HIDDEN_MODE`\) the ceiling is `full` whatever/);
+  assert.match(hidden, /Git's default message/);
+  assert.match(hidden, /record `full` with the reason `hidden mode`/);
+  assert.match(hidden, /no proposal line for `mergeGate\.conflictValidation: quick`/);
+});

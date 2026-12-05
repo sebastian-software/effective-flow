@@ -4135,3 +4135,69 @@ test('a worktree-location-conflict blocker closes only unchanged or without a pu
   assert.equal(planNone.ok, true, JSON.stringify(planNone));
   assert.equal(ledger(root, planRun).outcome, 'no-pull-request');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Hidden mode: a plan source below the untracked `.effective-flow/plan/`
+
+const HIDDEN_PLAN_PATH = '.effective-flow/plan/x.md';
+const HIDDEN_ARCHIVE_PATH = '.effective-flow/plan/archive/x.md';
+
+async function hiddenPlanRun(t) {
+  const root = repository(t);
+  mkdirSync(join(root, '.effective-flow/plan'), { recursive: true });
+  writeFileSync(join(root, HIDDEN_PLAN_PATH), ORIGINAL);
+  const envelope = await op('run-init', {
+    cwd: root,
+    source: { kind: 'plan', planPath: HIDDEN_PLAN_PATH, planSha256: digest(ORIGINAL) },
+    // `run-init` records the repository visibility, which hidden mode reads as `unknown`.
+    visibility: 'unknown',
+    language: 'en',
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+  return { root, runId: envelope.data.runId };
+}
+
+// Invariant: autopilot's hidden mode relies on the helper accepting an untracked plan below the
+// hidden plan directory, hashing it from the runtime-state root, and treating it as nothing
+// run-owned for `plan-copy-restore`, because it has no `HEAD` entry.
+test('a hidden plan source is accepted, reviewed from its root and never restored', async (t) => {
+  const { root, runId } = await hiddenPlanRun(t);
+  assert.equal(ledger(root, runId).source.planPath, HIDDEN_PLAN_PATH);
+  writeFileSync(join(root, HIDDEN_PLAN_PATH), REVIEWED);
+  const reviewed = await op('plan-reviewed', { cwd: root, runId, sourceRoot: root });
+  assert.equal(reviewed.ok, true, JSON.stringify(reviewed));
+  assert.equal(ledger(root, runId).source.reviewedPlanSha256, digest(REVIEWED));
+  const restored = await restore(root, runId);
+  assert.deepEqual(restored.data, {
+    result: 'not-applicable',
+    reason: 'untracked',
+    planPath: HIDDEN_PLAN_PATH,
+  });
+  assert.equal(readFileSync(join(root, HIDDEN_PLAN_PATH), 'utf8'), REVIEWED);
+});
+
+// Invariant: the deferred hidden archival records the repository-relative hidden archive path, and
+// `delivery-record` replaces the delivery entry, so the confirmed head is dropped and the caller
+// must repeat `delivery-confirm` with the same head for the ledger to keep both.
+test('delivery-record accepts the hidden archive path and drops a confirmed head until re-confirmed', async (t) => {
+  const { root, runId } = await hiddenPlanRun(t);
+  assert.equal(archivePathFor(HIDDEN_PLAN_PATH), HIDDEN_ARCHIVE_PATH);
+  const headOid = 'c'.repeat(40);
+  const confirmed = await op('delivery-confirm', { cwd: root, runId, headOid });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
+  const recorded = await op('delivery-record', {
+    cwd: root,
+    runId,
+    archivePath: HIDDEN_ARCHIVE_PATH,
+  });
+  assert.deepEqual(recorded.data, {
+    recorded: true,
+    delivery: { archivePath: HIDDEN_ARCHIVE_PATH },
+  });
+  assert.equal(ledger(root, runId).delivery.headOid, undefined);
+  const again = await op('delivery-confirm', { cwd: root, runId, headOid });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  const { delivery } = ledger(root, runId);
+  assert.equal(delivery.archivePath, HIDDEN_ARCHIVE_PATH);
+  assert.equal(delivery.headOid, headOid);
+});
