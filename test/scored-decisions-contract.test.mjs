@@ -713,7 +713,7 @@ test('autopilot makes one delivery conflict attempt and publishes the draft desp
 
   assert.match(
     autopilot,
-    /the delivery base: `run-close`'s `deliveryBase` with its range, result, merge commit or unresolved reason and conflicted paths, and the `ask` disclosure\./,
+    /the delivery base: `run-close`'s `deliveryBase` with its range, result, merge commit or unresolved reason and conflicted paths, and the `ask` disclosure[.;]/,
   );
 
   const before = flat(FRAGMENT.slice(FRAGMENT.indexOf('**Before `pr`:**')));
@@ -951,4 +951,42 @@ test('autopilot architecture-fit prompt drops only superseded, rejected or depre
   }
   assert.match(keep, /without a status/);
   assert.ok(!text.includes('whose status is Accepted'), 'the Accepted-only keep rule must be gone');
+});
+
+// Invariant: the hidden carry-over arm leaves the plan below `RUNTIME_STATE_ROOT`: it checks the
+// plan against `reviewedPlanSha256`, copies nothing into `EXECUTION_ROOT`, and no commit contains
+// it, so the Automation caller archives it only after a verified push.
+test('the hidden carry-over arm checks reviewedPlanSha256 and never copies or commits the plan', () => {
+  const carryOver = flat(FRAGMENT.slice(FRAGMENT.indexOf('- **Plan carry-over:**')));
+  const from = carryOver.indexOf('In hidden mode (`visibility: hidden`)');
+  const hidden = carryOver.slice(from, carryOver.indexOf('- **Pre-commit security', from));
+  assert.ok(hidden.startsWith('In hidden mode'), 'the hidden arm follows the carry-over bullet');
+  assert.match(hidden, /copy nothing into `EXECUTION_ROOT`/);
+  assert.match(hidden, /`RUNTIME_STATE_ROOT` to hash to `reviewedPlanSha256`/);
+  assert.match(hidden, /`post-branch-failure`/);
+  assert.match(hidden, /no commit ever contains it/);
+  assert.match(hidden, /pending archival/);
+  assert.match(hidden, /only after a verified push/);
+  assert.match(
+    flat(FRAGMENT),
+    /In hidden mode `pr` receives neither `Appendix:` nor the plan path/,
+  );
+});
+
+// Invariant: the handback contract does not contradict the scored deferral: worktree-integration's
+// hidden exception names that "Plan carry-over" defers the hidden arm to the Automation caller, so
+// a scored workflow never archives a hidden plan before the verified push.
+test('the handback hidden exception defers to the scored carry-over', () => {
+  const integration = flat(read('shared/worktree-integration.md'));
+  const from = integration.indexOf('**Hidden mode** (`visibility: hidden`) is the exception');
+  assert.notEqual(from, -1, 'the handback hidden exception exists');
+  const exception = integration.slice(
+    from,
+    integration.indexOf('2. **Ensure committed handoff:**', from),
+  );
+  assert.match(
+    exception,
+    /scored decision mode, `scored-decisions` "Plan carry-over" defers that arm to the caller/,
+  );
+  assert.match(exception, /report the plan pending archival/);
 });

@@ -1636,8 +1636,9 @@ async function planReviewedOperation(input, deps) {
 export { archivePathFor };
 
 // After the handback commit and before `pr-appendix`: the delivered plan state, either the
-// archive path or an unarchived delivery. A new record replaces an earlier one, including its
-// confirmed head, because it describes a new delivery.
+// archive path or an unarchived delivery. In hidden mode it runs instead after `delivery-confirm`,
+// once the deferred archival ran, and a repeated `delivery-confirm` follows it. A new record
+// replaces an earlier one, including its confirmed head, because it describes a new delivery.
 async function deliveryRecordOperation(input, deps) {
   if (isObject(input) && Object.hasOwn(input, 'unarchived')) {
     closed(input, ['cwd', 'runId', 'unarchived'], [], 'input');

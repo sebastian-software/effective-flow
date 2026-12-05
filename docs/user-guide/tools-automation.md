@@ -69,7 +69,13 @@ residual risk of this consent. A repository whose visibility cannot be read is t
 - **Plan sources** run from any checkout the implementing workflow accepts and work on every forge
   `pr` supports. The plan must lie under `<plan.dir>/` (not its archive), carry an open plan status
   and name a recognized recommended workflow.
-- **Hidden mode** is not supported yet; autopilot stops at once.
+- **Hidden mode** takes plan sources only. An issue, review report or any other argument stops
+  before a run starts and names the usage `autopilot <plan-file>`, as does a plan file outside the
+  hidden `<plan.dir>/`. The decision record stays local in the run ledger and never reaches the pull
+  request, which carries neither the appendix nor the plan path. There is no plan-only draft: a
+  blocker closes the run locally without a pull request. The delivery-base conflict validation is
+  always `full`. The hidden plan is archived only after a verified push, and stays open at its path
+  otherwise. The architecture-fit score cannot see untracked hidden plans.
 - **Optional `curl`.** On Forgejo and Gitea, publishing the plan of a public repository needs
   proof that anonymous visitors can read it, which the helper obtains with `curl`. Without `curl`
   the visibility of a public candidate is `unknown`, and publication stops with or without
@@ -167,10 +173,10 @@ is pushed, and the retained worktree is named in the report.
 - **Issue source with a blocker:** the plan pull request stays a draft and its description gains
   the blockers; no implementation is pushed. The run's worktree with the plan is kept for the
   repair step and named in the report.
-- **Plan source with a blocker:** autopilot opens a plan-only draft pull request with the
-  reviewed plan. The committed plan carries the blockers in an "Autopilot blockers" section under
-  its assumptions and open points, so the draft exists even when the plan itself was already on
-  the base branch. A rerun on the same plan updates that draft instead of opening a second one.
+- **Plan source with a blocker (not in hidden mode):** autopilot opens a plan-only draft pull
+  request with the reviewed plan. The committed plan carries the blockers in an "Autopilot
+  blockers" section under its assumptions and open points, so the draft exists even when the plan
+  itself was already on the base branch. A rerun on the same plan updates that draft instead of opening a second one.
 
 These cases produce **no** pull request:
 
@@ -185,6 +191,7 @@ These cases produce **no** pull request:
   (`FORMATTER_UNAVAILABLE`): the pass stops before planning, and so does autopilot. The remedy is
   an installed formatter that the host instructions allow to be called directly;
 - a preflight failure;
+- a blocker in hidden mode, closed locally;
 - a record whose content check blocks it (for example a secret in a reason): the record is never
   published, and the blocker is reported locally;
 - a failed publication step (plan-only draft or `pr`), for example a leftover plan branch without

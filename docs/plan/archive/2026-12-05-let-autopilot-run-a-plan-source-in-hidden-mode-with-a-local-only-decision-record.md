@@ -1,6 +1,6 @@
 # Let autopilot run a plan source in hidden mode with a local-only decision record
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -408,3 +408,64 @@ Deep interactive review:
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** implemented as planned. Autopilot runs a plan source in hidden mode to a draft pull
+request and leaves no Effective Flow trace. Every other source stops in hidden mode with a usage
+message that names the plan-file form and the hidden plan directory.
+
+**Architecture decisions:** all four user decisions are implemented. The hidden-mode rules live in
+the new lazy fragment `src/shared/autopilot-hidden-mode.md`, which only a hidden run loads. One
+deliberate deviation from the plan: after the deferred hidden archival, autopilot calls
+`delivery-record` and then `delivery-confirm` a second time with the same `headOid`, because
+`delivery-record` replaces the ledger's delivery entry while `delivery-confirm` merges into it. A
+unit test pins this behavior. The review added one more owner edit:
+`src/shared/worktree-integration.md` handback step 1 now hands the hidden archival to the caller
+under an Automation caller's scored decision mode.
+
+**Affected files:**
+
+- `src/tools/autopilot.md`, `src/shared/autopilot-hidden-mode.md` (new),
+  `src/shared/autopilot-blockers.md`, `src/shared/autopilot-delivery-conflict.md`,
+  `src/shared/scored-decisions.md`, `src/shared/worktree-integration.md`
+- `src/scripts/autopilot-core.mjs` (doc comment only)
+- `docs/adr/automation-tool-category.md` (amendment 2026-12-05), `docs/user-guide/tools-automation.md`,
+  `docs/developer-guide/configuration.md`, `docs/developer-guide/build-system.md`
+- `test/autopilot-hidden-mode.test.mjs` (new), `test/autopilot-core.test.mjs`,
+  `test/autopilot-delivery-base.test.mjs`, `test/scored-decisions-contract.test.mjs`
+
+**Implementation details:** `contextBudget` of `src/tools/autopilot.md` is 551 (546 built lines).
+No helper logic changed.
+
+**Test results:**
+
+- Full suite in CI order through the project runner before the review corrections:
+  `pnpm agent:check` passed; `pnpm test` ran 7870 tests, 7773 passed, 96 skipped, 1 failed. The
+  failure was the worktree-creation-site guard in `test/workflow-contracts.test.mjs`, triggered by
+  new wording in the hidden fragment, and was repaired.
+- Final targeted validation after the corrections: `pnpm agent:check` passed; 2871 tests of the 23
+  affected test files passed with no failure; `node build.mjs` passed; `pnpm test:distribution`
+  passed.
+
+**Pending post-merge criteria:**
+
+- Post-merge (maintainer): in a hidden-mode checkout, `effective-flow autopilot <plan-file>` opens a
+  draft pull request. Its branch, commit messages, title and body contain neither
+  "effective-flow"/"Effective Flow" nor `.effective-flow/` nor an appendix marker. The local ledger
+  exists, and the plan is archived in the main checkout. — pending
+
+**Review result:** one review pass and one scoped re-check; all findings fixed, none open. No
+external review report.
+
+## Review findings
+
+**Date:** 2026-12-05
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    12 |
+| Open / Not implemented |     0 |

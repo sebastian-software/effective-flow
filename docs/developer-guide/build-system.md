@@ -1815,7 +1815,8 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   leaf `autopilot-issue-source/issue-classification`, so autopilot never holds issue text),
   `autopilot-delivery-conflict` (the one delivery-conflict attempt under merge-gate's resolution
   contract, with the spawn sites `autopilot-delivery-conflict/resolver`, `/verification` and
-  `/review`) and `autopilot-blockers`, which may emit the scored control lines because only an Automation tool
+  `/review`), `autopilot-hidden-mode` (plan-source-only hidden runs with a local-only decision
+  record, a local blocker close and a deferred plan archival) and `autopilot-blockers`, which may emit the scored control lines because only an Automation tool
   reaches them. A receiving tool honours the lines only after the `run-check` of
   `scored-decisions` "Recognition".
 
