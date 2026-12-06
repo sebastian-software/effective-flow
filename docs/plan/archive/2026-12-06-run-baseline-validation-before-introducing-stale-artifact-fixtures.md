@@ -1,6 +1,6 @@
 # Run baseline validation before introducing stale-artifact fixtures
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #931
@@ -382,3 +382,46 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Workers that validate a change run every baseline and default-path case before any ad-hoc case that stages a fixture in the checkout or its build output. Each staging case restores what it changed, a bounded repeat run proves this, and a leak returns `ABORT` (implementers) or an evidence gap (`code-validator`, `test-writer`), never a pass. Implemented as planned, continuing on plan pull request #932.
+
+**Architecture decisions:** As planned. One owning fragment, `src/shared/validation-case-order.md`, is reached through one `lazy-include` pointer with the trigger `you are about to stage a fixture file in the checkout or its build output` in the seven workers. No tool, no other agent and no shared fragment references it. Ownership stays layered: durable-test isolation points to the owning test skill (`effective-engineering`, or `effective-web` for browser tests), broad cleaning to `effective-delivery`.
+
+**Affected files:** `src/shared/validation-case-order.md` (new), `src/agents/{code-validator,test-writer,rust-implementer,nodejs-implementer,ui-implementer,generic-implementer,generic-product-implementer}.md`, `scripts/compare-native-agent-baseline.mjs`, `test/validation-case-order-contract.test.mjs` (new), `test/execution-profile-rendering.test.mjs`, `test/compare-native-agent-baseline.test.mjs`, `docs/developer-guide/build-system.md`.
+
+**Implementation details:**
+
+- The native-baseline proof declares three body deltas: `code-validator-validation-case-order`, `test-writer-validation-case-order` and `implementer-validation-case-order` (the five implementers and their five `-fast` sidecars).
+- Review hardening of the fragment:
+  - Cleanup means restoring the state a case found, not only removing files.
+  - Fixtures are restored before any result, `ABORT` included.
+  - "Staging" is defined as planting a file, never git staging.
+  - A repeat that cannot run in the foreground counts as not run.
+- Deviation from the affected-files list: `test/compare-native-agent-baseline.test.mjs` pins the list of declared delta IDs and gained the three new ones.
+- No `contextBudget` changed: only agents gained a pointer.
+
+**Test results:**
+
+- Full `pnpm test` before the review incorporation: 7883 tests, 7786 passed, 96 skipped, 1 failed. The failure was the pinned delta-ID list in `test/compare-native-agent-baseline.test.mjs:104`, fixed afterwards.
+- After the incorporation and the fix:
+  - Passed: `pnpm agent:check`.
+  - Passed: `test/compare-native-agent-baseline.test.mjs`, `test/validation-case-order-contract.test.mjs` and `test/execution-profile-rendering.test.mjs`, 44 tests, 0 failures.
+  - Passed: `node build.mjs` and `pnpm test:distribution`.
+- Not executed: a second full `pnpm test` after the incorporation (about 65 minutes under load). CI runs the full suite on the pull request.
+- `pnpm eval <suite> verify` for all five suites: exit 0 and no integrity blockers each. The evidence debt (stale or absent scenarios) predates this change.
+
+**Pending post-merge criteria:** None declared.
+
+## Review findings
+
+**Date:** 2026-12-06
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     8 |
+| Open / Not implemented |     0 |
