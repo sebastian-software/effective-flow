@@ -1,6 +1,6 @@
 # Surface new required dependencies during plan review
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #930
@@ -329,3 +329,54 @@ internal review.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Plans surface a toolchain, runtime, CLI or external service that the approach makes
+newly required for an existing check or workflow as an explicit, blocking decision, so the
+regression class of sebastian-software/dalo#1050 is caught at plan time (Refs #930).
+
+**Architecture decisions:** The lazy sibling fragment `src/shared/new-required-dependency.md`
+owns the trigger, the four recorded fields, the necessity rule, the decision rule and the
+scored/unattended rule. Six lazy pointers load it from `plan`, `plan-issue`, `plan-review` and Issue
+Buddy flat planning. The unattended row P-DEP constrains P-CLR, P-RUL, P-BAT, R-DEC, R-RUL, S-CLR,
+S-RUL, S-BAT, S-DEC and S-RRL; P-FIT takes precedence. `planning-batch.md`, `scored-decisions.md`,
+`dependency-version-policy.md`, `standard-workflow-fit.md` and
+`issue-buddy-flat-planning-core.mjs` stay unchanged.
+
+**Affected files:** `src/shared/new-required-dependency.md` (new), `src/tools/plan.md`,
+`src/tools/plan-issue.md`, `src/tools/plan-review.md`, `src/shared/issue-buddy-flat-planning.md`,
+`src/shared/plan-contract.md`, `src/shared/unattended-planning.md`,
+`src/scripts/plan-lint-core.mjs`, `docs/developer-guide/build-system.md`,
+`docs/developer-guide/skill-ownership.json`, `docs/developer-guide/skill-ownership.md`,
+`docs/user-guide/tools-understand.md`, `test/new-required-dependency-contract.test.mjs` (new),
+`test/plan-lint.test.mjs`, `test/unattended-planning-contract.test.mjs`.
+
+**Implementation details:** The optional subsection `### New required dependencies`
+(`### Neue Pflichtabhängigkeiten`) records the affected check, what the dependency enables, the
+dependency-free alternative and the decision. An undecided dependency is a blocking open point
+regardless of severity; a dependency surfacing first in a batch answer or the ladder re-judgment
+opens the second batch round. Scored and flat runs choose only dependency-free alternatives and
+otherwise block; the flat marker `new required dependency (only dependency-free options)` seals the
+options in every queue. The plan-review finding is Scope, Important by default and always
+decision-requiring. Context budgets: `plan` 853, `plan-issue` 907, `plan-review` 540.
+
+**Test results:** `pnpm agent:check`, `pnpm test` (7887 tests: 7791 pass, 0 fail, 96 skipped),
+`node build.mjs` and `pnpm test:distribution` pass in the runner on the final tree.
+
+**Pending post-merge criteria:** none.
+
+**Review result:** One routed Node.js review over the full diff; all findings fixed in the
+incorporation pass and confirmed by the re-check.
+
+## Review findings
+
+**Date:** 2026-12-06
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     5 |
+| Open / Not implemented |     0 |

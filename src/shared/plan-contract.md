@@ -27,6 +27,7 @@ use it consistently throughout the artifact:
 | Accessibility        | `### Barrierefreiheit`                              | `### Accessibility`                          |
 | Edge cases           | `### Randfälle`                                     | `### Edge cases`                             |
 | Workflow fit         | `### Standard-Workflow-Abgleich`                    | `### Standard workflow fit`                  |
+| New dependencies     | `### Neue Pflichtabhängigkeiten`                    | `### New required dependencies`              |
 | Acceptance criteria  | `## Akzeptanzkriterien`                             | `## Acceptance criteria`                     |
 | Validation plan      | `## Validierungsplan`                               | `## Validation plan`                         |
 | Assumptions          | `## Annahmen und offene Punkte`                     | `## Assumptions and open points`             |

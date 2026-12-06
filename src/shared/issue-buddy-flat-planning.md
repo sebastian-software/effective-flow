@@ -83,12 +83,16 @@ reachable or has no assignment, return a constant `ABORT` before work at that si
 - **Reader** (`flat-clarify`, `flat-seal-queue`): For clarification, apply `plan` Phase 2 and P-CLR/P-RUL; in scored mode seal the
   S-CLR/S-RUL queue, preserving decision lineage and evidence. On the last examination record
   the `outcome-continuation` trigger inputs. For batch, seal the S-BAT queue from pending points;
-  the second reader considers only new Critical points. For deep review, validate and collect
-  joined findings and seal the S-DEC/S-RRL queue. In each case apply the existing site classes,
-  not the decisions themselves. Do not read more findings than the bound inputs.
+  the second reader considers only new Critical points, and treats a point marked
+  `new required dependency (only dependency-free options)` like a new Critical point. For deep
+  review, validate and collect joined findings and seal the S-DEC/S-RRL queue. In each case apply
+  the existing site classes, not the decisions themselves, and seal only the options of a point or
+  finding marked `new required dependency (only dependency-free options)`, never add one. Do not
+  read more findings than the bound inputs.
   <!-- spawn-site:issue-buddy-flat-planning/reader -->
 - **Writer** (`flat-draft`, `flat-integrate`): Perform only the named draft, integration, normalization or finalization entry
-  below. Read validated inputs in the leaf and write only the canonical plan.
+  below. Read validated inputs in the leaf and write only the canonical plan. Keep the options of
+  a point marked `new required dependency (only dependency-free options)` exactly.
   <!-- spawn-site:issue-buddy-flat-planning/writer -->
 - **Judgment** (`flat-continuation`, `flat-gap`, `flat-internal-review`, `flat-deep-review`):
   Apply `central-reasoning-delegation` to the independent continuation, gap,
@@ -102,6 +106,11 @@ reachable or has no assignment, return a constant `ABORT` before work at that si
 ```lazy-include
 standard-workflow-fit
 when: a flat-gap or flat-internal-review judgment leaf finds that the bound plan adopts a tool or service that prescribes its own workflow, or replaces an established workflow
+```
+
+```lazy-include
+new-required-dependency
+when: a flat-gap, flat-internal-review or flat-deep-review judgment leaf finds that the bound plan makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow
 ```
 
 - **Analysis** (`flat-specialist-product`, `flat-specialist-web`, `flat-specialist-engineering`):
