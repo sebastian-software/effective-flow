@@ -164,6 +164,10 @@ changes nothing on the forge. The revision, archive and planning-claim questions
 issue planning still apply. A bare four-digit number is a legacy plan reference, so write `#1050`. You can also plan from
 pasted issue text with `/effective-flow plan "<text>"`.
 
+An interactive Capture request can create issues on the GitHub or Forgejo repository behind
+`origin`. Capture shows the authenticated account and previews each issue before you approve
+it. This action uses the forge for that Capture run. The configured tracker stays `local`.
+
 Hidden mode also keeps Effective Flow out of Git and forge prose. No commit message, branch name,
 pull-request title or body, or tracker-facing summary mentions a path under `.effective-flow/` or
 names Effective Flow. Pull-request comments, review replies, and reviews are posted without the

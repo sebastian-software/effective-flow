@@ -1323,9 +1323,10 @@ or tracker access was unavailable.
 ## Capture
 
 `effective-flow capture` is the interactive issue entry point before triage and planning. It accepts
-one description or up to ten findings on a configured remote GitHub or Forgejo tracker; hidden,
-local, external and unset modes stop before tracker access. See [Record work](tools-record.md) for
-the complete preview, revision, duplicate and disclosure procedure.
+one description or up to ten findings on a configured GitHub or Forgejo tracker. In standard mode,
+local, external and unset modes stop before tracker access. In hidden mode, an explicit interactive
+Capture request uses the forge behind `origin` for issue creation after approval.
+See [Record work](tools-record.md) for the preview, revision, duplicate and disclosure procedure.
 
 The public read-only `label-list` operation has capability `labelList`. It paginates on both forges
 and uses repository labels only on Forgejo (`--exclude-org`); tea's "failed to list repository

@@ -225,6 +225,7 @@ backstop for one that carries open points.
 | open-plans    | no open plan, status-unclear plan                                               | {{SKILL:plan}} <status-unclear plan>          | —                                                          |
 | plan-issue    | released                                                                        | {{SKILL:apply}} #<issue>                      | {{SKILL:plan-issue}} <issue>                               |
 | plan-issue    | retained for planning                                                           | {{SKILL:plan-issue}} <issue>                  | —                                                          |
+| capture       | created issue in hidden mode                                                    | {{SKILL:plan}} #<N>                           | —                                                          |
 | capture       | created issue                                                                   | {{SKILL:triage}} #<N>                         | {{SKILL:plan-issue}} #<N>                                  |
 | triage        | implement verdict                                                               | {{SKILL:plan-issue}} #<issue>                 | {{SKILL:apply}} #<issue>                                   |
 | triage        | needs-work verdict, questions to the author or maintainer open                  | {{SKILL:triage}} #<issue>                     | {{SKILL:triage}} --untriaged                               |
