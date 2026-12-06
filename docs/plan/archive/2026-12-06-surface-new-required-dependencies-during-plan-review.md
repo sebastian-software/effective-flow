@@ -366,6 +366,13 @@ decision-requiring. Context budgets: `plan` 853, `plan-issue` 907, `plan-review`
 
 **Pending post-merge criteria:** none.
 
+**Deviation after delivery:** The PR review (recensor) found that
+`issue-buddy-flat-planning-core.mjs` admits only Critical findings to the second flat-planning
+batch, so a late new-dependency finding at its default Important severity failed with
+`SECOND_BATCH_SCOPE`. With the user's approval the helper now also admits a finding carrying the
+`new required dependency (only dependency-free options)` mark, without changing its severity, and a
+runtime regression test covers it. This supersedes "helper stays unchanged" for that one guard.
+
 **Review result:** One routed Node.js review over the full diff; all findings fixed in the
 incorporation pass and confirmed by the re-check.
 
