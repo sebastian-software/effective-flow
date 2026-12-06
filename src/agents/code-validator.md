@@ -126,6 +126,11 @@ validation-environment-unsupported
 when: the project's test entrypoint stopped at its own environment preflight with a report naming a failed check, or a check reported version control unavailable
 ```
 
+```lazy-include
+validation-case-order
+when: you are about to stage a fixture file in the checkout or its build output
+```
+
 ## Minimal fallback
 
 If `effective-delivery` is unavailable, derive commands from scoped instructions, CI, task

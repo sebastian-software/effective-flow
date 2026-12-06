@@ -1919,7 +1919,9 @@ and directive syntax").
   `setup-hidden-mode`, `setup-guided-core-switches`, `setup-advanced-settings`,
   `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `adr-convention`, `plan-publication`,
   `plan-pr-continuation`, `outcome-continuation`, `standard-workflow-fit`, `new-required-dependency`, `post-merge-criteria`, `focus-follow-up`, `verification-evidence`,
-  `build-failure-attribution`, `t3-delegation-transport` (dormant on every target until a spawn site or
+  `build-failure-attribution`, `validation-case-order` (pointed to by `code-validator`, `test-writer` and the
+  `rust`, `nodejs`, `ui`, `generic` and `generic-product` implementers, only when about to stage a fixture
+  file in the checkout or its build output), `t3-delegation-transport` (dormant on every target until a spawn site or
   preflight names it, pointed to from `model-selection`).
   The load trigger (`when:`) sits
   at the decision point where the mode/branch is determined.

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 const source = read('src/tools/capture.md');
-test('capture refuses automation and non-remote or hidden targets before tracker access', () => {
+test('capture refuses automation and standard-mode non-remote targets before tracker access', () => {
   for (const token of [
     'Run state:',
     '--- end of control lines ---',
@@ -12,11 +12,30 @@ test('capture refuses automation and non-remote or hidden targets before tracker
     'external',
     'unset',
     'hidden mode',
-    'before any tracker access',
+    'any tracker access on refusal',
     'Ask no tracker-mode question',
     'run no `sf-` migration',
   ])
     assert.ok(source.includes(token), token);
+});
+test('hidden Capture shows the forge repository and viewer before a create-only decision', () => {
+  assert.match(source, /hidden mode, interactive Capture resolves the forge of `origin`/);
+  assert.match(
+    source,
+    /runtimeStateRoot: RUNTIME_STATE_ROOT, visibility, target: \{kind:"forge"\}/,
+  );
+  assert.match(
+    source,
+    /host and owner\/repository and the authenticated viewer login alongside each exact preview/,
+  );
+  const gates = [...source.matchAll(/```ask\n([\s\S]*?)\n```/g)].map((match) => match[1]);
+  assert.match(gates[0], /this draft has only a create entry/);
+  assert.deepEqual(
+    [...gates[0].matchAll(/- label: (.+)/g)].map((match) => match[1]),
+    ['Create', 'Revise', 'Skip'],
+  );
+  assert.match(gates[1], /standard mode and a comment entry exists/);
+  assert.match(gates[1], /- label: Comment on candidate/);
 });
 test('capture owns a fixed standalone body schema, forge language and attribution boundary', () => {
   for (const token of [

@@ -163,6 +163,9 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'code-validator-deferred-gate-return',
       'code-validator-classify-only',
       'test-writer-deferred-gate-return',
+      'code-validator-validation-case-order',
+      'test-writer-validation-case-order',
+      'implementer-validation-case-order',
     ],
   );
 });
