@@ -112,6 +112,11 @@ dependency-version-policy
 pre-commit-gate
 ```
 
+```lazy-include
+validation-case-order
+when: you are about to stage a fixture file in the checkout or its build output
+```
+
 ```include
 commit-message-rules
 ```

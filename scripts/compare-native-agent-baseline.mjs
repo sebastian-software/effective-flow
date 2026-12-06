@@ -99,6 +99,15 @@ const DEFERRED_GATE_RETURN_POINTER =
   '**Load on demand:** Read `shared/deferred-gate-return.md`, when the handoff carries `Deferred gate: top-level`.';
 const CLASSIFY_ONLY_POINTER =
   '**Load on demand:** Read `shared/classify-only-validation.md`, when the handoff carries the line `Validation scope: classify-only`.';
+const CODE_VALIDATOR_ENVIRONMENT_POINTER =
+  CODE_VALIDATOR_ENVIRONMENT_POINTER_START +
+  ' at its own environment preflight with a report naming a failed check, or a check reported version control unavailable.';
+// The rendered last bullet of the implementers' eager `pre-commit-gate` include, and the staged-fixture
+// pointer the three `validation-case-order` deltas insert (issue #931).
+const PRE_COMMIT_GATE_LAST_BULLET =
+  '- This rule applies even when a separate verification phase exists — it is an additional safeguard, not a replacement.';
+const VALIDATION_CASE_ORDER_POINTER =
+  '**Load on demand:** Read `shared/validation-case-order.md`, when you are about to stage a fixture file in the checkout or its build output.';
 
 // The only deltas a native worker sidecar may show against the base build; any other byte
 // difference fails the proof. A delta is permitted, never required: a worker that builds
@@ -768,6 +777,37 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         Object.freeze({
           from: `${TEST_WRITER_ENVIRONMENT_POINTER}\n`,
           to: `${TEST_WRITER_ENVIRONMENT_POINTER}\n\n${DEFERRED_GATE_RETURN_POINTER}\n`,
+        }),
+      ]),
+    }),
+    // Staged-fixture validation: the case-executing workers load the case-order rule lazily when they
+    // are about to stage a fixture (issue #931). Declared after the deltas whose pointers they anchor
+    // on: the validator's after its environment pointer, the test writer's after its deferred-gate
+    // pointer, and the implementers' after their pre-commit gate.
+    Object.freeze({
+      id: 'code-validator-validation-case-order',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `${CODE_VALIDATOR_ENVIRONMENT_POINTER}\n\n## Minimal fallback\n`,
+          to: `${CODE_VALIDATOR_ENVIRONMENT_POINTER}\n\n${VALIDATION_CASE_ORDER_POINTER}\n\n## Minimal fallback\n`,
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'test-writer-validation-case-order',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `${TEST_WRITER_ENVIRONMENT_POINTER}\n\n${DEFERRED_GATE_RETURN_POINTER}\n`,
+          to: `${TEST_WRITER_ENVIRONMENT_POINTER}\n\n${DEFERRED_GATE_RETURN_POINTER}\n\n${VALIDATION_CASE_ORDER_POINTER}\n`,
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'implementer-validation-case-order',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `${PRE_COMMIT_GATE_LAST_BULLET}\n`,
+          to: `${PRE_COMMIT_GATE_LAST_BULLET}\n\n${VALIDATION_CASE_ORDER_POINTER}\n`,
         }),
       ]),
     }),

@@ -92,3 +92,8 @@ when: a test run you start stops at the project's own environment preflight with
 deferred-gate-return
 when: the handoff carries `Deferred gate: top-level`
 ```
+
+```lazy-include
+validation-case-order
+when: you are about to stage a fixture file in the checkout or its build output
+```
