@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.87.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.86.0...effective-flow-v1.87.0) (2026-12-06)
+
+
+### Features
+
+* **agents:** run baseline validation before staged-fixture cases ([#932](https://github.com/sebastian-software/effective-flow/issues/932)) ([06f8cf2](https://github.com/sebastian-software/effective-flow/commit/06f8cf2d94e0427e023f4d7d94c8c05683ee6afd)), closes [#931](https://github.com/sebastian-software/effective-flow/issues/931)
+* **autopilot:** run a plan source in hidden mode ([#926](https://github.com/sebastian-software/effective-flow/issues/926)) ([5d92fa8](https://github.com/sebastian-software/effective-flow/commit/5d92fa8a0ab641f3c269b4d84ef08d75ccf5b290))
+* **plan:** plan a single forge issue locally in hidden mode ([#927](https://github.com/sebastian-software/effective-flow/issues/927)) ([7d13200](https://github.com/sebastian-software/effective-flow/commit/7d13200993a798e47be0641e4f399541a97a0911))
+* **plan:** surface new required dependencies during plan review ([#933](https://github.com/sebastian-software/effective-flow/issues/933)) ([d1f9e6d](https://github.com/sebastian-software/effective-flow/commit/d1f9e6d009868438bc9abc4cd1ff880583d5ecfe)), closes [#930](https://github.com/sebastian-software/effective-flow/issues/930)
+
+
+### Bug Fixes
+
+* **capture:** allow confirmed issue creation in hidden mode ([#934](https://github.com/sebastian-software/effective-flow/issues/934)) ([184d2ae](https://github.com/sebastian-software/effective-flow/commit/184d2ae6229cab782fd9b0a915b88cee36c9139d))
+
 ## [1.86.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.85.0...effective-flow-v1.86.0) (2026-12-04)
 
 
