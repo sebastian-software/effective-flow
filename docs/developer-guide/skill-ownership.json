@@ -29,6 +29,7 @@
         { "consumer": "plan-review", "classification": "route-when-relevant" },
         { "consumer": "issue-buddy-flat-planning", "classification": "delegate" },
         { "consumer": "standard-workflow-fit", "classification": "delegate" },
+        { "consumer": "new-required-dependency", "classification": "delegate" },
         { "consumer": "concept-review", "classification": "route-when-relevant" },
         {
           "consumer": "generic-product-reviewer",

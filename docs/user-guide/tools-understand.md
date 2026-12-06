@@ -160,6 +160,15 @@ undecided critical point stays a blocking open point: the plan is still written,
 `Revision required`, and the deep review is not offered. Unattended runs ask nothing: every
 collected point becomes a blocking open point.
 
+**New required dependencies:** When the plan's approach makes a tool, runtime or service newly
+required to run an existing check, build, test or documented workflow, the plan gains an optional
+`### New required dependencies` subsection (German `### Neue Pflichtabhängigkeiten`) that records the
+affected check, what the dependency enables, the dependency-free alternative and your decision. You
+decide in the decision round; a dependency left undecided stays a blocking open point. Unattended runs
+ask nothing and choose only dependency-free alternatives; when none exists, they stop with a blocking
+open point. `plan-issue` writes the same subsection into its planning comment, and the deep review
+reports a missing subsection or an undecided dependency.
+
 **Post-merge criteria:** An acceptance criterion that can only be verified after the merge starts
 with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`). `build`, `fix` and
 `refactor` do not count it towards their completion condition and list it as pending; `merge-gate`

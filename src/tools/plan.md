@@ -1,7 +1,7 @@
 ---
 description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."
 catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan (hidden mode: local plan directly)."
-contextBudget: 837
+contextBudget: 853
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -420,6 +420,10 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 
 [Only if relevant]
 
+### New required dependencies
+
+[Only if relevant]
+
 ## Acceptance criteria
 
 - [ ] [measurable criterion]
@@ -461,7 +465,8 @@ Rules:
 
 - Remove irrelevant optional subsections or write a brief "Not relevant" with a rationale.
   `### Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies
-  and is otherwise removed, never written as "Not relevant".
+  and is otherwise removed, never written as "Not relevant"; so is `### New required dependencies`
+  under the `new-required-dependency` trigger.
 - Use concrete file references as soon as they can be derived from the codebase.
 - Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check. Start a criterion only verifiable after the merge with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`) exactly per `shared/post-merge-criteria.md`, so executing workflows carry it as pending.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
@@ -505,6 +510,13 @@ when: the requirement adopts a tool or service that prescribes its own workflow,
 ```
 
 Under it, an undecided material addition is recorded as excluded under `Standard workflow fit`, never an open point.
+
+```lazy-include
+new-required-dependency
+when: the current plan makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one
+```
+
+Under it, an undecided new required dependency is a blocking open point. Re-check the trigger on each batch answer and in the ladder re-judgment.
 
 The gap judgment rests with `effective-delivery` (see "Delegating the domain judgment to
 central skills"). Apply the skill to the plan and let it assess the generic gaps —
@@ -565,6 +577,11 @@ the building block applies instead of a local full checklist.
 ```lazy-include
 standard-workflow-fit
 when: the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow
+```
+
+```lazy-include
+new-required-dependency
+when: the current plan makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one
 ```
 
 Classify the findings reported by the skill into the Effective Flow severity (artifact form):

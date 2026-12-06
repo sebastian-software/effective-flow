@@ -896,6 +896,40 @@ test('the second batch reader can discover a new Critical point without a first 
   assert.equal(f.state().queueCount, 4);
 });
 
+test('the second batch reader admits a new required dependency finding at its default severity', async (t) => {
+  const f = await fixture(t);
+  const second = await until(f, (a) => a.phase === 'batch-second');
+  const marked = {
+    ...finding('dependency', 'important'),
+    problem: 'Needs a new required dependency (only dependency-free options) to proceed.',
+  };
+  const result = await f.complete(second, {
+    ...defaults(second),
+    queue: [decision('dependency', 'S-BAT')],
+    findings: [marked],
+    ladder: 'scoped',
+  });
+  assert.notEqual(result.code, 'SECOND_BATCH_SCOPE');
+  assert.equal((await f.next()).site, 'flat-score');
+});
+
+test('the second batch reader still rejects an unmarked non-critical finding', async (t) => {
+  const f = await fixture(t);
+  const second = await until(f, (a) => a.phase === 'batch-second');
+  const taskId = await f.bind(second);
+  ok(
+    await f.write(second, {
+      ...defaults(second),
+      queue: [decision('plain', 'S-BAT')],
+      findings: [finding('plain', 'important')],
+      ladder: 'scoped',
+    }),
+  );
+  const result = await f.call('accept', { taskId, transport: 'completed', terminal: 'DONE' });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'SECOND_BATCH_SCOPE');
+});
+
 test('scoring ABORT becomes an unretried blocker while a queue-reader ABORT stops before draft', async (t) => {
   const f = await fixture(t);
   const clarify = await until(f, (a) => a.site === 'flat-clarify');

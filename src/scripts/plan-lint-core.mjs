@@ -79,6 +79,11 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
     de: ['### Standard-Workflow-Abgleich'],
     en: ['### Standard workflow fit'],
   },
+  {
+    meaning: 'New dependencies',
+    de: ['### Neue Pflichtabhängigkeiten'],
+    en: ['### New required dependencies'],
+  },
   { meaning: 'Acceptance criteria', de: ['## Akzeptanzkriterien'], en: ['## Acceptance criteria'] },
   { meaning: 'Validation plan', de: ['## Validierungsplan'], en: ['## Validation plan'] },
   {

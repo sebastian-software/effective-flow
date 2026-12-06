@@ -1,7 +1,7 @@
 ---
 description: "Completes issue planning on the resolved tracker target (GitHub/Forgejo or an external tool) with the same quality baseline and optional deep review as {{SKILL:plan}}, persists the parent plan idempotently in one marked comment, may create an exactly approved set of native child issues, and releases only issues without implementation-blocking open points. Generates no code and no plan file."
 catalogHint: "Completes the planning for issues that still need clarification."
-contextBudget: 891
+contextBudget: 907
 ---
 
 # Effective Flow Plan Issues
@@ -150,7 +150,7 @@ it. Begin every Effective Flow comment with the stable marker
 `<!-- effective-flow-plan-issues -->`. The English structure is shown below. The complete German
 form uses `Planung abgeschlossen`, `Empfohlener Workflow`, `Anforderung`,
 `Akzeptanzkriterien`, `Betroffene Bereiche/Dateien`, `Randfälle`, `Standard-Workflow-Abgleich`,
-and `Annahmen`. Workflow values, paths, checklist syntax, and the HTML marker remain stable.
+`Neue Pflichtabhängigkeiten`, and `Annahmen`. Workflow values, paths, checklist syntax, and the HTML marker remain stable.
 
 ```markdown
 <!-- effective-flow-plan-issues -->
@@ -175,6 +175,9 @@ and `Annahmen`. Workflow values, paths, checklist syntax, and the HTML marker re
 
 ### Standard workflow fit
 - [criterion and its outcome per `standard-workflow-fit`]
+
+### New required dependencies
+- [dependency and its four fields per `new-required-dependency`]
 
 ### Assumptions
 - [deliberately documented remaining point]
@@ -223,7 +226,8 @@ The complete German form additionally uses `Plan-Review`, `Ergebnis`, `Freigegeb
 `Überarbeitung nötig`, `Zusammenfassung`, `Befunde`, `Offene Punkte`, and
 `Keine offenen Punkte.`. Preserve one complete language throughout the comment. An older comment
 without review/open-point sections remains readable; the next baseline update adds both sections.
-`Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies.
+`Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies, and
+`New required dependencies` only when the `new-required-dependency` trigger applies.
 The `Proposed decomposition` section is optional and is omitted when no split is proposed. Its
 versioned boundaries, safely encoded full records, and exact visible child rendering are stable
 machine data. Build the complete section through `decomposition-records-build`, supplying
@@ -374,6 +378,13 @@ when: the requirement adopts a tool or service that prescribes its own workflow,
 
 Under it, an undecided material addition is recorded as excluded under `Standard workflow fit`, never an open point.
 
+```lazy-include
+new-required-dependency
+when: the current plan makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one
+```
+
+Under it, an undecided new required dependency is a blocking open point. Re-check the trigger on each batch answer and in the ladder re-judgment.
+
 2. Incorporate directly resolvable gaps into the specification and defer decision-requiring ones
    per `planning-batch`. Normalize the validation judgment from `{{SKILL:plan}}` Phase 5: concrete
    scope and file references, measurable acceptance criteria, sufficient verified context, explicit
@@ -387,6 +398,11 @@ Under it, an undecided material addition is recorded as excluded under `Standard
 ```lazy-include
 standard-workflow-fit
 when: the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow
+```
+
+```lazy-include
+new-required-dependency
+when: the current plan makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one
 ```
 
 Then run the batch round and its ladder for this issue only, per `planning-batch`, with no tracker

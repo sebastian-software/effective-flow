@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep interactive review of one planning artifact: checks a local plan file or a delegated canonical issue-planning comment and maintains decisions directly in that same artifact."
-contextBudget: 532
+contextBudget: 540
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -198,6 +198,11 @@ when: the loaded artifact adopts a tool or service that prescribes its own workf
 
 Under that trigger, report the fragment's three Scope findings at their default severities.
 
+```lazy-include
+new-required-dependency
+when: the loaded artifact makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one
+```
+
 Split the reported findings into two groups (Effective Flow artifact handling):
 
 - **Directly incorporable:** a clear planning deficiency that can be corrected without a domain
@@ -242,6 +247,9 @@ After the user's answer:
 - For a material addition under `standard-workflow-fit`, "Decide later" or no answer records its
   exclusion and non-blocking re-entry note under `Standard workflow fit` instead, never an open
   point.
+- For a new required dependency under `new-required-dependency`, "Decide later" or no answer leaves
+  a blocking open point with a re-entry note when the dependency is in the required approach; one
+  that comes only with an optional fit addition follows the fit exclusion above.
 - Update the artifact's matching Plan-review section immediately.
 
 ### Phase 4: Persist through the artifact adapter
