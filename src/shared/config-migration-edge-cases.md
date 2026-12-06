@@ -13,7 +13,9 @@ every source that loads this one carries.
 hidden values. Hidden mode also fixes the tracker target: an issue reference or per-run signal
 that would otherwise select the forge or an external tool does not override it. A workflow that
 can only work against such a target stops before its first tracker access or write, naming hidden
-mode, and never falls back to writing labels or markers.
+mode, and never falls back to writing labels or markers. Interactive {{SKILL:capture}} may resolve
+the forge of `origin` to create individually confirmed issues under the previewed account. This
+operation leaves the configured tracker target local.
 
 A standard-mode {{SKILL:setup}} run resolves the ADR it reads and writes through steps 1–4 only; a
 step-0 file is then a read-only seed and never its write target. Hidden plan and concept writes

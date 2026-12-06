@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { executeOperation as trackerOperation } from './remote-tracker-core.mjs';
+import { assertUndisclosed, resolveVisibility } from './remote-tracker-shared-core.mjs';
 import { scanEntries } from './plan-publication-core.mjs';
 import {
   MAX_INPUT_BYTES,
@@ -108,7 +109,7 @@ function draftId(value) {
   return value;
 }
 function stopped(input) {
-  if (input.visibility === 'hidden' || input.target?.visibility === 'hidden') return 'hidden-mode';
+  if (input.target?.visibility === 'hidden') return 'hidden-mode';
   if (input.target?.kind !== 'forge')
     return (
       { local: 'local-mode', external: 'external-unsupported', unset: 'unset-mode' }[
@@ -289,7 +290,36 @@ function pathReference(token) {
     ? bare
     : null;
 }
-export async function checkDraft(draft, { language, verified, baseSha, cwd }, deps) {
+function checkCaptureText(value, field, context) {
+  if (SESSION_LINK_PATTERNS.some((pattern) => pattern.test(value)))
+    fail('DRAFT_REJECTED', 'hosted agent session link');
+  if (value.includes('<!--')) fail('DRAFT_REJECTED', 'HTML comments are forbidden');
+  if (context?.visibility === 'hidden') {
+    try {
+      assertUndisclosed(value, field);
+    } catch (error) {
+      fail('DRAFT_REJECTED', error.message, error.details);
+    }
+    if ([context.cwd, context.runtimeStateRoot].some((root) => value.includes(root)))
+      fail('DRAFT_REJECTED', 'local checkout or runtime path is forbidden in hidden mode', {
+        field,
+      });
+  }
+}
+function allowedLabel(label, context) {
+  if (typeof label !== 'string' || INTERNAL_LABEL.test(label)) return false;
+  if (context.visibility !== 'hidden') return true;
+  if (!label.trim() || /[\r\n\0]/.test(label)) return false;
+  if (context.repository.provider === 'forgejo' && label.includes(',')) return false;
+  try {
+    checkCaptureText(label, 'label', context);
+  } catch (error) {
+    if (error.code === 'DRAFT_REJECTED') return false;
+    throw error;
+  }
+  return !scanEntries([{ field: 'title', text: label }], 'interactive').findings.length;
+}
+export async function checkDraft(draft, { language, verified, baseSha, cwd, context }, deps) {
   text(draft.title, 'title', 256);
   text(draft.body, 'body');
   if (/[\r\n]/.test(draft.title)) fail('DRAFT_REJECTED', 'title must be one line');
@@ -302,10 +332,8 @@ export async function checkDraft(draft, { language, verified, baseSha, cwd }, de
   );
   if (scan.blocking.length)
     fail('DRAFT_REJECTED', 'publication scanner blocked the draft', { findings: scan.findings });
-  const combined = `${draft.title}\n${draft.body}`;
-  if (SESSION_LINK_PATTERNS.some((pattern) => pattern.test(combined)))
-    fail('DRAFT_REJECTED', 'hosted agent session link');
-  if (combined.includes('<!--')) fail('DRAFT_REJECTED', 'HTML comments are forbidden');
+  checkCaptureText(draft.title, 'title', context);
+  checkCaptureText(draft.body, 'body', context);
   if (!/^[a-f0-9]{40,64}$/.test(baseSha))
     fail('INVALID_PAYLOAD', 'baseSha must be an immutable Git oid');
   if (!Array.isArray(verified) || verified.some((value) => typeof value !== 'string'))
@@ -331,10 +359,28 @@ export async function checkDraft(draft, { language, verified, baseSha, cwd }, de
   }
   return scan.findings.filter((finding) => finding.confidence === 'lower');
 }
+async function readViewer(context, deps) {
+  const hidden = context.visibility === 'hidden';
+  let viewer;
+  try {
+    viewer = (await remote('viewer-read', context, {}, deps)).result;
+  } catch (error) {
+    if (hidden) throw error;
+    // Unknown writes cannot be recovered without identity.
+    return null;
+  }
+  if (!hidden) return viewer?.login ?? null;
+  const login = typeof viewer?.login === 'string' ? viewer.login.trim() : '';
+  const isBot = typeof viewer?.type === 'string' && viewer.type.trim().toLowerCase() === 'bot';
+  if (!login || isBot)
+    fail('VIEWER_UNVERIFIED', 'hidden Capture requires an authenticated non-bot forge login');
+  return login;
+}
 async function contextRead(input, deps) {
   const reason = stopped(input);
   if (reason) return { stopped: true, reason };
   text(input.cwd, 'cwd');
+  const visibility = resolveVisibility(input.visibility);
   const { ctx, directory } = await location(input.runtimeStateRoot, deps, true);
   const start = now(deps);
   const id = `${start.toISOString().slice(0, 10)}-${(deps.randomBytes ?? randomBytes)(4).toString('hex')}`;
@@ -345,6 +391,7 @@ async function contextRead(input, deps) {
     runtimeStateRoot: ctx.cwd,
     cwd: input.cwd,
     target: input.target,
+    visibility,
     startedAt: start.toISOString(),
   };
   await persist(ctx, contextFile, shell, true);
@@ -354,6 +401,8 @@ async function contextRead(input, deps) {
       if (!repository || !['github', 'forgejo'].includes(repository.provider))
         fail('UNSUPPORTED_CAPABILITY', 'capture supports GitHub and Forgejo only');
       const context = { ...shell, repository };
+      const hidden = visibility === 'hidden';
+      const verifiedViewer = hidden ? await readViewer(context, deps) : null;
       const notices = [];
       let labels = [];
       try {
@@ -361,9 +410,7 @@ async function contextRead(input, deps) {
         if (!Array.isArray(listed)) fail('INVALID_PAYLOAD', 'incomplete label list');
         labels = [
           ...new Set(
-            listed
-              .map((label) => label.name)
-              .filter((name) => typeof name === 'string' && !INTERNAL_LABEL.test(name)),
+            listed.map((label) => label.name).filter((name) => allowedLabel(name, context)),
           ),
         ].sort();
       } catch {
@@ -376,12 +423,7 @@ async function contextRead(input, deps) {
       const closed = (await remote('issue-list', context, { state: 'closed', since }, deps)).result;
       if (!Array.isArray(open) || !Array.isArray(closed))
         fail('INVALID_PAYLOAD', 'incomplete duplicate inventory');
-      let viewer = null;
-      try {
-        viewer = (await remote('viewer-read', context, {}, deps)).result?.login ?? null;
-      } catch {
-        /* unknown writes cannot be recovered without identity */
-      }
+      const viewer = verifiedViewer ?? (await readViewer(context, deps));
       const issues = [
         ...new Map(
           [...open, ...closed].map((issue) => [
@@ -400,14 +442,14 @@ async function contextRead(input, deps) {
       ];
       await persist(lockCtx, contextFile, { ...context, labels, issues, viewer });
       await persist(lockCtx, fileAt(dir, 'state', id), { ...shell, drafts: {} }, true);
-      return { runId: id, contextFile, labels, notices };
+      return { runId: id, contextFile, labels, notices, ...(hidden && { repository, viewer }) };
     });
   } catch (error) {
     error.details = { runId: id, ...error.details };
     throw error;
   }
 }
-function deriveEntries(data) {
+function deriveEntries(data, visibility) {
   const { draft, candidates, contextHash, baseSha, verified, warnings, revision } = data;
   const common = {
     draftId: draft.id,
@@ -423,7 +465,7 @@ function deriveEntries(data) {
   };
   return [
     { ...common, id: `${draft.id}:${revision}:create`, action: 'create', target: null },
-    ...candidates.map((candidate) => ({
+    ...(visibility === 'hidden' ? [] : candidates).map((candidate) => ({
       ...common,
       id: `${draft.id}:${revision}:comment:${candidate.number}`,
       action: 'comment',
@@ -453,7 +495,7 @@ async function build(input, deps) {
     const proposed = Array.isArray(raw.labels) ? raw.labels : [];
     const labels = [
       ...new Set(
-        proposed.filter((label) => context.labels.includes(label) && !INTERNAL_LABEL.test(label)),
+        proposed.filter((label) => context.labels.includes(label) && allowedLabel(label, context)),
       ),
     ];
     const removedLabels = proposed.filter((label) => !labels.includes(label));
@@ -461,7 +503,7 @@ async function build(input, deps) {
     const verified = input.verified;
     const warnings = await checkDraft(
       draft,
-      { language: input.language, verified, baseSha: input.baseSha, cwd: context.cwd },
+      { language: input.language, verified, baseSha: input.baseSha, cwd: context.cwd, context },
       deps,
     );
     const candidates = duplicateCandidates(draft, context.issues, verified);
@@ -481,7 +523,7 @@ async function build(input, deps) {
       warnings,
       revision,
     };
-    const entries = deriveEntries(data);
+    const entries = deriveEntries(data, context.visibility);
     const file = fileAt(directory, 'writeset', context.runId, `${id}-${revision}`);
     const set = await persist(ctx, file, { ...data, entries }, true);
     await persist(ctx, stateFile, {
@@ -539,6 +581,9 @@ async function apply(input, deps) {
     if (!entry || entry.hash !== selection.hash)
       fail('TAMPERED_INPUT', 'selection hash is stale or foreign');
     unseal(entry);
+    const hidden = context.visibility === 'hidden';
+    if (hidden && entry.action !== 'create')
+      fail('INVALID_PAYLOAD', 'hidden Capture only creates issues');
     if (!['create', 'comment'].includes(entry.action))
       fail('INVALID_PAYLOAD', 'invalid capture action');
     if (
@@ -546,7 +591,9 @@ async function apply(input, deps) {
       entry.classification !== set.draft.classification
     )
       fail('DRAFT_REJECTED', 'invalid or inconsistent security classification');
-    if (entry.labels.some((label) => INTERNAL_LABEL.test(label) || !context.labels.includes(label)))
+    if (
+      entry.labels.some((label) => !context.labels.includes(label) || !allowedLabel(label, context))
+    )
       fail('DRAFT_REJECTED', 'foreign or internal label');
     if (
       entry.action === 'comment' &&
@@ -555,7 +602,13 @@ async function apply(input, deps) {
       fail('DRAFT_REJECTED', 'foreign comment target');
     const warnings = await checkDraft(
       set.draft,
-      { language: set.language, verified: set.verified, baseSha: set.baseSha, cwd: set.cwd },
+      {
+        language: set.language,
+        verified: set.verified,
+        baseSha: set.baseSha,
+        cwd: set.cwd,
+        context,
+      },
       deps,
     );
     const candidates = duplicateCandidates(set.draft, context.issues, set.verified);
@@ -564,7 +617,9 @@ async function apply(input, deps) {
       contentHash(warnings) !== contentHash(set.warnings)
     )
       fail('TAMPERED_INPUT', 'draft check or candidates changed');
-    const expected = deriveEntries(set).find((item) => item.id === selection.id);
+    const expected = deriveEntries(set, context.visibility).find(
+      (item) => item.id === selection.id,
+    );
     if (contentHash(expected) !== contentHash(entry))
       fail('TAMPERED_INPUT', 'entry is not derived from the checked draft');
     if (entry.classification === 'flagged' && selection.disclosure !== 'confirmed')
@@ -582,6 +637,13 @@ async function apply(input, deps) {
         'acknowledge every lower-confidence finding for this entry hash',
       );
     const ledgerFile = fileAt(directory, 'apply', set.runId, set.draft.id);
+    if (hidden) {
+      if (fs.existsSync(ledgerFile))
+        fail('ALREADY_APPLIED', 'this draft already has an apply stamp');
+      const viewer = await readViewer(context, deps);
+      if (viewer.toLowerCase() !== context.viewer?.toLowerCase())
+        fail('VIEWER_CHANGED', 'authenticated forge login changed; start a fresh Capture preview');
+    }
     const ledger = {
       runId: set.runId,
       runtimeStateRoot: set.runtimeStateRoot,

@@ -88,8 +88,8 @@ function forge(options = {}) {
         return {
           ok: true,
           data: {
-            provider: 'github',
-            host: 'github.com',
+            provider: options.provider ?? 'github',
+            host: options.provider === 'forgejo' ? 'code.example.test' : 'github.com',
             owner: 'example',
             repository: 'flow',
             slug: 'example/flow',
@@ -105,7 +105,7 @@ function forge(options = {}) {
         ].map((name) => ({ name }));
         break;
       case 'viewer-read':
-        result = { login: 'owner' };
+        result = options.viewer?.() ?? { login: 'owner' };
         break;
       case 'issue-list':
         result = issues.filter((item) => item.state === input.state);
@@ -148,6 +148,7 @@ async function fixture(t, options = {}) {
     cwd: roots.cwd,
     runtimeStateRoot: roots.cwd,
     target: TARGET,
+    visibility: options.visibility,
   });
   assert.equal(context.ok, true, JSON.stringify(context));
   const build = (draft = DRAFT, extra = {}) =>
@@ -220,7 +221,128 @@ test('context keeps third-party prose out of envelopes and reads the two duplica
     assert.ok(command.args.some((arg) => arg.includes('since=2026-08-28T09%3A00%3A00Z')));
   }
 });
-test('hidden and non-remote modes stop before tracker access or runtime mutations', async (t) => {
+test('hidden visibility retains usable forge context and authenticated viewer', async (t) => {
+  const { cwd } = repo(t);
+  const transport = forge();
+  const result = await executeOperation(
+    'context-read',
+    { cwd, runtimeStateRoot: cwd, target: TARGET, visibility: 'hidden' },
+    { runner, now: () => TIME, trackerOperation: transport.trackerOperation },
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.notEqual(result.data.stopped, true);
+  const context = JSON.parse(readFileSync(result.data.contextFile, 'utf8'));
+  assert.equal(context.repository.slug, 'example/flow');
+  assert.equal(context.viewer, 'owner');
+});
+for (const provider of ['github', 'forgejo']) {
+  test(`hidden Capture writes only the selected draft to ${provider}`, async (t) => {
+    const f = await fixture(t, { provider, visibility: 'hidden', issues: [issue()] });
+    assert.deepEqual(
+      f.built.previews.map((entry) => entry.action),
+      ['create'],
+    );
+    assert.equal(f.built.previews[0].candidates.length, 1);
+
+    const skipped = await f.build({ ...DRAFT, id: 'skipped' });
+    assert.equal(skipped.ok, true);
+    assert.equal((await f.apply([])).ok, false);
+    assert.equal((await f.apply([f.select()], skipped.data.writeSetFile)).ok, false);
+    assert.equal(
+      f.calls.some((call) => call.apply),
+      false,
+    );
+
+    const result = await f.apply();
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.data.status, 'written');
+    const writes = f.calls.filter((call) => call.apply);
+    assert.deepEqual(
+      writes.map((call) => call.operation),
+      ['issue-create'],
+    );
+    assert.equal(writes[0].input.repository.provider, provider);
+    assert.deepEqual(writes[0].input.payload, { title: DRAFT.title, body: BODY, labels: ['bug'] });
+  });
+}
+test('hidden Capture refuses a changed or bot viewer before any write', async (t) => {
+  let viewer = { login: 'owner' };
+  const f = await fixture(t, { visibility: 'hidden', viewer: () => viewer });
+
+  viewer = { login: 'someone-else' };
+  assert.equal((await f.apply()).ok, false);
+  viewer = { login: 'owner', type: 'Bot' };
+  assert.equal((await f.apply()).ok, false);
+  assert.equal(
+    f.calls.some((call) => call.apply),
+    false,
+  );
+});
+test('hidden Capture stops if the authenticated viewer cannot be read', async (t) => {
+  const { cwd } = repo(t);
+  const transport = forge({ fail: ['viewer-read'] });
+  const result = await executeOperation(
+    'context-read',
+    { cwd, runtimeStateRoot: cwd, target: TARGET, visibility: 'hidden' },
+    { runner, trackerOperation: transport.trackerOperation },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'COMMAND_FAILED');
+  assert.equal(
+    transport.calls.some((call) => call.apply),
+    false,
+  );
+});
+test('hidden Capture requires disclosure and never retries an uncertain create', async (t) => {
+  const f = await fixture(t, { visibility: 'hidden', unknownWithoutCreation: true });
+  const flagged = await f.build({ ...DRAFT, classification: 'flagged' });
+  assert.equal(flagged.ok, true, JSON.stringify(flagged));
+  const entry = flagged.data.previews[0];
+  const set = flagged.data.writeSetFile;
+  assert.equal((await f.apply([f.select(entry)], set)).ok, false);
+  assert.equal(
+    f.calls.some((call) => call.apply),
+    false,
+  );
+
+  const selection = [f.select(entry, { disclosure: 'confirmed' })];
+  const result = await f.apply(selection, set);
+  assert.equal(result.data.status, 'unknown');
+  assert.equal((await f.apply(selection, set)).error.code, 'ALREADY_APPLIED');
+  assert.deepEqual(
+    f.calls.filter((call) => call.apply).map((call) => call.operation),
+    ['issue-create'],
+  );
+});
+test('hidden Capture rejects workflow names and local paths in the preview', async (t) => {
+  const f = await fixture(t, { visibility: 'hidden' });
+  assert.equal((await f.build({ ...DRAFT, title: 'Effective Flow settings' })).ok, false);
+  assert.equal(
+    (await f.build({ ...DRAFT, body: BODY + '\nInspect .effective-flow/plan.\n' })).ok,
+    false,
+  );
+  assert.equal(
+    f.calls.some((call) => call.apply),
+    false,
+  );
+});
+test('hidden Capture refuses rehashed comments for a displayed candidate', async (t) => {
+  const f = await fixture(t, { visibility: 'hidden', issues: [issue()] });
+  modifySet(f, (set) => {
+    const entry = set.entries[0];
+    entry.action = 'comment';
+    entry.target = 1;
+    const { hash: _old, ...data } = entry;
+    entry.hash = contentHash(data);
+  });
+  const set = JSON.parse(readFileSync(f.built.writeSetFile));
+  assert.equal((await f.apply([f.select(set.entries[0])])).ok, false);
+  assert.equal(
+    f.calls.some((call) => call.apply),
+    false,
+  );
+});
+test('non-forge targets and hidden target metadata stop before tracker access or runtime mutations', async (t) => {
   const { cwd } = repo(t);
   for (const target of [
     { kind: 'local' },
