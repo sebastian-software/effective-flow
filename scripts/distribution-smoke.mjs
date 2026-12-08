@@ -28,6 +28,7 @@ import {
   projectTargetGraph,
 } from '../build-lib.mjs';
 import { stageDelivery } from './stage-delivery.mjs';
+import { TOOL_ALIASES } from '../src/scripts/config-resolve-core.mjs';
 
 const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const AGENT_PREFIX = 'effective-flow-';
@@ -101,6 +102,8 @@ const RUNTIME_SCRIPT_FILES = [
   'setup-status-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
+  'tool-name-suggest.mjs',
+  'tool-name-suggest-core.mjs',
   'triage.mjs',
   'triage-core.mjs',
   'verification-evidence.mjs',
@@ -791,6 +794,29 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
     }
     for (const file of ['session-title.mjs', 'session-title-core.mjs']) {
       if (existsSync(join(scripts, file))) fail(`${target} must not ship scripts/${file}`);
+    }
+    // Invariant: the router's typo helper compares against exactly the shipped catalog and alias
+    // map; `tools` must equal the shipped router's `argument-hint` (built from EXPOSED_TOOLS) and
+    // `aliases` the resolver's TOOL_ALIASES (kept equal to DEPRECATED_TOOL_ALIASES by the build).
+    const routerToolNames = parseJson(
+      readFileSync(join(scripts, 'router-tool-names.json'), 'utf8'),
+      `${target} router tool names`,
+    );
+    const routerHint = getField(
+      extractFrontmatter(
+        readFileSync(join(distRoot, target, 'effective-flow', 'SKILL.md'), 'utf8'),
+      ),
+      'argument-hint',
+    );
+    if (
+      routerToolNames.schemaVersion !== 1 ||
+      `[${(routerToolNames.tools ?? []).join('|')}]` !== routerHint
+    ) {
+      fail(`${target} router-tool-names.json tools diverge from the router argument-hint`);
+    }
+    const sortedEntries = (map) => JSON.stringify(Object.entries(map ?? {}).sort());
+    if (sortedEntries(routerToolNames.aliases) !== sortedEntries(TOOL_ALIASES)) {
+      fail(`${target} router-tool-names.json aliases diverge from TOOL_ALIASES`);
     }
     const modelContract = parseJson(
       readFileSync(join(scripts, 'model-selection-contract.json'), 'utf8'),

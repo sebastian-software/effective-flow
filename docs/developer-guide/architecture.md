@@ -74,7 +74,14 @@ on the call `/effective-flow <tool>` (Claude) or `$effective-flow <tool>` (Codex
 matching `tools/<tool>.md`. Tool-specific behavior stays in that lazily loaded file. This keeps the
 session lean and avoids token exhaustion from unnecessarily preloaded tool instructions.
 
-With no `<tool>` or an unknown one, the router only prints the tool list and does nothing else.
+The router matches tool and deprecated-alias names case-insensitively and reads `tools/<name>.md`
+under the canonical lowercase name. With no `<tool>`, it only prints the tool list and does nothing
+else. For an unknown first argument of at most 64 characters from `[A-Za-z0-9._-]`, it first runs
+the read-only `scripts/tool-name-suggest.mjs suggest`, which finds the closest exposed tool by edit
+distance (aliases resolve to their replacement, then a unique prefix). One match is proposed and runs
+only after an unambiguous yes, never silently, and with a `Run state:` line it is output without
+running. Ties print a `Close matches:` line before the tool list; no match prints the tool list as
+before.
 
 The worker-resolution and leaf-handoff bootstrap is the router's one universal behavioral
 contract: it establishes how any selected tool starts a named worker without preloading any worker

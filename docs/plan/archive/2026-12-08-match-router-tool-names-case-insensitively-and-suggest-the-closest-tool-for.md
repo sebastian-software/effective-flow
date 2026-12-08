@@ -1,6 +1,6 @@
 # Match router tool names case-insensitively and suggest the closest tool for typos
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #937
@@ -94,24 +94,24 @@ for unknown names, and a build-generated tool-name list.
 
 ## Affected files
 
-| File | Description |
-|---|---|
-| `src/SKILL.md` | Extend "Dispatch rule", keeping the numbering and meaning of rule 1 (catalog) and rule 2 (read exactly one tool file), which the generated alias clause cites by number (`build-lib.mjs:5413`): case-folded exact match; on an unknown name, call the helper; outcome handling (`suggestion` asks for confirmation, `ambiguous` adds a close-matches line before the catalog, `none` prints the catalog); non-interactive stop. Rule 1's no-guess guarantee restated as "never run unconfirmed". |
-| `src/scripts/tool-name-suggest-core.mjs` | New pure core: normalization, OSA distance, threshold, alias resolution, prefix rule, outcome object; loads the generated name list via `import.meta.url`, with an injectable list for tests. |
-| `src/scripts/tool-name-suggest.mjs` | New thin JSON CLI, operation `suggest`, input `{ "input": "<first argument>" }`; same shape as `triage.mjs`. |
-| `build.mjs` | Add both scripts to `RUNTIME_SCRIPT_FILES`; generate `router-tool-names.json` per target from `EXPOSED_TOOLS` and `DEPRECATED_TOOL_ALIASES`, the same way `model-selection-contract.json` is written (no self-comparing build guard). |
-| `test/tool-name-suggest.test.mjs` | New unit tests for the core and for `main()` with injected io. |
-| `test/workflow-contracts.test.mjs` | Contract test on the `src/SKILL.md` dispatch section: it names case-insensitive matching, the helper, and the invariant that a suggested tool never runs without confirmation. |
-| `scripts/distribution-smoke.mjs` | Mandatory: add both scripts to its own hard-coded `RUNTIME_SCRIPT_FILES` list (line 34; `assertSameMembers` at 776–782 fails otherwise) and add an explicit per-target check for `router-tool-names.json` beside the generated-JSON checks (795–800). It compares `tools` with the shipped router's `argument-hint` (built from `EXPOSED_TOOLS`) and `aliases` with `TOOL_ALIASES` in `src/scripts/config-resolve-core.mjs:237` (kept equal to `DEPRECATED_TOOL_ALIASES` by `build.mjs:975-981`); `build.mjs` cannot be imported. |
-| `src/scripts/claude-settings-core.mjs` | Add `tool-name-suggest` (operation `suggest`) to the allowlisted helper rules and update its header comment's rule-shape list. |
-| `test/claude-settings*.test.mjs`, `test/effective-flow-state-harness.test.mjs` | Cover the new rule shape in writing (`harness allow-rules`) and in the `setup-status` report. |
-| `src/shared/setup-allowlist.md` | Name the new helper rule wherever the allowlisted helpers are listed. |
-| `docs/developer-guide/configuration.md` | Line 162 area: list the new allow rule. |
-| `test/execution-profile-contract.test.mjs` | Mandatory: add both scripts to `EXPECTED_RUNTIME_SCRIPTS` (line 140, checked at 975–983) and `router-tool-names.json` to the per-target `scripts/` inventory (1111–1126). |
-| `docs/developer-guide/architecture.md` | Line 77 ("With no `<tool>` or an unknown one …"): describe case folding and the confirmed suggestion. |
-| `docs/user-guide/getting-started.md` | Line 199: same correction for users. |
-| `docs/developer-guide/build-system.md` | Document the generated tool-name list next to the `{{TOOL_LIST}}` and alias guard sections (around lines 860–873), naming the distribution smoke check as its drift guard. |
-| `docs/developer-guide/release-and-installation.md` | Add the helper pair and `router-tool-names.json` to the shipped-helper and generated-file list (lines 530–540). |
+| File                                                                           | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/SKILL.md`                                                                 | Extend "Dispatch rule", keeping the numbering and meaning of rule 1 (catalog) and rule 2 (read exactly one tool file), which the generated alias clause cites by number (`build-lib.mjs:5413`): case-folded exact match; on an unknown name, call the helper; outcome handling (`suggestion` asks for confirmation, `ambiguous` adds a close-matches line before the catalog, `none` prints the catalog); non-interactive stop. Rule 1's no-guess guarantee restated as "never run unconfirmed".                                  |
+| `src/scripts/tool-name-suggest-core.mjs`                                       | New pure core: normalization, OSA distance, threshold, alias resolution, prefix rule, outcome object; loads the generated name list via `import.meta.url`, with an injectable list for tests.                                                                                                                                                                                                                                                                                                                                     |
+| `src/scripts/tool-name-suggest.mjs`                                            | New thin JSON CLI, operation `suggest`, input `{ "input": "<first argument>" }`; same shape as `triage.mjs`.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `build.mjs`                                                                    | Add both scripts to `RUNTIME_SCRIPT_FILES`; generate `router-tool-names.json` per target from `EXPOSED_TOOLS` and `DEPRECATED_TOOL_ALIASES`, the same way `model-selection-contract.json` is written (no self-comparing build guard).                                                                                                                                                                                                                                                                                             |
+| `test/tool-name-suggest.test.mjs`                                              | New unit tests for the core and for `main()` with injected io.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `test/workflow-contracts.test.mjs`                                             | Contract test on the `src/SKILL.md` dispatch section: it names case-insensitive matching, the helper, and the invariant that a suggested tool never runs without confirmation.                                                                                                                                                                                                                                                                                                                                                    |
+| `scripts/distribution-smoke.mjs`                                               | Mandatory: add both scripts to its own hard-coded `RUNTIME_SCRIPT_FILES` list (line 34; `assertSameMembers` at 776–782 fails otherwise) and add an explicit per-target check for `router-tool-names.json` beside the generated-JSON checks (795–800). It compares `tools` with the shipped router's `argument-hint` (built from `EXPOSED_TOOLS`) and `aliases` with `TOOL_ALIASES` in `src/scripts/config-resolve-core.mjs:237` (kept equal to `DEPRECATED_TOOL_ALIASES` by `build.mjs:975-981`); `build.mjs` cannot be imported. |
+| `src/scripts/claude-settings-core.mjs`                                         | Add `tool-name-suggest` (operation `suggest`) to the allowlisted helper rules and update its header comment's rule-shape list.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `test/claude-settings*.test.mjs`, `test/effective-flow-state-harness.test.mjs` | Cover the new rule shape in writing (`harness allow-rules`) and in the `setup-status` report.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `src/shared/setup-allowlist.md`                                                | Name the new helper rule wherever the allowlisted helpers are listed.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `docs/developer-guide/configuration.md`                                        | Line 162 area: list the new allow rule.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `test/execution-profile-contract.test.mjs`                                     | Mandatory: add both scripts to `EXPECTED_RUNTIME_SCRIPTS` (line 140, checked at 975–983) and `router-tool-names.json` to the per-target `scripts/` inventory (1111–1126).                                                                                                                                                                                                                                                                                                                                                         |
+| `docs/developer-guide/architecture.md`                                         | Line 77 ("With no `<tool>` or an unknown one …"): describe case folding and the confirmed suggestion.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `docs/user-guide/getting-started.md`                                           | Line 199: same correction for users.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `docs/developer-guide/build-system.md`                                         | Document the generated tool-name list next to the `{{TOOL_LIST}}` and alias guard sections (around lines 860–873), naming the distribution smoke check as its drift guard.                                                                                                                                                                                                                                                                                                                                                        |
+| `docs/developer-guide/release-and-installation.md`                             | Add the helper pair and `router-tool-names.json` to the shipped-helper and generated-file list (lines 530–540).                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Implementation details
 
@@ -159,8 +159,8 @@ for unknown names, and a build-generated tool-name list.
      - `ambiguous`: one line "Close matches: …" with the candidates in invocation syntax, then
        rule 1. Ask nothing.
      - `none`, a helper error or a failed call: rule 1. The helper never blocks the catalog.
-   Keep "Do not read any further tool files" and the single-tool-file rule unchanged. The confirmed
-   tool's file is the only one read, and the helper is not a tool file.
+       Keep "Do not read any further tool files" and the single-tool-file rule unchanged. The confirmed
+       tool's file is the only one read, and the helper is not a tool file.
 5. **Claude allow rule.** Add `tool-name-suggest` with its single operation `suggest` to
    `RULE_SCRIPTS` / the rule entries in `src/scripts/claude-settings-core.mjs`, so setup's
    `harness allow-rules` writes `Bash(node <skillRoot>/scripts/tool-name-suggest.mjs suggest *)`.
@@ -274,15 +274,15 @@ for unknown names, and a build-generated tool-name list.
 
 ### Summary
 
-| Area | Critical | Important | Note |
-|---|---:|---:|---:|
-| Architecture | 0 | 1 | 2 |
-| Security | 0 | 0 | 0 |
-| Data protection | 0 | 0 | 0 |
-| Error cases | 0 | 1 | 5 |
-| Testability | 0 | 2 | 4 |
-| Scope | 0 | 0 | 0 |
-| Maintainability | 0 | 2 | 1 |
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
+| Architecture    |        0 |         1 |    2 |
+| Security        |        0 |         0 |    0 |
+| Data protection |        0 |         0 |    0 |
+| Error cases     |        0 |         1 |    5 |
+| Testability     |        0 |         2 |    4 |
+| Scope           |        0 |         0 |    0 |
+| Maintainability |        0 |         2 |    1 |
 
 ### Findings
 
@@ -329,3 +329,79 @@ Deep interactive review (Phase 6b), same run:
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-08
+**Workflow:** effective-flow build (via effective-flow apply), inline Quality execution
+
+### Requirement
+
+Implemented as planned for issue #937: tool and deprecated-alias names match case-insensitively, a
+unique close typo is proposed and runs only after an unambiguous yes, ties print a `Close matches:`
+line before the catalog, and anything else prints the catalog. A run carrying any `Run state:` line
+outputs the suggestion and runs nothing.
+
+### Architecture decisions
+
+- Case folding stays in router prose; the helper runs only for an unknown first argument that
+  passes the `^[A-Za-z0-9._-]{1,64}$` gate.
+- `src/scripts/tool-name-suggest.mjs` is a thin CLI (operation `suggest`) over the pure
+  `tool-name-suggest-core.mjs`; the candidate list is the build-generated
+  `scripts/router-tool-names.json`, with `aliases` as an object (`{"pr-review": "merge-gate"}`) so it
+  compares directly with `TOOL_ALIASES`.
+- The drift guard for the generated list is the distribution smoke check, not a build-time
+  self-comparison.
+- Setup's Claude allowlist gains `tool-name-suggest.mjs suggest *` (99 rules).
+- `src/shared/helper-call-shape.md` stays unchanged: it is loaded only by tools, none of which call
+  the new helper; the router carries its own call-shape rule, now covered by the call-shape contract
+  test.
+
+### Affected files
+
+- Product: `src/SKILL.md`, `src/scripts/tool-name-suggest-core.mjs`,
+  `src/scripts/tool-name-suggest.mjs`, `build.mjs`, `src/scripts/claude-settings-core.mjs`,
+  `src/scripts/effective-flow-state-harness-core.mjs`, `src/scripts/setup-status-core.mjs`,
+  `src/shared/setup-allowlist.md`, `scripts/distribution-smoke.mjs`.
+- Tests: `test/tool-name-suggest.test.mjs` (new), `test/workflow-contracts.test.mjs`,
+  `test/helper-call-shape-contract.test.mjs`, `test/effective-flow-state-harness.test.mjs`,
+  `test/execution-profile-contract.test.mjs`, `test/setup-status-core.test.mjs`,
+  `test/support/state-helper-fixtures.mjs`.
+- Documentation: `docs/developer-guide/architecture.md`, `docs/developer-guide/build-system.md`,
+  `docs/developer-guide/configuration.md`, `docs/developer-guide/release-and-installation.md`,
+  `docs/user-guide/getting-started.md`, `docs/user-guide/tools-setup.md` (the last two configuration
+  pages also corrected an already stale rule count of 96).
+
+### Implementation details
+
+The router's dispatch rule has three numbered rules; rules 1 (catalog) and 2 (one tool file under
+the canonical lowercase name) keep their meaning for the generated alias clause, and rule 3 handles
+unknown names through the helper. New unit tests read the real tool list from `build.mjs` source and
+`TOOL_ALIASES`, never from `dist/`, because CI's unit shards do not build first.
+
+### Test results
+
+- Full `pnpm test` (through `t3-project`): 7922 tests, 7826 passed, 0 failed, 96 skipped.
+- Later corrections verified targeted: `pnpm agent:check`, 1273 targeted tests passed, `node build.mjs`,
+  `pnpm test:distribution` passed.
+- The behavioural eval evidence of all five suites becomes stale because `src/SKILL.md` and
+  `scripts/*` changed; accepted under the pragmatic test and release policy.
+
+### Pending post-merge criteria
+
+- None declared.
+
+## Review findings
+
+**Date:** 2026-12-08
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     5 |
+| Open / Not implemented |     0 |
+
+Two further notes were closed without a change: the generated alias clause stays correct, and the
+test's coupling to the `TOOL_GROUPS` source format is documented in the test.

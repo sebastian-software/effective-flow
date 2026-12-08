@@ -196,8 +196,10 @@ In Codex:
 $effective-flow
 ```
 
-Without a `<tool>` or with an unknown one, the router only prints the grouped tool list and
-does nothing else – it's the fastest way to get an overview. As soon as you name a
+Without a `<tool>`, the router only prints the grouped tool list and does nothing else – it's the
+fastest way to get an overview. Tool names are not case-sensitive. If you mistype one, such as
+`/effective-flow pln`, the router asks whether you meant the closest tool and runs it only after
+your yes; with several close matches it lists them, and with none it prints the tool list. As soon as you name a
 concrete tool (`/effective-flow plan`, `/effective-flow build`, …), Effective Flow loads its
 full instruction and works from there.
 

@@ -120,7 +120,7 @@
 //     remediation        text for `outdated`, otherwise null
 //     setupFixable       false
 //     setupForm          null
-//   allowlist            the Claude Code allow rules of the four JSON helpers, read from
+//   allowlist            the Claude Code allow rules of the five JSON helpers, read from
 //                        `<runtimeStateRoot>/.claude/settings.local.json`:
 //     state              absent | current | stale | not-applicable | could-not-check
 //     reason             null, or not-applicable: no-skill-root | not-claude-code (`CLAUDECODE`
