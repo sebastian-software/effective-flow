@@ -309,6 +309,7 @@ eligibility is never evaluated again.
    - no new behavior
    - no new features
    - no unplanned bug fixes
+   - anchors: the locations from the Phase 1 analysis and the Phase 2 baseline
 3. A required behavior or public-contract change, migration, concurrency or unsafe-code change, or
    open architecture decision lies outside the refactoring, and Quality does not authorize it: stop
    for replanning as a controlled stop, finalize a reserved pilot record per "Pilot record", and ask
@@ -415,7 +416,7 @@ repeat. An incident the run survives leaves the status to the comparison.
 3. If regressions are found:
    - inform the user
    - back to Phase 3, then phases 4, 5 and 6 again – per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the baseline is still not reached afterwards, instead of repeating indefinitely
-   - each Phase 3 pass of this loop is a new correction through the routed Quality implementer from the retained diff and the observed regression delta, inside the approved scope; a packet's second counted failure runs on `deep` per the `model-tiers` escalation rule, and the completion summary reports the escalation count with reasons
+   - each Phase 3 pass of this loop is one correction pass through the routed Quality implementer from the retained diff and the observed regression delta, inside the approved scope; a packet's second counted failure runs on `deep` per the `model-tiers` escalation rule, and the completion summary reports the escalation count with reasons
 4. If no regressions:
    - finalize external review state from the latest provisional review only:
      - use the session ID as the stable finalization marker for this workflow run; in a generated report, include it after the reviewer or phase in the existing `Source review` field, for example `Phase 4 (run <SESSION_ID>)`
@@ -463,3 +464,8 @@ Only relevant when `effective-delivery` is not available. Brief core guidance fo
 - give a status update after each phase
 - no new features or bug fixes during the refactoring
 - every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation, Phase 6 regression correction, retry – is Quality-only through the routed Quality implementer
+
+```lazy-include
+same-worker-correction
+when: a Quality correction pass is about to be dispatched
+```

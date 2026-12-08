@@ -1,6 +1,6 @@
 # Cut worker re-exploration with handoff anchors, same-worker corrections and a tool-based edit path
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -519,3 +519,95 @@ All findings are incorporated except one, which the user decided against (`maint
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-08
+
+### Requirement
+
+Implemented as planned: parts A (handoff anchors), B (same-worker correction, shipped dormant) and
+C (worker edit path), with the documentation the plan names. Approach step 1 (scratch-repository
+probes) was not run in this build; the shipped prose uses the plan's examples, and the probes stay
+open for the post-merge checks below.
+
+### Architecture decisions
+
+- As planned, with these refinements from the code review:
+  - the edit rule binds only files inside the execution root, so scratch material and fixture
+    repositories a worker creates stay outside it;
+  - the private temporary directory lives inside the harness's session scratchpad where the
+    harness names one, otherwise in the host's temporary directory, and the worker removes only
+    the directory it created;
+  - the continuation message of the dormant same-worker correction also carries the new progress
+    dispatch for an eligible progress shape;
+  - the portable worker-delegation text in `build-lib.mjs` (`PORTABLE_WORKER_DELEGATION`) gains
+    the anchors field too, so all three copies of the handoff field list are pinned.
+- The `build-delegated-run` anchor source is "the locations the codebase examination already
+  found", because `build` has no separately named examination phase.
+
+### Affected files
+
+- Anchors: `src/shared/delegation-mandate.md`, `src/SKILL.md`, `build-lib.mjs`, anchor-source
+  phrases in `src/tools/{fix,refactor,docs,maintain}.md` and `src/shared/build-delegated-run.md`.
+- Same-worker correction: new `src/shared/same-worker-correction.md` (lazy, dormant), pointers in
+  `fix`, `refactor` and `build-delegated-run`; aligned sentences in
+  `src/shared/{execution-profiles,model-selection,subagent-progress,goal-completion,pilot-measurement-workflow}.md`.
+- Edit path: new `src/shared/worker-edit-path.md`, included eagerly by the 11 agents with `Edit`
+  or `Write`.
+- Baseline proof: three new deltas in `scripts/compare-native-agent-baseline.mjs`
+  (`delegation-mandate-handoff-anchors`, `worker-edit-path`,
+  `merge-conflict-resolver-worker-edit-path`).
+- Tests: new `test/same-worker-correction-contract.test.mjs` and
+  `test/worker-edit-path-contract.test.mjs`; updated pins in `test/delegation-mandate-contract`,
+  `test/build-lib`, `test/execution-profile-rendering`, `test/execution-profile-workflow-contract`
+  and `test/compare-native-agent-baseline` tests; `test/fixtures/focus-digests.sha256`.
+- Documentation: new `docs/adr/same-worker-correction.md`; `docs/developer-guide/build-system.md`,
+  `docs/developer-guide/model-tiering-pilot-protocol.md`, and a documented nonbehavioral
+  difference in `docs/developer-guide/focus-host-acceptance.md` (the anchor clause changes the
+  built portable `focus.md`; removing exactly that text restores the recorded digest).
+
+### Implementation details
+
+No `contextBudget` change was needed. The documentation sync recorded `no impact` for the other
+developer guides, `docs/user-guide/`, `README.md` and `AGENTS.md`: no user-visible command, flag or
+configuration changed.
+
+### Test results
+
+- Full suite on the implemented tree, before the review corrections: `pnpm agent:check`,
+  `node build.mjs`, `pnpm test:distribution` and the unit suite (run in eight shards, because the
+  three CI shards exceed the local foreground limit) passed with no failure; `pnpm eval <suite>
+verify` reported no integrity blocker for any suite, only the expected freshness debt.
+- The review corrections were verified targeted: `pnpm agent:check`, `node build.mjs`,
+  `pnpm test:distribution` and the 16 test files affected by the corrections (1589 tests) passed.
+
+### Pending post-merge criteria
+
+- Post-merge (maintainer): one real `build` or `fix` run on T3 Code with the Claude driver passes
+  when its subagent transcripts show both that the implementer handoff carries anchors and that no
+  file was changed through a shell or script rewrite other than a declared bulk change. The record
+  names the host version and, for observation only, the reads before the first write per
+  implementer against the baseline of 30–40. — pending
+- Post-merge (maintainer): activating same-worker correction is a separate change, made only after
+  a recorded host acceptance on T3 Code with the Claude driver. That acceptance must contain at
+  least one correction that qualifies and was continued, and it names the host version. A run
+  without a qualifying correction is recorded as "not exercised", not as passed. — pending
+
+### Review result
+
+One routed reviewer (`effective-flow-nodejs-reviewer`, all severities), one incorporation pass,
+then a scoped re-check plus a full pass on the floor-hit paths. All findings were fixed; no review
+report was written.
+
+## Review findings
+
+**Date:** 2026-12-08
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     7 |
+| Open / Not implemented |     0 |
