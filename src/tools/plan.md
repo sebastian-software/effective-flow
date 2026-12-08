@@ -140,8 +140,9 @@ when: the run reaches its completion report, or aborts after spawning its first 
 - In the local-plan path, only analysis, follow-up questions, and documentation changes under
   `<plan.dir>/` are allowed.
 - Creating `<plan.dir>/` is allowed if the directory is missing.
-- Phase 7 publication is the one exception: a temporary worktree, the plan branch, its push, and the
-  draft pull request are the only state this tool may create outside `<plan.dir>/`.
+- Two Phase 7 exceptions allow state outside `<plan.dir>/`. Phase 7 publication: a temporary
+  worktree, the plan branch, its push, and the draft pull request. Phase 7 formatting: only the
+  formatter tooling state that `interactive-plan-formatting` allows.
 - Changes to source code, tests, configuration, build files, README files, ADRs, and other project files outside `<plan.dir>/` are forbidden.
 - Implementer, test, validator, or reviewer phases that could generate or modify code are forbidden.
 - The plan itself should contain as little code as possible, or none. Describe the desired changes in natural language, with file references, interface names, data shapes, and acceptance criteria instead of complete code blocks.
@@ -633,11 +634,13 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
 ### Phase 7: Completion
 
 1. Write the plan file.
-2. Format only the new plan file if a formatter for Markdown is clearly configured (an unattended run formats per `unattended-planning` "Completion" step 1 instead); then rerun the Phase 5 mechanical check on the final file, now including the review placeholders.
+2. Format only the new plan file if a formatter for Markdown is clearly configured (an unattended run formats per `unattended-planning` "Completion" step 1 instead); then rerun the Phase 5 mechanical check on the final file, now including the review placeholders. An interactive run formats per `interactive-plan-formatting` and retains its result; the rerun runs for every result, and a `stopped` result then aborts the run as that fragment states.
 3. **Publication.** When the `plan-publication` pointer below applies, run that contract, handing
    it the plan file's absolute and repository-relative paths, this run's state (`interactive` or
    `non-interactive`), and the calling workflow `plan`. Run the worktree-record exit self-check.
    Unattended planning passes `non-interactive` without `consent: given-by-caller`, preserving the publication gate before any Git/forge operations or questions.
+   With an `outstanding` formatting result, first report its blocker in a visible line, then also
+   hand the contract `formatting: outstanding <blocker>`.
 4. Report to the user:
    - the path of the created plan file
    - a brief summary of the planned approach
@@ -647,6 +650,7 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
    - on a revision run: that the existing file was revised in place, plus every confirmed header change
    - on a revision run that brought a plan back from `<plan.dir>/archive/`: the unstaged move and
      its Git effect, per the revision-mode reporting rule of Phase 1
+   - the formatting result, and any setup that ran
    - the publication line, when the publication contract was loaded
 5. Emit the next-step block per `next-steps` as the last element of the report. Any
    `Revision required` result or nonzero blocking open-point count, whether from Phase 6, the batch
@@ -654,8 +658,13 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
    those points are closed.
 
 ```lazy-include
+interactive-plan-formatting
+when: Phase 7 step 2 is reached in an interactive run
+```
+
+```lazy-include
 plan-publication
-when: Phase 7 step 2 passed and the resolved `delivery.completion` is `pr`, `null`, or an invalid value
+when: Phase 7 step 2 passed and the resolved `delivery.completion` is `pr`, `null`, or an invalid value, and the formatting result is not `stopped`
 ```
 
 ```include
