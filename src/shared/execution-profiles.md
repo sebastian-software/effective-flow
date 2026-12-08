@@ -219,9 +219,11 @@ value. A Fast spawn that was actually attempted but rejected consumes the sole a
 prevented.
 
 A keyword-less resume is the same attempt. Every newly spawned retry, correction, validation
-repair, review incorporation, conflict resolution, or scope-growth continuation is Quality-only.
-Escalation continues in the same revalidated checkout with the retained diff; the Quality worker
-inspects that diff first and never starts another Fast attempt.
+repair, review incorporation, conflict resolution, or scope-growth continuation is Quality-only. A
+correction continued in the owning Quality worker (`same-worker-correction`) is Quality and no new
+attempt; a Fast worker is never continued. Escalation continues in the same revalidated checkout
+with the retained diff; the Quality worker inspects that diff first and never starts another Fast
+attempt.
 
 ## Fallback vocabulary
 

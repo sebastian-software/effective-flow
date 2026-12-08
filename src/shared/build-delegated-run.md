@@ -204,6 +204,7 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
    - Other clearly identified product code: emit the contract’s reduced-depth notice, then use `Use the {{AGENT:generic-product-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-product-implementer:fast}}.
    - Tooling/CI/configuration/repository metadata: `Use the {{AGENT:generic-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-implementer:fast}}.
    - Fullstack: both in parallel or in clearly separated subphases
+   - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found
 
 2. Check for the done protocol when delegating internally, and check the result against the
    requirements.
@@ -549,6 +550,12 @@ when: a commit message or Conventional Commit title is written
 - Give the user a short status update after each phase
 - If a phase reports errors, fix them before continuing
 - Every correction after the initial implementation phase – requirements, validator, review, final-validator, conflict-resolution, retry, and bounded completion corrections – is Quality-only through the routed Quality implementer
+
+```lazy-include
+same-worker-correction
+when: a Quality correction pass is about to be dispatched
+```
+
 - Skip optional steps only with a short justification; the documentation sync gate is not one of them
 - Give internal sub-agents the instruction:
   - first summarize the task in 2-3 sentences

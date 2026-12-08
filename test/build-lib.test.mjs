@@ -4199,6 +4199,13 @@ test('renderBody gives portable worker refs an explicit one-contract delegation 
   ]) {
     assert.match(rendered, new RegExp(field), `portable worker handoff must include ${field}`);
   }
+  // Invariant: the portable handoff lists anchors as a field in the same position as the
+  // delegation mandate and the router, so the three copies of the field list cannot drift.
+  assert.match(
+    rendered,
+    /relevant artifact paths[;,] anchors[;,] scoped paths and ownership/,
+    'portable worker handoff must list anchors as a handoff field',
+  );
   assert.match(rendered, /worker is a leaf executor/i);
   assert.match(rendered, /starts no child/i);
   assert.match(rendered, /returns missing essential context to the orchestrator/i);

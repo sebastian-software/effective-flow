@@ -33,6 +33,10 @@ delegation-mandate
 ```
 
 ```include
+worker-edit-path
+```
+
+```include
 skill-discovery
 ```
 

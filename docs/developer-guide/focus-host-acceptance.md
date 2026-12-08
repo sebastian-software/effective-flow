@@ -90,6 +90,16 @@ its recorded candidate.
   record for `87851907` spawned no analysis leaf, so no leaf model applies to it ("Model and
   effort" and "Inline analysis" of that record); the observers' own model is set by the host, not
   by this line.
+- **Handoff anchors (2026-12-08).** Changed file: the built
+  `dist/portable/effective-flow/tools/focus.md` (`5db9f68e…` to `d23a5d96…`); no focus source and
+  no `build.mjs` row changed. Cause: the leaf-executor bullet of the eagerly included
+  `src/shared/delegation-mandate.md` gained an `anchors` field in its handoff list and one clause
+  defining anchors (repository-relative path plus symbol, heading or test title, checked by the
+  worker, starting points rather than scope). Removing exactly that field and clause from the built
+  file restores the recorded digest; the tool stays at 416 lines. The difference is nonbehavioral
+  for the qualified path: the F record for `87851907` spawned no analysis leaf, so no leaf handoff
+  applies to it. The clause only adds an optional handoff field and grants or forbids nothing to
+  the orchestrator.
 
 ## Observed run and corrections
 

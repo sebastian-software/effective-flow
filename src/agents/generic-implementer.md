@@ -33,6 +33,10 @@ delegation-mandate
 worker-git-history
 ```
 
+```include
+worker-edit-path
+```
+
 ## Recommended skills
 
 - `effective-delivery` – repository-native command discovery, CI and build tooling, and dependency

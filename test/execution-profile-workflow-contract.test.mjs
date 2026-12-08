@@ -2610,7 +2610,7 @@ test('every refactor pass after the initial Phase 3 attempt is Quality-only', ()
   const regression = flat(section(refactorPhase6, '3. If regressions are found:', '4. If no'));
   assert.match(
     regression,
-    /each Phase 3 pass of this loop is a new correction through the routed Quality implementer from the retained diff and the observed regression delta, inside the approved scope/,
+    /each Phase 3 pass of this loop is one correction pass through the routed Quality implementer from the retained diff and the observed regression delta, inside the approved scope/,
   );
   assert.match(
     flat(section(refactor, '\n## Rules')),

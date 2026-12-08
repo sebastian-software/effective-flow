@@ -266,7 +266,7 @@ worktree-record-obligation
 3. For clearly separated file and doc areas, both agents may run in parallel.
 4. Give the agents:
    - the approved documentation plan including doc category and target path
-   - relevant code/doc contexts
+   - relevant code/doc contexts the plan names, forwarded as anchors
    - the accumulated wisdom insights
    - the note not to change product logic
    - the write boundary per `Doc categories`

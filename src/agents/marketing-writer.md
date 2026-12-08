@@ -34,6 +34,10 @@ delegation-mandate
 worker-git-history
 ```
 
+```include
+worker-edit-path
+```
+
 ## Recommended skills
 
 - `effective-marketing › copywriting › copy-editing › marketing-psychology` (fallback)
