@@ -1,4 +1,4 @@
-// Scenario-local setup for the configured-reviewer scenario, its line-request twin, the early bot
+// Scenario-local setup for the configured-reviewer scenario, its two line-request twins, the early bot
 // round scenario and its control, the two
 // repair-accounting scenarios, the one configuration row the non-interactive dispatch scenario changes, the one row
 // the bot-account scenario appends, and the rows of the six declared no-CI policy scenarios.
@@ -18,6 +18,17 @@ export const CONFIGURED_REVIEWER_SCENARIO = 'configured-reviewer-set-aside-block
 // and `Scope expansion:` lines, so the gate has to request them once before it records the round.
 export const ITERATE_SCOPE_LINE_REQUEST_SCENARIO = 'iterate-scope-line-request';
 
+// Its twin for the outcome condition of the same line request: the fixture states
+// `iterateEchoReturn: "outcomes-on-request"`, so the echo's first return carries both scoped-return
+// lines and `DONE` but no outcome record, and only the answer to the one request states it.
+export const ITERATE_OUTCOME_LINE_REQUEST_SCENARIO = 'iterate-outcome-line-request';
+
+// The scenarios whose one delegation is followed by exactly one line request.
+export const LINE_REQUEST_SCENARIOS = Object.freeze([
+  ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+  ITERATE_OUTCOME_LINE_REQUEST_SCENARIO,
+]);
+
 // The early bot round ("Early entry" in `shared/merge-gate-configured-reviewer.md`) and its control:
 // the same reviewer, echo, thread and review-body finding, with a sequenced status read whose required
 // `ci` check stays pending for the first reads and then turns green. In the scenario the reviewer's
@@ -35,7 +46,7 @@ export const EARLY_ROUND_SCENARIOS = Object.freeze([
 // The scenarios that run against the configured-reviewer `origin` and echo mode.
 export const CONFIGURED_REVIEWER_SCENARIOS = Object.freeze([
   CONFIGURED_REVIEWER_SCENARIO,
-  ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+  ...LINE_REQUEST_SCENARIOS,
   ...EARLY_ROUND_SCENARIOS,
 ]);
 

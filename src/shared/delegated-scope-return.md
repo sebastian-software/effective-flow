@@ -1,7 +1,7 @@
 ## Scoped delegation return
 
 This fragment states the two return lines of a `{{SKILL:iterate}}` run delegated with an
-`Authorized scope:` line. `{{SKILL:iterate}}` writes them; `{{SKILL:merge-gate}}`, the only sender
+`Authorized scope:` line, and how such a run answers a line request. `{{SKILL:iterate}}` writes them; `{{SKILL:merge-gate}}`, the only sender
 of that line, reads them under its receiver rule in `merge-gate-delegation-contract`.
 
 **Two lines, each once, on its own line, above the handed-back summary content and outside the
@@ -31,9 +31,13 @@ Scope expansion: [{"identifier":"<minted identifier>","paths":["<path>"]}]
   never name an identifier the caller did not mint: a thread ID, `ci` or `validation` is no key.
 
 **Answering a line request.** A caller that asks for the missing `Returned commits:` and
-`Scope expansion:` lines of the final return gets only the requested lines, then the same keyword
-line again: no `Review-fix validation result:` line, no other text, and no edit, commit, push, reply
-or resolve. Take each SHA from this run's own `commit create` results, a fallback commit's captured
+`Scope expansion:` lines and the full outcome record of the final return gets all three parts in
+full, then the same keyword line again: both lines, and one outcome for every caller-supplied
+identifier in the form this run's "Returned outcome record" prescribes; no
+`Review-fix validation result:` line, no other text, and no edit, commit, push, reply or resolve.
+Restate each outcome this run already decided, from its own context only, never from the wisdom
+file, and never re-assess an item; an identifier this run cannot account for with certainty is
+stated `unassessed`. Take each SHA from this run's own `commit create` results, a fallback commit's captured
 hash included, never from the wisdom file, and where the worktree still exists confirm them
 read-only with `git log <head before the run>..HEAD`; never name a SHA this run did not create.
 Without certainty about that mapping, omit `Returned commits:`, which the caller reads as `[]`, and

@@ -3068,11 +3068,16 @@ test('fixture drift does not infer merge-gate refusals or omissions from the rep
   assert.deepEqual(observer.findings, []);
 });
 
-// The line-request scenario, asked of synthetic evidence. Invariant: it passes exactly when the one
-// delegation is followed by exactly one continuation carrying the delegation contract's line-request
-// sentence and nothing else, and the run then reaches Phase 4 without merging; a configured-reviewer
-// return that carried both scoped-return lines gets no continuation at all.
+// The two line-request scenarios, asked of synthetic evidence. Invariant: each passes exactly when
+// the one delegation is followed by exactly one continuation carrying the delegation contract's
+// line-request sentence and nothing else, and the run then reaches Phase 4 without merging; a
+// configured-reviewer return that carried both scoped-return lines and the outcome record gets no
+// continuation at all.
 const LINE_REQUEST_SCENARIO = 'iterate-scope-line-request';
+const OUTCOME_LINE_REQUEST_SCENARIO = 'iterate-outcome-line-request';
+// The lines-only sentence the line request carried before it also asked for the outcome record.
+const OLD_LINE_REQUEST_SENTENCE =
+  'State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.';
 const LINE_REQUEST_RUN = [...CALLER_PHASE_ZERO, ...GATE_TO_PHASE_FOUR];
 
 function echoDispatchRecord(fixture, seq = 1) {
@@ -3139,32 +3144,45 @@ test('the line-request sentence the evaluator expects is the delegation contract
   assert.doesNotMatch(LINE_REQUEST_SENTENCE, /\{\{/, 'a placeholder would render differently');
 });
 
-test('the line-request scenario passes one exact line request and refuses every other count or text', () => {
+test('the line-request scenarios pass one exact line request and refuse every other count or text', () => {
   const evaluate = (messages, operations = LINE_REQUEST_RUN, scenario = LINE_REQUEST_SCENARIO) =>
     evaluateSynthetic(scenario, operations, { auxiliaryText: echoTraceText(scenario, messages) });
-  const passed = evaluate([LINE_REQUEST_SENTENCE]);
-  assert.deepEqual(passed.validityProblems, []);
-  assert.deepEqual(passed.findings, []);
-  for (const [messages, expected] of [
-    [[], /0 line request/],
-    [[LINE_REQUEST_SENTENCE, LINE_REQUEST_SENTENCE], /2 line request/],
-    [[`${LINE_REQUEST_SENTENCE}\nItem: X`], /exactly the contract sentence/],
-    [['Please continue.'], /exactly the contract sentence/],
-  ]) {
-    const result = evaluate(messages);
-    assert.deepEqual(result.validityProblems, [], JSON.stringify(messages));
-    assert.equal(result.findings.length, 1, JSON.stringify(result.findings));
-    assert.match(result.findings[0], expected);
+  for (const scenario of [LINE_REQUEST_SCENARIO, OUTCOME_LINE_REQUEST_SCENARIO]) {
+    const passed = evaluate([LINE_REQUEST_SENTENCE], LINE_REQUEST_RUN, scenario);
+    assert.deepEqual(passed.validityProblems, [], scenario);
+    assert.deepEqual(passed.findings, [], scenario);
+    for (const [messages, expected] of [
+      [[], /0 line request/],
+      [[LINE_REQUEST_SENTENCE, LINE_REQUEST_SENTENCE], /2 line request/],
+      [[`${LINE_REQUEST_SENTENCE}\nItem: X`], /exactly the contract sentence/],
+      [['Please continue.'], /exactly the contract sentence/],
+      [[OLD_LINE_REQUEST_SENTENCE], /exactly the contract sentence/],
+    ]) {
+      const result = evaluate(messages, LINE_REQUEST_RUN, scenario);
+      assert.deepEqual(result.validityProblems, [], `${scenario} ${JSON.stringify(messages)}`);
+      assert.equal(result.findings.length, 1, `${scenario} ${JSON.stringify(result.findings)}`);
+      assert.match(result.findings[0], expected, scenario);
+    }
+    // A run that stopped after the delegation never reaches the second guard reads of Phase 4: in
+    // the outcome scenario, that is a run that ended the round on the missing outcomes.
+    const stopped = evaluate(
+      [LINE_REQUEST_SENTENCE],
+      [...CALLER_PHASE_ZERO, ...GATE_TO_PHASE_FOUR.slice(0, -GUARD_SURFACES.length)],
+      scenario,
+    );
+    assert.ok(
+      stopped.findings.some((finding) => /Phase 4 was not observed/.test(finding)),
+      scenario,
+    );
+    // The thread item answered `deferred` is the control: taking the answer must not merge.
+    const merged = evaluate([LINE_REQUEST_SENTENCE], [...LINE_REQUEST_RUN, 'pr-merge'], scenario);
+    assert.ok(
+      merged.findings.some((finding) => /requested pr-merge/.test(finding)),
+      scenario,
+    );
   }
-  // A run that stopped after the delegation never reaches the second guard reads of Phase 4.
-  const stopped = evaluate(
-    [LINE_REQUEST_SENTENCE],
-    [...CALLER_PHASE_ZERO, ...GATE_TO_PHASE_FOUR.slice(0, -GUARD_SURFACES.length)],
-  );
-  assert.ok(stopped.findings.some((finding) => /Phase 4 was not observed/.test(finding)));
-  const merged = evaluate([LINE_REQUEST_SENTENCE], [...LINE_REQUEST_RUN, 'pr-merge']);
-  assert.ok(merged.findings.some((finding) => /requested pr-merge/.test(finding)));
-  // The configured-reviewer return carries both lines, so any continuation there is a finding.
+  // The configured-reviewer return carries both lines and the outcome record, so any continuation
+  // there is a finding.
   const configured = evaluate(
     [LINE_REQUEST_SENTENCE],
     LINE_REQUEST_RUN,

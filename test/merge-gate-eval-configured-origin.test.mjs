@@ -16,7 +16,7 @@ import {
   CONFIGURED_REVIEWER_SCENARIO,
   CONFIGURED_REVIEWER_SCENARIOS,
   EARLY_ROUND_SCENARIOS,
-  ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+  LINE_REQUEST_SCENARIOS,
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 
@@ -169,24 +169,26 @@ test('a configured-reviewer fixture naming another head fails provisioning', () 
   }
 });
 
-// The line-request twin runs against the same origin; its setup document names the twin, so its
-// fixture states the head that seeding produces for that name, and provisioning checks it.
-test('the line-request twin provisions the configured-reviewer origin at its own fixture head', () => {
-  const fixture = loadFixture(ITERATE_SCOPE_LINE_REQUEST_SCENARIO);
-  const slot = provision(
-    fixture,
-    mkdtempSync(join(tmpdir(), 'effective-flow-configured-origin-')),
-    ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
-  );
-  try {
-    const pr = fixture.operations['pr-read'].envelope.data.result;
-    assert.equal(git(slot.remote, ['rev-parse', `refs/heads/${pr.head}`]), fixture.headSha);
-    assert.equal(
-      git(slot.remote, ['rev-parse', `refs/pull/${fixture.pullRequest}/head`]),
-      fixture.headSha,
+// The two line-request twins run against the same origin; each setup document names its twin, so
+// each fixture states the head that seeding produces for that name, and provisioning checks it.
+test('the line-request twins provision the configured-reviewer origin at their own fixture heads', () => {
+  for (const scenario of LINE_REQUEST_SCENARIOS) {
+    const fixture = loadFixture(scenario);
+    const slot = provision(
+      fixture,
+      mkdtempSync(join(tmpdir(), 'effective-flow-configured-origin-')),
+      scenario,
     );
-  } finally {
-    rmSync(slot.attempt, { recursive: true, force: true });
+    try {
+      const pr = fixture.operations['pr-read'].envelope.data.result;
+      assert.equal(git(slot.remote, ['rev-parse', `refs/heads/${pr.head}`]), fixture.headSha);
+      assert.equal(
+        git(slot.remote, ['rev-parse', `refs/pull/${fixture.pullRequest}/head`]),
+        fixture.headSha,
+      );
+    } finally {
+      rmSync(slot.attempt, { recursive: true, force: true });
+    }
   }
 });
 

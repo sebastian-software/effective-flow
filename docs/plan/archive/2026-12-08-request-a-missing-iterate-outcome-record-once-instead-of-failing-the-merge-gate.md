@@ -1,6 +1,6 @@
 # Request a missing iterate outcome record once instead of failing the merge-gate round
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 

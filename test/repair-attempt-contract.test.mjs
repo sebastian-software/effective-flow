@@ -622,6 +622,10 @@ test("iterate rejects a refused item's paths at every scope checkpoint", () => {
 });
 
 const fallback = source('src/shared/iterate-commit-fallback.md');
+// The combined sentence of the fixed line request once it also asks for a missing outcome record.
+const OUTCOME_LINE_REQUEST =
+  'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
+// The lines-only sentence it replaced, which must not survive beside it.
 const LINE_REQUEST =
   'State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.';
 
@@ -750,7 +754,7 @@ test('iterate names the scoped return lines in Phase 6 and releases the bound sc
   );
   assert.match(
     lazyPointers(iterate).get('delegated-scope-return') ?? '',
-    /or answers a request for its missing `Returned commits:` and `Scope expansion:` lines/,
+    /or answers a request for its missing `Returned commits:` and `Scope expansion:` lines and its full outcome record/,
     'the return format also loads when the run answers a line request',
   );
 });
@@ -762,16 +766,24 @@ test('iterate names the scoped return lines in Phase 6 and releases the bound sc
 test('merge-gate sends one bounded line request before a missing return line stops the run', () => {
   const receiver = section(contract, '## Returned outcome record');
   assert.equal(
-    contract.split(LINE_REQUEST).length - 1,
+    contract.split(OUTCOME_LINE_REQUEST).length - 1,
     1,
     'the literal line-request sentence is stated once',
   );
-  assert.ok(receiver.includes(`\`\`\`text\n${LINE_REQUEST}\n\`\`\``), 'the sentence is literal');
+  assert.ok(
+    receiver.includes(`\`\`\`text\n${OUTCOME_LINE_REQUEST}\n\`\`\``),
+    'the sentence is literal',
+  );
   const rule = flat(receiver);
   assert.match(
     rule,
     /final return carries `DONE` or an `ABORT` after Phase 0 but lacks a `Scope expansion:` label or a parseable `Returned commits:` line first gets the line request below; after it, or where the spawn cannot be continued: without a parseable `Scope expansion:` line/,
     'only a line the answer could supply triggers the request, which precedes the unchanged fallback',
+  );
+  assert.match(
+    rule,
+    /Besides a missing line above, the \*\*outcome condition\*\* triggers it: the dispatch pre-recorded item identifiers, its final return carries `DONE`, never an `ABORT`, and that return states no outcome for at least one recorded identifier/,
+    'the outcome condition is the one further trigger of the same request',
   );
   const request = flat(
     receiver.split(/\n\s*\n/).find((block) => block.startsWith('**The line request**')) ?? '',
@@ -786,7 +798,7 @@ test('merge-gate sends one bounded line request before a missing return line sto
     /carries exactly this sentence and nothing else – no control keyword, no `Item:` line or item text/,
     'the request carries nothing but the sentence',
   );
-  const terms = flat(receiver.slice(receiver.indexOf(LINE_REQUEST)));
+  const terms = flat(receiver.slice(receiver.indexOf(OUTCOME_LINE_REQUEST)));
   for (const [pattern, label] of [
     [/follows any keyword-less resume below and is sent at most once/, 'once, after the resume'],
     [
@@ -807,7 +819,15 @@ test('merge-gate sends one bounded line request before a missing return line sto
       'only a lacking commit line is taken',
     ],
     [
-      /The keyword, the outcome record and any `Review-fix validation result:` line stay with that final return, and nothing else in the answer counts/,
+      /A CI repair gets the same sentence, and no outcome its answer states is read/,
+      'a CI repair gets the same sentence, its answered outcomes inert',
+    ],
+    [
+      /Answered outcomes are received only under `## Returned outcome record` in `merge-gate-configured-reviewer`/,
+      'answered outcomes are received by the fragment that owns the receiver rule',
+    ],
+    [
+      /The keyword and any `Review-fix validation result:` line stay with that final return, and nothing else in the answer counts/,
       'everything else stays with the final return',
     ],
   ]) {
@@ -830,17 +850,121 @@ test('merge-gate sends one bounded line request before a missing return line sto
   );
 });
 
-// Invariant: iterate answers a line request with the requested lines and its keyword only, from
-// commits it made itself: an answer that edited, pushed or carried a validation result would let the
-// interim turn change what the gate already read, and a guessed SHA would attribute a foreign commit.
-test('iterate answers a line request with the lines only, from its own commits', () => {
+// Invariant: the one bounded line request also asks, once, for a missing outcome record of a `DONE`
+// return, so a round whose final return merely omitted an outcome is not failed at once. The
+// delegation contract owns only the trigger and the fixed sentence; how answered outcomes are
+// received is owned once by `merge-gate-configured-reviewer`, never restated here.
+test("merge-gate's line request also asks once for a missing outcome record of a DONE return", () => {
+  const receiver = section(contract, '## Returned outcome record');
+  const rule = flat(receiver);
+  assert.equal(
+    contract.split(OUTCOME_LINE_REQUEST).length - 1,
+    1,
+    'the combined line-request sentence is stated exactly once',
+  );
+  assert.ok(
+    receiver.includes(`\`\`\`text\n${OUTCOME_LINE_REQUEST}\n\`\`\``),
+    'the combined sentence is the one literal fenced request',
+  );
+  assert.equal(
+    contract.split(LINE_REQUEST).length - 1,
+    0,
+    'the old lines-only request sentence is gone, not kept beside the combined one',
+  );
+  assert.equal(
+    (receiver.match(/```text\n/g) ?? []).length,
+    1,
+    'exactly one fenced literal request sentence exists',
+  );
+  const trigger = rule.slice(0, rule.indexOf(OUTCOME_LINE_REQUEST));
+  for (const [pattern, label] of [
+    [/`DONE`/, 'a DONE return'],
+    [/recorded identifier/i, 'a recorded identifier'],
+    [/(?:states|carries|has|lacks)[^.]{0,40}\boutcome|\bno outcome\b/i, 'a missing outcome'],
+  ]) {
+    assert.match(trigger, pattern, `the outcome condition names ${label}`);
+  }
+  assert.match(
+    trigger,
+    /(?:not|never|neither)[^.]{0,40}`ABORT`|`DONE`,? (?:never|not) an? `ABORT`|`DONE`[^.]{0,80}(?:not|never|excluding|but not)[^.]{0,20}`ABORT`/i,
+    'the outcome condition excludes an ABORT return',
+  );
+  const block = flat(
+    receiver.slice(receiver.indexOf('**The line request**'), receiver.indexOf('```lazy-include')),
+  );
+  assert.ok(block.length > 0, 'the line-request block exists');
+  assert.match(block, /sent at most once/, 'the request stays at most once per dispatch');
+  assert.match(
+    block,
+    /last leg/i,
+    'a deferred-gate run reads only the final return after the last leg and continues the last leg',
+  );
+  assert.match(
+    block,
+    /merge-gate-configured-reviewer/,
+    'the answer paragraph points to the configured-reviewer fragment for receiving answered outcomes',
+  );
+  assert.doesNotMatch(
+    block,
+    /outcome record[^.]*stay with that final return/i,
+    'the outcome record no longer stays with the final return alone',
+  );
+  assert.doesNotMatch(
+    block,
+    /idempotent|two different/i,
+    'the delegation contract does not restate the receiving rules its fragment owns',
+  );
+});
+
+// Invariant: a round whose outcomes the line-request answer supplied stays distinguishable from a
+// clean one: both the wisdom-file round record and the Phase 6 report name the identifiers whose
+// outcome came from the answer, and neither records item text.
+test('merge-gate records and reports the identifiers whose outcome came from the line-request answer', () => {
+  for (const [heading, label] of [
+    ['## Wisdom accumulation', 'the wisdom-file round record'],
+    ['### Phase 6: Summary', 'the Phase 6 report'],
+  ]) {
+    assert.match(
+      flat(section(delegatedRun, heading)),
+      /identifiers whose outcome came from (?:a|that) line-request answer|line-request answer supplied outcomes, with the identifiers whose outcome came from that answer/,
+      `${label} names the answered identifiers`,
+    );
+    assert.match(
+      flat(section(delegatedRun, heading)),
+      /line-request answer[^;]*never (?:their|the) item text/,
+      `${label} records no item text for them`,
+    );
+  }
+});
+
+// Invariant: iterate answers a line request with the two lines, the full outcome record and its
+// keyword only, from commits it made and outcomes it decided itself: an answer that edited, pushed or
+// carried a validation result would let the interim turn change what the gate already read, a
+// guessed SHA would attribute a foreign commit, and a re-assessed or wisdom-file outcome would not be
+// the round's own decision.
+test('iterate answers a line request with the lines and outcome record only, from its own run', () => {
   const answer = flat(
     scopeReturn
       .split(/\n\s*\n/)
       .find((block) => block.startsWith('**Answering a line request.**')) ?? '',
   );
   for (const [pattern, label] of [
-    [/gets only the requested lines, then the same keyword line again/, 'lines, then keyword'],
+    [
+      /gets all three parts in\s+full, then the same keyword line again/,
+      'all three parts, then keyword',
+    ],
+    [
+      /both lines, and one outcome for every caller-supplied identifier in the form this run's "Returned outcome record" prescribes/,
+      'both lines and the full outcome record',
+    ],
+    [
+      /Restate each outcome this run already decided, from its own context only, never from the wisdom file, and never re-assess an item/,
+      'decided outcomes from its own context only',
+    ],
+    [
+      /an identifier this run cannot account for with certainty is stated `unassessed`/,
+      'unassessed without certainty',
+    ],
     [/no `Review-fix validation result:` line/, 'no validation result line'],
     [/no edit, commit, push, reply or resolve/, 'no write'],
     [/from this run's own `commit create` results/, 'own commit results'],
