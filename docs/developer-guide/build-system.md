@@ -517,6 +517,10 @@ suites. Report each layer and its outstanding evidence separately.
 
 The build aborts with an error message if any of these guards is violated:
 
+- **Source-repository guard:** The root `package.json` `repository` must be a plain
+  `https://<host>/<owner>/<repo>` URL without a `.git` suffix, credentials, port or extra path. The
+  build writes it as `metadata.source-repository` into the router `SKILL.md` frontmatter of all
+  three targets, where `capture` reads it to map a skill to the repository that owns its remedy.
 - **Frontmatter/quoting guard:** `description` (and, for exposed tools, additionally
   `catalogHint`) must be strictly double-quoted. `contextBudget` is the deliberate exception: an
   unquoted integer (see the context-budget guard below).

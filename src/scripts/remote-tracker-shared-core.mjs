@@ -715,3 +715,37 @@ export function forgejoPullListEndpoint(input, repository) {
   const query = new URLSearchParams({ state: input.state ?? 'open' });
   return `repos/${repository.owner}/${repository.repository}/pulls?${query}`;
 }
+
+// ---- Remote repository content reads ------------------------------------------------------------
+//
+// `repository-base-read`, `repository-paths-check` and `repository-forge-language-read` address a
+// repository the caller names explicitly, at a commit it names by OID. Both provider adapters build
+// their URLs from the two helpers below, so a path reaches either forge only percent-encoded per
+// segment and an OID only as a full hexadecimal object name.
+
+// The per-read bound of every repository content request: one bounded JSON read, not a wait.
+export const REPOSITORY_READ_TIMEOUT_MS = 60_000;
+
+// A full SHA-1 or SHA-256 object name in lowercase.
+export const COMMIT_OID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// A full SHA-1 or SHA-256 object name, normalized to lowercase.
+export function requireCommitOid(value, field = 'oid') {
+  const oid = requireString(value, field).trim().toLowerCase();
+  if (!COMMIT_OID_PATTERN.test(oid)) {
+    fail('INVALID_PAYLOAD', `${field} must be a full 40- or 64-character hexadecimal OID`, {
+      field,
+    });
+  }
+  return oid;
+}
+
+// A repository-relative path as URL path segments. The callers validate the path first; encoding
+// each segment keeps `/` as the only separator that reaches the forge.
+export function encodeRepositoryPath(path) {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+// The one project-setup ADR location `repository-forge-language-read` reads remotely; the local
+// resolver's marker and directory search is deliberately not mirrored.
+export const FORGE_LANGUAGE_ADR_PATH = 'docs/adr/effective-flow-project-setup.md';
