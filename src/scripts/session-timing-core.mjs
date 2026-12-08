@@ -758,6 +758,16 @@ function createTimeline(identity, adoptIdentity) {
   };
 
   const onUser = (entry, ms) => {
+    // A streamed response may never carry a terminal stop reason. A response that ends with no
+    // tool call pending and is followed by a prompt or notification (no tool result) is complete;
+    // its last entry is the turn boundary. A pending call or a response without entries is not.
+    const completedResponseEnd =
+      state.request &&
+      state.request.lastAssistant !== null &&
+      (state.request.closedAt === null || state.request.lastAssistant > state.request.closedAt) &&
+      state.pending.size === 0
+        ? state.request.lastAssistant
+        : null;
     if (state.request && state.request.closedAt === null) state.request.closedAt = ms;
     let toolResults = 0;
     for (const block of contentBlocks(entry)) {
@@ -783,6 +793,7 @@ function createTimeline(identity, adoptIdentity) {
           Math.abs(durationMs - call.limitMs) <= AT_LIMIT_TOLERANCE_S * 1000,
       });
     }
+    if (toolResults === 0 && state.turnEndedAt === null) state.turnEndedAt = completedResponseEnd;
     if (toolResults === 0 && state.turnEndedAt !== null) {
       if (entry.isCompactSummary === true) {
         // Time across a compaction stays an unattributed gap.

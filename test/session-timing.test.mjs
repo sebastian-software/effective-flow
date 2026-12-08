@@ -255,6 +255,40 @@ test('a 30-minute pause between prompts is awaitingUser and both task-notificati
   assert.equal(row.activeSeconds, row.wallSeconds - 1810);
 });
 
+// Invariant: a streamed completed response with `stop_reason: null` still ends its turn, so the wait
+// before the next prompt is awaitingUser or awaitingAsync; a pending tool call or an open response
+// without assistant entries never sets that boundary.
+test('a completed streamed response with a null stop reason bounds the following wait', async (t) => {
+  const streamedEnd = (seconds) => assistant(seconds, [], null);
+  const user = await measureInline(t, [
+    prompt(0),
+    request(1),
+    streamedEnd(3),
+    prompt(1803),
+    request(1804),
+    assistant(1806, [], 'end_turn'),
+  ]);
+  assert.equal(user.segments.awaitingUser, 1800);
+  const async = await measureInline(t, [
+    prompt(0),
+    request(1),
+    streamedEnd(3),
+    prompt(33, { origin: { kind: 'task-notification' } }),
+    request(34),
+    assistant(36, [], 'end_turn'),
+  ]);
+  assert.equal(async.segments.awaitingAsync, 30);
+  const pending = await measureInline(t, [
+    prompt(0),
+    request(1),
+    assistant(3, [toolUse('p1', 'Bash', { command: 'sleep 1' })], null),
+    prompt(100),
+  ]);
+  assert.equal(pending.segments.awaitingUser, 0);
+  const open = await measureInline(t, [prompt(0), request(1), prompt(100)]);
+  assert.equal(open.segments.awaitingUser, 0);
+});
+
 test('each task-notification marker alone closes a wait as awaitingAsync, an ordinary prompt as awaitingUser', async (t) => {
   const cases = [
     ['origin.kind', { origin: { kind: 'task-notification' } }, 'awaitingAsync'],
