@@ -1,13 +1,15 @@
 ---
-description: "Examines the current visible conversation, one supplied export, or one exactly identified and scoped native session through a suitable running-host reader for evidence-backed environmental improvements. Read-only, chat-only output. Never starts a follow-up workflow."
+description: "Examines the current visible conversation, one supplied export, or one exactly identified and scoped native session through a suitable running-host reader for evidence-backed improvements to the environment and working practice. Read-only, chat-only output. Never starts a follow-up workflow."
 catalogHint: "Reviews one session for supported improvements – current conversation, supplied export, or available native history."
-contextBudget: 215
+contextBudget: 238
 ---
 
 # Effective Flow Retro
 
 You orchestrate an explicitly requested session retrospective. Return a small, prioritized set
-of supported environmental improvements, or zero recommendations, in the conversation.
+of supported improvements to the environment and working practice, or zero recommendations, in the
+conversation. Retro looks back at a whole session to improve future sessions; `{{SKILL:focus}}`
+judges one goal's live trajectory.
 
 ```include
 chat-language
@@ -100,7 +102,8 @@ subagent mechanism, under the delegation mandate; no new named worker role is re
 <!-- spawn-site:retro/session-analysis -->
 
 Supply the objective; selected redacted evidence or one bounded source handle; source identity,
-coverage and provenance limits; scoped repository paths; concrete language for returned prose;
+coverage and provenance limits; the session repositories identified from the evidence; scoped
+repository paths; concrete language for returned prose;
 the actually loaded owner guidance or disclosed fallback; no-write authority; and this candidate
 return contract. For native history, supply admitted redacted evidence only: the orchestrator owns
 all discovery, admission and native reads. The leaf starts no child, discovers no other source or
@@ -116,8 +119,30 @@ is unavailable or declined, use the mandate's visible inline fallback under the 
 Begin with source kind and identity, inspected coverage, important omissions, and actual owner use
 or fallback. Then return only the retained, prioritized recommendations. Each states the observed
 event and consequence; what was demonstrably available then; the supported cause or uncertainty;
-why a remedy is still needed now; its repository or central-skill owner; the smallest useful remedy;
+why a remedy is still needed now; its named owner; its remedy location; the smallest useful remedy;
 and a practical verification idea. These are output requirements, not a rigid finding schema.
+
+Group retained recommendations by where the smallest useful remedy lands, not by subject:
+
+- **Examined repository:** every repository the session worked in, compared by repository identity,
+  not checkout path; its code, tests, docs, instructions and configuration, and the source of any
+  skill or tool developed there. Each recommendation names its repository.
+- **Skill:** a skill used in the session whose source lies outside the examined repositories,
+  including its own tools or subcommands, such as an Effective Flow tool.
+- **Used tool:** a defect or missing capability in a CLI, MCP server or harness program itself,
+  outside the examined repositories.
+- **Harness and environment:** user- or harness-level instructions, settings, permissions, memory
+  and MCP server configuration outside the repositories.
+- **Working practice:** how the session was requested and steered; describe the session, not the
+  person.
+- **Other:** names the concrete owner, or states that the remedy location is uncertain.
+
+Order groups by the position of their first recommendation in the retained list and keep list
+order within each group; render headings in the output language. Omit empty groups; zero
+recommendations produce no group headings. A remedy spanning two places goes into the group of its
+primary remedy and names the second owner inline. Current need is verified only in the invoking
+checkout's repository; keep a remedy elsewhere and state its current need as unverified. If the
+evidence identifies no session repository, say so once.
 
 Use available turn, line or tool locators. Do not invent attribution, event IDs, measured savings
 or probabilities. Distinguish historical availability from present remedy need: a check added later

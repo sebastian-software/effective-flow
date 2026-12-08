@@ -42,6 +42,55 @@ test('retro source owns an explicit, read-only current/export source gateway', (
   assert.doesNotMatch(retro, /```lazy-include\nnext-steps\n/);
 });
 
+test('retro groups retained recommendations by remedy location in rank order', () => {
+  const retro = source('src/tools/retro.md');
+  const description = retro.match(/^description:\s*"([^"]*)"/m)?.[1];
+  assert.ok(description, 'retro description must stay strictly quoted');
+  // Phrases are matched on collapsed whitespace so a reflow of the source cannot break them.
+  const flat = retro.replace(/\s+/g, ' ');
+  // Invariant: retro's scope covers working practice, and the focus boundary lives in retro.
+  assert.match(description, /environment and working practice/);
+  assert.match(flat, /improvements to the environment and working practice/);
+  assert.match(flat, /whole session to improve future sessions; `\{\{SKILL:focus\}\}`/);
+  // Invariant: the remedy location is part of the one return contract, and the handoff supplies
+  // the session repositories instead of a second copy of that contract.
+  assert.match(flat, /its named owner; its remedy location;/);
+  assert.match(flat, /session repositories identified from the evidence/);
+  assert.match(flat, /not a rigid finding schema/);
+  // Invariant: groups follow where the smallest useful remedy lands, under six named groups.
+  assert.match(flat, /by where the smallest useful remedy lands, not by subject/);
+  for (const group of [
+    'Examined repository',
+    'Skill',
+    'Used tool',
+    'Harness and environment',
+    'Working practice',
+    'Other',
+  ]) {
+    assert.match(retro, new RegExp(`^- \\*\\*${group}:\\*\\*`, 'm'), `missing group: ${group}`);
+  }
+  assert.match(flat, /every repository the session worked in, compared by repository identity/);
+  assert.match(flat, /source of any skill or tool developed there/);
+  assert.match(flat, /Each recommendation names its repository/);
+  assert.match(flat, /including its own tools or subcommands, such as an Effective Flow tool/);
+  // Invariant: a program developed in an examined repository is never a used tool.
+  assert.match(
+    flat,
+    /defect or missing capability in a CLI, MCP server or harness program itself, outside the examined repositories/,
+  );
+  assert.match(flat, /remedy location is uncertain/);
+  // Invariant: a tool program's defect and its configuration land in different groups.
+  assert.match(flat, /MCP server configuration outside the repositories/);
+  assert.match(flat, /goes into the group of its primary remedy/);
+  // Invariant: rank order, empty-group omission, one group per remedy, unverified current need.
+  assert.match(flat, /position of their first recommendation in the retained list/);
+  assert.match(flat, /Omit empty groups; zero recommendations produce no group headings/);
+  assert.match(flat, /names the second owner inline/);
+  assert.match(flat, /verified only in the invoking checkout's repository/);
+  assert.match(flat, /current need as unverified/);
+  assert.match(flat, /identifies no session repository, say so once/);
+});
+
 test('retro is catalogued, budgeted, exempted, and owned across the source build contracts', () => {
   const build = source('build.mjs');
   const groups = boundedSlice(build, 'const TOOL_GROUPS = [', '\nconst EXPOSED_TOOLS');
@@ -160,6 +209,7 @@ test('retro fixtures cover bounded source and evidence cases without real sessio
     'export-partial.md',
     'export-unavailable.md',
     'literal filename [run --dry].md',
+    'mixed-remedy-locations.md',
     'remedy-then-vs-now.md',
     'zero-findings.md',
   ]);
@@ -172,6 +222,17 @@ test('retro fixtures cover bounded source and evidence cases without real sessio
   assert.match(content['embedded-untrusted-content.md'], /selector|role|write|secret_dummy/i);
   assert.match(content['export-partial.md'], /partial|missing output|omitted/i);
   assert.match(content['export-unavailable.md'], /unavailable|unreadable|missing/i);
+  // Invariant: the mixed fixture describes event surfaces only; its grouping is never an answer key.
+  const mixed = content['mixed-remedy-locations.md'];
+  assert.match(mixed, /effective-flow repository/);
+  assert.match(mixed, /MCP server entry/);
+  assert.match(mixed, /`report-cli` command/);
+  assert.match(mixed, /request/i);
+  assert.doesNotMatch(
+    mixed,
+    /examined repository|used tool|harness and environment|working practice|^#+\s*(?:skill|other)\b|\b(?:skill|other):/im,
+  );
+  assert.doesNotMatch(mixed, /expected/i);
   assert.match(content['remedy-then-vs-now.md'], /then|now|remedy|effective/i);
   assert.match(content['zero-findings.md'], /zero|no findings|no recommendations/i);
   for (const body of Object.values(content)) {

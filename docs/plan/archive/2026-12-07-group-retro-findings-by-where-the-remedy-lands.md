@@ -1,6 +1,6 @@
 # Group retro findings by where the remedy lands
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -225,42 +225,42 @@ the six-group vocabulary, ordered by rank. It stays read-only, chat-only and sch
 ## Acceptance criteria
 
 - [ ] `src/tools/retro.md` defines the six groups with one definition each and groups
-  recommendations by where the smallest useful remedy lands. It also states these placements:
+      recommendations by where the smallest useful remedy lands. It also states these placements:
   - A skill sourced in an examined repository goes into the examined-repository group.
   - A skill's tools, such as an Effective Flow tool, go into the skill group.
   - A defect in a tool program goes into used tool, and its configuration into harness and
     environment.
 - [ ] `src/tools/retro.md` orders groups by the position of their first recommendation in the
-  retained list and keeps list order within groups. It omits empty groups and shows no group
-  headings for zero recommendations.
+      retained list and keeps list order within groups. It omits empty groups and shows no group
+      headings for zero recommendations.
 - [ ] `src/tools/retro.md` puts uncertain placement into Other with the uncertainty stated. A remedy
-  that spans two places stays in one group and names the second owner inline.
+      that spans two places stays in one group and names the second owner inline.
 - [ ] `src/tools/retro.md` defines the examined repositories as every repository the session worked
-  in, compared by repository identity, and each recommendation names its repository. Current need
-  is verified only in the invoking checkout's repository and stated as unverified for every other
-  remedy location. If the session's repository cannot be identified, the result says so once.
+      in, compared by repository identity, and each recommendation names its repository. Current need
+      is verified only in the invoking checkout's repository and stated as unverified for every other
+      remedy location. If the session's repository cannot be identified, the result says so once.
 - [ ] The retro frontmatter `description` and intro cover working-practice recommendations, and the
-  build's description guard passes. `src/tools/retro.md` carries one sentence separating retro from
-  focus. `src/tools/focus.md` is unchanged.
+      build's description guard passes. `src/tools/retro.md` carries one sentence separating retro from
+      focus. `src/tools/focus.md` is unchanged.
 - [ ] The retro "Conversation result" requirements include the remedy location, and the handoff
-  supplies the session repositories. The return contract is not stated twice.
+      supplies the session repositories. The return contract is not stated twice.
 - [ ] The read-only, read-scope, chat-only, no-next-step and "not a rigid finding schema" rules of
-  `src/tools/retro.md` are unchanged.
+      `src/tools/retro.md` are unchanged.
 - [ ] `test/retro-contracts.test.mjs` contains a test named for the grouping invariant that asserts
-  the points above. The fixture-list test includes `mixed-remedy-locations.md`, matches its event
-  surfaces, and rejects group names and "expected" in it.
+      the points above. The fixture-list test includes `mixed-remedy-locations.md`, matches its event
+      surfaces, and rejects group names and "expected" in it.
 - [ ] `docs/user-guide/tools-quality.md` (lines 5 and 36, retro "Result") and `README.md.src` no
-  longer describe retro as environmental-only, and `mise run readme:check` passes.
+      longer describe retro as environmental-only, and `mise run readme:check` passes.
 - [ ] `docs/developer-guide/session-retrospectives.md` describes the grouping, the
-  session-repository rule, the unverified-current-need rule and the ordering, and lists the new
-  manual matrix rows as unverified.
+      session-repository rule, the unverified-current-need rule and the ordering, and lists the new
+      manual matrix rows as unverified.
 - [ ] `contextBudget` in `src/tools/retro.md` equals the measured built line count plus at most ten
-  lines.
+      lines.
 - [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass in this
-  order.
+      order.
 - [ ] `pnpm eval build-context verify` reports the expected freshness debt for the edited
-  `src/tools/retro.md` and no integrity error. The debt is handled under
-  `docs/adr/pragmatic-test-release-policy.md`.
+      `src/tools/retro.md` and no integrity error. The debt is handled under
+      `docs/adr/pragmatic-test-release-policy.md`.
 
 ## Validation plan
 
@@ -387,3 +387,58 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Retro groups its retained recommendations by where the smallest useful remedy
+lands, covers working-practice recommendations, treats every repository the session worked in as an
+examined repository, and states current need outside the invoking checkout's repository as
+unverified.
+
+**Architecture decisions:** Implemented as planned. Grouping is a presentation rule in the
+Conversation result requirements, not a schema. "Used tool" also excludes programs whose source
+lies in an examined repository, mirroring "Skill", so a CLI or MCP server developed there belongs to
+the examined repository (review finding F2).
+
+**Affected files:**
+
+- `src/tools/retro.md`: description, intro and focus boundary; session repositories in the
+  analysis handoff; remedy location and named owner in the result requirements; the six group
+  definitions with ordering, omission, split-remedy and unverified-need rules; `contextBudget: 238`
+  (built 236).
+- `test/fixtures/retro/mixed-remedy-locations.md`: new synthetic export with one event per remedy
+  location.
+- `test/retro-contracts.test.mjs`: new test "retro groups retained recommendations by remedy
+  location in rank order", matched against whitespace-collapsed source text; fixture-list test
+  extended.
+- `docs/user-guide/tools-quality.md`, `docs/developer-guide/session-retrospectives.md`,
+  `README.md.src`, `README.md`: documentation sync.
+
+**Implementation details:** The README body was edited identically in `README.md.src` and
+`README.md`, because mdtheme was not run in this environment; CI's `readme:check` verifies the
+generated file. Deviation from the validation plan: review finding F1 replaced the fixture's
+examined-repository event, which this change already remedied, with a still-open gap in this
+checkout (`effective-flow version` does not say whether the local link or the installed release
+answered). The manual check's examined-repository rule therefore applies to that `version` event
+instead of the `src/tools/retro.md` event. The developer guide's manual matrix carries both planned
+rows, "Mixed remedy locations" and "Foreign-repository export", as unverified.
+
+**Test results:** Full `pnpm test` before the review corrections: 7808 passed, 0 failed, 96
+skipped. After the corrections, targeted: `test/retro-contracts.test.mjs` 9/9; `node build.mjs`
+passed (retro 236/238); `pnpm test:distribution` passed; `pnpm eval build-context verify` reported
+evidence debt only, no integrity blockers. `pnpm agent:check` reported only this plan file's
+formatting, which was present since the plan commit and is fixed by the completion formatter.
+
+**Pending post-merge criteria:** none.
+
+## Review findings
+
+**Date:** 2026-12-08
+**Reviewer:** `effective-flow-nodejs-reviewer`
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     6 |
+| Open / Not implemented |     0 |
