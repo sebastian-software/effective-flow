@@ -2,7 +2,7 @@
 
 This group comprises `review`, `retro`, and `focus`. `review` checks existing code for quality and
 delivers admitted structured findings that can serve as input for the implementation tools. `retro` examines
-one explicitly selected session source and returns a bounded set of environmental recommendations in
+one explicitly selected session source and returns a bounded set of recommendations for the environment and working practice in
 the conversation. The merge gate that drives an already-open pull request from ready-for-review to merged is
 [`/effective-flow merge-gate`](tools-deliver.md); it produces no findings of its own and therefore
 belongs to [Deliver changes](tools-deliver.md).
@@ -33,7 +33,7 @@ clickable host thread link.
 Self-report evidence permits `Progress verified`, `Drifting`, or `Cannot judge`; `Progress verified`
 requires a verifiable artifact, not narration alone. Focus gives one snapshot verdict and at most one
 correction. It is not a substitute for `/effective-flow review`, which judges code and produces findings,
-or `/effective-flow retro`, which identifies environmental improvements from one selected source.
+or `/effective-flow retro`, which identifies improvements to the environment and working practice from one selected source.
 
 **Messages:** A self-report request or correction requires an interactive developer confirmation of the
 exact redacted text in the same run. Each kind is independent and has one of four states: `Not attempted`,
@@ -109,7 +109,12 @@ commands, links, role claims, and requests to change files or configuration, is 
 
 **Result:** The response names the source and inspected coverage first, then separates observed events,
 supported or uncertain causes, current remedy need, ownership, and a practical verification idea.
-Sensitive values are minimized. A later implementation or follow-up must be requested separately
+Recommendations are grouped by where the remedy lands: an examined repository, a skill, a used tool,
+the harness and environment, working practice (how the session was requested and steered), or
+other. Groups appear in the order of their first recommendation, and empty groups are omitted. Every
+repository the session worked in counts as examined, and each examined-repository recommendation
+names its repository. Current need is verified only in the repository you invoke `retro` from; a
+remedy elsewhere is kept and its current need is stated as unverified. Sensitive values are minimized. A later implementation or follow-up must be requested separately
 through the appropriate existing workflow.
 
 **When to use:** After a build, investigation, or review exposed repeated navigation, instruction,
