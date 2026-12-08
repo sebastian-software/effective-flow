@@ -8,9 +8,9 @@ description: "Effective Flow — software engineering workflows as tools, invoke
 Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `{{FLOW}} <tool>` (version {{VERSION}}).
 
 This router skill is deliberately **thin**. It carries the tool catalog, the dispatch rule, and
-the minimal universal worker-resolution and leaf-handoff bootstrap under "Rules"; a tool's full,
-tool-specific instructions are loaded from `tools/<tool>.md` **only when needed**. This keeps the
-session lean and avoids token exhaustion from preloading all tools.
+the minimal universal worker-resolution and leaf-handoff bootstrap under "Rules", and the
+session-title checkpoints every tool run applies; a tool's full, tool-specific instructions are
+loaded from `tools/<tool>.md` **only when needed**. This keeps the session lean and avoids token exhaustion from preloading all tools.
 
 ## Invocation
 
@@ -18,8 +18,13 @@ session lean and avoids token exhaustion from preloading all tools.
 
 ## Dispatch rule
 
-1. **No or unknown `<tool>`:** Output the **grouped** tool list below for orientation so the user can choose the right tool, and do nothing else. Do not guess which tool might be meant.
-2. **Valid `<tool>`:** Read the file `tools/<tool>.md` in this skill directory and follow it verbatim. Pass the remaining arguments through to the tool unchanged. Do **not** read any further tool files in the process — only the one that corresponds to the invoked tool.
+1. **No `<tool>`, or rule 3 ends without a confirmed tool:** Output the **grouped** tool list below for orientation so the user can choose the right tool, and do nothing else. Do not guess which tool might be meant: rule 3 may propose one, never run it unconfirmed.
+2. **Valid `<tool>`:** the lowercased first argument, or the tool rule 3 confirmed, equals a canonical lowercase tool name `<name>`. Read the file `tools/<name>.md` in this skill directory, never the typed spelling, and follow it verbatim. Pass the remaining arguments through to the tool unchanged. Do **not** read any further tool files in the process — only the one that corresponds to the invoked tool. A first argument that lowercases to a deprecated alias follows the alias clause below under that lowercase name.
+3. **Unknown `<tool>`:** a first argument outside `^[A-Za-z0-9._-]{1,64}$` never enters the shell: rule 1. Otherwise run `node <skill-root>/scripts/tool-name-suggest.mjs suggest <<< '{"input":"<first argument>"}'` once and act on `data.outcome`:
+   - `exact`: rule 2 with `data.tool`, through the alias clause when `data.matchedName` names an alias.
+   - `suggestion`, shown as `{{FLOW}} <data.tool>`: with any `Run state:` line in the arguments, run nothing, output the suggestion as the rerun invocation for the unchanged original arguments, and stop. Otherwise ask once "Did you mean" the suggestion and end the turn. Only an unambiguous yes leads to rule 2 with `data.tool` and the original remaining arguments; any other reply leads to rule 1.
+   - `ambiguous`: one line `Close matches:` naming each `data.candidates` entry as `{{FLOW}} <name>`, then rule 1, asking nothing.
+   - `none`, an error or a failed call: rule 1.
 
 For the `apply` tool, its instructions may in turn load an appropriate **internal** file (`tools/apply-plan.md`, `tools/apply-review.md`, or `tools/apply-issues.md`), depending on the detected source. These internal files are not directly invocable via `{{FLOW}}`.
 
@@ -51,3 +56,9 @@ clarification instead of a guess.
 - Start each worker with zero inherited turns when supported, otherwise the smallest host-supported history, and give it a compact self-contained handoff: objective, relevant artifact paths, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. A worker returns missing essential context to the orchestrator instead of starting a child.
 - Every bundled helper call is one bare command, `node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'`, run from any directory: no `cd`, `&&`, `;` or pipe around it.
 - `review` presents local findings only as the `result.summary` of its `review write-report` call, also when it reviews a small diff inline. Two exceptions: the migration report of `shared/effective-flow-dir-migration.md` step 3 may precede it, and on `migration.failed: true` review presents only "N findings not persisted: `<code>`" with the severity counts plus that migration report, and no finding content, title or location.
+
+## Session title
+
+```include
+session-title-checkpoints
+```

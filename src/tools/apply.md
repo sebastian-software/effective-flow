@@ -1,7 +1,7 @@
 ---
 description: "Takes any apply source (plan file, review report, tracker issue or review epic), classifies it via the shared apply-source detection and delegates to the responsible skill {{SKILL:apply-plan}}, {{SKILL:apply-review}} or {{SKILL:apply-issues}}. Pure routing layer with no implementation of its own."
 catalogHint: "Starts implementation from a finished source (plan, issue or review finding)."
-contextBudget: 565
+contextBudget: 561
 ---
 
 # Effective Flow Apply
@@ -80,16 +80,6 @@ when: the resolved tracker target is the forge and stage B classification or the
 ```lazy-include
 tracker-target
 when: the resolved tracker target is `external`
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ## Workflow

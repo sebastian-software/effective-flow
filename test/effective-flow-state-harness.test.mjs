@@ -24,6 +24,7 @@ import {
   ALLOWLISTED_OPERATIONS,
   CONFIG_RESOLVE_ALLOWLISTED_OPERATIONS,
   CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS,
+  TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
   NEVER_ALLOWLISTED_OPERATIONS,
   REMOTE_TRACKER_EXCLUDED_OPERATIONS,
   REMOTE_TRACKER_READ_OPERATIONS,
@@ -374,12 +375,22 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
     operation: 'pr-read',
   });
   assert.deepEqual(helperRules(root).length, RULE_ENTRIES.length);
+  // The router's typo helper is written by `harness allow-rules` as exactly one `suggest` rule.
+  assert.ok(
+    helperRules(root).includes(`Bash(node ${root}/scripts/tool-name-suggest.mjs suggest *)`),
+  );
+  assert.deepEqual(parseHelperRule(helperRule(root, 'suggest', 'tool-name-suggest')), {
+    skillRoot: root,
+    script: 'tool-name-suggest',
+    operation: 'suggest',
+  });
   assert.equal(
     RULE_ENTRIES.length,
     ALLOWLISTED_OPERATIONS.length +
       CONFIG_RESOLVE_ALLOWLISTED_OPERATIONS.length +
       REMOTE_TRACKER_READ_OPERATIONS.length +
-      CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS.length,
+      CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS.length +
+      TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS.length,
   );
   const cases = {
     [`Bash(node ${root}/scripts/config-resolve.mjs resolve *)`]: null,
@@ -395,6 +406,9 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
     [`Bash(node ${root}/scripts/conflict-validation.mjs quick-marker-scan *)`]: null,
     [`Bash(node ${root}/scripts/conflict-validation.mjs quick-marker-write *)`]: 'not-allowlisted',
     [`Bash(node ${root}/scripts/conflict-validation.mjs *)`]: 'helper-wildcard',
+    [`Bash(node ${root}/scripts/tool-name-suggest.mjs suggest *)`]: null,
+    [`Bash(node ${root}/scripts/tool-name-suggest.mjs other *)`]: 'not-allowlisted',
+    [`Bash(node ${root}/scripts/tool-name-suggest.mjs *)`]: 'helper-wildcard',
   };
   for (const [rule, reason] of Object.entries(cases)) {
     assert.equal(widenedRuleReason(rule), reason, rule);
@@ -867,7 +881,7 @@ test('allow-rules accepts a sticky root-owned directory and refuses a sticky use
 // ---------------------------------------------------------------------------------------------
 // Settings merge
 
-// Invariant: the apply writes exactly the allowlisted rules of the four helpers (RULE_ENTRIES) and
+// Invariant: the apply writes exactly the allowlisted rules of the five helpers (RULE_ENTRIES) and
 // never one for `lock break`, `harness allow-rules`, a forge mutation or the local ledger write; it
 // creates a missing `.claude/` on apply only.
 test('apply writes exactly the allowlisted rules and creates .claude on apply only', async (t) => {

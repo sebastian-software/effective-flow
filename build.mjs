@@ -220,6 +220,8 @@ const RUNTIME_SCRIPT_FILES = [
   'setup-status-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
+  'tool-name-suggest.mjs',
+  'tool-name-suggest-core.mjs',
   'triage.mjs',
   'triage-core.mjs',
   'verification-evidence.mjs',
@@ -228,6 +230,9 @@ const RUNTIME_SCRIPT_FILES = [
 // Generated beside the runtime scripts in every target: the setup-status ownership projection.
 const SETUP_STATUS_PROJECTION_FILE = 'setup-status-owners.json';
 const MODEL_SELECTION_CONTRACT_FILE = 'model-selection-contract.json';
+// Generated beside the runtime scripts in every target: the router's candidate names, read by
+// tool-name-suggest-core.mjs. Its drift guard is the distribution smoke check.
+const ROUTER_TOOL_NAMES_FILE = 'router-tool-names.json';
 // The per-harness Fast probe outcome, copied byte for byte beside the runtime scripts of every
 // target and validated below against AGENT_PROFILE_MAPPINGS.fast.
 const FAST_HARNESS_QUALIFICATION_SRC = join(RUNTIME_SCRIPTS_DIR, FAST_HARNESS_QUALIFICATION_FILE);
@@ -2180,6 +2185,21 @@ try {
     writeFileSync(
       join(skillDir, 'scripts', SETUP_STATUS_PROJECTION_FILE),
       setupStatusProjectionJson,
+    );
+    // The exposed tools and alias -> replacement map the router's typo helper compares against.
+    writeFileSync(
+      join(skillDir, 'scripts', ROUTER_TOOL_NAMES_FILE),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          tools: EXPOSED_TOOLS,
+          aliases: Object.fromEntries(
+            DEPRECATED_TOOL_ALIASES.map(({ alias, replacement }) => [alias, replacement]),
+          ),
+        },
+        null,
+        2,
+      )}\n`,
     );
     // Project the validated build-owned policy; runtime selection never maintains another map.
     writeFileSync(

@@ -238,6 +238,15 @@ an implementing run republishes after its own question; public certificates are 
 Lower-confidence findings — credential assignments and absolute local paths — go into the question.
 A scan that fails to run or to answer also makes publication unavailable. Each finding is named by
 its class, field and line, never by the matched value, and "no findings" is stated explicitly.
+Before the question, an interactive `plan` formats the plan with the project's configured Markdown
+formatter. Your project and host instructions choose the formatter and how it runs; when no usable
+environment exists and exactly one documented setup path does, `plan` sets the tooling up itself,
+within 10 minutes for setup and 2 minutes for the formatter, and never through a tracked file,
+lockfile or configuration. If formatting cannot run, the blocker is shown and the question ends
+with `Formatting outstanding: <blocker>`, so answering **Publish** is your explicit decision to
+publish the plan unformatted. If the run changes any other file unexpectedly, `plan` stops and
+publishes nothing.
+
 Answering **Publish** acknowledges every listed lower-confidence finding; **Keep local**, or no
 answer, publishes nothing.
 

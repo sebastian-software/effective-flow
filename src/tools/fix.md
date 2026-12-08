@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the bugfix workflow: investigation, reproduction, gap analysis, diagnosis validation, routed minimal fix, regression tests, validation and completion."
 catalogHint: "Fixes a specific bug with a minimal, regression-guarded intervention."
-contextBudget: 647
+contextBudget: 643
 ---
 
 # Effective Flow Fix
@@ -57,16 +57,6 @@ when: an affected file or domain must be classified into a routing bucket
 ```lazy-include
 config-migration
 when: the Effective Flow configuration is first read or a legacy config is migrated
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```include

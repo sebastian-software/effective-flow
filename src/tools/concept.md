@@ -1,7 +1,7 @@
 ---
 description: "Creates a complete but deliberately shallow concept for a new application or program in docs/concept/: problem, target users, use cases, first-version scope, non-goals and a coarse technical direction — without code and without a work breakdown. Offers the deep concept review that elaborates the concept and records the first planning steps."
 catalogHint: "Creates the concept for a new application – complete, but still on the surface."
-contextBudget: 430
+contextBudget: 426
 ---
 
 # Effective Flow Concept
@@ -55,16 +55,6 @@ when: a hidden-mode concept write targets a path below `.effective-flow/`
 ```lazy-include
 concept-contract
 when: a concept artifact's directory, file name, status, or sections are resolved or written
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```lazy-include

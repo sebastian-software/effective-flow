@@ -1,7 +1,7 @@
 ---
 description: "Encapsulates a pure analysis phase for bug and behavior investigation: diagnostically clarifies the root cause or why something behaves the way it does, produces a diagnosis report under .effective-flow/investigation/ and no code. Ends with exactly one follow-up recommendation and routes to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}} – or concludes with \"no bug, intended behavior\" or \"product decision needed\"."
 catalogHint: "Finds the cause of a bug or surprising behavior – pure analysis, no code."
-contextBudget: 544
+contextBudget: 540
 ---
 
 # Effective Flow Investigate
@@ -67,16 +67,6 @@ when: this analysis/review belongs to an outcome-directed continuation, prior hi
 
 ```include
 effective-flow-dir-migration
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ## Recommended skills
