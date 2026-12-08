@@ -20,7 +20,8 @@
 // records of deferred gates (`command-run eligibility`, `command-run register`, `command-run
 // attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`,
 // `command-run prune`)
-// in `effective-flow-state-command-run-core.mjs`; each imports this module and is loaded on first
+// in `effective-flow-state-command-run-core.mjs`, and the cleanup view of the background wake
+// result files (`pr-wake list`, `pr-wake prune`) in `effective-flow-state-pr-wake-core.mjs`; each imports this module and is loaded on first
 // use.
 //
 // A lock is named by a closed enum and mapped to a fixed path; no path comes from the caller:
@@ -136,6 +137,8 @@ export const STATE_OPERATIONS = Object.freeze([
   'command-run show',
   'command-run list',
   'command-run prune',
+  'pr-wake list',
+  'pr-wake prune',
 ]);
 
 // Whether `harness allow-rules` writes an allow rule for an operation. Every entry of
@@ -210,6 +213,10 @@ export const STATE_OPERATION_CLASSES = Object.freeze({
   'command-run show': 'allowlisted',
   'command-run list': 'allowlisted',
   'command-run prune': 'not-allowlisted',
+  // The background wake result files: `list` only reads them and the wisdom files that name them;
+  // `prune` removes the files no wisdom file names and stays a confirmed cleanup step.
+  'pr-wake list': 'allowlisted',
+  'pr-wake prune': 'not-allowlisted',
 });
 
 export const LOCK_NAMES = Object.freeze(['memory', 'iterate-commit', 'apply-review-commit']);
@@ -471,6 +478,8 @@ export const OPERATION_KEYS = Object.freeze({
   'presence list': Object.freeze(['cwd', 'sessionId']),
   'presence release': Object.freeze(['cwd', 'sessionId', 'token']),
   'presence prune': Object.freeze(['cwd', 'sessionIds']),
+  'pr-wake list': Object.freeze(['cwd']),
+  'pr-wake prune': Object.freeze(['cwd', 'waitIds']),
   'planning-claim key': Object.freeze(['target', 'issue']),
   'planning-claim acquire': Object.freeze([
     'cwd',
@@ -1341,8 +1350,8 @@ async function decideBreak(context, lock, paths, tombstone, expected) {
   return removeThroughTombstone(context, lock, paths, observed, tombstone);
 }
 
-// The memory, harness, commit, review, worktree, recovery, presence, planning-claim and command-run
-// operations live in their own
+// The memory, harness, commit, review, worktree, recovery, presence, planning-claim, command-run
+// and pr-wake operations live in their own
 // modules, which import this one. They are loaded on first use through literal specifiers, so the
 // import graph stays acyclic, a lock call never loads them, and the build's dependency scan still
 // sees all of them.
@@ -1355,6 +1364,7 @@ const loadRecovery = () => import('./effective-flow-state-recovery-core.mjs');
 const loadPresence = () => import('./effective-flow-state-presence-core.mjs');
 const loadPlanningClaim = () => import('./effective-flow-state-planning-claim-core.mjs');
 const loadCommandRun = () => import('./effective-flow-state-command-run-core.mjs');
+const loadPrWake = () => import('./effective-flow-state-pr-wake-core.mjs');
 
 const HANDLERS = Object.freeze({
   'lock acquire': acquireLock,
@@ -1417,6 +1427,8 @@ const HANDLERS = Object.freeze({
   'command-run show': async (input, deps) => (await loadCommandRun()).commandRunShow(input, deps),
   'command-run list': async (input, deps) => (await loadCommandRun()).commandRunList(input, deps),
   'command-run prune': async (input, deps) => (await loadCommandRun()).commandRunPrune(input, deps),
+  'pr-wake list': async (input, deps) => (await loadPrWake()).prWakeList(input, deps),
+  'pr-wake prune': async (input, deps) => (await loadPrWake()).prWakePrune(input, deps),
 });
 
 // Runs one operation and returns its envelope; never throws. `deps.runner` is the injected process

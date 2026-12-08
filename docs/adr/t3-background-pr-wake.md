@@ -1,0 +1,93 @@
+# T3 background pull-request wake
+
+**Status:** Active
+
+## Context
+
+On T3 Code every pull-request wait belongs to the host: `merge-gate` and `iterate` call
+`watch_pull_request`, end the turn and are woken by pull-request events. Some T3 installations
+reject that call, so the run had no sanctioned wait at all and ended with a report that named the
+re-entry command. Polling loops, `sleep`, `gh --watch` and Monitor were never a substitute: a model
+turn is the wrong place to wait, and a sub-agent is not reliably woken by background work it
+started (see [top-level gate runs](top-level-gate-runs.md)).
+
+The host does offer one bounded wait for work that ends on its own, `t3_background_wait` on the
+owning thread, and the remote-tracker helper can wait inside its own process. What was missing was a
+pull-request wait built from them that stays inside the existing round, unchanged-wake and
+`mergeGate.maxRounds` bounds.
+
+## Decision
+
+The owning top-level thread probes the host watch once per run and picks the run's wait transport.
+The delegated `merge-gate` run and any sub-agent never probe, watch or start a wake.
+
+- **Probe once.** One `watch_pull_request` call, at the point each tool section names (Phase 0 of
+  `merge-gate` after its link call, Phase 1.5 of `iterate` once a reviewer counts as running). An
+  accepted call sets the transport `host-watch` and is the run's watch. A rejected call or an
+  unloadable tool sets `background-wake`. The transport is recorded in the wisdom file and passed
+  to delegated runs as `Wait transport:`; a run without the line uses `host-watch`.
+- **Host watch moves to the probe.** Under `host-watch` the no-time-bound suspension, the wake
+  gate and the no-wake stop keep their rules, but the watch now starts at the probe (Phase 0 of
+  `merge-gate`, Phase 1.5 of `iterate`), also in runs that never suspend, so every such run
+  unwatches before its final report. A wake that arrives before any suspension re-dispatches
+  nothing. An `iterate` run that answers the wait question with `Proceed`, or hands back, may watch
+  and then unwatch without ever suspending.
+- **Helper-owned bounded wake.** Under `background-wake` the helper operation `pr-wake-wait` waits
+  inside the helper, never in the model. A foreground `snapshotOnly` call right after the fresh
+  read that decided the suspension yields the baseline fingerprint; the owning thread then starts
+  the wait as a host background command under the host's maximum background timeout, after
+  recording its wait id and result path in the wait record, and awaits it (`t3_background_wait` for a Claude driver,
+  T3's notification run for Codex). The helper returns when the fingerprint differs from the
+  baseline or its timeout elapses, and writes the result to
+  `<RUNTIME_STATE_ROOT>/.effective-flow/pr-wake/<wait-id>.json`, no-clobber and capped at 64 KiB,
+  through the runtime-state guard. The command's output is never parsed.
+- **The owning top-level thread is the only waiter.** Only it starts, awaits and stops the
+  command. A completion counts only when its wait id, path, pull-request number and baseline match
+  the current unconsumed wait record; every other one is ignored like a foreign wake.
+- **Fingerprint scope.** Pull-request state, head, base, the resolved conflict state (only
+  `MERGEABLE` or `CONFLICTING`), pending check names, completed check conclusions, review ids and
+  states, and comment and review-comment ids. A mergeable value the provider computes only after
+  the baseline, unresolved to `MERGEABLE`, wakes nobody; a `CONFLICTING` value stays strict. A head
+  that never settles across three confirmation reads fails the call with `HEAD_MOVED`. Any other
+  change wakes the run; a wake whose only change, compared against the per-check statuses and
+  conclusions the wait record keeps, is the completion of a check outside the recorded pending set
+  and no pending bot's configured check is neutral and re-suspends in the same round without
+  consuming one. A timeout wake is never neutral.
+- **Per-kind timeouts under a 90-minute ceiling.** A `checks` wait uses
+  `mergeGate.checkWaitMinutes`, a `bot` wait and `iterate`'s reviewer wait use
+  `mergeGate.botWaitMinutes`; the default interval is 45 seconds. The helper clamps any timeout to
+  90 minutes. A timed-out wake is an ordinary wake classified from fresh reads, and the existing
+  cap of three consecutive unchanged wakes ends the run, so a wait that never progresses ends after
+  about three timeouts.
+- **Fail closed.** A result with `ok: false`, or a missing, empty or unparseable result file, ends
+  the run with a report naming the error code. There is no fallback to a shorter wait or a poll.
+  Every ending other than a suspension stops the running task and clears its wait (`unwatch`
+  semantics for the wake); a suspension leaves the result file for the resume.
+- **Digests only.** The fingerprint and the result file carry digests, ids and states, never
+  comment bodies, check output or paths from the pull request. The resumed run consumes its file
+  only through the local helper operation `pr-wake-result`, which validates the record against the
+  wait id, pull-request number and baseline and removes the file only on a match; it never deletes
+  one in prose. `cleanup` lists `pr-wake/` result files through `pr-wake list` and, after
+  confirmation, removes those no wisdom file names through `pr-wake prune`.
+
+## Consequences
+
+- A T3 installation that rejects `watch_pull_request` gets a bounded, resumable wait instead of an
+  immediate report-and-stop. The prompt cost is one transport paragraph in `host-pr-watch` plus a
+  line each in the `merge-gate` delegated run and `cleanup`; `pr-wake-wait`, `pr-wake-result` and
+  `pr-wake list` join the helpers' allowlisted operations, while `pr-wake prune` stays a confirmed
+  cleanup step.
+- **Forgejo conflict limitation.** Forgejo reports `mergeable=false` for a conflict and for other
+  non-mergeable causes alike, so the fingerprint does not resolve a conflict there and a conflict
+  that arises or resolves during the wait does not wake the run by itself. The wait still ends on its timeout, and the
+  fresh read after that timeout sees the conflict. GitHub resolves the state and wakes.
+- Unlike `host-watch`, every check completion wakes the run, required or not. The neutral-wake
+  rule keeps those wakes from consuming rounds.
+- A wake result file whose run ended before consuming it stays on disk until a confirmed `cleanup`
+  run removes it: it is orphaned once no wisdom file names its wait id, the proof the pilot gate
+  observations use, and age never decides.
+- Acceptance of the active path on a real T3 installation that rejects the watch is recorded in a
+  post-release run, as for other host-specific paths; this change is proven by unit and contract
+  tests. Coordination between runs is unchanged
+  ([merge gate coordination](merge-gate-coordination.md)), and the owning-thread-only wait follows
+  [top-level gate runs](top-level-gate-runs.md).

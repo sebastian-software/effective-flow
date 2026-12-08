@@ -51,7 +51,8 @@ In this order, before any other write:
    everything before it, any other `;` included, is the path. `Resumed wait:` is accepted only
    together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,
    whose answer the digest rule of "Answers and returns" consumes or discards; it never sets
-   `report` mode itself.
+   `report` mode itself. `Wait transport:` accepts `host-watch` or `background-wake`, only together
+   with `Host: t3-code`; without the line the run uses `host-watch`.
    Optional `Progress context:` is the sole additional line: read `shared/subagent-progress.md`
    on demand and validate it before any authority-bearing work; missing context is valid legacy
    input with progress disabled. Unknown/malformed/duplicate/injected context returns
@@ -1210,7 +1211,7 @@ round** like any other, and so does the return into Phase 3. When the counter re
 merge.
 
 On the T3 path of `host-pr-watch`, a resume consumes rounds as that fragment's "Resume" states; its
-same-round re-suspensions for a progress or unchanged wake, and the one after an early Phase 3
+same-round re-suspensions for a progress, neutral or unchanged wake, and the one after an early Phase 3
 without head movement (`## Early entry`), are the exceptions to this section.
 
 **Repair attempts are accounted separately and change nothing above.** A repair attempt is a

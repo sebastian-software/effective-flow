@@ -93,6 +93,7 @@ import {
 } from '../src/scripts/remote-tracker-ledger-core.mjs';
 import { sanitizeField } from '../src/scripts/autopilot-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import { WAKE_WAIT_MAX_MINUTES } from '../src/scripts/remote-tracker-shared-core.mjs';
 
 const githubRepository = {
   host: 'github.com',
@@ -21300,4 +21301,668 @@ test('extractPlanAcceptanceCriteria: the default call keeps exactly the acceptan
   assert.deepEqual(detailed.criteria, plain.criteria);
   assert.equal(detailed.details.length, 2);
   assert.deepEqual(extractPlanAcceptanceCriteria(text, undefined, { details: false }), plain);
+});
+
+// `pr-wake-wait` fixtures: one route-keyed runner per provider, so the tests do not pin the order or
+// number of provider reads the operation makes, only the pull request state it observes. `state`
+// is mutated between calls to model a pull request that changes while the wait runs.
+function wakeFixtureState(overrides = {}) {
+  return {
+    head: verifiedHead,
+    prState: 'open',
+    checks: [{ name: 'unit', status: 'IN_PROGRESS', conclusion: null }],
+    reviews: [],
+    comments: [],
+    ...overrides,
+  };
+}
+
+// `state.mergeable` is provider-neutral (`MERGEABLE`, `CONFLICTING`, `UNKNOWN`); `state.fail`
+// names a read (`reviews`) that answers with a provider failure, and `state.truncate` makes the
+// provider state more items than it returned. Git calls of the runtime-state guard run for real.
+function githubWakeRunner(state) {
+  return async (plan) => {
+    if (plan.executable === 'git') return realGitRunner(plan);
+    const text = `${plan.args.join(' ')} ${plan.stdin ?? ''}`;
+    if (plan.args.includes('graphql') && !/reviews|comments/i.test(plan.stdin ?? '')) {
+      return {
+        status: 0,
+        stderr: '',
+        stdout: prStatusStdout(state.head, {
+          state: state.prState.toUpperCase(),
+          ...(state.mergeable === undefined ? {} : { mergeable: state.mergeable }),
+          ...(state.truncate ? { totalCount: state.checks.length + 5 } : {}),
+          statusCheckRollup: state.checks.map((check) => ({
+            __typename: 'CheckRun',
+            detailsUrl: '',
+            ...check,
+          })),
+        }),
+      };
+    }
+    if (/reviews/.test(text)) {
+      if (state.fail === 'reviews') return { status: 1, stderr: 'HTTP 502', stdout: '' };
+      return { status: 0, stderr: '', stdout: JSON.stringify(state.reviews) };
+    }
+    if (/pulls\/12\/comments/.test(text))
+      return { status: 0, stderr: '', stdout: JSON.stringify(state.reviewComments ?? []) };
+    if (/comments/.test(text))
+      return { status: 0, stderr: '', stdout: JSON.stringify(state.comments) };
+    return { status: 0, stderr: '', stdout: '[]' };
+  };
+}
+
+function forgejoWakeRunner(state) {
+  // Forgejo states a conflict and a value it has not computed yet alike, as a non-true field.
+  const mergeable = { MERGEABLE: true, CONFLICTING: false, UNKNOWN: null };
+  return async (plan) => {
+    if (plan.executable === 'git') return realGitRunner(plan);
+    const path = String(plan.args[1] ?? '');
+    // A paged list ends with an empty page.
+    if (/[?&]page=([2-9]|\d\d)/.test(path)) return teaApiResult(200, []);
+    if (/\/status/.test(path)) {
+      return teaApiResult(200, {
+        state: 'pending',
+        sha: state.head,
+        statuses: state.checks.map((check) => ({
+          context: check.name,
+          status: check.conclusion ? String(check.conclusion).toLowerCase() : 'pending',
+          created_at: '2026-10-19T10:00:00Z',
+        })),
+      });
+    }
+    if (/git\/commits|\/commits\//.test(path)) return teaApiResult(200, forgejoGitCommit());
+    if (/reviews\/\d+\/comments/.test(path)) return teaApiResult(200, state.reviewComments ?? []);
+    if (/reviews/.test(path)) {
+      if (state.fail === 'reviews') return teaApiResult(500, { message: 'unavailable' });
+      return teaApiResult(200, state.reviews);
+    }
+    if (/comments/.test(path)) {
+      return teaApiResult(
+        200,
+        state.comments,
+        state.truncate ? { 'X-Total-Count': String(state.comments.length + 5) } : {},
+      );
+    }
+    if (/pulls\/12$/.test(path)) {
+      return teaApiResult(
+        200,
+        forgejoPull({
+          head: { sha: state.head, ref: 'topic' },
+          state: state.prState,
+          ...(state.mergeable === undefined ? {} : { mergeable: mergeable[state.mergeable] }),
+        }),
+      );
+    }
+    return teaApiResult(200, []);
+  };
+}
+
+const wakeProviders = [
+  { name: 'GitHub', repository: gateRepository, makeRunner: githubWakeRunner, options: {} },
+  {
+    name: 'Forgejo',
+    repository: forgejoRepository,
+    makeRunner: forgejoWakeRunner,
+    options: { probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } } },
+  },
+];
+
+async function wakeSnapshot(provider, state) {
+  return executeOperation(
+    'pr-wake-wait',
+    { repository: provider.repository, number: 12, payload: { snapshotOnly: true } },
+    { runner: provider.makeRunner(state), skipProbe: true, ...provider.options },
+  );
+}
+
+for (const provider of wakeProviders) {
+  test(`pr-wake-wait snapshotOnly returns a stable string fingerprint on ${provider.name}`, async () => {
+    const state = wakeFixtureState();
+    const first = await wakeSnapshot(provider, state);
+    assert.equal(first.ok, true, JSON.stringify(first.error));
+    assert.equal(typeof first.data.result.fingerprint, 'string');
+    assert.notEqual(first.data.result.fingerprint, '');
+    const second = await wakeSnapshot(provider, state);
+    assert.equal(second.data.result.fingerprint, first.data.result.fingerprint);
+  });
+
+  test(`pr-wake-wait fingerprint ignores a queued to in-progress check transition but not a completion on ${provider.name}`, async () => {
+    const queued = wakeFixtureState({
+      checks: [{ name: 'unit', status: 'QUEUED', conclusion: null }],
+    });
+    const running = wakeFixtureState({
+      checks: [{ name: 'unit', status: 'IN_PROGRESS', conclusion: null }],
+    });
+    const done = wakeFixtureState({
+      checks: [{ name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    });
+    const fingerprints = [];
+    for (const state of [queued, running, done]) {
+      const envelope = await wakeSnapshot(provider, state);
+      assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+      fingerprints.push(envelope.data.result.fingerprint);
+    }
+    assert.equal(fingerprints[0], fingerprints[1], 'non-terminal transitions must not wake');
+    assert.notEqual(fingerprints[1], fingerprints[2], 'a check completion must change it');
+  });
+
+  test(`pr-wake-wait returns at once with changed true when the baseline differs on ${provider.name}`, async () => {
+    const state = wakeFixtureState();
+    const envelope = await executeOperation(
+      'pr-wake-wait',
+      {
+        repository: provider.repository,
+        number: 12,
+        payload: { baseline: 'f'.repeat(64), timeoutMinutes: 1, intervalSeconds: 45 },
+      },
+      {
+        runner: provider.makeRunner(state),
+        skipProbe: true,
+        clock: () => 0,
+        sleeper: async () => assert.fail('a differing baseline must return without sleeping'),
+        ...provider.options,
+      },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result.changed, true);
+    assert.equal(typeof envelope.data.result.fingerprint, 'string');
+  });
+}
+
+// A wait whose clock advances only by the sleeper, so the deadline is reached deterministically.
+// `onSleep` may change the state between polls.
+async function wakeWait(provider, state, payload, { onSleep, input = {} } = {}) {
+  const clock = { now: 0, sleeps: [] };
+  const envelope = await executeOperation(
+    'pr-wake-wait',
+    { repository: provider.repository, number: 12, payload, ...input },
+    {
+      runner: provider.makeRunner(state),
+      skipProbe: true,
+      clock: () => clock.now,
+      sleeper: async (durationMs) => {
+        clock.sleeps.push(durationMs);
+        clock.now += durationMs;
+        onSleep?.(clock.sleeps.length);
+      },
+      ...provider.options,
+    },
+  );
+  return { envelope, clock };
+}
+
+async function wakeFingerprint(provider, state) {
+  const envelope = await wakeSnapshot(provider, state);
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  return envelope.data.result.fingerprint;
+}
+
+for (const provider of wakeProviders) {
+  // Invariant: every state change a wake rule classifies changes the fingerprint.
+  test(`pr-wake-wait fingerprint changes for each classified change on ${provider.name}`, async () => {
+    const base = wakeFixtureState({ mergeable: 'CONFLICTING' });
+    const baseline = await wakeFingerprint(provider, base);
+    const changes = {
+      head: { head: movedHead },
+      'check completion': {
+        checks: [{ name: 'unit', status: 'COMPLETED', conclusion: 'FAILURE' }],
+      },
+      review: {
+        reviews: [{ id: 7, state: 'COMMENTED', user: { login: 'reviewer' }, body: 'x' }],
+      },
+      comment: { comments: [{ id: 9, body: 'x', user: { login: 'someone' } }] },
+      // Only GitHub resolves a conflict; Forgejo's `false` is no conflict state (see below).
+      ...(provider.name === 'GitHub' ? { 'resolved conflict': { mergeable: 'MERGEABLE' } } : {}),
+      'PR state': { prState: 'closed' },
+    };
+    for (const [label, override] of Object.entries(changes)) {
+      const changed = await wakeFingerprint(provider, { ...base, ...override });
+      assert.notEqual(changed, baseline, `${label} must change the fingerprint`);
+    }
+  });
+
+  // Invariant: a mergeable value the provider has not resolved yet never wakes the wait.
+  test(`pr-wake-wait treats an unresolved mergeable value as unchanged on ${provider.name}`, async () => {
+    const baseline = await wakeFingerprint(provider, wakeFixtureState({ mergeable: 'MERGEABLE' }));
+    const { envelope } = await wakeWait(provider, wakeFixtureState({ mergeable: 'UNKNOWN' }), {
+      baseline,
+      timeoutMinutes: 1,
+    });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result.changed, false);
+    assert.equal(envelope.data.result.timedOut, true);
+  });
+
+  // Invariant: a baseline taken while the mergeable value was unresolved does not wake when the
+  // provider later computes it as mergeable.
+  test(`pr-wake-wait does not wake when an unresolved baseline resolves to mergeable on ${provider.name}`, async () => {
+    const baseline = await wakeFingerprint(provider, wakeFixtureState({ mergeable: 'UNKNOWN' }));
+    const { envelope } = await wakeWait(provider, wakeFixtureState({ mergeable: 'MERGEABLE' }), {
+      baseline,
+      timeoutMinutes: 1,
+    });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result.changed, false);
+    assert.equal(envelope.data.result.timedOut, true);
+  });
+
+  // Invariant: an unchanged pull request ends the wait at its deadline with a normal timeout
+  // result, polling at the 45-second default interval.
+  test(`pr-wake-wait times out at the deadline with the default interval on ${provider.name}`, async () => {
+    const state = wakeFixtureState();
+    const baseline = await wakeFingerprint(provider, state);
+    const { envelope, clock } = await wakeWait(provider, state, { baseline, timeoutMinutes: 2 });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.deepEqual(
+      {
+        changed: envelope.data.result.changed,
+        timedOut: envelope.data.result.timedOut,
+        fingerprint: envelope.data.result.fingerprint,
+        headSha: envelope.data.result.headSha,
+      },
+      { changed: false, timedOut: true, fingerprint: baseline, headSha: verifiedHead },
+    );
+    assert.equal(clock.now, 2 * 60_000);
+    assert.deepEqual(clock.sleeps, [45_000, 45_000, 30_000]);
+  });
+
+  // Invariant: the helper owns the ceiling; a longer request is clamped to 90 minutes, not refused.
+  test(`pr-wake-wait clamps the timeout to WAKE_WAIT_MAX_MINUTES on ${provider.name}`, async () => {
+    const state = wakeFixtureState();
+    const baseline = await wakeFingerprint(provider, state);
+    const { envelope, clock } = await wakeWait(provider, state, {
+      baseline,
+      timeoutMinutes: 500,
+      intervalSeconds: 600,
+    });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result.timedOut, true);
+    assert.equal(envelope.data.result.timeoutMinutes, WAKE_WAIT_MAX_MINUTES);
+    assert.equal(clock.now, WAKE_WAIT_MAX_MINUTES * 60_000);
+  });
+
+  // Invariant: a change that arrives during the wait ends it with the fresh fingerprint.
+  test(`pr-wake-wait wakes on a review that arrives during the wait on ${provider.name}`, async () => {
+    const state = wakeFixtureState();
+    const baseline = await wakeFingerprint(provider, state);
+    const { envelope, clock } = await wakeWait(
+      provider,
+      state,
+      { baseline, timeoutMinutes: 20 },
+      {
+        onSleep: (count) => {
+          if (count === 2) {
+            state.reviews = [{ id: 7, state: 'APPROVED', user: { login: 'reviewer' }, body: '' }];
+          }
+        },
+      },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result.changed, true);
+    assert.equal(envelope.data.result.timedOut, false);
+    assert.notEqual(envelope.data.result.fingerprint, baseline);
+    assert.equal(clock.sleeps.length, 2);
+  });
+
+  // Invariant: a truncated list or a failed read fails the call closed instead of waiting blind.
+  test(`pr-wake-wait fails closed on truncation and on a failed read on ${provider.name}`, async () => {
+    for (const override of [{ truncate: true }, { fail: 'reviews' }]) {
+      const snapshot = await wakeSnapshot(provider, wakeFixtureState(override));
+      assert.equal(snapshot.ok, false, JSON.stringify(override));
+      const { envelope } = await wakeWait(provider, wakeFixtureState(override), {
+        baseline: 'f'.repeat(64),
+      });
+      assert.equal(envelope.ok, false, JSON.stringify(override));
+    }
+  });
+
+  // Invariant: the wake wait is a read; the core refuses `--apply` before any provider call.
+  test(`pr-wake-wait rejects --apply on ${provider.name}`, async () => {
+    const envelope = await executeOperation(
+      'pr-wake-wait',
+      { repository: provider.repository, number: 12, payload: { snapshotOnly: true } },
+      {
+        apply: true,
+        skipProbe: true,
+        runner: async () => assert.fail('an applied wake wait must not reach the provider'),
+      },
+    );
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  });
+
+  // Invariant: the persisted result is written no-clobber below `pr-wake/` and carries digests,
+  // ids, the head SHA and flags only, never comment, review or check-output text.
+  test(`pr-wake-wait writes its result file no-clobber without body text on ${provider.name}`, async () => {
+    const root = accStateRepository();
+    const resultPath = join(root, '.effective-flow', 'pr-wake', 'wait-1.json');
+    const state = wakeFixtureState({
+      checks: [
+        { name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS', summary: 'SECRET-CHECK' },
+      ],
+      reviews: [
+        {
+          id: 7,
+          state: 'COMMENTED',
+          user: { login: 'reviewer' },
+          body: 'SECRET-REVIEW',
+          comments_count: 1,
+        },
+      ],
+      comments: [{ id: 9, body: 'SECRET-COMMENT', user: { login: 'someone' } }],
+      reviewComments: [{ id: 11, body: 'SECRET-INLINE', user: { login: 'reviewer' } }],
+    });
+    const { envelope } = await wakeWait(
+      provider,
+      state,
+      { baseline: 'f'.repeat(64), resultPath },
+      { input: { cwd: root } },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result.waitId, 'wait-1');
+    const text = readFileSync(resultPath, 'utf8');
+    assert.doesNotMatch(text, /SECRET|reviewer|someone|unit/);
+    const record = JSON.parse(text);
+    assert.deepEqual(record, {
+      ok: true,
+      operation: 'pr-wake-wait',
+      waitId: 'wait-1',
+      number: 12,
+      baseline: 'f'.repeat(64),
+      provider: provider.repository.provider,
+      result: {
+        fingerprint: envelope.data.result.fingerprint,
+        changed: true,
+        timedOut: false,
+        headSha: verifiedHead,
+      },
+    });
+    const again = await wakeWait(
+      provider,
+      state,
+      { baseline: 'f'.repeat(64), resultPath },
+      { input: { cwd: root } },
+    );
+    assert.equal(again.envelope.ok, false);
+    assert.equal(again.envelope.error.code, 'COLLISION');
+    assert.equal(readFileSync(resultPath, 'utf8'), text);
+  });
+
+  // Invariant: a failed wait persists its error code alone, so the caller fails closed.
+  test(`pr-wake-wait persists a failure as its error code only on ${provider.name}`, async () => {
+    const root = accStateRepository();
+    const resultPath = join(root, '.effective-flow', 'pr-wake', 'wait-2.json');
+    const { envelope } = await wakeWait(
+      provider,
+      wakeFixtureState({ fail: 'reviews' }),
+      { baseline: 'f'.repeat(64), resultPath },
+      { input: { cwd: root } },
+    );
+    assert.equal(envelope.ok, false);
+    const record = JSON.parse(readFileSync(resultPath, 'utf8'));
+    assert.deepEqual(record, {
+      ok: false,
+      operation: 'pr-wake-wait',
+      waitId: 'wait-2',
+      number: 12,
+      baseline: 'f'.repeat(64),
+      error: { code: envelope.error.code },
+    });
+  });
+
+  // Invariant: a result path outside `.effective-flow/pr-wake/` is refused before any provider read.
+  test(`pr-wake-wait rejects a resultPath outside pr-wake on ${provider.name}`, async () => {
+    const root = accStateRepository();
+    for (const resultPath of [
+      join(root, '.effective-flow', 'other', 'wait-1.json'),
+      join(root, '.effective-flow', 'pr-wake', '..', 'wait-1.json'),
+      join(root, '.effective-flow', 'pr-wake', 'Wait 1.json'),
+      join(root, 'pr-wake', 'wait-1.json'),
+      'relative/.effective-flow/pr-wake/wait-1.json',
+    ]) {
+      const envelope = await executeOperation(
+        'pr-wake-wait',
+        {
+          repository: provider.repository,
+          number: 12,
+          payload: { baseline: 'f'.repeat(64), resultPath },
+        },
+        {
+          skipProbe: true,
+          runner: async () => assert.fail(`${resultPath} must be refused before any call`),
+        },
+      );
+      assert.equal(envelope.ok, false, resultPath);
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD', resultPath);
+    }
+    assert.equal(existsSync(join(root, '.effective-flow')), false);
+  });
+
+  // Invariant: the resumed run consumes its own result file only through `pr-wake-result`, which
+  // returns the persisted digest and removes the file only when wait id, number and baseline match.
+  test(`pr-wake-result consumes a matching wake result and removes it on ${provider.name}`, async () => {
+    const root = accStateRepository();
+    const resultPath = join(root, '.effective-flow', 'pr-wake', 'wait-3.json');
+    const baseline = 'f'.repeat(64);
+    const { envelope: waited } = await wakeWait(
+      provider,
+      wakeFixtureState(),
+      { baseline, resultPath },
+      { input: { cwd: root } },
+    );
+    assert.equal(waited.ok, true, JSON.stringify(waited.error));
+    const consume = (payload, number = 12) =>
+      executeOperation(
+        'pr-wake-result',
+        { cwd: root, number, payload: { resultPath, baseline, ...payload } },
+        { runner: realGitRunner },
+      );
+    const foreign = await consume({ baseline: 'e'.repeat(64) });
+    assert.equal(foreign.ok, true, JSON.stringify(foreign.error));
+    assert.deepEqual([foreign.data.status, foreign.data.reason], ['mismatch', 'wait-record']);
+    assert.equal(existsSync(resultPath), true, 'a mismatched file stays for cleanup');
+    const wrongNumber = await consume({}, 13);
+    assert.deepEqual(
+      [wrongNumber.data.status, wrongNumber.data.reason],
+      ['mismatch', 'wait-record'],
+    );
+    assert.equal(existsSync(resultPath), true, 'a file of another pull request stays for cleanup');
+    const consumed = await consume({});
+    assert.equal(consumed.ok, true, JSON.stringify(consumed.error));
+    assert.deepEqual(
+      { status: consumed.data.status, ok: consumed.data.ok, waitId: consumed.data.waitId },
+      { status: 'consumed', ok: true, waitId: 'wait-3' },
+    );
+    assert.equal(consumed.data.result.fingerprint, waited.data.result.fingerprint);
+    assert.equal(existsSync(resultPath), false, 'a consumed file is removed');
+    assert.equal((await consume({})).data.status, 'missing');
+  });
+}
+
+// Invariant: a result file that is not a record `pr-wake-wait` writes is reported `unparseable`
+// and kept, so the caller stops instead of classifying a forged or truncated wake.
+test('pr-wake-result reports an empty, malformed or foreign-shaped file as unparseable and keeps it', async () => {
+  const root = accStateRepository();
+  const directory = join(root, '.effective-flow', 'pr-wake');
+  mkdirSync(directory, { recursive: true });
+  const baseline = 'f'.repeat(64);
+  const cases = {
+    empty: '',
+    'invalid-json': '{',
+    keys: JSON.stringify({ ok: true, operation: 'pr-wake-wait', waitId: 'w4', number: 12 }),
+  };
+  for (const [reason, content] of Object.entries(cases)) {
+    const resultPath = join(directory, 'w4.json');
+    writeFileSync(resultPath, content);
+    const envelope = await executeOperation(
+      'pr-wake-result',
+      { cwd: root, number: 12, payload: { resultPath, baseline } },
+      { runner: realGitRunner },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.deepEqual([envelope.data.status, envelope.data.reason], ['unparseable', reason]);
+    assert.equal(existsSync(resultPath), true, reason);
+  }
+});
+
+// Invariant (GitHub, the provider that states a conflict): a resolved conflict and a conflict that
+// appears after an unresolved baseline both wake; only an unresolved-to-mergeable change does not.
+test('pr-wake-wait wakes on a conflict that appears or resolves on GitHub', async () => {
+  const github = wakeProviders[0];
+  for (const [from, to] of [
+    ['CONFLICTING', 'MERGEABLE'],
+    ['UNKNOWN', 'CONFLICTING'],
+    ['MERGEABLE', 'CONFLICTING'],
+  ]) {
+    const baseline = await wakeFingerprint(github, wakeFixtureState({ mergeable: from }));
+    const { envelope } = await wakeWait(github, wakeFixtureState({ mergeable: to }), {
+      baseline,
+      timeoutMinutes: 1,
+    });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result.changed, true, `${from} -> ${to}`);
+  }
+});
+
+// Invariant: a head the confirmation read never confirms fails the wait closed with `HEAD_MOVED`
+// after the bounded re-reads, instead of polling on. GitHub only: its snapshot and confirmation each
+// read the head once, so alternating heads model a head that never settles.
+test('pr-wake-wait fails closed with HEAD_MOVED when the head never settles', async () => {
+  const github = wakeProviders[0];
+  const state = wakeFixtureState();
+  let reads = 0;
+  Object.defineProperty(state, 'head', {
+    get: () => (reads++ % 2 === 0 ? verifiedHead : movedHead),
+  });
+  const { envelope, clock } = await wakeWait(github, state, {
+    baseline: 'f'.repeat(64),
+    timeoutMinutes: 5,
+  });
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'HEAD_MOVED');
+  assert.equal(clock.sleeps.length, 0, 'an unconfirmed head must not poll on');
+  assert.equal(reads, 6, 'three snapshots, each followed by one confirmation');
+});
+
+// Invariant: a wake result is written and consumed only below the runtime root of the calling
+// repository, never through another repository's cwd, a symlinked runtime root or a symlinked
+// `pr-wake/` directory.
+test('pr-wake-wait and pr-wake-result refuse a foreign cwd and a symlinked runtime root or pr-wake directory', async () => {
+  const github = wakeProviders[0];
+  const baseline = 'f'.repeat(64);
+  const root = accStateRepository();
+  const other = accStateRepository();
+  const resultPath = join(root, '.effective-flow', 'pr-wake', 'wait-5.json');
+  const foreignWrite = await wakeWait(
+    github,
+    wakeFixtureState(),
+    { baseline, resultPath },
+    { input: { cwd: other } },
+  );
+  assert.equal(foreignWrite.envelope.ok, false);
+  assert.equal(foreignWrite.envelope.error.code, 'UNSAFE_TARGET');
+  assert.equal(existsSync(join(root, '.effective-flow')), false);
+
+  const written = await wakeWait(
+    github,
+    wakeFixtureState(),
+    { baseline, resultPath },
+    { input: { cwd: root } },
+  );
+  assert.equal(written.envelope.ok, true, JSON.stringify(written.envelope.error));
+  const consume = (cwd, path = resultPath) =>
+    executeOperation(
+      'pr-wake-result',
+      { cwd, number: 12, payload: { resultPath: path, baseline } },
+      { runner: realGitRunner },
+    );
+  const foreignConsume = await consume(other);
+  assert.equal(foreignConsume.ok, false);
+  assert.equal(foreignConsume.error.code, 'UNSAFE_TARGET');
+  assert.equal(existsSync(resultPath), true, 'a refused consumption keeps the file');
+
+  const linkParent = realpathSync(mkdtempSync(join(tmpdir(), 'wake-link-')));
+  const linkedRoot = join(linkParent, 'root');
+  symlinkSync(root, linkedRoot);
+  const linkedPath = join(linkedRoot, '.effective-flow', 'pr-wake', 'wait-5.json');
+  const viaLink = await consume(linkedRoot, linkedPath);
+  assert.equal(viaLink.ok, false);
+  assert.equal(viaLink.error.code, 'UNSAFE_TARGET');
+  const writeViaLink = await wakeWait(
+    github,
+    wakeFixtureState(),
+    { baseline, resultPath: join(linkedRoot, '.effective-flow', 'pr-wake', 'wait-6.json') },
+    { input: { cwd: linkedRoot } },
+  );
+  assert.equal(writeViaLink.envelope.ok, false);
+  assert.equal(writeViaLink.envelope.error.code, 'UNSAFE_TARGET');
+  assert.equal(existsSync(resultPath), true);
+
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'wake-dir-')));
+  const linkedDirRoot = accStateRepository();
+  mkdirSync(join(linkedDirRoot, '.effective-flow'));
+  symlinkSync(elsewhere, join(linkedDirRoot, '.effective-flow', 'pr-wake'));
+  const linkedDirPath = join(linkedDirRoot, '.effective-flow', 'pr-wake', 'wait-7.json');
+  const writeIntoLinkedDir = await wakeWait(
+    github,
+    wakeFixtureState(),
+    { baseline, resultPath: linkedDirPath },
+    { input: { cwd: linkedDirRoot } },
+  );
+  assert.equal(writeIntoLinkedDir.envelope.ok, false);
+  assert.equal(writeIntoLinkedDir.envelope.error.code, 'UNSAFE_TARGET');
+  assert.deepEqual(readdirSync(elsewhere), []);
+  writeFileSync(join(elsewhere, 'wait-7.json'), readFileSync(resultPath, 'utf8'));
+  const consumeFromLinkedDir = await consume(linkedDirRoot, linkedDirPath);
+  assert.equal(consumeFromLinkedDir.ok, false);
+  assert.equal(consumeFromLinkedDir.error.code, 'UNSAFE_TARGET');
+  assert.equal(existsSync(join(elsewhere, 'wait-7.json')), true);
+});
+
+// Invariant: a result file that changes between its validated read and the unlink is a `mismatch`
+// and stays for cleanup.
+test('pr-wake-result keeps a result file that changed after its read', async () => {
+  const github = wakeProviders[0];
+  const baseline = 'f'.repeat(64);
+  const root = accStateRepository();
+  const resultPath = join(root, '.effective-flow', 'pr-wake', 'wait-8.json');
+  const written = await wakeWait(
+    github,
+    wakeFixtureState(),
+    { baseline, resultPath },
+    { input: { cwd: root } },
+  );
+  assert.equal(written.envelope.ok, true, JSON.stringify(written.envelope.error));
+  const original = readFileSync(resultPath, 'utf8');
+  const replaced = original.replace('"changed":true', '"changed":false');
+  assert.notEqual(replaced, original);
+  const envelope = await executeOperation(
+    'pr-wake-result',
+    { cwd: root, number: 12, payload: { resultPath, baseline } },
+    { runner: realGitRunner, onWakeResultRead: (path) => writeFileSync(path, replaced) },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual([envelope.data.status, envelope.data.reason], ['mismatch', 'changed']);
+  assert.equal(readFileSync(resultPath, 'utf8'), replaced);
+});
+
+// Invariant: without the `tea api` transport the Forgejo wake wait is unsupported, never a wait
+// that cannot observe the pull request.
+test('pr-wake-wait reports UNSUPPORTED_CAPABILITY on Forgejo without tea api', async () => {
+  const envelope = await executeOperation(
+    'pr-wake-wait',
+    {
+      repository: forgejoRepository,
+      number: 12,
+      payload: { snapshotOnly: true },
+      probe: { executable: 'tea', capabilities: { pullRequestStatus: false } },
+    },
+    {
+      skipProbe: true,
+      runner: async () => assert.fail('an unsupported wake wait must not read'),
+    },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
 });

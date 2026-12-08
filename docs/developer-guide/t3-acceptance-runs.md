@@ -11,7 +11,8 @@ announcement and not linked from the parent thread; only its title was set.
 ## When a run needs its own thread
 
 A run needs its own top-level thread when it must end its turn and be woken later by
-`watch_pull_request` (a non-interactive `merge-gate` run, or an inline run that watches) or by a
+`watch_pull_request` (a non-interactive `merge-gate` run, or an inline run that watches), by a
+background wake of `pr-wake-wait` where the watch is rejected, or by a
 delegate completion (see [classification wait timeout and resume](t3-delegation-transport-acceptance.md#classification-wait-timeout-and-resume)).
 It also needs its own thread when it must start without the observer thread's watch or approval state.
 
@@ -70,7 +71,9 @@ from a requested timeout or an estimate.
 
 This section covers tests, builds and other work that the thread or its native sub-agents start
 during a run. Launched T3 threads keep `t3_thread_wait`, and PR waits keep the rules in "When a run
-needs its own thread"; `Monitor` and background waits are not PR waits.
+needs its own thread"; `Monitor` and background waits are not PR waits, with one exception: where
+the host rejects `watch_pull_request`, the owning thread's bounded `pr-wake-wait` background wake is
+the one sanctioned PR wake ([ADR](../adr/t3-background-pr-wake.md)).
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -90,7 +93,9 @@ as a wait it may not start:
 - the T3 thread that owns the task and can resume from it loads `t3_background_wait` with
   `ToolSearch` by that unqualified name, whatever prefix the host adds to it, passes the returned
   task ID in `taskIds`, ends its turn and resumes on the task's completion notification. Only work
-  that ends on its own is registered, never a dev server or a watcher. A wait that is no longer
+  that ends on its own is registered, never a dev server or a watcher. The helper's bounded
+  `pr-wake-wait` command is such work and the only PR wait registered this way, by the owning thread
+  only. A wait that is no longer
   needed is cleared by passing the same `taskIds` with `waiting: false`; the call does not stop the
   task, which is stopped separately.
 

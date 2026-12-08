@@ -1,6 +1,6 @@
 # Wait on a pull request the T3 watch rejects through a background wake wait
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 

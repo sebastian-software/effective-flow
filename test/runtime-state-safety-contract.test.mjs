@@ -576,11 +576,19 @@ test('cleanup guards lifecycle claims, updates, and record removal at the main r
   );
   assert.match(
     flat,
-    /The only current runtime-state deletions allowed are the lifecycle record of a successfully reconciled `cleanup apply` claim, a confirmed stale diff baseline, a confirmed merge-gate presence marker removed by `presence prune`, a confirmed autopilot run ledger removed by `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by `trusted-prune`, a confirmed finished triage report removed by `report-prune`, a confirmed ended gate-run record with its log removed by `command-run prune` and a confirmed orphaned pilot gate observation removed by `abandon-observation`; no other active runtime file is a cleanup target/,
+    /The only current runtime-state deletions allowed are the lifecycle record of a successfully reconciled `cleanup apply` claim, a confirmed stale diff baseline, a confirmed merge-gate presence marker removed by `presence prune`, a confirmed autopilot run ledger removed by `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by `trusted-prune`, a confirmed finished triage report removed by `report-prune`, a confirmed ended gate-run record with its log removed by `command-run prune`, a confirmed orphaned pull-request wake result removed by `pr-wake prune` and a confirmed orphaned pilot gate observation removed by `abandon-observation`; no other active runtime file is a cleanup target/,
   );
-  // The gate-run record removal is a runtime-state mutation like every other prune: it runs only
-  // through runtime-state safety, and its helper call names `RUNTIME_STATE_ROOT` as `cwd`.
-  assert.match(flat, /`report-prune` or `command-run prune`, always through runtime-state safety/);
+  // The gate-run record and wake-result removals are runtime-state mutations like every other
+  // prune: they run only through runtime-state safety, and their helper calls name
+  // `RUNTIME_STATE_ROOT` as `cwd`.
+  assert.match(
+    flat,
+    /`report-prune`, `command-run prune` or `pr-wake prune`, always through runtime-state safety/,
+  );
+  assert.match(
+    readShared('cleanup-pr-wake').replace(/\s+/g, ' '),
+    /pr-wake prune <<< '\{"cwd":"<RUNTIME_STATE_ROOT>"/,
+  );
   const commandRuns = readShared('cleanup-command-runs');
   assert.match(
     commandRuns.replace(/\s+/g, ' '),

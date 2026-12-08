@@ -706,6 +706,7 @@ test('the runtime-state exception list is complete for the helper local operatio
       'planning-comment-build',
       'pr-comment-build',
       'pr-review-comment-build',
+      'pr-wake-result',
       'reference-parse',
       'remote-parse',
       'sf-label-migration-plan',

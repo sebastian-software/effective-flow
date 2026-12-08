@@ -232,6 +232,8 @@ test('operations, locks and codes are frozen closed sets', () => {
       'command-run show',
       'command-run list',
       'command-run prune',
+      'pr-wake list',
+      'pr-wake prune',
     ],
   );
   assert.deepEqual([...LOCK_NAMES], ['memory', 'iterate-commit', 'apply-review-commit']);

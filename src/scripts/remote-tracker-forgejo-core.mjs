@@ -40,6 +40,7 @@ import {
   requireString,
   resolveVisibility,
   teaApiReadPlan,
+  wakeWaitSettings,
 } from './remote-tracker-shared-core.mjs';
 
 // Forgejo's default work-in-progress prefixes, which make a pull request a draft (see
@@ -735,6 +736,11 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // until execution.
     case 'pr-checks-wait':
       checksWaitSettings(payload);
+      return teaApiReadPlan(repository, apiEndpoint(`pulls/${prNumber(input)}`));
+    // The same raw-API pull read starts a wake-wait poll; the status, review and comment reads
+    // follow in `remote-tracker-core.mjs`, addressed by what this read returns.
+    case 'pr-wake-wait':
+      wakeWaitSettings(payload);
       return teaApiReadPlan(repository, apiEndpoint(`pulls/${prNumber(input)}`));
     case 'review-create':
       fail('UNSUPPORTED_CAPABILITY', `installed tea adapter does not safely support ${operation}`, {

@@ -43,6 +43,7 @@ import {
   requireObject,
   requireString,
   resolveVisibility,
+  wakeWaitSettings,
 } from './remote-tracker-shared-core.mjs';
 import {
   childIssuePayload,
@@ -785,6 +786,16 @@ export function buildGithubCommandPlan(operation, input, repository) {
         '--slurp',
         ghEndpoint(`issues/${prNumber(input)}/comments`),
       ]);
+    // Internal to `pr-wake-wait`: the inline review comments, whose ids its fingerprint covers. The
+    // core reads only the ids; the bodies never leave the process.
+    case 'pr-review-comments-read':
+      return mutationPlan('gh', [
+        'api',
+        ...hostArgs,
+        '--paginate',
+        '--slurp',
+        `${ghEndpoint(`pulls/${prNumber(input)}/comments`)}?${new URLSearchParams({ per_page: '100' })}`,
+      ]);
     // One page of a pull request's changed files, the read `pr-merged-plan-evidence` pages itself:
     // no `--paginate`, so the core counts pages against its own bound. GitHub stops listing at
     // 3000 files without an error, which the core detects against the payload's `changed_files`.
@@ -859,6 +870,11 @@ export function buildGithubCommandPlan(operation, input, repository) {
     // one thing it exists for. Waiting on every check is a superset of waiting on the required
     // ones and stays bounded by the caller's `timeoutMs`, so the criterion loses nothing by
     // riding on the structured read alone.
+    // The wake wait's first read is the status query; its review, comment and head-confirmation
+    // reads follow in `remote-tracker-core.mjs`, which owns the poll.
+    case 'pr-wake-wait':
+      wakeWaitSettings(payload);
+      return buildGithubCommandPlan('pr-status-read', { number: prNumber(input) }, repository);
     case 'pr-checks-wait': {
       const wait = checksWaitSettings(payload);
       return mutationPlan(
