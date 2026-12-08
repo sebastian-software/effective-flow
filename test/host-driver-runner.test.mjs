@@ -15,7 +15,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { pythonCaseBudgets, runPythonCase } from '../scripts/host-driver-tests.mjs';
+import {
+  HOST_DRIVER_CATCH_ALL,
+  HOST_DRIVER_PARTITION,
+  pythonCaseBudgets,
+  runPythonCase,
+} from '../scripts/host-driver-tests.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const execute = promisify(execFile);
@@ -28,30 +33,28 @@ function fixture(context, modules) {
   const testsDirectory = path.join(directory, 'evals/host-driver/tests');
   mkdirSync(testsDirectory, { recursive: true });
   symlinkSync(path.join(root, 'scripts'), path.join(directory, 'scripts'), 'dir');
-  copyFileSync(
-    path.join(root, 'test/host-driver.test.mjs'),
-    path.join(directory, 'test/host-driver.test.mjs'),
-  );
+  for (const key of [HOST_DRIVER_CATCH_ALL, ...Object.keys(HOST_DRIVER_PARTITION)]) {
+    copyFileSync(
+      path.join(root, `test/${key}.test.mjs`),
+      path.join(directory, `test/${key}.test.mjs`),
+    );
+  }
   for (const [filename, source] of Object.entries(modules)) {
     writeFileSync(path.join(testsDirectory, filename), source);
   }
   return directory;
 }
 
-async function runDriver(directory) {
+async function runDriver(directory, wrapper = 'test/host-driver.test.mjs') {
   const environment = { ...process.env };
   delete environment.NODE_TEST_CONTEXT;
   try {
     return {
-      ...(await execute(
-        process.execPath,
-        ['--test', '--test-reporter=tap', 'test/host-driver.test.mjs'],
-        {
-          cwd: directory,
-          env: environment,
-          timeout: 15_000,
-        },
-      )),
+      ...(await execute(process.execPath, ['--test', '--test-reporter=tap', wrapper], {
+        cwd: directory,
+        env: environment,
+        timeout: 15_000,
+      })),
       code: 0,
     };
   } catch (error) {
@@ -178,6 +181,10 @@ print(json.dumps([ast.literal_eval(timeout.orelse), ast.literal_eval(timeout.bod
   },
 );
 
+const [share, shareModules] = Object.entries(HOST_DRIVER_PARTITION).find(([, modules]) =>
+  modules.includes('test_remaining_stage_composed'),
+);
+const siblings = shareModules.filter((module) => module !== 'test_remaining_stage_composed');
 for (const owner of ['Python', 'Node']) {
   test(
     `the selected ${owner} owner timeout propagates through the Node driver`,
@@ -192,6 +199,13 @@ class ComposedRemainingStageContracts(unittest.TestCase):
         Path(__file__).with_name('blocked.pid').write_text(str(os.getpid()))
         signal.pause()
 `,
+        // The share owning test_remaining_stage_composed fails closed without its sibling modules.
+        ...Object.fromEntries(
+          siblings.map((module) => [
+            `${module}.py`,
+            'import unittest\nclass Cases(unittest.TestCase):\n    def test_passes(self):\n        pass\n',
+          ]),
+        ),
       });
       rmSync(path.join(directory, 'scripts'));
       mkdirSync(path.join(directory, 'scripts'));
@@ -211,7 +225,7 @@ class ComposedRemainingStageContracts(unittest.TestCase):
           ),
         ),
       );
-      const result = await runDriver(directory);
+      const result = await runDriver(directory, `test/${share}.test.mjs`);
       assert.equal(result.code, 1, result.stdout + result.stderr);
       if (owner === 'Python') {
         assert.match(result.stdout, /Python unittest timed out after 1000 ms/);
