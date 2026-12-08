@@ -72,6 +72,20 @@ const ENVIRONMENT_SIGNATURE_CLASSES =
 const WORKER_GIT_HISTORY =
   '**Git history.** Never rewrite or move back the Git history of the checkout, branches and remote you were handed: no `rebase` of any kind, including `pull --rebase` or a `pull` under `pull.rebase`; no `commit --amend`; no squash; no `reset --hard` at all and no `reset` of any other mode to an earlier commit; no command that points an existing branch at another commit, such as `branch -f`, `checkout -B` or `update-ref`; and no force-push in any form, `--force-with-lease` included. Report a rejected push, or a branch that is behind or conflicts with its base, to the orchestrator instead of updating it. Git commands inside a temporary or fixture repository you create yourself are not covered.\n';
 
+// The rendered worker-edit-path fragment that every worker with `Edit` or `Write` includes eagerly:
+// after `worker-git-history`, or, in the merge-conflict resolver, between the delegation mandate
+// and `skill-discovery`. The `worker-edit-path` body deltas insert it.
+const WORKER_EDIT_PATH =
+  "**Edit path.** Where the harness offers a file-read tool, read with it, and read only the needed range of a large file (for example Claude Code `Read` with `offset`/`limit`). Change and create files inside the execution root with the harness's edit and write tools (for example Claude Code `Edit`/`Write` or Codex `apply_patch`), never through shell redirection, `sed -i` or a script. This applies even when host or tool-server guidance permits shell or script edits. The one exception is a scripted mechanical change across many files: each replacement is asserted as unique or counted, the script changes only files inside the execution root, and your result names the script's purpose and the touched files. Formatter, build or code-generator output is project-command output, not an edit. Deleting, renaming and staging through version control (`git rm`, `git mv`, `git add`) inside the execution root is a file operation, not an edit.\n" +
+  '\n' +
+  "**Temporary files.** The one exception to the handoff's write limits for your own direct writes is a newly created private directory, removed before `DONE` or `ABORT`. Where the harness names a session scratchpad, create it inside that scratchpad, otherwise in the host's temporary directory (for example `mktemp -d`); remove only the private directory you created, never the shared scratchpad. Any other direct write outside the execution and runtime-state roots violates those limits. Writes by project commands you run (test temporary directories, caches, runner artifacts) fall under the handoff's command authority, not under this rule.\n";
+const MODEL_TIERS_POINTER =
+  '**Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.';
+// The anchor clause the delegation mandate's handoff gained; the `delegation-mandate-handoff-anchors`
+// body delta inserts it after the field list.
+const MANDATE_HANDOFF_ANCHORS =
+  'Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result.';
+
 // The capacity-refusal classification the environment-signature classes fragment gained (issue
 // #829), with its rendered pointer to the lazily loaded retry contract; two body deltas below append
 // it after the fragment's last line.
@@ -418,6 +432,22 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         }),
       ]),
     }),
+    // Handoff anchors: the worker-start bullet lists anchors as a handoff field and defines them
+    // after the field list. Declared after the deltas that embed the full worker bullet and the
+    // tier sentence, so their literals still match.
+    Object.freeze({
+      id: 'delegation-mandate-handoff-anchors',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'relevant artifact paths; scoped paths and ownership;',
+          to: 'relevant artifact paths; anchors; scoped paths and ownership;',
+        }),
+        Object.freeze({
+          from: 'and the completion protocol. The orchestrator gives every spawn it starts',
+          to: `and the completion protocol. ${MANDATE_HANDOFF_ANCHORS} The orchestrator gives every spawn it starts`,
+        }),
+      ]),
+    }),
     // The generic-product reviewer accepts the `tooling` paths a pre-commit review assigns, and
     // its reduced-depth notice no longer calls them product code.
     Object.freeze({
@@ -756,6 +786,28 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
             WORKER_GIT_HISTORY +
             '\n' +
             '## Recommended skills',
+        }),
+      ]),
+    }),
+    // Every worker with `Edit` or `Write` carries the tool-based edit path: after
+    // `worker-git-history`, whose paragraph it anchors on, and in the merge-conflict resolver, which
+    // has no `worker-git-history`, between the mandate's `model-tiers` pointer and `## Skill
+    // discovery`.
+    Object.freeze({
+      id: 'worker-edit-path',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `${WORKER_GIT_HISTORY}\n`,
+          to: `${WORKER_GIT_HISTORY}\n${WORKER_EDIT_PATH}\n`,
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'merge-conflict-resolver-worker-edit-path',
+      edits: Object.freeze([
+        Object.freeze({
+          from: `${MODEL_TIERS_POINTER}\n\n## Skill discovery`,
+          to: `${MODEL_TIERS_POINTER}\n\n${WORKER_EDIT_PATH}\n## Skill discovery`,
         }),
       ]),
     }),

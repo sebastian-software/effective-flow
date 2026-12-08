@@ -598,7 +598,8 @@ gate run inline generates it at the start. Use
   fired, if any, with the ancestry check's and trigger (c)'s proof result, what was delegated, and what came back – for
   every delegation the identifier → durable-key map `build` returned, recorded before dispatch, with its message path until the file is deleted, every refused item with its reason, and
   any sender-contract error code; and every returned outcome the receiver rule of `## Returned outcome record` in `merge-gate-configured-reviewer` counted, the
-  identifiers of the inert ones with their count, and any mismatch that ended the round; plus
+  identifiers of the inert ones with their count, any mismatch that ended the round, and the
+  identifiers whose outcome came from a line-request answer, never their item text; plus
   `VERIFIED_HEAD_SHA` once a round sets it, and its discard on a Phase-3 restart; and
   `REVIEW_HEAD_SHA` as Phase 2's loop exit defines it
 - per "Repair checkpoints": the once-per-run scope record (merge-base SHA, head SHA, paths) or the
@@ -1653,6 +1654,8 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
      identifier and a count, bounded and never reproduced verbatim per `## Returned outcome record` in `merge-gate-configured-reviewer`; it
      blocked nothing and nothing went back onto the pull request about it, so this summary is where
      such an attempt reaches the user;
+   - every round whose line-request answer supplied outcomes, with the identifiers whose outcome
+     came from that answer, never the item text;
    - every handoff request this run ignored under Entry step 1, summarised in one line each and
      never reproduced verbatim, on `ABORT` too;
    - when the configured-reviewer route is loaded, apply

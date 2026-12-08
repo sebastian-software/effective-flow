@@ -37,7 +37,8 @@ SUITES = ('merge-gate', 'iterate', 'next-steps')
 # frozen corpus: its absence here is the pinned protocol, not an omission. Only the names registered
 # later (merge-gate `no-ci-policy-*`, `presence-notice-names-other-run`,
 # `quick-conflict-commit-without-ci-evidence-blocks`, the two repair scenarios, the eight
-# `draft-ready-*`/`forgejo-wip-draft-*` scenarios, `iterate-scope-line-request`, the two
+# `draft-ready-*`/`forgejo-wip-draft-*` scenarios, `iterate-scope-line-request`,
+# `iterate-outcome-line-request`, the two
 # `early-bot-round-*` scenarios, `receiptless-closing-reference-observed` and the four
 # `plan-closeout-*` scenarios; iterate
 # `unparseable-authorized-scope-aborts`, `duplicated-review-fix-validation-aborts` and
@@ -55,8 +56,9 @@ FROZEN_EXCLUDED = {'merge-gate': {name for name in (
     'draft-ready-non-interactive-never-marks', 'draft-ready-plan-only-asks-nothing',
     'draft-ready-redispatch-marks-ready', 'draft-ready-relayed-returns-question',
     'forgejo-wip-draft-conflict-asks-nothing', 'forgejo-wip-draft-marks-ready',
-    'iterate-scope-line-request', 'early-bot-round-on-pending-checks',
-    'early-bot-round-control-waits-for-green', 'receiptless-closing-reference-observed',
+    'iterate-scope-line-request', 'iterate-outcome-line-request',
+    'early-bot-round-on-pending-checks', 'early-bot-round-control-waits-for-green',
+    'receiptless-closing-reference-observed',
     'plan-closeout-relayed-returns-question', 'plan-closeout-non-interactive-blocks',
     'plan-closeout-plan-only-merges', 'plan-closeout-build-pr-merges')},
     'iterate': {'duplicated-review-fix-validation-aborts', 'unparseable-authorized-scope-aborts',
@@ -70,7 +72,7 @@ FROZEN_COUNTS = {'merge-gate': 9, 'iterate': 7, 'next-steps': 15}
 FROZEN_BRANCH_TABLES = {
     'merge-gate': ('export const BRANCHED_SCENARIOS = Object.freeze([', ']);',
                    r'\s*(NO_CI_[A-Z_]+|PRESENCE_NOTICE|QUICK_COMMIT|REPAIR_AFTER_BASE_MERGE|REPEATED_INEFFECTIVE_REPAIR'
-                   r'|DRAFT_READY_[A-Z_]+|FORGEJO_WIP_[A-Z_]+|ITERATE_SCOPE_LINE_REQUEST|EARLY_ROUND(?:_CONTROL)?|RECEIPTLESS_REFERENCE'
+                   r'|DRAFT_READY_[A-Z_]+|FORGEJO_WIP_[A-Z_]+|ITERATE_(?:SCOPE|OUTCOME)_LINE_REQUEST|EARLY_ROUND(?:_CONTROL)?|RECEIPTLESS_REFERENCE'
                    r'|PLAN_CLOSEOUT_[A-Z_]+)'
                    r'_SCENARIO,\s*$'),
     'iterate': ('export const PHASE_ZERO_REFUSALS = Object.freeze({', '});', None),

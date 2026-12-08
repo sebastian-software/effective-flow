@@ -4,6 +4,44 @@ import { delimiter, resolve } from 'node:path';
 
 const DEFAULT_PYTHON_TIMEOUT = 150_000;
 
+// The Python cases are spread over several node:test files so a parallel `node --test` runs them
+// concurrently; each file's share is a set of Python modules (an identity's first dotted segment).
+// The catch-all file `test/host-driver.test.mjs` receives every module not assigned here, so a new
+// or renamed module can never be lost. Shares are balanced by measured serial module seconds.
+export const HOST_DRIVER_CATCH_ALL = 'host-driver';
+export const HOST_DRIVER_PARTITION = Object.freeze({
+  'host-driver-remaining-admission': Object.freeze([
+    'test_remaining_stage_composed',
+    'test_remaining_stage_admission',
+  ]),
+  'host-driver-remaining-stage': Object.freeze(['test_remaining_stage', 'test_host_driver']),
+  'host-driver-remaining-worker': Object.freeze([
+    'test_remaining_stage_worker',
+    'test_pin_canonicalization',
+    'test_composed_release',
+  ]),
+});
+
+export function selectPythonCases(identities, key, partition = HOST_DRIVER_PARTITION) {
+  const moduleOf = (identity) => identity.split('.', 1)[0];
+  if (key === HOST_DRIVER_CATCH_ALL) {
+    const assigned = new Set(Object.values(partition).flat());
+    return identities.filter((identity) => !assigned.has(moduleOf(identity)));
+  }
+  const modules = partition[key];
+  if (!modules) throw new Error(`Unknown host-driver test partition: ${key}`);
+  const selected = identities.filter((identity) => modules.includes(moduleOf(identity)));
+  const missing = modules.filter(
+    (module) => !selected.some((identity) => moduleOf(identity) === module),
+  );
+  if (missing.length) {
+    throw new Error(
+      `Host-driver partition ${key} assigns undiscovered Python modules: ${missing.join(', ')}`,
+    );
+  }
+  return selected;
+}
+
 export function pythonCaseBudgets(identity) {
   switch (identity) {
     // Recovery calibration (base, load, W): test_remaining_stage_composed.py, run_composed_batch.

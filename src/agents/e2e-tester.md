@@ -35,6 +35,10 @@ delegation-mandate
 worker-git-history
 ```
 
+```include
+worker-edit-path
+```
+
 ## Recommended skills
 
 - `effective-web`

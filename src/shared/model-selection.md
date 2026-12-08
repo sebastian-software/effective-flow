@@ -32,7 +32,9 @@ when: the spawn site or preflight names the T3 delegation transport and no nativ
    the allowlist, or equal to the harness's `deep` model, and takes the effort from `deep`.
 2. Omit `tier` for the default. A permitted move supplies `tier` and a concrete `reason`, retained
    in the handoff and run summary. A new attempt after failure supplies `retry: true`; a resume
-   of the same attempt is not a retry and retains its selection. A `deep-fast` → `deep` escalation
+   of the same attempt is not a retry and retains its selection. A same-worker correction is the
+   same attempt: no `retry: true`, the selection is kept, and the terminal result check covers its
+   continued turns. A `deep-fast` → `deep` escalation
    also supplies the packet's counted `failures`; the helper rejects it below `2`, without
    `retry: true`, and `standard` → `deep-fast` always. It enforces the owning `model-tiers` move
    table, including floors and the site's downward-move flag.

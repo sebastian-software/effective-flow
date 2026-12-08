@@ -281,6 +281,7 @@ summary. `fastAttemptConsumed` survives every later entry, and eligibility is ne
    - affected files
    - desired behavior after the fix
    - note: minimal change, no refactoring
+   - anchors: the root-cause locations from the investigation and diagnosis
 
 ### Phase 3.5: Documentation sync
 
@@ -400,4 +401,10 @@ when: a commit message or Conventional Commit title is written
 - fix errors before continuing
 - keep changes minimal
 - every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation, Phase 5 correction, retry – is Quality-only through the routed Quality implementer
+
+```lazy-include
+same-worker-correction
+when: a Quality correction pass is about to be dispatched
+```
+
 - give internal sub-agents the done protocol

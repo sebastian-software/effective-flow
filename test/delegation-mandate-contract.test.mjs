@@ -144,6 +144,42 @@ function assertLeafWorkerHandoff(text, context) {
   ]) {
     assert.match(text, pattern, `${context} worker handoff must include ${field}`);
   }
+
+  assertHandoffAnchors(text, context);
+}
+
+// Invariant: a worker receives the locations its orchestrator already holds, and an anchor can
+// neither widen the scope nor lead a write outside the execution root. Both handoff copies (mandate
+// and router) carry the same clause, so this one assertion keeps them from drifting.
+function assertHandoffAnchors(text, context) {
+  const flatText = text.replace(/\s+/g, ' ');
+  assertClauses(flatText, [
+    [
+      /relevant artifact paths[;,] anchors[;,] scoped paths and ownership/,
+      `${context} must list anchors as a handoff field`,
+    ],
+    [
+      /Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them/,
+      `${context} must forward only anchors the orchestrator already holds`,
+    ],
+    [
+      /a repository-relative path plus a symbol, heading or test title, with a line number as a hint/,
+      `${context} must define an anchor as a repository-relative path plus a symbol with a line hint`,
+    ],
+    [
+      /an optional staleness label that is never a location/,
+      `${context} must keep the staleness label informational`,
+    ],
+    [/They are starting points, not scope\./, `${context} must keep anchors out of the scope`],
+    [
+      /The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches/,
+      `${context} must have the worker resolve and check anchors against its execution root`,
+    ],
+    [
+      /it drops a path that is absolute, contains `\.\.` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result/,
+      `${context} must drop escaping anchor paths and name dropped or unresolved anchors`,
+    ],
+  ]);
 }
 
 function findProseBlock(body, trigger, context) {
@@ -233,6 +269,29 @@ test('delegation-mandate.md preserves tool-level delegation and workflow handoff
 
 test('delegation-mandate.md defines the self-contained leaf-worker handoff', () => {
   assertLeafWorkerHandoff(delegationMandate, 'src/shared/delegation-mandate.md');
+});
+
+// Invariant: each writing spawn site names the one source of the anchors it forwards, so the
+// orchestrator hands on locations it already holds instead of a worker rediscovering them, and
+// names it exactly once.
+test('each writing spawn site names its anchor source in exactly one phrase', () => {
+  const flat = (text) => text.replace(/\s+/g, ' ');
+  for (const [file, phrase] of [
+    ['tools/fix.md', 'anchors: the root-cause locations from the investigation and diagnosis'],
+    [
+      'tools/refactor.md',
+      'anchors: the locations from the Phase 1 analysis and the Phase 2 baseline',
+    ],
+    [
+      'shared/build-delegated-run.md',
+      "Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found",
+    ],
+    ['tools/docs.md', 'relevant code/doc contexts the plan names, forwarded as anchors'],
+    ['tools/maintain.md', 'Its anchors are the breaking-change sites the skill reported, if any.'],
+  ]) {
+    const text = flat(readSource(...file.split('/')));
+    assert.equal(text.split(phrase).length - 1, 1, `src/${file} must name its anchor source once`);
+  }
 });
 
 // Invariant: a leaf worker never returns a terminal result (`DONE`/`ABORT`) while a foreground call

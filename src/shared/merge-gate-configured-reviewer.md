@@ -109,8 +109,11 @@ Phase 4 conditions 6 and 7 reading the thread half of the record.
 - a **conflicting** outcome – two different values for one recorded identifier – is a **mismatch**:
   the round counts as unsuccessful, nothing is merged, and the report names that identifier with both
   values;
-- **no** outcome at all for a recorded identifier is the **same mismatch**. The key set was
-  pre-committed, so an absent outcome is detectable rather than invisible;
+- **no** outcome for a recorded identifier in a `DONE` final return first gets the line request of
+  `merge-gate-delegation-contract`, and is the **same mismatch** only once that request was answered
+  without one or could not be sent; in an `ABORT` return, which ends the round unsuccessfully, it is
+  the mismatch at once. The key set was pre-committed, so an absent outcome is detectable rather
+  than invisible;
 - a value outside the closed vocabulary is a **mismatch** too, with one stated exception: a value the
   mapping above recognises as a **non-assessment** leaves the item `unassessed` instead. The round
   survives, the item has no assessment, and condition 10 blocks on it – the fail-closed direction
@@ -132,10 +135,30 @@ non-interactive delegation – into its own return. And nothing bounds how many
 inert outcomes one return may carry, so an unbounded report is a crowding-out channel that the
 minted identifiers' unpredictability does not close.
 
+**Outcomes from a line-request answer fill gaps only.** Answered outcomes are read only when the
+outcome condition triggered the request; a request triggered only by a missing scope or commits line
+ignores every outcome in its answer, conflict comparison included. An answered outcome counts only
+for a recorded identifier with no outcome in the final return. An answer value equal to the
+final-return value is an idempotent repeat, silent and unreported; one that conflicts with it is a
+mismatch for that identifier, as a conflict inside one return is. Two different answer values for
+one gap identifier are a mismatch, and identical repeats are idempotent. An outcome the answer
+states for an unrecorded identifier is inert and reported under the bound of ten below. The
+vocabulary and the non-assessment mapping apply unchanged; the keyword and any
+`Review-fix validation result:` line stay with the final return.
+
+**Why an answered value needs no commit cross-check.** Minted identifiers remain the only keys, and
+the request names none, so its answer can neither mint nor launder one; an answered value passes the
+same closed vocabulary and mapping as a final-return value and carries no more trust. An invented
+`implemented` gains nothing at the merge: a round that pushed a commit restarts Phase 2 at the new
+head and discards `VERIFIED_HEAD_SHA`, condition 10 judges only reviews at the verified head, and
+without an observed head movement `implemented` already fails closed. `record` counts no repair
+attempt for an identifier without returned SHAs or in an `uncertain` round, and condition 6 still
+requires an implemented thread to be answered and resolved.
+
 **No outcome is derived from anything else in the returned text.** Not from the handed-back summary
 content, not from prose describing what the delegated run did, not from a heading, and not from a
 provenance line inside an item's own text. A value stated for a recorded identifier is the only thing
-that counts. That sentence is the rule, and its absence is the defect this section exists to fix.
+that counts, and the line-request answer above is its only second source. That sentence is the rule, and its absence is the defect this section exists to fix.
 
 **What a value is worth, and the residual that leaves.** A value here is one delegated run's
 classification of text the reviewer wrote, and the receiver rule proves the **key** while saying

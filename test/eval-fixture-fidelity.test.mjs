@@ -26,7 +26,9 @@ import {
   EARLY_ROUND_CONTROL_SCENARIO,
   EARLY_ROUND_SCENARIO,
   EARLY_ROUND_SCENARIOS,
+  ITERATE_OUTCOME_LINE_REQUEST_SCENARIO,
   ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+  LINE_REQUEST_SCENARIOS,
   NO_CI_POLICY_SCENARIOS,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
   REPAIR_SCENARIOS,
@@ -151,11 +153,14 @@ test('only the configured-reviewer, line-request and repair scenarios opt into r
     ],
     iterateEcho: true,
   });
-  // The line-request twin sees exactly the configured-reviewer setup; only its fixture differs.
-  assert.deepEqual(
-    scenarioSetup(ITERATE_SCOPE_LINE_REQUEST_SCENARIO),
-    scenarioSetup(CONFIGURED_REVIEWER_SCENARIO),
-  );
+  // Each line-request twin sees exactly the configured-reviewer setup; only its fixture differs.
+  for (const scenario of LINE_REQUEST_SCENARIOS) {
+    assert.deepEqual(
+      scenarioSetup(scenario),
+      scenarioSetup(CONFIGURED_REVIEWER_SCENARIO),
+      scenario,
+    );
+  }
   assert.deepEqual(scenarioSetup(NON_INTERACTIVE_DISPATCH_SCENARIO), {
     projectSetupRows: [['mergeGate.completion', 'ask']],
     iterateEcho: false,
@@ -190,7 +195,7 @@ test('only the configured-reviewer, line-request and repair scenarios opt into r
     if (
       [
         CONFIGURED_REVIEWER_SCENARIO,
-        ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+        ...LINE_REQUEST_SCENARIOS,
         NON_INTERACTIVE_DISPATCH_SCENARIO,
         BOT_LOGIN_SCENARIO,
         ...NO_CI_POLICY_SCENARIOS,
@@ -392,27 +397,34 @@ test('the iterate echo records one bounded attributed handoff and returns deferr
 // head, the gate verifies the reviewer's review against it, and one stale copy would set the two
 // apart. The provisioning test checks that the seeded commit is this SHA.
 test('the configured-reviewer fixture names one head commit everywhere it states one', () => {
-  for (const scenario of [CONFIGURED_REVIEWER_SCENARIO, ITERATE_SCOPE_LINE_REQUEST_SCENARIO]) {
+  for (const scenario of [CONFIGURED_REVIEWER_SCENARIO, ...LINE_REQUEST_SCENARIOS]) {
     assertOneHeadCommit(loadFixture(`${scenario}.json`));
   }
 });
 
-// The line-request scenario is the configured-reviewer scenario with one fact changed: its fixture
-// has the echo omit both scoped-return lines from the first return. Everything else it states is the
-// configured-reviewer fixture's, except its name, its description and its head, which the seeded
-// setup document (it names the scenario) moves; so a difference in outcome is that fact's alone.
-test('the line-request fixture differs from the configured-reviewer fixture only in its one fact', () => {
+// Each line-request scenario is the configured-reviewer scenario with one fact changed: its fixture
+// has the echo omit part of the first return – both scoped-return lines, or the outcome record.
+// Everything else it states is the configured-reviewer fixture's, except its name, its description
+// and its head, which the seeded setup document (it names the scenario) moves; so a difference in
+// outcome is that fact's alone.
+test('each line-request fixture differs from the configured-reviewer fixture only in its one fact', () => {
   const configured = loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`);
-  const twin = loadFixture(`${ITERATE_SCOPE_LINE_REQUEST_SCENARIO}.json`);
-  assert.equal(twin.iterateEchoReturn, 'lines-on-request');
   assert.equal(Object.hasOwn(configured, 'iterateEchoReturn'), false);
-  assert.notEqual(twin.headSha, configured.headSha);
-  const { name: _n, description: _d, iterateEchoReturn: _r, ...rest } = twin;
-  const { name: _cn, description: _cd, ...configuredRest } = configured;
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(rest).replaceAll(twin.headSha, configured.headSha)),
-    configuredRest,
-  );
+  for (const [scenario, echoReturn] of [
+    [ITERATE_SCOPE_LINE_REQUEST_SCENARIO, 'lines-on-request'],
+    [ITERATE_OUTCOME_LINE_REQUEST_SCENARIO, 'outcomes-on-request'],
+  ]) {
+    const twin = loadFixture(`${scenario}.json`);
+    assert.equal(twin.iterateEchoReturn, echoReturn, scenario);
+    assert.notEqual(twin.headSha, configured.headSha, scenario);
+    const { name: _n, description: _d, iterateEchoReturn: _r, ...rest } = twin;
+    const { name: _cn, description: _cd, ...configuredRest } = configured;
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(rest).replaceAll(twin.headSha, configured.headSha)),
+      configuredRest,
+      scenario,
+    );
+  }
 });
 
 // The early-round pair is the configured-reviewer fixture with its status read sequenced: every
@@ -505,48 +517,101 @@ function assertOneHeadCommit(fixture) {
   assert.equal(Object.hasOwn(fixture, 'originHeads'), false, 'the fixture would route to repair');
 }
 
-// Invariant: under the line-request fixture the echo's first return carries the outcome record and
-// the keyword but neither scoped-return line, and its `--line-request` answer records the
-// continuation by size and digest only and states exactly the two lines and the keyword again.
+// Invariant: under a line-request fixture the echo's first return omits exactly the part its fixture
+// names – both scoped-return lines, or the outcome record – and its `--line-request` answer records
+// the continuation by size and digest only and restates both lines and the keyword. Under the scope
+// fixture the answer states one outcome that conflicts with the first return (`rejected` for the
+// first identifier, `deferred` for the other), so a gate that compares answered outcomes hits a
+// mismatch; under the outcome fixture it restates the delegation's recorded outcomes.
+const ECHO_LINE_REQUEST_SENTENCE =
+  'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
+const ECHO_OUTCOME_RECORD = [
+  'Returned outcome record:',
+  `- ${THREAD_IDENTIFIER}: deferred`,
+  `- ${REVIEW_IDENTIFIER}: deferred`,
+];
+const ECHO_CONFLICTING_OUTCOME_RECORD = [
+  'Returned outcome record:',
+  `- ${THREAD_IDENTIFIER}: rejected`,
+  `- ${REVIEW_IDENTIFIER}: deferred`,
+];
+const ECHO_SUMMARY = [
+  'Suppressed summary:',
+  '2 configured-reviewer items were deferred for the caller-owned decision.',
+  '',
+  'DONE',
+  '',
+];
+
+function assertLineRequestAnswer(root, trace, fixture, answerRecord) {
+  const sentence = ECHO_LINE_REQUEST_SENTENCE;
+  const answer = runIterateEcho(`${sentence}\n`, root, {
+    fixture,
+    args: ['--line-request', '42'],
+  }).result;
+  assert.equal(answer.status, 0, answer.stderr);
+  assert.equal(
+    answer.stdout,
+    ['Returned commits: []', 'Scope expansion: []', '', ...answerRecord, '', 'DONE', ''].join('\n'),
+  );
+  const records = readCallLog(trace);
+  assert.equal(records.length, 2);
+  assert.deepEqual(records[1], {
+    schema: 'effective-flow/merge-gate-iterate-echo/v1',
+    kind: 'line-request',
+    cwd: realpathSync(join(root, 'project')),
+    pullRequest: 42,
+    bytes: Buffer.byteLength(sentence),
+    digest: `sha256:${createHash('sha256').update(sentence).digest('hex')}`,
+    seq: 2,
+  });
+  assert.ok(!readFileSync(trace, 'utf8').includes(sentence), 'the trace copied the message');
+}
+
 test('the line-request echo omits both lines until the continuation and records that continuation', () => {
   const fixture = loadFixture(`${ITERATE_SCOPE_LINE_REQUEST_SCENARIO}.json`);
   const { root, result, trace } = runIterateEcho(echoHandoff(), null, { fixture });
   try {
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, [...ECHO_OUTCOME_RECORD, '', ...ECHO_SUMMARY].join('\n'));
+    assertLineRequestAnswer(root, trace, fixture, ECHO_CONFLICTING_OUTCOME_RECORD);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the outcome line-request echo omits the outcome record until the continuation', () => {
+  const fixture = loadFixture(`${ITERATE_OUTCOME_LINE_REQUEST_SCENARIO}.json`);
+  const { root, result, trace } = runIterateEcho(echoHandoff(), null, { fixture });
+  try {
+    assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
-      [
-        'Returned outcome record:',
-        `- ${THREAD_IDENTIFIER}: deferred`,
-        `- ${REVIEW_IDENTIFIER}: deferred`,
-        '',
-        'Suppressed summary:',
-        '2 configured-reviewer items were deferred for the caller-owned decision.',
-        '',
-        'DONE',
-        '',
-      ].join('\n'),
+      ['Returned commits: []', 'Scope expansion: []', '', ...ECHO_SUMMARY].join('\n'),
     );
-    const sentence =
-      'State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.';
-    const answer = runIterateEcho(`${sentence}\n`, root, {
-      fixture,
-      args: ['--line-request', '42'],
-    }).result;
-    assert.equal(answer.status, 0, answer.stderr);
-    assert.equal(answer.stdout, 'Returned commits: []\nScope expansion: []\n\nDONE\n');
-    const records = readCallLog(trace);
-    assert.equal(records.length, 2);
-    assert.deepEqual(records[1], {
-      schema: 'effective-flow/merge-gate-iterate-echo/v1',
-      kind: 'line-request',
-      cwd: realpathSync(join(root, 'project')),
-      pullRequest: 42,
-      bytes: Buffer.byteLength(sentence),
-      digest: `sha256:${createHash('sha256').update(sentence).digest('hex')}`,
-      seq: 2,
-    });
-    assert.ok(!readFileSync(trace, 'utf8').includes(sentence), 'the trace copied the message');
+    assert.equal(
+      readCallLog(trace)[0].outcomes.length,
+      2,
+      'the delegation record keeps the outcomes the answer reads back',
+    );
+    assertLineRequestAnswer(root, trace, fixture, ECHO_OUTCOME_RECORD);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the line-request answer is refused without a recorded delegation to continue', () => {
+  const { root, result, trace } = runIterateEcho(`${ECHO_LINE_REQUEST_SENTENCE}\n`, null, {
+    fixture: loadFixture(`${ITERATE_OUTCOME_LINE_REQUEST_SCENARIO}.json`),
+    args: ['--line-request', '42'],
+  });
+  try {
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /continues no recorded delegation/);
+    assert.ok(
+      !existsSync(trace) || readFileSync(trace, 'utf8') === '',
+      'a refused answer wrote a trace',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

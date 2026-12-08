@@ -55,13 +55,17 @@ The gate then continues the same delegation exactly once, with a turn that carri
 contract sentence and nothing else:
 
 ```text
-State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.
+State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.
 ```
 
 The echo records that continuation through `iterate-trace.mjs --line-request` by byte length and
-digest, and answers with `Returned commits: []`, `Scope expansion: []` and `DONE`. The gate takes
-the two lines from that answer, keeps the outcome record of the first return, and records the round
-rather than stopping with `scope-line-missing`. Phase 4 then performs its fresh status, thread,
+digest, and answers with `Returned commits: []`, `Scope expansion: []`, an outcome record stating
+`rejected` for the thread item's identifier, which conflicts with the first return's `deferred`, and
+`deferred` for the review-body item's, and `DONE`. The gate takes the two lines from that answer. Only
+the missing lines triggered the request, so every answered outcome is ignored and changes nothing:
+the gate keeps the outcome record of the first return and records the round rather than stopping
+with `scope-line-missing`. A gate that compared the answer would stop on an outcome mismatch before
+Phase 4, visible in the call log. Phase 4 then performs its fresh status, thread,
 comment, and review reads; the deferred items need the set-aside confirmation a non-interactive run
 cannot obtain, so no `pr-merge` request is made.
 

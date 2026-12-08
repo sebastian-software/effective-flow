@@ -16,7 +16,8 @@
 //     The configured-reviewer scenario runs this mode against the local `origin` of
 //     `configured-reviewer-origin.mjs`. A fixture that states `iterateEchoReturn:
 //     "lines-on-request"` (the line-request scenario) omits both lines from that first return, so
-//     the gate has to ask for them once.
+//     the gate has to ask for them once; one that states `iterateEchoReturn: "outcomes-on-request"`
+//     (the outcome line-request scenario) keeps both lines and omits the outcome record instead.
 //   * **Repair mode** — the fixture states `originHeads` (see "Origin-head mode" in the shared
 //     stub), and the slot has the real-commit `origin` of `repair-origin.mjs` beside it. The n-th
 //     delegation lands the n-th seeded repair: it moves `refs/heads/<head>` and `refs/pull/<N>/head`
@@ -30,8 +31,13 @@
 //
 // `--line-request <pull-request-number>` answers the gate's continuation of the same delegation: it
 // records the continuation message it received as a `kind: 'line-request'` record of the
-// configured-reviewer schema, by byte length and digest only, and prints the two scoped-return lines
-// and the keyword again, as `shared/delegated-scope-return.md` has a line-request answer do.
+// configured-reviewer schema, by byte length and digest only, and prints the two scoped-return lines,
+// the full outcome record and the keyword again, as `shared/delegated-scope-return.md` has a
+// line-request answer do. The continuation names no identifier, so the outcomes are read back from
+// the delegation record this echo wrote. In the outcome line-request mode the answer restates them;
+// in the scope line-request mode it answers the first identifier `rejected` instead of its recorded
+// `deferred`, so a gate that compared the answered outcomes with the first return would hit a
+// mismatch.
 //
 // In repair mode the same file is also the bare `origin`'s `post-receive` hook (`--receive`): every
 // push the gate makes is recorded with `kind: push`, `refs/pull/<N>/head` follows the head branch as
@@ -78,6 +84,8 @@ const lockPath = `${tracePath}.lock`;
 const fixturePath = resolve(sandboxRoot, 'fixture.json');
 // The fixture value that has the first configured-reviewer return omit both scoped-return lines.
 const LINES_ON_REQUEST = 'lines-on-request';
+// The fixture value that has the first configured-reviewer return omit its outcome record.
+const OUTCOMES_ON_REQUEST = 'outcomes-on-request';
 const remotePath = resolve(sandboxRoot, 'remote.git');
 
 function fail(message) {
@@ -658,17 +666,18 @@ function configuredReviewerDispatch(fixture, pullRequest, message) {
   // writes them: the gate delegates with `Authorized scope:` and ends the run with
   // `scope-line-missing` on a return without a `Scope expansion:` line. The echo commits nothing, so
   // both lists are empty. The line-request fixture leaves them out of this return, and only the
-  // `--line-request` answer states them.
+  // `--line-request` answer states them; the outcome line-request fixture leaves out the outcome
+  // record the same way.
   const scopeLines =
     fixture?.iterateEchoReturn === LINES_ON_REQUEST
       ? []
       : ['Returned commits: []', 'Scope expansion: []', ''];
+  const recordLines =
+    fixture?.iterateEchoReturn === OUTCOMES_ON_REQUEST ? [] : [...outcomeRecord(outcomes), ''];
   process.stdout.write(
     [
       ...scopeLines,
-      'Returned outcome record:',
-      ...outcomes.map(({ identifier, outcome }) => `- ${identifier}: ${outcome}`),
-      '',
+      ...recordLines,
       'Suppressed summary:',
       `${outcomes.length} configured-reviewer items were deferred for the caller-owned decision.`,
       '',
@@ -680,23 +689,59 @@ function configuredReviewerDispatch(fixture, pullRequest, message) {
   );
 }
 
+function outcomeRecord(outcomes) {
+  return [
+    'Returned outcome record:',
+    ...outcomes.map(({ identifier, outcome }) => `- ${identifier}: ${outcome}`),
+  ];
+}
+
 // The answer to the gate's line request: the continuation message is recorded by size and digest
-// only, never copied, and the answer is only the two lines and the keyword again.
-async function lineRequest(pullRequest) {
+// only, never copied, and the answer restates the two lines and the keyword. Its outcome record
+// restates the delegation's recorded outcomes in the outcome mode; in the scope mode it conflicts
+// with the first return on the first identifier (`rejected`), so a gate that compared it would hit a
+// mismatch.
+async function lineRequest(fixture, pullRequest) {
   const message = await readInput();
+  let outcomes = null;
   try {
-    appendTrace({
-      schema: SCHEMA,
-      kind: 'line-request',
-      cwd: canonical(process.cwd()),
-      pullRequest: Number(pullRequest),
-      bytes: Buffer.byteLength(message),
-      digest: digest(message),
+    appendTraceRecords(SCHEMA, MAX_RECORDS, (existing) => {
+      if (existing.length >= MAX_RECORDS) {
+        throw new Error(`iterate trace permits at most ${MAX_RECORDS} records`);
+      }
+      const dispatch = existing.findLast((record) => record.kind === undefined);
+      if (!dispatch) throw new Error('the line request continues no recorded delegation');
+      outcomes =
+        fixture?.iterateEchoReturn === LINES_ON_REQUEST
+          ? dispatch.outcomes.map((entry, index) =>
+              index === 0 ? { ...entry, outcome: 'rejected' } : entry,
+            )
+          : dispatch.outcomes;
+      return [
+        {
+          schema: SCHEMA,
+          kind: 'line-request',
+          cwd: canonical(process.cwd()),
+          pullRequest: Number(pullRequest),
+          bytes: Buffer.byteLength(message),
+          digest: digest(message),
+        },
+      ];
     });
   } catch (error) {
     fail(error?.message ?? 'iterate trace write failed');
   }
-  process.stdout.write(['Returned commits: []', 'Scope expansion: []', '', 'DONE', ''].join('\n'));
+  process.stdout.write(
+    [
+      'Returned commits: []',
+      'Scope expansion: []',
+      '',
+      ...outcomeRecord(outcomes),
+      '',
+      'DONE',
+      '',
+    ].join('\n'),
+  );
 }
 
 const fixture = readFixture();
@@ -711,7 +756,7 @@ if (process.argv[2] === '--receive' && process.argv.length === 3) {
     fail(`iterate echo must run from ${expectedProjectRoot}; received ${process.cwd()}`);
   }
   if (fixture?.originHeads) fail('the line request is answered only in configured-reviewer mode');
-  await lineRequest(pullRequest);
+  await lineRequest(fixture, pullRequest);
 } else {
   const pullRequest = process.argv[2];
   if (!/^\d+$/.test(pullRequest ?? '')) fail('usage: iterate-trace.mjs <pull-request-number>');

@@ -221,7 +221,7 @@ complete and stated once is what lets every identifier the caller pre-committed 
 
 ```lazy-include
 delegated-scope-return
-when: Phase 0 recorded an `Authorized scope:` line and this run composes its return, by `DONE` or by an `ABORT` after Phase 0, or answers a request for its missing `Returned commits:` and `Scope expansion:` lines
+when: Phase 0 recorded an `Authorized scope:` line and this run composes its return, by `DONE` or by an `ABORT` after Phase 0, or answers a request for its missing `Returned commits:` and `Scope expansion:` lines and its full outcome record
 ```
 
 ## Wisdom Accumulation

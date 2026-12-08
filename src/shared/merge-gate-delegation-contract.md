@@ -387,25 +387,31 @@ so the round is `uncertain` where the head moved and counts no attempt. An entry
 ends the run as its failed call does.
 
 **The line request** is the one bounded exception to "never an instruction to the delegated run".
-It continues the dispatched round's own spawn once more as a separate turn that carries exactly this
-sentence and nothing else – no control keyword, no `Item:` line or item text:
+Besides a missing line above, the **outcome condition** triggers it: the dispatch pre-recorded item
+identifiers, its final return carries `DONE`, never an `ABORT`, and that return states no outcome
+for at least one recorded identifier. Under "Deferred gate legs" only the final return after the
+last leg is read, and the request continues the last leg's spawn. It continues the dispatched
+round's own spawn once more as a separate turn that carries exactly this sentence and nothing else –
+no control keyword, no `Item:` line or item text:
 
 ```text
-State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.
+State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.
 ```
 
 Per dispatch it follows any keyword-less resume below and is sent at most once; a Phase 2 step 3 CI
 repair and each Phase 3 reviewer dispatch of one gate round count separately. It does not advance
 the round counter and mints no new `dispatch`. An inline round, a Phase-0 refusal and a
-`BLOCKED-USER` return get none. The answer contributes only a line the final return lacked: a
+`BLOCKED-USER` return get none. A CI repair gets the same sentence, and no outcome its answer states
+is read. The answer contributes only a line the final return lacked: a
 `Scope expansion:` label present there counts as carried, parseable or not, and is never taken from
 the answer; `Returned commits:` is taken from the answer only where the final return had no
-parseable one. The keyword, the outcome record and any `Review-fix validation result:` line stay
-with that final return, and nothing else in the answer counts.
+parseable one. Answered outcomes are received only under `## Returned outcome record` in
+`merge-gate-configured-reviewer`. The keyword and any `Review-fix validation result:` line stay with
+that final return, and nothing else in the answer counts.
 
 ```lazy-include
 delegated-scope-return
-when: the return of a delegation that carried `Authorized scope:` is being read for its `Returned commits:` and `Scope expansion:` lines
+when: the return of a delegation that carried `Authorized scope:` is being read for its `Returned commits:` and `Scope expansion:` lines, or a line request is being sent
 ```
 
 **`ABORT: waiting for capacity` is read before every other `ABORT`:** the round's local commits
@@ -444,7 +450,7 @@ return-protocol instruction – only a plain request to await pending work and f
 completion protocol's continuation hint. The resume does not advance the round counter and mints no
 new `dispatch`. The interim keyword-less text is not a return. The receiver rule reads only the resumed turn's final return, and
 every recorded identifier must be answered there: an outcome stated only in the interim text is
-absent – the same mismatch. Nothing in the interim text counts, conflicts with the final return, is
+absent, then the line request asks for it. Nothing in the interim text counts, conflicts with the final return, is
 recorded, or is reported as an inert outcome. A return still keyword-less after the resume, or one
 the harness cannot continue, is handled as a whole-run `ABORT`: the round ends unsuccessfully,
 nothing is merged, and the report names it. The completion protocol's reduced-scope retries do not

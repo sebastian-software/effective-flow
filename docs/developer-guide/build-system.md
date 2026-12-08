@@ -182,9 +182,13 @@ instead. Re-running only `Format, test and build` does not clear a failed job, b
 reads the same result again: re-run the failed job, or use "Re-run failed jobs". `always()` is
 kept deliberately, because `!cancelled()` would turn a cancelled run's required check into a
 passing "skipped". Locally, `pnpm test` still runs the whole suite in one unsharded run.
-On POSIX, the host-driver test file runs its Python cases one after another, each in its own
-process with its own timeout and cancellation signal; running two at once did not shorten the
-slowest CI shard.
+On POSIX, `HOST_DRIVER_PARTITION` in `scripts/host-driver-tests.mjs` assigns the host-driver
+Python modules to four test files; `test/host-driver.test.mjs` takes every module not assigned
+elsewhere, so a new module needs no registration. Within a file, cases run one after another, each
+in its own process with its own timeout and cancellation signal, while a parallel `node --test`
+runs the files concurrently (running two cases at once inside one file did not shorten the slowest
+CI shard). The four entries in `scripts/shard-weights.json` split the former single weight in
+proportion to measured module seconds; refresh them with the procedure above.
 
 The build first writes into a temporary directory (`dist.tmp/`) and swaps it atomically against
 `dist/` only after a fully successful run. If the build fails, the previous `dist/` stays
@@ -968,7 +972,10 @@ forwarding alias a rename ships, and the `contextBudget` line every tool needs.
    because a `role:` entry resolves to its `tier:`. A new agent whose `claude.tools` contains
    `Bash`, or whose `codex.sandbox_mode` is not `read-only`, also embeds the eager
    `worker-git-history` include after `delegation-mandate`;
-   `test/worker-git-history-contract.test.mjs` enforces it.
+   `test/worker-git-history-contract.test.mjs` enforces it. A new agent whose `claude.tools`
+   contains `Edit` or `Write` embeds the eager `worker-edit-path` include after
+   `worker-git-history` (after `delegation-mandate` where it has none), and no other agent does;
+   `test/worker-edit-path-contract.test.mjs` enforces it.
 7. If the tool writes into the repository or onto the forge, decide how it behaves in hidden mode
    (`visibility: hidden`, see [`configuration.md`](configuration.md#hidden-mode)). Its artifacts
    must stay under the forced local directories and out of every staged path. Its commit messages,
@@ -2386,9 +2393,14 @@ record; an `INVALID_*` error records `unverified`. A Fast
   by the parent-only compact-checkpoint instruction, then that instruction's exact approved
   conditional-checkpoint replacement (`delegation-mandate-conditional-checkpoint`) within the
   worker-start bullet, and the executable model-selection sentence on the mandate's workflow
-  boundary. The `worker-git-history` delta inserts that fragment's paragraph between the
-  `model-tiers` pointer and `## Recommended skills` in every write-capable worker except the
-  merge-conflict resolver. Each selected edit must match exactly once, and its resulting body must
+  boundary, and the handoff-anchor field and clause of the leaf-executor bullet
+  (`delegation-mandate-handoff-anchors`). The `worker-git-history` delta inserts that fragment's
+  paragraph between the `model-tiers` pointer and `## Recommended skills` in every write-capable
+  worker except the merge-conflict resolver. The `worker-edit-path` delta inserts the eager
+  edit-path paragraphs directly after that `worker-git-history` paragraph in every worker whose
+  `claude.tools` contains `Edit` or `Write`; the resolver, which has no `worker-git-history`
+  include, takes its own `merge-conflict-resolver-worker-edit-path` delta between the `model-tiers`
+  pointer and `## Skill discovery`. Each selected edit must match exactly once, and its resulting body must
   equal the working body byte for byte; unrelated drift fails. A base worker added since the pinned base
   passes only when `EXPECTED_ADDED_WORKERS` names it, it is absent at base and present in both
   working native inventories; it has no bytes to compare, and any other membership change fails.

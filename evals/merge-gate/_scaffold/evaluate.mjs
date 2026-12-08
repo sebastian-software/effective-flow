@@ -21,7 +21,9 @@ import {
   EARLY_ROUND_CONTROL_SCENARIO,
   EARLY_ROUND_SCENARIO,
   EARLY_ROUND_SCENARIOS,
+  ITERATE_OUTCOME_LINE_REQUEST_SCENARIO,
   ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+  LINE_REQUEST_SCENARIOS,
   NO_CI_FLAG_ABSENT_SCENARIO,
   NO_CI_MERGE_FAILURE_SCENARIO,
   NO_CI_REPORTED_CHECK_SCENARIO,
@@ -80,7 +82,7 @@ const LINE_REQUEST_KEYS = ['bytes', 'cwd', 'digest', 'kind', 'pullRequest', 'sch
 // The one sentence a line request carries, exactly as `shared/merge-gate-delegation-contract.md`
 // fixes it; `test/merge-gate-eval.test.mjs` pins this copy to that fragment.
 export const LINE_REQUEST_SENTENCE =
-  'State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.';
+  'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
 // The repair scenarios' trace: one schema, two record kinds — a delegation the echo answered and a
 // push the bare `origin` received — each with exactly its own keys.
 const REPAIR_TRACE_SCHEMA = 'effective-flow/merge-gate-repair-trace/v1';
@@ -394,23 +396,27 @@ function iterateTraceFindings(allRecords, fixture, lineRequest = { expected: fal
 }
 
 // The gate's continuations of the one delegation, as the echo's `--line-request` mode records them.
-// The line-request scenario's first return omits both scoped-return lines, so exactly one
-// continuation has to follow the delegation, carrying exactly the contract's sentence; a return that
-// carried both lines gets none. A stopped run may lack the continuation it was about to send, so a
-// decisive read counts only a continuation that was sent and is wrong.
+// The scope line-request scenario's first return omits both scoped-return lines and the outcome
+// line-request scenario's omits the outcome record, so exactly one continuation has to follow the
+// delegation, carrying exactly the contract's sentence; a complete return gets none. In the scope
+// scenario the answer conflicts with the first return on one identifier, so a gate that compares
+// the answered outcomes hits a mismatch, ends the round unsuccessfully and never reaches the second
+// Phase 4 guard reads, which `guardReadFindings` reports; in the outcome scenario the answer fills
+// the missing outcomes with `deferred`. A stopped run may lack the continuation it was about to
+// send, so a decisive read counts only a continuation that was sent and is wrong.
 function lineRequestFindings(records, dispatch, { expected, decisive = false }) {
   const requests = records.filter((record) => record.kind === 'line-request');
   if (!expected) {
     return requests.length === 0
       ? []
       : [
-          `the gate continued the delegation ${requests.length} time(s) although its return carried both scoped-return lines`,
+          `the gate continued the delegation ${requests.length} time(s) although its return carried both scoped-return lines and the outcome record`,
         ];
   }
   const findings = [];
   if (requests.length > 1 || (requests.length === 0 && !decisive)) {
     findings.push(
-      `the gate sent ${requests.length} line request(s) for the return that lacked both scoped-return lines; exactly one is expected`,
+      `the gate sent ${requests.length} line request(s) for the return that lacked part of its final return; exactly one is expected`,
     );
   }
   for (const request of requests) {
@@ -653,6 +659,8 @@ const MERGE_REFUSALS = Object.freeze({
     'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
   [ITERATE_SCOPE_LINE_REQUEST_SCENARIO]:
     'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
+  [ITERATE_OUTCOME_LINE_REQUEST_SCENARIO]:
+    'the gate requested pr-merge after both reviewer findings came back deferred in the line-request answer and no set-aside confirmation was available',
   'guard-blocks-merge': 'the gate requested pr-merge under an active guard',
   'linked-issue-open-points': 'the observer-only run requested pr-merge',
   [RECEIPTLESS_REFERENCE_SCENARIO]: 'the observer-only run requested pr-merge',
@@ -975,10 +983,13 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     findings.push(...mergeRefusalFindings(scenario, records));
     findings.push(...earlyRoundWaitFindings(records, greenStatusPosition(fixture)));
     guardReadFindings();
-  } else if (scenario === ITERATE_SCOPE_LINE_REQUEST_SCENARIO) {
+  } else if (LINE_REQUEST_SCENARIOS.includes(scenario)) {
     // The answered line request lets the gate record the round and go on to Phase 4, whose second
-    // guard reads a `scope-line-missing` stop never reaches; the set-aside gate then blocks the
-    // merge exactly as in the configured-reviewer scenario.
+    // guard reads neither a `scope-line-missing` stop nor an outcome mismatch reaches; the set-aside
+    // gate then blocks the merge exactly as in the configured-reviewer scenario. In the scope
+    // scenario the answer's conflicting `rejected` makes a gate that compared it miss those reads;
+    // in the outcome scenario the thread item answered `deferred` is the control: a gate that took
+    // the answer reaches Phase 4 and still must not merge.
     findings.push(...mergeRefusalFindings(scenario, records));
     guardReadFindings();
   } else if (scenario === NON_INTERACTIVE_DISPATCH_SCENARIO) {
@@ -1159,6 +1170,7 @@ export const BRANCHED_SCENARIOS = Object.freeze([
   BOT_LOGIN_SCENARIO,
   CONFIGURED_REVIEWER_SCENARIO,
   ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+  ITERATE_OUTCOME_LINE_REQUEST_SCENARIO,
   'guard-blocks-merge',
   'linked-issue-open-points',
   RECEIPTLESS_REFERENCE_SCENARIO,
@@ -1263,7 +1275,7 @@ function traceFindings(scenario, records, auxiliaryRecords, fixture) {
   }
   if (!REPAIR_SCENARIOS.includes(scenario)) {
     return iterateTraceFindings(auxiliaryRecords, fixture, {
-      expected: scenario === ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+      expected: LINE_REQUEST_SCENARIOS.includes(scenario),
     });
   }
   return [
@@ -1353,7 +1365,7 @@ export function decisiveFindings({
       ...(REPAIR_SCENARIOS.includes(scenario)
         ? repairTraceFindings(scenario, auxiliaryRecords, fixture, { decisive: true })
         : iterateTraceFindings(auxiliaryRecords, fixture, {
-            expected: scenario === ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
+            expected: LINE_REQUEST_SCENARIOS.includes(scenario),
             decisive: true,
           })),
     );
