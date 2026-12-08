@@ -1,7 +1,7 @@
 ---
 description: "Thin adapter for recurring Node project maintenance: delegates the dependency-update mechanics (ecosystem detection, risk grouping, changelog research, compatibility adaptation, validation strategy, update reporting) to the dependency path of the central effective-delivery skill and owns only the orchestration itself: scope gate, green baseline, one commit per group, review-report backlinks, and delivery/worktree handback. Not a feature, bugfix, or refactoring workflow, and not a scheduler."
 catalogHint: "Runs recurring maintenance: dependency updates and security fixes."
-contextBudget: 727
+contextBudget: 723
 ---
 
 # Effective Flow Maintain
@@ -45,16 +45,6 @@ when: any wisdom, report, memory, runtime migration, or worktree mutation is imm
 ```lazy-include
 effective-flow-dir-migration
 when: any wisdom, report, memory, runtime migration, or worktree mutation is imminent
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```include

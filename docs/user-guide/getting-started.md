@@ -211,47 +211,42 @@ says nothing once several runs are open at the same time. Two things help:
 
 - **Open with one descriptive sentence** before the command. The host then has something to work
   with from the start, and this is the only thing that fixes the title from the very beginning.
-- **Take the suggestion, or let it apply itself.** A run fixes its subject the moment it knows it –
-  the plan title, the issue title, the review scope – but prints the finished line with its
-  completion report. That later moment is what lets the title lead with the work reference:
-  `**Suggested session title:** SEB-123 · Harden test-server configuration · plan`, or
-  `#368 · Bind merge gate return consumption · iterate` for a pull request the run only opened
-  along the way. The reference – a tracker issue, a forge issue or PR number – is what lets you
-  find the session again beside the work it belongs to. A run with nothing to reference keeps the
-  shorter `Harden test-server configuration · plan`.
+- **Let the run title the session as it goes.** Every tool with a subject retitles the session as
+  soon as it knows that subject – the plan title, the issue or pull request, the review scope – and
+  again at the start of each phase, so the list shows where a run stands:
+  `SEB-123 · Harden test-server configuration · plan 4/7`. The work reference leads – a tracker
+  issue, a forge issue or PR number – so you can find the session again beside the work it belongs
+  to; a run with nothing to reference shows `Harden test-server configuration · plan 4/7`. Titles
+  only move forward: a loop that re-enters an earlier phase keeps the highest one. `triage` and
+  `issue-buddy` title by the reference of the issue they are working on, `backlog-audit` by its
+  goal, `capture` by the captured description. `version`, `setup`, `cleanup`, `open-plans`,
+  `retro` and `focus` never retitle the session, and neither do unattended runs.
 
   - In the **Codex tab embedded in the ChatGPT Desktop app**, Effective Flow applies the title to
     the current task through the app's native capability. It needs no installation or hook. A
-    successful rename stays silent; if the capability is absent, denied, or fails, the run prints
-    the suggestion once and continues. Because it applies the title early, a reference that only
-    turns up later in the run – a pull request the run itself opened – buys exactly one further
-    rename, and nothing after that. `/effective-flow setup` can run a consented visible probe
+    successful rename stays silent. `/effective-flow setup` can run a consented visible probe
     titled `Effective Flow setup check`, but ordinary Desktop runs need no setup. The app does not
     expose a reliable manual-title ownership check, so a later Effective Flow run may replace a
     title you set manually.
   - In **T3 Code**, the host is selected before the model provider or harness, so the same path
     applies whether T3 Code is running Codex or Claude. Effective Flow renames the current thread
     directly without supplying a thread or environment identifier; it does not list, search, or
-    discover another thread or alternate operation. A successful rename stays silent. If the host
-    denies, errors, or does not confirm the operation, the run prints the suggestion once and
-    continues without retrying or falling back to another host path. A reference that appears later
-    permits only the existing one further rename. Setup may run a consented visible probe titled
-    `Effective Flow setup check`; that result is not persisted, so ordinary T3 Code runs attempt
-    their own rename independently. The host does not provide a verified manual-title ownership
-    check, so a later run may replace an existing title, including one chosen manually.
+    discover another thread or alternate operation. A successful rename stays silent. Setup may run
+    a consented visible probe titled `Effective Flow setup check`; that result is not persisted, so
+    ordinary T3 Code runs attempt their own rename independently. The host does not provide a
+    verified manual-title ownership check, so a later run may replace an existing title, including
+    one chosen manually.
   - On **Claude Code**, a run renames its own session directly, through the host's own
-    session-management tool. It needs no second session, no hook and no setup step. The rename
-    happens as soon as the title is fixed, so even a run you interrupt leaves the session renamed;
-    a reference that only turns up later – a pull request the run itself opened – buys exactly
-    one further rename, so the listed title still ends up carrying it. A successful rename stays
-    silent, in the first run of a session as much as in a later one. If the host declines or the
-    rename fails – an older app, a session without the session-management tools, or a title you
-    set yourself and chose not to have replaced – the run prints the suggestion once and
-    continues. If you still keep a separate session from the earlier helper-session arrangement,
-    nothing contacts it any more and you can close it.
-  - **Codex CLI has no automatic title path in this scope.** It keeps printing the suggestion – in
-    the completion report, reference included – when its host carries titles. Other hosts without
-    an established rename path behave the same; hosts without titled sessions stay silent.
+    session-management tool. It needs no second session, no hook and no setup step. Because the
+    title moves at tool start and at each phase, even a run you interrupt leaves the session
+    titled. Replacing a title you set yourself asks you first. If you still keep a separate session
+    from the earlier helper-session arrangement, nothing contacts it any more and you can close it.
+  - **Codex CLI has no automatic title path in this scope.** It prints the suggestion line instead.
+    Other hosts without an established rename path behave the same.
+
+  On any host, the first failed, declined or unconfirmed rename ends the renames for that run; it
+  continues without retrying and prints one line with its completion report, such as
+  `**Suggested session title:** SEB-123 · Harden test-server configuration · plan 7/7`.
 
   If you previously installed the retired Codex hook, remove only the `Stop` handler whose command
   invokes `session-title.mjs apply`. Preserve unrelated handlers and the containing personal or

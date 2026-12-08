@@ -94,7 +94,7 @@ without asserting on that workflow is not a mapping reason. Test names below omi
 | `review-depth-contract`            | Reconciles review-depth loaders and rejects the include in other sources.                                                                      |
 | `runtime-dir-migration-contract`   | Scans all tool bodies for migration ownership and coverage.                                                                                    |
 | `runtime-state-safety-contract`    | Scans every tool for unsafe runtime-state writes.                                                                                              |
-| `session-contracts`                | Checks session-owner/title partition and pointers for every built tool.                                                                        |
+| `session-contracts`                | Checks the router's eager session-title checkpoints and their silent-tool partition.                                                           |
 | `setup-status-core`                | Checks workflow reachability for skill ownership and shared handoffs.                                                                          |
 | `subagent-progress-contract`       | Reconciles every actual spawn marker with its register and progress coverage; also checks iterate/apply-review relays.                         |
 | `top-level-gate-run-contract`      | Checks deferral pointer adoption and literal deferral-line ownership.                                                                          |
@@ -1849,15 +1849,16 @@ reads its generated projection in every target with the release lookup stubbed o
 (`assertSetupStatusSmoke`); the delivery layout check requires both scripts and the projection
 under `effective-flow/scripts/`.
 
-Session titles have no shipped runtime helper. The ChatGPT Desktop Codex tab calls the app-native
-current-task capability directly, and Claude Code renames its own session through the host's
-session-management tool; both follow the instruction-level contract in
-[`src/shared/session-rename.md`](../../src/shared/session-rename.md). Codex CLI has no automatic
-title path in this scope.
+Session titles have no shipped runtime helper. T3 Code, the ChatGPT Desktop Codex tab and Claude
+Code each rename the calling session through one host-native call that names no session; all three
+follow the instruction-level contract in
+[`src/shared/session-title-checkpoints.md`](../../src/shared/session-title-checkpoints.md), which
+the router embeds. Codex CLI has no automatic title path in this scope.
 
 ## Progressive disclosure beyond the router
 
-The top-level router (`SKILL.md`) loads only the tool catalog and the dispatch rule; the full
+The top-level router (`SKILL.md`) loads only the tool catalog, the dispatch rule, the worker
+bootstrap and the session-title checkpoints; the full
 instruction of a tool arrives only on the call from `tools/<tool>.md`. This progressive
 disclosure continues **within** a tool: a large tool no longer inlines every shared fragment
 eagerly but moves the **mode-gated** blocks behind a `lazy-include` pointer (see "Placeholder
@@ -1884,7 +1885,11 @@ and directive syntax").
   would hide it from exactly the orchestrated agents that are handed a value and never resolve
   one. The fragment is split out of `language-rules` — which still embeds it, so every consumer of
   the resolver keeps the rule — precisely so the locale rule travels with the writer rather than
-  with the resolver. `worktree-record-obligation` is eager in every worktree-creating tool because
+  with the resolver. `session-title-checkpoints` is eager in the router rather than in any tool for
+  the same failure mode: the per-tool lazy pointers it replaced had a self-referential trigger that
+  no phase step forced, so runs skipped them and retitled nothing, silently. Every invocation loads
+  the router before the tool file, so one eager copy there reaches every tool and every `Phase <N>`
+  heading. `worktree-record-obligation` is eager in every worktree-creating tool because
   its failure mode is silently not running: a skipped lazy pointer leaves a worktree without a
   lifecycle record, which `cleanup` can never remove. `apply-issues` creates its worktrees without
   `worktree-integration`, so it points at `worktree-lifecycle` directly and lazily at Phase 4, while

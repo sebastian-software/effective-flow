@@ -10,6 +10,11 @@ step 1's other-text rule to the text it was invoked with; only the user's own me
 session count as the user's. "Capacity entry" applies to both routes.
 `{{SKILL:merge-gate}}` is this fragment's only consumer.
 
+**Session title.** Only when this fragment runs in a spawned runner, the runner makes no rename call
+and reports each `Phase <N>` start to its parent through `PROGRESS/1` where `subagent-progress`
+makes that channel eligible; otherwise the parent applies the last reported or returned phase when
+the runner returns. Run inline, the router's ordinary phase rule applies.
+
 ### Capacity entry
 
 For an open PR, an ordinary inline run uses the caller's `Capacity wait:` line. A delegated run

@@ -8,9 +8,9 @@ description: "Effective Flow — software engineering workflows as tools, invoke
 Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `{{FLOW}} <tool>` (version {{VERSION}}).
 
 This router skill is deliberately **thin**. It carries the tool catalog, the dispatch rule, and
-the minimal universal worker-resolution and leaf-handoff bootstrap under "Rules"; a tool's full,
-tool-specific instructions are loaded from `tools/<tool>.md` **only when needed**. This keeps the
-session lean and avoids token exhaustion from preloading all tools.
+the minimal universal worker-resolution and leaf-handoff bootstrap under "Rules", and the
+session-title checkpoints every tool run applies; a tool's full, tool-specific instructions are
+loaded from `tools/<tool>.md` **only when needed**. This keeps the session lean and avoids token exhaustion from preloading all tools.
 
 ## Invocation
 
@@ -56,3 +56,9 @@ clarification instead of a guess.
 - Start each worker with zero inherited turns when supported, otherwise the smallest host-supported history, and give it a compact self-contained handoff: objective, relevant artifact paths, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. A worker returns missing essential context to the orchestrator instead of starting a child.
 - Every bundled helper call is one bare command, `node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'`, run from any directory: no `cd`, `&&`, `;` or pipe around it.
 - `review` presents local findings only as the `result.summary` of its `review write-report` call, also when it reviews a small diff inline. Two exceptions: the migration report of `shared/effective-flow-dir-migration.md` step 3 may precede it, and on `migration.failed: true` review presents only "N findings not persisted: `<code>`" with the severity counts plus that migration report, and no finding content, title or location.
+
+## Session title
+
+```include
+session-title-checkpoints
+```

@@ -1,6 +1,6 @@
 ---
 description: "Takes one or more issues of the resolved tracker target — GitHub/Forgejo or an external tool — (individually, as a list or as a container issue with sub-issues), analyzes and classifies the content and routes sufficiently specified issues to {{SKILL:build}}, {{SKILL:fix}}, {{SKILL:refactor}} or {{SKILL:docs}} (one PR per issue). Insufficiently specified issues are skipped and marked for {{SKILL:plan-issue}}. Status updates run as issue comments."
-contextBudget: 1029
+contextBudget: 1025
 ---
 
 # Effective Flow Apply Issues
@@ -47,16 +47,6 @@ when: any wisdom, tracker-marker, or other runtime-state mutation is imminent
 ```lazy-include
 effective-flow-dir-migration
 when: any wisdom, memory, tracker-marker, or other runtime-state mutation is imminent
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```include

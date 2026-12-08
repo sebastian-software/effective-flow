@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 1975
+contextBudget: 1971
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -56,16 +56,6 @@ when: any wisdom, runtime migration, or worktree mutation below `.effective-flow
 ```lazy-include
 effective-flow-dir-migration
 when: any wisdom, runtime migration, or worktree mutation below `.effective-flow/` is imminent
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```lazy-include

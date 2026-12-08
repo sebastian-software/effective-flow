@@ -422,9 +422,19 @@ const SPAWN_MENTION_ALLOWLIST = [
     'run-state chain of a delegated run',
   ],
   [
-    'shared/session-title.md',
-    '**Only from work-subject tools:**',
-    'sub-agents never rename the session',
+    'shared/build-delegated-run.md',
+    '**Session title.** Only when this fragment runs in a spawned runner',
+    'phase-runner title report through the progress channel; starts no worker',
+  ],
+  [
+    'shared/merge-gate-delegated-run.md',
+    '**Session title.** Only when this fragment runs in a spawned runner',
+    'phase-runner title report through the progress channel; starts no worker',
+  ],
+  [
+    'shared/session-title-checkpoints.md',
+    'Only the main-session orchestrator titles the session',
+    'sub-agent-delegated workflows never rename the session',
   ],
   // merge-gate's delegated run: its worker-role delegations are marked in
   // merge-gate-conflict-resolution.
