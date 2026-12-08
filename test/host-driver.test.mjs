@@ -6,13 +6,15 @@ import {
   discoverPythonCases,
   pythonCaseBudgets,
   runPythonCase,
+  selectPythonCases,
 } from '../scripts/host-driver-tests.mjs';
 
+// Catch-all share: every Python module the partition in scripts/host-driver-tests.mjs leaves unassigned.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 if (process.platform === 'win32') {
   test('portable host-driver Python tests', { skip: 'requires POSIX process groups' }, () => {});
 } else {
-  const identities = await discoverPythonCases(root);
+  const identities = selectPythonCases(await discoverPythonCases(root), 'host-driver');
   describe('portable host-driver Python tests', () => {
     for (const identity of identities) {
       const { pythonTimeout, nodeTimeout } = pythonCaseBudgets(identity);

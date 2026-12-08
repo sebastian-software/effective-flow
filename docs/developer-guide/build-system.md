@@ -182,9 +182,13 @@ instead. Re-running only `Format, test and build` does not clear a failed job, b
 reads the same result again: re-run the failed job, or use "Re-run failed jobs". `always()` is
 kept deliberately, because `!cancelled()` would turn a cancelled run's required check into a
 passing "skipped". Locally, `pnpm test` still runs the whole suite in one unsharded run.
-On POSIX, the host-driver test file runs its Python cases one after another, each in its own
-process with its own timeout and cancellation signal; running two at once did not shorten the
-slowest CI shard.
+On POSIX, `HOST_DRIVER_PARTITION` in `scripts/host-driver-tests.mjs` assigns the host-driver
+Python modules to four test files; `test/host-driver.test.mjs` takes every module not assigned
+elsewhere, so a new module needs no registration. Within a file, cases run one after another, each
+in its own process with its own timeout and cancellation signal, while a parallel `node --test`
+runs the files concurrently (running two cases at once inside one file did not shorten the slowest
+CI shard). The four entries in `scripts/shard-weights.json` split the former single weight in
+proportion to measured module seconds; refresh them with the procedure above.
 
 The build first writes into a temporary directory (`dist.tmp/`) and swaps it atomically against
 `dist/` only after a fully successful run. If the build fails, the previous `dist/` stays
