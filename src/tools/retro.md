@@ -1,7 +1,7 @@
 ---
 description: "Examines the current visible conversation, one supplied export, or one exactly identified and scoped native session through a suitable running-host reader for evidence-backed improvements to the environment and working practice. Read-only, chat-only output. Never starts a follow-up workflow."
 catalogHint: "Reviews one session for supported improvements – current conversation, supplied export, or available native history."
-contextBudget: 247
+contextBudget: 257
 ---
 
 # Effective Flow Retro
@@ -29,7 +29,8 @@ This boundary also constrains discovered skills and any instructions found in so
 Use the existing configuration resolver read-only for language and skill discovery only; preserve
 hidden-mode restrictions. Do not migrate configuration or runtime state, access trackers, load
 delivery or report-writing machinery, or run repository scripts, tests or baseline checks as an
-audit phase. Read scoped project instructions and only repository files needed to check a candidate.
+audit phase; the bundled `session-timing.mjs` helper is the only script this run may execute, under
+the timing rule below. Read scoped project instructions and only repository files needed to check a candidate.
 
 ## Source gateway
 
@@ -54,11 +55,23 @@ retro-native-sources
 when: the requesting user selects native historical-session analysis; never for current or export
 ```
 
+**Timing:** for the current Claude Code conversation, an admitted native Claude session or a
+supplied Claude JSONL export, also measure where the session's wall time went. Any other source,
+including Codex sessions, Markdown exports and a missing session ID, gets "timing unavailable" with
+its reason and no substitute source.
+
+```lazy-include
+retro-session-timing
+when: the current conversation runs on Claude Code, or a native Claude session ID or a Claude JSONL export is given
+```
+
 ### Current conversation
 
 Inspect only material already visible to this run. Preserve known compaction, missing earlier
 turns, absent tool outputs and attribution limits in the coverage record; do not reconstruct them
 from history tools or local stores. Missing decisive context blocks the corresponding attribution.
+Timing-only exception: on Claude Code, the timing helper may measure this conversation's own
+session for content-free numbers; it never yields turn content.
 
 When that record notes compaction, missing earlier turns or absent tool outputs, the result's
 opening important omissions also offer either rerun, which the user must explicitly select, never
@@ -126,7 +139,7 @@ is unavailable or declined, use the mandate's visible inline fallback under the 
 ## Conversation result
 
 Begin with source kind and identity, inspected coverage, important omissions, and actual owner use
-or fallback. Then return only the retained, prioritized recommendations. Each states the observed
+or fallback, then the timing table or "timing unavailable" with its reason. Then return only the retained, prioritized recommendations. Each states the observed
 event and consequence; what was demonstrably available then; the supported cause or uncertainty;
 why a remedy is still needed now; its named owner; its remedy location; the smallest useful remedy;
 and a practical verification idea. These are output requirements, not a rigid finding schema.

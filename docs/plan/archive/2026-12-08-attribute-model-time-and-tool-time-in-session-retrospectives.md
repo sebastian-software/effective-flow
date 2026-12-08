@@ -1,6 +1,6 @@
 # Attribute model time and tool time in session retrospectives
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -213,3 +213,58 @@ All findings of the internal review were incorporated. They covered historical T
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-08
+**Workflow:** effective-flow build (inline Quality route, continued on plan pull request #951)
+
+### Requirement
+
+Content-free timing evidence for `effective-flow retro`: model time versus tool time for one Claude Code session and its native subagents, as specified above.
+
+### Architecture decisions
+
+Implemented as planned: the dependency-free helper `session-timing.mjs` over `session-timing-core.mjs`, the lazy fragment `retro-session-timing` as the single owner of the timing contract, and a narrow script exception in `retro.md`. Deviations from the approved plan, each with reason:
+
+- **Exemption sentence location.** `src/shared/retro-native-sources.md` stays unchanged; the exemption lives in `src/shared/retro-session-timing.md`. `retro-native-sources.md` is a focus-digest source, so any edit to it requires a fresh focus host acceptance (`test/focus-digest-guard.test.mjs`).
+- **Request scope.** `process.cwd()` is never read. The Claude session kinds take an optional absolute `checkout` (the host's primary working directory) or an explicit `project`; with neither the request is `INVALID_INPUT`. A helper run from a delivery worktree otherwise missed the main checkout's transcript directory. The result echoes `project` only when the caller supplied it, else `scope: "checkout"`.
+- **New session kind `claude-current`.** It reads `CLAUDE_CODE_SESSION_ID` inside the helper, so a current-conversation retro needs no extra command; a missing value is `NOT_FOUND`.
+- **Task-notification marker.** An `awaitingAsync` wait also closes on `turnOrigin === "task_notification"`, since real files carry some notifications without `origin`.
+- **User-wait tools.** `AskUserQuestion` and `ExitPlanMode` call time counts as `awaitingUser` and stays out of the top calls and the approval-wait count.
+- **Request continuity.** Real transcripts write one content block per assistant entry while tools already run. An entry with the same `message.id` continues its request, pending calls are cleared only on an `api-request` marker, and requests are estimated only in files without any marker.
+- **`atLimit`.** Also requires the duration to lie within the tolerance on both sides of the limit, and a `run_in_background` shell call is never at its limit.
+- **Classifier.** In a chain, the class earliest in the list wins; `sleep/wait` ranks above `git`, `gh` and file reads, and loop keywords are stripped, so polling loops classify as waiting.
+- **Per-row read errors.** `stat`/`read` failures of a subagent file become that row's `UNSAFE_PATH`; other internal errors stay `INTERNAL_ERROR`.
+
+### Affected files
+
+- New: `src/scripts/session-timing-core.mjs`, `src/scripts/session-timing.mjs`, `src/shared/retro-session-timing.md`, `test/session-timing.test.mjs`, `test/fixtures/session-timing/{main,streamed,subagent-ok,subagent-foreign}.jsonl`.
+- Changed: `build.mjs` (`RUNTIME_SCRIPT_FILES`), `scripts/distribution-smoke.mjs` (expected runtime scripts), `src/tools/retro.md`, `test/retro-contracts.test.mjs`, `test/execution-profile-contract.test.mjs`, `docs/developer-guide/session-retrospectives.md`, `docs/developer-guide/build-system.md`, `docs/user-guide/tools-quality.md`.
+
+### Implementation details
+
+Plan step 1 on real files: every main and subagent file carries exactly one `sessionId`, compacted sessions included; task notifications carry `origin.kind: "task-notification"` or only `turnOrigin: "task_notification"`. On this build's own session the paired shell calls per file equal the reported ones in every row (main 99/99).
+
+Documentation sync: `docs/developer-guide/session-retrospectives.md`, `docs/developer-guide/build-system.md` and `docs/user-guide/tools-quality.md` updated; in-code documentation is in the new file headers; `README.md.src` and `AGENTS.md` no impact (no timing or per-script content there).
+
+### Test results
+
+- Phase 5 full run, before the review corrections: `pnpm agent:check` passed; `pnpm test` 8221 tests, 8123 passed, 96 skipped, 2 failed (`focus-digest-guard`, `model-tiers-contract` spawn-instruction guard), both caused by this change and repaired; `node build.mjs` passed; `pnpm test:distribution` failed on the stale script list in `scripts/distribution-smoke.mjs` and passed after the fix.
+- Final validation, targeted on the changes since that run: `pnpm agent:check`, `node --test` over `session-timing`, `retro-contracts`, `execution-profile-contract`, `focus-digest-guard` and `model-tiers-contract` (130/130), `node build.mjs` (retro core 255/257 lines) and `pnpm test:distribution` all passed. The full suite was not rerun after the corrections.
+
+### Pending post-merge criteria
+
+- [ ] Post-merge (maintainer): a `retro` run on a T3 Code conversation with at least one Claude subagent shows the timing table with a `main` row and a `subagent 1` row, each split into model, shell, other tools, awaiting async and gap. Pending.
+
+## Review findings
+
+**Date:** 2026-12-08
+**Reviewer:** effective-flow-nodejs-reviewer (full pass and scoped re-check)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    17 |
+| Open / Not implemented |     0 |

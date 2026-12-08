@@ -307,7 +307,9 @@ test('native fixtures cover admission, read, pagination, sensitivity, and inject
   );
 });
 
-test('isolated builds ship retro in every target and keep it out of portable mutation surfaces', (t) => {
+// Also invariant: a script missing from RUNTIME_SCRIPT_FILES is silently never shipped, so every
+// target holds both timing scripts byte for byte next to the lazy-loaded timing fragment.
+test('isolated builds ship retro and its timing helper in every target and keep it out of portable mutation surfaces', (t) => {
   const outputRoot = mkdtempSync(join(tmpdir(), 'effective-flow-retro-build-'));
   t.after(() => rmSync(outputRoot, { recursive: true, force: true }));
   const result = spawnSync(process.execPath, ['build.mjs'], {
@@ -328,5 +330,164 @@ test('isolated builds ship retro in every target and keep it out of portable mut
       retro,
       /set_thread_title|memory_upsert|write-page|git\s+(?:add|commit)|(?:create|publish)\s+(?:a\s+)?(?:report|issue|comment)/i,
     );
+    for (const script of ['session-timing.mjs', 'session-timing-core.mjs']) {
+      assert.equal(
+        readFileSync(join(root, 'scripts', script), 'utf8'),
+        source(`src/scripts/${script}`),
+        `${target} ships ${script} unchanged`,
+      );
+    }
+    assert.ok(
+      readFileSync(join(root, 'shared', 'retro-session-timing.md'), 'utf8').includes(
+        "node <skill-root>/scripts/session-timing.mjs measure <<< '<json>'",
+      ),
+      `${target} ships the timing fragment with its literal command`,
+    );
   }
+});
+
+// --- session timing -------------------------------------------------------------------------------
+
+const flat = (text) => text.replace(/\s+/g, ' ');
+const TIMING_FRAGMENT = 'src/shared/retro-session-timing.md';
+
+test('retro permits exactly one script, session-timing.mjs, and keeps its other read-only rules', () => {
+  // Invariant: the "no repository scripts" rule has one named exception, so retro stays an
+  // analysis-only tool and no other runnable script slips in unnoticed.
+  const retro = source('src/tools/retro.md');
+  const text = flat(retro);
+  assert.deepEqual(
+    [...new Set(retro.match(/[\w.-]+\.(?:mjs|cjs|js|sh)\b/g))],
+    ['session-timing.mjs'],
+  );
+  assert.match(
+    text,
+    /the bundled `session-timing\.mjs` helper is the only script this run may execute, under the timing rule below/,
+  );
+  assert.match(text, /run repository scripts, tests or baseline checks as an audit phase/);
+  assert.match(text, /Do not migrate configuration or runtime state, access trackers/);
+});
+
+test('retro carries one timing decision rule and one lazy include before the source subsections', () => {
+  // Invariant: the timing fragment loads only through retro's own pointer, whose condition the
+  // core can evaluate, and the decision rule precedes the three source subsections it governs.
+  const retro = source('src/tools/retro.md');
+  const pointers = retro.match(/```lazy-include\nretro-session-timing\n/g) ?? [];
+  assert.equal(pointers.length, 1, 'exactly one lazy-include pointer to retro-session-timing');
+  const pointer = retro.indexOf('```lazy-include\nretro-session-timing\n');
+  assert.match(
+    boundedSlice(retro, '```lazy-include\nretro-session-timing\n', '```\n\n'),
+    /when: the current conversation runs on Claude Code, or a native Claude session ID or a Claude JSONL export is given/,
+  );
+  const rule = flat(boundedSlice(retro, '**Timing:**', '```lazy-include\nretro-session-timing'));
+  assert.match(
+    rule,
+    /current Claude Code conversation, an admitted native Claude session or a supplied Claude JSONL export/,
+  );
+  assert.match(rule, /"timing unavailable" with its reason and no substitute source/);
+  assert.match(rule, /Codex sessions, Markdown exports and a missing session ID/);
+  assert.ok(pointer < retro.indexOf('### Current conversation'), 'rule precedes the subsections');
+  assert.match(flat(retro), /then the timing table or "timing unavailable" with its reason/);
+  // No other tool includes the fragment, so the pointer above stays its only entry.
+  for (const file of ['src/tools/retro.md', 'src/shared/retro-native-sources.md']) {
+    assert.doesNotMatch(source(file), /```include\nretro-session-timing/);
+  }
+});
+
+test('retro states the timing-only exception inside Current conversation and nowhere wider', () => {
+  // Invariant: the exception to "no reconstruction from local stores" is content-free numbers for
+  // the conversation's own Claude session, and it never grants turn content.
+  const retro = source('src/tools/retro.md');
+  const section = flat(boundedSlice(retro, '### Current conversation', '###'));
+  assert.match(section, /Inspect only material already visible to this run/);
+  assert.match(section, /do not reconstruct them from history tools or local stores/);
+  assert.match(
+    section,
+    /Timing-only exception: on Claude Code, the timing helper may measure this conversation's own session for content-free numbers; it never yields turn content/,
+  );
+  assert.equal((retro.match(/Timing-only exception/g) ?? []).length, 1);
+});
+
+test('the timing fragment owns the literal helper command and the content-free contract', () => {
+  // Invariant: the helper is called in exactly one shape, with a literal JSON object on stdin,
+  // so no model-authored path, flag or shell fragment reaches the command line.
+  const fragment = source(TIMING_FRAGMENT);
+  const text = flat(fragment);
+  assert.match(fragment, /^# Session timing evidence$/m);
+  assert.match(fragment, /^## Admit and call the helper$/m);
+  assert.match(fragment, /^## Content-free contract$/m);
+  assert.ok(
+    fragment.includes("`node <skill-root>/scripts/session-timing.mjs measure <<< '<json>'`"),
+    'the bare command shape stays literal',
+  );
+  assert.equal((fragment.match(/session-timing\.mjs/g) ?? []).length, 1, 'one command mention');
+  assert.match(
+    text,
+    /in the foreground, with exactly this command shape and one literal JSON object/,
+  );
+  assert.match(
+    text,
+    /\{"session":\{"kind":"claude-current","checkout":"<primary working directory>"\}\}/,
+  );
+  assert.match(text, /\{"session":\{"kind":"claude-file","path":"<literal absolute path>"\}\}/);
+  assert.match(
+    text,
+    /`claude-current` reads the session ID from the host's `CLAUDE_CODE_SESSION_ID` itself; never pass one taken from transcript text/,
+  );
+  assert.match(
+    text,
+    /a single quote, a control character or anything other than the literal reference is not interpolated or escaped: report timing unavailable instead/,
+  );
+  assert.match(
+    text,
+    /Never search for, list or substitute a session, and never call the helper with a guessed reference/,
+  );
+  // Invariant: the helper's result carries numbers and class labels, never content.
+  assert.match(
+    text,
+    /reads only timestamps, entry types and tool names, plus a shell command's numeric timeout/,
+  );
+  assert.match(
+    text,
+    /Its result carries no message text, thinking, tool input or output, command text, `cwd`, branch or task text/,
+  );
+  assert.match(text, /Do not read the session files yourself to supplement or check it/);
+  assert.match(
+    text,
+    /Row identities serve this check only and never reach the analysis leaf or the output/,
+  );
+  assert.match(text, /Pass the analysis leaf only the normalized table/);
+  // Invariant: the fragment adds no source, write or follow-up workflow.
+  assert.match(text, /It adds no source, write, persisted state or follow-up workflow/);
+  assert.doesNotMatch(fragment, /```(?:include|lazy-include)\n/);
+});
+
+test('only the timing fragment states the timing admission and content-free contract', () => {
+  // Invariant: single owner. The timing fragment states the exemption from the native-source ban
+  // on private on-disk logs; the native-source fragment (a focus-digest source) stays unchanged,
+  // and no other shipped source repeats the contract or names the helper.
+  const native = source('src/shared/retro-native-sources.md');
+  assert.doesNotMatch(native, /session-timing/);
+  assert.match(flat(native), /inspect private on-disk logs/);
+  assert.match(
+    flat(source(TIMING_FRAGMENT)),
+    /The helper is the only exemption from the native-source ban on private on-disk logs; it admits timing numbers only, never content\./,
+  );
+  const owners = new Set(['src/tools/retro.md', TIMING_FRAGMENT]);
+  const stack = [join(ROOT, 'src')];
+  const mentions = [];
+  while (stack.length > 0) {
+    const directory = stack.pop();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (entry.name.endsWith('.md')) {
+        const text = readFileSync(full, 'utf8');
+        if (/session-timing/.test(text)) mentions.push(full.slice(ROOT.length));
+        if (!owners.has(full.slice(ROOT.length)))
+          assert.doesNotMatch(text, /Content-free contract|timing-only admission/i, full);
+      }
+    }
+  }
+  assert.deepEqual(mentions.sort(), [...owners].sort());
 });

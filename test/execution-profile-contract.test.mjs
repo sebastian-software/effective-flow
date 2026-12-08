@@ -205,6 +205,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'review-report-render.mjs',
   'runtime-file-primitives.mjs',
   'runtime-state-guard.mjs',
+  'session-timing-core.mjs',
+  'session-timing.mjs',
   'setup-status-core.mjs',
   'setup-status.mjs',
   'tool-name-suggest-core.mjs',
