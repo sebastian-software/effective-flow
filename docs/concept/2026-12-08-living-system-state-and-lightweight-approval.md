@@ -3,6 +3,34 @@
 **Concept status:** Elaborated
 **Source:** effective-flow concept
 
+## Approval view
+
+- **Outcome.** Maintain a short entry file, glossary and architecture overview so people and
+  agents can find the current system state. Keep capability specs for selected domain rules,
+  legal duties and external interfaces. Code and its approved spec changes land together.
+- **Human approval.** Approve the intent in a short view. The evidence binds that view and
+  the exact requirement changes, including scenarios. An authenticated confirmation in a
+  plan PR also works for a solo maintainer running autopilot on another machine.
+- **Unattended implementation.** A verified approval permits a deliberately authorized run to
+  carry the plan to a draft PR. Existing checks stay in force. A material change of intent
+  requires fresh approval even if discovered during implementation or PR iteration.
+- **Parallel work.** Published plans are visible across checkouts. Local drafts stay local.
+  The plan review reports visible overlaps. Each affected delivery verifies its deltas
+  against the current delivery target even when Git can merge the changes cleanly.
+- **Issues.** Plans live in files. Issues link to published plans and mirror their progress.
+  Human-facing labels have configurable names without a prefix. A final verdict closes the
+  issue with a reason. The standalone `open-plans` tool goes away.
+- **First project.** Foundation turns an elaborated, human-approved concept into project
+  documents and a first plan. Proposed behavior becomes current when it is delivered.
+- **Upgrade.** All changes ship in 2.0. Existing projects migrate forward once using
+  `flow-upgrade`. The initial specs contain only evidenced or explicitly confirmed
+  commitments. Normal repositories activate on confirmed merge. Hidden repositories
+  activate on durable local confirmation and installation.
+- **Acceptance.** Effective Flow and either relanto or recensor exercise orientation before and
+  after migration, approval from the short view, and unattended delivery to the same draft PR.
+- **Scope.** Implementation approval remains with the technical checks and any existing forge
+  policy. OpenSpec compatibility, a hosted approval UI and stacked PRs are outside 2.0.
+
 ## Problem and motivation
 
 A repository that uses Effective Flow records **changes** well but does not record its **current
@@ -201,29 +229,35 @@ The part of a plan a person must approve is split from the part written for agen
   changes, is published as a pull request and approved by review there, extending what Issue
   Buddy already does. Suited to teams; heavy for a single maintainer.
 
-Approval becomes an explicit, recorded state, separate from the agent review result. A person
-approves at the end of `plan` and of `review <plan>`: after the agent review, the tool shows the
-approval view and asks whether to approve it. Only that interactive confirmation writes the
-approval line (who, when, and a hash of the approval view). An approval of the plan pull request
-by a user with write access counts the same way. The hash covers only the approval view, so agent
-edits below it keep the approval, and any change to the view voids it.
+Approval is a recorded human decision independent of the agent review result. At the end of
+`plan` and `review <plan>`, the tool shows the approval view and offers interactive confirmation.
+The view lists each normative delta by ID and summarizes its effect in one line. The approval digest
+covers the view and the full canonical delta payload, including scenarios and preconditions.
+Implementation details and technical review notes can evolve while the approved intent holds.
+If the material changes cannot be represented within the view's budget, the approval step stops
+until the plan is narrowed or split. The full delta remains available for inspection.
 
-Two further rules keep the approval meaningful:
+- **Evidence and identity.** Before unattended execution, verify repository identity, plan identity
+  and digest against a trusted interactive receipt or an authenticated event on the plan PR. A
+  native approving review must identify the reviewed commit. A maintainer can also explicitly
+  confirm on their own plan PR through a dedicated approval comment that identifies the digest
+  and published commit. The runner reads the event from the forge, verifies current write access
+  and checks that the referenced content was published in that PR. Ordinary discussion, agent
+  text and the displayed approval line are informational. Edited, deleted or withdrawn evidence
+  cannot authorize a new start. Interactive receipts are local to the confirming machine.
+- **Coverage through delivery.** Deep plan review checks that the approved material covers every
+  material step and delta. The same boundary applies during implementation, review and iteration.
+  A changed test strategy can proceed. A new external interface, data transfer or behavioral
+  change beyond the approved intent stops before implementation and needs fresh approval.
+  Validate scope again before delivery, including when a later commit updates the same PR.
+- **Separate forge policy.** Intent approval authorizes work on the plan. Required native reviews
+  for merging the implementation still follow the repository's forge policy, including dismissal
+  of stale reviews after a push.
 
-- **Attributable evidence:** before an unattended start, Effective Flow must be able to attribute
-  the approval to its evidence: the interactive confirmation with its receipt (repository, plan,
-  hash of the approved view, person, time), or the forge review read from the forge. An approval
-  line without such evidence does not start a run.
-- **Coverage after agent edits:** after the deep plan review, every materially relevant step and
-  every delta must still be covered by the approved view. A different test strategy keeps the
-  approval; an additional data transfer to an external service, a new requirement change or a new
-  external interface renews it. The agent plan review checks this coverage and, when it fails,
-  updates the view, which voids the approval and asks for a new one.
-
-Concepts get their own approval line with the same binding, written at the end of `concept` and
-of the deep concept review. It is independent of the `Elaborated` status, which stays with the
-deep review. Options 3a and 3c combine: the approval view is what a plan pull request shows
-first, and approving that pull request is an approval (Aspect 11).
+Concepts use the same short view and attributable confirmation at the end of `concept` or
+deep concept review. The digest covers their approval view. Foundation verifies that the approved
+view still covers the founding documents it is about to write. `Elaborated` remains the agent's
+assessment of the concept.
 
 ### Aspect 4: Requirement changes as deltas, merged on delivery (OpenSpec)
 
@@ -242,13 +276,15 @@ acceptance criteria wherever behaviour is concerned and give the reviewers a fix
   like any other document. Simpler, but the approved requirement text and the merged text are no
   longer guaranteed to match.
 
-Each kind of delta carries a precondition that is checked when the plan is approved, at delivery,
-and again in merge-gate's conflict validation, because the base can move after delivery:
+Each kind of delta carries a precondition. Check it at approval, against the target base at
+delivery, and against the actual target base immediately before merge, including when Git reports
+a clean merge. If the base changes after that check, validate again before accepting the merge:
 
 - **Added:** the requirement ID is still free.
 - **Modified or removed:** the requirement's current text still equals the text the approval was
   based on; the plan records a hash of that base text per requirement.
-- **Renamed:** as modified; the ID stays the same.
+- **Renamed:** as modified, with the display name included in the base text. The ID stays the same.
+  A concurrent change of the same requirement needs reconciliation and renewed approval in 2.0.
 
 A failed precondition blocks delivery with a named repair path: the plan is rebased onto the
 current requirement text, which changes its approval view and therefore needs a new approval.
@@ -256,9 +292,14 @@ This catches two approved plans that both change the same requirement, such as a
 period of 30 days that one plan raises to 60 and another to 90, while changes to independent
 requirements still run in parallel.
 
-The documentation sync gate never writes behavioural requirements itself. When it finds a change
-of required behaviour that the plan's deltas do not cover, it reports it as a gap, and the change
-takes the approved delta path; there is no second write path into the specs.
+Every delivery that changes specified behavior must contain the complete approved delta result.
+A failed archive or delta application blocks that delivery. The same check applies after
+`iterate` and in workflows that normally carry no plan. When documentation sync or review finds an
+uncovered change, that change needs an approved file plan and delta before delivery. This is the
+single write path for normative spec changes after initialization. For hidden plans, keep the
+validated delta with its delivery evidence locally. Apply it only on a confirmed merge and
+revalidate it against the delivered base. Reconcile a stale pending delta before advancing the
+local current state.
 
 ### Aspect 5: A foundation phase for new projects (sebastian-account)
 
@@ -272,10 +313,12 @@ and the first plan.
   one-time initial-state plan. It takes an elaborated concept that a person has approved (Aspect 3),
   which gives the concept approval its first consumer.
 
-  A new repository has no structure version and nothing to migrate. `setup` recognizes such a
-  repository (no plans, no concepts, no system-state files and no previous Effective Flow
-  configuration) and records the current structure version directly, so the path
-  `concept`, foundation tool, first plan works without `flow-upgrade`.
+  `setup` initializes the current structure directly for an explicitly selected new project with
+  no existing product behavior and no prior Effective Flow structure. An existing product that
+  installs Effective Flow for the first time uses `flow-upgrade`. When setup cannot establish
+  which case applies, it asks. Foundation writes the entry file, glossary, ADRs and overview.
+  Proposed requirements stay in the first plan as deltas. The entry file identifies the project
+  as pre-implementation until delivery establishes its initial current behavior.
 
 - **Option 5b – Extend the deep concept review:** the review writes the founding documents when it
   sets a concept to elaborated. Fewer tools, but it breaks the concept tools' strict
@@ -289,22 +332,20 @@ and the first plan.
 Once a person has approved a plan, autopilot should carry it to a draft pull request whenever
 possible.
 
-- **Option 6a – Person's approval as the start condition (chosen):** autopilot starts unattended only on a plan whose approval matches its current approval view.
-  The approval relaxes no gate: the forced deep plan review and the zero-open-points rule still
-  block. A forged approval line can therefore only start a run that still has to pass every agent
-  gate. Naming a plan in `build` stays an implicit approval for an interactive run.
-  When the approval comes from a plan pull request, the implementation lands as further commits on
-  that same pull request's branch, as plans published before implementation do today.
+- **Option 6a – Person's approval as the start condition (chosen).** Autopilot starts only with
+  attributable approval for the plan's current intent. Every existing gate stays in force,
+  including deep plan review and zero open points. Naming a plan in an interactive `build`
+  continues to authorize its stated intent, with the same boundary for material changes.
 
-  **Taking over an approved plan pull request:** a later autopilot run finds exactly the plan pull
-  request of the plan, checks its current head and the approval against it, and adds the
-  implementation there. An open plan pull request is then no longer a stop reason; any other open
-  pull request for the issue still is. A second start for the same plan finds the implementation
-  already under way and starts no second one.
+  A later autopilot run can take over the exact approved plan PR. Reuse the continuation checks
+  for repository, draft state, target base and fetched diff. Verify the approval against the
+  published plan and check the current head before updating its branch. Other open PRs covering
+  that issue still block. Concurrent starts for the same plan and PR yield one implementation.
 
-  **What starts the run:** the approval itself triggers nothing. A later autopilot run starts it,
-  either invoked by a person or by Issue Buddy's next scheduled pass, which picks up approved plan
-  pull requests before it plans new issues.
+  A person can invoke autopilot after approval. An Issue Buddy schedule can start it only in an
+  explicitly authorized execution mode for that repository. Dry-run stays read-only. Private
+  repositories require explicit authority for unattended publication and implementation in the
+  scheduled scope. Approval of a plan and authority to run that automation are separate.
 
 - **Option 6b – Queue of approved plans:** autopilot works through all approved plans in
   dependency order, one pull request each. Builds on 6a.
@@ -319,10 +360,14 @@ overlap visible early instead of at merge time.
 
 - **Option 7a – Overlap report (chosen):** the agent plan review lists other open plans that touch
   the same capability or requirement, and the approval view names the overlap before a person
-  approves. It considers the plans in the plan directory of the base branch and the plans on open
-  pull request branches; when it can only see the local checkout, it says so. An overlap found
-  later triggers a new check without voiding an approval whose view did not change. The `open-plans`
-  tool is removed in 2.0.0: an LLM finds open plans directly in the plan directory.
+  approves. Show the overlap alongside the approval view as a live review note outside its
+  digest. If it changes the proposed intent, update the bound view before asking for approval.
+  Shared visibility starts at publication. The check considers plans on the target
+  branch and open plan PRs, and can include drafts visible in the current checkout. It names
+  its search scope, including a local-only fallback. Unpublished plans in other checkouts have
+  no shared visibility. A later overlap prompts a fresh check. Approval is renewed if the
+  approved intent or a delta precondition changes. The `open-plans` tool is removed in 2.0.0.
+  An LLM can find local plans directly in the plan directory.
 - **Option 7b – Requirement claims:** a plan reserves the requirements it modifies, similar to
   the per-issue planning claims. Strict, but it serializes work that might merge cleanly.
 - **Option 7c – Rely on delivery-time checks only:** the stale-delta check from Aspect 4 and
@@ -366,49 +411,46 @@ downgrade, no opt-out and no second supported format.
   `develop` in regularly, and serves as the base branch of their plans. One final pull request
   with the breaking-change commit brings the branch to `develop` and triggers 2.0.0, so no part
   leaks into a 1.x release.
-- **Structure version:** the project-setup ADR records the structure version of the repository.
-  Every tool compares it with the version the installed Effective Flow expects.
-- **Hard gate:** in a repository without the expected structure version, every tool except
-  `flow-upgrade`, `setup`, `version` and `cleanup` stops at once and names `flow-upgrade` as the
-  way forward. Unattended runs (`autopilot`, Issue Buddy) end with the blocker
-  `migration-required`.
-- **Migration tool `flow-upgrade`:** a new exposed tool converts a repository from the previous
-  documents in one run. The name is version-neutral, so later structure steps reuse it. It:
-  - derives the entry file, glossary, architecture overview and initial capability specs from
-    code, README, guides, ADRs and concepts, citing its sources and never copying issue or pull
-    request text verbatim. Open plans describe behaviour that does not hold yet, so they yield
-    proposed deltas inside the rewritten plans, never current requirements. Contradictions between
-    shipped behaviour, a current ADR and a plan go with their sources into the migration's
-    approval view;
-  - links the existing ADRs through one-line summaries and leaves them unchanged;
-  - rewrites open plans and concepts into the new format with a generated approval view but no
-    approval, so a person approves each one through `review` before autopilot takes it;
-  - imports the canonical plan comments of open issues as local plan files without approval,
-    reading the forge only (Aspect 11);
-  - leaves the plan archive unchanged;
-  - migrates the configuration, including the structure version;
-  - writes its own short approval view, which summarizes what it derived and where it was unsure,
-    and lists individually every issue the migration will close.
-- **Delivery and confirmation:** the result goes through the normal delivery path, a pull request
-  or a local merge as configured. Approving the migration pull request confirms the whole derived
-  system state, so no "unconfirmed" markers remain. Where no pull request exists, in hidden mode or
-  with local-merge delivery, the interactive approval of the migration's approval view before the
-  merge confirms it.
-- **When a repository counts as migrated:** the structure version on the delivery branch alone is
-  not enough. A migration record names the steps: derived, confirmed, merged, tracker synced. The
-  hard gate lets a repository pass only once the confirmed migration is merged into the delivery
-  target. A run of `flow-upgrade` resumes from the last evidenced step:
-  - **first migration:** all steps from the start;
-  - **aborted before confirmation:** the derived branch is reused or rebuilt and offered again for
-    confirmation;
-  - **aborted after the merge with the tracker sync pending:** only the remaining idempotent
-    tracker writes run.
-- **Issue state after the merge:** only once the migration is merged does the issue-state sync of
-  Aspect 11 run: it sets status comments and labels for the imported plans and maps the old
-  lifecycle labels of issues without a plan, such as `effective-flow-needs-planning`, idempotently
-  onto the new readiness labels. Prefixed and legacy `firmo-` labels on open issues are replaced by
-  the labels and markers of Aspect 12; their verdicts are carried over as Aspect 12 describes. No issue comment is rewritten, and no plan is created for those
-  issues; they wait for `plan #N`. In hidden mode nothing is written to the forge.
+- **Structure version and gate.** The project-setup ADR records the expected structure version.
+  Normal workflows require evidence of activation. Before activation, only `flow-upgrade`,
+  `setup`, `version` and `cleanup` are available. An unattended run reports `migration-required`.
+  Develop the gate with the integration branch's test fixtures. Activate it for ordinary work
+  when the complete migration path is available in 2.0.
+- **Derivation.** `flow-upgrade` drafts the entry file, glossary and architecture overview from
+  existing code and documents and cites its sources. Seed specs only with documented commitments
+  that still apply or with individual requirements explicitly confirmed during migration.
+  Observed code behavior, draft concepts and open plans can suggest candidates. Keep unconfirmed
+  candidates outside the current specs. Empty specs are a valid starting point. Record
+  discrepancies between delivered code and commitments for review. Keep the existing ADRs and
+  plan archive, and index the ADRs with one-line summaries.
+- **Open work and configuration.** For a first installation on an existing product, collect its
+  delivery settings with `setup` and stage the initial configuration as part of the migration.
+  Rewrite open plans and concepts into the new format and
+  import canonical plan comments from open issues as file plans. Keep the forge read-only during
+  derivation. Preserve the plan's intent, issue identity and proposed deltas, and leave the
+  rewritten plans and concepts awaiting their own approval. Migrate configuration in the
+  candidate, including the structure version.
+- **Approval and delivery.** Use a migration-only path that can prepare, confirm and deliver the
+  proposed change while the general gate stays closed. It reuses the configured delivery checks
+  and merge rules. Present a short summary with links to evidence, unresolved discrepancies,
+  candidate requirements needing confirmation and every proposed issue closure. Record the
+  accepted requirements and closures explicitly. Leave issues open where only a legacy label
+  supports closure. A migration PR can use the attributable PR confirmation from Aspect 3.
+  A visible local merge uses interactive confirmation before merging.
+- **Activation and recovery.** Record the candidate, confirmation, activation and tracker
+  reconciliation separately. In standard mode the activation evidence identifies the confirmed
+  migration content merged into the configured target and is discoverable from that target
+  and, for PR delivery, the forge. A fresh checkout can verify it without the original local
+  ledger. Migration artifacts or the version value on an unmerged branch are insufficient.
+  In hidden mode, atomically install the confirmed structure in the local runtime and persist
+  a verifiable local completion record. That local installation is the activation event.
+  A restart after a partial operation resumes from the last verified step. The gate opens once
+  activation is proved. Pending tracker work can resume independently.
+- **Tracker reconciliation.** After a confirmed merge, publish status for imported plans,
+  migrate legacy labels and markers, and apply only the closures explicitly confirmed for that
+  migration. Process the remaining changes idempotently after an interruption. Preserve canonical
+  plan comments as historical records. Hidden mode keeps all changes local.
+
 - **Pilots:** this repository migrates first, then `relanto` or `recensor`, both on the
   integration branch's build before the release.
 
@@ -439,8 +481,8 @@ What changes:
   labels (needs clarification, ready) and splitting into real sub-issues. As 2.0.0 is a major
   release, its planning mode may forward to `plan #N` as an alias or be dropped; the plan decides.
 - Issue Buddy keeps planning ready issues unattended, but always into a plan file published as a
-  plan pull request (Option 3c). Approval of that pull request by a user with write access is the
-  plan's approval; autopilot may then start and implements on the same pull request (Aspect 6).
+  plan pull request (Option 3c). A qualifying review or explicit confirmation on that PR records
+  plan approval. An authorized autopilot run continues on the same PR (Aspects 3 and 6).
   Issue Buddy and `apply-issues` no longer go from an issue to implementation without an approved
   plan file.
 
@@ -449,7 +491,7 @@ where the plan status changes anyway.
 
 | Transition in the plan          | Effect on the issue                                     |
 | ------------------------------- | ------------------------------------------------------- |
-| Plan written, not approved      | "planned" label; status comment linking the plan        |
+| Plan published, not approved    | "planned" label and a status comment linking the plan   |
 | Approval granted (hash matches) | "approved" label; autopilot or Issue Buddy may start    |
 | Approval voided (view changed)  | "approved" label removed; note in the status comment    |
 | `build` or `autopilot` starts   | in-progress label; link to branch or draft pull request |
@@ -484,7 +526,13 @@ Rules:
 - **Hidden mode:** nothing goes to the forge.
 - **External trackers** such as Linear map the same transitions through `tracker-target` onto
   status values instead of labels.
-- **Active by default** whenever a plan links a forge issue and hidden mode is off; no switch.
+- **Publication rule.** A local draft stays private until intentionally published. A published
+  plan has a verifiable link on the target branch or an open plan PR. Start the shared status
+  mirror only after publication. If implementation is the first publication, use the delivered
+  PR and its plan link to report progress. Readiness continues to describe the issue itself.
+- **Shared labels.** The reconciler removes a label only when the sync record shows Effective Flow
+  added it for that issue and transition. A pre-existing shared label is left in place.
+- **Active by default** for published plans linked to a forge issue outside hidden mode.
 
 Consequences:
 
@@ -586,8 +634,8 @@ development order on the integration branch, not separate releases:
 - **Formats:** Markdown with fixed headings so the deterministic validation can parse requirements,
   scenarios and glossary entries. Every requirement carries a stable, language-neutral ID that
   deltas use as their key; its name is display text in the specs' language. That keeps a plan in
-  the workflow language even when the specs use another language, and a rename no longer breaks a
-  parallel modification.
+  the workflow language even when the specs use another language. The stable ID preserves
+  identity through a rename. Aspect 4 defines when concurrent edits require reconciliation.
 - **Mechanics:** the delta merge, the validation, the budget check and the overlap report are
   dependency-free Node.js helpers in the existing CLI-over-core pattern. Judgment (whether a
   requirement or glossary entry is well written) stays with the central skills.
@@ -600,12 +648,13 @@ development order on the integration branch, not separate releases:
 - **Consumers of the entry file:** `plan`, `review`, `build`, `triage` and `backlog-audit` read it
   at their orientation step through a lazy include, and the architecture leaf reads it first.
   There is no numeric token target. Success is judged in both pilots with three practical tasks:
-  - **Orient:** a fresh session answers one architecture question and one question about current
-    behaviour; record which files it opens, whether the answers are correct, and whether it still
-    has to reconstruct old plans.
-  - **Approve:** the maintainer reads only the approval view of a real plan and states what changes
-    for users and what is explicitly out of scope; a material surprise when comparing with the
-    plan text shows what the view lacks.
+  - **Orient:** ask the same architecture question and current-behavior question in fresh sessions
+    before and after the migration on equivalent project snapshots. Check both answers against
+    the same evidence. Record the files and sections actually read, including follow-up reads.
+    Compare the context read to reach an equally accurate answer.
+  - **Approve:** the maintainer reads the approval views of this concept and a real plan, then
+    states what will change for users and what is out of scope. Compare with the full texts and
+    record material surprises and questions that required opening another section.
   - **Run through:** a plan is published by Issue Buddy, approved, and carried by a later autopilot
     run to an implementation on the same draft pull request; a second pass with a meanwhile changed
     requirement stops at the conflict and names the decision needed.
@@ -617,23 +666,11 @@ development order on the integration branch, not separate releases:
   offsets part of the new cost.
 - **Rollout:** 2.0.0 for every repository at once, behind the hard gate; this repository and
   `relanto` or `recensor` migrate first on the integration branch.
-- **Decided or open:** decided by the user in the deep concept review are Variant B, the stage
-  order, the approval binding to a hash of the approval view, the approval step at the end of
-  `plan` and `review`, the rule that the approval relaxes no autopilot gate, stable requirement
-  IDs, the named entry-file consumers and the concept approval line; after the review, the
-  mandatory forward-only migration, the single 2.0.0 release from an integration branch, the hard
-  gate, the tool name `flow-upgrade`, the rewrite of open plans and concepts without approval, and
-  confirmation through the migration pull request; and the Aspect 11 issue model with plan files
-  only, the one-way issue-state sync, the import of issue plans, the mapping of old labels, and
-  Issue Buddy's plan pull request as approval surface with implementation on the same pull
-  request; and, after a second review, attributable approval evidence with a coverage check, the
-  takeover of an approved plan pull request by a later run, delta preconditions per kind, the
-  migration record with resumable steps, `setup` initializing new repositories, closing issues on
-  the confirmed merge with a repeatable reconciliation, the pilot success tasks, and the removal of
-  `open-plans`. The trigger of the takeover run (a person or Issue Buddy's next pass) and the
-  requirement that the foundation tool takes a person-approved concept were set from the review's
-  recommendations. The concrete paths, file
-  names, line budgets and the entry file's shape are open and are settled in the plans.
+- **Product decisions.** Variant B, a single forward-only 2.0 release, file plans, short intent
+  approval and publication as the boundary for shared visibility define the workflow.
+- **Implementation decisions.** The work packages settle paths, canonical serialization,
+  line budgets, publication event syntax, locking and how the migration evidence is stored
+  and verified. They preserve the behavior and acceptance cases stated here.
 
 ADR candidates:
 
@@ -666,23 +703,22 @@ ADR candidates:
   `effective-engineering` live in the sister project and must ship together with the Effective Flow
   side. Effective Flow ships its minimal fallback first, so the sister release does not block a
   stage. Affects Aspect 9.
-- **Unproven savings:** without a numeric target and baseline, the token saving is not measured.
-  The approval view and the entry file keep fixed line budgets, so their own cost stays bounded.
-  Affects Aspects 1 and 3.
+- **Context cost.** Added approval and delta metadata also costs tokens. The before-and-after
+  pilot compares the full orientation reads with equivalent answer quality. Establish the baseline
+  before migration. There is no numeric release target.
+
 - **Existing long ADRs:** this repository's 23 ADRs total about 3,300 lines, far from the roughly
   20-line ADRs of sebastian-account. The first version reaches them only through one-line
   summaries in the entry file and exempts them from line budgets. Affects Aspect 1.
-- **Delta merge edge cases:** in hidden mode the deltas stay pending beside the archived plan and
-  are applied only once the merge is confirmed, so a rejected pull request leaves the local state
-  unchanged. Stable IDs let a rename and a parallel modification merge cleanly.
-  A repaired delta changes the approval view and therefore needs a new approval; who repairs a
-  stale delta is settled in the specs stage. Affects Aspects 4 and 7.
-- **Cross-machine approval evidence:** an interactive confirmation leaves its receipt on the
-  machine where it happened; an unattended run elsewhere needs the forge review instead, or a new
-  confirmation there. Affects Aspects 3 and 6.
-- **Large migration review:** one pull request confirms a whole derived system state. Its
-  approval view must name what the tool was unsure about, or the review becomes a formality.
-  Affects Aspect 10.
+- **Hidden delta replay.** Hidden deltas remain pending until the merge is confirmed. Retrying
+  must preserve the same validated delta and apply it once. Resolve stale or ambiguous delivery
+  evidence before changing the local current state. Affects Aspects 4 and 7.
+- **Review effort during migration.** A short summary plus an inspectable list of exceptions and
+  confirmations keeps decisions visible even for a large repository. Start with a sparse spec
+  set where evidence is weak. Affects Aspect 10.
+- **Forge review policies.** A standalone runner needs remotely verifiable intent evidence.
+  Native implementation review requirements still apply to the final PR. Affects Aspects 3 and 6.
+
 - **Integration branch drift:** a long-lived branch collects conflicts with ongoing `develop`
   work. Regularly taking `develop` in keeps them small. Affects Aspect 10.
 - **Unattended runs after the release:** servers that update Effective Flow before the repository
@@ -696,13 +732,14 @@ ADR candidates:
   label it finds as state; removing a shared label on discard can still surprise a team. Open in
   the plan whether old `effective-flow-` label definitions are deleted after the migration.
   Affects Aspects 10, 11 and 12.
-- **Closing old verdicts during migration:** open issues that today carry a rejection or obsolete
-  label would be closed with a comment after the migration merge. That is a burst of forge writes
-  and notifications for verdicts a person confirmed long ago; the plan decides whether the
-  migration approval view lists them for confirmation first. Affects Aspects 10 and 12.
+- **Closing old verdicts during migration.** A legacy verdict label can outlive the decision
+  that added it. Require individual confirmation for closures proposed during migration and
+  leave the other issues open. Affects Aspects 10 and 12.
+
 - **Marker robustness:** state in hidden markers survives label edits but can be removed by anyone
   who edits the issue body or deletes the status comment. A missing marker must be treated as
-  unknown state, not as absent work. Affects Aspect 12.
+  unknown state, not as absent work. Measure additional forge reads in the pilot. Use tracker
+  readiness to narrow the candidates before retrieving marker records. Affects Aspect 12.
 - **Prompt length:** new sections in plans and new surfaces in the sync gate cost tokens on every
   run, against the goal of this concept. The approval view must replace reading, not add to it.
 
@@ -710,41 +747,39 @@ ADR candidates:
 
 0. **Integration branch and structure version (before Stage 1).**
    - Goal: the 2.0 work can grow without leaking into a 1.x release.
-   - Scope: the long-lived integration branch from `develop` and how it takes `develop` in; the
-     structure version in the project-setup ADR; the hard gate in every tool and the
-     `migration-required` blocker for unattended runs.
-   - Done when: plans can target the integration branch, and a repository without the expected
-     structure version is stopped with a pointer to `flow-upgrade`.
+   - Scope: the integration branch from `develop`, the structure version and the migration gate
+     with an inactive development path and fixtures.
+   - Done when: plans can target the integration branch, and the fixture reports
+     `migration-required` for an unmigrated checkout. Package 11 activates the production gate
+     with the working upgrade route.
    - Dependencies: none.
    - Handoff: `effective-flow plan "Work package 0 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: 2.0 integration branch, structure version and hard migration gate; read the concept's Aspect 10"`
 1. **Approval view and recorded plan approval (Stage 1).**
    - Goal: a person approves a plan by reading only its approval view.
-   - Scope: the approval-view section with its line budget in the plan contract; the agent plan
-     review checking that view and body agree and that every material step and delta stays covered;
-     the approval step at the end of `plan` and `review <plan>`; the approval line with the hash of
-     the view and the receipt that makes it attributable.
-   - Done when: a plan can be approved interactively, an edit of the view voids the approval, an
-     edit below it does not, a changed test strategy keeps the approval, and an added data transfer
-     to an external service renews it.
+   - Scope: the short approval view and line budget, the approval digest covering the view
+     and canonical normative deltas, and attributable interactive and forge confirmation.
+   - Done when: an edited scenario, precondition or material change requires renewed approval.
+     A changed test strategy preserves the approval. A fabricated approval line or an ordinary
+     PR comment cannot authorize a run.
    - Dependencies: work package 0.
    - Handoff: `effective-flow plan "Work package 1 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: approval view and recorded plan approval on the 2.0 integration branch; read the concept's Aspect 3 and its Stage 1 scope"`
 2. **Autopilot start condition (Stage 1).**
    - Goal: autopilot carries an approved plan to a draft pull request without further questions.
-   - Scope: autopilot starts only on a matching, attributable approval, interactive or from a plan
-     pull request approved by a user with write access; a later run takes over exactly that plan
-     pull request and implements on it; a second start starts no second implementation; the run is
-     started by a person or by Issue Buddy's next pass; every existing gate stays blocking; the
-     hidden-mode path on `origin/develop` stays.
-   - Done when: Issue Buddy publishes a plan, a person approves it, a later autopilot run finds that
-     pull request, checks its head and adds the implementation there; a stale or missing approval
-     stops with a named blocker; and the deep review and zero-open-points rule still apply.
+   - Scope: attributable approval, authorised Issue Buddy execution, takeover of the same draft
+     with the existing continuation checks, and intent enforcement through delivery. Retain the
+     hidden-mode plan path and existing gates.
+   - Done when: a solo maintainer confirms their own plan PR in a private repository and a
+     separately authorised runner continues it without a local receipt. A dry run performs no
+     implementation, concurrent starts do it once, and a material scope change first found during
+     implementation stops before that work. Native merge policies continue to apply.
    - Dependencies: work package 1.
    - Handoff: `effective-flow plan "Work package 2 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: autopilot start condition from a recorded plan approval that relaxes no gate; read the concept's Aspect 6"`
 3. **Concept approval (Stage 1).**
    - Goal: concepts carry the same short approval view and approval line as plans.
-   - Scope: approval view and line in the concept contract, the approval step at the end of
-     `concept` and the deep concept review, independent of the `Elaborated` status.
-   - Done when: a concept can be approved and its approval voids on a view change.
+   - Scope: the concept approval view, attributable evidence and confirmation at the end of
+     `concept` or deep review. Use this concept's view as an early usability check.
+   - Done when: concept approval is independent of `Elaborated`, a view change voids the
+     approval, and a later consumer can verify the approval evidence.
    - Dependencies: work package 1.
    - Handoff: `effective-flow plan "Work package 3 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: approval view and approval line for concepts, independent of the Elaborated status; read the concept's Aspect 3"`
 4. **Issues and plan status (Stage 1).**
@@ -755,10 +790,10 @@ ADR candidates:
      hidden-mode and external-tracker mapping, unprefixed default label names and their mapping in
      the project-setup ADR; Issue Buddy publishing plan pull requests as approval
      surface; `apply-issues` requiring an approved plan file.
-   - Done when: every transition in the table of Aspect 11 updates the linked issue once, a voided
-     approval removes the approved label, an issue closes on the confirmed merge into a non-default
-     delivery target, a failed forge write leaves the plan valid and is repaired by the next
-     reconciliation, and no tool writes a plan into an issue.
+   - Done when: a local-only plan creates no plan-status mirror, and publication starts a mirror
+     with an accessible plan link. Later transitions reconcile once, including voided approval
+     and a confirmed merge into a non-default target. Retrying a failed forge update repairs the
+     status without duplicating writes.
    - Dependencies: work packages 1 and 2.
    - Handoff: `effective-flow plan "Work package 4 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: plans only as files and the one-way issue-state sync, with plan-issue, Issue Buddy and apply-issues adapted; read the concept's Aspect 11"`
 5. **Labels and markers (Stage 1).**
@@ -771,7 +806,8 @@ ADR candidates:
      in place of the names hard-coded across helper cores.
    - Done when: no tool selects or routes by a label other than the named human signals, every
      label Effective Flow sets comes from the mapping, and a final verdict closes its issue with a
-     comment.
+     comment. Reconciliation preserves shared labels it did not set. The pilots compare tracker
+     reads before and after the move to markers.
    - Dependencies: work package 4.
    - Handoff: `effective-flow plan "Work package 5 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: labels as statements to people, mappable label roles, verdicts that close issues, and state from plan files and markers; read the concept's Aspect 12"`
 6. **Reading layer (Stage 2).**
@@ -783,7 +819,8 @@ ADR candidates:
      sister project.
    - Done when: the layer works on representative excerpts of this repository and of `relanto` or
      `recensor`, the named consumers read it, and the sync gate reports a verdict for each of its
-     files. The real one-time migration of both pilots is the acceptance of work package 11.
+     files. Record both pilots' orientation baseline before migration. Package 11 compares
+     that baseline with the migrated flow.
    - Dependencies: work package 1.
    - Handoff: `effective-flow plan "Work package 6 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: reading layer with entry file, glossary and architecture overview and their consumers; read the concept's Aspects 1, 2 and 9 and its Stage 2 scope"`
 7. **Capability specs and validation (Stage 3).**
@@ -797,58 +834,58 @@ ADR candidates:
    - Handoff: `effective-flow plan "Work package 7 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: capability specs with stable requirement IDs and their structural validation; read the concept's Aspects 1, 4 and 8"`
 8. **Requirement deltas and merge at delivery (Stage 3).**
    - Goal: every delivered plan updates the living specs in its own pull request.
-   - Scope: delta section in plans keyed by requirement ID and shown in the approval view; merge
-     during plan archival in the delivery branch; the precondition per delta kind (free ID, or
-     unchanged base text) at approval, delivery and in merge-gate; the sync gate routing behavioural
-     changes to the delta path; pending deltas in hidden mode; the repair owner for a stale delta.
-   - Done when: a delivered plan's pull request shows code, spec change and archived plan, and of
-     two approved plans changing the same requirement, the second blocks with a named repair path.
+   - Scope: canonical deltas tied to approval, application during archival, validation against
+     the actual target base on every affected delivery and merge, and verification after later
+     PR edits including `iterate`. Retain pending deltas and delivery evidence in hidden mode.
+   - Done when: the delivered change contains the complete approved delta, a failed archive
+     blocks delivery, and a post-review PR edit with uncovered behavior blocks. Of two approved
+     plans changing different scenarios of the same requirement, the second is stale even when
+     Git can merge it cleanly. A rename and a concurrent edit follow the same precondition.
+     For a stale delta, the report names how to repair and seek renewed approval.
    - Dependencies: work packages 1 and 7.
    - Handoff: `effective-flow plan "Work package 8 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: requirement deltas in plans merged into the specs at delivery, with stale-delta checks; read the concept's Aspect 4"`
 9. **Overlap report (Stage 3).**
    - Goal: parallel plans that touch the same capability or requirement are visible before
      approval.
-   - Scope: overlap listing in the agent plan review and the approval view, based on the deltas, over
-     the base branch's plan directory and open pull request branches, with a stated local-only
-     fallback; re-checking a later overlap without voiding an unchanged approval; removing the
-     `open-plans` tool from the catalog, the build and every next-step recommendation that names
-     it.
+   - Scope: show overlap in agent plan review and alongside the approval view. Search the target
+     branch and open plan PRs and state any local-only fallback. Re-check later overlaps under
+     Aspect 7. Remove `open-plans` from the catalog, build and next-step recommendations.
    - Done when: two open plans touching the same requirement, one of them only on a pull request
-     branch, are both named in each other's approval view, and `open-plans` is gone.
+     branch, are named alongside the approval view. A private draft in another checkout stays
+     private, the report states its search scope, and `open-plans` is gone.
    - Dependencies: work package 8.
    - Handoff: `effective-flow plan "Work package 9 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: overlap report in the agent plan review and the approval view, and removal of open-plans; read the concept's Aspect 7"`
 10. **Greenfield foundation tool (Stage 3).**
     - Goal: a new project gets its founding documents and a first vertical-slice plan from an
       elaborated concept.
-    - Scope: the new tool for greenfield repositories, taking an elaborated and person-approved
-      concept; `setup` recognizing a new repository and recording the structure version directly;
-      ADRs from ADR candidates in the declared convention; replacement of the initial-state plan.
-    - Done when: in an empty repository `setup`, `concept`, the foundation tool and the first plan
-      run without `flow-upgrade`, and the foundation run produces entry file, glossary, ADRs,
-      overview, initial specs and one plan.
-    - Dependencies: work packages 6 and 7.
+    - Scope: explicit Greenfield initialization via `setup`, an elaborated and human-approved
+      concept, founding documents and the first proposed deltas. Replace the initial-state plan.
+    - Done when: a truly new project can run setup, concept and foundation, with the first
+      behavior still described as proposed until delivery. An established product installing
+      Effective Flow for the first time enters the existing-project migration path.
+    - Dependencies: work packages 3, 6, 7 and 8.
     - Handoff: `effective-flow plan "Work package 10 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: greenfield foundation tool; read the concept's Aspect 5"`
 11. **Migration tool `flow-upgrade` and the 2.0.0 release (last).**
-    - Goal: every repository reaches the new structure in one run, and 2.0.0 ships everything at
-      once.
-    - Scope: the exposed `flow-upgrade` tool deriving entry file, glossary, overview and specs;
-      one-line ADR summaries; rewriting open plans and concepts without approval; importing issue
-      plans read-only and mapping old lifecycle and prefixed labels after the merge; configuration
-      migration; open plans as proposed deltas, never current requirements; contradictions and every
-      issue to be closed listed in the migration's approval view; the migration record with
-      resumable steps; delivery through the configured path and confirmation through its pull
-      request or, without one, its interactive approval before the merge; the
-      migration of this repository and of `relanto` or `recensor`; the final breaking-change pull
-      request to `develop`.
-    - Done when: both pilots are migrated and pass the three pilot tasks (orient, approve, run
-      through), a migration aborted before confirmation and one aborted after the merge both resume
-      correctly, no unconfirmed marker remains after approval, and release-please proposes 2.0.0.
+    - Goal: one resumable upgrade per existing repository and a single 2.0.0 release.
+    - Scope: `flow-upgrade` and the migration-only delivery route, including the conservative
+      spec baseline, open-plan conversion, configuration, activation evidence and repeatable
+      tracker reconciliation. Migrate both pilots with the integration build and deliver the
+      breaking change through the agreed release route.
+    - Done when: both pilots pass orientation, approval and unattended delivery. A fresh
+      checkout verifies the merged visible migration without the original ledger. A hidden
+      checkout resumes and activates locally after confirmation, and remains blocked after an
+      unconfirmed attempt. Pending tracker work resumes after interruption. Proposed requirements
+      and issue closures need the individual confirmation specified in Aspect 10. Activate the
+      production gate with the working upgrade route and verify that release-please proposes 2.0.0.
     - Dependencies: work packages 0 to 10.
     - Handoff: `effective-flow plan "Work package 11 of concept docs/concept/2026-12-08-living-system-state-and-lightweight-approval.md: migration tool flow-upgrade, pilot migrations and the 2.0.0 release; read the concept's Aspect 10"`
 
 ## Concept review
 
 **Result:** Approved
+
+The result records concept review. The later skeptical reviews and their incorporated revisions
+are listed below. The pilot checks remain acceptance criteria for implementation.
 
 | Area                  | Critical | Important | Note | Outcome                                   |
 | --------------------- | -------- | --------- | ---- | ----------------------------------------- |
@@ -940,6 +977,16 @@ Findings:
   plan in hidden mode; the non-goal was replaced.
 - **Note – evidence corrections from the self-check:** release version, plan lengths, `build`'s
   implicit approval and plan-review ownership corrected in Verified context.
+
+- **Skeptical review and independent recheck.** The revision binds exact deltas and scenarios to
+  intent approval and carries the intent boundary through implementation and delivery. A
+  forge-authenticated PR confirmation supports solo maintainers with a separate runner,
+  and scheduled execution requires its own authority. Shared visibility begins at publication.
+  Delivery checks prevent incomplete or stale deltas from reaching the target, including after
+  iteration and without Git conflicts. Migration starts with evidenced commitments and has
+  verifiable activation paths for visible and hidden projects. Greenfield distinguishes a new
+  product from a first installation on an existing product. The concept exercises the approval
+  view and the pilots compare orientation before and after migration.
 
 ## Open points
 
