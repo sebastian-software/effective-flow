@@ -76,3 +76,7 @@ dependency-version-policy
 - Stay inside the assigned scenario and files; return any required expansion before editing.
 - Return changed tests, the protected journey, exact commands and results, cleanup status, and
   remaining evidence gaps to the caller.
+
+```include
+check-exit-status
+```

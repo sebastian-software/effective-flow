@@ -534,7 +534,9 @@ test('the pilot fragments render their own build target and measure portable run
 // and the worker-git-history ban in every write-capable worker except the merge-conflict resolver,
 // and the deferred-gate-return pointers in the code validator, merge-conflict resolver and test
 // writer plus the classify-only pointer in the code validator, and the validation-case-order
-// pointer in the code validator, test writer and the five implementers (Fast sidecars included);
+// pointer in the code validator, test writer and the five implementers (Fast sidecars included),
+// and the check-exit-status paragraph in the code validator, docs writer, e2e tester,
+// merge-conflict resolver, test writer and the five implementers (Fast sidecars included);
 // any other configuration change or body change fails; the one declared added worker has no
 // base sidecar and any other base-worker membership change fails.
 // The pinned stdout names each delta and exactly the workers showing it.
@@ -589,7 +591,13 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta test-writer-deferred-gate-return: effective-flow-test-writer\n' +
       'Expected delta code-validator-validation-case-order: effective-flow-code-validator\n' +
       'Expected delta test-writer-validation-case-order: effective-flow-test-writer\n' +
-      'Expected delta implementer-validation-case-order: effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n',
+      'Expected delta implementer-validation-case-order: effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
+      'Expected delta code-validator-check-exit-status: effective-flow-code-validator\n' +
+      'Expected delta docs-writer-check-exit-status: effective-flow-docs-writer\n' +
+      'Expected delta e2e-tester-check-exit-status: effective-flow-e2e-tester\n' +
+      'Expected delta merge-conflict-resolver-check-exit-status: effective-flow-merge-conflict-resolver\n' +
+      'Expected delta test-writer-check-exit-status: effective-flow-test-writer\n' +
+      'Expected delta implementer-check-exit-status: effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n',
   );
 });
 

@@ -82,3 +82,7 @@ report missing evidence. Do not add a documentation tool or invent behavior.
 - Do not change product behavior.
 - Return changed files, checked implementation sources, exact validation evidence, and remaining
   gaps to the caller.
+
+```include
+check-exit-status
+```

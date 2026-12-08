@@ -1,6 +1,6 @@
 # Judge implementer checks by the exit code of the complete unfiltered command
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #941
