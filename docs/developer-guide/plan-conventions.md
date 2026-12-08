@@ -202,7 +202,10 @@ judgment forces `Revision required`. Invalid input or an operational failure ret
 suppressed. Without the envelope, interactive behavior is unchanged.
 
 `Completion` sets when an unattended run formats its plan; an Issue Buddy pass forbids it to the
-planning child and formats in the parent (`issue-buddy` Phase 4). The formatter-stable form of
+planning child and formats in the parent (`issue-buddy` Phase 4). Interactive formatting is owned by
+[`interactive-plan-formatting.md`](../../src/shared/interactive-plan-formatting.md): its four
+results, the provisioning boundary and the write check; unattended and Issue Buddy runs stay as
+described. The formatter-stable form of
 nested checklist items is a rule of [`plan-contract.md`](../../src/shared/plan-contract.md).
 
 ### Planning readiness
