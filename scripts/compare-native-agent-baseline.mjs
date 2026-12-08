@@ -108,6 +108,28 @@ const PRE_COMMIT_GATE_LAST_BULLET =
   '- This rule applies even when a separate verification phase exists — it is an additional safeguard, not a replacement.';
 const VALIDATION_CASE_ORDER_POINTER =
   '**Load on demand:** Read `shared/validation-case-order.md`, when you are about to stage a fixture file in the checkout or its build output.';
+// The rendered check-exit-status rule the five implementers (through their eager `pre-commit-gate`
+// include), the test writer, docs writer, e2e tester, merge-conflict resolver and code validator
+// include eagerly; the six `check-exit-status` deltas insert it.
+const CHECK_EXIT_STATUS =
+  '**Check exit status.** A check passes only when the complete project command exits with status 0.\n' +
+  'The project command is the one the project defines, such as `pnpm lint`; one step of a compound\n' +
+  'script (`oxlint` alone for `oxlint && eslint`) is not that check. Nothing that replaces its exit\n' +
+  'status may follow it in the same call: no pipe, no trailing command; `&&` grouping and redirecting\n' +
+  'the whole output are allowed. A completed foreground command whose tool result shows no error or\n' +
+  'nonzero status counts as exit 0; a killed, timed-out or backgrounded command without a completion\n' +
+  'notice, or one whose status the host does not show, has no known exit status and is no pass: report\n' +
+  'it in your own failed or skipped form. Decide on a log before starting a check with long expected\n' +
+  'output: the handed `logPath`, otherwise a fresh private directory (mode 0700) in the system\n' +
+  'temporary location, never inside a checkout or under `.effective-flow/`; read it in a separate\n' +
+  'call, otherwise read the full output the harness kept. Never rerun a check only to read its output;\n' +
+  'when one is rerun for another reason, the last complete run counts and the report names both. A\n' +
+  'focused run (one test file, a filter) is reported as focused with its exact command and exit code\n' +
+  'and never stands in for the project check. A handoff asking for a summary shortens only what is\n' +
+  'shown, never the command or how its exit status is read. A gate run under `top-level-gate-run` is\n' +
+  "judged by the exit code that contract records; a check returned unrun under that contract's\n" +
+  'top-level deferral is reported as deferred, with no exit code. The result report names each\n' +
+  'check command, its working directory when that is not the project root, and its exit code.\n';
 
 // The only deltas a native worker sidecar may show against the base build; any other byte
 // difference fails the proof. A delta is permitted, never required: a worker that builds
@@ -808,6 +830,76 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         Object.freeze({
           from: `${PRE_COMMIT_GATE_LAST_BULLET}\n`,
           to: `${PRE_COMMIT_GATE_LAST_BULLET}\n\n${VALIDATION_CASE_ORDER_POINTER}\n`,
+        }),
+      ]),
+    }),
+    // Check exit status: each check-running worker carries the complete-command exit-status rule as
+    // one eager paragraph, inserted after its own report or validation text (the implementers'
+    // after the pre-commit gate's opening paragraph).
+    Object.freeze({
+      id: 'code-validator-check-exit-status',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '- one honest overall result and the evidence gaps that remain.\n\nDo not fix findings',
+          to:
+            '- one honest overall result and the evidence gaps that remain.\n\n' +
+            CHECK_EXIT_STATUS +
+            '\nDo not fix findings',
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'docs-writer-check-exit-status',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '- Return changed files, checked implementation sources, exact validation evidence, and remaining\n  gaps to the caller.\n',
+          to:
+            '- Return changed files, checked implementation sources, exact validation evidence, and remaining\n  gaps to the caller.\n\n' +
+            CHECK_EXIT_STATUS,
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'e2e-tester-check-exit-status',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '- Return changed tests, the protected journey, exact commands and results, cleanup status, and\n  remaining evidence gaps to the caller.\n',
+          to:
+            '- Return changed tests, the protected journey, exact commands and results, cleanup status, and\n  remaining evidence gaps to the caller.\n\n' +
+            CHECK_EXIT_STATUS,
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'merge-conflict-resolver-check-exit-status',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'missing check reads as a passing one.\n\n## Staging\n',
+          to: 'missing check reads as a passing one.\n\n' + CHECK_EXIT_STATUS + '\n## Staging\n',
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'test-writer-check-exit-status',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '- Return changed tests, the protected claim, exact commands and results, and remaining evidence\n  gaps to the caller.\n\n',
+          to:
+            '- Return changed tests, the protected claim, exact commands and results, and remaining evidence\n  gaps to the caller.\n\n' +
+            CHECK_EXIT_STATUS +
+            '\n',
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'implementer-check-exit-status',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '`pnpm agent:check`).\n\n- If a check reports errors: fix the errors first, then check again.\n',
+          to:
+            '`pnpm agent:check`).\n\n' +
+            CHECK_EXIT_STATUS +
+            '\n- If a check reports errors: fix the errors first, then check again.\n',
         }),
       ]),
     }),

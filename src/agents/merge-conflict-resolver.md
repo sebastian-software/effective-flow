@@ -264,6 +264,10 @@ a check that could not run as skipped **with its concrete reason** rather than o
 and the independent `{{AGENT:code-validator}}` verification both read that list, and a silently
 missing check reads as a passing one.
 
+```include
+check-exit-status
+```
+
 ## Staging
 
 Stage every file you resolved or touched with `git add <path>` **per explicit path**, so the index

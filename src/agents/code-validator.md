@@ -151,4 +151,8 @@ Return, in project-routing order:
   `Capacity wait:` line;
 - one honest overall result and the evidence gaps that remain.
 
+```include
+check-exit-status
+```
+
 Do not fix findings unless the calling workflow separately authorizes and delegates a change.
