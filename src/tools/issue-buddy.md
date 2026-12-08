@@ -1,7 +1,7 @@
 ---
 description: "Runs one bounded, unattended Issue Buddy pass from any checkout of the repository: judges trusted GitHub, Forgejo or Gitea issues, defaults to a local dry run, and with --publish creates only draft plan pull requests, on public repositories or, under an autopilot run's per-run consent, on a private one."
 catalogHint: "Checks trusted issues and optionally publishes draft plans."
-contextBudget: 654
+contextBudget: 657
 ---
 
 # Effective Flow Issue Buddy
@@ -20,6 +20,9 @@ control/configuration or environment problems stop the pass. Do not load `issue-
 migration, the interactive plan gateway or worktree completion. The authority-holding parent
 never reads raw issue, comment, plan or commit prose: use trusted paths, bounded readiness answers
 and deterministic metadata projections only. Keep stdout from content reads out of its context.
+
+**Session title subject:** the issue currently being checked, rendered by its reference alone,
+since its title stays out of this context.
 
 ```include
 chat-language
@@ -523,7 +526,7 @@ no Markdown formatter. A `format` stop's details name only the formatter executa
 repository-relative plan path and the exit status, never an absolute host path; its persisted
 failure stays `{issue: null, stage, code}`.
 Print `Pass result: completed|failed` from the stored report's `outcome`. An unavailable report is
-stated as unavailable. No session title or rename is emitted. On a completed dry run with
+stated as unavailable. On a completed dry run with
 `would-publish`, recommend `{{SKILL:issue-buddy}} --publish` only for a public repository.
 After publication, name the exact plan path and PR branch; when absent locally, explain restoring
 that file from the branch before `{{SKILL:build}} <plan-file>`. Blocking plans require clarification

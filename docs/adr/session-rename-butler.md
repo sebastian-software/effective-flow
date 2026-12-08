@@ -60,11 +60,31 @@ authenticated by a world-writable title, a session id crossing a trust boundary,
 nobody verifies, and a heuristic that reads a wrong-target rename as success — in exchange for an
 automatic rename on those hosts instead of one printed line.
 
-The mechanism lives in `src/shared/session-rename.md` (Claude Code section, dispatched separately
-from the independent ChatGPT Desktop current-task path). `src/shared/session-title.md` carries no
-butler carve-out any more: the categorical rule that carve-out excepted — a run never retitles
-another session — now holds without exception, because no Effective Flow path renames a session
-other than its own.
+The mechanism now lives in `src/shared/session-title-checkpoints.md` (see "Amendment: titles ship
+from the router" below), one call shape per host. It carries no butler carve-out: the categorical
+rule that carve-out excepted — a run never retitles another session — holds without exception,
+because no Effective Flow path renames a session other than its own.
+
+### Amendment: titles ship from the router
+
+Recorded 2026-12-08. Since #395 the title policy (`src/shared/session-title.md`) and the host
+mechanism (`src/shared/session-rename.md`) reached each emitting tool through two `lazy-include`
+pointers whose trigger referred to itself. No phase step forced it, so runs skipped the load and
+both the rename and the suggestion line disappeared without a trace. That per-tool lazy design is
+superseded:
+
+- Both fragments are retired into one eager core, `src/shared/session-title-checkpoints.md`, which
+  the router (`src/SKILL.md`) embeds. The router is loaded before every tool file on every harness
+  and target, so the core reaches every tool; catalog-only invocations pay for it again, accepted
+  because the deferred form failed silently.
+- A run titles at tool start and at every `Phase <N>` heading it reaches, in the format
+  `<Reference> · <Subject> · <tool> <N>/<M>`, forward only. The "once" and "one further call"
+  limits are gone.
+- Every tool with a subject titles; only `version`, `setup`, `cleanup`, `open-plans`, `retro` and
+  `focus` stay silent. Only the main-session orchestrator calls a rename: phase runners report
+  their phase to the parent, and workers and unattended runs never rename.
+- The first failed, declined or unconfirmed call ends all calls for the run, which then prints one
+  `**Suggested session title:**` line with its completion report. Consent stays with the host.
 
 ## Consequences
 
@@ -95,8 +115,7 @@ other than its own.
 
 ## References
 
-- `src/shared/session-rename.md`
-- `src/shared/session-title.md`
+- `src/shared/session-title-checkpoints.md` — the current contract, embedded by the router
 - `docs/plan/archive/2026-09-08-native-claude-code-session-rename.md` — the implementation plan
 - `docs/plan/archive/2026-08-09-session-rename-butler.md` — the retired mechanism
 - `docs/adr/focus-cross-session-messages.md` — the bounded exception to "Nothing crosses a session boundary any more"

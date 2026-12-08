@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 1005
+contextBudget: 1001
 ---
 
 # Effective Flow Refactor
@@ -47,16 +47,6 @@ when: any wisdom, report, memory, backlink, runtime migration, or worktree mutat
 ```lazy-include
 effective-flow-dir-migration
 when: any wisdom, report, memory, backlink, runtime migration, or worktree mutation is imminent
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```include

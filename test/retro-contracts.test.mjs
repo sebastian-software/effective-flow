@@ -87,11 +87,10 @@ test('retro model-tier and session partition contracts remain explicit', () => {
     /^\| `retro\/session-analysis`[^\n]*\| `standard`[^\n]*\|/m,
     'retro analysis must use the normal standard tier by default',
   );
-  const sessionTitle = source('src/shared/session-title.md');
-  assert.match(sessionTitle, /`retro`, and `focus` stay silent/);
-  const retro = source('src/tools/retro.md');
-  assert.doesNotMatch(retro, /```lazy-include\nsession-title\n/);
-  assert.doesNotMatch(retro, /```lazy-include\nsession-rename\n/);
+  // retro analyses the session itself, so a title from it would overwrite a meaningful one: it
+  // stays in the router core's silent list.
+  const checkpoints = source('src/shared/session-title-checkpoints.md');
+  assert.match(checkpoints, /`retro` and `focus` stay silent/);
 });
 
 test('native history is a mode-gated lazy source with bounded admission and reads', () => {

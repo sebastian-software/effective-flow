@@ -1,6 +1,6 @@
 # Anchor session titles at every tool start and phase start
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -331,3 +331,53 @@ start and at each phase start, or prints one suggestion line where no rename pat
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Every tool with a subject retitles the session at its start and at every phase
+start, in the format `<Reference> · <Subject> · <tool> <N>/<M>`; six tools stay silent.
+
+**Architecture decisions:**
+
+- The title contract is one eager 29-line fragment, `src/shared/session-title-checkpoints.md`,
+  embedded in the router, so no tool depends on reaching a lazy pointer.
+- `session-title.md` and `session-rename.md` are retired; their surviving rules are merged into the
+  core, and setup's probe stays owned by `setup-rename-probe.md`.
+- Phase runners report phase starts through `PROGRESS/1` only when spawned; inline runs follow the
+  ordinary phase rule.
+- Queue tools name their subject: `triage` the selected issues by reference (first plus `+N`),
+  `issue-buddy` the issue currently being checked by reference, `backlog-audit` the goal or goal
+  epic, `capture` the captured description.
+
+**Affected files:** `src/SKILL.md`, the new core, the two deleted fragments, 21 tools (34 lazy
+fences removed from 17, subject lines in 4), `build-delegated-run.md`,
+`merge-gate-delegated-run.md`, `unattended-planning.md` (P-TTL), `host-pr-watch.md`; tests
+`session-contracts`, `retro-contracts`, `unattended-planning-contract`, `model-tiers-contract`;
+docs `architecture.md`, `build-system.md`, `session-retrospectives.md`, `getting-started.md`, and
+the ADR `session-rename-butler.md` (amendment).
+
+**Implementation details:** each of the 17 tools lost four always-loaded lines and its
+`contextBudget` was lowered by four; `issue-buddy` and `backlog-audit` gained one budget line for
+their subject line. The core defines the unattended envelope as `Run state: non-interactive`, so
+tools described as unattended still title.
+
+**Test results:** `pnpm agent:check`, `pnpm test` (7932 tests, 0 failures), `node build.mjs` and
+`pnpm test:distribution` all exited 0 through `t3-project` on the final tree.
+
+**Pending post-merge criteria:** none; the user observes titles in live use.
+
+## Review findings
+
+**Date:** 2026-12-08
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     7 |
+| Open / Not implemented |     1 |
+
+The open finding is a nit kept on purpose: the dated evidence log
+`docs/developer-guide/codex-exec-unattended-evidence.md` still names the retired fragments as
+loaded in that past run.

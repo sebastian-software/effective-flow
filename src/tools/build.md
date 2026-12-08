@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the complete feature workflow: clarified plan, bounded build runner, guarded question relay and verified completion."
 catalogHint: "Fully implements a new feature – plan, code, tests, review, completion."
-contextBudget: 230
+contextBudget: 226
 ---
 
 # Effective Flow Build
@@ -28,16 +28,6 @@ when: concrete artifact output languages must be resolved before dispatch
 ```lazy-include
 config-migration
 when: the first Effective Flow configuration read is due, before Phase 0
-```
-
-```lazy-include
-session-title
-when: the subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the subject is fixed and a session title is about to be applied or emitted
 ```
 
 ## Recommended skills

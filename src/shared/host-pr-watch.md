@@ -37,8 +37,8 @@ wake, classified by the `merge-gate` and `iterate` wake rules below like any oth
 a job posts when it finishes may wake the session like any new comment, but no rule relies on it.
 
 **The tools.** `watch_pull_request`, `link_pull_request` and `unwatch_pull_request` are named
-unqualified on purpose, as `session-rename` names its operation: find each through the
-host's deferred-tool search by that unqualified name, whatever prefix the host adds to it, and call
+unqualified on purpose, as the router's session-title checkpoints name theirs: find each through
+the host's deferred-tool search by that unqualified name, whatever prefix the host adds to it, and call
 it with the full pull-request URL as `url` and without `threadId` or `environmentId`, so it acts for
 the calling thread. An unloadable tool or a
 rejected call is that call's failure; never substitute another transport.

@@ -1,7 +1,7 @@
 ---
 description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."
 catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan (hidden mode: local plan directly)."
-contextBudget: 853
+contextBudget: 849
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -114,16 +114,6 @@ when: a plan file is created or its date-slug name is resolved
 ```lazy-include
 doc-categories
 when: the requirement is classified as Documentation and a doc category or target path is decided
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```lazy-include

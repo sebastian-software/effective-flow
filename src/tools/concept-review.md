@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep review of one concept artifact: elaborates an existing concept under docs/concept/, clarifies decision-requiring points interactively, marks ADR candidates and records the first planning steps as a roadmap of work packages in that same file."
-contextBudget: 433
+contextBudget: 429
 ---
 
 # Effective Flow Concept Review
@@ -43,16 +43,6 @@ when: an internal sub-agent's result is returned
 ```lazy-include
 concept-contract
 when: a concept artifact's directory, file name, status, or sections are resolved or written
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ## Recommended skills

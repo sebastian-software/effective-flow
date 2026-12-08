@@ -68,8 +68,8 @@ under `src/` and generates two harness-native artifacts plus one portable manage
 
 ## Thin router with lazy loading
 
-`src/SKILL.md` is the router: a tool catalog, a dispatch rule, and the minimal universal
-worker-resolution and leaf-handoff bootstrap. It never loads all tools up front but references,
+`src/SKILL.md` is the router: a tool catalog, a dispatch rule, the minimal universal
+worker-resolution and leaf-handoff bootstrap, and the session-title checkpoints. It never loads all tools up front but references,
 on the call `/effective-flow <tool>` (Claude) or `$effective-flow <tool>` (Codex), exactly the one
 matching `tools/<tool>.md`. Tool-specific behavior stays in that lazily loaded file. This keeps the
 session lean and avoids token exhaustion from unnecessarily preloaded tool instructions.
@@ -83,30 +83,33 @@ only after an unambiguous yes, never silently, and with a `Run state:` line it i
 running. Ties print a `Close matches:` line before the tool list; no match prints the tool list as
 before.
 
-The worker-resolution and leaf-handoff bootstrap is the router's one universal behavioral
-contract: it establishes how any selected tool starts a named worker without preloading any worker
-contract. Tool-specific behavior remains outside the router. The router formerly also carried the
-eagerly included `session-title` fragment, on two grounds: the fragment's trigger fires in nearly
-every work-subject run, and the context-budget guard left no room anywhere else — `build` and
-`plan` sat at exactly the 700-line limit, where a `lazy-include` pointer per tool was assumed to
-fail the build. Both grounds are gone. The budget refactor returned headroom, a rendered pointer
-costs one line rather than four, and "nearly every work-subject run" was never every session: a
-catalog-only invocation and the contractually silent tools paid for a contract they can never act
-on.
+The worker-resolution and leaf-handoff bootstrap is one of the router's two universal behavioral
+contracts: it establishes how any selected tool starts a named worker without preloading any worker
+contract. The other is the eagerly included `session-title-checkpoints` fragment under
+`## Session title`, which retitles the session at tool start and at every `Phase <N>` heading a run
+reaches. Tool-specific behavior remains outside the router.
 
-`session-title` therefore now loads from the tools that emit a title and from nowhere else, beside
-the `session-rename` mechanism each of them already points at. The two lists inside the fragment —
-the emitting tools and the silent ones — partition the exposed tool set, and a test in
-`test/session-contracts.test.mjs` fails when a tool appears in neither or in both. `setup` is
-silent, and its capability probe keeps its own authorization: the probe title and its call shape
-are stated in `src/tools/setup.md` and in `src/shared/session-rename.md`, which `setup` reads by
-explicit path.
+The checkpoints returned to the router after a lazy design failed. Between #395 and the
+checkpoints, `session-title` and `session-rename` loaded through two `lazy-include` pointers in each
+emitting tool, whose trigger referred to itself ("whether a session title is due must be decided").
+No phase step forced it, so runs skipped the load and both the rename and the suggestion line
+disappeared without a trace. The router is the one file every invocation loads before the tool
+file, on every harness and target, so one eager core there reaches every tool. The accepted cost:
+catalog-only invocations and the silent tools pay for the core again, offset by the 34 pointer
+fences the 17 tools no longer carry. Both retired fragments live on only in this core, which carries
+its own failure path, because a fragment ships only when some source lazy-includes it.
+
+The core names `version`, `setup`, `cleanup`, `open-plans`, `retro` and `focus` as silent; every
+other built tool titles, except the deprecated `pr-review` alias, and
+`test/session-contracts.test.mjs` reconciles that partition against the built tool set. `setup`'s
+fixed probe title is a capability check, not a work title: it lives in
+`src/shared/setup-rename-probe.md`, which the probe step lazy-includes.
 
 The router resolves only **eager** includes, so nothing lazy can live there: a `lazy-include` fence
 in `src/SKILL.md` registers no fragment and fails the build on the unresolved pointer. That is the
 mechanical reason mode- and tool-specific behavior stays out of the router. The inline worker
-bootstrap is intentionally minimal and universal; anything else the router carried would be paid
-for in every session.
+bootstrap and the session-title checkpoints are intentionally minimal and universal; anything else
+the router carried would be paid for in every session.
 
 The same progressive disclosure applies **within** a tool: mode-gated shared fragments (e.g.
 worktree delivery, remote tracker, report handling) are no longer inlined eagerly but loaded on

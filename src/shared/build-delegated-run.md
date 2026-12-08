@@ -114,6 +114,8 @@ The inline fallback follows this entire fragment, including every phases-2–7 g
 
 For delegated progress, the caller owns the one visible phase overview; send only bounded completed/pending phase projections for it. Await all specialists before yielding a question or terminal result. Full wisdom, diffs, logs and findings remain in their owning artifacts rather than in parent messages.
 
+**Session title.** Only when this fragment runs in a spawned runner, the runner makes no rename call and reports each `Phase <N>` start to its parent through `PROGRESS/1` where `subagent-progress` makes that channel eligible; otherwise the parent applies the last reported or returned phase when the runner returns. Run inline, the router's ordinary phase rule applies.
+
 ## Wisdom Accumulation
 
 Insights from earlier phases must be passed on to later phases. Retain required phase/wisdom evidence with `retain-evidence` per `build-run-contract`.
