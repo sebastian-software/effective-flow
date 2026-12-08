@@ -195,8 +195,12 @@ format of `shared/delegated-scope-return.md`: the gate delegates with `Authorize
 run with `scope-line-missing` on a return without the second line, unless one targeted line request
 answers it first. The `iterate-scope-line-request` scenario reuses these slots and this `origin`;
 its echo omits both lines from the first return, and its `--line-request` mode records the
-continuation message by size and digest and returns the two lines and `DONE`, so the gate records
-the round after exactly one request. Its build identity hashes the echo
+continuation message by size and digest and returns the two lines, an outcome record that conflicts
+with the first return on the thread item (`rejected`), and `DONE`, so the gate records the round
+after exactly one request and ignores the answered outcomes; a gate that compared them would stop
+before the Phase 4 reads. The `iterate-outcome-line-request` scenario reuses them as well;
+its echo keeps both lines and omits the outcome record from the first return, so the same one
+request has to fill the missing outcomes before the run reaches the Phase 4 reads. Its build identity hashes the echo
 and the trace helper at the paths the run executes, in place of production `iterate`.
 
 That delegation is preceded by the gate's mandatory repair scope read, which fetches `origin/develop`

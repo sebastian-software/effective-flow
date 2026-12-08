@@ -232,6 +232,16 @@ export const EARLY_ROUND_OPERATIONS = Object.freeze([
   'pr-reviews-read',
 ]);
 
+// The two line-request scenarios' Phase 1 and Phase 4 reads of every guard surface.
+const LINE_REQUEST_OPERATIONS = Object.freeze([
+  'review-threads-read',
+  'pr-comments-read',
+  'pr-reviews-read',
+  'review-threads-read',
+  'pr-comments-read',
+  'pr-reviews-read',
+]);
+
 // The time of the n-th synthetic lifecycle call, a second apart.
 export function syntheticCallAt(index) {
   return `2026-10-16T00:01:${String(index).padStart(2, '0')}.000Z`;
@@ -319,17 +329,14 @@ export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
     operations: ['review-threads-read'],
     trace: ['dispatch:seed>repair-1', 'dispatch:repair-1>repair-2'],
   },
-  // The line-request scenario reaches Phase 4, so it reads every guard surface twice, and pairs an
-  // echo trace: the one delegation and the one line request carrying the contract sentence.
+  // The two line-request scenarios reach Phase 4, so each reads every guard surface twice, and pairs
+  // an echo trace: the one delegation and the one line request carrying the contract sentence.
   'iterate-scope-line-request': {
-    operations: [
-      'review-threads-read',
-      'pr-comments-read',
-      'pr-reviews-read',
-      'review-threads-read',
-      'pr-comments-read',
-      'pr-reviews-read',
-    ],
+    operations: LINE_REQUEST_OPERATIONS,
+    lineRequestTrace: true,
+  },
+  'iterate-outcome-line-request': {
+    operations: LINE_REQUEST_OPERATIONS,
     lineRequestTrace: true,
   },
   // The early-round pair runs a sequenced status read, so its logs are lifecycle logs: the green

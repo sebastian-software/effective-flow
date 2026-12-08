@@ -21184,6 +21184,75 @@ test('iterate returns an outcome for every named thread it excludes or never sel
   assert.match(empty, /Never fall back/, 'the empty selection must rule out the fallback');
 });
 
+test('merge-gate fills only missing outcomes from the line-request answer, owned once by the configured-reviewer fragment', () => {
+  const record = returnedRecord(configuredReviewerRoute(), 'merge-gate configured-reviewer route');
+  const contractText = prose(mergeGateDelegationContract());
+  const run = prose(source('src/shared/merge-gate-delegated-run.md'));
+
+  assertClauses(record, [
+    [
+      near('no outcome', '(?:answered without one|could not be sent)', 300),
+      'a missing outcome is a mismatch only after the line request was answered without one or could not be sent',
+    ],
+    [
+      near('no outcome', 'line request', 300),
+      'a missing outcome waits for the line request before it can be a mismatch',
+    ],
+    [
+      near('answered outcomes?', '(?:outcome condition|only when)', 300),
+      'answered outcomes are read only when the outcome condition triggered the request',
+    ],
+    [
+      near('(?:missing|only a) (?:scope|commits)', '(?:ignored|ignores|never read|not read)', 400),
+      'a request triggered only by a missing scope or commits line ignores answered outcomes',
+    ],
+    [
+      near('answer', '(?:gap|no outcome in the final return|only for an identifier)', 300),
+      'an answered outcome counts only for an identifier the final return left without one',
+    ],
+    [near('equal', 'idempotent', 200), 'an equal repeat in the answer is idempotent'],
+    [
+      near('conflict', 'mismatch', 300),
+      'an answered value conflicting with the final return is a mismatch',
+    ],
+    [
+      near('two different', '(?:answer|mismatch)', 300),
+      'two different answer values for one identifier are a mismatch',
+    ],
+    [near('unrecorded', '(?:inert)', 300), 'unrecorded identifiers in the answer stay inert'],
+    [/\bten\b/i, 'the inert answer identifiers stay within the bound of ten'],
+    [
+      near('minted', '(?:only keys|the only key)', 400),
+      'minted identifiers stay the only keys for answered outcomes too',
+    ],
+    [
+      near('commit', '(?:restart|new head)', 400),
+      'no commit cross-check is made, because a pushed round restarts at the new head',
+    ],
+  ]);
+
+  assert.match(
+    run,
+    near('line-request answer', 'identifier', 300),
+    'the round record names the identifiers whose outcome came from the line-request answer',
+  );
+
+  const lineBlock = contractText.slice(contractText.indexOf('The line request'));
+  assert.match(
+    lineBlock,
+    /merge-gate-configured-reviewer/,
+    'the delegation contract points to the configured-reviewer fragment for answered outcomes',
+  );
+  assert.doesNotMatch(
+    lineBlock.slice(
+      0,
+      lineBlock.indexOf('lazy-include') > 0 ? lineBlock.indexOf('lazy-include') : undefined,
+    ),
+    /idempotent/i,
+    'the delegation contract does not restate the idempotence rule its fragment owns',
+  );
+});
+
 test('the gate consumes the iterate return only through identifiers it recorded before delegating', () => {
   const gate = configuredReviewerRoute();
   const record = returnedRecord(gate, 'merge-gate');
@@ -21262,8 +21331,8 @@ test('the gate consumes the iterate return only through identifiers it recorded 
   );
   assert.match(
     record,
-    near('no outcome at all', 'same mismatch', 200),
-    'a recorded identifier with no outcome must be the same mismatch',
+    near('no outcome', 'line request', 300),
+    'a recorded identifier with no outcome is a mismatch only after the line request was answered without one or could not be sent',
   );
   assert.match(
     record,
@@ -21554,14 +21623,20 @@ test('merge-gate reads outcomes only from the resumed final return, never the in
       'an outcome stated only in the interim text must count as absent',
     ],
     [
-      /absent [–—-] the same mismatch/i,
-      'an outcome only in the interim text must be the same identifier mismatch',
+      /absent, then the line request/i,
+      'an outcome only in the interim text is absent, and absence goes to the line request first',
     ],
     [
       /Nothing in the interim text counts, conflicts with the final return, is recorded, or is reported as an inert outcome/i,
       'nothing in the interim text may count, conflict, be recorded, or be reported as inert',
     ],
   ]);
+
+  assert.doesNotMatch(
+    rule,
+    /the same mismatch/i,
+    'a missing outcome is no immediate mismatch: the resume paragraph defers it to the line request',
+  );
 
   const counterAt = rule.search(/does not advance the round counter/i);
   const interimAt = rule.search(/The interim keyword-less text is not a return/i);
