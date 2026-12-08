@@ -13605,12 +13605,74 @@ test('src/SKILL.md carries the {{DEPRECATED_ALIASES}} placeholder in its dispatc
   // falling into dispatch rule 1 ("no or unknown tool -> print the catalog"). Losing this
   // placeholder from the source would silently break the alias without failing anything else,
   // because the router would still render — just without the clause that routes `pr-review`.
-  const dispatch = section(source('src/SKILL.md'), '## Dispatch rule', '\n```include');
+  const dispatch = boundedSlice(source('src/SKILL.md'), '## Dispatch rule', '\n## Tools');
   assert.match(
     dispatch,
     /\{\{DEPRECATED_ALIASES\}\}/,
     'the dispatch rule section must contain the {{DEPRECATED_ALIASES}} placeholder',
   );
+});
+
+test('the router matches tool names case-folded and keeps rules 1 and 2 stable', () => {
+  // Invariant: rule 1 stays the catalog, rule 2 stays "read exactly one tool file", now under the
+  // canonical lowercase name; rule 3 is the new unknown-tool rule, so no existing number shifts.
+  const dispatch = boundedSlice(source('src/SKILL.md'), '## Dispatch rule', '\n## Tools');
+  const rules = dispatch.split('\n').filter((line) => /^\d\. /.test(line));
+  assert.equal(rules.length, 3, 'the dispatch rule has exactly three numbered rules');
+  assert.match(rules[0], /^1\. \*\*No `<tool>`/);
+  assert.match(rules[0], /grouped\*\* tool list/);
+  assert.match(rules[1], /^2\. \*\*Valid `<tool>`/);
+  assert.match(rules[1], /lowercased first argument/);
+  assert.match(rules[1], /canonical lowercase tool name `<name>`/);
+  assert.match(rules[1], /tools\/<name>\.md` in this skill directory, never the typed spelling/);
+  assert.match(rules[1], /lowercases to a deprecated alias follows the alias clause below/);
+  // Rule 2 dispatches without a question of its own and never suppresses the tool's own gates.
+  assert.doesNotMatch(rules[1], /question/);
+  assert.match(rules[1], /Do \*\*not\*\* read any further tool files/);
+  assert.match(rules[2], /^3\. \*\*Unknown `<tool>`/);
+});
+
+test('the router gates the first argument before it can reach the shell helper', () => {
+  // Invariant: only a first argument inside `^[A-Za-z0-9._-]{1,64}$` is ever interpolated into the
+  // helper call; anything else falls to the catalog without running a command.
+  const rule3 = flat(
+    section(source('src/SKILL.md'), '3. **Unknown `<tool>`', '\n\nFor the `apply`'),
+  );
+  assert.match(rule3, /\^\[A-Za-z0-9\._-\]\{1,64\}\$/);
+  assert.match(rule3, /never enters the shell/);
+  assert.match(rule3, /scripts\/tool-name-suggest\.mjs suggest/);
+  const gate = rule3.indexOf('never enters the shell');
+  const call = rule3.indexOf('tool-name-suggest.mjs suggest');
+  assert.ok(gate >= 0 && gate < call, 'the gate precedes the helper call');
+  assert.match(rule3, /once/);
+  for (const outcome of ['exact', 'suggestion', 'ambiguous', 'none']) {
+    assert.match(rule3, new RegExp('`' + outcome + '`'), outcome);
+  }
+});
+
+test('the router never runs a suggested tool without confirmation', () => {
+  // Invariant: a suggestion only asks; a `Run state:` line stops the run; only an unambiguous yes
+  // leads to rule 2; ambiguity and every failure fall back to the catalog without asking.
+  const rule3 = flat(
+    section(source('src/SKILL.md'), '3. **Unknown `<tool>`', '\n\nFor the `apply`'),
+  );
+  assert.match(rule3, /`Run state:` line/);
+  assert.match(rule3, near('Run state:', 'run nothing', 120));
+  assert.match(rule3, /`suggestion`, shown as `\{\{FLOW\}\} <data\.tool>`/);
+  assert.match(
+    rule3,
+    /output the suggestion as the rerun invocation for the unchanged original arguments, and stop/,
+  );
+  // The suggestion never echoes the remaining arguments, which may be a multi-line envelope.
+  assert.doesNotMatch(rule3, /plus the remaining arguments/);
+  assert.match(rule3, /Did you mean/);
+  assert.match(rule3, near('Did you mean', 'end the turn', 200));
+  assert.match(rule3, /Only an unambiguous yes leads to rule 2/);
+  assert.match(rule3, /any other reply leads to rule 1/);
+  assert.match(rule3, near('`ambiguous`', 'asking nothing', 200));
+  assert.match(rule3, /`none`, an error or a failed call: rule 1/);
+  const rule1 = flat(section(source('src/SKILL.md'), '1. **No `<tool>`', '\n2. '));
+  assert.match(rule1, /never run it unconfirmed/);
 });
 
 test('one rule decides when a configured reviewer login matches a reported one', () => {

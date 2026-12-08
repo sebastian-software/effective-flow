@@ -862,6 +862,12 @@ The build aborts with an error message if any of these guards is violated:
   The list itself is generated from `EXPOSED_TOOLS`, and this guard is what keeps it generated:
   without it the placeholder can be deleted and the names written out by hand again, which is how
   the description had already drifted to advertise 19 of the 20 exposed tools.
+- **Router tool-name data and its drift guard:** every target also gets the generated
+  `scripts/router-tool-names.json` (`{schemaVersion, tools, aliases}`), built from `EXPOSED_TOOLS`
+  and `DEPRECATED_TOOL_ALIASES`; `tool-name-suggest.mjs` reads it for the router's case-insensitive
+  match and typo suggestion. The distribution smoke check (`scripts/distribution-smoke.mjs`) is its
+  drift guard: it compares `tools` with the shipped router's `argument-hint` and `aliases` with
+  `TOOL_ALIASES` in `src/scripts/config-resolve-core.mjs`.
 - **`catalogHint` guard:** Every tool listed in `TOOL_GROUPS` (exposed) needs a non-empty,
   strictly quoted `catalogHint` field – the line the router catalog shows per tool.
 - **`TOOL_GROUPS` completeness guard:** Every exposed tool is in exactly one group; duplicates
