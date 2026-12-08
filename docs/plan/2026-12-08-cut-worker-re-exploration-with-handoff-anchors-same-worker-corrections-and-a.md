@@ -104,7 +104,7 @@ workers edited through the shell.
   The fragment says so in one sentence. It lives in a new lazy fragment `same-worker-correction`,
   loaded only at the Quality-only correction rules of `fix`, `refactor` and
   `build-delegated-run`. These three have the execution-profile selection and the diff baseline the
-  conditions need. `maintain` is left out (see "Open points"). `completion-protocol.md` stays
+  conditions need. `maintain` is left out (see "Assumptions and open points"). `completion-protocol.md` stays
   unchanged: it is eager in 19 tools and the build runner, most of which run no writing correction.
   The fragment is harness-neutral, and a send-message continuation is only an example.
 
@@ -114,23 +114,26 @@ workers edited through the shell.
   - The fragment opens with a current-route line: fresh Quality spawn only; same-worker correction
     stays dormant until its host acceptance passes, and no worker is continued.
   - The fragment, its tests, the aligned sentences and the ADR merge now.
-  - A separate reviewed change replaces that line after a recorded host acceptance.
+  - A separate reviewed change replaces that line after a recorded host acceptance. The reference
+    tree is the post-phase render each site already takes, so activation adds no capture point; it
+    only confirms that the writing spawn sites keep each worker's handle from the spawn result.
 - **Owner.** Each correction item has exactly one owner: the last worker that wrote the item's
-  paths in this run. If no single worker matches, the item has no owner and goes to the fresh
-  spawn.
+  paths in this run, meaning the worker whose handoff ownership covers those paths and whose
+  returned changed-path list, or the phase delta attributed to it, names them. If no single worker
+  matches, or the evidence is ambiguous, the item has no owner and goes to the fresh spawn.
 - **Conditions.** The orchestrator continues an owner only when every condition holds; otherwise,
   or when evidence is missing, it fails closed to a fresh Quality spawn.
 
-  | Condition                                                                                                                                                                                                                                                                                                            | Evidence                                                                                                                                                                                                 |
-  | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | The host offers a permitted way to address a finished worker with its context.                                                                                                                                                                                                                                       | The continuation tool is present and permitted, and the worker's address or handle was kept from its spawn result.                                                                                       |
-  | The orchestrator can wait for the continued worker (user decision). A top-level orchestrator may wait for its completion notification like any background child. A delegated orchestrator (none runs today; the `build` runner is dormant) needs a blocking form and must not end its turn while a child is pending. | Orchestrator level plus the host mechanism's form.                                                                                                                                                       |
-  | The worker was dispatched natively. A T3 delegation-transport child starts fresh and cannot be continued.                                                                                                                                                                                                            | The retained dispatch route.                                                                                                                                                                             |
-  | The worker returned `DONE`.                                                                                                                                                                                                                                                                                          | The terminal result.                                                                                                                                                                                     |
-  | The worker ran as Quality, never Fast.                                                                                                                                                                                                                                                                               | The retained profile selection.                                                                                                                                                                          |
-  | The worker's tier selection meets the correction's tier floor, and no tier move is needed.                                                                                                                                                                                                                           | `model-tiers` rules with the retained selection.                                                                                                                                                         |
-  | The worker's owned paths contain no changes the run cannot attribute.                                                                                                                                                                                                                                                | A scoped diff-baseline render kept when the worker returned (its `currentTree`), and a scoped delta from that tree before the continuation. Every delta entry must map to a named later step of the run. |
-  | The host reported no context exhaustion for the worker.                                                                                                                                                                                                                                                              | A host signal, or an `ABORT` that cites context.                                                                                                                                                         |
+  | Condition                                                                                                                                                                                                                                                                                                            | Evidence                                                                                                                                                                                                                                                                                            |
+  | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | The host offers a permitted way to address a finished worker with its context.                                                                                                                                                                                                                                       | The continuation tool is present and permitted, and the worker's address or handle was kept from its spawn result.                                                                                                                                                                                  |
+  | The orchestrator can wait for the continued worker (user decision). A top-level orchestrator may wait for its completion notification like any background child. A delegated orchestrator (none runs today; the `build` runner is dormant) needs a blocking form and must not end its turn while a child is pending. | Orchestrator level plus the host mechanism's form.                                                                                                                                                                                                                                                  |
+  | The worker was dispatched natively. A T3 delegation-transport child starts fresh and cannot be continued.                                                                                                                                                                                                            | The retained dispatch route.                                                                                                                                                                                                                                                                        |
+  | The worker returned `DONE`.                                                                                                                                                                                                                                                                                          | The terminal result.                                                                                                                                                                                                                                                                                |
+  | The worker ran as Quality, never Fast.                                                                                                                                                                                                                                                                               | The retained profile selection.                                                                                                                                                                                                                                                                     |
+  | The worker's tier selection meets the correction's tier floor, and no tier move is needed.                                                                                                                                                                                                                           | `model-tiers` rules with the retained selection.                                                                                                                                                                                                                                                    |
+  | The worker's owned paths contain no changes the run cannot attribute.                                                                                                                                                                                                                                                | The diff-baseline render the site already takes after the worker's phase (its retained `currentTree`), and one unscoped delta since that tree, taken at a single quiet point before any continuation of the pass. Every delta entry in the owner's paths must map to a named later step of the run. |
+  | The host reported no context exhaustion for the worker.                                                                                                                                                                                                                                                              | A host signal, or an `ABORT` that cites context.                                                                                                                                                                                                                                                    |
 
 - **Message.** Before sending, the orchestrator revalidates the execution receipt
   (`worktree-integration`). The continuation message carries:
@@ -139,7 +142,10 @@ workers edited through the shell.
   - the owned paths changed since the worker's last turn,
   - the site's mandatory correction-handoff additions verbatim (for example `refactor`'s Phase 2
     baseline evidence and "change only structure").
-- **Ordering.** Owner continuations may run in parallel only on disjoint owned paths. The fresh
+- **Ordering.** All owner deltas come from that one unscoped delta render; no scoped render is
+  written to the run's `dir`, so later consumers keep the full path list and the delta render
+  directly follows its cumulative render. Owner continuations may run in parallel only on disjoint
+  owned paths. The fresh
   spawn for unowned or cross-owner items starts only after every continuation of that pass has
   returned, and after a fresh diff-baseline render.
 - **Failures.**
@@ -177,9 +183,11 @@ workers edited through the shell.
   allowed). It is included by every worker whose `claude.tools` contains `Edit` or `Write`, among
   them `merge-conflict-resolver` and `code-documenter`, and by no other agent or tool
   (`code-validator` and the reviewers are excluded).
-- **Insertion point.** The include sits directly after `worker-git-history`. In
-  `merge-conflict-resolver`, which has no `worker-git-history` include, it sits at the
-  corresponding position. The native baseline proof then sees one fixed delta.
+- **Insertion point.** The include sits directly after the `delegation-mandate` include, and
+  after `worker-git-history` where a worker has it. In `merge-conflict-resolver`, which has no
+  `worker-git-history` include, it therefore sits between `delegation-mandate` and
+  `skill-discovery`. Its rendered neighbours differ there, so the native baseline proof declares a
+  resolver-specific delta beside the general one.
 - **The rule.**
   - Read with the harness's file-read tool where the harness offers one. Read only the needed range
     of a large file, for example Claude Code `Read` with `offset`/`limit`.
@@ -190,10 +198,14 @@ workers edited through the shell.
     replacement is asserted as unique or counted, the script changes only files inside the
     execution root, and the result names the script's purpose and the touched files.
   - Formatter, build or code-generator output is project-command output, not an edit.
-- **Temporary files.** The one exception to the handoff's write limits is a newly created private
-  directory in the host's temporary directory (for example `mktemp -d`). It is removed before
-  `DONE` or `ABORT`. Any other write outside the execution and runtime-state roots is the violation
-  from the incident.
+  - Deleting, renaming and staging through version control (`git rm`, `git mv`, `git add`) inside
+    the execution root is a file operation, not an edit.
+- **Temporary files.** The one exception to the handoff's write limits for the worker's own direct
+  writes is a newly created private directory in the host's temporary directory (for example
+  `mktemp -d`). It is removed before `DONE` or `ABORT`. Any other direct write outside the
+  execution and runtime-state roots is the violation from the incident. Writes by project commands
+  the worker runs (test temporary directories, caches, runner artifacts) fall under the handoff's
+  command authority, not under this rule.
 
 ### Ownership
 
@@ -210,7 +222,7 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
 | `src/tools/refactor.md`                                                      | Name the analysis or baseline locations as the anchor source in the implementer handoff (about lines 310–315). Add the pointer at the correction rule. Reword "each Phase 3 pass of this loop is a new correction" (about line 422) so that it does not imply a fresh spawn.                                                                                              |
 | `src/shared/build-delegated-run.md`                                          | Name the plan's Affected files plus the examination findings as the anchor source in the initial-implementation handoff (about lines 195–198). Add the pointer at the Quality-only correction rule (about line 548).                                                                                                                                                      |
 | `src/tools/docs.md`                                                          | Add the plan's code and doc contexts as the anchor source to the handoff list (about line 280).                                                                                                                                                                                                                                                                           |
-| `src/tools/maintain.md`                                                      | Add the anchor source to `maintain/api-adaptation`: the breaking-change sites the skill reported, if any. No correction pointer (see "Open points").                                                                                                                                                                                                                      |
+| `src/tools/maintain.md`                                                      | Add the anchor source to `maintain/api-adaptation`: the breaking-change sites the skill reported, if any. No correction pointer (see "Assumptions and open points").                                                                                                                                                                                                      |
 | `src/shared/same-worker-correction.md` (new, lazy, dormant)                  | Current-route line plus the B rules above: name and distinctions, owner, condition table with evidence, message, ordering, failures, out-of-scope, bookkeeping.                                                                                                                                                                                                           |
 | `src/shared/execution-profiles.md`                                           | One sentence beside "Every newly spawned retry …". The table stays unchanged.                                                                                                                                                                                                                                                                                             |
 | `src/shared/model-selection.md`                                              | One sentence in step 2: same-worker correction is the same attempt (no `retry: true`, selection kept, continued turns inside the checked coverage).                                                                                                                                                                                                                       |
@@ -219,10 +231,10 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
 | `src/shared/goal-completion.md`                                              | One clause at the correction-round bound: a round is one logical correction pass, however many dispatches it uses.                                                                                                                                                                                                                                                        |
 | `src/shared/worker-edit-path.md` (new, eager)                                | The edit-path rule, the bulk exception and the temporary-directory exception, about six lines.                                                                                                                                                                                                                                                                            |
 | `src/agents/*.md` (workers with `Edit` or `Write`)                           | Eager `worker-edit-path` include at the fixed insertion point.                                                                                                                                                                                                                                                                                                            |
-| `scripts/compare-native-agent-baseline.mjs`                                  | Two new declared body deltas in `EXPECTED_NATIVE_DELTAS`: the mandate anchor clause and the `worker-edit-path` paragraph.                                                                                                                                                                                                                                                 |
+| `scripts/compare-native-agent-baseline.mjs`                                  | Three new declared body deltas in `EXPECTED_NATIVE_DELTAS`: the mandate anchor clause, the `worker-edit-path` paragraph after `worker-git-history`, and the resolver-specific `worker-edit-path` paragraph between the mandate and `skill-discovery`.                                                                                                                     |
 | `test/execution-profile-rendering.test.mjs`                                  | Update the pinned baseline-proof stdout lines (about lines 534–560).                                                                                                                                                                                                                                                                                                      |
 | `test/delegation-mandate-contract.test.mjs`                                  | Pin the anchor clause, including the execution-root resolution and the dropped-path rule, in the shared handoff assertion covering both the mandate and `SKILL.md`.                                                                                                                                                                                                       |
-| `test/worker-edit-path-contract.test.mjs` (new)                              | Roster: every agent with `Edit` or `Write` includes the fragment eagerly, at the fixed position, and nothing else does. Also pins the bulk-exception conditions, the "even when … guidance permits" sentence and the private-temporary-directory exception.                                                                                                               |
+| `test/worker-edit-path-contract.test.mjs` (new)                              | Roster: every agent with `Edit` or `Write` includes the fragment eagerly, at the fixed position, and nothing else does. Also pins the bulk-exception conditions, the "even when … guidance permits" sentence, the version-control file-operation sentence and the private-temporary-directory exception.                                                                  |
 | `test/same-worker-correction-contract.test.mjs` (new)                        | Pins the dormant current-route line and that exactly `fix`, `refactor` and `build-delegated-run` load the fragment. Also pins the condition table rows (Fast never continued, T3 transport excluded, the waiting rule, tier floor, attribution evidence), the owner definition, the ordering, both failure branches, the out-of-scope rule and the bookkeeping sentences. |
 | `test/workflow-contracts.test.mjs` and other tests pinning touched sentences | Update the pins on the touched correction rules, spawn sites, the execution-profile sentence, the goal-completion clause and the pilot definition.                                                                                                                                                                                                                        |
 | `src/tools/*.md` frontmatter `contextBudget`                                 | Adjust only where the `node build.mjs` report flags a touched tool.                                                                                                                                                                                                                                                                                                       |
@@ -255,7 +267,7 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
    `pilot-measurement-workflow.md`, and reword the `refactor` sentence.
 5. **Edit path (C).** Write `worker-edit-path.md` and include it at the fixed insertion point in
    every agent with `Edit` or `Write`. Add the roster contract test.
-6. **Baseline proof.** Declare the two new worker-body deltas in
+6. **Baseline proof.** Declare the three new worker-body deltas in
    `scripts/compare-native-agent-baseline.mjs` and update the pinned stdout in
    `test/execution-profile-rendering.test.mjs`.
 7. **Docs and guards.** Write the ADR, mirror the pilot definition in the protocol guide, and
@@ -296,12 +308,15 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
 
 ## Acceptance criteria
 
-- [ ] `delegation-mandate.md` and `src/SKILL.md` name anchors in their handoff field lists: - a repository-relative path resolved against the worker's execution root, with absolute,
-      `..` and escaping paths dropped and named; - a symbol, heading or test title, with a line hint; - an optional staleness label that is never a location; - checked by the worker on its first read; - starting points, not scope.
-
-      The shared assertion in `test/delegation-mandate-contract.test.mjs` pins the clause for both
-              files.
-
+- [ ] `delegation-mandate.md` and `src/SKILL.md` name anchors in their handoff field lists, and
+      the shared assertion in `test/delegation-mandate-contract.test.mjs` pins the clause for both
+      files. The clause states:
+  - a repository-relative path resolved against the worker's execution root, with absolute, `..`
+    and escaping paths dropped and named;
+  - a symbol, heading or test title, with a line hint;
+  - an optional staleness label that is never a location;
+  - checked by the worker on its first read;
+  - starting points, not scope.
 - [ ] The writing spawn sites in `fix`, `refactor`, `build-delegated-run`, `docs` and `maintain`
       each name their anchor source in exactly one phrase. A contract test pins each phrase.
 - [ ] `src/shared/same-worker-correction.md` exists, opens with the dormant current-route line, is
@@ -310,13 +325,16 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
 - [ ] `src/shared/completion-protocol.md` is byte-identical to `develop`.
 - [ ] `execution-profiles.md` carries the same-worker sentence. Its rule table and
       `EXECUTION_PROFILE_EXPECTED.rules` are unchanged.
-- [ ] Each aligned file carries its clarification: - `model-selection.md`, `subagent-progress.md` and `goal-completion.md` carry theirs. - `pilot-measurement-workflow.md` defines `qualityCorrectionRounds` as dispatched Quality
-      correction passes. - `docs/developer-guide/model-tiering-pilot-protocol.md` mirrors that definition.
+- [ ] Each aligned file carries its clarification:
+  - `model-selection.md`, `subagent-progress.md` and `goal-completion.md` carry theirs;
+  - `pilot-measurement-workflow.md` defines `qualityCorrectionRounds` as dispatched Quality
+    correction passes;
+  - `docs/developer-guide/model-tiering-pilot-protocol.md` mirrors that definition.
 - [ ] `src/shared/worker-edit-path.md` is included eagerly, at the fixed insertion point, by exactly
       the agents whose `claude.tools` contains `Edit` or `Write`, and by nothing else.
-      `test/worker-edit-path-contract.test.mjs` enforces this, the bulk exception and the
-      private-temporary-directory exception.
-- [ ] The native baseline proof declares exactly the two new body deltas, and
+      `test/worker-edit-path-contract.test.mjs` enforces this, the bulk exception, the
+      version-control file-operation sentence and the private-temporary-directory exception.
+- [ ] The native baseline proof declares exactly the three new body deltas, and
       `test/execution-profile-rendering.test.mjs` passes with the updated pinned stdout.
 - [ ] `docs/adr/same-worker-correction.md` exists. It has Status "Dormant until host acceptance",
       Context, Decision, Consequences and the activation procedure.
@@ -326,11 +344,11 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
       changed. The PR reports the resulting freshness debt per the pragmatic test and release
       policy.
 - [ ] Post-merge (maintainer): one real `build` or `fix` run on T3 Code with the Claude driver
-      passes when its subagent transcripts show both: - the implementer handoff carries anchors; - no file was changed through a shell or script rewrite other than a declared bulk change.
-
-      The record names the host version and, for observation only, the reads before the first
-              write per implementer against the baseline of 30–40.
-
+      passes when its subagent transcripts show both of these. The record names the host version
+      and, for observation only, the reads before the first write per implementer against the
+      baseline of 30–40.
+  - the implementer handoff carries anchors;
+  - no file was changed through a shell or script rewrite other than a declared bulk change.
 - [ ] Post-merge (maintainer): activating same-worker correction is a separate change, made only
       after a recorded host acceptance on T3 Code with the Claude driver. That acceptance must
       contain at least one correction that qualifies and was continued, and it names the host
@@ -345,7 +363,7 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
   - `worker-edit-path-contract` and `same-worker-correction-contract` (new),
   - the `workflow-contracts` pins for the touched correction rules, spawn sites and aligned
     sentences.
-- Baseline proof: `scripts/compare-native-agent-baseline.mjs` with its two new declared deltas,
+- Baseline proof: `scripts/compare-native-agent-baseline.mjs` with its three new declared deltas,
   through `test/execution-profile-rendering.test.mjs`.
 - Build guards: `node build.mjs` (include resolution, lazy-include wiring, `contextBudget`, the
   frozen execution-profile table, portable rendering of the new include).
@@ -362,12 +380,16 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
   read-before-edit rule. If it does not, the fragment requires one range read with `Read` before
   the first `Edit`. The bulk exception stays the fallback for very large files.
 - **Assumption (step 1 probe):** Claude Code can continue a finished subagent, and its result
-  arrives as a notification a top-level orchestrator can wait for. If not, the condition table
+  arrives as a notification a top-level orchestrator can wait for. Starting evidence: Claude Code's
+  `Agent` tool description documents continuing a spawned agent with its context intact through
+  `SendMessage` and the agent's ID. If not, the condition table
   fails closed, and activation does not happen until a host qualifies.
 - **Assumption (step 1 probe):** a finished Codex native agent accepts further input until it is
   closed. If not, Codex always takes the fresh-spawn branch.
 - **Assumption:** the shell-edit guidance in the subagent's context contributed to the shell
-  edits. The step 1 probe records its origin, and the post-merge check shows whether the
+  edits. Starting evidence: in bypass-permissions mode Claude Code adds a host reminder that
+  suggests `cat`, `sed`, heredocs and short scripts for reads and small edits. The step 1 probe
+  confirms whether subagents receive it, and the post-merge check shows whether the
   fragment's "even when … guidance permits" sentence is enough.
 - **Assumption:** continuing a worker with a large context is cheaper than re-exploration, because
   the transcript is cached and the analyzed fresh pass needed 92 calls. The activation acceptance
@@ -376,6 +398,12 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
   allow rules"). They guard against drift, and the expected gain is small.
 - **Deliberately not included:** a behavioral eval scenario for same-worker correction. No suite
   simulates multi-turn worker continuation. The activation acceptance covers it.
+- **Deliberately not included (user decision):** same-worker correction in `maintain`. `maintain`
+  has neither an execution-profile selection nor a diff baseline, and its group step changes the
+  manifest and lockfile before the adaptation worker runs, so every continuation there would fail
+  closed. Adaptation follow-ups stay fresh spawns. Including it later needs its own evidence
+  definition: a profile-less worker counting as Quality, and attribution against the group's
+  pre-state with the version-jump paths counted as the run's own steps.
 
 ## Plan review
 
@@ -385,23 +413,24 @@ All changes are Effective Flow orchestration. No centrally owned playbook is cop
 
 | Area            | Critical | Important | Note |
 | --------------- | -------: | --------: | ---: |
-| Architecture    |        0 |         8 |    2 |
-| Security        |        0 |         2 |    0 |
+| Architecture    |        0 |         9 |    2 |
+| Security        |        0 |         2 |    1 |
 | Data protection |        0 |         0 |    0 |
-| Error cases     |        0 |         7 |    3 |
-| Testability     |        0 |         5 |    4 |
+| Error cases     |        0 |         9 |    5 |
+| Testability     |        0 |         6 |    5 |
 | Scope           |        0 |         1 |    2 |
-| Maintainability |        0 |         1 |    4 |
+| Maintainability |        0 |         1 |    6 |
 
 ### Findings
 
-Three passes:
+Four passes:
 
 1. a full gap-and-review judgment;
 2. a scoped re-check after the batch answer on anchor checking;
-3. a deep interactive review with three user decisions.
+3. a deep interactive review with three user decisions;
+4. a deep interactive review after the user decided to keep `maintain` out.
 
-All findings are incorporated except one, which stays a non-blocking open point.
+All findings are incorporated except one, which the user decided against (`maintain` stays out of same-worker correction).
 
 - Pass 1 and 2, Important, all incorporated except the last:
   - Error cases: continuation inside a delegated orchestrator must be waited for. Incorporated as
@@ -426,8 +455,8 @@ All findings are incorporated except one, which stays a non-blocking open point.
   - Architecture: owner routing lacked evidence. Incorporated as the evidence column.
   - Security: anchors from the user's checkout could lead outside the execution root. Incorporated
     as repository-relative resolution against the execution root.
-  - Architecture: in `maintain`, continuation could never fire. Not incorporated; recorded as an
-    open point.
+  - Architecture: in `maintain`, continuation could never fire. Not incorporated; the user
+    decided to keep `maintain` out (see "Assumptions and open points").
 - Pass 3, Important, decisions:
   - Architecture: B would switch on a new execution path before host acceptance. Decision: ship
     dormant, activate after recorded acceptance.
@@ -470,15 +499,23 @@ All findings are incorporated except one, which stays a non-blocking open point.
     - corrected probe numbering, now scratch-repository probes;
     - the origin of the shell-edit guidance is recorded;
     - escaping anchor paths are dropped.
+- Pass 4, Important, incorporated directly:
+  - Testability: one delta could not insert `worker-edit-path` in `merge-conflict-resolver`, whose
+    neighbours differ. Fixed the insertion point and declared a third, resolver-specific delta.
+  - Architecture: the attribution evidence needed a capture before the lazy fragment loads. The
+    reference tree is now the existing post-phase render; activation only confirms handle
+    retention.
+  - Error cases: per-owner scoped renders would overwrite the run's path list and break the delta
+    rule. Replaced by one unscoped delta at a single quiet point.
+  - Error cases: the edit-path rule left no room for `git rm`, `git mv` and `git add`. Added the
+    version-control file-operation sentence and its pin.
+- Pass 4, Notes, all incorporated:
+  - the temporary-file rule covers only the worker's own direct writes;
+  - owner identification names its evidence;
+  - the flattened acceptance criteria are rewritten as nested lists;
+  - the summary table is recomputed (one Note had been missed);
+  - the step 1 probes record their starting evidence.
 
 ## Open points
 
-- **Same-worker correction in `maintain`** (not blocking). `maintain` has neither an
-  execution-profile selection nor a diff baseline, and its group step changes the manifest and
-  lockfile before the adaptation worker runs. Every continuation there would fail closed, so the
-  plan leaves `maintain` out of the loaders. Option 1 keeps it out, as the plan does now:
-  adaptation follow-ups stay fresh spawns. Option 2 includes it and defines its evidence: a
-  profile-less worker counts as Quality, and changes are attributed against the group's
-  pre-state, with the version-jump paths counted as the run's own steps. Re-entry: decide no later
-  than the activation change. Option 2 adds the pointer at `src/tools/maintain.md:230`, adds
-  `maintain` to the loader list in the fragment test and extends the evidence column.
+- No open points.
