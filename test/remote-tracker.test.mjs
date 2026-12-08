@@ -21780,6 +21780,119 @@ for (const provider of wakeProviders) {
   });
 }
 
+test('pr-wake-wait reports a result preflight Git timeout before contacting the provider', async () => {
+  const root = accStateRepository();
+  const resultPath = join(root, '.effective-flow', 'pr-wake', 'preflight-timeout.json');
+  let now = 100;
+  const envelope = await executeOperation(
+    'pr-wake-wait',
+    {
+      cwd: root,
+      repository: gateRepository,
+      number: 12,
+      payload: { snapshotOnly: true, timeoutMinutes: 1, resultPath },
+    },
+    {
+      clock: () => now,
+      runner: async (plan) => {
+        assert.equal(plan.executable, 'git');
+        assert.ok(plan.args.includes('--show-toplevel'));
+        assert.equal(plan.processGroup, true);
+        assert.equal(plan.timeoutMs, 55_000);
+        now += plan.timeoutMs;
+        return { status: null, timedOut: true };
+      },
+    },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'WAIT_DEADLINE');
+  assert.equal(existsSync(join(root, '.effective-flow')), false);
+});
+
+test('pr-wake-wait bounds Git calls in the no-clobber write guard', async () => {
+  const root = accStateRepository();
+  const resultPath = join(root, '.effective-flow', 'pr-wake', 'write-timeout.json');
+  const providerRunner = githubWakeRunner(wakeFixtureState());
+  let observed = false;
+  let now = 0;
+  const envelope = await executeOperation(
+    'pr-wake-wait',
+    {
+      cwd: root,
+      repository: gateRepository,
+      number: 12,
+      payload: { snapshotOnly: true, timeoutMinutes: 1, resultPath },
+    },
+    {
+      skipProbe: true,
+      clock: () => now,
+      runner: async (plan) => {
+        if (plan.executable !== 'git') observed = true;
+        if (observed && plan.executable === 'git') {
+          assert.equal(plan.processGroup, true);
+          assert.equal(plan.timeoutMs, 5_000 - now);
+          if (plan.args.includes('check-ignore') && plan.args.includes('--stdin')) {
+            now += plan.timeoutMs;
+            return { status: null, timedOut: true };
+          }
+          now += 10;
+        }
+        return providerRunner(plan);
+      },
+    },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'WAIT_DEADLINE');
+  assert.equal(existsSync(resultPath), false);
+});
+
+test('pr-wake-wait persists a poll timeout using the remainder of the original deadline', async () => {
+  const root = accStateRepository();
+  const resultPath = join(root, '.effective-flow', 'pr-wake', 'poll-timeout.json');
+  const baseline = 'f'.repeat(64);
+  let now = 0;
+  let pollTimedOut = false;
+  const envelope = await executeOperation(
+    'pr-wake-wait',
+    {
+      cwd: root,
+      repository: gateRepository,
+      number: 12,
+      payload: { baseline, timeoutMinutes: 1, resultPath },
+    },
+    {
+      skipProbe: true,
+      clock: () => now,
+      runner: async (plan) => {
+        assert.equal(plan.processGroup, true);
+        if (plan.executable === 'git') {
+          if (pollTimedOut) assert.equal(plan.timeoutMs, 60_000 - now);
+          now += 100;
+          return realGitRunner(plan);
+        }
+        assert.equal(pollTimedOut, false);
+        assert.ok(now > 0, 'preflight must run before polling');
+        assert.equal(plan.timeoutMs, 55_000 - now);
+        // Account for subprocess cleanup after the observation deadline.
+        now += plan.timeoutMs + 1_000;
+        pollTimedOut = true;
+        return { status: null, timedOut: true };
+      },
+    },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(envelope.data.result.timedOut, true);
+  assert.deepEqual(JSON.parse(readFileSync(resultPath, 'utf8')), {
+    ok: true,
+    operation: 'pr-wake-wait',
+    waitId: 'poll-timeout',
+    number: 12,
+    baseline,
+    provider: 'github',
+    result: { fingerprint: null, changed: false, timedOut: true, headSha: null },
+  });
+});
+
 // Invariant: a result file that is not a record `pr-wake-wait` writes is reported `unparseable`
 // and kept, so the caller stops instead of classifying a forged or truncated wake.
 test('pr-wake-result reports an empty, malformed or foreign-shaped file as unparseable and keeps it', async () => {

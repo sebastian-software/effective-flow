@@ -5770,10 +5770,10 @@ function waitDeadlineError() {
 
 // One wrapper owns the probe and every later provider read. Record at launch so a partially read
 // snapshot or a timed-out subprocess remains visible without retaining any API response body.
-function boundedWaitRunner(runner, deadline, now, state) {
+function boundedWaitRunner(runner, deadline, now, state, deadlineError = waitDeadlineError) {
   return async (plan) => {
     const remaining = Math.floor(deadline - now());
-    if (remaining <= 0) throw waitDeadlineError();
+    if (remaining <= 0) throw deadlineError();
     const call = {
       ...plan,
       timeoutMs: Math.min(plan.timeoutMs ?? remaining, remaining),
@@ -5790,7 +5790,7 @@ function boundedWaitRunner(runner, deadline, now, state) {
         ['SIGTERM', 'SIGKILL'].includes(result?.signal) &&
         now() >= deadline)
     ) {
-      throw waitDeadlineError();
+      throw deadlineError();
     }
     // Let the reader classify HTTP, JSON and command failures before checking the clock again.
     // An operational error at the boundary must not be hidden by a simultaneously elapsed bound.
@@ -5877,6 +5877,7 @@ async function executeForgejoChecksWait(input, repository, runner, options) {
 
 const WAKE_SETTINGS = Symbol('prWakeWaitSettings');
 const WAKE_RESULT_MAX_BYTES = 64 * 1024;
+const WAKE_RESULT_WRITE_BUDGET_MS = 5_000;
 const WAKE_RESULT_TEMP_PREFIX = '.pr-wake-';
 // A head that moves between the snapshot and its confirmation is re-read at once, at most this
 // often per poll; a head still unconfirmed after the last re-read fails the call with `HEAD_MOVED`.
@@ -6057,8 +6058,7 @@ function wakeResult(input, repository, settings, snapshot, changed, timedOut) {
 // and an unusable head propagate and fail the call closed.
 async function executePrWakeWait(input, repository, runner, settings, options) {
   const commands = [];
-  const now = options.wakeNow;
-  const deadline = options.wakeDeadline;
+  const { now, deadline } = settings;
   if (settings.snapshotOnly) {
     const bounded = boundedWaitRunner(runner, deadline, now, { commands: [], forcedKill: false });
     const snapshot = await readWakeSnapshot(input, repository, bounded, commands);
@@ -6115,6 +6115,7 @@ function wakeResultError(error) {
       RUNTIME_STATE_UNSAFE: 'UNSAFE_TARGET',
       WRITE_FAILED: 'WRITE_FAILED',
       INVALID_INPUT: 'INVALID_PAYLOAD',
+      WAIT_DEADLINE: 'WAIT_DEADLINE',
     }[error.code] ?? 'COMMAND_FAILED';
   return new RemoteTrackerError(code, error.message, {
     step: 'result-file',
@@ -6127,6 +6128,19 @@ function wakeGuard(options) {
     fail('INVALID_PAYLOAD', 'remote operations require an injected process runner');
   }
   return { runner: options.runner, env: gitBaseEnv(process.env) };
+}
+
+function boundedWakeGuard(options, deadline, now) {
+  const guard = wakeGuard(options);
+  guard.runner = boundedWaitRunner(
+    guard.runner,
+    deadline,
+    now,
+    { commands: [], forcedKill: false },
+    // The root guard propagates RuntimeStateError and classifies other errors as unsafe targets.
+    () => new RuntimeStateError('WAIT_DEADLINE', 'pr-wake-wait deadline elapsed'),
+  );
+  return guard;
 }
 
 // The canonical runtime root the result path names, proven to be the main checkout of the
@@ -6150,9 +6164,9 @@ async function wakeRuntimeRoot(guard, input, runtimeRoot) {
 
 // Proves before the first provider read that the result file can be written: the runtime root is
 // the canonical main checkout its path names, and the file does not exist yet.
-async function prepareWakeResult(input, settings, options) {
+async function prepareWakeResult(input, settings, guard) {
   try {
-    await wakeRuntimeRoot(wakeGuard(options), input, settings.runtimeRoot);
+    await wakeRuntimeRoot(guard, input, settings.runtimeRoot);
     try {
       await lstat(settings.resultPath);
     } catch (error) {
@@ -6186,9 +6200,8 @@ function wakeResultRecord(envelope, input, settings) {
   };
 }
 
-async function writeWakeResult(record, input, settings, options) {
+async function writeWakeResult(record, input, settings, guard) {
   try {
-    const guard = wakeGuard(options);
     const cwd = await wakeRuntimeRoot(guard, input, settings.runtimeRoot);
     const stateDir = joinPath(cwd, RUNTIME_STATE_DIR);
     const wakeDir = joinPath(stateDir, WAKE_RESULT_DIR);
@@ -6351,28 +6364,36 @@ async function guardedUnlinkIfUnchanged(guard, cwd, wakeDir, target, read) {
 // repository resolution, probe and capability gate; its envelope, success or failure, is then
 // persisted. A failed write is the call's own failure, which the caller sees as a missing file.
 async function executePrWakeWaitCall(input, options) {
-  let settings;
   try {
     if (options.apply === true) fail('INVALID_PAYLOAD', 'pr-wake-wait rejects --apply');
     requireObject(input);
-    settings = wakeWaitSettings(input.payload ?? {});
-    if (settings.resultPath !== undefined) await prepareWakeResult(input, settings, options);
+    const settings = wakeWaitSettings(input.payload ?? {});
+    const now = waitClock(options.clock);
+    const deadline = now() + settings.timeoutMs;
+    const persist = settings.resultPath !== undefined;
+    // Leave time to persist the outcome even when the observation uses its entire budget.
+    const observationDeadline = persist ? deadline - WAKE_RESULT_WRITE_BUDGET_MS : deadline;
+    if (persist) {
+      await prepareWakeResult(input, settings, boundedWakeGuard(options, observationDeadline, now));
+    }
+    const envelope = await executeOperation('pr-wake-wait', input, {
+      ...options,
+      [WAKE_SETTINGS]: { ...settings, now, deadline: observationDeadline },
+    });
+    if (!persist) return envelope;
+    const writeDeadline = Math.min(deadline, now() + WAKE_RESULT_WRITE_BUDGET_MS);
+    await writeWakeResult(
+      wakeResultRecord(envelope, input, settings),
+      input,
+      settings,
+      boundedWakeGuard(options, writeDeadline, now),
+    );
+    return envelope.ok
+      ? { ...envelope, data: { ...envelope.data, resultPath: settings.resultPath } }
+      : envelope;
   } catch (error) {
     return errorEnvelope('pr-wake-wait', error, false);
   }
-  const envelope = await executeOperation('pr-wake-wait', input, {
-    ...options,
-    [WAKE_SETTINGS]: settings,
-  });
-  if (settings.resultPath === undefined) return envelope;
-  try {
-    await writeWakeResult(wakeResultRecord(envelope, input, settings), input, settings, options);
-  } catch (error) {
-    return errorEnvelope('pr-wake-wait', error, false);
-  }
-  return envelope.ok
-    ? { ...envelope, data: { ...envelope.data, resultPath: settings.resultPath } }
-    : envelope;
 }
 
 // The merge is the most irreversible mutation of the set, so the head the caller verified is
@@ -10140,14 +10161,12 @@ export async function executeOperation(operation, input = {}, options = {}) {
     const contentRead = REPOSITORY_CONTENT_READS.has(operation)
       ? validateRepositoryContentReadInput(operation, input)
       : undefined;
-    // A `pr-wake-wait` deadline starts here, before repository resolution and the provider probe,
-    // so a stalled authentication request cannot outlast `timeoutMinutes`.
-    const wakeWait = operation === 'pr-wake-wait';
-    const wakeNow = wakeWait ? waitClock(options.clock) : undefined;
-    const wakeDeadline = wakeWait ? wakeNow() + options[WAKE_SETTINGS].timeoutMs : undefined;
+    // Reuse the outer `pr-wake-wait` deadline for repository resolution and the provider probe,
+    // so a stalled authentication request cannot outlast the observation budget.
+    const wakeSettings = options[WAKE_SETTINGS];
     const wakeState = { commands: [], forcedKill: false };
-    const wakeRunner = wakeWait
-      ? boundedWaitRunner(runner, wakeDeadline, wakeNow, wakeState)
+    const wakeRunner = wakeSettings
+      ? boundedWaitRunner(runner, wakeSettings.deadline, wakeSettings.now, wakeState)
       : runner;
     const repository = await resolveRepositoryInput(input, wakeRunner);
     if (operation === 'repository-resolve') {
@@ -10179,9 +10198,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
     const waitState = { commands: [], forcedKill: false };
     const probeRunner = forgejoWait
       ? boundedWaitRunner(runner, deadline, now, waitState)
-      : wakeWait
-        ? wakeRunner
-        : runner;
+      : wakeRunner;
     let probe;
     try {
       probe =
@@ -10195,13 +10212,13 @@ export async function executeOperation(operation, input = {}, options = {}) {
               reviewThreadWrites: operation === 'probe' || THREAD_WRITE_OPERATIONS.has(operation),
             });
     } catch (error) {
-      if (wakeWait && error?.code === 'WAIT_DEADLINE' && !options[WAKE_SETTINGS].snapshotOnly) {
+      if (wakeSettings && error?.code === 'WAIT_DEADLINE' && !wakeSettings.snapshotOnly) {
         return {
           ok: true,
           operation,
           provider: repository.provider,
           data: {
-            result: wakeResult(input, repository, options[WAKE_SETTINGS], undefined, false, true),
+            result: wakeResult(input, repository, wakeSettings, undefined, false, true),
             commands: wakeState.commands,
           },
           dryRun: false,
@@ -10411,8 +10428,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
         input,
         activeRepository,
         runner,
-        options[WAKE_SETTINGS],
-        { ...options, wakeDeadline, wakeNow },
+        wakeSettings,
+        options,
       );
       return {
         ok: true,
