@@ -1708,6 +1708,34 @@ test('a foreign build rejects a token it cannot verify remotely', async (t) => {
   assert.deepEqual(checks, [['docs/missing.md']]);
 });
 
+// Invariant: a foreign Current state may name root-level files and directories; each is checked
+// at the target base under its normalized path, while a bare word stays an unverifiable symbol.
+test('a foreign build accepts root-level files and directories', async (t) => {
+  const f = await foreignFixture(t, {
+    targets: { 'upstream/skill': { paths: ['LICENSE', 'package.json', 'src', 'docs/guide.md'] } },
+  });
+  const { contextFile } = await f.confirm();
+  const verified = ['LICENSE', 'package.json', 'src/', 'docs/guide.md'];
+  const body = FOREIGN_BODY.replace(
+    '`docs/guide.md` documents it.',
+    verified.map((token) => `\`${token}\``).join(' '),
+  );
+  const ok = await f.build(contextFile, { ...FOREIGN_DRAFT, id: 'root', body }, { verified });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.deepEqual(f.named('repository-paths-check')[0].input.paths, [
+    'LICENSE',
+    'docs/guide.md',
+    'package.json',
+    'src',
+  ]);
+  const symbol = await f.build(
+    contextFile,
+    { ...FOREIGN_DRAFT, id: 'sym', body: body.replace('`LICENSE`', '`listLabels`') },
+    { verified: ['listLabels'] },
+  );
+  assert.equal(symbol.error?.code, 'DRAFT_REJECTED');
+});
+
 test('a foreign build allows at most fifty paths and rejects an incomplete path answer', async (t) => {
   const many = Array.from({ length: MAX_FOREIGN_PATHS + 1 }, (_, index) => `docs/f${index}.md`);
   const f = await foreignFixture(t, { targets: { 'upstream/skill': { paths: many } } });

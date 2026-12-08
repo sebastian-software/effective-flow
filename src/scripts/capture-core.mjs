@@ -590,11 +590,35 @@ function originNameFindings(entries, context) {
     ),
   );
 }
+// A bare name is a root-level file only when it is a well-known extensionless one; any other bare
+// word is indistinguishable from a symbol. A trailing slash names a directory at any depth.
+const ROOT_FILE_NAMES = new Set([
+  'LICENSE',
+  'LICENCE',
+  'NOTICE',
+  'COPYING',
+  'CODEOWNERS',
+  'Makefile',
+  'Dockerfile',
+  'Justfile',
+  'Procfile',
+  'Gemfile',
+  'Rakefile',
+]);
+function foreignPathReference(token) {
+  if (token.includes('#') || /:\d+(?:-\d+)?$/.test(token)) return null;
+  const directory = token.endsWith('/');
+  const bare = directory ? token.slice(0, -1) : token;
+  if (!bare || bare.startsWith('/') || bare.includes('://') || bare.endsWith('/')) return null;
+  return directory || bare.includes('/') || /\.[a-z0-9]+$/i.test(bare) || ROOT_FILE_NAMES.has(bare)
+    ? bare
+    : null;
+}
 // A foreign Current state holds path tokens only: sections, symbols and line ranges cannot be
 // verified without reading target content.
 function foreignPaths(draft, language, verified) {
   for (const token of verified)
-    if (pathReference(token) !== token || token.includes('#'))
+    if (foreignPathReference(token) === null)
       fail('DRAFT_REJECTED', 'a foreign target accepts verified path tokens only', {
         reference: token,
       });
@@ -608,8 +632,8 @@ function foreignPaths(draft, language, verified) {
       fail('DRAFT_REJECTED', 'line ranges cannot be verified in a foreign repository', {
         reference: token,
       });
-    const file = pathReference(token);
-    if (!file || token.includes('#'))
+    const file = foreignPathReference(token);
+    if (!file)
       fail('DRAFT_REJECTED', 'sections and symbols cannot be verified in a foreign repository', {
         reference: token,
       });
