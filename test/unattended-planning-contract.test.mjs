@@ -27,7 +27,9 @@ function eager(body, context = 'test') {
 
 function closure() {
   const seen = new Set();
-  const queue = ['tools/plan.md', 'tools/plan-review.md'];
+  // The router embeds the session-title checkpoints eagerly in every tool run, so they belong to
+  // the closure of both tools although neither includes them itself.
+  const queue = ['tools/plan.md', 'tools/plan-review.md', 'shared/session-title-checkpoints.md'];
   while (queue.length) {
     const relative = queue.shift();
     if (seen.has(relative)) continue;
@@ -333,18 +335,6 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
         'header: Security',
-      ],
-    ],
-    'shared/session-rename.md': [
-      [
-        'P-TTL',
-        'Consent belongs to the host. Its contract replaces a title the **user** set only after the app asks',
-      ],
-    ],
-    'shared/session-title.md': [
-      [
-        'P-TTL',
-        'path the host owns consent instead: it replaces a user-set title only after the app asks, and an unattended',
       ],
     ],
     'shared/worktree-conflict-stop.md': [

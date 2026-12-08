@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the documentation workflow: scope clarification, plan-reference detection, doc analysis, implementation via docs-writer or code-documenter, validation and completion."
 catalogHint: "Creates or updates documentation without changing product behavior."
-contextBudget: 664
+contextBudget: 679
 ---
 
 # Effective Flow Docs
@@ -57,16 +57,6 @@ when: an affected file or domain must be classified into a routing bucket
 ```lazy-include
 config-migration
 when: the Effective Flow configuration is first read or a legacy config is migrated
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```include

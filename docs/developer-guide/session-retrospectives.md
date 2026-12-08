@@ -188,7 +188,7 @@ provider-wide or CLI/Claude/portable native support.
 
 The source-to-dist build must expose `retro` exactly once in the Ensure quality catalog for Claude,
 Codex, and portable targets. The build guards and focused tests protect catalog reachability,
-ownership projection, silent session-title partition, model-tier declarations, next-steps exemption,
+ownership projection, the router core's silent session-title list, model-tier declarations, next-steps exemption,
 and the absence of mutation-oriented runtime additions.
 
 The existing `merge-gate`, `iterate`, and `next-steps` behavioral suites seed the built `SKILL.md`.

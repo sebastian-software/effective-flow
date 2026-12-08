@@ -54,5 +54,27 @@ The result lists number, title, URL and actual labels. Continue with `/effective
 or `/effective-flow plan-issue #<N>` in standard mode. In hidden mode, use
 `/effective-flow plan #<N>` to plan locally from the new issue.
 
+### Issues for another repository
+
+When the remedy belongs to another repository, for example a skill's own repository named in its
+`metadata.source-repository`, Capture proposes that repository for the draft and asks once:
+
+- **Create there** redrafts the issue for that repository, previews it against that repository's own
+  labels and duplicates, and files it there after your confirmation.
+- **Other target** names another `owner/repo` or `host/owner/repo`, the current repository, or a
+  language override.
+- **Do not create** writes nothing and repeats the draft in chat.
+
+The draft is written in the target repository's forge language. Capture takes it from the
+target's project-setup ADR, then from `CONTRIBUTING.md`, `.github/CONTRIBUTING.md` or `AGENTS.md`,
+then from its recent issue titles, and otherwise uses `en`; your override under **Other target**
+wins. Base and language stay fixed for that repository for the rest of the run. The preview shows the host, repository, authenticated
+account and the visibility of both origin and target. Unless the origin is public and the run is in standard
+mode, the draft carries no origin repository identity, under its old or its current name, and a lower-confidence origin-name finding needs your acknowledgement.
+A run files into at most three other repositories; once three are confirmed, only those three
+stay on offer. A foreign target is create-only in hidden mode.
+Only GitHub and Forgejo hosts are offered; archived repositories and repositories with issues
+disabled are not.
+
 Capture does not replace the finding format of `review` or change `retro` output. You can paste
 retro results into a new capture call.

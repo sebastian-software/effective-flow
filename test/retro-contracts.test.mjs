@@ -91,6 +91,28 @@ test('retro groups retained recommendations by remedy location in rank order', (
   assert.match(flat, /identifies no session repository, say so once/);
 });
 
+test('a compacted current conversation offers user-selected fuller sources without reconstructing history', () => {
+  // Invariant: a recorded current-conversation gap names the native and export reruns only as
+  // explicit user selections in the opening omissions, with honest coverage caveats; the run
+  // still never reconstructs history itself, and the section carries no next-steps include or
+  // reference.
+  const current = boundedSlice(
+    source('src/tools/retro.md'),
+    '### Current conversation',
+    '### One supplied export',
+  );
+  assert.match(current, /retro session:/);
+  assert.match(current, /retro export:/);
+  assert.match(current, /compaction, missing earlier turns or absent tool outputs/);
+  assert.match(current, /explicitly select, never\s+a substitute/);
+  assert.match(current, /partial evidence/);
+  assert.match(current, /made after compaction may hold only the compacted view/);
+  assert.match(current, /important omissions/);
+  assert.match(current, /do not reconstruct them\s+from history tools or local stores/);
+  assert.doesNotMatch(current, /lazy-include/);
+  assert.doesNotMatch(current, /next-steps/);
+});
+
 test('retro is catalogued, budgeted, exempted, and owned across the source build contracts', () => {
   const build = source('build.mjs');
   const groups = boundedSlice(build, 'const TOOL_GROUPS = [', '\nconst EXPOSED_TOOLS');
@@ -136,11 +158,10 @@ test('retro model-tier and session partition contracts remain explicit', () => {
     /^\| `retro\/session-analysis`[^\n]*\| `standard`[^\n]*\|/m,
     'retro analysis must use the normal standard tier by default',
   );
-  const sessionTitle = source('src/shared/session-title.md');
-  assert.match(sessionTitle, /`retro`, and `focus` stay silent/);
-  const retro = source('src/tools/retro.md');
-  assert.doesNotMatch(retro, /```lazy-include\nsession-title\n/);
-  assert.doesNotMatch(retro, /```lazy-include\nsession-rename\n/);
+  // retro analyses the session itself, so a title from it would overwrite a meaningful one: it
+  // stays in the router core's silent list.
+  const checkpoints = source('src/shared/session-title-checkpoints.md');
+  assert.match(checkpoints, /`retro` and `focus` stay silent/);
 });
 
 test('native history is a mode-gated lazy source with bounded admission and reads', () => {

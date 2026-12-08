@@ -220,6 +220,8 @@ const RUNTIME_SCRIPT_FILES = [
   'setup-status-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
+  'tool-name-suggest.mjs',
+  'tool-name-suggest-core.mjs',
   'triage.mjs',
   'triage-core.mjs',
   'verification-evidence.mjs',
@@ -228,6 +230,9 @@ const RUNTIME_SCRIPT_FILES = [
 // Generated beside the runtime scripts in every target: the setup-status ownership projection.
 const SETUP_STATUS_PROJECTION_FILE = 'setup-status-owners.json';
 const MODEL_SELECTION_CONTRACT_FILE = 'model-selection-contract.json';
+// Generated beside the runtime scripts in every target: the router's candidate names, read by
+// tool-name-suggest-core.mjs. Its drift guard is the distribution smoke check.
+const ROUTER_TOOL_NAMES_FILE = 'router-tool-names.json';
 // The per-harness Fast probe outcome, copied byte for byte beside the runtime scripts of every
 // target and validated below against AGENT_PROFILE_MAPPINGS.fast.
 const FAST_HARNESS_QUALIFICATION_SRC = join(RUNTIME_SCRIPTS_DIR, FAST_HARNESS_QUALIFICATION_FILE);
@@ -640,6 +645,33 @@ if (!GIT_SHORT_HASH) {
   }
 }
 const VERSION_STRING = `${VERSION} (${GIT_SHORT_HASH})`;
+
+// --- Guard: the skill's source repository ---
+// The root package.json `repository` is the one source of truth for where Effective Flow's source
+// lives. Every target ships it as frontmatter `metadata.source-repository` of SKILL.md, from which
+// `capture` maps a skill named as a finding's owner to the repository that takes the issue. Only
+// the plain canonical form is accepted, an https URL of exactly `<host>/<owner>/<repo>` on a GitHub
+// or Forgejo host, so the shipped value is usable verbatim as an issue target and equals the field.
+const SOURCE_REPOSITORY_PATTERN =
+  /^https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?\/[A-Za-z0-9._-]*[A-Za-z0-9_-]$/;
+let SOURCE_REPOSITORY;
+try {
+  SOURCE_REPOSITORY = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf8')).repository;
+} catch (err) {
+  process.stderr.write(`ERROR: Could not read package.json: ${err.message}\n`);
+  process.exit(1);
+}
+if (
+  typeof SOURCE_REPOSITORY !== 'string' ||
+  !SOURCE_REPOSITORY_PATTERN.test(SOURCE_REPOSITORY) ||
+  /\.git$/.test(SOURCE_REPOSITORY)
+) {
+  process.stderr.write(
+    'ERROR: package.json "repository" must be a plain https repository URL ' +
+      `(https://<host>/<owner>/<repo>, no .git suffix); found ${JSON.stringify(SOURCE_REPOSITORY)}\n`,
+  );
+  process.exit(1);
+}
 
 // --- Guard: mandatory curated README per documentation category ---
 // doc-categories.md requires a README.md landing page in user-guide and
@@ -2162,6 +2194,8 @@ try {
       `name: ${routerName}`,
       `description: "${routerDescForHarness(harness)}"`,
       `argument-hint: "${argumentHint}"`,
+      'metadata:',
+      `  source-repository: "${SOURCE_REPOSITORY}"`,
       '---',
       routerBody,
     ].join('\n');
@@ -2180,6 +2214,21 @@ try {
     writeFileSync(
       join(skillDir, 'scripts', SETUP_STATUS_PROJECTION_FILE),
       setupStatusProjectionJson,
+    );
+    // The exposed tools and alias -> replacement map the router's typo helper compares against.
+    writeFileSync(
+      join(skillDir, 'scripts', ROUTER_TOOL_NAMES_FILE),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          tools: EXPOSED_TOOLS,
+          aliases: Object.fromEntries(
+            DEPRECATED_TOOL_ALIASES.map(({ alias, replacement }) => [alias, replacement]),
+          ),
+        },
+        null,
+        2,
+      )}\n`,
     );
     // Project the validated build-owned policy; runtime selection never maintains another map.
     writeFileSync(

@@ -1,7 +1,7 @@
 ---
 description: "Completes issue planning on the resolved tracker target (GitHub/Forgejo or an external tool) with the same quality baseline and optional deep review as {{SKILL:plan}}, persists the parent plan idempotently in one marked comment, may create an exactly approved set of native child issues, and releases only issues without implementation-blocking open points. Generates no code and no plan file."
 catalogHint: "Completes the planning for issues that still need clarification."
-contextBudget: 907
+contextBudget: 903
 ---
 
 # Effective Flow Plan Issues
@@ -115,16 +115,6 @@ when: the resolved tracker target is the forge and Phase 1 is about to check hel
 ```lazy-include
 tracker-target
 when: the resolved tracker target is `external`
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```lazy-include

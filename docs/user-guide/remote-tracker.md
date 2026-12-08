@@ -1334,3 +1334,12 @@ labels" warning fails the read instead of pretending the list is empty. Capture 
 exact existing non-internal names and never calls `label-create`. Comments use `language.forge`
 because this writer never reads the target thread's text. Tracker writes are performed by the
 capture helper itself from the stored, hash-bound preview, with an apply ledger preventing repeats.
+
+When the remedy belongs to another repository, Capture can file a confirmed draft there; see
+[Issues for another repository](tools-record.md#issues-for-another-repository). Three read-only
+operations serve it, each for an explicit `{host, owner, repository}` and never a mutation:
+`repository-base-read` (canonical names, default branch, head commit, archived and issues-enabled
+state), `repository-paths-check` (whether up to 50 paths exist at a commit) and
+`repository-forge-language-read` (the repository's `de` or `en` forge language and its source). No
+file text or issue title leaves the helper. The operation contracts are in the shared
+[operations table](../../src/shared/remote-tracker-operations.md).

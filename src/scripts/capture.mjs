@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Thin JSON CLI: context-read, build, apply, run-remove; one JSON envelope on stdout.
+// Thin JSON CLI: target-probe, context-read, build, apply, run-remove; one JSON envelope on stdout.
 // Long inputs use guarded input files; forge writes are owned by capture-core.
 import { realpathSync } from 'node:fs';
 import process from 'node:process';

@@ -1,7 +1,7 @@
 ---
 description: "Examines the current visible conversation, one supplied export, or one exactly identified and scoped native session through a suitable running-host reader for evidence-backed improvements to the environment and working practice. Read-only, chat-only output. Never starts a follow-up workflow."
 catalogHint: "Reviews one session for supported improvements – current conversation, supplied export, or available native history."
-contextBudget: 238
+contextBudget: 247
 ---
 
 # Effective Flow Retro
@@ -59,6 +59,15 @@ when: the requesting user selects native historical-session analysis; never for 
 Inspect only material already visible to this run. Preserve known compaction, missing earlier
 turns, absent tool outputs and attribution limits in the coverage record; do not reconstruct them
 from history tools or local stores. Missing decisive context blocks the corresponding attribution.
+
+When that record notes compaction, missing earlier turns or absent tool outputs, the result's
+opening important omissions also offer either rerun, which the user must explicitly select, never
+a substitute (as for unavailable native access): `{{FLOW}} retro session: <reference>` may expose
+earlier turns, still as partial evidence depending on the running host's reader, and
+`{{FLOW}} retro export: <literal file reference>` needs a transcript or export still holding the
+missing material: one made after compaction may hold only the compacted view, and a very large
+file may be read only partially. Never read, list, search for or derive either source; keep the
+placeholders unless trusted context already exposes the exact reference.
 
 ### One supplied export
 

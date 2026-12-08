@@ -1877,6 +1877,7 @@ function skillInstall(t) {
     'config-resolve.mjs',
     'remote-tracker.mjs',
     'conflict-validation.mjs',
+    'tool-name-suggest.mjs',
   ]) {
     write(base, `real/effective-flow/scripts/${name}`, '// helper\n');
   }

@@ -1,7 +1,7 @@
 ---
 description: "Turns a confirmed selection of current-session local changes into coherent commits on a fresh delivery branch, then opens a pull request or, when delivery.completion is merge and the configured base resolves as a local branch, merges them into that branch; the source checkout changes only through an optional, user-confirmed upstream fast-forward before selection and, on that local path, the alignment of a source checked out on the base."
 catalogHint: "Delivers confirmed local changes as coherent commits in a clean pull request or a local merge."
-contextBudget: 950
+contextBudget: 946
 ---
 
 # Effective Flow Deliver
@@ -51,16 +51,6 @@ execution-location
 
 ```include
 worktree-lifecycle
-```
-
-```lazy-include
-session-title
-when: the confirmed delivery subject is known and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the confirmed delivery subject is known and a session title is about to be applied or emitted
 ```
 
 ```include

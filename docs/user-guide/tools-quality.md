@@ -95,6 +95,10 @@ date, bare ID, or similar description does not identify a session, and reader av
 not establish scope. When the host, reader, identity, scope, or access is unavailable, the result
 states the precise limitation and offers the current conversation or one supplied export only as
 alternatives for you to select explicitly. It never substitutes a nearby session or source.
+When the current conversation was compacted or lacks earlier turns or tool outputs, the result
+names `retro session: <reference>` and `retro export: <literal file reference>` as reruns you can
+select; it never switches sources itself. An export helps only if it still contains the earlier
+turns: one made after compaction may hold just the compacted view.
 
 Native reads stay bounded to the admitted session. The tool preserves host-provided roles, turns,
 locators, pagination limits, omitted outputs, truncation, and reader errors. A returned identity or

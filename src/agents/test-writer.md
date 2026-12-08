@@ -83,6 +83,10 @@ dependency-version-policy
 - Return changed tests, the protected claim, exact commands and results, and remaining evidence
   gaps to the caller.
 
+```include
+check-exit-status
+```
+
 ```lazy-include
 validation-environment-unsupported
 when: a test run you start stops at the project's own environment preflight with a report naming a failed check, or a check reports version control unavailable
