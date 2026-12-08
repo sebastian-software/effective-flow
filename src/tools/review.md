@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 899
+contextBudget: 895
 ---
 
 # Effective Flow Review
@@ -52,16 +52,6 @@ when: a wisdom, cache, or tracker-marker mutation outside a state-helper call is
 ```lazy-include
 project-routing
 when: Phase 1 classifies scoped files into routing buckets
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ```lazy-include

@@ -1,6 +1,6 @@
 ---
 description: "Reads a plan file from docs/plan/, checks its status and workflow recommendation and starts the matching implementation skill {{SKILL:build}}, {{SKILL:fix}}, {{SKILL:refactor}} or {{SKILL:docs}}."
-contextBudget: 568
+contextBudget: 564
 ---
 
 # Effective Flow Apply Plan
@@ -49,16 +49,6 @@ apply-clarity-gate
 
 ```include
 goal-completion
-```
-
-```lazy-include
-session-title
-when: the run's subject is fixed and whether a session title is due must be decided
-```
-
-```lazy-include
-session-rename
-when: the run's subject is fixed and a session title is about to be applied or emitted
 ```
 
 ## Project conventions

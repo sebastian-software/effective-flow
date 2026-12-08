@@ -29,6 +29,8 @@ Boundaries:
 - **Leaves are read-only.** They use the repository and supplied session input only, no network,
   tracker, forge CLI, writes, questions or children. Return JSON through the completion protocol.
 
+**Session title subject:** the captured description, or for several findings the first one.
+
 ```include
 chat-language
 ```
