@@ -402,21 +402,21 @@ already-open pull request to merge-readiness and, if allowed, merges it.
 `conflictValidation` for its single attempt to resolve a conflict with the base before delivery.
 There `off` skips the attempt and `ask` counts as the attempt, because an unattended run cannot ask.
 
-| Key                     | Values                                | Default   | Meaning                                                                                                              |
-| ----------------------- | ------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| `completion`            | `ask` / `merge` / `report` / `null`   | `ask`     | May the run merge at the end, or only report merge-readiness                                                         |
-| `conflictResolution`    | `off` / `ask` / `auto`                | `auto`    | May the run resolve a conflict between the head branch and its base                                                  |
-| `conflictValidation`    | `full` / `quick`                      | `full`    | How the run validates its own conflict-resolution commit; `quick` defers the test command to CI                      |
-| `requireAllChecks`      | `true` / `false`                      | `true`    | Require every check's latest run green, not only the forge-required ones                                             |
-| `checkWaitMinutes`      | Positive integer                      | `20`      | Timeout, in minutes, for one wait on pending checks, including Forgejo helper polling; not applied on T3 Code        |
-| `maxRounds`             | Positive integer                      | `10`      | Upper bound on check-gate rounds for the whole run; repair attempts are tracked separately; repairs still use rounds |
-| `botWaitMinutes`        | Positive integer                      | `10`      | Timeout, in minutes, for one wait after triggering an automatic reviewer; not applied on T3 Code                     |
-| `bots`                  | Comma list of logins                  | `(empty)` | Automatic reviewers (e.g. Greptile) the gate waits for and answers                                                   |
-| `bots.<login>.trigger`  | Literal trigger comment text          | `(unset)` | Comment posted when the reviewer has not started or its verdict is stale                                             |
-| `bots.<login>.check`    | Commit-status or check-run context    | `(unset)` | Check that proves whether that reviewer is running or has run                                                        |
-| `botAccounts`           | Comma list of logins                  | `(empty)` | Non-reviewer bots (e.g. `codecov-commenter`) whose comments and threads never block                                  |
-| `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them               |
-| `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                  |
+| Key                     | Values                                | Default   | Meaning                                                                                                                        |
+| ----------------------- | ------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `completion`            | `ask` / `merge` / `report` / `null`   | `ask`     | May the run merge at the end, or only report merge-readiness                                                                   |
+| `conflictResolution`    | `off` / `ask` / `auto`                | `auto`    | May the run resolve a conflict between the head branch and its base                                                            |
+| `conflictValidation`    | `full` / `quick`                      | `full`    | How the run validates its own conflict-resolution commit; `quick` defers the test command to CI                                |
+| `requireAllChecks`      | `true` / `false`                      | `true`    | Require every check's latest run green, not only the forge-required ones                                                       |
+| `checkWaitMinutes`      | Positive integer                      | `20`      | Timeout, in minutes, for one wait on pending checks, including Forgejo helper polling; on T3 Code only for the background wake |
+| `maxRounds`             | Positive integer                      | `10`      | Upper bound on check-gate rounds for the whole run; repair attempts are tracked separately; repairs still use rounds           |
+| `botWaitMinutes`        | Positive integer                      | `10`      | Timeout, in minutes, for one wait after triggering an automatic reviewer; on T3 Code only for the background wake              |
+| `bots`                  | Comma list of logins                  | `(empty)` | Automatic reviewers (e.g. Greptile) the gate waits for and answers                                                             |
+| `bots.<login>.trigger`  | Literal trigger comment text          | `(unset)` | Comment posted when the reviewer has not started or its verdict is stale                                                       |
+| `bots.<login>.check`    | Commit-status or check-run context    | `(unset)` | Check that proves whether that reviewer is running or has run                                                                  |
+| `botAccounts`           | Comma list of logins                  | `(empty)` | Non-reviewer bots (e.g. `codecov-commenter`) whose comments and threads never block                                            |
+| `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them                         |
+| `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                            |
 
 `mergeGate.completion: ask` (or an unset key) poses the entry question exactly once, at the start of
 a gated run; a non-interactive delegation cannot be asked and behaves as `report`. Telling your

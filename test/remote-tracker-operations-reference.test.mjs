@@ -68,6 +68,8 @@ const ZERO_RUNNER_READS = ['repository-resolve', 'probe'];
 const LOCAL_FAILURE_CODES = {
   'merge-proof-local': ['COMMAND_FAILED'],
   'plan-closeout-check': ['COMMAND_FAILED'],
+  // The fixture's result path names no checkout, so the runtime-root proof fails at the runner.
+  'pr-wake-result': ['UNSAFE_TARGET', 'COMMAND_FAILED'],
 };
 // Operations that read `input.X ?? input` with a multi-field schema: the container key is listed.
 const STRUCTURED_ROWS = {
@@ -216,6 +218,7 @@ const FIXTURES = {
   'pr-status-read': { number: 1 },
   'pr-required-policy-read': { number: 1, headSha: SHA, baseRef: 'develop' },
   'pr-checks-wait': { number: 1 },
+  'pr-wake-wait': { number: 1, payload: { snapshotOnly: true } },
   'pr-draft-classify': { number: 1, headSha: SHA, baseRef: 'develop' },
   'pr-create': { payload: { title: 'x', body: 'x', head: 'h', base: 'b' } },
   'pr-update-body': { number: 1, expectedBodyHash: HASH, payload: { body: 'x' } },
@@ -301,6 +304,14 @@ const FIXTURES = {
     headSha: SHA,
     baseRef: 'develop',
     textTrusted: true,
+  },
+  'pr-wake-result': {
+    number: 1,
+    // An existing directory that is no checkout: the runtime-root proof reaches the runner.
+    payload: {
+      resultPath: join(realpathSync(tmpdir()), '.effective-flow', 'pr-wake', 'w1.json'),
+      baseline: HASH,
+    },
   },
 };
 
@@ -714,6 +725,7 @@ const ALT_MEMBER_VALUES = {
   references: ['https://github.com/o/r/issues/1'],
   body: 'x',
   comments: ['C1'],
+  'payload.baseline': 'f'.repeat(64),
 };
 
 function setPath(target, path, value) {

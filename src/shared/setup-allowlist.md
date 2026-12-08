@@ -1,6 +1,6 @@
 ## Claude Code allow rules
 
-This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 102
+This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 105
 Claude Code allow rules into `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`, bound to this
 install's absolute path, so later runs call the helpers without a permission prompt:
 
@@ -13,12 +13,13 @@ install's absolute path, so later runs call the helpers without a permission pro
   `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
   `planning-claim release`, `planning-claim list`, `command-run eligibility`,
   `command-run register`, `command-run attach`, `command-run complete`, `command-run release`,
-  `command-run show` and `command-run list`;
+  `command-run show`, `command-run list` and `pr-wake list`;
 - one for the `config-resolve` helper's `resolve` operation and one each for its read-only
   `no-ci-policy`, `conflict-validation` and `review-fix-validation` operations;
 - one per read-only `remote-tracker.mjs` operation: the forge reads, the pure local computations
   and `thread-ledger-lookup`, never a mutation or the local write `thread-ledger-record`; the
-  forge read `pr-acceptance-sources` also writes its private snapshot, bounded below;
+  forge reads `pr-acceptance-sources` and `pr-wake-wait` also write their private files, bounded
+  below;
 - one per read-only `conflict-validation.mjs` operation: `ci-detect`, `ci-integrity`,
   `ci-evidence-match` and `quick-marker-scan`;
 - one for the router's read-only `tool-name-suggest.mjs` operation `suggest`.
@@ -35,7 +36,11 @@ marker, adopting and removing a root `.sf-memory.json` through its own guard cla
 `snapshotSessionId`, `pr-acceptance-sources` writes only `.effective-flow/.acceptance-lens-<id>.diff`
 and `.effective-flow/.acceptance-lens-<id>.md` through the runtime-state guard, no-clobber, the diff
 at most 1 MiB, creating `.effective-flow/` if absent and writing through (and pruning stale)
-`.acceptance-lens-*.tmp` siblings, and never writes the forge. The
+`.acceptance-lens-*.tmp` siblings, and never writes the forge. Given a `payload.resultPath`,
+`pr-wake-wait` writes only that one result file below `.effective-flow/pr-wake/` through the
+runtime-state guard, no-clobber and size-capped, holding digests and ids but no comment, review or
+check-output text, and never writes the forge; the local `pr-wake-result` removes only the one
+result file its call names, through the guard, after the file's record matched that wait. The
 `worktree` and `cleanup plan` rules write only lifecycle records and their locks (`cleanup plan`
 also a private temporary object directory it removes, under the system temp dir) and never remove
 a worktree or branch, with two bounded exceptions in `worktree transition`: `release: "partial-diff"`
@@ -62,10 +67,11 @@ another run's claim; `planning-claim release` removes only the record whose `cla
 reads the shipped table; `command-run register` creates one record below
 `.effective-flow/command-runs/`, no-clobber and at most 16 KiB; `attach`, `complete` and `release`
 rewrite only the record whose token and session match, `complete` also capping that run's own log;
-`command-run show` and `command-run list` only read and never return a token. `lock break`, `harness allow-rules`
+`command-run show` and `command-run list` only read and never return a token. `pr-wake list` only
+reads the wake result files and the wisdom files naming them. `lock break`, `harness allow-rules`
 and the destructive `worktree remove` and `cleanup apply` never get a rule, nor do `presence prune`,
-`planning-claim prune` and `command-run prune`, which remove other runs' markers, claims and
-records.
+`planning-claim prune`, `command-run prune` and `pr-wake prune`, which remove other runs' markers,
+claims, records and wake results.
 Only the helper writes the settings file; never edit it in prose.
 
 ### `setup allowlist`
@@ -92,7 +98,7 @@ Code asks once for each call.
    node <skill-root>/scripts/effective-flow-state.mjs harness allow-rules <<< '{"cwd":"<RUNTIME_STATE_ROOT>","skillRoot":"<skill-root>","mode":"preview"}'
    ```
 
-   Show `result.target` and the 102 `result.rules`, then `result.added`, `result.removed` (rules of
+   Show `result.target` and the 105 `result.rules`, then `result.added`, `result.removed` (rules of
    an install whose helper no longer exists), `result.keptOtherInstalls` as "other install, kept",
    and every `result.warnings[]` entry with its rule and message (a `helper-wildcard` warning also
    covers a path-prefix rule such as `node ~/.claude/skills/*`, and a rule that admits an excluded

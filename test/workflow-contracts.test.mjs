@@ -16403,6 +16403,7 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
     '`pr-status-read`',
     '`pr-reviews-read`',
     '`pr-checks-wait`',
+    '`pr-wake-wait`',
     '`pr-merge`',
     '`viewer-read`',
     '`issue-state-wait`',
@@ -16419,10 +16420,10 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
   const flatOps = prose(gateOps);
   assert.match(
     flatOps,
-    /through eleven additional forge operations of the same remote-tracker helper/,
+    /through twelve additional forge operations of the same remote-tracker helper/,
   );
   assert.equal(
-    flatOps.includes('nine additional forge operations'),
+    flatOps.includes('eleven additional forge operations'),
     false,
     'the lead-in count must follow the table it introduces',
   );
@@ -34538,5 +34539,291 @@ test('the plan close-out question keeps its draft order, no-offer, failure, trus
     prose(boundedSlice(run, '   - condition 12: in hidden mode', '   - after a confirmed merge')),
     /where `merge-gate-plan-closeout` was loaded, its "Phase 6 report lines";/,
     'Phase 6 points to the fragment report lines instead of keeping a second copy',
+  );
+});
+
+test('the T3 host-pr-watch fragment probes watch_pull_request once and falls back to a background-wake transport instead of report-and-stop for an owning top-level caller', () => {
+  const text = source('src/shared/host-pr-watch.md');
+  const t3 = boundedSlice(text, '## T3 Code: wait, link and unwatch', '### Linking');
+  const caller = boundedSlice(text, '### merge-gate: the caller', '### iterate: top-level wait');
+  // The probe is one `watch_pull_request` call before the first wait decision, with two transports.
+  assert.match(
+    text,
+    /probe[\s\S]{0,200}`?watch_pull_request`?[\s\S]{0,400}before[\s\S]{0,80}(first )?wait decision/i,
+  );
+  assert.match(text, /`host-watch`/);
+  assert.match(text, /`background-wake`/);
+  assert.match(t3 + caller, /Wait transport:/);
+  assert.match(text, /Wake baseline:/);
+  // A rejected or unloadable watch no longer ends in report-and-stop for an owning caller.
+  const reportAndStop = boundedSlice(text, '**Report-and-stop, caller side.**', '**Inline run.**');
+  assert.doesNotMatch(reportAndStop, /Forgejo included/);
+  assert.match(reportAndStop, /delegated sub-agent/i);
+});
+
+// --- Background wake for a pull request the T3 watch rejects (host-pr-watch transports) ---
+
+const escapeForNear = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const nearText = (first, second, span) => near(escapeForNear(first), escapeForNear(second), span);
+
+// Invariant: the transport is fixed once per run by one probe before the first wait decision; the
+// owning merge-gate caller probes in Phase 0 after step 1 and its link call, the inline gate run at
+// the same point, and top-level iterate in Phase 1.5 before its wake gate; a rejected or unloadable
+// probe yields `background-wake`, an absent `Wait transport:` line means `host-watch`, and a
+// delegated caller or transport orchestrator probes nothing and keeps report-and-stop.
+test('host-pr-watch probe placement fixes the wait transport once, and delegated callers probe nothing', () => {
+  const text = hostPrWatchSource();
+  const core = prose(
+    boundedSlice(text, '**Wait transport.**', '**Checks that are not required.**'),
+  );
+  assert.match(core, /An accepted call sets the run's transport to `host-watch`/);
+  assert.match(core, /a rejected call or an unloadable tool sets `background-wake`/);
+  assert.match(core, /never probe again in that run/);
+  assert.match(
+    core,
+    /A run that probed nothing and received no `Wait transport:` line uses `host-watch`/,
+    'an absent Wait transport line means host-watch',
+  );
+  const waitRule = prose(
+    boundedSlice(text, '**The host owns every pull-request wait.**', '**Wait transport.**'),
+  );
+  assert.match(waitRule, /A delegated sub-agent never watches and starts no wake/);
+  const caller = prose(boundedSlice(text, '**Probe.**', '**Accept**'));
+  assert.match(
+    caller,
+    nearText(
+      'probes per "Wait transport" in Phase 0',
+      'right after step 1 has resolved the open pull request and its link call has run',
+      20,
+    ),
+    'the owning caller probes in Phase 0 after step 1 and the link call',
+  );
+  assert.match(caller, /passes `Wait transport: <host-watch\|background-wake>` on every dispatch/);
+  assert.match(caller, /A caller that is itself delegated probes nothing and passes no such line/);
+  const inline = prose(boundedSlice(text, '**Inline run.**', '### iterate: top-level wait'));
+  assert.match(inline, /A top-level inline gate run probes at the caller's Phase 0 point/);
+  assert.match(
+    inline,
+    /delegated sub-agent probes nothing and takes the caller's report-and-stop path/,
+  );
+  const reportAndStop = prose(
+    boundedSlice(text, '**Report-and-stop, caller side.**', '**Inline run.**'),
+  );
+  assert.match(
+    reportAndStop,
+    /the caller is itself a delegated sub-agent and so probes and watches nothing/,
+  );
+  const iterateWait = hostPrWatchIterateWait();
+  const probeAt = iterateWait.indexOf('Probe. A top-level run probes');
+  assert.ok(
+    probeAt !== -1 && probeAt < iterateWait.indexOf('Wake gate. It applies'),
+    'iterate probes before the wake gate',
+  );
+  assert.match(
+    iterateWait,
+    /probes per "Wait transport" in Phase 1\.5, as soon as a reviewer counts as running and before the wake gate decides/,
+  );
+  const mergeGate = prose(source(MERGE_GATE_PATH));
+  assert.match(
+    mergeGate,
+    /links an open pull request of this repository and probes its wait transport once per gate run, per `host-pr-watch`, before step 2/,
+  );
+  assert.match(
+    mergeGate,
+    /with `Host: t3-code` from a caller that probed, `Wait transport: <host-watch\|background-wake>`/,
+  );
+  const entry = prose(
+    boundedSlice(mergeGateDelegatedRun(repositoryRoot), '1. **Input lines.**', '\n2. **Roots.**'),
+  );
+  assert.match(
+    entry,
+    /`Wait transport:` accepts `host-watch` or `background-wake`, only together with `Host: t3-code`; without the line the run uses `host-watch`/,
+  );
+});
+
+// Invariant: the wake gates exist only because the host watch may never wake; under
+// `background-wake` every check completion wakes, so the No-wake stop with its policy exception,
+// the non-required-check hand-back, the requiredness warnings and the iterate wake gate apply only
+// under `host-watch`, while Bounds and the round rules hold under both transports.
+test('host-pr-watch scopes the No-wake stop, the requiredness rules and the iterate wake gate to host-watch, and Bounds to both transports', () => {
+  const text = hostPrWatchSource();
+  const stop = prose(boundedSlice(text, '**No-wake stop.**', '**Suspend.**'));
+  assert.match(stop, /^No-wake stop\. It applies under `host-watch` only\./);
+  assert.ok(
+    stop.indexOf('`host-watch` only') < stop.indexOf('`pr-required-policy-read`'),
+    'the policy exception sits inside the scoped stop',
+  );
+  const checks = prose(boundedSlice(text, '**Checks that are not required.**', '**The tools.**'));
+  assert.match(
+    checks,
+    /Under `host-watch`, a non-required check that passes never wakes the session/,
+  );
+  assert.match(
+    checks,
+    /Under `background-wake` this paragraph does not apply: every check completion wakes the session/,
+  );
+  const watch = prose(boundedSlice(text, '**Watch.**', '**Wakes and requests.**'));
+  assert.ok(
+    watch.startsWith('Watch. Under `host-watch`'),
+    'the requiredness warnings sit in the host-watch half of Watch',
+  );
+  assert.ok(
+    watch.indexOf('unstated requiredness') < watch.indexOf('Under `background-wake`'),
+    'the warnings precede the background-wake half',
+  );
+  const inline = prose(boundedSlice(text, '**Inline run.**', '### iterate: top-level wait'));
+  assert.match(inline, /under `host-watch`, the "No-wake stop"/);
+  const bounds = prose(boundedSlice(text, '**Bounds.**', '**Report-and-stop, run side.**'));
+  assert.match(bounds, /These bounds and the round rules hold under both transports/);
+  const iterateWait = hostPrWatchIterateWait();
+  assert.match(
+    iterateWait,
+    /Wake gate\. It applies under `host-watch` only; under `background-wake`, step 4's T3 question is asked as usual and no hand-back follows/,
+  );
+  assert.match(iterateWait, /Under `background-wake`, always re-suspend/);
+});
+
+// Invariant: a background wake is race-free and fail-closed: the suspending run snapshots after
+// its own fresh read and returns `Wake baseline:`, which Accept requires exactly under
+// `Wait transport: background-wake`; the timeout follows the wait kind; an untracked-check-only
+// wake is neutral while tracked progress still resets the count; a non-matching completion is
+// ignored; the result file is consumed only through `pr-wake-result`, never read or deleted in
+// prose, and a missing or unparseable one takes report-and-stop; and every ending other
+// than a suspension stops the running wake task. The wait id and result path enter the wait record
+// before the command starts, so cleanup never prunes a live result; the command runs under the
+// host's maximum background timeout, above the helper's; a failed snapshot stops naming its code;
+// the merge-gate record keeps every check's status and conclusion, the evidence the neutral rule
+// compares; and a timeout wake is never neutral, so the unchanged-wake cap still ends the wait.
+test('host-pr-watch background-wake requires a Wake baseline, times out per kind, stays neutral only for untracked checks and fails closed', () => {
+  const text = hostPrWatchSource();
+  const background = prose(boundedSlice(text, '**Background wake.**', '**Unwatch.**'));
+  assert.match(
+    background,
+    /takes a snapshot immediately before the fresh read that decides its suspension: one foreground `pr-wake-wait` call with `payload\.snapshotOnly: true`/,
+  );
+  assert.match(
+    background,
+    /starts `pr-wake-wait` as a host background command, the bare helper call of the router's helper rule/,
+  );
+  assert.match(
+    background,
+    /picks a fresh wait id with its result path `<RUNTIME_STATE_ROOT>\/\.effective-flow\/pr-wake\/<wait-id>\.json`, adds both to the wait record, and only then starts `pr-wake-wait`/,
+  );
+  assert.match(background, /that path as `payload\.resultPath`/);
+  assert.match(background, /it adds the task id after the start/);
+  assert.match(
+    background,
+    /using the host's maximum background timeout, which must exceed the helper's clamped timeout/,
+  );
+  assert.match(
+    background,
+    /A failed snapshot call suspends nothing: it takes the tool's report-and-stop path, for `merge-gate` "Report-and-stop, run side", naming the error code/,
+  );
+  assert.match(background, /never parse the command's output/);
+  assert.match(
+    background,
+    /Claude, `t3_background_wait` on the task; Codex, end the turn, and T3's notification run resumes the thread/,
+  );
+  assert.match(
+    background,
+    /counts only when its wait id, path, PR number and baseline match the current, unconsumed wait record; ignore every other one/,
+  );
+  assert.match(
+    background,
+    /consume the file with the helper operation `pr-wake-result` \(`number`, `payload\.resultPath`, `payload\.baseline` from the wait record\)[^.]*; never read or delete it otherwise/,
+  );
+  assert.match(background, /`mismatch` is ignored like a foreign wake/);
+  assert.match(
+    background,
+    /`ok: false`, or a `missing` or `unparseable` file or a failed call, takes the tool's report-and-stop path naming the error code or status/,
+  );
+  assert.match(background, /never fall back to a shorter wait or a poll/);
+  assert.doesNotMatch(text, /run_in_background/, 'no literal harness parameter name');
+  const suspend = prose(boundedSlice(text, '**Suspend.**', '**Resume.**'));
+  assert.match(
+    suspend,
+    /Under `background-wake`, also record every reported check's status and conclusion from the fresh read that decided the suspension/,
+  );
+  const runStop = prose(
+    boundedSlice(text, '**Report-and-stop, run side.**', '### merge-gate: the caller'),
+  );
+  assert.match(runStop, /any error code/);
+  assert.match(
+    suspend,
+    /Under `background-wake`, include `Wake baseline: <fingerprint>` on its own line/,
+  );
+  const accept = prose(boundedSlice(text, '**Accept**', '**Watch.**'));
+  assert.match(
+    accept,
+    /exactly when the dispatch carried `Wait transport: background-wake`, a well-formed `Wake baseline:` line/,
+  );
+  const watch = prose(boundedSlice(text, '**Watch.**', '**Wakes and requests.**'));
+  assert.match(
+    watch,
+    /`mergeGate\.checkWaitMinutes` for kind `checks` or `mergeGate\.botWaitMinutes` for kind `bot` as its timeout/,
+  );
+  assert.match(watch, /ends after about three timeouts without progress/);
+  const iterateWait = hostPrWatchIterateWait();
+  assert.match(
+    iterateWait,
+    /starts the wake per "Background wake" with `mergeGate\.botWaitMinutes` as its timeout/,
+  );
+  const resume = prose(boundedSlice(text, '**Resume.**', '**Bounds.**'));
+  assert.match(
+    resume,
+    /Neutral, under `background-wake` only, is a wake whose fresh reads differ from the recorded state, its check statuses and conclusions included, only by completions of checks that are neither in the recorded pending set nor a pending bot's configured `\.check`/,
+  );
+  assert.match(
+    resume,
+    /A wake whose consumed result reports `timedOut: true` and `changed: false` is never neutral/,
+  );
+  assert.match(
+    resume,
+    /A recorded check that completes on an unchanged head stays a progress wake/,
+  );
+  assert.ok(
+    resume.indexOf('Neutral, under') < resume.indexOf('Unchanged is every other wake'),
+    'neutral is decided before "every other wake"',
+  );
+  assert.match(
+    iterateWait,
+    /a wake whose re-read differs from the previous read only by completions of checks no running reviewer has configured is neutral as well; a timeout wake, whose consumed result reports `timedOut: true` and `changed: false`, is never neutral\. A configured check's completion that changes a reviewer's state or evidence still resets the count/,
+  );
+  const unwatch = prose(boundedSlice(text, '**Unwatch.**', '### Linking'));
+  assert.match(
+    unwatch,
+    /Under `background-wake`, the same endings, and a request to continue or stop before its fresh read, stop the running wake task/,
+  );
+  assert.match(unwatch, /`t3_background_wait` with `waiting: false`/);
+  assert.match(unwatch, /that task's later completion no longer matches/);
+  const reportAndStop = prose(
+    boundedSlice(text, '**Report-and-stop, caller side.**', '**Inline run.**'),
+  );
+  assert.match(reportAndStop, /a background wake cannot start or fails per "Background wake"/);
+});
+
+// Invariant: the background wake's result files are private runtime state that cleanup removes
+// only through the helper's `pr-wake prune`, after confirmation and only while no wisdom file names
+// the wait id, and the allowlist discloses the guarded result-file write of `pr-wake-wait` and the
+// matched removal of `pr-wake-result`.
+test('cleanup prunes orphaned pr-wake result files through the helper and the allowlist discloses the pr-wake writes', () => {
+  const cleanup = prose(source('src/tools/cleanup.md'));
+  assert.match(
+    cleanup,
+    /```lazy-include cleanup-pr-wake when: Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>\/\.effective-flow\/pr-wake\/`/,
+  );
+  assert.match(cleanup, /a confirmed orphaned pull-request wake result removed by `pr-wake prune`/);
+  const fragment = prose(source('src/shared/cleanup-pr-wake.md'));
+  assert.match(fragment, /A file is orphaned once no wisdom file names its wait id/);
+  assert.match(fragment, /Age never decides/);
+  assert.match(
+    fragment,
+    /pr-wake prune <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","waitIds":\["<wait-id>"\]\}'/,
+  );
+  assert.match(fragment, /Remove a wake result only through `pr-wake prune`/);
+  const allowlist = prose(source('src/shared/setup-allowlist.md'));
+  assert.match(
+    allowlist,
+    /`pr-wake-wait` writes only that one result file below `\.effective-flow\/pr-wake\/` through the runtime-state guard, no-clobber and size-capped/,
   );
 });

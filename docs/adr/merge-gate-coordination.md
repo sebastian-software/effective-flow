@@ -90,3 +90,7 @@ applies to the Codex Desktop tools reviewed on that date.
 
 No adapter is enabled. The existing notice remains the full behavior for unqualified hosts, and the
 normal validation and merge guards apply in every case.
+
+A run's own pull-request wait on T3 Code, including the bounded background wake used where the
+host rejects the watch, is separate from this coordination: see
+[T3 background pull-request wake](t3-background-pr-wake.md).

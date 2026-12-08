@@ -140,8 +140,8 @@ The delegated run returns exactly one of:
 - `BLOCKED-USER <question-id>`, followed by `Round: <n>`, `State digest: <hex>`, the gate's evidence
   and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED host-pr-watch`, only under `Host: t3-code`, followed by `Kind: <checks|bot>`,
-  `Round: <n>`, the pending checks or bots and what this dispatch has done so far, including one
-  line per ignored handoff request;
+  `Round: <n>`, under `Wait transport: background-wake` a `Wake baseline:` line, the pending checks
+  or bots and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
   `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
   `SUSPENDED host-pr-watch`, a keyword of this channel only;
@@ -197,8 +197,8 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
    completion assessment and its offered terminal transition, terminal label cleanup, and eligible
    container reconciliation. Never repeat checks, repairs, bot triggers, branch writes, or merge.
    This is the intended recovery path for a run that could not pose the offer.
-   On T3 Code the caller links an open pull request of this repository once per gate run, per
-   `host-pr-watch`, before step 2.
+   On T3 Code the caller links an open pull request of this repository and probes its wait
+   transport once per gate run, per `host-pr-watch`, before step 2.
 
 2. Run the forge preflight:
    `node <skill-root>/scripts/remote-tracker.mjs probe <<< '{"cwd":"<RUNTIME_STATE_ROOT>"}'`
@@ -315,6 +315,8 @@ each line once:
   with `; deselect=<durable key>,…` for an `Adjust`, or `Relayed answer: none`;
 - only from a caller whose running environment identifies T3 Code, also when that caller is itself
   delegated, `Host: t3-code`, and from a native Claude Code caller `Host: claude-code`;
+- with `Host: t3-code` from a caller that probed, `Wait transport: <host-watch|background-wake>`
+  per `host-pr-watch`;
 - on a re-dispatch after `SUSPENDED host-pr-watch` only,
   `Resumed wait: host-pr-watch; kind=<checks|bot>; round=<n>` per `host-pr-watch`;
 - `Deferred gate: eligible`, only with a `Host:` line and this caller's own `eligible` verdict;

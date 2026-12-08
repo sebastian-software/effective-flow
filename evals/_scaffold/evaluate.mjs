@@ -139,6 +139,7 @@ export function localTrackerOperations() {
 // but it reads the checkout's Git refs and object store and has `git merge-tree` write objects into
 // a temporary object directory, so it is a read of local state, not a computation over its input.
 // `plan-closeout-check` reads the same refs and object store for the plans a diff changes.
+// `pr-wake-result` reads and removes a wake result file below `.effective-flow/pr-wake/`.
 //
 // Named rather than derived, because the helper exports no classification and nothing in its
 // switch distinguishes a file-touching case from a pure one syntactically. The names are guarded
@@ -148,6 +149,7 @@ export function localTrackerOperations() {
 export const RUNTIME_STATE_TRACKER_OPERATIONS = Object.freeze([
   'merge-proof-local',
   'plan-closeout-check',
+  'pr-wake-result',
   'thread-ledger-lookup',
   'thread-ledger-record',
 ]);

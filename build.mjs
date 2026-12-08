@@ -173,6 +173,7 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-state-presence-core.mjs',
   'effective-flow-state-planning-claim-core.mjs',
   'effective-flow-state-command-run-core.mjs',
+  'effective-flow-state-pr-wake-core.mjs',
   // The long-check host qualification table `command-run eligibility` reads beside itself; it is
   // validated below and copied byte for byte like every runtime script.
   'long-check-host-qualification.json',

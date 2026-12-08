@@ -703,7 +703,7 @@ header: T3 in flight
 question: An automatic reviewer is still working on the current head. Wait for it, work with the notes that are already there, or stop?
 options:
   - label: Wait
-    description: Watch and resume on PR events
+    description: Wait and resume on PR events
   - label: Proceed
     description: Classify the threads that are there now; notes arriving afterwards stay for a later run
   - label: Abort

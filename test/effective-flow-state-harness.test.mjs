@@ -177,6 +177,7 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
     'command-run release',
     'command-run show',
     'command-run list',
+    'pr-wake list',
   ]);
   assert.equal(STATE_OPERATION_CLASSES['lock break'], 'not-allowlisted');
   assert.equal(STATE_OPERATION_CLASSES['harness allow-rules'], 'not-allowlisted');
@@ -199,6 +200,8 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
   // allowlisted under their bound; `command-run prune` removes other runs' records and logs and
   // stays a confirmed cleanup step.
   assert.equal(STATE_OPERATION_CLASSES['command-run prune'], 'not-allowlisted');
+  // `pr-wake prune` removes orphaned wake result files and stays a confirmed cleanup step.
+  assert.equal(STATE_OPERATION_CLASSES['pr-wake prune'], 'not-allowlisted');
   assert.deepEqual(
     [...NEVER_ALLOWLISTED_OPERATIONS],
     [
@@ -209,6 +212,7 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
       'presence prune',
       'planning-claim prune',
       'command-run prune',
+      'pr-wake prune',
     ],
   );
   assert.deepEqual(

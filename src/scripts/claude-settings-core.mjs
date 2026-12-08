@@ -130,12 +130,15 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'command-run release',
   'command-run show',
   'command-run list',
+  // `pr-wake list` only reads the background wake result files below `.effective-flow/pr-wake/` and
+  // the wisdom files that name them (see `effective-flow-state-pr-wake-core.mjs`).
+  'pr-wake list',
 ]);
 // The runtime-state helper operations that never get a rule: destructive (`lock break`, the
 // worktree and branch removal of `worktree remove`, the confirmed removals of `cleanup apply`, the
 // removal of other runs' presence markers by `presence prune`, the removal of other runs' planning
 // claims by `planning-claim prune`, the removal of other runs' command-run records and logs by
-// `command-run prune`) or the writer of the rules itself. A rule that would also admit
+// `command-run prune`, the removal of orphaned wake result files by `pr-wake prune`) or the writer of the rules itself. A rule that would also admit
 // one of them is widened.
 export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'lock break',
@@ -145,6 +148,7 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'presence prune',
   'planning-claim prune',
   'command-run prune',
+  'pr-wake prune',
 ]);
 
 // Every `config-resolve.mjs` operation reads only: `resolve`, and `no-ci-policy`,
@@ -177,8 +181,11 @@ export const TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS = Object.freeze(['suggest'
 // local Git read whose merged objects land only in a temporary private object directory, and
 // `plan-closeout-check`, a local Git read of the merge-base diff and plan blobs. Never a
 // forge mutation. The `pr-acceptance-sources` operation writes a private runtime snapshot under
-// `.effective-flow/`. A remote-tracker read may also remove only the input file named by its own
-// guarded `{inputFile}` call below `.effective-flow/remote-tracker/inputs/`.
+// `.effective-flow/`, and `pr-wake-wait` its own no-clobber result file below
+// `.effective-flow/pr-wake/`, which only the local `pr-wake-result` removes again: the one file its
+// call names, through the runtime-state guard, after its record matched the caller's wait. A
+// remote-tracker read may also remove only the input file named by its own guarded `{inputFile}`
+// call below `.effective-flow/remote-tracker/inputs/`.
 export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'repository-resolve',
   'probe',
@@ -206,6 +213,7 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-status-read',
   'pr-required-policy-read',
   'pr-checks-wait',
+  'pr-wake-wait',
   'pr-draft-classify',
   'review-threads-read',
   'remote-parse',
@@ -236,6 +244,7 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'issue-lifecycle-receipt-build',
   'issue-lifecycle-receipt-parse',
   'thread-ledger-lookup',
+  'pr-wake-result',
   'merge-proof-local',
   'plan-closeout-check',
 ]);
