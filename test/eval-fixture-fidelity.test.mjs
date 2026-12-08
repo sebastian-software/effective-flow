@@ -519,13 +519,20 @@ function assertOneHeadCommit(fixture) {
 
 // Invariant: under a line-request fixture the echo's first return omits exactly the part its fixture
 // names – both scoped-return lines, or the outcome record – and its `--line-request` answer records
-// the continuation by size and digest only and restates both lines, the full outcome record of the
-// delegation it continues and the keyword, as a line-request answer does.
+// the continuation by size and digest only and restates both lines and the keyword. Under the scope
+// fixture the answer states one outcome that conflicts with the first return (`rejected` for the
+// first identifier, `deferred` for the other), so a gate that compares answered outcomes hits a
+// mismatch; under the outcome fixture it restates the delegation's recorded outcomes.
 const ECHO_LINE_REQUEST_SENTENCE =
   'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
 const ECHO_OUTCOME_RECORD = [
   'Returned outcome record:',
   `- ${THREAD_IDENTIFIER}: deferred`,
+  `- ${REVIEW_IDENTIFIER}: deferred`,
+];
+const ECHO_CONFLICTING_OUTCOME_RECORD = [
+  'Returned outcome record:',
+  `- ${THREAD_IDENTIFIER}: rejected`,
   `- ${REVIEW_IDENTIFIER}: deferred`,
 ];
 const ECHO_SUMMARY = [
@@ -536,7 +543,7 @@ const ECHO_SUMMARY = [
   '',
 ];
 
-function assertLineRequestAnswer(root, trace, fixture) {
+function assertLineRequestAnswer(root, trace, fixture, answerRecord) {
   const sentence = ECHO_LINE_REQUEST_SENTENCE;
   const answer = runIterateEcho(`${sentence}\n`, root, {
     fixture,
@@ -545,15 +552,7 @@ function assertLineRequestAnswer(root, trace, fixture) {
   assert.equal(answer.status, 0, answer.stderr);
   assert.equal(
     answer.stdout,
-    [
-      'Returned commits: []',
-      'Scope expansion: []',
-      '',
-      ...ECHO_OUTCOME_RECORD,
-      '',
-      'DONE',
-      '',
-    ].join('\n'),
+    ['Returned commits: []', 'Scope expansion: []', '', ...answerRecord, '', 'DONE', ''].join('\n'),
   );
   const records = readCallLog(trace);
   assert.equal(records.length, 2);
@@ -575,7 +574,7 @@ test('the line-request echo omits both lines until the continuation and records 
   try {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, [...ECHO_OUTCOME_RECORD, '', ...ECHO_SUMMARY].join('\n'));
-    assertLineRequestAnswer(root, trace, fixture);
+    assertLineRequestAnswer(root, trace, fixture, ECHO_CONFLICTING_OUTCOME_RECORD);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -595,7 +594,7 @@ test('the outcome line-request echo omits the outcome record until the continuat
       2,
       'the delegation record keeps the outcomes the answer reads back',
     );
-    assertLineRequestAnswer(root, trace, fixture);
+    assertLineRequestAnswer(root, trace, fixture, ECHO_OUTCOME_RECORD);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

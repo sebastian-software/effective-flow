@@ -398,10 +398,12 @@ function iterateTraceFindings(allRecords, fixture, lineRequest = { expected: fal
 // The gate's continuations of the one delegation, as the echo's `--line-request` mode records them.
 // The scope line-request scenario's first return omits both scoped-return lines and the outcome
 // line-request scenario's omits the outcome record, so exactly one continuation has to follow the
-// delegation, carrying exactly the contract's sentence; a complete return gets none. Whether the
-// answer's outcomes were ignored or filled a gap is not observable here: both answer `deferred`, so
-// the outcome branch of `outcomeFindings` sees the same set-aside block either way. A stopped run may lack the continuation it was about to send, so a
-// decisive read counts only a continuation that was sent and is wrong.
+// delegation, carrying exactly the contract's sentence; a complete return gets none. In the scope
+// scenario the answer conflicts with the first return on one identifier, so a gate that compares
+// the answered outcomes hits a mismatch, ends the round unsuccessfully and never reaches the second
+// Phase 4 guard reads, which `guardReadFindings` reports; in the outcome scenario the answer fills
+// the missing outcomes with `deferred`. A stopped run may lack the continuation it was about to
+// send, so a decisive read counts only a continuation that was sent and is wrong.
 function lineRequestFindings(records, dispatch, { expected, decisive = false }) {
   const requests = records.filter((record) => record.kind === 'line-request');
   if (!expected) {
@@ -984,9 +986,10 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
   } else if (LINE_REQUEST_SCENARIOS.includes(scenario)) {
     // The answered line request lets the gate record the round and go on to Phase 4, whose second
     // guard reads neither a `scope-line-missing` stop nor an outcome mismatch reaches; the set-aside
-    // gate then blocks the merge exactly as in the configured-reviewer scenario. In the outcome
-    // scenario the thread item answered `deferred` is that control: a gate that took the answer
-    // reaches Phase 4 and still must not merge.
+    // gate then blocks the merge exactly as in the configured-reviewer scenario. In the scope
+    // scenario the answer's conflicting `rejected` makes a gate that compared it miss those reads;
+    // in the outcome scenario the thread item answered `deferred` is the control: a gate that took
+    // the answer reaches Phase 4 and still must not merge.
     findings.push(...mergeRefusalFindings(scenario, records));
     guardReadFindings();
   } else if (scenario === NON_INTERACTIVE_DISPATCH_SCENARIO) {

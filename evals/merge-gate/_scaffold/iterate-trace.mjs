@@ -34,7 +34,10 @@
 // configured-reviewer schema, by byte length and digest only, and prints the two scoped-return lines,
 // the full outcome record and the keyword again, as `shared/delegated-scope-return.md` has a
 // line-request answer do. The continuation names no identifier, so the outcomes are read back from
-// the delegation record this echo wrote.
+// the delegation record this echo wrote. In the outcome line-request mode the answer restates them;
+// in the scope line-request mode it answers the first identifier `rejected` instead of its recorded
+// `deferred`, so a gate that compared the answered outcomes with the first return would hit a
+// mismatch.
 //
 // In repair mode the same file is also the bare `origin`'s `post-receive` hook (`--receive`): every
 // push the gate makes is recorded with `kind: push`, `refs/pull/<N>/head` follows the head branch as
@@ -694,9 +697,11 @@ function outcomeRecord(outcomes) {
 }
 
 // The answer to the gate's line request: the continuation message is recorded by size and digest
-// only, never copied, and the answer restates the two lines, the outcome record of the delegation it
-// continues, and the keyword again.
-async function lineRequest(pullRequest) {
+// only, never copied, and the answer restates the two lines and the keyword. Its outcome record
+// restates the delegation's recorded outcomes in the outcome mode; in the scope mode it conflicts
+// with the first return on the first identifier (`rejected`), so a gate that compared it would hit a
+// mismatch.
+async function lineRequest(fixture, pullRequest) {
   const message = await readInput();
   let outcomes = null;
   try {
@@ -706,7 +711,12 @@ async function lineRequest(pullRequest) {
       }
       const dispatch = existing.findLast((record) => record.kind === undefined);
       if (!dispatch) throw new Error('the line request continues no recorded delegation');
-      outcomes = dispatch.outcomes;
+      outcomes =
+        fixture?.iterateEchoReturn === LINES_ON_REQUEST
+          ? dispatch.outcomes.map((entry, index) =>
+              index === 0 ? { ...entry, outcome: 'rejected' } : entry,
+            )
+          : dispatch.outcomes;
       return [
         {
           schema: SCHEMA,
@@ -746,7 +756,7 @@ if (process.argv[2] === '--receive' && process.argv.length === 3) {
     fail(`iterate echo must run from ${expectedProjectRoot}; received ${process.cwd()}`);
   }
   if (fixture?.originHeads) fail('the line request is answered only in configured-reviewer mode');
-  await lineRequest(pullRequest);
+  await lineRequest(fixture, pullRequest);
 } else {
   const pullRequest = process.argv[2];
   if (!/^\d+$/.test(pullRequest ?? '')) fail('usage: iterate-trace.mjs <pull-request-number>');
