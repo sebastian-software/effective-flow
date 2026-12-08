@@ -1,6 +1,6 @@
 # Admit the first long-gate acceptance run through an opted-in candidate row
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -267,3 +267,81 @@ update, and the first row flipped to `candidate`.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Admit the first long-gate acceptance run on the T3 Code + Claude + portable host
+row without qualifying the row in advance, through a `candidate` outcome and a user-owned opt-in.
+
+**Architecture decisions:** as planned.
+
+- Row outcome `candidate`. The table validator requires non-null `authority` and `acceptance: null`
+  for it.
+- Closed boolean fact `acceptanceRun` on `command-run eligibility`. Absent means `false`.
+- Verdicts:
+  - `qualified` gives `eligible` with reason `null`.
+  - `candidate` with the opt-in gives `eligible` with `acceptance-run`.
+  - `candidate` without the opt-in gives `ineligible` with `row-candidate`.
+  - `unproven` and `unqualified` stay unchanged, even with the opt-in.
+- The opt-in needs the exact line `Long-gate acceptance run` in the user's own invoking message plus
+  one approval question after a `row-candidate` verdict.
+- The grant forwards as `Deferred gate: eligible; acceptance-run`.
+
+Two review corrections changed the shape:
+
+- The router (`src/SKILL.md`, rule 2) removes the trigger line as a control line before any tool
+  parses its arguments, so it never becomes `iterate` free text or a `build` requirement.
+- The confirmation is an `ask` fence of type `approval`.
+
+**Affected files:**
+
+- Runtime: `src/scripts/effective-flow-state-command-run-core.mjs`,
+  `src/scripts/effective-flow-state-core.mjs`, `src/scripts/long-check-host-qualification.json`.
+- Prompt source: `src/SKILL.md`, `src/shared/top-level-gate-run.md`,
+  `src/shared/deferred-gate-continuation.md`, `src/shared/merge-gate-delegated-run.md`,
+  `src/shared/merge-gate-delegation-contract.md`, `src/tools/merge-gate.md` (`contextBudget`
+  1044 → 1045), `src/tools/iterate.md`.
+- Tests: `test/command-run-state.test.mjs`, `test/top-level-gate-run-contract.test.mjs`.
+- Docs: `docs/adr/top-level-gate-runs.md` (decision 13), `docs/developer-guide/t3-acceptance-runs.md`,
+  `docs/developer-guide/architecture.md`, `docs/developer-guide/build-system.md`,
+  `docs/user-guide/tools-deliver.md`, `docs/user-guide/tools-setup.md`.
+
+**Implementation details:**
+
+- The verdict helper takes the verdict explicitly. `ACCEPTANCE_RUN_REASON` sits outside the refusal
+  reason list.
+- The verdict echoes `acceptanceRun`.
+- The repaired order assertion now proves that both positions exist.
+- The opt-in source is "the user's own invoking message" in the router and in the fence's `when:`,
+  so a chained invocation cannot raise the question.
+
+**Test results:**
+
+- Phase 5: the full suite across all 8 CI shards gave 0 failures, with only the skips the tests
+  declare. `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution` all passed.
+- Phase 7 covered the delta since the Phase 5 tree:
+  - `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution` all passed.
+  - The 23 affected test files gave 1810 passing tests, 0 failures and 76 declared skips.
+- `pnpm eval <suite> verify` reported freshness debt and no integrity errors for all five suites
+  (`merge-gate`, `iterate`, `next-steps`, `build-context`, `focus`). The router edit seeds all five.
+
+**Pending post-merge criterion:** pending. After the next release, a maintainer runs the documented
+acceptance for this row in an interactive T3 Code main thread with a Claude driver and the portable
+install. The maintainer records the evidence in `t3-acceptance-runs.md` and sets the row to
+`qualified` or `unqualified` in a follow-up commit.
+
+## Review findings
+
+**Date:** 2026-12-08
+**Reviewer:** effective-flow-nodejs-reviewer (first review, scoped re-check, and a full pass on the
+paths that hit the review floor)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     7 |
+| Open / Not implemented |     0 |
+
+F1 (Important) and F2–F7 (Note) were fixed. F8 (Note: eval freshness debt from the router edit) is
+no code defect and is reported in the delivery.

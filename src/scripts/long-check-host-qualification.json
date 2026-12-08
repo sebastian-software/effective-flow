@@ -13,7 +13,7 @@
       "host": "t3-code",
       "harnessFamily": "claude",
       "installKind": "portable",
-      "outcome": "unproven",
+      "outcome": "candidate",
       "authority": "same-sandbox-profile",
       "acceptance": null
     },

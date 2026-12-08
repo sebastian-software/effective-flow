@@ -560,17 +560,18 @@ The build aborts with an error message if any of these guards is violated:
   every target.
 - **Long-check qualification-table guard:** `src/scripts/long-check-host-qualification.json` holds
   one row per host, harness family and install kind, each with an `outcome` (`qualified`,
-  `unqualified` or `unproven`), an `authority` value and an `acceptance` entry (`doc`, `anchor`,
-  `releasedVersion`) or `null`. `validateLongCheckHostQualification`, exported by
+  `unqualified`, `candidate` or `unproven`), an `authority` value and an `acceptance` entry (`doc`,
+  `anchor`, `releasedVersion`) or `null`. `validateLongCheckHostQualification`, exported by
   `effective-flow-state-command-run-core.mjs` and called by `build.mjs`, checks the closed schema
-  and refuses a `qualified` row without an `authority` or an `acceptance` entry, whose document
+  and refuses a `candidate` row without an `authority` or with a non-null `acceptance`, and a
+  `qualified` row without an `authority` or an `acceptance` entry, whose document
   below `docs/` or heading anchor does not resolve in the checkout, or whose `releasedVersion` is
   newer than the build's version. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte to
   every target. The table is read only through `command-run eligibility`; a test replaces it with an
   overlay passed as a core-function parameter, and the build fails when any shipped `scripts/`
   directory contains a file whose name mentions an overlay, so the shipped CLI has no overlay
-  source (no environment variable, argument or path). Rows ship `unproven`, so the mechanism is
-  dormant until a follow-up commit qualifies a row after an acceptance run
+  source (no environment variable, argument or path). Rows ship `unproven` or `candidate`; an
+  ordinary run admits only a `qualified` row, and a follow-up commit qualifies a row after an acceptance run
   ([procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); rationale in
   [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md).
 - **Native profile-mapping guard:** Every registered base worker resolves a native model and

@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1044
+contextBudget: 1045
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -320,6 +320,7 @@ each line once:
 - on a re-dispatch after `SUSPENDED host-pr-watch` only,
   `Resumed wait: host-pr-watch; kind=<checks|bot>; round=<n>` per `host-pr-watch`;
 - `Deferred gate: eligible`, only with a `Host:` line and this caller's own `eligible` verdict;
+  `Deferred gate: eligible; acceptance-run` instead when that verdict's reason is `acceptance-run`;
 - on a re-dispatch after `SUSPENDED deferred-gate` only, the `Deferred gate result:` line;
 - `Observer-only re-entry: <yes|no>`;
 - `Issue references digest: <hex|none>`, from Phase 0 step 1 per `merge-gate-issue-references`,

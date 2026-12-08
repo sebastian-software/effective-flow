@@ -189,9 +189,13 @@ sources name only the host's background command and its maximum background timeo
 rendering block exists for the parameter, and the leak guard keeps `run_in_background` out of the
 Codex and portable targets, so the parameter is named here only. `merge-gate`'s delegated run,
 which cannot await, hands the gate up through `SUSPENDED deferred-gate` and resumes from a stored
-`resume` object when the caller re-dispatches it. Every host row of
-`src/scripts/long-check-host-qualification.json` ships `unproven`, so the mechanism is dormant until
-a recorded acceptance run qualifies a row
+`resume` object when the caller re-dispatches it. A host row of
+`src/scripts/long-check-host-qualification.json` admits the mechanism when it is `qualified`. An
+`unproven` row never admits. A `candidate` row admits only an interactive top-level run whose user
+invoked the tool with the line `Long-gate acceptance run` and confirmed one question after a
+`row-candidate` verdict; `command-run eligibility` then returns `eligible` with reason
+`acceptance-run`, and a delegated orchestrator receives the opt-in only through the grant
+`Deferred gate: eligible; acceptance-run`. The recorded acceptance run qualifies the row
 ([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)). This supersedes
 the #841 decision that no workflow runs a handed-back command; the ADR
 [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
