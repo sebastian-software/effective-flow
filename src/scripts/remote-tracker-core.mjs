@@ -6,8 +6,10 @@ import process from 'node:process';
 import { performance } from 'node:perf_hooks';
 import {
   FORGEJO_PAGE_LIMIT,
+  FORGE_LANGUAGE_ADR_PATH,
   ISSUE_STATE_READ_TIMEOUT_MS,
   MERGE_METHOD_FLAGS,
+  REPOSITORY_READ_TIMEOUT_MS,
   RemoteTrackerError,
   assertNoIssueCloseStateOverride,
   assertPublishable,
@@ -36,6 +38,7 @@ import {
   prNumber,
   publishableText,
   redact,
+  requireCommitOid,
   requireNumber,
   requireObject,
   requireString,
@@ -72,10 +75,12 @@ import {
 import {
   WORK_IN_PROGRESS_PREFIX,
   buildForgejoCommandPlan,
+  buildForgejoRepositoryReadPlan,
   normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
 import {
   buildGithubCommandPlan,
+  buildGithubRepositoryReadPlan,
   readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
   buildGithubReviewThreadsPagePlan,
@@ -109,6 +114,7 @@ import {
   reportablePath,
 } from './pr-delivery-git-core.mjs';
 import { APPENDIX_BEGIN, APPENDIX_END, sanitizeField } from './autopilot-core.mjs';
+import { parseConfigurationDocument } from './config-resolve-core.mjs';
 import {
   createNoClobber,
   ensureGuardedDirectory,
@@ -184,6 +190,9 @@ const REMOTE_OPERATIONS = new Set([
   'viewer-read',
   'collaborator-permission-read',
   'repository-visibility-read',
+  'repository-base-read',
+  'repository-paths-check',
+  'repository-forge-language-read',
   'label-list',
   'label-create',
   'issue-read',
@@ -324,6 +333,9 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'viewer-read': 'viewerRead',
   'collaborator-permission-read': 'collaboratorPermissionRead',
   'repository-visibility-read': 'repositoryVisibilityRead',
+  'repository-base-read': 'repositoryBaseRead',
+  'repository-paths-check': 'repositoryPathsCheck',
+  'repository-forge-language-read': 'repositoryForgeLanguageRead',
   'label-list': 'labelList',
   'label-create': 'labelCreate',
   'issue-read': 'issueRead',
@@ -1469,22 +1481,93 @@ async function classifyOrigin(remote, input, runner) {
     ) {
       throw error;
     }
-    let logins;
-    try {
-      logins = await runner({
-        executable: 'tea',
-        args: ['logins', 'list', '--output', 'json'],
-      });
-    } catch {
-      throw error;
-    }
-    if (logins?.status !== 0) throw error;
-    const parsed = parseJsonOutput(logins, 'tea logins');
-    return parseRemote(remote, {
-      ...input,
-      teaLogins: Array.isArray(parsed) ? parsed : (parsed?.logins ?? []),
-    });
+    const teaLogins = await readTeaLogins(runner);
+    if (teaLogins === undefined) throw error;
+    return parseRemote(remote, { ...input, teaLogins });
   }
+}
+
+// The configured tea logins, a local read that contacts no forge. `undefined` when tea is missing,
+// fails or cannot run; malformed JSON from a tea that ran stays an `INVALID_PAYLOAD`.
+async function readTeaLogins(runner, timeoutMs) {
+  let logins;
+  try {
+    logins = await runner({
+      executable: 'tea',
+      args: ['logins', 'list', '--output', 'json'],
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    });
+  } catch {
+    return undefined;
+  }
+  if (logins?.status !== 0) return undefined;
+  const parsed = parseJsonOutput(logins, 'tea logins');
+  return Array.isArray(parsed) ? parsed : (parsed?.logins ?? []);
+}
+
+// The bound of each local classification command; one that times out classifies nothing.
+const PROVIDER_CLASSIFICATION_TIMEOUT_MS = 10_000;
+// An environment token makes `gh auth token` succeed for any host, so the classification runs
+// without them and only a host gh has a configured credential for counts as GitHub. `undefined`
+// removes the variable from the child's environment.
+const GH_TOKEN_ENV_CLEARED = Object.freeze({
+  GH_TOKEN: undefined,
+  GITHUB_TOKEN: undefined,
+  GH_ENTERPRISE_TOKEN: undefined,
+  GITHUB_ENTERPRISE_TOKEN: undefined,
+});
+
+const FOREIGN_HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
+
+// The provider of a repository on `host`, derived from local data only and never from a proposal:
+// `github.com`, then a host `gh` holds a credential for, then a host with a tea login. Only the exit
+// status of `gh auth token`, run without environment tokens and bounded at 10 seconds, is read;
+// its stdout is the token and is dropped unread. The Forgejo
+// answer carries the matched login name and a one-entry `teaLogins` of name and host alone, so no
+// configured login URL, which may carry userinfo, leaves this function. A missing or failing CLI is
+// not an error here: an unclassified host answers `null`.
+export async function resolveForeignProvider({ host, runner } = {}) {
+  if (typeof runner !== 'function') {
+    fail('INVALID_PAYLOAD', 'resolveForeignProvider requires an injected process runner');
+  }
+  const normalized = normalizeHost(host);
+  if (!FOREIGN_HOST.test(normalized)) {
+    fail('INVALID_PAYLOAD', 'host must be a plain host name', { field: 'host' });
+  }
+  if (normalized === 'github.com') return { provider: 'github' };
+  let ghStatus;
+  try {
+    ghStatus = (
+      await runner({
+        executable: 'gh',
+        args: ['auth', 'token', '--hostname', normalized],
+        env: GH_TOKEN_ENV_CLEARED,
+        timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
+      })
+    )?.status;
+  } catch {
+    ghStatus = undefined;
+  }
+  if (ghStatus === 0) return { provider: 'github' };
+  let logins;
+  try {
+    logins = await readTeaLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(logins)) return null;
+  let login;
+  try {
+    login = matchingTeaLogin(logins, normalized);
+  } catch {
+    return null;
+  }
+  if (!login) return null;
+  return {
+    provider: 'forgejo',
+    login: login.name,
+    teaLogins: [{ name: login.name, host: normalized }],
+  };
 }
 
 const PR_CHECK_FIELDS = 'bucket,link,name,state';
@@ -2715,6 +2798,10 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
         viewerRead: true,
         collaboratorPermissionRead: true,
         repositoryVisibilityRead: true,
+        // Plain REST reads through `gh api`, available on every gh this adapter accepts.
+        repositoryBaseRead: true,
+        repositoryPathsCheck: true,
+        repositoryForgeLanguageRead: true,
         issues: true,
         issueRead: true,
         issueCommentsRead: true,
@@ -2881,6 +2968,10 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       // A raw-API read on the same `tea api --include` transport, so it needs no probe of its own.
       collaboratorPermissionRead: teaApiTransport,
       repositoryVisibilityRead: teaApiTransport,
+      // The three repository content reads are raw-API reads on the same transport.
+      repositoryBaseRead: teaApiTransport,
+      repositoryPathsCheck: teaApiTransport,
+      repositoryForgeLanguageRead: teaApiTransport,
       issues,
       issueRead: issues,
       issueCommentsRead: issues && issueComments,
@@ -4996,6 +5087,387 @@ async function readForgejoVisibility(plan, repository, runner, loginUrl) {
   }
   const proven = await proveForgejoPublic(runner, loginUrl, repository, authenticated.full_name);
   return { result: proven.result, steps: [authenticatedStep, ...proven.steps] };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Repository content reads: `repository-base-read`, `repository-paths-check` and
+// `repository-forge-language-read`
+//
+// Each reads a repository the caller names explicitly, by forge API and without a checkout. The two
+// reads at an OID answer from content the helper reads but never returns: the paths check states
+// one boolean per path, the language read one value and its source. A failure envelope of these
+// operations carries no output excerpt (see `withoutOutputExcerpts`), so neither file content nor
+// issue text can leave the helper through an error either.
+
+const REPOSITORY_CONTENT_READS = new Set([
+  'repository-base-read',
+  'repository-paths-check',
+  'repository-forge-language-read',
+]);
+const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+$/;
+export const REPOSITORY_PATHS_CHECK_LIMIT = 50;
+// A tree response above this size is not parsed; the paths are read one by one instead.
+const REPOSITORY_TREE_MAX_BYTES = 8 * 1024 * 1024;
+// The largest file the language read inspects, and the response bound of a content read for it:
+// a base64 body of that size plus its metadata.
+const FORGE_LANGUAGE_FILE_MAX_BYTES = 64 * 1024;
+const FORGE_LANGUAGE_RESPONSE_MAX_BYTES = 128 * 1024;
+const FORGE_LANGUAGE_CONTRIBUTOR_FILES = Object.freeze([
+  'CONTRIBUTING.md',
+  '.github/CONTRIBUTING.md',
+  'AGENTS.md',
+]);
+const FORGE_LANGUAGE_ISSUE_TITLES = 30;
+const REPOSITORY_PATH_MAX_LENGTH = 4096;
+// The total bound of the per-path fallback; a check that cannot finish in it fails closed.
+const REPOSITORY_PATHS_FALLBACK_DEADLINE_MS = 120_000;
+const REPOSITORY_PATH_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029?#%]/u;
+
+function repositoryReadName(value, field) {
+  const name = requireString(value, field);
+  if (!REPOSITORY_NAME.test(name) || name === '.' || name === '..') {
+    fail('INVALID_PAYLOAD', `${field} must match [A-Za-z0-9_.-]+ and not be . or ..`, { field });
+  }
+  return name;
+}
+
+function repositoryReadPaths(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > REPOSITORY_PATHS_CHECK_LIMIT) {
+    fail(
+      'INVALID_PAYLOAD',
+      `paths must be an array of 1 to ${REPOSITORY_PATHS_CHECK_LIMIT} paths`,
+      {
+        field: 'paths',
+      },
+    );
+  }
+  return value.map((entry, index) => {
+    const field = `paths[${index}]`;
+    const path = requireString(entry, field);
+    if (
+      path.length > REPOSITORY_PATH_MAX_LENGTH ||
+      !path.isWellFormed() ||
+      path.startsWith('/') ||
+      REPOSITORY_PATH_FORBIDDEN.test(path) ||
+      path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+    ) {
+      fail(
+        'INVALID_PAYLOAD',
+        `${field} must be a well-formed, normalized repository-relative path of at most ${REPOSITORY_PATH_MAX_LENGTH} characters without control characters, ?, # or %`,
+        { field },
+      );
+    }
+    return path;
+  });
+}
+
+// Checked before repository resolution, so a malformed name, OID or path never costs a probe.
+function validateRepositoryContentReadInput(operation, input) {
+  if (input.repository === undefined) {
+    fail('INVALID_PAYLOAD', `${operation} requires an explicit repository`, {
+      field: 'repository',
+    });
+  }
+  const repository = requireObject(input.repository, 'repository');
+  const host = normalizeHost(repository.host);
+  if (!FOREIGN_HOST.test(host)) {
+    fail('INVALID_PAYLOAD', 'repository.host must be a plain host name', {
+      field: 'repository.host',
+    });
+  }
+  repositoryReadName(repository.owner, 'repository.owner');
+  repositoryReadName(repository.repository ?? repository.name, 'repository.repository');
+  if (operation === 'repository-base-read') return {};
+  const oid = requireCommitOid(input.oid);
+  return operation === 'repository-paths-check'
+    ? { oid, paths: repositoryReadPaths(input.paths) }
+    : { oid };
+}
+
+function repositoryReadPlan(step, repository, params) {
+  return repository.provider === 'github'
+    ? buildGithubRepositoryReadPlan(step, repository, params)
+    : buildForgejoRepositoryReadPlan(step, repository, params);
+}
+
+// One bounded read. A 404 or 410 is `{ missing: true }` and a success whose body exceeds `maxBytes` is
+// `{ oversized: true }`, both decided before the body is parsed; any other failure keeps the
+// adapter's usual error. `gh api` exits non-zero on a 404 and names the status on stderr; `tea api`
+// exits 0 and states it in its header block.
+async function runRepositoryRead(runner, plan, label, commands, { maxBytes } = {}) {
+  commands.push(redact(plan));
+  const result = await runner(plan);
+  if (result?.error?.code === 'ENOENT') {
+    fail('CLI_MISSING', `${plan.executable} is not installed`, { executable: plan.executable });
+  }
+  if (plan.executable === 'gh' && result?.status !== 0) {
+    if (/\bHTTP[ /](?:404|410)\b/i.test(`${result?.stderr ?? ''}`)) return { missing: true };
+    await runChecked(async () => result, plan, label);
+  }
+  if (isTeaApiIncludePlan(plan)) {
+    if (result?.status !== 0) await runChecked(async () => result, plan, label);
+    const response = readTeaApiResponse(result, label);
+    if (response.status === 404 || response.status === 410) return { missing: true };
+    teaApiSuccess({ ...result, stdout: '' }, label);
+  }
+  const text = typeof result?.stdout === 'string' ? result.stdout : '';
+  if (maxBytes !== undefined && Buffer.byteLength(text, 'utf8') > maxBytes) {
+    return { oversized: true };
+  }
+  return { body: parseJsonOutput({ stdout: text }, label) };
+}
+
+// A conservative subset of the branch names Git accepts, within 255 bytes: no control character,
+// space, `~`, `^`, `:`, `?`, `*`, `[` or `\`, no `..` or `@{`, no empty segment, none starting with
+// `.` or ending in `.lock`, no trailing `.`, no leading `-`, and neither `@` nor `HEAD`. It
+// approximates `git check-ref-format --branch` without claiming its full rule set.
+function isUsableBranchName(name) {
+  return (
+    typeof name === 'string' &&
+    name !== '' &&
+    name !== '@' &&
+    name !== 'HEAD' &&
+    !name.startsWith('-') &&
+    Buffer.byteLength(name, 'utf8') <= 255 &&
+    name.isWellFormed() &&
+    !/[\u0000-\u0020\u007f~^:?*[\\]/u.test(name) &&
+    !name.includes('..') &&
+    !name.includes('@{') &&
+    !name.endsWith('.') &&
+    name
+      .split('/')
+      .every((segment) => segment !== '' && !segment.startsWith('.') && !segment.endsWith('.lock'))
+  );
+}
+
+async function readRepositoryBase(repository, runner, commands) {
+  const read = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('repository', repository),
+    'repository-base-read',
+    commands,
+  );
+  if (read.missing) fail('TARGET_NOT_FOUND', 'repository was not found');
+  const metadata = requireObject(read.body, 'provider repository');
+  const defaultBranch = metadata.default_branch;
+  // Checked before it addresses the head read, against the branch-name rules of
+  // `git check-ref-format`; `#` and `%` are valid there and are percent-encoded in the request.
+  if (!isUsableBranchName(defaultBranch)) {
+    fail('INVALID_PAYLOAD', 'provider repository states no usable default branch');
+  }
+  const head = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('branch-head', repository, { branch: defaultBranch }),
+    'repository-base-read',
+    commands,
+  );
+  if (head.missing) fail('TARGET_NOT_FOUND', 'default branch head was not found');
+  // GitHub's ref states `object.sha`, Forgejo's branch `commit.id`.
+  const stated = repository.provider === 'github' ? head.body?.object?.sha : head.body?.commit?.id;
+  if (typeof stated !== 'string') {
+    fail('INVALID_PAYLOAD', 'provider states no default branch head OID');
+  }
+  const headOid = requireCommitOid(stated, 'provider default branch head');
+  // A Forgejo repository with an external tracker keeps `has_issues` but takes no issues itself.
+  const externalTracker =
+    repository.provider !== 'github' &&
+    metadata.external_tracker !== null &&
+    metadata.external_tracker !== undefined;
+  // The canonical names the forge states, which differ from the requested ones after a rename.
+  const canonicalOwner = repositoryReadName(metadata.owner?.login, 'provider owner.login');
+  const canonicalName = repositoryReadName(metadata.name, 'provider name');
+  return {
+    owner: canonicalOwner,
+    repository: canonicalName,
+    defaultBranch,
+    headOid,
+    archived: metadata.archived === true,
+    issuesEnabled: metadata.has_issues === true && !externalTracker,
+  };
+}
+
+async function checkRepositoryPaths(repository, runner, commands, { oid, paths }, now) {
+  const tree = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('tree', repository, { oid }),
+    'repository-paths-check',
+    commands,
+    { maxBytes: REPOSITORY_TREE_MAX_BYTES },
+  );
+  if (tree.missing) fail('TARGET_NOT_FOUND', 'no tree was found at oid');
+  if (!tree.oversized) {
+    const entries = tree.body?.tree;
+    if (!Array.isArray(entries)) fail('INVALID_PAYLOAD', 'provider tree states no entry list');
+    if (tree.body.truncated !== true) {
+      const known = new Set(
+        entries.map((entry) => entry?.path).filter((path) => typeof path === 'string'),
+      );
+      return {
+        oid,
+        paths: paths.map((path) => ({ path, exists: known.has(path) })),
+        method: 'tree',
+      };
+    }
+  }
+  const results = [];
+  const deadline = now() + REPOSITORY_PATHS_FALLBACK_DEADLINE_MS;
+  const exceeded = () =>
+    fail(
+      'COMMAND_FAILED',
+      'repository-paths-check per-path reads exceeded their total bound',
+      { deadlineMs: REPOSITORY_PATHS_FALLBACK_DEADLINE_MS, checked: results.length },
+      true,
+    );
+  for (const path of paths) {
+    // Each read is bounded by what remains of the total, so the last one cannot run past it.
+    const remaining = Math.ceil(deadline - now());
+    if (remaining <= 0) exceeded();
+    const plan = repositoryReadPlan('content', repository, { oid, path });
+    let read;
+    try {
+      read = await runRepositoryRead(
+        runner,
+        { ...plan, timeoutMs: Math.min(REPOSITORY_READ_TIMEOUT_MS, remaining) },
+        'repository-paths-check',
+        commands,
+        { maxBytes: 0 },
+      );
+    } catch (error) {
+      if (now() >= deadline) exceeded();
+      throw error;
+    }
+    results.push({ path, exists: read.missing !== true });
+  }
+  return { oid, paths: results, method: 'per-path' };
+}
+
+// A file's text when it exists as a regular file of at most 64 KiB, otherwise `missing` or
+// `unusable`. The text stays inside the language read.
+async function readRepositoryText(repository, runner, commands, oid, path) {
+  const read = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('content', repository, { oid, path }),
+    'repository-forge-language-read',
+    commands,
+    { maxBytes: FORGE_LANGUAGE_RESPONSE_MAX_BYTES },
+  );
+  if (read.missing) return { state: 'missing' };
+  const file = read.body;
+  if (
+    read.oversized ||
+    file === null ||
+    typeof file !== 'object' ||
+    Array.isArray(file) ||
+    file.type !== 'file' ||
+    file.encoding !== 'base64' ||
+    typeof file.content !== 'string' ||
+    typeof file.size !== 'number' ||
+    file.size > FORGE_LANGUAGE_FILE_MAX_BYTES
+  ) {
+    return { state: 'unusable' };
+  }
+  const bytes = Buffer.from(file.content.replace(/\s+/g, ''), 'base64');
+  if (bytes.length > FORGE_LANGUAGE_FILE_MAX_BYTES) return { state: 'unusable' };
+  return { state: 'found', text: bytes.toString('utf8') };
+}
+
+// The ADR source: exactly one envelope in a record that is not superseded. A valid
+// `language.forge` row decides, otherwise a valid `language.project` row. A key whose active rows
+// are not one literal `de` or `en` is ignored, and the source falls through only when neither key
+// decides.
+function adrForgeLanguage(text) {
+  const parsed = parseConfigurationDocument(text);
+  if (parsed.superseded || parsed.envelopeCount !== 1) return null;
+  for (const key of ['language.forge', 'language.project']) {
+    const values = new Set(
+      parsed.envelope.rows.filter((row) => row.active && row.key === key).map((row) => row.raw),
+    );
+    const [value] = values;
+    if (values.size === 1 && (value === 'de' || value === 'en')) return value;
+  }
+  return null;
+}
+
+// Function words that are frequent in one language and rare as words of the other.
+const GERMAN_SIGNAL_WORDS = new Set(
+  (
+    'der die das und ist nicht mit für auf ein eine einen einem dem den des zu von bei wird ' +
+    'werden sich auch oder wenn bitte kein keine nur noch nach über wie aus sind im vom zum zur ' +
+    'dass als aber beim sollte kann muss diese dieser dieses wir ihr'
+  ).split(' '),
+);
+const ENGLISH_SIGNAL_WORDS = new Set(
+  (
+    'the and is not with for on a to of at be this that when should from are it or if please ' +
+    'no only by as but can does into after before which has have these those we you your'
+  ).split(' '),
+);
+const LANGUAGE_SIGNAL_MIN_HITS = 5;
+const LANGUAGE_SIGNAL_DOMINANCE = 0.65;
+
+// A deterministic de/en signal: the share of German and English function words among the words of
+// the text, code spans, fences and URLs removed. Too few hits, or no clear majority, is no signal.
+export function languageSignal(text) {
+  const prose = String(text)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .toLowerCase();
+  let german = 0;
+  let english = 0;
+  for (const word of prose.match(/[a-zäöüß]+/g) ?? []) {
+    if (GERMAN_SIGNAL_WORDS.has(word)) german += 1;
+    else if (ENGLISH_SIGNAL_WORDS.has(word)) english += 1;
+  }
+  const total = german + english;
+  if (total < LANGUAGE_SIGNAL_MIN_HITS) return null;
+  if (german / total >= LANGUAGE_SIGNAL_DOMINANCE) return 'de';
+  if (english / total >= LANGUAGE_SIGNAL_DOMINANCE) return 'en';
+  return null;
+}
+
+async function readRepositoryForgeLanguage(repository, runner, commands, { oid }) {
+  const adr = await readRepositoryText(repository, runner, commands, oid, FORGE_LANGUAGE_ADR_PATH);
+  if (adr.state === 'found') {
+    const value = adrForgeLanguage(adr.text);
+    if (value !== null) return { value, source: 'adr' };
+  }
+  for (const path of FORGE_LANGUAGE_CONTRIBUTOR_FILES) {
+    const file = await readRepositoryText(repository, runner, commands, oid, path);
+    if (file.state === 'missing') continue;
+    const value = file.state === 'found' ? languageSignal(file.text) : null;
+    if (value !== null) return { value, source: 'contributing' };
+    break;
+  }
+  const issues = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('issue-titles', repository),
+    'repository-forge-language-read',
+    commands,
+    { maxBytes: REPOSITORY_TREE_MAX_BYTES },
+  );
+  // Forgejo answers a list; GitHub's issue search wraps it in `items`.
+  const listed = Array.isArray(issues.body) ? issues.body : issues.body?.items;
+  if (!issues.missing && !issues.oversized && Array.isArray(listed)) {
+    const titles = listed
+      .filter((item) => item && typeof item === 'object' && !item.pull_request)
+      .slice(0, FORGE_LANGUAGE_ISSUE_TITLES)
+      .map((item) => (typeof item.title === 'string' ? item.title : ''));
+    const value = languageSignal(titles.join('\n'));
+    if (value !== null) return { value, source: 'issue-titles' };
+  }
+  return { value: null, source: null };
+}
+
+async function executeRepositoryContentRead(operation, validated, repository, runner, now) {
+  const commands = [];
+  const result =
+    operation === 'repository-base-read'
+      ? await readRepositoryBase(repository, runner, commands)
+      : operation === 'repository-paths-check'
+        ? await checkRepositoryPaths(repository, runner, commands, validated, now)
+        : await readRepositoryForgeLanguage(repository, runner, commands, validated);
+  return { result, commands };
 }
 
 // The Forgejo status read is three `tea api` calls where GitHub's is one GraphQL query. It has to
@@ -9135,6 +9607,9 @@ export async function executeOperation(operation, input = {}, options = {}) {
       if (options.apply === true)
         fail('INVALID_PAYLOAD', 'pr-required-policy-read rejects --apply');
     }
+    const contentRead = REPOSITORY_CONTENT_READS.has(operation)
+      ? validateRepositoryContentReadInput(operation, input)
+      : undefined;
     const repository = await resolveRepositoryInput(input, runner);
     if (operation === 'repository-resolve') {
       return {
@@ -9317,6 +9792,24 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // list and plan blobs of the archived-plan source, listed as above.
     if (operation === 'pr-issue-references') {
       const collected = await executePrIssueReferences(input, activeRepository, runner, probe);
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: collected.result, commands: collected.commands },
+        dryRun: false,
+      };
+    }
+    // Several bounded reads of an explicit repository, listed as above; see
+    // `executeRepositoryContentRead`.
+    if (contentRead !== undefined) {
+      const collected = await executeRepositoryContentRead(
+        operation,
+        contentRead,
+        activeRepository,
+        runner,
+        waitClock(options.clock),
+      );
       return {
         ok: true,
         operation,
@@ -9929,7 +10422,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
     return errorEnvelope(
       operation,
       (operation === 'pr-list' && input?.planPath !== undefined) ||
-        operation === 'pr-draft-classify'
+        operation === 'pr-draft-classify' ||
+        REPOSITORY_CONTENT_READS.has(operation)
         ? withoutOutputExcerpts(error)
         : error,
       dryRun,

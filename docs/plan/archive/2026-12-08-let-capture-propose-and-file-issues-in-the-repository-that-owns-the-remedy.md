@@ -1,6 +1,6 @@
 # Let capture propose and file issues in the repository that owns the remedy
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #942
@@ -325,60 +325,60 @@ and the remote helper, plus tests and user and developer guides.
 
 ## Acceptance criteria
 
-- [ ] `capture` asks the three-option target question (Create there / Other target / Do not create)
+- [x] `capture` asks the three-option target question (Create there / Other target / Do not create)
       before any `build` of a draft whose inferred owner is a different repository, and never
       creates or comments in a repository other than the current target without a "Create there"
       or a confirmed "Other target" answer. Covered by `test/capture-contract.test.mjs`, and by a
       `capture-core` test proving that `apply` refuses a write set whose `contextFile` or
       `contextHash` names a different or modified foreign context.
-- [ ] `target-probe` makes no network call for a host other than `github.com`, a gh-authenticated
+- [x] `target-probe` makes no network call for a host other than `github.com`, a gh-authenticated
       host or a configured tea-login host, and ignores a leaf-supplied provider. It fails closed on
       a missing or archived repository or one with issues disabled. Covered by
       `test/capture-core.test.mjs`.
-- [ ] After confirmation, the issue is created in the chosen repository, with label filtering and
+- [x] After confirmation, the issue is created in the chosen repository, with label filtering and
       duplicate candidates from that repository and path references verified by
       `repository-paths-check` at its base OID, without a local clone; covered by
       `test/capture-core.test.mjs` with remote-helper stubs.
-- [ ] The draft for a foreign target uses that repository's forge language from
+- [x] The draft for a foreign target uses that repository's forge language from
       `repository-forge-language-read` (ADR, then contributor documents, then issue titles, else
       `en`), and the operation's envelope carries no third-party prose; covered by
       `test/remote-tracker*.test.mjs`.
-- [ ] A foreign body is blocked at `build` when it contains the originating repository's slug, a
+- [x] A foreign body is blocked at `build` when it contains the originating repository's slug, a
       checkout or runtime path, or a short tracker reference. A foreign `build` with an input
       `baseSha` different from its context's `baseSha` is rejected. Both are covered by
       `test/capture-core.test.mjs`.
-- [ ] In hidden mode, a foreign draft that names Effective Flow tools passes `build`, while the
+- [x] In hidden mode, a foreign draft that names Effective Flow tools passes `build`, while the
       same draft for the current target is still blocked, and a checkout path is blocked for both;
       covered by `test/capture-core.test.mjs`.
-- [ ] A foreign `build` rejects a line-range token, a language other than the context's, and an
+- [x] A foreign `build` rejects a line-range token, a language other than the context's, and an
       owner, repository or path outside the allowed charset; covered by
       `test/capture-core.test.mjs` and, for the helper-side charset, `test/remote-tracker*.test.mjs`.
-- [ ] With a public origin in standard mode, a foreign body may name `origin-owner/origin-repo#N`.
+- [x] With a public origin in standard mode, a foreign body may name `origin-owner/origin-repo#N`.
       With a private or unknown origin, or in hidden mode, that body is blocked, and a bare origin
       name yields an `origin-name` finding that needs acknowledgement; covered by
       `test/capture-core.test.mjs`.
-- [ ] Every built target carries `source-repository` in its skill metadata, and capture passes the
+- [x] Every built target carries `source-repository` in its skill metadata, and capture passes the
       skill-to-repository map to the drafting leaf; covered by a build output test and
       `test/capture-contract.test.mjs`.
-- [ ] A private or unknown origin with a public or unknown target shows both visibilities in the
+- [x] A private or unknown origin with a public or unknown target shows both visibilities in the
       foreign `build` preview; covered by `test/capture-core.test.mjs`. `capture.md` requires them
       in the target question; covered by `test/capture-contract.test.mjs`.
-- [ ] A revision built against a different context with an equal `baseSha` is rejected, and a
+- [x] A revision built against a different context with an equal `baseSha` is rejected, and a
       second `context-read` for a known repository reuses its context; covered by
       `test/capture-core.test.mjs`.
-- [ ] A foreign `apply` makes no `git cat-file` and no `repository-paths-check` call, and the
+- [x] A foreign `apply` makes no `git cat-file` and no `repository-paths-check` call, and the
       stdout of `gh auth token` never appears in an envelope; covered by
       `test/capture-core.test.mjs`.
-- [ ] A declined proposal leaves no context file and does not count toward the three-target cap,
+- [x] A declined proposal leaves no context file and does not count toward the three-target cap,
       and `run-remove` removes every `context-<runId>-t<n>.json`; covered by
       `test/capture-core.test.mjs`.
-- [ ] `capture.md` states that the no-attribution rule applies to every target; covered by a
+- [x] `capture.md` states that the no-attribution rule applies to every target; covered by a
       prose invariant in `test/capture-contract.test.mjs`.
-- [ ] Without a foreign owner proposal, or after "Do not create" or no answer, capture's output and
+- [x] Without a foreign owner proposal, or after "Do not create" or no answer, capture's output and
       writes are unchanged. Existing `capture-core` runtime tests pass unchanged, and prose-contract
       assertions in `test/capture-contract.test.mjs` (for example `:22`, `:49`) change only where
       an amended sentence requires it.
-- [ ] The CI order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs` (including the
+- [x] The CI order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs` (including the
       `contextBudget` guard), `pnpm test:distribution`.
 
 ## Validation plan
@@ -497,3 +497,96 @@ protection only; private → public: show both visibilities).
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-08
+**Workflow:** `effective-flow build` (Quality profile), continued on the plan pull request
+
+### Requirement
+
+`capture` proposes the repository that owns the remedy for each draft, asks the user (Create
+there / Other target / Do not create), and files a confirmed draft there with the same label,
+duplicate, reference, preview and disclosure safeguards as for the current target (#942).
+
+### Architecture decisions
+
+Implemented as planned, with these refinements from implementation and review:
+
+- `repository-base-read` also returns the forge's canonical `owner` and `repository`, so a renamed
+  origin's old slug still counts as the current target and the origin-identity block covers both
+  the remote slug and the canonical name (`originCanonical`, persisted and hashed in the context).
+- `target-probe` returns `offered: false` with a reason (`current-target`, `unsupported-host`,
+  `archived`, `issues-disabled`) and a notice `origin-canonical-unverified` when the origin's
+  canonical read fails; forge failures still fail closed.
+- `resolveForeignProvider` classifies a host as GitHub only from gh's own configured hosts: the
+  token environment variables are removed for the `gh auth token` probe, which runs with a 10 s
+  timeout, so an environment-only enterprise token never sends credentials to an unconfirmed host.
+- After the three-repository cap, already-confirmed repositories (under any spelling) stay usable;
+  base and language are fixed per repository for the run.
+- The short-reference block skips only certain code (fences and same-line spans) and checks
+  anything uncertain, inline HTML and HTML blocks included.
+- The skill-to-repository map is built only when the input names or implicates a skill, from
+  `metadata.source-repository` in the router `SKILL.md` frontmatter of this harness's skill roots.
+- The GitHub issue-title language source uses issue search (30 most recent issues, no pull
+  requests); the per-path fallback of `repository-paths-check` has a 120 s total bound.
+
+### Affected files
+
+- Runtime: `src/scripts/capture-core.mjs`, `src/scripts/capture.mjs`,
+  `src/scripts/remote-tracker-core.mjs`, `src/scripts/remote-tracker-github-core.mjs`,
+  `src/scripts/remote-tracker-forgejo-core.mjs`, `src/scripts/remote-tracker-shared-core.mjs`,
+  `src/scripts/claude-settings-core.mjs` (three new read-only operations in the allow rules).
+- Prompt sources: `src/tools/capture.md`, new lazy fragment `src/shared/capture-foreign-target.md`,
+  `src/shared/language-rules.md`, `src/shared/remote-tracker-operations.md`,
+  `src/shared/setup-allowlist.md` (rule count 102).
+- Build: `package.json` (`repository`), `build.mjs` (`metadata.source-repository` in all three
+  targets plus guard).
+- Documentation: `docs/user-guide/tools-record.md`, `docs/user-guide/remote-tracker.md`,
+  `docs/user-guide/tools-setup.md`, `docs/developer-guide/architecture.md`,
+  `docs/developer-guide/build-system.md`, `docs/developer-guide/configuration.md`.
+- Tests: new `test/remote-tracker-foreign-reads.test.mjs` and
+  `test/build-source-repository.test.mjs`; extended `test/capture-core.test.mjs`,
+  `test/capture-contract.test.mjs`, `test/remote-tracker-operations-reference.test.mjs`.
+
+### Implementation details
+
+Three implementation packets (remote-tracker helper reads, capture runtime and prose, build
+metadata) with a shared interface contract, followed by the documentation sync gate (four guides
+updated; README and AGENTS.md no impact), a test phase, validation and review. `capture`'s
+`contextBudget` moved from 324 to 340 (built core 337).
+
+### Test results
+
+- Full CI order after implementation and tests: `pnpm agent:check` passed; `pnpm test` had one
+  failure caused by this change (the setup allow-rule count in prose, 99 → 102), repaired and
+  re-verified by identity; `node build.mjs` and `pnpm test:distribution` passed.
+- Review corrections were verified with the affected test files.
+- Second full CI order at the final state (`build.mjs` changed after the first run): all four steps
+  passed (8067 tests, 0 failures, 96 skipped).
+
+### Pending post-merge criteria
+
+None.
+
+### Review result
+
+Two Node.js review slices, all severities, one incorporation pass, scoped re-checks with floor full
+passes, and bounded current-scope correction rounds. All findings are fixed except one closed Note
+(test shard weights for the new test files, covered by the existing plan
+`docs/plan/2026-11-30-balance-the-unit-test-shards-with-weights-measured-under-ci-load.md`). No
+external review report.
+
+## Review findings
+
+**Date:** 2026-12-08
+**Reviewer:** effective-flow-nodejs-reviewer (two slices, re-checks)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    36 |
+| Open / Not implemented |     0 |
+
+One further Note was closed as covered by an existing plan (shard weights).

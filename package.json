@@ -3,6 +3,7 @@
   "private": true,
   "description": "Effective Flow — single-source, lazy-loading /effective-flow <tool> skill set for Codex and Claude Code",
   "license": "MIT",
+  "repository": "https://github.com/sebastian-software/effective-flow",
   "scripts": {
     "build": "node build.mjs",
     "format": "oxfmt",

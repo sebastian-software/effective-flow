@@ -11,13 +11,16 @@
 // the native sub-issue cases are the only plan sites that reach into the decomposition subsystem.
 
 import {
+  FORGE_LANGUAGE_ADR_PATH,
   ISSUE_STATE_READ_TIMEOUT_MS,
   MERGE_METHOD_FLAGS,
+  REPOSITORY_READ_TIMEOUT_MS,
   assertNoIssueCloseStateOverride,
   assertPublishable,
   buildThreadReplyBody,
   checksWaitSettings,
   commentMarker,
+  encodeRepositoryPath,
   expectedHeadSha,
   fail,
   ghRepoArgs,
@@ -35,6 +38,7 @@ import {
   publishedText,
   publishedTitle,
   publishingVisibility,
+  requireCommitOid,
   requireNumber,
   requireObject,
   requireString,
@@ -153,6 +157,47 @@ export function buildReviewPayload(input, options = {}) {
 
 function ghHostArgs(repository) {
   return repository.host === 'github.com' ? [] : ['--hostname', repository.host];
+}
+
+// The steps of the three repository content reads (`repository-base-read`,
+// `repository-paths-check`, `repository-forge-language-read`). `executeOperation` in
+// `remote-tracker-core.mjs` runs them in order; `buildGithubCommandPlan` answers each operation
+// with its first step as the preview. Every step is a bounded `GET` of raw REST JSON.
+export function buildGithubRepositoryReadPlan(step, repository, params = {}) {
+  const base = `repos/${repository.owner}/${repository.repository}`;
+  const read = (endpoint) =>
+    mutationPlan('gh', ['api', ...ghHostArgs(repository), '--method', 'GET', endpoint], undefined, {
+      timeoutMs: REPOSITORY_READ_TIMEOUT_MS,
+    });
+  switch (step) {
+    case 'repository':
+      return read(base);
+    // The ref endpoint takes a branch name containing `/` as further path segments.
+    case 'branch-head':
+      return read(
+        `${base}/git/ref/heads/${encodeRepositoryPath(requireString(params.branch, 'branch'))}`,
+      );
+    // `truncated: true` marks a listing GitHub cut at its own entry or size limit.
+    case 'tree':
+      return read(`${base}/git/trees/${requireCommitOid(params.oid)}?recursive=1`);
+    case 'content':
+      return read(
+        `${base}/contents/${encodeRepositoryPath(requireString(params.path, 'path'))}?${new URLSearchParams({ ref: requireCommitOid(params.oid) })}`,
+      );
+    // The issue search filters pull requests out on the forge, so the 30 titles are 30 issues even
+    // where pull requests outnumber them; the result is wrapped in `items`.
+    case 'issue-titles':
+      return read(
+        `search/issues?${new URLSearchParams({
+          q: `repo:${repository.owner}/${repository.repository} is:issue`,
+          sort: 'created',
+          order: 'desc',
+          per_page: '30',
+        })}`,
+      );
+    default:
+      fail('INVALID_PAYLOAD', `unknown repository read step: ${step}`);
+  }
 }
 
 // The selections of the two JSON reads of the gate. Both are pinned rather than requested
@@ -515,6 +560,16 @@ export function buildGithubCommandPlan(operation, input, repository) {
       return mutationPlan('gh', ['api', ...hostArgs, 'user']);
     case 'repository-visibility-read':
       return mutationPlan('gh', ['api', ...hostArgs, '--method', 'GET', `repos/${owner}/${repo}`]);
+    // Step 1 of each repository content read; see `buildGithubRepositoryReadPlan`.
+    case 'repository-base-read':
+      return buildGithubRepositoryReadPlan('repository', repository);
+    case 'repository-paths-check':
+      return buildGithubRepositoryReadPlan('tree', repository, { oid: input.oid });
+    case 'repository-forge-language-read':
+      return buildGithubRepositoryReadPlan('content', repository, {
+        oid: input.oid,
+        path: FORGE_LANGUAGE_ADR_PATH,
+      });
     case 'collaborator-permission-read': {
       const login = requireString(input.login, 'login');
       if (!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(login) || login.includes('--'))

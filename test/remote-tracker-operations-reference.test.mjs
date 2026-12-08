@@ -53,6 +53,13 @@ const CONDITION_VALUES = {
 };
 const CONDITIONAL_KEY_VALUES = { expectedVersion: 'v1' };
 const COMMON_KEYS = ['cwd'];
+// Rows that address a repository the caller names in the payload instead of the one `call` binds.
+// The fixture carries the GitHub repository; a Forgejo call swaps in the Forgejo one.
+const EXPLICIT_REPOSITORY_ROWS = [
+  'repository-base-read',
+  'repository-paths-check',
+  'repository-forge-language-read',
+];
 
 // Forge reads that return `ok: true` with no runner call, because the `repository` override and
 // `skipProbe` leave them nothing to run.
@@ -169,6 +176,9 @@ const FIXTURES = {
   'viewer-read': {},
   'collaborator-permission-read': { login: 'octo' },
   'repository-visibility-read': {},
+  'repository-base-read': { repository: GITHUB },
+  'repository-paths-check': { repository: GITHUB, oid: SHA, paths: ['src/a.mjs'] },
+  'repository-forge-language-read': { repository: GITHUB, oid: SHA },
   'label-list': {},
   'label-create': { payload: { name: 'x' } },
   'issue-read': { number: 1 },
@@ -420,12 +430,14 @@ async function call(row, input, { provider = 'github', probe, cwd } = {}) {
     runnerCalls += 1;
     throw new Error('SENTINEL runner reached');
   };
+  const explicit = EXPLICIT_REPOSITORY_ROWS.includes(row.operation);
   const full = {
     cwd,
-    ...(isLocal(row) ? {} : { repository: provider === 'forgejo' ? FORGEJO : GITHUB }),
+    ...(isLocal(row) || explicit ? {} : { repository: provider === 'forgejo' ? FORGEJO : GITHUB }),
     ...structuredClone(input),
     ...(probe ? { probe } : {}),
   };
+  if (explicit && full.repository && provider === 'forgejo') full.repository = { ...FORGEJO };
   const envelope = await executeOperation(row.operation, full, {
     runner,
     skipProbe: true,

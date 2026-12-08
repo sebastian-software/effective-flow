@@ -594,6 +594,15 @@ an exact title, the current viewer and creation time within the stated skew allo
 removes each run's text; the entry sweep spares recently touched runs and live operation locks.
 Hashes provide tamper evidence, not authentication or proof of a user's answer.
 
+A draft whose owner is another repository takes the lazy `capture-foreign-target` fragment: a
+`target-probe` (through the read-only `repository-base-read`, `repository-forge-language-read`,
+`repository-visibility-read` and `viewer-read` operations, with `resolveForeignProvider` choosing
+the forge provider per host) precedes the user's question, and the answer seals the target in a per-target
+context file (at most three foreign repositories per run). A foreign `build` checks Current state
+paths through `repository-paths-check` at the context's base and seals the result; `apply` reuses
+it without a network check and writes only to that sealed target. The repository that owns the skill comes from `metadata.source-repository` in the router
+frontmatter, see [Guards](build-system.md#guards).
+
 ## Repository visibility
 
 For an `autopilot` plan source, `repository-visibility-read` recognizes private repositories on
