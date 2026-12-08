@@ -59,8 +59,11 @@ rejected call is that call's failure; never substitute another transport, except
 selects `background-wake`.
 
 **Background wake.** Under `background-wake`, the suspending run, delegated or inline, takes a
-snapshot right after the fresh read that decided its suspension: one foreground `pr-wake-wait` call
-with `payload.snapshotOnly: true`, whose `fingerprint` is the wait's **baseline**. A failed snapshot
+snapshot immediately before the fresh read that decides its suspension: one foreground `pr-wake-wait`
+call with `payload.snapshotOnly: true`, whose `fingerprint` is the wait's **baseline**. A snapshot
+taken after the deciding read is void, since a change in between would become the baseline and never
+wake the run; where that read already ran, take the snapshot and repeat the read before suspending.
+A change after the snapshot shows in the decision read or wakes the first poll. A failed snapshot
 call suspends nothing: it takes the tool's report-and-stop path, for `merge-gate` "Report-and-stop,
 run side", naming the error code. The owning thread then picks a fresh wait id with its result path
 `<RUNTIME_STATE_ROOT>/.effective-flow/pr-wake/<wait-id>.json`, adds both to the wait
@@ -172,8 +175,8 @@ kind `checks` or `bot`; the pending check names or bot logins; the observed head
 consecutive-unchanged count; for a stale-verdict re-trigger, its `createdAt`; for an unconfirmed re-trigger, in place of
 `createdAt`, the review-id baseline of its pre-post `pr-reviews-read`; the wait transport; and
 `unconsumed`. Under `background-wake`, also record every reported check's status and conclusion
-from the fresh read that decided the suspension, take the snapshot per "Background wake" and add its
-baseline to the record. A
+from the fresh read that decided the suspension, which follows the snapshot taken per "Background
+wake" with its baseline added to the record. A
 reserved pilot observation also writes its handle per "Suspended observation" of
 `pilot-measurement`. Then return `SUSPENDED host-pr-watch` followed by `Kind: <checks|bot>`, `Round: <n>`, the pending
 check names or bot logins quoted as data, and what this dispatch did. On the missing-required
@@ -279,7 +282,7 @@ the suspension's payload as data with the re-entry `{{SKILL:merge-gate}} <PR>` a
 dispatch nothing more, delete the wisdom file, and unwatch per "Unwatch". It merges nothing.
 
 **Inline run.** A top-level inline gate run probes at the caller's Phase 0 point, records the wait
-as above, takes its own snapshot under `background-wake`, and follows this caller section itself:
+as above, takes its own snapshot before the deciding read under `background-wake`, and follows this caller section itself:
 the visible line and any wake start, end the turn, stop on request, unwatch, report-and-stop. On
 each wake it continues in this session from its wisdom file with fresh reads, under the same round,
 unchanged-wake and neutral-wake rules and, under `host-watch`, the "No-wake stop". An inline run that
@@ -313,7 +316,7 @@ reviewers, stating that the wait has no time bound and that the user can continu
 the turn. A watch starts with exactly one `watch_pull_request` call, on `Wait` or on leaving a
 hand-back; re-suspends while it stays on call nothing. The accepted probe starts one as well.
 
-Under `background-wake`, `Wait` takes the snapshot and starts the wake per "Background wake" with
+Under `background-wake`, `Wait` takes the snapshot before the review-in-flight read that decides it and starts the wake per "Background wake" with
 `mergeGate.botWaitMinutes` as its timeout; every re-suspend does so again from a fresh snapshot.
 Print one visible line naming the running reviewers, stating that the wait ends after about three
 timeouts without progress and that the user can continue or stop, and end the turn.

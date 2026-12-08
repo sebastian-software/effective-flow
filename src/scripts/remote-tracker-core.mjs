@@ -6057,8 +6057,11 @@ function wakeResult(input, repository, settings, snapshot, changed, timedOut) {
 // and an unusable head propagate and fail the call closed.
 async function executePrWakeWait(input, repository, runner, settings, options) {
   const commands = [];
+  const now = options.wakeNow;
+  const deadline = options.wakeDeadline;
   if (settings.snapshotOnly) {
-    const snapshot = await readWakeSnapshot(input, repository, runner, commands);
+    const bounded = boundedWaitRunner(runner, deadline, now, { commands: [], forcedKill: false });
+    const snapshot = await readWakeSnapshot(input, repository, bounded, commands);
     return { result: wakeResult(input, repository, settings, snapshot, false, false), commands };
   }
   if (options.sleeper !== undefined && typeof options.sleeper !== 'function') {
@@ -6066,8 +6069,6 @@ async function executePrWakeWait(input, repository, runner, settings, options) {
   }
   const sleeper =
     options.sleeper ?? ((durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs)));
-  const now = waitClock(options.clock);
-  const deadline = now() + settings.timeoutMs;
   // The bounded runner records every call it launches; only the last poll's calls are reported,
   // so a 90-minute wait does not grow its envelope with every poll.
   const state = { commands, forcedKill: false };
@@ -10139,7 +10140,16 @@ export async function executeOperation(operation, input = {}, options = {}) {
     const contentRead = REPOSITORY_CONTENT_READS.has(operation)
       ? validateRepositoryContentReadInput(operation, input)
       : undefined;
-    const repository = await resolveRepositoryInput(input, runner);
+    // A `pr-wake-wait` deadline starts here, before repository resolution and the provider probe,
+    // so a stalled authentication request cannot outlast `timeoutMinutes`.
+    const wakeWait = operation === 'pr-wake-wait';
+    const wakeNow = wakeWait ? waitClock(options.clock) : undefined;
+    const wakeDeadline = wakeWait ? wakeNow() + options[WAKE_SETTINGS].timeoutMs : undefined;
+    const wakeState = { commands: [], forcedKill: false };
+    const wakeRunner = wakeWait
+      ? boundedWaitRunner(runner, wakeDeadline, wakeNow, wakeState)
+      : runner;
+    const repository = await resolveRepositoryInput(input, wakeRunner);
     if (operation === 'repository-resolve') {
       return {
         ok: true,
@@ -10167,7 +10177,11 @@ export async function executeOperation(operation, input = {}, options = {}) {
     const now = forgejoWait ? waitClock(options.clock) : undefined;
     const deadline = forgejoWait ? now() + waitSettings.timeoutMs : undefined;
     const waitState = { commands: [], forcedKill: false };
-    const probeRunner = forgejoWait ? boundedWaitRunner(runner, deadline, now, waitState) : runner;
+    const probeRunner = forgejoWait
+      ? boundedWaitRunner(runner, deadline, now, waitState)
+      : wakeWait
+        ? wakeRunner
+        : runner;
     let probe;
     try {
       probe =
@@ -10181,6 +10195,18 @@ export async function executeOperation(operation, input = {}, options = {}) {
               reviewThreadWrites: operation === 'probe' || THREAD_WRITE_OPERATIONS.has(operation),
             });
     } catch (error) {
+      if (wakeWait && error?.code === 'WAIT_DEADLINE' && !options[WAKE_SETTINGS].snapshotOnly) {
+        return {
+          ok: true,
+          operation,
+          provider: repository.provider,
+          data: {
+            result: wakeResult(input, repository, options[WAKE_SETTINGS], undefined, false, true),
+            commands: wakeState.commands,
+          },
+          dryRun: false,
+        };
+      }
       if (forgejoWait && error?.code === 'WAIT_DEADLINE') {
         return {
           ok: true,
@@ -10386,7 +10412,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
         activeRepository,
         runner,
         options[WAKE_SETTINGS],
-        options,
+        { ...options, wakeDeadline, wakeNow },
       );
       return {
         ok: true,

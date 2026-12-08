@@ -34699,7 +34699,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   const background = prose(boundedSlice(text, '**Background wake.**', '**Unwatch.**'));
   assert.match(
     background,
-    /takes a snapshot right after the fresh read that decided its suspension: one foreground `pr-wake-wait` call with `payload\.snapshotOnly: true`/,
+    /takes a snapshot immediately before the fresh read that decides its suspension: one foreground `pr-wake-wait` call with `payload\.snapshotOnly: true`/,
   );
   assert.match(
     background,
