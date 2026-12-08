@@ -1057,6 +1057,27 @@ test('an assistant entry of a new message without a marker starts an inferred re
   assert.ok(!row.coverage.some((note) => note.code === 'unpaired-tool-use'));
 });
 
+// Invariant: a host-generated `<synthetic>` assistant notice is no model request and no model time;
+// only its terminal stop reason survives, as the boundary the next prompt's wait starts at.
+test('a synthetic assistant notice adds no request and no model time but keeps the turn boundary', async (t) => {
+  const notice = assistant(5, [], 'stop_sequence');
+  notice.message.model = '<synthetic>';
+  const row = await measureInline(t, [
+    prompt(0),
+    request(1),
+    assistant(2, [], 'end_turn'),
+    notice,
+    prompt(105),
+    request(106),
+    assistant(107, [], 'end_turn'),
+  ]);
+  assert.equal(row.requests.count, 2);
+  assert.equal(row.requests.estimated, 0);
+  // Model time is [1,2] and [106,107]; the notice at 5 extends neither.
+  assert.equal(row.segments.model, 2);
+  assert.equal(row.segments.awaitingUser, 100);
+});
+
 // Invariant: in a marker file whose entries carry no message id, a block after a tool result keeps
 // the time split but adds no request and no first-response sample.
 test('entries without a message id after a tool result add no request in a marker file', async (t) => {

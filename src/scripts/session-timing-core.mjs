@@ -48,6 +48,7 @@ const CLAUDE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const CLAUDE_PROJECT_RE = /^[A-Za-z0-9-]{1,255}$/;
 const SUBAGENT_FILE_RE = /^agent-([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
 const TOOL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const SYNTHETIC_MODEL = '<synthetic>';
 const TERMINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
 const READ_CHUNK_BYTES = 256 * 1024;
 const MAX_COMMAND_CHARS = 64 * 1024;
@@ -710,6 +711,12 @@ function createTimeline(identity, adoptIdentity) {
 
   const onAssistant = (entry, ms) => {
     const message = object(entry.message) ? entry.message : {};
+    // Claude Code records host-generated notices as `<synthetic>`; they are no model request.
+    // Only a terminal stop reason is kept, as the turn boundary the next prompt's wait starts at.
+    if (message.model === SYNTHETIC_MODEL) {
+      if (TERMINAL_STOP_REASONS.has(message.stop_reason)) state.turnEndedAt = ms;
+      return;
+    }
     // The opaque message id only ties the entries of one streamed response together; it is
     // compared here and never returned.
     const messageId = typeof message.id === 'string' ? message.id : null;
