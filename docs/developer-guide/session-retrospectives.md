@@ -88,9 +88,56 @@ workflow explicitly.
 The tool reads repository files only when they are needed to test a candidate explanation. It does
 not run repository scripts as a generic audit phase and does not load report, wisdom, migration,
 tracker, title, delivery, or runtime-state mutation machinery. It creates no cache, report, marker,
-memory, branch, worktree, issue, comment, commit, configuration change, or title change. Sensitive
+memory, branch, worktree, issue, comment, commit, configuration change, or title change. The one
+script it runs is the bundled, read-only timing helper described below. Sensitive
 values are redacted before evidence is passed or quoted. Embedded URLs are not fetched and copied
 commands are not executed.
+
+## Session timing helper
+
+For a Claude Code source, `retro` can attribute wall time between model and tool time. The bundled
+`scripts/session-timing.mjs` (core: `session-timing-core.mjs`, both in `RUNTIME_SCRIPT_FILES` and
+shipped to every target) reads one admitted Claude session file and that session's own subagent
+files. The `retro-session-timing` fragment, lazy-loaded only for a Claude session ID or a supplied
+Claude JSONL export, owns the call shape, admission and output.
+
+- **Request:** one JSON object on stdin with a `session` of kind `claude-current` (the session ID
+  comes from `CLAUDE_CODE_SESSION_ID` inside the helper), `claude-session` (an exact `sessionId`)
+  or `claude-file` (a literal absolute path to one Claude JSONL file). Both session kinds take
+  their scope from the request only: an admitted `project`, or the absolute `checkout` (the
+  trusted host's primary working directory) whose Claude project name is used. The helper never
+  reads its own working directory, so it runs correctly from a worktree; a request without
+  `project` or `checkout` is rejected. The result echoes a caller-supplied project only, otherwise
+  the scope label `checkout`.
+- **Request continuity:** Claude Code writes one content block per entry and starts tools while a
+  response still streams, so entries of one response (same opaque message id) continue its
+  request even after an earlier tool result; pending tool calls survive. Request starts are
+  inferred, and marked estimated, only in a file without request markers.
+- **Content-free contract:** the helper reads timestamps, entry types, tool names and a shell
+  command's numeric timeout. It classifies a command in memory into a fixed class (for example
+  `pnpm test`, `node --test`, `build`, `other-shell`) and returns only that class: no message text,
+  thinking, tool input or output, command text, `cwd`, branch or task text. It writes nothing and
+  starts no process.
+- **Rows:** one `main` row and one row per subagent. Each splits its wall span into disjoint
+  segments by precedence: `shell`, `otherTool`, `model`, `awaitingAsync`, `awaitingUser`, `gap`.
+  `awaitingAsync` covers waits for a background command or agent until its task notification
+  (`origin.kind` `task-notification` or `turnOrigin` `task_notification`). A pending
+  `AskUserQuestion` or `ExitPlanMode` counts as `awaitingUser` and stays out of `topCalls` and the
+  approval-wait count. Active time excludes `awaitingUser`; tool and model
+  shares are taken over active time.
+- **Calls and limits:** `toolCalls` and `topCalls` carry counts and durations per tool and command
+  class. A shell call ending within five seconds on either side of its effective timeout is marked `atLimit`; a
+  background shell call (`run_in_background`) never is.
+- **Coverage and failures:** per-row coverage codes (estimated model time, open-at-read-time,
+  unpaired tool use, malformed lines, compaction, unobserved background runs, possible approval
+  waits) are reported in plain words. An `ok: false` result or a row error makes timing
+  unavailable for the source or the row; no number is estimated.
+- **Scope:** Claude Code sessions only. Codex sessions and T3 delegate children report timing
+  unavailable until a follow-up adds them.
+
+The helper is the only script a `retro` run may execute and, as the timing fragment states, the only
+exemption from the native-source ban on private on-disk logs; it admits timing numbers, never content.
+Elapsed time alone yields no recommendation.
 
 ## Manual behavioral matrix
 
@@ -189,7 +236,7 @@ provider-wide or CLI/Claude/portable native support.
 The source-to-dist build must expose `retro` exactly once in the Ensure quality catalog for Claude,
 Codex, and portable targets. The build guards and focused tests protect catalog reachability,
 ownership projection, the router core's silent session-title list, model-tier declarations, next-steps exemption,
-and the absence of mutation-oriented runtime additions.
+and the absence of mutation-oriented runtime additions; the timing helper is read-only and content-free.
 
 The existing `merge-gate`, `iterate`, and `next-steps` behavioral suites seed the built `SKILL.md`.
 The new catalog entry therefore changes their load identities even though their workflow bodies are

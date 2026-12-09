@@ -117,6 +117,14 @@ names its repository. Current need is verified only in the repository you invoke
 remedy elsewhere is kept and its current need is stated as unverified. Sensitive values are minimized. A later implementation or follow-up must be requested separately
 through the appropriate existing workflow.
 
+**Timing evidence:** For a Claude Code session (current conversation, an exactly identified native
+session, or a Claude JSONL export), `retro` also measures where wall time went: model time versus
+tool time, for the main session and each subagent. It shows active time, shell, other tools,
+waiting on background work, and model shares, and flags shell calls that ran into their timeout.
+Only timestamps, tool names and command classes are reported, never message or command content. When
+timing is unavailable, the result says why. Codex sessions and T3 delegate children are not
+covered yet. Elapsed time alone does not produce a recommendation.
+
 **When to use:** After a build, investigation, or review exposed repeated navigation, instruction,
 evidence, delegation, or verification friction. A single slow or unsuccessful attempt alone does not
 establish a repository defect, and a clean session can produce no recommendations.

@@ -219,6 +219,8 @@ const RUNTIME_SCRIPT_FILES = [
   'capacity-wait-core.mjs',
   'setup-status.mjs',
   'setup-status-core.mjs',
+  'session-timing.mjs',
+  'session-timing-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
   'tool-name-suggest.mjs',
