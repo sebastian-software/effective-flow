@@ -3,6 +3,7 @@
 // size and log caps, the staleness flag that decides nothing, the orphan proof, the cleanup-only
 // `prune`, the overlap merge, the leg bound, the tree snapshots, the eligibility lookup with its
 // test-only overlay, the deferral trust rule and the qualification-table build guard.
+// Acceptance fixture: this line exists only on a throwaway branch for the long-gate acceptance run.
 
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
