@@ -588,11 +588,14 @@ verify` reported no integrity blocker for any suite, only the expected freshness
   when its subagent transcripts show both that the implementer handoff carries anchors and that no
   file was changed through a shell or script rewrite other than a declared bulk change. The record
   names the host version and, for observation only, the reads before the first write per
-  implementer against the baseline of 30–40. — pending
+  implementer against the baseline of 30–40. — passed 2026-12-09, see the
+  [host acceptance record](../../adr/same-worker-correction.md#host-acceptance-record)
 - Post-merge (maintainer): activating same-worker correction is a separate change, made only after
   a recorded host acceptance on T3 Code with the Claude driver. That acceptance must contain at
   least one correction that qualifies and was continued, and it names the host version. A run
-  without a qualifying correction is recorded as "not exercised", not as passed. — pending
+  without a qualifying correction is recorded as "not exercised", not as passed. — passed
+  2026-12-09 (run 4; runs 1–3 not exercised), activated for T3 Code with the Claude driver, see the
+  [host acceptance record](../../adr/same-worker-correction.md#host-acceptance-record)
 
 ### Review result
 
