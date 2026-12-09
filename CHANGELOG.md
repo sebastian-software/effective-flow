@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.88.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.87.0...effective-flow-v1.88.0) (2026-12-09)
+
+
+### Features
+
+* **delegation:** activate same-worker correction on T3 Code with the Claude driver ([#955](https://github.com/sebastian-software/effective-flow/issues/955)) ([c806c3b](https://github.com/sebastian-software/effective-flow/commit/c806c3bef141c05cf16cbaa8d8083501837ef62e))
+* **merge-gate:** qualify the T3 Code Claude portable row for top-level gate runs ([#959](https://github.com/sebastian-software/effective-flow/issues/959)) ([a87abf0](https://github.com/sebastian-software/effective-flow/commit/a87abf0154ed43c0f15edda979228f23d6d21fa8))
+
+
+### Bug Fixes
+
+* **retro:** book agent resumption waits separately from user waits ([#958](https://github.com/sebastian-software/effective-flow/issues/958)) ([dcdeb1e](https://github.com/sebastian-software/effective-flow/commit/dcdeb1ea4189f44f0fb3fdbd305b146b0fec0cb5))
+
 ## [1.87.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.86.0...effective-flow-v1.87.0) (2026-12-09)
 
 
