@@ -262,8 +262,8 @@ keys:
 - `completionStatus` is `completed`, `aborted`, or `failed`; a missing outcome maps to `failed`, and
   `abandoned` is reserved to reconciliation.
 - `qualityCorrectionRounds` counts dispatched Quality correction passes after the initial phase;
-  a pass counts once however many dispatches it uses, and while `same-worker-correction` is dormant
-  a pass is one spawn.
+  a pass counts once however many dispatches it uses, and where `same-worker-correction` continues
+  no worker, a pass is one spawn.
 - `detailOptIn` is `true` exactly when `trace` is supplied, and only with the user's explicit
   detailed-trace consent in the current run. The trace holds only `roles` (`role`, `profile`),
   `requirements` (`id`, `status`, optional `path`), `checks` (`id`, `outcome`, `durationMs`), and

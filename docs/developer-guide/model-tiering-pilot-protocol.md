@@ -583,8 +583,9 @@ and aggregation rejects a terminal record while any residual timing receipt rema
 
 The quality-correction metric counts passes, not dispatches: `qualityCorrectionRounds` is the number
 of dispatched Quality correction passes after the initial phase, and a pass counts once however many
-dispatches it uses. While [same-worker correction](../adr/same-worker-correction.md) is dormant, a
-pass is one fresh Quality spawn, so records stay comparable across its activation.
+dispatches it uses. Where [same-worker correction](../adr/same-worker-correction.md) continues no
+worker, a pass is one fresh Quality spawn, so records stay comparable across hosts and its
+activation.
 
 Metrics use exact rational arithmetic. The baseline cost stratum is the would-be-Fast set that ran
 on Quality; the pilot cost stratum is the attempted-Fast set. Cost is comparable only when both

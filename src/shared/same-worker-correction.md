@@ -1,6 +1,7 @@
-**Current route: fresh Quality spawn only.** Same-worker correction stays dormant until its host
-acceptance passes; no worker is continued, and every correction goes to a fresh Quality spawn. The
-rules below are the specification a separate reviewed change activates.
+**Current route: active on T3 Code with the Claude driver only.** On that host, recognized from
+its session-context signals as the router recognizes the client surface, the orchestrator applies
+the rules below to every Quality correction pass. On every other host no worker is continued, and
+every correction goes to a fresh Quality spawn.
 
 **Same-worker correction** continues the Quality worker that owns a correction item's paths, with
 its context intact, instead of starting a fresh Quality spawn. It is distinct from the
@@ -12,6 +13,11 @@ the host mechanism is, for example, a send-message continuation.
 in this run, meaning the worker whose handoff ownership covers those paths and whose returned
 changed-path list, or the phase delta attributed to it, names them. If no single worker matches, or
 the evidence is ambiguous, the item has no owner and goes to the fresh spawn.
+
+**Test-only items.** An item whose correction touches only test paths and whose owner is the test
+writer is continued in the test writer, not routed to the implementer; its tier floor is the test
+writer role's own tier. Any item that also needs product paths, or has another owner, keeps the
+routed Quality implementer and its floor.
 
 **Conditions.** Continue an owner only when every condition holds; otherwise, or when its evidence is
 missing, fail closed to a fresh Quality spawn.

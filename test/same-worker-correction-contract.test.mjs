@@ -1,9 +1,10 @@
-// Invariant: same-worker correction ships dormant. Until a separate reviewed change replaces its
-// current-route line after host acceptance, every correction stays a fresh Quality spawn. Its
+// Invariant: same-worker correction is active only on the host with a recorded acceptance (T3 Code
+// with the Claude driver); every other host keeps every correction a fresh Quality spawn. Its
 // rules load lazily only at the Quality-only correction rules of the three workflows that hold the
 // execution-profile selection and diff baseline the conditions need, every condition fails closed
-// to a fresh Quality spawn, and the aligned sentences keep the round bound, the pilot metric, the
-// model-selection checks and the progress allowance consistent with pass-based counting.
+// to a fresh Quality spawn, a test-only item goes back to its test writer at that role's tier, and
+// the aligned sentences keep the round bound, the pilot metric, the model-selection checks and the
+// progress allowance consistent with pass-based counting.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -40,12 +41,27 @@ function sourceFiles() {
   return files;
 }
 
-test('the fragment opens with the dormant current-route line', () => {
+test('the fragment opens with the current-route line that activates only T3 Code with the Claude driver', () => {
   assert.ok(
-    fragment.startsWith(
-      '**Current route: fresh Quality spawn only.** Same-worker correction stays dormant until its host\nacceptance passes; no worker is continued, and every correction goes to a fresh Quality spawn.',
-    ),
-    'the first paragraph must route every correction to a fresh Quality spawn',
+    fragment.startsWith('**Current route: active on T3 Code with the Claude driver only.**'),
+    'the first paragraph must name the one accepted host',
+  );
+  const firstParagraph = flat(fragment.slice(0, fragment.indexOf('\n\n')));
+  assert.match(
+    firstParagraph,
+    /On every other host no worker is continued, and every correction goes to a fresh Quality spawn\./,
+    'every host without a recorded acceptance must stay on the fresh-spawn route',
+  );
+});
+
+test('a test-only item owned by the test writer returns to the test writer at its role tier', () => {
+  assert.match(
+    flatFragment,
+    /An item whose correction touches only test paths and whose owner is the test writer is continued in the test writer, not routed to the implementer; its tier floor is the test writer role's own tier\./,
+  );
+  assert.match(
+    flatFragment,
+    /Any item that also needs product paths, or has another owner, keeps the routed Quality implementer and its floor\./,
   );
 });
 
@@ -200,7 +216,7 @@ test('a round is one pass, and the aligned sentences agree with it', () => {
   const pilot = flat(readSource('shared', 'pilot-measurement-workflow.md'));
   assert.match(
     pilot,
-    /`qualityCorrectionRounds` counts dispatched Quality correction passes after the initial phase; a pass counts once however many dispatches it uses, and while `same-worker-correction` is dormant a pass is one spawn\./,
+    /`qualityCorrectionRounds` counts dispatched Quality correction passes after the initial phase; a pass counts once however many dispatches it uses, and where `same-worker-correction` continues no worker, a pass is one spawn\./,
   );
   assert.doesNotMatch(pilot, /dispatched Quality correction spawns/);
   assert.match(

@@ -2,14 +2,12 @@
 
 ## Status
 
-Dormant until host acceptance
+Active on T3 Code with the Claude driver; dormant on every other host
 
-The fragment [`src/shared/same-worker-correction.md`](../../src/shared/same-worker-correction.md),
-its contract tests and the aligned sentences ship in the change that introduces this record. The
-fragment opens with a current-route line: every correction goes to a fresh Quality spawn, and no
-worker is continued. A separate reviewed change replaces that line after a recorded host acceptance
-(see "Activation procedure"). Until then the behavior of every workflow is the one before this
-record, apart from the two always-active parts named under "Decision".
+The fragment [`src/shared/same-worker-correction.md`](../../src/shared/same-worker-correction.md)
+opens with a current-route line. It activates same-worker correction on T3 Code with the Claude
+driver, the one host with a recorded acceptance (see "Host acceptance record"). On every other host
+every correction goes to a fresh Quality spawn, and no worker is continued.
 
 ## Context
 
@@ -34,7 +32,7 @@ model-selection checks or the release policy for new execution paths
 
 ## Decision
 
-Three parts. Two are active; one is dormant.
+Three parts. Two are active on every host; the third is active only on the accepted host.
 
 **Handoff anchors (active).** The worker handoff field list of
 [`delegation-mandate.md`](../../src/shared/delegation-mandate.md) and of the router
@@ -56,7 +54,7 @@ native baseline proof declares the resulting worker-body deltas
 (`delegation-mandate-handoff-anchors`, `worker-edit-path`,
 `merge-conflict-resolver-worker-edit-path`).
 
-**Same-worker correction (dormant).** A correction continues the Quality worker that owns the
+**Same-worker correction (active on T3 Code with the Claude driver).** A correction continues the Quality worker that owns the
 affected paths, with its context intact, where that is safe; otherwise a fresh Quality spawn
 follows. It is distinct from the Fast to Quality retained-state continuation,
 `scope-growth-continuation`, outcome continuation, the build-run same-agent continuation and a
@@ -66,6 +64,11 @@ keyword-recovery resume. The lazy fragment is loaded only at the Quality-only co
 - **Owner.** The last worker that wrote the item's paths in this run, named by its handoff
   ownership and its returned changed-path list or attributed phase delta. No single match or
   ambiguous evidence leaves the item unowned, and it goes to the fresh spawn.
+- **Test-only items.** An item that touches only test paths and is owned by the test writer goes
+  back to the test writer, not to the routed implementer, with the test-writer role's tier as its
+  floor. Without this rule such an item could never qualify: the test writer runs at `standard`,
+  below the implementer's `deep-fast` correction floor, and in a `fix` run the review's
+  current-scope items are mostly test gaps.
 - **Conditions, all required, otherwise fail closed to a fresh Quality spawn:** the host offers a
   permitted way to address a finished worker and its handle was kept; the orchestrator can wait for
   the continued worker; the worker was dispatched natively; it returned `DONE`; it ran as Quality;
@@ -82,8 +85,8 @@ keyword-recovery resume. The lazy fragment is loaded only at the Quality-only co
 - **Round counting is pass-based.** One correction round is one logical correction pass, however
   many dispatches it uses (continuations plus at most one fresh spawn). It counts once toward the
   bound of goal-driven completion control and once in the pilot's `qualityCorrectionRounds`, which
-  now counts dispatched Quality correction passes. While the mechanism is dormant a pass is one
-  spawn, so pilot records stay comparable across activation.
+  now counts dispatched Quality correction passes. Where no worker is continued a pass is one
+  spawn, so pilot records stay comparable across hosts and activation.
 - **Model selection and progress.** A same-worker correction is the same attempt: no
   `retry: true`, the selection is kept, and the terminal result check covers the continued turns.
   For progress it is a new dispatch with one checkpoint allowance, not a keyword-recovery resume.
@@ -98,7 +101,8 @@ keyword-recovery resume. The lazy fragment is loaded only at the Quality-only co
 - a T3 delegation-transport child, which starts fresh and cannot be continued;
 - a delegated orchestrator whose host mechanism has no blocking form, because it must not end its
   turn while a child is pending (none runs today; the `build` runner is dormant);
-- a correction that needs a tier move, or a worker that ran below the role default;
+- a correction that needs a tier move, or a worker that ran below the role default (for a test-only
+  item the floor is the test-writer role tier);
 - an item without a single owner, and an item spanning two owners;
 - corrections started by other workflows (`iterate`, `merge-gate`, `apply-review`), which run in
   another orchestrator where the original worker cannot be addressed.
@@ -124,11 +128,47 @@ The reference tree for the attribution condition is the post-phase diff-baseline
 already takes, so activation adds no capture point. Codex and portable hosts stay on the fresh-spawn
 branch until they have their own recorded acceptance.
 
+## Host acceptance record
+
+Recorded 2026-12-08 to 2026-12-09 on T3 Code server 0.1.15 with Claude Code 2.1.339 (orchestrator
+model `claude-opus-5-5`). Each run was a top-level `effective-flow fix` on a throwaway local
+repository, using the portable build of 1.86.0 (`c0c2c17d`) plus the local activation edit; run 4
+also carried the test-only rule.
+
+| Run        | Correction items                                                              | Outcome                                                      |
+| ---------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| 1 (Node)   | none: no correction pass ran                                                  | not exercised                                                |
+| 2 (Python) | 1 test gap owned by the test writer                                           | not exercised: tier floor failed (`standard` vs `deep-fast`) |
+| 3 (Python) | 1 test gap owned by the test writer                                           | not exercised: the owner returned `ABORT`, tier floor failed |
+| 4 (Python) | 1 test gap owned by the test writer, 1 docstring gap owned by the implementer | **passed**: both continued                                   |
+
+Run 4 in detail:
+
+1. **Host version:** named above.
+2. **Qualifying corrections, continued with context.** Both items of the Phase 4 incorporation pass
+   met all eight conditions. The orchestrator sent both continuations in one turn (disjoint owned
+   paths) and waited for the host's completion notifications. Each worker's transcript holds its
+   original handoff and the correction request in one session. The test writer answered that its
+   edit "leaves the day tests I wrote earlier … unchanged"; the implementer referred to "the
+   optional leading `<n>d` part that my earlier change added". No fresh Quality spawn was needed,
+   and the pass counted as one correction round.
+3. **Handles.** Every writing spawn site kept the worker's agent ID from the spawn result, and the
+   continuation tool resumed each worker by that ID.
+
+The same runs also met the anchors and edit-path check of the introducing change: every writing
+worker's handoff carried anchors, and no worker changed a file through a shell or script rewrite.
+For observation only, implementers made 2 to 4 tool calls before their first write, against the
+30–40 reads of the analyzed run; the throwaway repositories were small, so the numbers are not
+comparable.
+
 ## Alternatives and tradeoffs
 
-- **Activate with the change.** Rejected: it would switch on a new execution path before host
-  acceptance, against the release policy; the dormant line keeps the specification reviewable and
-  tested.
+- **Activate with the change.** Rejected: it would have switched on a new execution path before
+  host acceptance, against the release policy. The specification shipped dormant and was activated
+  per host after the recorded acceptance.
+- **Route test-only items through the implementer.** Rejected after runs 2 and 3: the test writer's
+  tier is below the implementer's correction floor, so the most common `fix` correction item could
+  never be continued.
 - **Require a blocking wait everywhere.** Rejected: it would disable the mechanism on Claude Code,
   where a top-level orchestrator waits for completion notifications like for any background child.
 - **Count every dispatch as a round.** Rejected: per-owner dispatch would multiply rounds, exhaust
@@ -155,8 +195,11 @@ branch until they have their own recorded acceptance.
   and the behavioural eval suites that load them carry visible freshness debt.
 - No behavioral eval scenario covers continuation, because no suite simulates multi-turn worker
   continuation; the activation acceptance covers it.
-- Pilot records keep their meaning: the metric counts passes, and a pass is one spawn while the
-  mechanism is dormant.
+- Pilot records keep their meaning: the metric counts passes, and a pass is one spawn on every host
+  where no worker is continued.
+- On T3 Code with the Claude driver, a correction that qualifies costs one continuation instead of
+  a fresh worker that re-reads the packet, and a test gap stays with the worker that wrote the
+  tests.
 
 ## Review triggers
 
