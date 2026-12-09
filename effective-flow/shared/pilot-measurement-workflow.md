@@ -186,8 +186,9 @@ The packet timing and identity operations take exactly these keys:
   `modelCompliance` with the packet's value from the `execution-profiles` delegation rule. A packet
   not reserved as `fast`, or whose `start-packet` carried `admission-changed`, sends
   `not-applicable`.
-- Validation, review, retry, and correction spawns lie outside the interval and count only through
-  `qualityCorrectionRounds`. Missing or incompatible data stays unavailable, never zero.
+- Validation, review, retry, and correction dispatches lie outside the interval and count only
+  through `qualityCorrectionRounds`, once per correction pass. Missing or incompatible data stays
+  unavailable, never zero.
 - An exit that ends the run before every packet completed finalizes as `aborted` or `failed`,
   never `completed`. A packet that never spawned gets no timing operation; the helper records it as
   `not-started` and excludes it from every packet metric. A packet whose initial phase is still open
@@ -260,7 +261,9 @@ keys:
   severity counts as `0`.
 - `completionStatus` is `completed`, `aborted`, or `failed`; a missing outcome maps to `failed`, and
   `abandoned` is reserved to reconciliation.
-- `qualityCorrectionRounds` counts dispatched Quality correction spawns after the initial phase.
+- `qualityCorrectionRounds` counts dispatched Quality correction passes after the initial phase;
+  a pass counts once however many dispatches it uses, and while `same-worker-correction` is dormant
+  a pass is one spawn.
 - `detailOptIn` is `true` exactly when `trace` is supplied, and only with the user's explicit
   detailed-trace consent in the current run. The trace holds only `roles` (`role`, `profile`),
   `requirements` (`id`, `status`, optional `path`), `checks` (`id`, `outcome`, `durationMs`), and

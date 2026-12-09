@@ -5,7 +5,8 @@
 // `.effective-flow/command-runs/logs/<RUN_ID>.log`:
 //
 //   command-run eligibility {host, harnessFamily, installKind, delegationState, callerGrant,
-//                            sessionMode, forPr, prAuthorTrusted?, headRepoIsBase?}
+//                            sessionMode, forPr, prAuthorTrusted?, headRepoIsBase?,
+//                            acceptanceRun?}
 //   command-run register    {cwd, sessionId, workflow, round, executionRoot, entries, deferral,
 //                            resume?, previous?}
 //   command-run attach      {cwd, sessionId, runId, token, hostTaskId, start}
@@ -21,9 +22,10 @@
 // beside this module. It proves nothing about the environment. A transport child and every
 // non-interactive or headless session are `ineligible`; a delegated orchestrator is eligible only
 // with its caller's grant (`callerGrant: true`); a pull-request site (`forPr: true`) only with both
-// trust facts literally `true` (`untrusted-head` otherwise). Only `commandRunEligibility`'s third
-// parameter replaces the shipped table, for tests: no CLI argument, environment variable or path
-// does.
+// trust facts literally `true` (`untrusted-head` otherwise). A `qualified` row admits; a
+// `candidate` row admits only an opted-in acceptance run (`acceptanceRun: true`, reason
+// `acceptance-run`). Only `commandRunEligibility`'s third parameter replaces the shipped table,
+// for tests: no CLI argument, environment variable or path does.
 //
 // Ownership mirrors the presence markers: `register` creates a record no-clobber and returns its
 // 32-hex `token` once; `attach`, `complete` and `release` act only on a record whose `token` and
@@ -157,7 +159,12 @@ export const RESUME_KEYS = Object.freeze([...RESUME_INPUT_KEYS, 'legsUsed']);
 // Eligibility vocabulary. A host outside KNOWN_HOST_FAMILIES is looked up like any other and, with
 // no row, is `ineligible`.
 export const LONG_CHECK_QUALIFICATION_FILE = 'long-check-host-qualification.json';
-export const QUALIFICATION_OUTCOMES = Object.freeze(['qualified', 'unqualified', 'unproven']);
+export const QUALIFICATION_OUTCOMES = Object.freeze([
+  'qualified',
+  'candidate',
+  'unqualified',
+  'unproven',
+]);
 export const AUTHORITIES = Object.freeze(['same-sandbox-profile']);
 export const HARNESS_FAMILIES = Object.freeze(['claude', 'codex']);
 export const INSTALL_KINDS = Object.freeze(['native', 'portable']);
@@ -179,9 +186,13 @@ export const ELIGIBILITY_REASONS = Object.freeze([
   'no-caller-grant',
   'untrusted-head',
   'no-row',
+  'row-candidate',
   'row-unproven',
   'row-unqualified',
 ]);
+// The one reason besides `null` that accompanies an `eligible` verdict: a `candidate` row admitting
+// an opted-in acceptance run. It is no refusal reason, so it stays out of ELIGIBILITY_REASONS.
+export const ACCEPTANCE_RUN_REASON = 'acceptance-run';
 export const QUALIFICATION_ROW_KEYS = Object.freeze([
   'host',
   'harnessFamily',
@@ -504,8 +515,9 @@ function compareVersions(left, right) {
 }
 
 // Validates the long-check qualification table and returns its rows. Structural rules always
-// apply; a `qualified` row needs a set `authority` and an `acceptance` entry. With `options`
-// (the build), a qualified row's acceptance must also resolve: `resolveAcceptance(doc, anchor)`
+// apply; a `qualified` row needs a set `authority` and an `acceptance` entry, a `candidate` row
+// a set `authority` and `acceptance: null` (it admits before any acceptance is recorded). With
+// `options` (the build), a qualified row's acceptance must also resolve: `resolveAcceptance(doc, anchor)`
 // returns true, and `releasedVersion` is not newer than `currentVersion`. Throws an Error naming
 // the first failed rule.
 export function validateLongCheckHostQualification(table, options = {}) {
@@ -559,6 +571,10 @@ export function validateLongCheckHostQualification(table, options = {}) {
     const key = `${row.host}\u0000${row.harnessFamily}\u0000${row.installKind}`;
     if (seen.has(key)) problem(`${at} repeats ${row.host}/${row.harnessFamily}/${row.installKind}`);
     seen.add(key);
+    if (row.outcome === 'candidate') {
+      if (row.authority === null) problem(`${at} is a candidate without an authority`);
+      if (row.acceptance !== null) problem(`${at} is a candidate with an acceptance entry`);
+    }
     if (row.outcome === 'qualified') {
       if (row.authority === null) problem(`${at} is qualified without an authority`);
       if (row.acceptance === null) problem(`${at} is qualified without an acceptance entry`);
@@ -592,16 +608,19 @@ export function validateLongCheckHostQualification(table, options = {}) {
 
 // The eligibility verdict for validated environment facts and table rows.
 export function decideEligibility(facts, rows) {
-  const verdict = (reason, row = null) => ({
-    verdict: reason === null ? 'eligible' : 'ineligible',
+  const result = (verdict, reason, row) => ({
+    verdict,
     reason,
     host: facts.host,
     harnessFamily: facts.harnessFamily,
     installKind: facts.installKind,
     delegationState: facts.delegationState,
     sessionMode: facts.sessionMode,
+    acceptanceRun: facts.acceptanceRun,
     row: row === null ? null : { outcome: row.outcome, authority: row.authority },
   });
+  const verdict = (reason, row = null) => result('ineligible', reason, row);
+  const admit = (reason, row) => result('eligible', reason, row);
   const families = KNOWN_HOST_FAMILIES[facts.host];
   if (families && !families.includes(facts.harnessFamily)) {
     return verdict('inconsistent-host-harness');
@@ -622,8 +641,9 @@ export function decideEligibility(facts, rows) {
       candidate.installKind === facts.installKind,
   );
   if (!row) return verdict('no-row');
-  if (row.outcome !== 'qualified') return verdict(`row-${row.outcome}`, row);
-  return verdict(null, row);
+  if (row.outcome === 'qualified') return admit(null, row);
+  if (row.outcome === 'candidate' && facts.acceptanceRun) return admit(ACCEPTANCE_RUN_REASON, row);
+  return verdict(`row-${row.outcome}`, row);
 }
 
 async function loadShippedTable(context) {
@@ -891,10 +911,14 @@ export async function commandRunEligibility(input, deps = {}, overlay) {
     forPr: input.forPr,
     prAuthorTrusted: input.prAuthorTrusted ?? null,
     headRepoIsBase: input.headRepoIsBase ?? null,
+    acceptanceRun: input.acceptanceRun === undefined ? false : input.acceptanceRun,
   };
   if (typeof facts.callerGrant !== 'boolean')
     fail('INVALID_INPUT', 'callerGrant must be a boolean');
   if (typeof facts.forPr !== 'boolean') fail('INVALID_INPUT', 'forPr must be a boolean');
+  if (typeof facts.acceptanceRun !== 'boolean') {
+    fail('INVALID_INPUT', 'acceptanceRun must be a boolean when present');
+  }
   for (const key of ['prAuthorTrusted', 'headRepoIsBase']) {
     if (facts.forPr) {
       // `null` is an unproven fact, which makes the pull-request site ineligible.

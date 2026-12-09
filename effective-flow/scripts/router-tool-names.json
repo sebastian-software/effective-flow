@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "tools": [
+    "capture",
+    "concept",
+    "investigate",
+    "plan",
+    "open-plans",
+    "plan-issue",
+    "triage",
+    "issue-buddy",
+    "backlog-audit",
+    "apply",
+    "build",
+    "fix",
+    "refactor",
+    "docs",
+    "maintain",
+    "iterate",
+    "review",
+    "retro",
+    "focus",
+    "deliver",
+    "commit",
+    "pr",
+    "merge-gate",
+    "autopilot",
+    "setup",
+    "cleanup",
+    "version"
+  ],
+  "aliases": {
+    "pr-review": "merge-gate"
+  }
+}

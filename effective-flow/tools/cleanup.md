@@ -479,7 +479,7 @@ Reading the Effective Flow configuration from the project setup ADR (including t
 
 At the start of the run, determine the effective mode in this order (the first matching rule wins):
 
-1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead.
+1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
 2. **Per-run wish of the user:** A **generic** wish for issue/tracker work ("as issues", "publish to the tracker") activates the **configured** target and never redirects a run to a different one; without a configured target it selects `remote`. Only a wish that explicitly names the forge (GitHub, Forgejo, `origin`) selects `remote`, and only a wish that explicitly names the configured external tool selects `external`. If the user explicitly requests local work ("local", "without issues", "report only"), `local` is active — that stays the escape hatch on every target.
 3. **Config:** otherwise `tracker.mode` from the Effective Flow configuration (project setup ADR) applies.
 4. **First-invocation query:** If `tracker.mode` is not set in the config and neither argument nor per-run wish delivers a signal, run the first-invocation query below.
@@ -529,7 +529,8 @@ If the project has an `AGENTS.md`, read it before cleaning up and follow its gui
   `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed
   Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by
   `trusted-prune`, a confirmed finished triage report removed by `report-prune`, a confirmed ended
-  gate-run record with its log removed by `command-run prune` and a confirmed orphaned pilot gate
+  gate-run record with its log removed by `command-run prune`, a confirmed orphaned pull-request
+  wake result removed by `pr-wake prune` and a confirmed orphaned pilot gate
   observation removed by `abandon-observation`; no other active runtime file is a cleanup target.
   The one current runtime-state rewrite is a confirmed open pilot reservation, which
   `abandon-reservation` finalizes as `abandoned` instead of deleting it.
@@ -610,6 +611,8 @@ the fragment below.
 
 **Load on demand:** Read `shared/cleanup-command-runs.md`, when Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/command-runs/`.
 
+**Load on demand:** Read `shared/cleanup-pr-wake.md`, when Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/pr-wake/`.
+
 ## Workflow
 
 `cleanup plan` and `cleanup apply` are the helper operations of this tool, in the call shape of the
@@ -687,6 +690,8 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    `cleanup-triage-reports` defines.
    **Command runs:** when `.effective-flow/command-runs/` exists, inventory, list, confirm and prune
    its records with their log sizes as `cleanup-command-runs` defines; never stop a process.
+   **PR wake results:** when `.effective-flow/pr-wake/` exists, inventory, list, confirm and prune
+   them as `cleanup-pr-wake` defines.
 5. Capture the existing legacy remnants in the project root:
    - **Runtime directories and legacy `config.json`:** the plan's `legacy:` and `config:` items,
      ready or blocked.
@@ -809,7 +814,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    every merge-gate branch, remains. Cleanup never runs `git worktree prune` or `git branch -D`.
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
-9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, ledger, claim, pass-record, trusted-text, triage-report, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
+9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
    action set a no-op, but continue to Phase 6 so the mandatory retained-worktree report is
    still produced.
 
@@ -1011,7 +1016,7 @@ report that found neither matches no row.
   it only for the explicitly confirmed carry-over copies, migration and `cleanup apply` above, a
   confirmed stale diff-baseline discard, a confirmed `presence prune`, or a confirmed
   `ledger-prune`, a confirmed `planning-claim prune`, `pass-prune`, `trusted-prune`,
-  `report-prune` or `command-run prune`, always
+  `report-prune`, `command-run prune` or `pr-wake prune`, always
   through runtime-state safety, or a confirmed `abandon-reservation` or `abandon-observation`,
   which guard themselves. Remove a presence marker only through `presence prune`. Remove an
   autopilot ledger only through `ledger-prune`. Remove a planning claim only through

@@ -34,7 +34,10 @@ local plan that differs from the published one.
   hidden-mode gate, the capability gate under "Availability", the content check's blocking rule,
   and verification still apply. It
   accepts only the republication arm of the three-way rule; any other outcome stops and is reported
-  to the caller.
+  to the caller;
+- optionally `formatting: outstanding <blocker>`, from `effective-flow plan` only, when its
+  `interactive-plan-formatting` result is `outstanding`. `consent: given-by-caller` and
+  `plan-pr-continuation` callers never pass it.
 
 `P`, `A`, and every path built from `<plan.dir>` reach a command only as one literal, quoted
 argument each — single-quoted, with every `'` inside written as `'\''` — behind `--` where the
@@ -191,7 +194,8 @@ The lower-confidence findings, listed in `acknowledgeable`, go into the single q
 Name each finding by its id — class, field and line — never by the matched value, so the question
 never repeats a secret. State "no findings" explicitly when there are none. There is
 no second question, and answering "Publish" is the explicit acknowledgement of every finding it
-listed.
+listed. The question's last clause, `Formatting outstanding: <blocker>.`, appears only with the
+`formatting` input, and answering "Publish" then acknowledges the unformatted plan.
 
 The unattended `plan` entry runs this `scan` with `runState` `unattended` on its own plan before
 completion (`unattended-planning`), so a plan-content `SCAN_BLOCKED` in a later publish is a rare
@@ -203,7 +207,7 @@ Ask exactly once, naming the remote, the base branch, the branch, that the pull 
 the audience, and the findings. On republication name the open pull request's URL and its branch
 instead of a new branch.
 
-If the mode, gates, availability, and discovery above left publication available, the run is interactive, and no `consent: given-by-caller` input was supplied: Ask the user: **Publish this plan to <remote> as a draft pull request against <base> on the new branch <branch> (republication: add a commit to the open pull request <URL> on <branch>)? Audience: <audience>. Content-check findings: <findings, or none>.**
+If the mode, gates, availability, and discovery above left publication available, the run is interactive, and no `consent: given-by-caller` input was supplied: Ask the user: **Publish this plan to <remote> as a draft pull request against <base> on the new branch <branch> (republication: add a commit to the open pull request <URL> on <branch>)? Audience: <audience>. Content-check findings: <findings, or none>. Formatting outstanding: <blocker>.**
 - Publish -- Commit the plan in a temporary worktree and open the draft pull request, or on republication update the open pull request
 - Keep local -- Leave the plan untracked in this checkout; nothing is committed, pushed, or opened
 
@@ -383,7 +387,8 @@ Exactly one publication line, in one of these shapes:
   exists locally and on `origin`, whether a pull request exists, and the path of any retained
   worktree.
 
-Each ignored foreign pull request is reported alongside that line. Under `consent: given-by-caller`,
+A `published`, `updated`, or `declined` line adds `formatting outstanding: <blocker>` when the
+`formatting` input was supplied. Each ignored foreign pull request is reported alongside that line. Under `consent: given-by-caller`,
 the caller relays this line in its own report.
 
 Returning commit/PR publication adapters retain the planning workflow's overview. Eligible cross-agent reporting uses each hop's own immediate-parent context under `shared/subagent-progress.md`; same-session calls integrate directly. No progress grants publication consent or changes artifact/commit verification.

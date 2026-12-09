@@ -1,6 +1,6 @@
 ## Portable worker delegation
 
-Names matching `effective-flow-<worker>` in this instruction identify bundled worker contracts, not installed custom-agent roles. Only the workflow/tool orchestrator starts workers or analysis fan-out. When a worker is selected, read only its matching `workers/effective-flow-<worker>.md` file, then delegate through the host harness's built-in general-purpose subagent mechanism when permitted and available or the eligible T3 transport in shared/t3-delegation-transport.md, subject to the delegation mandate and any route already fixed by the caller. Use zero inherited turns when supported, otherwise the smallest supported history. Use that contract as the worker instructions and add a compact, self-contained handoff containing the objective, relevant artifact paths, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. The worker is a leaf executor: it starts no child and returns missing essential context to the orchestrator. Do not request a custom role by the contract name. If neither route is available, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the site's existing handling. Never claim that an undiscoverable worker ran.
+Names matching `effective-flow-<worker>` in this instruction identify bundled worker contracts, not installed custom-agent roles. Only the workflow/tool orchestrator starts workers or analysis fan-out. When a worker is selected, read only its matching `workers/effective-flow-<worker>.md` file, then delegate through the host harness's built-in general-purpose subagent mechanism when permitted and available or the eligible T3 transport in shared/t3-delegation-transport.md, subject to the delegation mandate and any route already fixed by the caller. Use zero inherited turns when supported, otherwise the smallest supported history. Use that contract as the worker instructions and add a compact, self-contained handoff containing the objective, relevant artifact paths, anchors, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. The worker is a leaf executor: it starts no child and returns missing essential context to the orchestrator. Do not request a custom role by the contract name. If neither route is available, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the site's existing handling. Never claim that an undiscoverable worker ran.
 
 ## Autopilot delivery base
 
@@ -66,7 +66,10 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
    no wisdom file in the ordinary path, the record of step 11 replaces it; no push, `effective-flow pr` pushes, so every
    "push nothing" there means "commit nothing" here; no rounds, one attempt; no `Deferred gate:`
    line. The ceiling call keeps `tool: "merge-gate"`; where no pull request exists yet, the
-   `pr-status-read` alternative is unknown.
+   `pr-status-read` alternative is unknown. In hidden mode (`HIDDEN_MODE`) the ceiling is `full`
+   whatever that call returns, so step 10 keeps Git's default message: detection still runs, the
+   eligibility diagnostics record `full` with the reason `hidden mode`, and no proposal line for
+   `mergeGate.conflictValidation: quick` is emitted.
 7. **Resolve.** Capture the conflict state, determine the candidate mode and hand the conflict to
    `effective-flow-merge-conflict-resolver` per that contract. A capacity wait return takes the wait
    exit below, before independent verification;

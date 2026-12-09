@@ -47,6 +47,9 @@ At overlap boundaries, the publication destination decides: local review prose u
 `language.workflow`, remote review prose uses `language.forge`, commit prose uses `language.git`.
 A PR title that is a Conventional Commit subject uses `language.git`; its body and all comments
 use `language.forge`.
+A confirmed foreign `capture` target uses the forge language derived for that repository by the
+remote helper's `repository-forge-language-read` operation, which owns its precedence, instead
+of the local `language.forge`.
 
 An orchestrating tool resolves every required surface once per run and passes the concrete
 `de`/`en` values to delegated agents. Agents must use that supplied language context and must not

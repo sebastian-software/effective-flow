@@ -91,7 +91,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 
 - Where the workflow names a worker role, delegating to it is **mandatory**, not a judgment call.
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
-- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
+- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently. For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load shared/t3-delegation-transport.md and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.
 - An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
@@ -213,7 +213,7 @@ If the project contains an `AGENTS.md`, read it early in the workflow and observ
 
 This skill is **inherently tracker-bound**: it always works against the resolved tracker target, and the local/remote switch is **not** evaluated. Resolve the target per "Tracker target" in the following building block. On the forge target it uses the provider-neutral remote helper, its probe/dry-run/apply envelope, and its structured error cases; on an external target the connection, capability, and write rules of the loaded `tracker-target` contract apply, including its fail-closed abort before the first write.
 
-**Hidden mode stops this skill.** When the configuration resolves `visibility: hidden` (the main checkout's local configuration, config locator step 0), stop before any tracker access or write — no probe, label migration, comment, label, or child issue — with one message: hidden mode is active, it pins the tracker to `local`, and this skill works only against a forge or external tracker. Planning from a pasted issue text stays available through `effective-flow plan <text>`.
+**Hidden mode stops this skill.** When the configuration resolves `visibility: hidden` (the main checkout's local configuration, config locator step 0), stop before any tracker access or write — no probe, label migration, comment, label, or child issue — with one message: hidden mode is active, it pins the tracker to `local`, and this skill works only against a forge or external tracker. To write a local plan from a single forge issue, use `effective-flow plan #<N>` (with the `#`); planning from a pasted issue text stays available through `effective-flow plan <text>`.
 
 ## Issue-tracker integration (remote mode)
 
@@ -267,7 +267,7 @@ Reading the Effective Flow configuration from the project setup ADR (including t
 
 At the start of the run, determine the effective mode in this order (the first matching rule wins):
 
-1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead.
+1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
 2. **Per-run wish of the user:** A **generic** wish for issue/tracker work ("as issues", "publish to the tracker") activates the **configured** target and never redirects a run to a different one; without a configured target it selects `remote`. Only a wish that explicitly names the forge (GitHub, Forgejo, `origin`) selects `remote`, and only a wish that explicitly names the configured external tool selects `external`. If the user explicitly requests local work ("local", "without issues", "report only"), `local` is active — that stays the escape hatch on every target.
 3. **Config:** otherwise `tracker.mode` from the Effective Flow configuration (project setup ADR) applies.
 4. **First-invocation query:** If `tracker.mode` is not set in the config and neither argument nor per-run wish delivers a signal, run the first-invocation query below.
@@ -297,10 +297,6 @@ The complete external contract — connection discovery with its fail-closed rul
 
 **Load on demand:** Read `shared/tracker-target.md`, when the resolved tracker target is `external`.
 
-**Load on demand:** Read `shared/session-title.md`, when the run's subject is fixed and whether a session title is due must be decided.
-
-**Load on demand:** Read `shared/session-rename.md`, when the run's subject is fixed and a session title is about to be applied or emitted.
-
 **Load on demand:** Read `shared/plan-contract.md`, when the canonical planning comment's compact outcome checkpoint is written or reviewed, or its plan-review section is written.
 
 **Load on demand:** Read `shared/outcome-continuation.md`, when issue planning continues an existing outcome, prior continuation history is unknown, or the proposed approach/decomposition materially expands.
@@ -315,7 +311,7 @@ it. Begin every Effective Flow comment with the stable marker
 `<!-- effective-flow-plan-issues -->`. The English structure is shown below. The complete German
 form uses `Planung abgeschlossen`, `Empfohlener Workflow`, `Anforderung`,
 `Akzeptanzkriterien`, `Betroffene Bereiche/Dateien`, `Randfälle`, `Standard-Workflow-Abgleich`,
-and `Annahmen`. Workflow values, paths, checklist syntax, and the HTML marker remain stable.
+`Neue Pflichtabhängigkeiten`, and `Annahmen`. Workflow values, paths, checklist syntax, and the HTML marker remain stable.
 
 ```markdown
 <!-- effective-flow-plan-issues -->
@@ -340,6 +336,9 @@ and `Annahmen`. Workflow values, paths, checklist syntax, and the HTML marker re
 
 ### Standard workflow fit
 - [criterion and its outcome per `standard-workflow-fit`]
+
+### New required dependencies
+- [dependency and its four fields per `new-required-dependency`]
 
 ### Assumptions
 - [deliberately documented remaining point]
@@ -388,7 +387,8 @@ The complete German form additionally uses `Plan-Review`, `Ergebnis`, `Freigegeb
 `Überarbeitung nötig`, `Zusammenfassung`, `Befunde`, `Offene Punkte`, and
 `Keine offenen Punkte.`. Preserve one complete language throughout the comment. An older comment
 without review/open-point sections remains readable; the next baseline update adds both sections.
-`Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies.
+`Standard workflow fit` is written only when the `standard-workflow-fit` trigger applies, and
+`New required dependencies` only when the `new-required-dependency` trigger applies.
 The `Proposed decomposition` section is optional and is omitted when no split is proposed. Its
 versioned boundaries, safely encoded full records, and exact visible child rendering are stable
 machine data. Build the complete section through `decomposition-records-build`, supplying
@@ -687,6 +687,10 @@ Under `planning-batch`, steps 1, 2 and 3 are its gap, validation and internal re
 
 Under it, an undecided material addition is recorded as excluded under `Standard workflow fit`, never an open point.
 
+**Load on demand:** Read `shared/new-required-dependency.md`, when the current plan makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one.
+
+Under it, an undecided new required dependency is a blocking open point. Re-check the trigger on each batch answer and in the ladder re-judgment.
+
 2. Incorporate directly resolvable gaps into the specification and defer decision-requiring ones
    per `planning-batch`. Normalize the validation judgment from `effective-flow plan` Phase 5: concrete
    scope and file references, measurable acceptance criteria, sufficient verified context, explicit
@@ -698,6 +702,8 @@ Under it, an undecided material addition is recorded as excluded under `Standard
    findings join the batch.
 
 **Load on demand:** Read `shared/standard-workflow-fit.md`, when the requirement adopts a tool or service that prescribes its own workflow, or replaces an established workflow.
+
+**Load on demand:** Read `shared/new-required-dependency.md`, when the current plan makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one.
 
 Then run the batch round and its ladder for this issue only, per `planning-batch`, with no tracker
 write before Phase 4; unanswered points and "Decide later" become open points that feed step 6.

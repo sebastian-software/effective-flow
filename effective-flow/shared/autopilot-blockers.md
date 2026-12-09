@@ -57,7 +57,8 @@ plan pull request number. `blocked` or a failed update publishes nothing; close 
 
 Every other blocker on a plan source, or on the plan-on-base path of an issue source, publishes the
 reviewed plan with its blockers as a plan-only **draft** pull request. `plan-publication` is not
-used and stays unchanged.
+used and stays unchanged. In hidden mode this path never runs: take the "Local blocker close" of
+`autopilot-hidden-mode` instead.
 
 1. **Appendix first.** Make the literal `autopilot.mjs pr-appendix` call with `{cwd, runId}`.
    Only `rendered` continues; `blocked` and `withheld` publish nothing.

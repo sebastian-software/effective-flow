@@ -222,6 +222,7 @@ backstop for one that carries open points.
 | open-plans    | no open plan, status-unclear plan                                               | effective-flow plan <status-unclear plan>          | —                                                          |
 | plan-issue    | released                                                                        | effective-flow apply #<issue>                      | effective-flow plan-issue <issue>                               |
 | plan-issue    | retained for planning                                                           | effective-flow plan-issue <issue>                  | —                                                          |
+| capture       | created issue in hidden mode                                                    | effective-flow plan #<N>                           | —                                                          |
 | capture       | created issue                                                                   | effective-flow triage #<N>                         | effective-flow plan-issue #<N>                                  |
 | triage        | implement verdict                                                               | effective-flow plan-issue #<issue>                 | effective-flow apply #<issue>                                   |
 | triage        | needs-work verdict, questions to the author or maintainer open                  | effective-flow triage #<issue>                     | effective-flow triage --untriaged                               |

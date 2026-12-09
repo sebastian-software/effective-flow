@@ -7,6 +7,8 @@
 // consumer is one provider adapter belongs to that adapter instead, which is what keeps this file
 // from growing into a second core.
 
+import path from 'node:path';
+
 // The `collaborator-permission-read` levels that count as write access, Forgejo's `owner`
 // included. `issue-intake-core.mjs` and `autopilot-appendix-core.mjs` both decide with
 // `isWritePermission`. A frozen array rather than an exported Set, whose `add` would let any
@@ -529,6 +531,105 @@ export function checksWaitSettings(payload) {
   };
 }
 
+// `pr-wake-wait` runs as a host background command, and the helper cannot know the host's own
+// background maximum, so it owns one fixed ceiling below the documented 2-hour host bound: a longer
+// request is clamped, never rejected. Each poll makes several paginated reads, hence the longer
+// default interval than `pr-checks-wait`.
+export const WAKE_WAIT_MAX_MINUTES = 90;
+export const WAKE_WAIT_DEFAULT_MINUTES = DEFAULT_CHECKS_WAIT_MINUTES;
+export const WAKE_WAIT_DEFAULT_INTERVAL_SECONDS = 45;
+export const WAKE_RESULT_DIR = 'pr-wake';
+const WAKE_FINGERPRINT = /^[a-f0-9]{64}$/;
+// The result file name `<wait-id>.json`; `effective-flow-state-pr-wake-core.mjs` lists and prunes
+// the directory by the same pattern.
+export const WAKE_RESULT_NAME = /^([a-z0-9][a-z0-9-]{0,78})\.json$/;
+
+export function isWakeFingerprint(value) {
+  return typeof value === 'string' && WAKE_FINGERPRINT.test(value);
+}
+
+// The result file of a background wake: exactly `<runtime root>/.effective-flow/pr-wake/<id>.json`
+// as a normalized absolute path. Only the shape is checked here; `remote-tracker-core.mjs` proves
+// the runtime root and writes, reads and removes it through the runtime-state guard.
+export function wakeResultPath(value) {
+  const field = 'payload.resultPath';
+  requireString(value, field);
+  const name = path.basename(value);
+  const directory = path.dirname(value);
+  const stateDirectory = path.dirname(directory);
+  const match = WAKE_RESULT_NAME.exec(name);
+  if (
+    !path.isAbsolute(value) ||
+    path.normalize(value) !== value ||
+    match === null ||
+    path.basename(directory) !== WAKE_RESULT_DIR ||
+    path.basename(stateDirectory) !== '.effective-flow' ||
+    path.dirname(stateDirectory) === stateDirectory
+  ) {
+    fail(
+      'INVALID_PAYLOAD',
+      `${field} must name <runtime root>/.effective-flow/${WAKE_RESULT_DIR}/<wait-id>.json`,
+      { field },
+    );
+  }
+  return { resultPath: value, runtimeRoot: path.dirname(stateDirectory), waitId: match[1] };
+}
+
+// The settings of one `pr-wake-wait` call. Exactly one mode: `snapshotOnly: true` returns the
+// current fingerprint, otherwise `baseline` is a fingerprint returned earlier and the call waits
+// until a fresh one differs. The minimum interval is the positive-integer floor `checksWaitSettings`
+// enforces.
+export function wakeWaitSettings(payload = {}) {
+  requireObject(payload, 'payload');
+  if (payload.snapshotOnly !== undefined && typeof payload.snapshotOnly !== 'boolean') {
+    fail('INVALID_PAYLOAD', 'payload.snapshotOnly must be a boolean', {
+      field: 'payload.snapshotOnly',
+    });
+  }
+  const snapshotOnly = payload.snapshotOnly === true;
+  if (payload.baseline !== undefined) {
+    if (typeof payload.baseline !== 'string' || !WAKE_FINGERPRINT.test(payload.baseline)) {
+      fail('INVALID_PAYLOAD', 'payload.baseline must be a fingerprint pr-wake-wait returned', {
+        field: 'payload.baseline',
+      });
+    }
+    if (snapshotOnly) {
+      fail('INVALID_PAYLOAD', 'payload.baseline and payload.snapshotOnly exclude each other', {
+        field: 'payload.baseline',
+      });
+    }
+  } else if (!snapshotOnly) {
+    fail('INVALID_PAYLOAD', 'pr-wake-wait requires payload.baseline or payload.snapshotOnly', {
+      field: 'payload.baseline',
+    });
+  }
+  const requestedMinutes = payloadInteger(
+    payload.timeoutMinutes ?? WAKE_WAIT_DEFAULT_MINUTES,
+    'payload.timeoutMinutes',
+  );
+  const timeoutMinutes = Math.min(requestedMinutes, WAKE_WAIT_MAX_MINUTES);
+  const intervalSeconds = payloadInteger(
+    payload.intervalSeconds ?? WAKE_WAIT_DEFAULT_INTERVAL_SECONDS,
+    'payload.intervalSeconds',
+  );
+  if (intervalSeconds > WAKE_WAIT_MAX_MINUTES * 60) {
+    fail('INVALID_PAYLOAD', 'payload.intervalSeconds exceeds the wake-wait ceiling', {
+      field: 'payload.intervalSeconds',
+      value: intervalSeconds,
+      maximum: WAKE_WAIT_MAX_MINUTES * 60,
+    });
+  }
+  return {
+    snapshotOnly,
+    ...(payload.baseline === undefined ? {} : { baseline: payload.baseline }),
+    timeoutMinutes,
+    timeoutMs: timeoutMinutes * 60_000,
+    clamped: requestedMinutes > timeoutMinutes,
+    intervalSeconds,
+    ...(payload.resultPath === undefined ? {} : wakeResultPath(payload.resultPath)),
+  };
+}
+
 export function mergeMethod(payload) {
   const method = requireString(payload.method ?? payload.mergeMethod, 'payload.method')
     .trim()
@@ -715,3 +816,37 @@ export function forgejoPullListEndpoint(input, repository) {
   const query = new URLSearchParams({ state: input.state ?? 'open' });
   return `repos/${repository.owner}/${repository.repository}/pulls?${query}`;
 }
+
+// ---- Remote repository content reads ------------------------------------------------------------
+//
+// `repository-base-read`, `repository-paths-check` and `repository-forge-language-read` address a
+// repository the caller names explicitly, at a commit it names by OID. Both provider adapters build
+// their URLs from the two helpers below, so a path reaches either forge only percent-encoded per
+// segment and an OID only as a full hexadecimal object name.
+
+// The per-read bound of every repository content request: one bounded JSON read, not a wait.
+export const REPOSITORY_READ_TIMEOUT_MS = 60_000;
+
+// A full SHA-1 or SHA-256 object name in lowercase.
+export const COMMIT_OID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// A full SHA-1 or SHA-256 object name, normalized to lowercase.
+export function requireCommitOid(value, field = 'oid') {
+  const oid = requireString(value, field).trim().toLowerCase();
+  if (!COMMIT_OID_PATTERN.test(oid)) {
+    fail('INVALID_PAYLOAD', `${field} must be a full 40- or 64-character hexadecimal OID`, {
+      field,
+    });
+  }
+  return oid;
+}
+
+// A repository-relative path as URL path segments. The callers validate the path first; encoding
+// each segment keeps `/` as the only separator that reaches the forge.
+export function encodeRepositoryPath(path) {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+// The one project-setup ADR location `repository-forge-language-read` reads remotely; the local
+// resolver's marker and directory search is deliberately not mirrored.
+export const FORGE_LANGUAGE_ADR_PATH = 'docs/adr/effective-flow-project-setup.md';

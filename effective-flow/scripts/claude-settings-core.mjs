@@ -4,12 +4,13 @@
 // neither of those imports the other. This module reads only and imports no script but the
 // dependency-free `runtime-file-primitives.mjs`.
 //
-// One rule shape per allowlisted operation of four JSON helpers (see RULE_ENTRIES):
+// One rule shape per allowlisted operation of five JSON helpers (see RULE_ENTRIES):
 //
 //   Bash(node <skillRoot>/scripts/effective-flow-state.mjs <group> <operation> *)
 //   Bash(node <skillRoot>/scripts/config-resolve.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/remote-tracker.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/conflict-validation.mjs <operation> *)
+//   Bash(node <skillRoot>/scripts/tool-name-suggest.mjs <operation> *)
 //
 // `<skillRoot>` is the loaded skill's directory in its symlinked install form. The trailing `*`
 // admits the here-string; each helper itself rejects any argv beyond its operation tokens, and
@@ -26,14 +27,16 @@ export const HELPER_RELATIVE_PATH = 'scripts/effective-flow-state.mjs';
 export const CONFIG_RESOLVE_RELATIVE_PATH = 'scripts/config-resolve.mjs';
 export const REMOTE_TRACKER_RELATIVE_PATH = 'scripts/remote-tracker.mjs';
 export const CONFLICT_VALIDATION_RELATIVE_PATH = 'scripts/conflict-validation.mjs';
+export const TOOL_NAME_SUGGEST_RELATIVE_PATH = 'scripts/tool-name-suggest.mjs';
 export const SETTINGS_RELATIVE_PATH = '.claude/settings.local.json';
 
-// The four helpers an allow rule may name, by script name.
+// The five helpers an allow rule may name, by script name.
 export const RULE_SCRIPTS = Object.freeze({
   'effective-flow-state': HELPER_RELATIVE_PATH,
   'config-resolve': CONFIG_RESOLVE_RELATIVE_PATH,
   'remote-tracker': REMOTE_TRACKER_RELATIVE_PATH,
   'conflict-validation': CONFLICT_VALIDATION_RELATIVE_PATH,
+  'tool-name-suggest': TOOL_NAME_SUGGEST_RELATIVE_PATH,
 });
 export const RULE_SCRIPT_NAMES = Object.freeze(Object.keys(RULE_SCRIPTS));
 
@@ -127,12 +130,15 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'command-run release',
   'command-run show',
   'command-run list',
+  // `pr-wake list` only reads the background wake result files below `.effective-flow/pr-wake/` and
+  // the wisdom files that name them (see `effective-flow-state-pr-wake-core.mjs`).
+  'pr-wake list',
 ]);
 // The runtime-state helper operations that never get a rule: destructive (`lock break`, the
 // worktree and branch removal of `worktree remove`, the confirmed removals of `cleanup apply`, the
 // removal of other runs' presence markers by `presence prune`, the removal of other runs' planning
 // claims by `planning-claim prune`, the removal of other runs' command-run records and logs by
-// `command-run prune`) or the writer of the rules itself. A rule that would also admit
+// `command-run prune`, the removal of orphaned wake result files by `pr-wake prune`) or the writer of the rules itself. A rule that would also admit
 // one of them is widened.
 export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'lock break',
@@ -142,6 +148,7 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'presence prune',
   'planning-claim prune',
   'command-run prune',
+  'pr-wake prune',
 ]);
 
 // Every `config-resolve.mjs` operation reads only: `resolve`, and `no-ci-policy`,
@@ -165,19 +172,29 @@ export const CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS = Object.freeze([
   'quick-marker-scan',
 ]);
 
+// The router's typo helper has one operation, `suggest`, a pure computation over its input and the
+// generated tool-name list beside it.
+export const TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS = Object.freeze(['suggest']);
+
 // The `remote-tracker.mjs` operations that get one allow rule each: the forge reads, the pure local
 // computations, `thread-ledger-lookup`, a local read of runtime state, `merge-proof-local`, a
 // local Git read whose merged objects land only in a temporary private object directory, and
 // `plan-closeout-check`, a local Git read of the merge-base diff and plan blobs. Never a
 // forge mutation. The `pr-acceptance-sources` operation writes a private runtime snapshot under
-// `.effective-flow/`. A remote-tracker read may also remove only the input file named by its own
-// guarded `{inputFile}` call below `.effective-flow/remote-tracker/inputs/`.
+// `.effective-flow/`, and `pr-wake-wait` its own no-clobber result file below
+// `.effective-flow/pr-wake/`, which only the local `pr-wake-result` removes again: the one file its
+// call names, through the runtime-state guard, after its record matched the caller's wait. A
+// remote-tracker read may also remove only the input file named by its own guarded `{inputFile}`
+// call below `.effective-flow/remote-tracker/inputs/`.
 export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'repository-resolve',
   'probe',
   'viewer-read',
   'collaborator-permission-read',
   'repository-visibility-read',
+  'repository-base-read',
+  'repository-paths-check',
+  'repository-forge-language-read',
   'label-list',
   'issue-read',
   'issue-state-wait',
@@ -196,6 +213,7 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-status-read',
   'pr-required-policy-read',
   'pr-checks-wait',
+  'pr-wake-wait',
   'pr-draft-classify',
   'review-threads-read',
   'remote-parse',
@@ -226,6 +244,7 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'issue-lifecycle-receipt-build',
   'issue-lifecycle-receipt-parse',
   'thread-ledger-lookup',
+  'pr-wake-result',
   'merge-proof-local',
   'plan-closeout-check',
 ]);
@@ -263,6 +282,7 @@ export const ALLOWLISTED_BY_SCRIPT = Object.freeze({
   'config-resolve': CONFIG_RESOLVE_ALLOWLISTED_OPERATIONS,
   'remote-tracker': REMOTE_TRACKER_READ_OPERATIONS,
   'conflict-validation': CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS,
+  'tool-name-suggest': TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
 });
 
 // Every rule `harness allow-rules` writes, in write order: `{ script, operation }`.
@@ -287,6 +307,7 @@ const NEVER_ADMITTED_CALLS = Object.freeze({
       : [`${operation} --apply <<< '{}'`, `${operation} --apply <<'EOF'`],
   ),
   'conflict-validation': [],
+  'tool-name-suggest': [],
 });
 
 export const MAX_SETTINGS_BYTES = 1024 * 1024;
@@ -310,6 +331,9 @@ const RULE_PATTERNS = Object.freeze({
   ),
   'conflict-validation': new RegExp(
     `^Bash\\(node ${ROOT_GROUP}/scripts/conflict-validation\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
+  ),
+  'tool-name-suggest': new RegExp(
+    `^Bash\\(node ${ROOT_GROUP}/scripts/tool-name-suggest\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
   ),
 });
 // A rule naming one of the helper files in any other form than its exact shape is widened.
@@ -360,7 +384,7 @@ export function parseHelperRule(rule) {
 // null. The widened rules are warned about and never removed: the user may have chosen them.
 //   any-command        `Bash` or `Bash(*)`
 //   any-node-command   `Bash(node *)`, `Bash(node:*)` or another bare `node` prefix
-//   helper-wildcard    a rule naming one of the four helper files that is not of its exact shape,
+//   helper-wildcard    a rule naming one of the five helper files that is not of its exact shape,
 //                      or any pattern that matches a never-admitted call (NEVER_ADMITTED_CALLS) of
 //                      a helper beside one of `helperPaths`, such as
 //                      `Bash(node <skillRoot>/scripts/*)` or `Bash(node ~/.claude/skills/*)`

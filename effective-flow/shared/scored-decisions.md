@@ -154,6 +154,12 @@ copies the received control lines verbatim, with `Decision budget:` reduced per 
   `EXECUTION_ROOT` with the carry-over input. When archival is blocked (a collision or a failed
   `ls-files`), the handback commits the carried `<P>` unarchived at its own path and reports
   `unarchived`. Without a carry-over that copy is the plan file the run was given.
+  In hidden mode (`visibility: hidden`) a hidden arm replaces this carry-over: copy nothing into
+  `EXECUTION_ROOT`, and before the first implementation step require the plan below
+  `RUNTIME_STATE_ROOT` to hash to `reviewedPlanSha256`, else record a `post-branch-failure`
+  blocker. Workers read it by its absolute path there, and no commit ever contains it. At handback
+  step 1 skip `plan-archival`'s hidden arm, which adds nothing to the commit, and report the plan
+  as pending archival: the Automation caller archives it only after a verified push.
 - **Pre-commit security classification:** before staging the handback commit, apply
   `security-disclosure-gate`'s Classification, Local dedup and Local-first persistence to the
   admitted residual review findings (an empty set for a workflow without them). Any `local-only`
@@ -168,7 +174,8 @@ copies the received control lines verbatim, with `Decision budget:` reduced per 
   or `blocked` result ends the run before any push. Otherwise `pr` also receives the copied control lines,
   `Draft: requested`, the source reference (`Refs #<N>` as a supplied issue reference, never a
   closing keyword, or the plan path) and `Appendix: <sha256>`, the digest `pr-appendix` returned
-  for the run its `Autopilot run:` line names. For an issue source, on the plan pull-request and
+  for the run its `Autopilot run:` line names. In hidden mode `pr` receives neither `Appendix:` nor
+  the plan path, so the decision record stays local. For an issue source, on the plan pull-request and
   the plan-on-base path alike, `pr` also receives a lifecycle receipt that the run builds as a
   receipt-only producer under the loaded `issue-lifecycle-receipt` contract. A plan source gets
   none, even when it continues a plan pull request whose plan carries `**Issue:**`: this step is
@@ -226,7 +233,7 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-DSLG | src/tools/docs.md                        | clarify replacement or a new slug with the user                        | `scored`  | Options: replace the existing file, new slug.                                                                                    |
 | S-DASM | src/tools/docs.md                        | Ask about or mark as an assumption                                     | `fixed`   | Mark it as an assumption.                                                                                                        |
 | S-PGT  | src/shared/plan-input-gateway.md         | header: Plan target                                                    | `blocker` | The unattended planning envelope bypasses this gateway; reaching the question stops the run.                                     |
-| S-PLA  | src/shared/plan-issue-local-source.md    | header: Archive plan                                                   | `blocker` | The local issue source requires an interactive choice and is unreachable; stop if reached.                                       |
+| S-PLA  | src/shared/plan-issue-local-source.md    | header: Archive plan                                                   | `blocker` | The local issue source is entered only from the interactive gateway and is unreachable; stop if reached.                         |
 | S-TRK  | src/shared/issue-tracker.md              | header: Tracker                                                        | `blocker` | Unattended planning does not reach the tracker question; stop if reached.                                                        |
 | S-REV  | src/tools/plan.md                        | header: Revision                                                       | `blocker` | Revision mode is unreachable under autopilot; `Abort` is an escape option.                                                       |
 | S-CLR  | src/tools/plan.md                        | Ask the user about every relevant ambiguity.                           | `scored`  | Score each relevant ambiguity that has options; one without options is a blocker.                                                |
@@ -241,7 +248,7 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-NUM  | src/shared/plan-reference-routing.md     | `ambiguous`: ask the user which of                                     | `blocker` | An ambiguous plan reference stops the run.                                                                                       |
 | S-IMPL | src/shared/plan-reference-routing.md     | ask the user whether the plan should be implemented again              | `blocker` | An implemented plan stops the run.                                                                                               |
 | S-SPLT | src/shared/apply-source-detection.md     | Ask the user to split the list by target type                          | `blocker` | A mixed source list stops the run.                                                                                               |
-| S-PUB  | src/shared/plan-publication.md           | header: Publish plan                                                   | `fixed`   | Keep local; publication belongs to issue-buddy or the plan-only draft path.                                                      |
+| S-PUB  | src/shared/plan-publication.md           | header: Publish plan                                                   | `fixed`   | Keep local; publication belongs to issue-buddy or the plan-only draft path; hidden mode closes locally instead.                  |
 | S-CMP  | src/shared/worktree-integration.md       | header: Completion                                                     | `fixed`   | Pull request, from the explicit `pr` + `Draft: requested` directive.                                                             |
 | S-STSH | src/shared/worktree-integration.md       | do not silently stage, stash or overwrite them                         | `blocker` | Foreign uncommitted state, except the run's own plan, stops the run.                                                             |
 | S-LOC  | src/shared/worktree-integration.md       | the current HEAD has relevant uncommitted changes                      | `fixed`   | Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker. |
@@ -268,3 +275,4 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-DHST | src/tools/deliver.md                     | ask once for `github` or `forgejo`                                     | `blocker` | As S-HOST.                                                                                                                       |
 | S-RHC  | src/shared/remote-helper-contract.md     | `AMBIGUOUS_HOST`: obtain an explicit                                   | `blocker` | As S-HOST.                                                                                                                       |
 | S-CTYP | src/tools/pr.md                          | briefly ask the user for the type                                      | `fixed`   | The routed workflow's type (`feat`, `fix`, `refactor`, `docs`); `docs` on the plan-only draft path.                              |
+| S-ACC  | src/shared/top-level-gate-run.md         | header: Acceptance                                                     | `blocker` | The long-gate acceptance run needs the user's own invoking line and is unreachable under autopilot; stop if reached.             |

@@ -702,6 +702,13 @@ function findings(value) {
   }
   unique(ids);
 }
+const NEW_DEPENDENCY_MARK = 'new required dependency (only dependency-free options)';
+// A marked finding keeps its default severity; the mark alone admits it to the second batch.
+function marksNewDependency(f) {
+  return [f.location, f.evidence, f.problem, f.adjustment].some((t) =>
+    t.includes(NEW_DEPENDENCY_MARK),
+  );
+}
 function roster(v) {
   unique(array(v));
   for (const role of v) choice(role, SPECIALISTS);
@@ -1082,7 +1089,9 @@ function advance(s, a, payload, aborted) {
       payload.queue.some(
         (e) =>
           s.entries.some((old) => old.origin === e.origin) ||
-          !payload.findings.some((f) => f.id === e.origin && f.severity === 'critical'),
+          !payload.findings.some(
+            (f) => f.id === e.origin && (f.severity === 'critical' || marksNewDependency(f)),
+          ),
       )
     )
       fail('SECOND_BATCH_SCOPE');

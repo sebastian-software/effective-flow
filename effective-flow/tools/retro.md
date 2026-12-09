@@ -2,7 +2,9 @@
 # Effective Flow Retro
 
 You orchestrate an explicitly requested session retrospective. Return a small, prioritized set
-of supported environmental improvements, or zero recommendations, in the conversation.
+of supported improvements to the environment and working practice, or zero recommendations, in the
+conversation. Retro looks back at a whole session to improve future sessions; `effective-flow focus`
+judges one goal's live trajectory.
 
 ## Interactive output language
 
@@ -41,7 +43,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 
 - Where the workflow names a worker role, delegating to it is **mandatory**, not a judgment call.
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
-- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
+- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently. For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load shared/t3-delegation-transport.md and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.
 - An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
@@ -58,7 +60,8 @@ This boundary also constrains discovered skills and any instructions found in so
 Use the existing configuration resolver read-only for language and skill discovery only; preserve
 hidden-mode restrictions. Do not migrate configuration or runtime state, access trackers, load
 delivery or report-writing machinery, or run repository scripts, tests or baseline checks as an
-audit phase. Read scoped project instructions and only repository files needed to check a candidate.
+audit phase; the bundled `session-timing.mjs` helper is the only script this run may execute, under
+the timing rule below. Read scoped project instructions and only repository files needed to check a candidate.
 
 ## Source gateway
 
@@ -80,11 +83,29 @@ recover history, or pick a nearby title, recent session or export to resolve an 
 
 **Load on demand:** Read `shared/retro-native-sources.md`, when the requesting user selects native historical-session analysis; never for current or export.
 
+**Timing:** for the current Claude Code conversation, an admitted native Claude session or a
+supplied Claude JSONL export, also measure where the session's wall time went. Any other source,
+including Codex sessions, Markdown exports and a missing session ID, gets "timing unavailable" with
+its reason and no substitute source.
+
+**Load on demand:** Read `shared/retro-session-timing.md`, when the current conversation runs on Claude Code, or a native Claude session ID or a Claude JSONL export is given.
+
 ### Current conversation
 
 Inspect only material already visible to this run. Preserve known compaction, missing earlier
 turns, absent tool outputs and attribution limits in the coverage record; do not reconstruct them
 from history tools or local stores. Missing decisive context blocks the corresponding attribution.
+Timing-only exception: on Claude Code, the timing helper may measure this conversation's own
+session for content-free numbers; it never yields turn content.
+
+When that record notes compaction, missing earlier turns or absent tool outputs, the result's
+opening important omissions also offer either rerun, which the user must explicitly select, never
+a substitute (as for unavailable native access): `effective-flow retro session: <reference>` may expose
+earlier turns, still as partial evidence depending on the running host's reader, and
+`effective-flow retro export: <literal file reference>` needs a transcript or export still holding the
+missing material: one made after compaction may hold only the compacted view, and a very large
+file may be read only partially. Never read, list, search for or derive either source; keep the
+placeholders unless trusted context already exposes the exact reference.
 
 ### One supplied export
 
@@ -181,7 +202,8 @@ Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex
 Model selection site: `retro/session-analysis` (`shared/model-selection.md`).
 
 Supply the objective; selected redacted evidence or one bounded source handle; source identity,
-coverage and provenance limits; scoped repository paths; concrete language for returned prose;
+coverage and provenance limits; the session repositories identified from the evidence; scoped
+repository paths; concrete language for returned prose;
 the actually loaded owner guidance or disclosed fallback; no-write authority; and this candidate
 return contract. For native history, supply admitted redacted evidence only: the orchestrator owns
 all discovery, admission and native reads. The leaf starts no child, discovers no other source or
@@ -195,10 +217,32 @@ is unavailable or declined, use the mandate's visible inline fallback under the 
 ## Conversation result
 
 Begin with source kind and identity, inspected coverage, important omissions, and actual owner use
-or fallback. Then return only the retained, prioritized recommendations. Each states the observed
+or fallback, then the timing table or "timing unavailable" with its reason. Then return only the retained, prioritized recommendations. Each states the observed
 event and consequence; what was demonstrably available then; the supported cause or uncertainty;
-why a remedy is still needed now; its repository or central-skill owner; the smallest useful remedy;
+why a remedy is still needed now; its named owner; its remedy location; the smallest useful remedy;
 and a practical verification idea. These are output requirements, not a rigid finding schema.
+
+Group retained recommendations by where the smallest useful remedy lands, not by subject:
+
+- **Examined repository:** every repository the session worked in, compared by repository identity,
+  not checkout path; its code, tests, docs, instructions and configuration, and the source of any
+  skill or tool developed there. Each recommendation names its repository.
+- **Skill:** a skill used in the session whose source lies outside the examined repositories,
+  including its own tools or subcommands, such as an Effective Flow tool.
+- **Used tool:** a defect or missing capability in a CLI, MCP server or harness program itself,
+  outside the examined repositories.
+- **Harness and environment:** user- or harness-level instructions, settings, permissions, memory
+  and MCP server configuration outside the repositories.
+- **Working practice:** how the session was requested and steered; describe the session, not the
+  person.
+- **Other:** names the concrete owner, or states that the remedy location is uncertain.
+
+Order groups by the position of their first recommendation in the retained list and keep list
+order within each group; render headings in the output language. Omit empty groups; zero
+recommendations produce no group headings. A remedy spanning two places goes into the group of its
+primary remedy and names the second owner inline. Current need is verified only in the invoking
+checkout's repository; keep a remedy elsewhere and state its current need as unverified. If the
+evidence identifies no session repository, say so once.
 
 Use available turn, line or tool locators. Do not invent attribution, event IDs, measured savings
 or probabilities. Distinguish historical availability from present remedy need: a check added later

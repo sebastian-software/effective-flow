@@ -99,8 +99,11 @@ credible risk gets one bounded evidence/containment check and otherwise stops.
 
 ## `/effective-flow plan`
 
-**Purpose:** Acts as the planning gateway. Explicit issue references are handed to
-`/effective-flow plan-issue` unchanged; every other input creates an implementable, validated
+**Purpose:** Acts as the planning gateway. For a single forge issue reference outside hidden mode,
+it asks `Plan on the issue`, `Local plan file` or `Abort`; the first hands off to
+`/effective-flow plan-issue`. Multiple or external-tracker references are handed to `plan-issue`
+unchanged. In hidden mode, one forge issue reference writes a local plan directly from the issue,
+read-only, under the hidden plan directory. Every other input creates an implementable, validated
 implementation plan in `<plan.dir>/`, without generating code or changing existing implementation
 files. The local path clarifies open questions interactively with the user until a solid basis
 exists, and recommends the appropriate implementation workflow (feature, bugfix, refactoring, or
@@ -117,9 +120,9 @@ acceptance criteria, or architecture decisions are not yet settled.
 /effective-flow plan https://github.com/acme/product/issues/123
 ```
 
-The first call starts local planning. The other two calls hand the original reference to
-`plan-issue`; `plan` does not inspect or change tracker state itself. Natural-language requirements
-remain local planning input. A bare four-digit value such as `1234` retains precedence as a legacy
+The first call starts local planning. The other two calls ask the question above, or in hidden mode
+write the local plan without asking; `plan` itself never changes tracker state or labels. Natural-language
+requirements remain local planning input. A bare four-digit value such as `1234` retains precedence as a legacy
 plan reference; use `#1234` or an issue URL for a four-digit issue.
 
 **Input/output:** Natural-language input produces
@@ -156,6 +159,15 @@ second round. Unanswered points and "Decide later" stay open points with a re-en
 undecided critical point stays a blocking open point: the plan is still written, but marked
 `Revision required`, and the deep review is not offered. Unattended runs ask nothing: every
 collected point becomes a blocking open point.
+
+**New required dependencies:** When the plan's approach makes a tool, runtime or service newly
+required to run an existing check, build, test or documented workflow, the plan gains an optional
+`### New required dependencies` subsection (German `### Neue Pflichtabhängigkeiten`) that records the
+affected check, what the dependency enables, the dependency-free alternative and your decision. You
+decide in the decision round; a dependency left undecided stays a blocking open point. Unattended runs
+ask nothing and choose only dependency-free alternatives; when none exists, they stop with a blocking
+open point. `plan-issue` writes the same subsection into its planning comment, and the deep review
+reports a missing subsection or an undecided dependency.
 
 **Post-merge criteria:** An acceptance criterion that can only be verified after the merge starts
 with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`). `build`, `fix` and
@@ -226,6 +238,15 @@ an implementing run republishes after its own question; public certificates are 
 Lower-confidence findings — credential assignments and absolute local paths — go into the question.
 A scan that fails to run or to answer also makes publication unavailable. Each finding is named by
 its class, field and line, never by the matched value, and "no findings" is stated explicitly.
+Before the question, an interactive `plan` formats the plan with the project's configured Markdown
+formatter. Your project and host instructions choose the formatter and how it runs; when no usable
+environment exists and exactly one documented setup path does, `plan` sets the tooling up itself,
+within 10 minutes for setup and 2 minutes for the formatter, and never through a tracked file,
+lockfile or configuration. If formatting cannot run, the blocker is shown and the question ends
+with `Formatting outstanding: <blocker>`, so answering **Publish** is your explicit decision to
+publish the plan unformatted. If the run changes any other file unexpectedly, `plan` stops and
+publishes nothing.
+
 Answering **Publish** acknowledges every listed lower-confidence finding; **Keep local**, or no
 answer, publishes nothing.
 

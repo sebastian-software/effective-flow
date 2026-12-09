@@ -11,11 +11,14 @@
 
 import {
   FORGEJO_PAGE_LIMIT,
+  FORGE_LANGUAGE_ADR_PATH,
   ISSUE_STATE_READ_TIMEOUT_MS,
+  REPOSITORY_READ_TIMEOUT_MS,
   assertNoIssueCloseStateOverride,
   assertPublishable,
   buildThreadReplyBody,
   checksWaitSettings,
+  encodeRepositoryPath,
   expectedHeadSha,
   fail,
   forgejoIssueListEndpoint,
@@ -32,10 +35,12 @@ import {
   publishedText,
   publishedTitle,
   publishingVisibility,
+  requireCommitOid,
   requireNumber,
   requireString,
   resolveVisibility,
   teaApiReadPlan,
+  wakeWaitSettings,
 } from './remote-tracker-shared-core.mjs';
 
 // Forgejo's default work-in-progress prefixes, which make a pull request a draft (see
@@ -112,6 +117,43 @@ function threadIdNumber(value) {
     fail('INVALID_PAYLOAD', 'threadId must be a positive integer', { field: 'threadId', value });
   }
   return payloadInteger(value, 'threadId');
+}
+
+// The steps of the three repository content reads (`repository-base-read`,
+// `repository-paths-check`, `repository-forge-language-read`), each a bounded raw-API read (Class A)
+// on the `tea api --include` transport. `executeOperation` in `remote-tracker-core.mjs` runs them in
+// order; `buildForgejoCommandPlan` answers each operation with its first step as the preview.
+export function buildForgejoRepositoryReadPlan(step, repository, params = {}) {
+  const base = `repos/${repository.owner}/${repository.repository}`;
+  const read = (endpoint) => ({
+    ...teaApiReadPlan(repository, endpoint),
+    timeoutMs: REPOSITORY_READ_TIMEOUT_MS,
+  });
+  switch (step) {
+    case 'repository':
+      return read(base);
+    // The branch route takes a name containing `/` as further path segments.
+    case 'branch-head':
+      return read(
+        `${base}/branches/${encodeRepositoryPath(requireString(params.branch, 'branch'))}`,
+      );
+    // Forgejo pages a recursive tree and states `truncated: true` while entries remain beyond the
+    // page, which is the per-path fallback's trigger; no second page is read.
+    case 'tree':
+      return read(
+        `${base}/git/trees/${requireCommitOid(params.oid)}?${new URLSearchParams({ recursive: 'true', page: '1', per_page: '1000' })}`,
+      );
+    case 'content':
+      return read(
+        `${base}/contents/${encodeRepositoryPath(requireString(params.path, 'path'))}?${new URLSearchParams({ ref: requireCommitOid(params.oid) })}`,
+      );
+    case 'issue-titles':
+      return read(
+        `${base}/issues?${new URLSearchParams({ state: 'all', type: 'issues', limit: '30', page: '1' })}`,
+      );
+    default:
+      fail('INVALID_PAYLOAD', `unknown repository read step: ${step}`);
+  }
 }
 
 export function buildForgejoCommandPlan(operation, input, repository) {
@@ -555,6 +597,16 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // `remote-tracker-core.mjs` before it reports `public`.
     case 'repository-visibility-read':
       return teaApiReadPlan(repository, `repos/${owner}/${repo}`);
+    // Step 1 of each repository content read; see `buildForgejoRepositoryReadPlan`.
+    case 'repository-base-read':
+      return buildForgejoRepositoryReadPlan('repository', repository);
+    case 'repository-paths-check':
+      return buildForgejoRepositoryReadPlan('tree', repository, { oid: input.oid });
+    case 'repository-forge-language-read':
+      return buildForgejoRepositoryReadPlan('content', repository, {
+        oid: input.oid,
+        path: FORGE_LANGUAGE_ADR_PATH,
+      });
     case 'viewer-read':
       return mutationPlan('tea', ['api', 'user', '--include', '--login', repository.login ?? host]);
     // Class A: raw API JSON (`modules/structs.RepoCollaboratorPermission`), whose `permission` and
@@ -684,6 +736,11 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // until execution.
     case 'pr-checks-wait':
       checksWaitSettings(payload);
+      return teaApiReadPlan(repository, apiEndpoint(`pulls/${prNumber(input)}`));
+    // The same raw-API pull read starts a wake-wait poll; the status, review and comment reads
+    // follow in `remote-tracker-core.mjs`, addressed by what this read returns.
+    case 'pr-wake-wait':
+      wakeWaitSettings(payload);
       return teaApiReadPlan(repository, apiEndpoint(`pulls/${prNumber(input)}`));
     case 'review-create':
       fail('UNSUPPORTED_CAPABILITY', `installed tea adapter does not safely support ${operation}`, {

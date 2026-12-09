@@ -210,9 +210,16 @@ argument type; report which target the argument selected.
    plan reference, never an issue reference. If issue classification outside hidden mode encounters
    an invalid `tracker.mode`, name the key and stop rather than guessing the reference kind.
 3. If Stage A returns `issue-reference`, ask below only for exactly one parsed forge reference
-   outside hidden mode. A forge reference forces `remote` for the run regardless of configured
-   tracker mode; hidden mode still cannot access the tracker. Do not inspect tracker state, check
-   claims, create or migrate a plan file, or perform any other write before the answer or handoff.
+   outside hidden mode; there a forge reference forces `remote` for the run regardless of
+   configured tracker mode. In hidden mode, only after Stage A returned `issue-reference` or
+   `ambiguous`, parse the complete argument with the local helper operation `reference-parse`
+   (`cwd: RUNTIME_STATE_ROOT`, `expectedKind: "issue"`); a bare four-digit value without `#` or URL
+   never enters this arm and goes to step 4, as step 2 requires. Exactly one forge issue returns the
+   gateway-only result `issue` with its number and its parsed repository, if any, to
+   `effective-flow plan`, with no question and no handoff; several forge references hand off below; a
+   parse failure or a non-issue result goes to step 4. The target stays `local`; only the read-only forge read of `issue-tracker` rule 1 is
+   allowed. Do not inspect tracker state, check claims, create or migrate a plan file, or perform
+   any other write before the answer, the hidden-mode return or the handoff.
 
 If Stage A returned exactly one forge issue reference and hidden mode is not active: Ask the user: **Plan on the issue itself or write a local plan file based on it?**
 Before asking, score each option except "Abort" for this context: start its description with "n/10 – <short reason>; " before the original text (1–2 not recommended, 3–4 weak, 5–6 viable with trade-offs, 7–8 good fit, 9–10 clearly right; a 9–10 names its edge over the next-best option unless the two are tied; equal fit gets equal scores); keep the listed options in order, leave labels unchanged except for chat-language translation, and add neither a "(Recommended)" marker nor a translated equivalent.
@@ -222,14 +229,14 @@ Before asking, score each option except "Abort" for this context: start its desc
 
 `Abort` or no answer ends the run unchanged. `Local plan file` returns the gateway-only result
 `issue` with the parsed positive forge issue number to `effective-flow plan`. Otherwise —
-`Plan on the issue`, hidden mode, multiple references or an external reference — delegate to
+`Plan on the issue`, multiple references or an external reference — delegate to
 `effective-flow plan-issue` with the complete original argument unchanged and end the local
 `effective-flow plan` workflow immediately. On that handoff `plan-issue` owns all fresh tracker reads;
 any native-child decision uses `issue-sub-issues-read` or the external connection's proven
 equivalent, never Stage A or a checklist inference.
 
-4. For `none`, `plan`, `review-report`, or `ambiguous`, do not infer an issue. Return the complete
-   argument to the existing local planning workflow. Natural-language requirement text therefore
-   retains the existing local-plan behavior.
+4. For `none`, `plan`, `review-report`, or `ambiguous`, do not infer an issue beyond the hidden-mode
+   arm of step 3. Return the complete argument to the existing local planning workflow.
+   Natural-language requirement text therefore retains the existing local-plan behavior.
 
 The non-returning issue-reference handoff transfers the current overview to plan-issue; same-session routing integrates directly. Eligible cross-agent context follows `shared/subagent-progress.md`, never issue text or an invented recipient; retain source association and the gateway's no-write boundary.

@@ -5,7 +5,8 @@ You are the Automation orchestrator that takes one source to a **draft** pull re
 asking the user a single question. This tool is the only member of the Automation catalog group;
 its authority and guardrails are `docs/adr/automation-tool-category.md`: draft pull request only,
 never ready for review, never a merge, Issue Buddy's trust model, every close decision and blocker
-documented in the pull request, nothing pushed on a public security blocker, and no AI attribution.
+documented in the pull request (in hidden mode in the local run record instead), nothing pushed on a
+public security blocker, and no AI attribution.
 The reviewed draft replaces the interactive question as the quality gate.
 
 Autopilot owns orchestration only. Issue Buddy plans an issue, `tools/plan-review.md` reviews a
@@ -13,7 +14,8 @@ plan, the plan's recommended workflow implements, and `effective-flow pr` delive
 nothing, reviews nothing and never edits product files itself. Its own writes are the run ledger
 and the issue's planning claim through `autopilot.mjs`, the run-owned worktree of an issue source
 that holds its plan, the gated `plan-copy-restore` of a plan source's reviewed copy, the
-delivery base's one merge commit, and the plan-only draft path.
+delivery base's one merge commit, the plan-only draft path, and in hidden mode the deferred plan
+archival.
 
 **Never ask.** Call no user-input tool and emit no prose question at any point. A condition that
 would need the user is a preflight stop before `run-init`, or after it a recorded blocker.
@@ -78,7 +80,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 
 - Where the workflow names a worker role, delegating to it is **mandatory**, not a judgment call.
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
-- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
+- Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently. For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load shared/t3-delegation-transport.md and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.
 - An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
@@ -249,6 +251,8 @@ worktree may already be withdrawn. The self-check never removes or claims a work
 
 **Load on demand:** Read `shared/scored-decisions.md`, when the run has its run id and is about to start its first downstream workflow.
 
+**Load on demand:** Read `shared/autopilot-hidden-mode.md`, when preflight step 1 retained `HIDDEN_MODE` as true.
+
 **Load on demand:** Read `shared/autopilot-issue-source.md`, when preflight Stage A returned `issue-reference`, before the source checks.
 
 **Load on demand:** Read `shared/autopilot-delivery-conflict.md`, when the workflow reported its verified handback commit and pre-delivery step 1 starts, or the user explicitly resumes a retained delivery-base gate.
@@ -280,8 +284,10 @@ Any failure stops with its cause and creates no run. In this order:
 1. **Configuration and roots.** Make the literal `config-resolve.mjs resolve` call with
    `{cwd: <invocation checkout>, tool: "autopilot"}` once; stop on locator failure or a retired
    `stop`. Retain `RUNTIME_STATE_ROOT` (`data.runtimeStateRoot`; `null` stops), `SOURCE_ROOT`
-   (`data.checkoutRoot`), `plan.dir`, `delivery.baseBranch` and `delivery.branchPrefix`.
-2. **Hidden mode.** `visibility: hidden` stops: hidden mode is not supported by autopilot yet.
+   (`data.checkoutRoot`), `plan.dir`, `delivery.baseBranch` and `delivery.branchPrefix`, and
+   `HIDDEN_MODE`, true exactly when `data.visibility` is `hidden`.
+2. **Hidden mode.** When `HIDDEN_MODE` holds, load `autopilot-hidden-mode` now: its "Preflight"
+   binds steps 3 and 7, and only a plan source passes.
 3. **Stage A.** Run the source detection's Stage A with the argument and the resolved
    `<plan.dir>`. `plan` is a **plan source**; `issue-reference` is a candidate issue source;
    `none`, `review-report` and `ambiguous` are a usage error. An outcome that would ask the user
@@ -359,13 +365,15 @@ apply unchanged. Same-session decisions of the implementing workflow and `pr` ar
 
   Require terminal `DONE`; an `ABORT` records a `plan-not-approved` blocker whose summary is its
   diagnostic. After `DONE`, when `run-init` recorded a plan source, make the literal
-  `autopilot.mjs plan-reviewed` call with `{cwd, runId, sourceRoot: <SOURCE_ROOT>}`; the helper
-  hashes the reviewed plan itself. The plan-on-base issue path skips it and Phase 4's
+  `autopilot.mjs plan-reviewed` call with `{cwd, runId, sourceRoot: <SOURCE_ROOT>}`
+  (`<RUNTIME_STATE_ROOT>` in hidden mode); the helper hashes the reviewed plan itself. The
+  plan-on-base issue path skips it and Phase 4's
   `delivery-record`: without `reviewedPlanSha256` it gets no carry-over, and `plan-copy-restore`
   returns `not-applicable` (`issue-source`).
 
 **Decisions from the plan.** Make the literal `autopilot.mjs decision-extract` call with
-`{"planPath": "<absolute plan path>"}` on the reviewed plan (in the run-owned worktree on an issue source)
+`{"planPath": "<absolute plan path>"}` on the reviewed plan (in the run-owned worktree on an issue source,
+below `RUNTIME_STATE_ROOT` in hidden mode)
 and persist every returned record, in order, with `decision-record`. A malformed block or a
 record the helper rejects is a `scoring-failure` blocker; an outcome `blocker` from the helper is
 already recorded. Re-check the remaining budget after extraction.
@@ -373,7 +381,8 @@ already recorded. Re-check the remaining budget after extraction.
 **Approval.** Read the plan's review metadata only through the literal `plan-lint.mjs
 publication-metadata` call with `{cwd, planDir, files: [<relative plan path>], expectedLanguage:
 <language.workflow>}`, where `cwd` is the checkout that holds the plan: the run-owned delivery
-worktree on an issue source. Only `reviewResult: "approved"` with `openPointCount: 0` continues;
+worktree on an issue source, `RUNTIME_STATE_ROOT` in hidden mode. Only
+`reviewResult: "approved"` with `openPointCount: 0` continues;
 anything else records a `plan-not-approved` blocker, as does an unroutable workflow recommendation.
 
 ## Phase 4: Implementation stage
@@ -436,10 +445,11 @@ carry-over, pre-commit security classification and handback follow `scored-decis
    Model selection site: `autopilot/architecture-fit` (`shared/model-selection.md`).
 3. **Delivery record.** When `run-init` recorded a plan source, make the literal
    `autopilot.mjs delivery-record` call with `{cwd, runId, archivePath: <the reported archive path>}`,
-   or `{cwd, runId, unarchived: true}` when the handback reports the plan unarchived.
+   or `{cwd, runId, unarchived: true}` when the handback reports the plan unarchived. In hidden mode
+   it waits for the deferred archival after delivery.
 4. **Appendix.** Make the literal `autopilot.mjs pr-appendix` call with `{cwd, runId}`, plus
    `planPullRequest: <number>` on the issue path. `rendered` hands its `sha256` to the workflow's `effective-flow pr` call with the inputs `scored-decisions` lists under "Before
-   `pr`". `withheld` or `blocked` ends the run before any push.
+   `pr`", in hidden mode without that digest. `withheld` or `blocked` ends the run before any push.
 
 **Waiting for capacity.** A workflow return `ABORT: waiting for capacity` is read before every
 blocker path and is no blocker. A capacity wait from the delivery-base attempt takes this same exit.
@@ -458,7 +468,8 @@ selection or opening a ledger. Neither case starts a fresh autopilot run.
 
 **After delivery.** When the workflow's handback reports `effective-flow pr`'s verified pushed head,
 make the literal `autopilot.mjs delivery-confirm` call with `{cwd, runId, headOid}`; without one
-(a failed push) make none.
+(a failed push) make none. In hidden mode only a successful `delivery-confirm` starts the deferred
+archival of `autopilot-hidden-mode`; every earlier end leaves the plan open at its path.
 
 ## Phase 5: Close
 
@@ -469,7 +480,8 @@ make the literal `autopilot.mjs delivery-confirm` call with `{cwd, runId, headOi
    plan-only draft path and the delivery-base attempt worktree run `git worktree add` in this run;
    the implementing workflow runs its own self-check.
 3. **Plan copy.** Make the literal `autopilot.mjs plan-copy-restore` call with
-   `{cwd, runId, sourceRoot: <SOURCE_ROOT>}` and retain its result, `restored`, `kept` or
+   `{cwd, runId, sourceRoot: <SOURCE_ROOT>}` (`<RUNTIME_STATE_ROOT>` in hidden mode) and retain
+   its result, `restored`, `kept` or
    `not-applicable`, with its reason, `detail`, `retainedCopy` and `putBack`. The helper alone
    decides and writes; an issue source has nothing run-owned in `SOURCE_ROOT`, so it stays
    `not-applicable` (`issue-source`).
@@ -495,7 +507,8 @@ Report in the chat language, with project paths relative to the project root:
 - the source (issue `#<N>` or plan path), its routed workflow and the run id;
 - the draft pull request URL, or the reason there is none (preflight, a held planning claim with
   its holder, an existing open pull request, an issue-buddy stop or pass failure, a public
-  security blocker, a worktree location conflict, a blocked appendix or a failed publication step);
+  security blocker, a worktree location conflict, a blocked appendix, a failed publication step,
+  or "blocker closed locally (hidden mode)");
 - the counts of silent, documented and tie-resolved decisions, and the remaining budget;
 - on an issue source, the `commentsDropped` count Issue Buddy dropped as unreadable, when recorded;
 - every blocker with its kind and, for a security blocker, only its report path and finding ID;
@@ -514,7 +527,8 @@ Report in the chat language, with project paths relative to the project root:
   from the pass report;
 - the routed workflow's `deep-fast` → `deep` escalation count with reasons (`model-tiers`);
 - the delivery base: `run-close`'s `deliveryBase` with its range, result, merge commit or
-  unresolved reason and conflicted paths, and the `ask` disclosure.
+  unresolved reason and conflicted paths, and the `ask` disclosure;
+- in hidden mode, the report lines of `autopilot-hidden-mode`.
 
 Then emit the next-step block per `next-steps` as the last element of the report. A preflight stop
 or an issue-buddy stop emits none and names its cause instead.

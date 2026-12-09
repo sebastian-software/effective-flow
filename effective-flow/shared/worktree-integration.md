@@ -180,10 +180,11 @@ every cross-check; neither receipt may be substituted for the other.
 ### Setup and cleanup ownership
 
 Automatic setup runs only when a receipt is `effective-flow-created` and its setup status is
-`pending`. A reused linked or harness-native worktree is assumed to be prepared by its owner;
-mark setup `externally managed` and do not repeat it. Run setup there only after an explicit user
-request, or after reporting a missing prerequisite and obtaining the workflow's required
-decision.
+`pending`. A reused linked or harness-native worktree is assumed to be prepared by its owner; mark
+setup `externally managed` and do not repeat it. Run setup there only after an explicit user
+request, or after reporting a missing prerequisite and obtaining the workflow's required decision.
+For an `in-place` or `harness-managed` receipt of an interactive plan run, that decision is
+`interactive-plan-formatting`, for its formatter only.
 
 Remove a worktree or delete its temporary branch only when all of these are true:
 
@@ -874,7 +875,8 @@ stop and report the conflict instead of overwriting history.
    If the workflow kept no plan file, this step does not apply. **Hidden mode**
    (`visibility: hidden`) is the exception: `plan-archival`'s hidden arm marks and moves the plan in the main
    checkout only, takes nothing into `EXECUTION_ROOT`, stages nothing, and contributes no plan state
-   to step 2.
+   to step 2. Under an Automation caller's scored decision mode, `scored-decisions` "Plan
+   carry-over" defers that arm to the caller: skip it and report the plan pending archival.
 2. **Ensure committed handoff:** Preserve every verified commit already created by the implementing
    workflow, such as `effective-flow maintain`'s per-group commits. Verify that each expected commit is
    still reachable in order from the exact delivery branch and never amend, squash, reorder, or

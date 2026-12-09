@@ -144,10 +144,11 @@ every cross-check; neither receipt may be substituted for the other.
 ### Setup and cleanup ownership
 
 Automatic setup runs only when a receipt is `effective-flow-created` and its setup status is
-`pending`. A reused linked or harness-native worktree is assumed to be prepared by its owner;
-mark setup `externally managed` and do not repeat it. Run setup there only after an explicit user
-request, or after reporting a missing prerequisite and obtaining the workflow's required
-decision.
+`pending`. A reused linked or harness-native worktree is assumed to be prepared by its owner; mark
+setup `externally managed` and do not repeat it. Run setup there only after an explicit user
+request, or after reporting a missing prerequisite and obtaining the workflow's required decision.
+For an `in-place` or `harness-managed` receipt of an interactive plan run, that decision is
+`interactive-plan-formatting`, for its formatter only.
 
 Remove a worktree or delete its temporary branch only when all of these are true:
 

@@ -743,7 +743,9 @@ every wait for pending checks or a pending configured reviewer to the host's pul
 never uses `sleep`, `gh --watch` or polling. The run suspends, the session prints one line naming
 what it waits for and ends the turn, and each pull-request event resumes the gate with fresh reads.
 The wait has no time bound, so `mergeGate.checkWaitMinutes` and `mergeGate.botWaitMinutes` do not
-apply there; you can say continue or stop. The line warns when no pending check is required but
+apply there; you can say continue or stop. Where the host rejects its pull-request watch, the
+session waits through a bounded background wake instead, with those two settings as its timeouts;
+see [remote tracker](remote-tracker.md). The line warns when no pending check is required but
 one states no requiredness, or when a reviewer's has-run check has not reported yet or states no
 requiredness, because such a pass may not wake the gate. `/effective-flow merge-gate <PR>` in the same session continues a suspended gate; a new session
 starts a fresh run, whose report names the earlier run's leftover wisdom file for
@@ -1107,7 +1109,7 @@ a marker only when its run's wisdom file is gone.
 
 #### A long combined gate run by the top-level session
 
-Where the host supports it (the feature is dormant until a host is qualified), a worker does not
+Where the host supports it (a `candidate` host admits a user-confirmed long-gate acceptance run; ordinary runs stay dormant until a host is qualified), a worker does not
 run a long combined gate such as a full test suite inside its own turn. It hands the command back
 unrun, and the session you started runs and awaits it once per round, recording it as an owned run
 below `.effective-flow/command-runs/` ([`cleanup`](tools-setup.md#effective-flow-cleanup) lists and

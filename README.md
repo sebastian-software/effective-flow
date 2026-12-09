@@ -32,8 +32,8 @@ minimal path to that goal, and, after your confirmation, maintains one goal epic
 nothing. See the [Backlog Audit guide](docs/user-guide/tools-understand.md#effective-flow-backlog-audit).
 `/effective-flow retro` reviews the current visible conversation, one supplied transcript export, or,
 when the running host supports it and an exact identity plus granted account/project scope are available,
-one native historical session, then returns a small, evidence-backed set of environmental improvements
-directly in read-only chat.
+one native historical session, then returns a small, evidence-backed set of improvements to the environment
+and working practice, grouped by where the remedy lands, directly in read-only chat.
 
 ## Why Effective Flow
 

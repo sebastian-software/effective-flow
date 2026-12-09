@@ -1,17 +1,24 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { lstat } from 'node:fs/promises';
-import { join as joinPath } from 'node:path';
+import { basename, dirname, join as joinPath } from 'node:path';
 import process from 'node:process';
 import { performance } from 'node:perf_hooks';
 import {
   FORGEJO_PAGE_LIMIT,
+  FORGE_LANGUAGE_ADR_PATH,
   ISSUE_STATE_READ_TIMEOUT_MS,
   MERGE_METHOD_FLAGS,
+  REPOSITORY_READ_TIMEOUT_MS,
   RemoteTrackerError,
   assertNoIssueCloseStateOverride,
   assertPublishable,
   checksWaitSettings,
+  WAKE_RESULT_DIR,
+  isWakeFingerprint,
+  wakeResultPath,
+  wakeWaitSettings,
   commentMarker,
   exactObjectKeys,
   expectedHeadSha,
@@ -36,6 +43,7 @@ import {
   prNumber,
   publishableText,
   redact,
+  requireCommitOid,
   requireNumber,
   requireObject,
   requireString,
@@ -72,10 +80,12 @@ import {
 import {
   WORK_IN_PROGRESS_PREFIX,
   buildForgejoCommandPlan,
+  buildForgejoRepositoryReadPlan,
   normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
 import {
   buildGithubCommandPlan,
+  buildGithubRepositoryReadPlan,
   readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
   buildGithubReviewThreadsPagePlan,
@@ -109,11 +119,16 @@ import {
   reportablePath,
 } from './pr-delivery-git-core.mjs';
 import { APPENDIX_BEGIN, APPENDIX_END, sanitizeField } from './autopilot-core.mjs';
+import { parseConfigurationDocument } from './config-resolve-core.mjs';
+import { readBoundedFile, sameFileRead } from './runtime-file-primitives.mjs';
 import {
+  assertDirectoryChain,
+  commonDir,
   createNoClobber,
   ensureGuardedDirectory,
   gitBaseEnv,
   guardedUnlink,
+  resolveDirectory,
   resolveRuntimeRoot,
   readRuntimeInputFile,
   RUNTIME_STATE_DIR,
@@ -184,6 +199,9 @@ const REMOTE_OPERATIONS = new Set([
   'viewer-read',
   'collaborator-permission-read',
   'repository-visibility-read',
+  'repository-base-read',
+  'repository-paths-check',
+  'repository-forge-language-read',
   'label-list',
   'label-create',
   'issue-read',
@@ -213,6 +231,7 @@ const REMOTE_OPERATIONS = new Set([
   'pr-status-read',
   'pr-required-policy-read',
   'pr-checks-wait',
+  'pr-wake-wait',
   'pr-draft-classify',
   'pr-create',
   'pr-update-body',
@@ -261,6 +280,7 @@ const LOCAL_OPERATIONS = Object.freeze([
   'thread-ledger-record',
   'merge-proof-local',
   'plan-closeout-check',
+  'pr-wake-result',
 ]);
 
 // The classification the CLI's argv check and the allow-rule writer read: the forge mutations,
@@ -324,6 +344,9 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'viewer-read': 'viewerRead',
   'collaborator-permission-read': 'collaboratorPermissionRead',
   'repository-visibility-read': 'repositoryVisibilityRead',
+  'repository-base-read': 'repositoryBaseRead',
+  'repository-paths-check': 'repositoryPathsCheck',
+  'repository-forge-language-read': 'repositoryForgeLanguageRead',
   'label-list': 'labelList',
   'label-create': 'labelCreate',
   'issue-read': 'issueRead',
@@ -364,6 +387,8 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'pr-list': 'pullRequestList',
   'pr-status-read': 'pullRequestStatus',
   'pr-checks-wait': 'pullRequestChecksWait',
+  // The wake wait rides the status read's transport, `tea api` on Forgejo.
+  'pr-wake-wait': 'pullRequestStatus',
   // A named entry like `pr-reviews-read`: the classification is a `pr-read` first.
   'pr-draft-classify': 'pullRequestRead',
   'pr-create': 'pullRequestCreate',
@@ -1469,22 +1494,93 @@ async function classifyOrigin(remote, input, runner) {
     ) {
       throw error;
     }
-    let logins;
-    try {
-      logins = await runner({
-        executable: 'tea',
-        args: ['logins', 'list', '--output', 'json'],
-      });
-    } catch {
-      throw error;
-    }
-    if (logins?.status !== 0) throw error;
-    const parsed = parseJsonOutput(logins, 'tea logins');
-    return parseRemote(remote, {
-      ...input,
-      teaLogins: Array.isArray(parsed) ? parsed : (parsed?.logins ?? []),
-    });
+    const teaLogins = await readTeaLogins(runner);
+    if (teaLogins === undefined) throw error;
+    return parseRemote(remote, { ...input, teaLogins });
   }
+}
+
+// The configured tea logins, a local read that contacts no forge. `undefined` when tea is missing,
+// fails or cannot run; malformed JSON from a tea that ran stays an `INVALID_PAYLOAD`.
+async function readTeaLogins(runner, timeoutMs) {
+  let logins;
+  try {
+    logins = await runner({
+      executable: 'tea',
+      args: ['logins', 'list', '--output', 'json'],
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    });
+  } catch {
+    return undefined;
+  }
+  if (logins?.status !== 0) return undefined;
+  const parsed = parseJsonOutput(logins, 'tea logins');
+  return Array.isArray(parsed) ? parsed : (parsed?.logins ?? []);
+}
+
+// The bound of each local classification command; one that times out classifies nothing.
+const PROVIDER_CLASSIFICATION_TIMEOUT_MS = 10_000;
+// An environment token makes `gh auth token` succeed for any host, so the classification runs
+// without them and only a host gh has a configured credential for counts as GitHub. `undefined`
+// removes the variable from the child's environment.
+const GH_TOKEN_ENV_CLEARED = Object.freeze({
+  GH_TOKEN: undefined,
+  GITHUB_TOKEN: undefined,
+  GH_ENTERPRISE_TOKEN: undefined,
+  GITHUB_ENTERPRISE_TOKEN: undefined,
+});
+
+const FOREIGN_HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
+
+// The provider of a repository on `host`, derived from local data only and never from a proposal:
+// `github.com`, then a host `gh` holds a credential for, then a host with a tea login. Only the exit
+// status of `gh auth token`, run without environment tokens and bounded at 10 seconds, is read;
+// its stdout is the token and is dropped unread. The Forgejo
+// answer carries the matched login name and a one-entry `teaLogins` of name and host alone, so no
+// configured login URL, which may carry userinfo, leaves this function. A missing or failing CLI is
+// not an error here: an unclassified host answers `null`.
+export async function resolveForeignProvider({ host, runner } = {}) {
+  if (typeof runner !== 'function') {
+    fail('INVALID_PAYLOAD', 'resolveForeignProvider requires an injected process runner');
+  }
+  const normalized = normalizeHost(host);
+  if (!FOREIGN_HOST.test(normalized)) {
+    fail('INVALID_PAYLOAD', 'host must be a plain host name', { field: 'host' });
+  }
+  if (normalized === 'github.com') return { provider: 'github' };
+  let ghStatus;
+  try {
+    ghStatus = (
+      await runner({
+        executable: 'gh',
+        args: ['auth', 'token', '--hostname', normalized],
+        env: GH_TOKEN_ENV_CLEARED,
+        timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
+      })
+    )?.status;
+  } catch {
+    ghStatus = undefined;
+  }
+  if (ghStatus === 0) return { provider: 'github' };
+  let logins;
+  try {
+    logins = await readTeaLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(logins)) return null;
+  let login;
+  try {
+    login = matchingTeaLogin(logins, normalized);
+  } catch {
+    return null;
+  }
+  if (!login) return null;
+  return {
+    provider: 'forgejo',
+    login: login.name,
+    teaLogins: [{ name: login.name, host: normalized }],
+  };
 }
 
 const PR_CHECK_FIELDS = 'bucket,link,name,state';
@@ -2715,6 +2811,10 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
         viewerRead: true,
         collaboratorPermissionRead: true,
         repositoryVisibilityRead: true,
+        // Plain REST reads through `gh api`, available on every gh this adapter accepts.
+        repositoryBaseRead: true,
+        repositoryPathsCheck: true,
+        repositoryForgeLanguageRead: true,
         issues: true,
         issueRead: true,
         issueCommentsRead: true,
@@ -2881,6 +2981,10 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       // A raw-API read on the same `tea api --include` transport, so it needs no probe of its own.
       collaboratorPermissionRead: teaApiTransport,
       repositoryVisibilityRead: teaApiTransport,
+      // The three repository content reads are raw-API reads on the same transport.
+      repositoryBaseRead: teaApiTransport,
+      repositoryPathsCheck: teaApiTransport,
+      repositoryForgeLanguageRead: teaApiTransport,
       issues,
       issueRead: issues,
       issueCommentsRead: issues && issueComments,
@@ -4629,6 +4733,10 @@ function localOperation(operation, input, options) {
     // refs it lists and reads, and it writes nothing.
     case 'plan-closeout-check':
       return () => executePlanCloseoutCheck(input, options);
+    // The resumed run's consumption of its own `pr-wake-wait` result file: a local read through
+    // the runtime-state guard that removes only that file, and only once it matched.
+    case 'pr-wake-result':
+      return () => consumeWakeResult(input, options);
     default:
       return undefined;
   }
@@ -4998,6 +5106,387 @@ async function readForgejoVisibility(plan, repository, runner, loginUrl) {
   return { result: proven.result, steps: [authenticatedStep, ...proven.steps] };
 }
 
+// ---------------------------------------------------------------------------------------------
+// Repository content reads: `repository-base-read`, `repository-paths-check` and
+// `repository-forge-language-read`
+//
+// Each reads a repository the caller names explicitly, by forge API and without a checkout. The two
+// reads at an OID answer from content the helper reads but never returns: the paths check states
+// one boolean per path, the language read one value and its source. A failure envelope of these
+// operations carries no output excerpt (see `withoutOutputExcerpts`), so neither file content nor
+// issue text can leave the helper through an error either.
+
+const REPOSITORY_CONTENT_READS = new Set([
+  'repository-base-read',
+  'repository-paths-check',
+  'repository-forge-language-read',
+]);
+const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+$/;
+export const REPOSITORY_PATHS_CHECK_LIMIT = 50;
+// A tree response above this size is not parsed; the paths are read one by one instead.
+const REPOSITORY_TREE_MAX_BYTES = 8 * 1024 * 1024;
+// The largest file the language read inspects, and the response bound of a content read for it:
+// a base64 body of that size plus its metadata.
+const FORGE_LANGUAGE_FILE_MAX_BYTES = 64 * 1024;
+const FORGE_LANGUAGE_RESPONSE_MAX_BYTES = 128 * 1024;
+const FORGE_LANGUAGE_CONTRIBUTOR_FILES = Object.freeze([
+  'CONTRIBUTING.md',
+  '.github/CONTRIBUTING.md',
+  'AGENTS.md',
+]);
+const FORGE_LANGUAGE_ISSUE_TITLES = 30;
+const REPOSITORY_PATH_MAX_LENGTH = 4096;
+// The total bound of the per-path fallback; a check that cannot finish in it fails closed.
+const REPOSITORY_PATHS_FALLBACK_DEADLINE_MS = 120_000;
+const REPOSITORY_PATH_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029?#%]/u;
+
+function repositoryReadName(value, field) {
+  const name = requireString(value, field);
+  if (!REPOSITORY_NAME.test(name) || name === '.' || name === '..') {
+    fail('INVALID_PAYLOAD', `${field} must match [A-Za-z0-9_.-]+ and not be . or ..`, { field });
+  }
+  return name;
+}
+
+function repositoryReadPaths(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > REPOSITORY_PATHS_CHECK_LIMIT) {
+    fail(
+      'INVALID_PAYLOAD',
+      `paths must be an array of 1 to ${REPOSITORY_PATHS_CHECK_LIMIT} paths`,
+      {
+        field: 'paths',
+      },
+    );
+  }
+  return value.map((entry, index) => {
+    const field = `paths[${index}]`;
+    const path = requireString(entry, field);
+    if (
+      path.length > REPOSITORY_PATH_MAX_LENGTH ||
+      !path.isWellFormed() ||
+      path.startsWith('/') ||
+      REPOSITORY_PATH_FORBIDDEN.test(path) ||
+      path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+    ) {
+      fail(
+        'INVALID_PAYLOAD',
+        `${field} must be a well-formed, normalized repository-relative path of at most ${REPOSITORY_PATH_MAX_LENGTH} characters without control characters, ?, # or %`,
+        { field },
+      );
+    }
+    return path;
+  });
+}
+
+// Checked before repository resolution, so a malformed name, OID or path never costs a probe.
+function validateRepositoryContentReadInput(operation, input) {
+  if (input.repository === undefined) {
+    fail('INVALID_PAYLOAD', `${operation} requires an explicit repository`, {
+      field: 'repository',
+    });
+  }
+  const repository = requireObject(input.repository, 'repository');
+  const host = normalizeHost(repository.host);
+  if (!FOREIGN_HOST.test(host)) {
+    fail('INVALID_PAYLOAD', 'repository.host must be a plain host name', {
+      field: 'repository.host',
+    });
+  }
+  repositoryReadName(repository.owner, 'repository.owner');
+  repositoryReadName(repository.repository ?? repository.name, 'repository.repository');
+  if (operation === 'repository-base-read') return {};
+  const oid = requireCommitOid(input.oid);
+  return operation === 'repository-paths-check'
+    ? { oid, paths: repositoryReadPaths(input.paths) }
+    : { oid };
+}
+
+function repositoryReadPlan(step, repository, params) {
+  return repository.provider === 'github'
+    ? buildGithubRepositoryReadPlan(step, repository, params)
+    : buildForgejoRepositoryReadPlan(step, repository, params);
+}
+
+// One bounded read. A 404 or 410 is `{ missing: true }` and a success whose body exceeds `maxBytes` is
+// `{ oversized: true }`, both decided before the body is parsed; any other failure keeps the
+// adapter's usual error. `gh api` exits non-zero on a 404 and names the status on stderr; `tea api`
+// exits 0 and states it in its header block.
+async function runRepositoryRead(runner, plan, label, commands, { maxBytes } = {}) {
+  commands.push(redact(plan));
+  const result = await runner(plan);
+  if (result?.error?.code === 'ENOENT') {
+    fail('CLI_MISSING', `${plan.executable} is not installed`, { executable: plan.executable });
+  }
+  if (plan.executable === 'gh' && result?.status !== 0) {
+    if (/\bHTTP[ /](?:404|410)\b/i.test(`${result?.stderr ?? ''}`)) return { missing: true };
+    await runChecked(async () => result, plan, label);
+  }
+  if (isTeaApiIncludePlan(plan)) {
+    if (result?.status !== 0) await runChecked(async () => result, plan, label);
+    const response = readTeaApiResponse(result, label);
+    if (response.status === 404 || response.status === 410) return { missing: true };
+    teaApiSuccess({ ...result, stdout: '' }, label);
+  }
+  const text = typeof result?.stdout === 'string' ? result.stdout : '';
+  if (maxBytes !== undefined && Buffer.byteLength(text, 'utf8') > maxBytes) {
+    return { oversized: true };
+  }
+  return { body: parseJsonOutput({ stdout: text }, label) };
+}
+
+// A conservative subset of the branch names Git accepts, within 255 bytes: no control character,
+// space, `~`, `^`, `:`, `?`, `*`, `[` or `\`, no `..` or `@{`, no empty segment, none starting with
+// `.` or ending in `.lock`, no trailing `.`, no leading `-`, and neither `@` nor `HEAD`. It
+// approximates `git check-ref-format --branch` without claiming its full rule set.
+function isUsableBranchName(name) {
+  return (
+    typeof name === 'string' &&
+    name !== '' &&
+    name !== '@' &&
+    name !== 'HEAD' &&
+    !name.startsWith('-') &&
+    Buffer.byteLength(name, 'utf8') <= 255 &&
+    name.isWellFormed() &&
+    !/[\u0000-\u0020\u007f~^:?*[\\]/u.test(name) &&
+    !name.includes('..') &&
+    !name.includes('@{') &&
+    !name.endsWith('.') &&
+    name
+      .split('/')
+      .every((segment) => segment !== '' && !segment.startsWith('.') && !segment.endsWith('.lock'))
+  );
+}
+
+async function readRepositoryBase(repository, runner, commands) {
+  const read = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('repository', repository),
+    'repository-base-read',
+    commands,
+  );
+  if (read.missing) fail('TARGET_NOT_FOUND', 'repository was not found');
+  const metadata = requireObject(read.body, 'provider repository');
+  const defaultBranch = metadata.default_branch;
+  // Checked before it addresses the head read, against the branch-name rules of
+  // `git check-ref-format`; `#` and `%` are valid there and are percent-encoded in the request.
+  if (!isUsableBranchName(defaultBranch)) {
+    fail('INVALID_PAYLOAD', 'provider repository states no usable default branch');
+  }
+  const head = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('branch-head', repository, { branch: defaultBranch }),
+    'repository-base-read',
+    commands,
+  );
+  if (head.missing) fail('TARGET_NOT_FOUND', 'default branch head was not found');
+  // GitHub's ref states `object.sha`, Forgejo's branch `commit.id`.
+  const stated = repository.provider === 'github' ? head.body?.object?.sha : head.body?.commit?.id;
+  if (typeof stated !== 'string') {
+    fail('INVALID_PAYLOAD', 'provider states no default branch head OID');
+  }
+  const headOid = requireCommitOid(stated, 'provider default branch head');
+  // A Forgejo repository with an external tracker keeps `has_issues` but takes no issues itself.
+  const externalTracker =
+    repository.provider !== 'github' &&
+    metadata.external_tracker !== null &&
+    metadata.external_tracker !== undefined;
+  // The canonical names the forge states, which differ from the requested ones after a rename.
+  const canonicalOwner = repositoryReadName(metadata.owner?.login, 'provider owner.login');
+  const canonicalName = repositoryReadName(metadata.name, 'provider name');
+  return {
+    owner: canonicalOwner,
+    repository: canonicalName,
+    defaultBranch,
+    headOid,
+    archived: metadata.archived === true,
+    issuesEnabled: metadata.has_issues === true && !externalTracker,
+  };
+}
+
+async function checkRepositoryPaths(repository, runner, commands, { oid, paths }, now) {
+  const tree = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('tree', repository, { oid }),
+    'repository-paths-check',
+    commands,
+    { maxBytes: REPOSITORY_TREE_MAX_BYTES },
+  );
+  if (tree.missing) fail('TARGET_NOT_FOUND', 'no tree was found at oid');
+  if (!tree.oversized) {
+    const entries = tree.body?.tree;
+    if (!Array.isArray(entries)) fail('INVALID_PAYLOAD', 'provider tree states no entry list');
+    if (tree.body.truncated !== true) {
+      const known = new Set(
+        entries.map((entry) => entry?.path).filter((path) => typeof path === 'string'),
+      );
+      return {
+        oid,
+        paths: paths.map((path) => ({ path, exists: known.has(path) })),
+        method: 'tree',
+      };
+    }
+  }
+  const results = [];
+  const deadline = now() + REPOSITORY_PATHS_FALLBACK_DEADLINE_MS;
+  const exceeded = () =>
+    fail(
+      'COMMAND_FAILED',
+      'repository-paths-check per-path reads exceeded their total bound',
+      { deadlineMs: REPOSITORY_PATHS_FALLBACK_DEADLINE_MS, checked: results.length },
+      true,
+    );
+  for (const path of paths) {
+    // Each read is bounded by what remains of the total, so the last one cannot run past it.
+    const remaining = Math.ceil(deadline - now());
+    if (remaining <= 0) exceeded();
+    const plan = repositoryReadPlan('content', repository, { oid, path });
+    let read;
+    try {
+      read = await runRepositoryRead(
+        runner,
+        { ...plan, timeoutMs: Math.min(REPOSITORY_READ_TIMEOUT_MS, remaining) },
+        'repository-paths-check',
+        commands,
+        { maxBytes: 0 },
+      );
+    } catch (error) {
+      if (now() >= deadline) exceeded();
+      throw error;
+    }
+    results.push({ path, exists: read.missing !== true });
+  }
+  return { oid, paths: results, method: 'per-path' };
+}
+
+// A file's text when it exists as a regular file of at most 64 KiB, otherwise `missing` or
+// `unusable`. The text stays inside the language read.
+async function readRepositoryText(repository, runner, commands, oid, path) {
+  const read = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('content', repository, { oid, path }),
+    'repository-forge-language-read',
+    commands,
+    { maxBytes: FORGE_LANGUAGE_RESPONSE_MAX_BYTES },
+  );
+  if (read.missing) return { state: 'missing' };
+  const file = read.body;
+  if (
+    read.oversized ||
+    file === null ||
+    typeof file !== 'object' ||
+    Array.isArray(file) ||
+    file.type !== 'file' ||
+    file.encoding !== 'base64' ||
+    typeof file.content !== 'string' ||
+    typeof file.size !== 'number' ||
+    file.size > FORGE_LANGUAGE_FILE_MAX_BYTES
+  ) {
+    return { state: 'unusable' };
+  }
+  const bytes = Buffer.from(file.content.replace(/\s+/g, ''), 'base64');
+  if (bytes.length > FORGE_LANGUAGE_FILE_MAX_BYTES) return { state: 'unusable' };
+  return { state: 'found', text: bytes.toString('utf8') };
+}
+
+// The ADR source: exactly one envelope in a record that is not superseded. A valid
+// `language.forge` row decides, otherwise a valid `language.project` row. A key whose active rows
+// are not one literal `de` or `en` is ignored, and the source falls through only when neither key
+// decides.
+function adrForgeLanguage(text) {
+  const parsed = parseConfigurationDocument(text);
+  if (parsed.superseded || parsed.envelopeCount !== 1) return null;
+  for (const key of ['language.forge', 'language.project']) {
+    const values = new Set(
+      parsed.envelope.rows.filter((row) => row.active && row.key === key).map((row) => row.raw),
+    );
+    const [value] = values;
+    if (values.size === 1 && (value === 'de' || value === 'en')) return value;
+  }
+  return null;
+}
+
+// Function words that are frequent in one language and rare as words of the other.
+const GERMAN_SIGNAL_WORDS = new Set(
+  (
+    'der die das und ist nicht mit für auf ein eine einen einem dem den des zu von bei wird ' +
+    'werden sich auch oder wenn bitte kein keine nur noch nach über wie aus sind im vom zum zur ' +
+    'dass als aber beim sollte kann muss diese dieser dieses wir ihr'
+  ).split(' '),
+);
+const ENGLISH_SIGNAL_WORDS = new Set(
+  (
+    'the and is not with for on a to of at be this that when should from are it or if please ' +
+    'no only by as but can does into after before which has have these those we you your'
+  ).split(' '),
+);
+const LANGUAGE_SIGNAL_MIN_HITS = 5;
+const LANGUAGE_SIGNAL_DOMINANCE = 0.65;
+
+// A deterministic de/en signal: the share of German and English function words among the words of
+// the text, code spans, fences and URLs removed. Too few hits, or no clear majority, is no signal.
+export function languageSignal(text) {
+  const prose = String(text)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .toLowerCase();
+  let german = 0;
+  let english = 0;
+  for (const word of prose.match(/[a-zäöüß]+/g) ?? []) {
+    if (GERMAN_SIGNAL_WORDS.has(word)) german += 1;
+    else if (ENGLISH_SIGNAL_WORDS.has(word)) english += 1;
+  }
+  const total = german + english;
+  if (total < LANGUAGE_SIGNAL_MIN_HITS) return null;
+  if (german / total >= LANGUAGE_SIGNAL_DOMINANCE) return 'de';
+  if (english / total >= LANGUAGE_SIGNAL_DOMINANCE) return 'en';
+  return null;
+}
+
+async function readRepositoryForgeLanguage(repository, runner, commands, { oid }) {
+  const adr = await readRepositoryText(repository, runner, commands, oid, FORGE_LANGUAGE_ADR_PATH);
+  if (adr.state === 'found') {
+    const value = adrForgeLanguage(adr.text);
+    if (value !== null) return { value, source: 'adr' };
+  }
+  for (const path of FORGE_LANGUAGE_CONTRIBUTOR_FILES) {
+    const file = await readRepositoryText(repository, runner, commands, oid, path);
+    if (file.state === 'missing') continue;
+    const value = file.state === 'found' ? languageSignal(file.text) : null;
+    if (value !== null) return { value, source: 'contributing' };
+    break;
+  }
+  const issues = await runRepositoryRead(
+    runner,
+    repositoryReadPlan('issue-titles', repository),
+    'repository-forge-language-read',
+    commands,
+    { maxBytes: REPOSITORY_TREE_MAX_BYTES },
+  );
+  // Forgejo answers a list; GitHub's issue search wraps it in `items`.
+  const listed = Array.isArray(issues.body) ? issues.body : issues.body?.items;
+  if (!issues.missing && !issues.oversized && Array.isArray(listed)) {
+    const titles = listed
+      .filter((item) => item && typeof item === 'object' && !item.pull_request)
+      .slice(0, FORGE_LANGUAGE_ISSUE_TITLES)
+      .map((item) => (typeof item.title === 'string' ? item.title : ''));
+    const value = languageSignal(titles.join('\n'));
+    if (value !== null) return { value, source: 'issue-titles' };
+  }
+  return { value: null, source: null };
+}
+
+async function executeRepositoryContentRead(operation, validated, repository, runner, now) {
+  const commands = [];
+  const result =
+    operation === 'repository-base-read'
+      ? await readRepositoryBase(repository, runner, commands)
+      : operation === 'repository-paths-check'
+        ? await checkRepositoryPaths(repository, runner, commands, validated, now)
+        : await readRepositoryForgeLanguage(repository, runner, commands, validated);
+  return { result, commands };
+}
+
 // The Forgejo status read is three `tea api` calls where GitHub's is one GraphQL query. It has to
 // be: the pull-request object supplies the merge state, the draft flag, `mergeable` and the head
 // SHA, the combined commit status supplies the checks, and the head commit supplies the committer
@@ -5281,10 +5770,10 @@ function waitDeadlineError() {
 
 // One wrapper owns the probe and every later provider read. Record at launch so a partially read
 // snapshot or a timed-out subprocess remains visible without retaining any API response body.
-function boundedWaitRunner(runner, deadline, now, state) {
+function boundedWaitRunner(runner, deadline, now, state, deadlineError = waitDeadlineError) {
   return async (plan) => {
     const remaining = Math.floor(deadline - now());
-    if (remaining <= 0) throw waitDeadlineError();
+    if (remaining <= 0) throw deadlineError();
     const call = {
       ...plan,
       timeoutMs: Math.min(plan.timeoutMs ?? remaining, remaining),
@@ -5301,7 +5790,7 @@ function boundedWaitRunner(runner, deadline, now, state) {
         ['SIGTERM', 'SIGKILL'].includes(result?.signal) &&
         now() >= deadline)
     ) {
-      throw waitDeadlineError();
+      throw deadlineError();
     }
     // Let the reader classify HTTP, JSON and command failures before checking the clock again.
     // An operational error at the boundary must not be hidden by a simultaneously elapsed bound.
@@ -5373,6 +5862,537 @@ async function executeForgejoChecksWait(input, repository, runner, options) {
     const remaining = deadline - now();
     if (remaining <= 0) return timeoutResult();
     await sleeper(Math.min(settings.intervalSeconds * 1000, remaining));
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// pr-wake-wait: the bounded background wake of a pull-request wait the host watch cannot serve.
+//
+// The fingerprint covers only what the wake rules classify: PR state, head SHA, base ref, a
+// resolved conflict state, the pending check set by name, each completed check's conclusion,
+// review ids and states, and issue-comment and review-comment ids. A queued-to-in-progress
+// transition, a draft toggle or a comment edit therefore wakes nobody, because each such wake would
+// be classified unchanged and exhaust the caller's bounds within minutes. Nothing but digests, ids,
+// the head SHA and flags leaves the process: the result file outlives the conversation.
+
+const WAKE_SETTINGS = Symbol('prWakeWaitSettings');
+const WAKE_RESULT_MAX_BYTES = 64 * 1024;
+const WAKE_RESULT_WRITE_BUDGET_MS = 5_000;
+const WAKE_RESULT_TEMP_PREFIX = '.pr-wake-';
+// A head that moves between the snapshot and its confirmation is re-read at once, at most this
+// often per poll; a head still unconfirmed after the last re-read fails the call with `HEAD_MOVED`.
+const WAKE_HEAD_RECHECKS = 3;
+// A mergeable value the provider has not resolved yet (GitHub `UNKNOWN`, Forgejo's ambiguous
+// `false`) matches any recorded one, and a `MERGEABLE` read matches a baseline taken while the value
+// was unresolved, so a recomputation never wakes. A `CONFLICTING` read stays strict: a conflict that
+// appears wakes.
+const WAKE_MERGEABLE_STATES = Object.freeze(['MERGEABLE', 'CONFLICTING']);
+
+function wakeHead(value) {
+  const head = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!FULL_OBJECT_NAME.test(head)) {
+    fail('INVALID_PAYLOAD', 'provider returned no usable pull-request head SHA');
+  }
+  return head;
+}
+
+function wakeId(value, label) {
+  if ((Number.isSafeInteger(value) && value > 0) || (typeof value === 'string' && value !== '')) {
+    return String(value);
+  }
+  fail('INVALID_PAYLOAD', `provider returned ${label} without a usable id`);
+}
+
+function wakeList(raw, label) {
+  const items = flattenPages(raw);
+  if (!Array.isArray(items) || items.some((item) => !item || typeof item !== 'object')) {
+    fail('INVALID_PAYLOAD', `${label} returned an incomplete collection`);
+  }
+  return items;
+}
+
+// Every reader below records its command plans in `commands`; a poll whose bounded runner already
+// records them passes none.
+async function readGithubWakeList(operation, input, repository, runner, commands, label) {
+  const plan = buildCommandPlan(operation, input, repository);
+  commands.push(redact(plan));
+  return wakeList(
+    parseCommandOutput(await runChecked(runner, plan, label), plan, label).raw,
+    label,
+  );
+}
+
+// Reviews, issue comments and review comments, as ids and review states only.
+async function readWakeConversation(input, repository, runner, commands = []) {
+  const number = prNumber(input);
+  if (repository.provider === 'github') {
+    const read = (operation, label) =>
+      readGithubWakeList(operation, { number }, repository, runner, commands, label);
+    return {
+      reviews: await read('pr-reviews-read', 'pr-wake-wait reviews'),
+      issueComments: await read('pr-comments-read', 'pr-wake-wait comments'),
+      reviewComments: await read('pr-review-comments-read', 'pr-wake-wait review comments'),
+    };
+  }
+  const endpoint = (suffix) => `repos/${repository.owner}/${repository.repository}/${suffix}`;
+  // The reviews listing counts pending reviews its body hides; see `readForgejoPaginated`.
+  const reviews = await readForgejoPaginated(
+    repository,
+    endpoint(`pulls/${number}/reviews`),
+    runner,
+    'pr-wake-wait reviews',
+    { totalIsExact: false },
+  );
+  commands.push(...reviews.commands);
+  const issueComments = await readForgejoList(
+    repository,
+    endpoint(`issues/${number}/comments`),
+    runner,
+    'pr-wake-wait comments',
+  );
+  commands.push(...issueComments.commands);
+  const reviewComments = [];
+  for (const review of wakeList(reviews.items, 'pr-wake-wait reviews')) {
+    // A review that states no inline comment needs no comment read.
+    if (review.comments_count === 0) continue;
+    const id = wakeId(review.id, 'a review');
+    const page = await readForgejoList(
+      repository,
+      endpoint(`pulls/${number}/reviews/${id}/comments`),
+      runner,
+      `pr-wake-wait review ${id} comments`,
+    );
+    commands.push(...page.commands);
+    reviewComments.push(...page.items);
+  }
+  return {
+    reviews: reviews.items,
+    issueComments: wakeList(issueComments.items, 'pr-wake-wait comments'),
+    reviewComments: wakeList(reviewComments, 'pr-wake-wait review comments'),
+  };
+}
+
+function wakeDigest(fields, mergeable) {
+  return createHash('sha256')
+    .update(JSON.stringify({ ...fields, mergeable }))
+    .digest('hex');
+}
+
+// One observation of the pull request: its fingerprint and the candidates a baseline may equal.
+async function readWakeSnapshot(input, repository, runner, commands = []) {
+  const status = await readPullRequestStatus({ number: prNumber(input) }, repository, runner);
+  commands.push(...status.commands);
+  const conversation = await readWakeConversation(input, repository, runner, commands);
+  const record = status.result;
+  const headSha = wakeHead(record.headSha);
+  const sorted = (values) => [...values].sort();
+  const fields = {
+    version: 1,
+    state: String(record.state ?? '').toLowerCase(),
+    headSha,
+    baseRef: record.baseRef ?? null,
+    pending: sorted(
+      record.checks
+        .filter((check) => check.status !== 'COMPLETED')
+        .map((check) => String(check.name ?? '')),
+    ),
+    completed: sorted(
+      record.checks
+        .filter((check) => check.status === 'COMPLETED')
+        .map((check) => `${String(check.name ?? '')}\u0000${check.conclusion ?? ''}`),
+    ),
+    reviews: sorted(
+      conversation.reviews.map(
+        (review) =>
+          `${wakeId(review.id, 'a review')}:${normalizeReviewState(review.state, review.dismissed)}`,
+      ),
+    ),
+    issueComments: sorted(
+      conversation.issueComments.map((comment) => wakeId(comment.id, 'a comment')),
+    ),
+    reviewComments: sorted(
+      conversation.reviewComments.map((comment) => wakeId(comment.id, 'a review comment')),
+    ),
+  };
+  const resolved = WAKE_MERGEABLE_STATES.includes(record.mergeable) ? record.mergeable : null;
+  const fingerprint = wakeDigest(fields, resolved);
+  const candidates =
+    resolved === null
+      ? [fingerprint, ...WAKE_MERGEABLE_STATES.map((state) => wakeDigest(fields, state))]
+      : resolved === 'MERGEABLE'
+        ? [fingerprint, wakeDigest(fields, null)]
+        : [fingerprint];
+  return { fingerprint, candidates, headSha };
+}
+
+// The head as a fresh read states it, so a change is reported only for a head that still stands.
+async function readWakeHead(input, repository, runner, commands = []) {
+  if (repository.provider === 'github') {
+    const status = await readPullRequestStatus({ number: prNumber(input) }, repository, runner);
+    commands.push(...status.commands);
+    return wakeHead(status.result.headSha);
+  }
+  const plan = buildCommandPlan('pr-status-read', { number: prNumber(input) }, repository);
+  commands.push(redact(plan));
+  const label = 'pr-wake-wait head confirmation';
+  return wakeHead(teaApiSuccess(await runChecked(runner, plan, label), label).body?.head?.sha);
+}
+
+function wakeResult(input, repository, settings, snapshot, changed, timedOut) {
+  return {
+    number: prNumber(input),
+    repository: repository.slug,
+    fingerprint: snapshot?.fingerprint ?? null,
+    changed,
+    timedOut,
+    headSha: snapshot?.headSha ?? null,
+    ...(settings.snapshotOnly
+      ? { snapshotOnly: true }
+      : { timeoutMinutes: settings.timeoutMinutes }),
+    ...(settings.waitId === undefined ? {} : { waitId: settings.waitId }),
+  };
+}
+
+// The snapshot, or the poll until a fresh fingerprint differs from the baseline or the one
+// monotonic deadline elapses. A timeout is a normal result; every read failure, a truncated list
+// and an unusable head propagate and fail the call closed.
+async function executePrWakeWait(input, repository, runner, settings, options) {
+  const commands = [];
+  const { now, deadline } = settings;
+  if (settings.snapshotOnly) {
+    const bounded = boundedWaitRunner(runner, deadline, now, { commands: [], forcedKill: false });
+    const snapshot = await readWakeSnapshot(input, repository, bounded, commands);
+    return { result: wakeResult(input, repository, settings, snapshot, false, false), commands };
+  }
+  if (options.sleeper !== undefined && typeof options.sleeper !== 'function') {
+    fail('INVALID_PAYLOAD', 'pr-wake-wait requires a callable sleeper');
+  }
+  const sleeper =
+    options.sleeper ?? ((durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs)));
+  // The bounded runner records every call it launches; only the last poll's calls are reported,
+  // so a 90-minute wait does not grow its envelope with every poll.
+  const state = { commands, forcedKill: false };
+  const bounded = boundedWaitRunner(runner, deadline, now, state);
+  let last;
+  const finish = (snapshot, changed, timedOut) => ({
+    result: wakeResult(input, repository, settings, snapshot, changed, timedOut),
+    commands: state.commands,
+  });
+  while (true) {
+    if (now() >= deadline) return finish(last, false, true);
+    state.commands = [];
+    try {
+      let unchanged = false;
+      for (let recheck = 0; recheck < WAKE_HEAD_RECHECKS && !unchanged; recheck += 1) {
+        const snapshot = await readWakeSnapshot(input, repository, bounded);
+        last = snapshot;
+        unchanged = snapshot.candidates.includes(settings.baseline);
+        if (!unchanged && (await readWakeHead(input, repository, bounded)) === snapshot.headSha) {
+          return finish(snapshot, true, false);
+        }
+      }
+      if (!unchanged) {
+        fail('HEAD_MOVED', 'pull-request head did not settle across the confirmation reads', {
+          rechecks: WAKE_HEAD_RECHECKS,
+        });
+      }
+    } catch (error) {
+      if (error?.code === 'WAIT_DEADLINE') return finish(last, false, true);
+      throw error;
+    }
+    const remaining = deadline - now();
+    if (remaining <= 0) return finish(last, false, true);
+    await sleeper(Math.min(settings.intervalSeconds * 1000, remaining));
+  }
+}
+
+// A runtime-state refusal in the tracker's error vocabulary, its own code kept in the details.
+function wakeResultError(error) {
+  if (!(error instanceof RuntimeStateError)) return error;
+  const code =
+    {
+      UNSAFE_TARGET: 'UNSAFE_TARGET',
+      RUNTIME_STATE_UNSAFE: 'UNSAFE_TARGET',
+      WRITE_FAILED: 'WRITE_FAILED',
+      INVALID_INPUT: 'INVALID_PAYLOAD',
+      WAIT_DEADLINE: 'WAIT_DEADLINE',
+    }[error.code] ?? 'COMMAND_FAILED';
+  return new RemoteTrackerError(code, error.message, {
+    step: 'result-file',
+    runtimeCode: error.code,
+  });
+}
+
+function wakeGuard(options) {
+  if (typeof options.runner !== 'function') {
+    fail('INVALID_PAYLOAD', 'remote operations require an injected process runner');
+  }
+  return { runner: options.runner, env: gitBaseEnv(process.env) };
+}
+
+function boundedWakeGuard(options, deadline, now) {
+  const guard = wakeGuard(options);
+  guard.runner = boundedWaitRunner(
+    guard.runner,
+    deadline,
+    now,
+    { commands: [], forcedKill: false },
+    // The root guard propagates RuntimeStateError and classifies other errors as unsafe targets.
+    () => new RuntimeStateError('WAIT_DEADLINE', 'pr-wake-wait deadline elapsed'),
+  );
+  return guard;
+}
+
+// The canonical runtime root the result path names, proven to be the main checkout of the
+// repository `input.cwd` (or the process directory) belongs to, so a call cannot write or consume
+// another repository's wake result.
+async function wakeRuntimeRoot(guard, input, runtimeRoot) {
+  const { cwd } = await resolveRuntimeRoot(guard, runtimeRoot);
+  if (cwd !== runtimeRoot) {
+    fail('UNSAFE_TARGET', 'payload.resultPath must name the canonical runtime root', {
+      field: 'payload.resultPath',
+    });
+  }
+  const common = await commonDir(guard, await resolveDirectory(input.cwd ?? process.cwd(), 'cwd'));
+  if (basename(common) !== '.git' || dirname(common) !== cwd) {
+    fail('UNSAFE_TARGET', 'payload.resultPath must name the runtime root of cwd', {
+      field: 'payload.resultPath',
+    });
+  }
+  return cwd;
+}
+
+// Proves before the first provider read that the result file can be written: the runtime root is
+// the canonical main checkout its path names, and the file does not exist yet.
+async function prepareWakeResult(input, settings, guard) {
+  try {
+    await wakeRuntimeRoot(guard, input, settings.runtimeRoot);
+    try {
+      await lstat(settings.resultPath);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return;
+      fail('UNSAFE_TARGET', 'payload.resultPath cannot be inspected', { code: error?.code });
+    }
+    fail('COLLISION', 'a pr-wake-wait result file with this wait id already exists', {
+      field: 'payload.resultPath',
+    });
+  } catch (error) {
+    throw wakeResultError(error);
+  }
+}
+
+// The persisted record: the outcome's digest, ids, head SHA and flags, or the error code alone.
+function wakeResultRecord(envelope, input, settings) {
+  const number = Number.isSafeInteger(input.number) ? input.number : null;
+  const base = {
+    operation: 'pr-wake-wait',
+    waitId: settings.waitId,
+    number,
+    baseline: settings.baseline ?? null,
+  };
+  if (!envelope.ok) return { ok: false, ...base, error: { code: envelope.error.code } };
+  const { fingerprint, changed, timedOut, headSha } = envelope.data.result;
+  return {
+    ok: true,
+    ...base,
+    provider: envelope.provider,
+    result: { fingerprint, changed, timedOut, headSha },
+  };
+}
+
+async function writeWakeResult(record, input, settings, guard) {
+  try {
+    const cwd = await wakeRuntimeRoot(guard, input, settings.runtimeRoot);
+    const stateDir = joinPath(cwd, RUNTIME_STATE_DIR);
+    const wakeDir = joinPath(stateDir, WAKE_RESULT_DIR);
+    if (joinPath(wakeDir, `${settings.waitId}.json`) !== settings.resultPath) {
+      fail('UNSAFE_TARGET', 'payload.resultPath left the pr-wake directory');
+    }
+    const content = `${JSON.stringify(record)}\n`;
+    if (Buffer.byteLength(content) > WAKE_RESULT_MAX_BYTES) {
+      fail('INVALID_PAYLOAD', 'pr-wake-wait result exceeds its size cap');
+    }
+    await ensureGuardedDirectory(guard, stateDir);
+    await ensureGuardedDirectory(guard, wakeDir);
+    const outcome = await createNoClobber(guard, settings.resultPath, content, {
+      tempPrefix: WAKE_RESULT_TEMP_PREFIX,
+    });
+    if (!outcome.created) {
+      fail('COLLISION', 'a pr-wake-wait result file with this wait id already exists', {
+        field: 'payload.resultPath',
+      });
+    }
+  } catch (error) {
+    throw wakeResultError(error);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// pr-wake-result: the guarded consumption of one wake result file.
+//
+// The resumed run never parses the background command's output and never deletes the file in
+// prose. It names the file, the pull-request number and the wait's baseline; the helper reads the
+// file without following a link, validates the record `wakeResultRecord` writes, and removes it
+// only when it matches, re-proving the very file it read immediately before the unlink. A
+// `missing` or `unparseable` file stays a status the caller stops on; a `mismatch` (another wait's
+// record at this path, or a file replaced after the read) is left in place for `cleanup`.
+
+const WAKE_RECORD_OK_KEYS = Object.freeze([
+  'ok',
+  'operation',
+  'waitId',
+  'number',
+  'baseline',
+  'provider',
+  'result',
+]);
+const WAKE_RECORD_ERROR_KEYS = Object.freeze([
+  'ok',
+  'operation',
+  'waitId',
+  'number',
+  'baseline',
+  'error',
+]);
+const WAKE_RECORD_RESULT_KEYS = Object.freeze(['fingerprint', 'changed', 'timedOut', 'headSha']);
+const WAKE_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+function sameKeys(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+// The reason a parsed result file is not a record `wakeResultRecord` writes, or null.
+function wakeRecordProblem(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return 'not-an-object';
+  if (!sameKeys(record, record.ok === true ? WAKE_RECORD_OK_KEYS : WAKE_RECORD_ERROR_KEYS)) {
+    return 'keys';
+  }
+  if (record.operation !== 'pr-wake-wait') return 'operation';
+  if (typeof record.waitId !== 'string') return 'wait-id';
+  if (record.number !== null && !(Number.isSafeInteger(record.number) && record.number > 0)) {
+    return 'number';
+  }
+  if (record.baseline !== null && !isWakeFingerprint(record.baseline)) return 'baseline';
+  if (record.ok === false) {
+    return sameKeys(record.error, ['code']) && WAKE_ERROR_CODE.test(record.error.code)
+      ? null
+      : 'error';
+  }
+  if (record.ok !== true) return 'ok';
+  if (!['github', 'forgejo'].includes(record.provider)) return 'provider';
+  const { result } = record;
+  if (!sameKeys(result, WAKE_RECORD_RESULT_KEYS)) return 'result';
+  if (result.fingerprint !== null && !isWakeFingerprint(result.fingerprint)) return 'fingerprint';
+  if (typeof result.changed !== 'boolean' || typeof result.timedOut !== 'boolean') return 'flags';
+  if (result.headSha !== null && !FULL_OBJECT_NAME.test(result.headSha)) return 'head';
+  return null;
+}
+
+async function consumeWakeResult(input, options) {
+  const number = prNumber(input);
+  const payload = requireObject(input.payload ?? {}, 'payload');
+  const target = wakeResultPath(payload.resultPath);
+  if (!isWakeFingerprint(payload.baseline)) {
+    fail('INVALID_PAYLOAD', 'payload.baseline must be a fingerprint pr-wake-wait returned', {
+      field: 'payload.baseline',
+    });
+  }
+  const outcome = (status, extra = {}) => ({
+    status,
+    waitId: target.waitId,
+    resultPath: target.resultPath,
+    ...extra,
+  });
+  try {
+    const guard = wakeGuard(options);
+    const cwd = await wakeRuntimeRoot(guard, input, target.runtimeRoot);
+    const wakeDir = joinPath(cwd, RUNTIME_STATE_DIR, WAKE_RESULT_DIR);
+    if (!(await assertDirectoryChain(cwd, wakeDir, { allowMissing: true }))) {
+      return outcome('missing');
+    }
+    const read = await readBoundedFile(fsPromises, target.resultPath, WAKE_RESULT_MAX_BYTES);
+    if (read.state === 'missing') return outcome('missing');
+    if (read.state !== 'ok') return outcome('unparseable', { reason: read.state });
+    let record;
+    try {
+      record = JSON.parse(read.content.toString('utf8'));
+    } catch {
+      return outcome('unparseable', { reason: read.bytes === 0 ? 'empty' : 'invalid-json' });
+    }
+    const problem = wakeRecordProblem(record);
+    if (problem !== null) return outcome('unparseable', { reason: problem });
+    if (
+      record.waitId !== target.waitId ||
+      record.number !== number ||
+      record.baseline !== payload.baseline
+    ) {
+      return outcome('mismatch', { reason: 'wait-record' });
+    }
+    // Test seam: a change to the file after its validated read must leave it in place.
+    await options.onWakeResultRead?.(target.resultPath);
+    await guardedUnlinkIfUnchanged(guard, cwd, wakeDir, target.resultPath, read);
+    return outcome('consumed', {
+      ok: record.ok,
+      ...(record.ok
+        ? { provider: record.provider, result: record.result }
+        : { error: { code: record.error.code } }),
+    });
+  } catch (error) {
+    if (error instanceof WakeFileChanged) {
+      return outcome('mismatch', { reason: 'changed' });
+    }
+    throw wakeResultError(error);
+  }
+}
+
+class WakeFileChanged extends Error {}
+
+// Removes the result file only while it is still the very file `read` saw: the runtime-state guard
+// and a symlink-free directory chain first, then a fresh bounded read compared by identity, size and
+// digest, then the unlink, which never follows a link.
+async function guardedUnlinkIfUnchanged(guard, cwd, wakeDir, target, read) {
+  await assertDirectoryChain(cwd, wakeDir);
+  const again = await readBoundedFile(fsPromises, target, WAKE_RESULT_MAX_BYTES);
+  if (again.state !== 'ok' || !sameFileRead(read, again)) throw new WakeFileChanged();
+  await guardedUnlink(guard, target);
+}
+
+// The outer call: validation, `--apply` refusal and the result-file preflight happen before any
+// provider read; the wait runs as an inner `executeOperation` call so it keeps the shared
+// repository resolution, probe and capability gate; its envelope, success or failure, is then
+// persisted. A failed write is the call's own failure, which the caller sees as a missing file.
+async function executePrWakeWaitCall(input, options) {
+  try {
+    if (options.apply === true) fail('INVALID_PAYLOAD', 'pr-wake-wait rejects --apply');
+    requireObject(input);
+    const settings = wakeWaitSettings(input.payload ?? {});
+    const now = waitClock(options.clock);
+    const deadline = now() + settings.timeoutMs;
+    const persist = settings.resultPath !== undefined;
+    // Leave time to persist the outcome even when the observation uses its entire budget.
+    const observationDeadline = persist ? deadline - WAKE_RESULT_WRITE_BUDGET_MS : deadline;
+    if (persist) {
+      await prepareWakeResult(input, settings, boundedWakeGuard(options, observationDeadline, now));
+    }
+    const envelope = await executeOperation('pr-wake-wait', input, {
+      ...options,
+      [WAKE_SETTINGS]: { ...settings, now, deadline: observationDeadline },
+    });
+    if (!persist) return envelope;
+    const writeDeadline = Math.min(deadline, now() + WAKE_RESULT_WRITE_BUDGET_MS);
+    await writeWakeResult(
+      wakeResultRecord(envelope, input, settings),
+      input,
+      settings,
+      boundedWakeGuard(options, writeDeadline, now),
+    );
+    return envelope.ok
+      ? { ...envelope, data: { ...envelope.data, resultPath: settings.resultPath } }
+      : envelope;
+  } catch (error) {
+    return errorEnvelope('pr-wake-wait', error, false);
   }
 }
 
@@ -9063,6 +10083,9 @@ export async function executeOperation(operation, input = {}, options = {}) {
   requireString(operation, 'operation');
   requireObject(input);
   const dryRun = MUTATIONS.has(operation) && options.apply !== true;
+  if (operation === 'pr-wake-wait' && options[WAKE_SETTINGS] === undefined) {
+    return await executePrWakeWaitCall(input, options);
+  }
   try {
     if (operation === 'pr-checks-wait') checksWaitSettings(input.payload ?? input);
     const runLocal = localOperation(operation, input, options);
@@ -9135,7 +10158,17 @@ export async function executeOperation(operation, input = {}, options = {}) {
       if (options.apply === true)
         fail('INVALID_PAYLOAD', 'pr-required-policy-read rejects --apply');
     }
-    const repository = await resolveRepositoryInput(input, runner);
+    const contentRead = REPOSITORY_CONTENT_READS.has(operation)
+      ? validateRepositoryContentReadInput(operation, input)
+      : undefined;
+    // Reuse the outer `pr-wake-wait` deadline for repository resolution and the provider probe,
+    // so a stalled authentication request cannot outlast the observation budget.
+    const wakeSettings = options[WAKE_SETTINGS];
+    const wakeState = { commands: [], forcedKill: false };
+    const wakeRunner = wakeSettings
+      ? boundedWaitRunner(runner, wakeSettings.deadline, wakeSettings.now, wakeState)
+      : runner;
+    const repository = await resolveRepositoryInput(input, wakeRunner);
     if (operation === 'repository-resolve') {
       return {
         ok: true,
@@ -9163,7 +10196,9 @@ export async function executeOperation(operation, input = {}, options = {}) {
     const now = forgejoWait ? waitClock(options.clock) : undefined;
     const deadline = forgejoWait ? now() + waitSettings.timeoutMs : undefined;
     const waitState = { commands: [], forcedKill: false };
-    const probeRunner = forgejoWait ? boundedWaitRunner(runner, deadline, now, waitState) : runner;
+    const probeRunner = forgejoWait
+      ? boundedWaitRunner(runner, deadline, now, waitState)
+      : wakeRunner;
     let probe;
     try {
       probe =
@@ -9177,6 +10212,18 @@ export async function executeOperation(operation, input = {}, options = {}) {
               reviewThreadWrites: operation === 'probe' || THREAD_WRITE_OPERATIONS.has(operation),
             });
     } catch (error) {
+      if (wakeSettings && error?.code === 'WAIT_DEADLINE' && !wakeSettings.snapshotOnly) {
+        return {
+          ok: true,
+          operation,
+          provider: repository.provider,
+          data: {
+            result: wakeResult(input, repository, wakeSettings, undefined, false, true),
+            commands: wakeState.commands,
+          },
+          dryRun: false,
+        };
+      }
       if (forgejoWait && error?.code === 'WAIT_DEADLINE') {
         return {
           ok: true,
@@ -9325,6 +10372,24 @@ export async function executeOperation(operation, input = {}, options = {}) {
         dryRun: false,
       };
     }
+    // Several bounded reads of an explicit repository, listed as above; see
+    // `executeRepositoryContentRead`.
+    if (contentRead !== undefined) {
+      const collected = await executeRepositoryContentRead(
+        operation,
+        contentRead,
+        activeRepository,
+        runner,
+        waitClock(options.clock),
+      );
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: collected.result, commands: collected.commands },
+        dryRun: false,
+      };
+    }
     // Both branches sit ahead of the generic dry-run return below, because both run more than one
     // command and therefore build their own envelope.
     if (operation === 'label-list') {
@@ -9355,6 +10420,22 @@ export async function executeOperation(operation, input = {}, options = {}) {
           ...observed,
           conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
         },
+        dryRun: false,
+      };
+    }
+    if (operation === 'pr-wake-wait') {
+      const observed = await executePrWakeWait(
+        input,
+        activeRepository,
+        runner,
+        wakeSettings,
+        options,
+      );
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: observed.result, commands: observed.commands },
         dryRun: false,
       };
     }
@@ -9929,7 +11010,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
     return errorEnvelope(
       operation,
       (operation === 'pr-list' && input?.planPath !== undefined) ||
-        operation === 'pr-draft-classify'
+        operation === 'pr-draft-classify' ||
+        REPOSITORY_CONTENT_READS.has(operation)
         ? withoutOutputExcerpts(error)
         : error,
       dryRun,

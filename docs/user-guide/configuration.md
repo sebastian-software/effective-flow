@@ -157,8 +157,16 @@ once per run as overridden and never honoured. A missing row takes the forced va
 Every other key resolves from the local file exactly as it would from the ADR. The tracker target is
 pinned as well: an issue reference or a per-run signal cannot switch it to the forge or an external
 tool. The issue workflows that only work against such a target (`plan-issue`, issue-driven `apply`,
-remote `review`) stop before any tracker access and name hidden mode. You can still plan from pasted
-issue text with `/effective-flow plan "<text>"`.
+remote `review`) stop before any tracker access and name hidden mode. To plan from a single forge
+issue, run `/effective-flow plan #<N>` (with the `#`). It reads the issue and its comments
+read-only, skips the plan-target question, writes a local plan under `.effective-flow/plan/` and
+changes nothing on the forge. The revision, archive and planning-claim questions or stops of local
+issue planning still apply. A bare four-digit number is a legacy plan reference, so write `#1050`. You can also plan from
+pasted issue text with `/effective-flow plan "<text>"`.
+
+An interactive Capture request can create issues on the GitHub or Forgejo repository behind
+`origin`. Capture shows the authenticated account and previews each issue before you approve
+it. This action uses the forge for that Capture run. The configured tracker stays `local`.
 
 Hidden mode also keeps Effective Flow out of Git and forge prose. No commit message, branch name,
 pull-request title or body, or tracker-facing summary mentions a path under `.effective-flow/` or
@@ -394,21 +402,21 @@ already-open pull request to merge-readiness and, if allowed, merges it.
 `conflictValidation` for its single attempt to resolve a conflict with the base before delivery.
 There `off` skips the attempt and `ask` counts as the attempt, because an unattended run cannot ask.
 
-| Key                     | Values                                | Default   | Meaning                                                                                                              |
-| ----------------------- | ------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| `completion`            | `ask` / `merge` / `report` / `null`   | `ask`     | May the run merge at the end, or only report merge-readiness                                                         |
-| `conflictResolution`    | `off` / `ask` / `auto`                | `auto`    | May the run resolve a conflict between the head branch and its base                                                  |
-| `conflictValidation`    | `full` / `quick`                      | `full`    | How the run validates its own conflict-resolution commit; `quick` defers the test command to CI                      |
-| `requireAllChecks`      | `true` / `false`                      | `true`    | Require every check's latest run green, not only the forge-required ones                                             |
-| `checkWaitMinutes`      | Positive integer                      | `20`      | Timeout, in minutes, for one wait on pending checks, including Forgejo helper polling; not applied on T3 Code        |
-| `maxRounds`             | Positive integer                      | `10`      | Upper bound on check-gate rounds for the whole run; repair attempts are tracked separately; repairs still use rounds |
-| `botWaitMinutes`        | Positive integer                      | `10`      | Timeout, in minutes, for one wait after triggering an automatic reviewer; not applied on T3 Code                     |
-| `bots`                  | Comma list of logins                  | `(empty)` | Automatic reviewers (e.g. Greptile) the gate waits for and answers                                                   |
-| `bots.<login>.trigger`  | Literal trigger comment text          | `(unset)` | Comment posted when the reviewer has not started or its verdict is stale                                             |
-| `bots.<login>.check`    | Commit-status or check-run context    | `(unset)` | Check that proves whether that reviewer is running or has run                                                        |
-| `botAccounts`           | Comma list of logins                  | `(empty)` | Non-reviewer bots (e.g. `codecov-commenter`) whose comments and threads never block                                  |
-| `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them               |
-| `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                  |
+| Key                     | Values                                | Default   | Meaning                                                                                                                        |
+| ----------------------- | ------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `completion`            | `ask` / `merge` / `report` / `null`   | `ask`     | May the run merge at the end, or only report merge-readiness                                                                   |
+| `conflictResolution`    | `off` / `ask` / `auto`                | `auto`    | May the run resolve a conflict between the head branch and its base                                                            |
+| `conflictValidation`    | `full` / `quick`                      | `full`    | How the run validates its own conflict-resolution commit; `quick` defers the test command to CI                                |
+| `requireAllChecks`      | `true` / `false`                      | `true`    | Require every check's latest run green, not only the forge-required ones                                                       |
+| `checkWaitMinutes`      | Positive integer                      | `20`      | Timeout, in minutes, for one wait on pending checks, including Forgejo helper polling; on T3 Code only for the background wake |
+| `maxRounds`             | Positive integer                      | `10`      | Upper bound on check-gate rounds for the whole run; repair attempts are tracked separately; repairs still use rounds           |
+| `botWaitMinutes`        | Positive integer                      | `10`      | Timeout, in minutes, for one wait after triggering an automatic reviewer; on T3 Code only for the background wake              |
+| `bots`                  | Comma list of logins                  | `(empty)` | Automatic reviewers (e.g. Greptile) the gate waits for and answers                                                             |
+| `bots.<login>.trigger`  | Literal trigger comment text          | `(unset)` | Comment posted when the reviewer has not started or its verdict is stale                                                       |
+| `bots.<login>.check`    | Commit-status or check-run context    | `(unset)` | Check that proves whether that reviewer is running or has run                                                                  |
+| `botAccounts`           | Comma list of logins                  | `(empty)` | Non-reviewer bots (e.g. `codecov-commenter`) whose comments and threads never block                                            |
+| `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them                         |
+| `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                            |
 
 `mergeGate.completion: ask` (or an unset key) poses the entry question exactly once, at the start of
 a gated run; a non-interactive delegation cannot be asked and behaves as `report`. Telling your

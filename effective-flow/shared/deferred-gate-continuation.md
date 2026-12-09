@@ -1,6 +1,6 @@
 ## Portable worker delegation
 
-Names matching `effective-flow-<worker>` in this instruction identify bundled worker contracts, not installed custom-agent roles. Only the workflow/tool orchestrator starts workers or analysis fan-out. When a worker is selected, read only its matching `workers/effective-flow-<worker>.md` file, then delegate through the host harness's built-in general-purpose subagent mechanism when permitted and available or the eligible T3 transport in shared/t3-delegation-transport.md, subject to the delegation mandate and any route already fixed by the caller. Use zero inherited turns when supported, otherwise the smallest supported history. Use that contract as the worker instructions and add a compact, self-contained handoff containing the objective, relevant artifact paths, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. The worker is a leaf executor: it starts no child and returns missing essential context to the orchestrator. Do not request a custom role by the contract name. If neither route is available, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the site's existing handling. Never claim that an undiscoverable worker ran.
+Names matching `effective-flow-<worker>` in this instruction identify bundled worker contracts, not installed custom-agent roles. Only the workflow/tool orchestrator starts workers or analysis fan-out. When a worker is selected, read only its matching `workers/effective-flow-<worker>.md` file, then delegate through the host harness's built-in general-purpose subagent mechanism when permitted and available or the eligible T3 transport in shared/t3-delegation-transport.md, subject to the delegation mandate and any route already fixed by the caller. Use zero inherited turns when supported, otherwise the smallest supported history. Use that contract as the worker instructions and add a compact, self-contained handoff containing the objective, relevant artifact paths, anchors, scoped paths and ownership, execution and runtime-state roots when writes are allowed, resolved language, authority and write limits, and completion protocol. The worker is a leaf executor: it starts no child and returns missing essential context to the orchestrator. Do not request a custom role by the contract name. If neither route is available, stop with a clear explanation; a single spawn the host refuses at run time is a declined delegation and follows the site's existing handling. Never claim that an undiscoverable worker ran.
 
 ## Deferred gate continuation
 
@@ -19,6 +19,13 @@ handoff. Anything else fails closed as an unparseable input line. The grant is o
 fact; the receiver still calls `eligibility` itself. Under an `eligible` verdict it sends
 `Deferred gate: top-level` to its gate-running leaves and `Deferred gate: eligible` to the `iterate`
 rounds it dispatches, and it starts no deferred entry.
+
+**Acceptance form.** A caller whose verdict reason is `acceptance-run` sends the grant as exactly
+`Deferred gate: eligible; acceptance-run`. Every reader of the grant, a sender checking what its
+own dispatch carried included, treats this form as the grant wherever the grant is named. A
+receiver takes it as the grant plus the opt-in: it calls `eligibility` with `acceptanceRun: true`
+and, under its own `acceptance-run` verdict, forwards this form to its `iterate` rounds. Any other
+text after `eligible` fails closed as an unparseable input line.
 
 ### Suspend
 
