@@ -753,9 +753,10 @@ function eligibility(input) {
 }
 
 // Invariant: the shipped table covers the three host x harness pairs, every row `unproven` except
-// the one named `candidate` (t3-code/claude/portable), each with a set authority and no
-// acceptance, so the shipped CLI answers `ineligible` for every row without the acceptance opt-in.
-test('every shipped row is unproven but the named candidate and the CLI answers ineligible', async () => {
+// the one named `qualified` (t3-code/claude/portable, by its recorded acceptance run), each with a
+// set authority; only the qualified row carries an acceptance entry, so the shipped CLI answers
+// `eligible` for that row and `ineligible` for every other.
+test('every shipped row is unproven but the qualified one and the CLI answers accordingly', async () => {
   const keys = SHIPPED_TABLE.records.map((row) => `${row.host}/${row.harnessFamily}`);
   for (const candidate of ['t3-code/claude', 'claude-code/claude', 't3-code/codex']) {
     assert.ok(keys.includes(candidate), candidate);
@@ -765,14 +766,22 @@ test('every shipped row is unproven but the named candidate and the CLI answers 
   );
   validateLongCheckHostQualification(SHIPPED_TABLE);
   for (const row of SHIPPED_TABLE.records) {
-    const candidate =
+    const qualified =
       row.host === 't3-code' && row.harnessFamily === 'claude' && row.installKind === 'portable';
-    assert.equal(row.outcome, candidate ? 'candidate' : 'unproven');
+    assert.equal(row.outcome, qualified ? 'qualified' : 'unproven');
     assert.equal(row.authority, 'same-sandbox-profile');
-    assert.equal(row.acceptance, null);
+    if (qualified) {
+      assert.deepEqual(row.acceptance, {
+        doc: 'docs/developer-guide/t3-acceptance-runs.md',
+        anchor: 't3-code-claude-driver-portable-install',
+        releasedVersion: '1.87.0',
+      });
+    } else {
+      assert.equal(row.acceptance, null);
+    }
     const verdict = expectOk(await eligibility({ ...rowFacts(row), ...TOP_LEVEL }));
-    assert.equal(verdict.verdict, 'ineligible');
-    assert.equal(verdict.reason, candidate ? 'row-candidate' : 'row-unproven');
+    assert.equal(verdict.verdict, qualified ? 'eligible' : 'ineligible');
+    assert.equal(verdict.reason, qualified ? null : 'row-unproven');
   }
 });
 
@@ -937,7 +946,11 @@ test('the qualification guard refuses a qualified row without resolvable accepta
     releasedVersion: '1.83.0',
   };
   const build = { resolveAcceptance: RESOLVES, currentVersion: '1.83.0' };
-  validateLongCheckHostQualification(SHIPPED_TABLE, build);
+  // The shipped table, against the current release: its qualified row was recorded on a released build.
+  const currentVersion = JSON.parse(
+    readFileSync(new URL('../.release-please-manifest.json', import.meta.url), 'utf8'),
+  )['.'];
+  validateLongCheckHostQualification(SHIPPED_TABLE, { ...build, currentVersion });
   validateLongCheckHostQualification(withRow({ outcome: 'qualified', acceptance }), build);
   const refusals = [
     [withRow({ outcome: 'qualified', authority: null, acceptance }), build, /without an authority/],
@@ -971,19 +984,23 @@ test('the qualification guard refuses a qualified row without resolvable accepta
   assert.deepEqual([...anchors], ['long-check-acceptance-t3-code', 'run', 'run-1']);
 });
 
-// Invariant: the verdict matrix of the `candidate` row, through the core (test overlay) and the
-// shipped CLI against the real table: a candidate admits only an opted-in acceptance run at an
-// interactive top level or with the delegated caller's grant, under reason `acceptance-run`; every
-// other gate of the verdict still refuses first or after it; qualification outcomes below
-// `candidate` ignore the opt-in; and `acceptanceRun` is a closed boolean fact.
+// Invariant: the verdict matrix of a `candidate` row, through the core (test overlay, since the
+// shipped table names none once its first candidate was qualified): a candidate admits only an
+// opted-in acceptance run at an interactive top level or with the delegated caller's grant, under
+// reason `acceptance-run`; every other gate of the verdict still refuses first or after it;
+// qualification outcomes below `candidate` ignore the opt-in; the shipped CLI keeps the opt-in from
+// changing any shipped row's verdict; and `acceptanceRun` is a closed boolean fact.
 test('a candidate row admits only an opted-in acceptance run', async () => {
-  const candidateRow = SHIPPED_TABLE.records.find((row) => row.outcome === 'candidate');
-  assert.ok(candidateRow, 'the shipped table names a candidate row');
-  const facts = rowFacts(candidateRow);
+  const subjectRow = SHIPPED_TABLE.records.find(
+    (row) =>
+      row.host === 't3-code' && row.harnessFamily === 'claude' && row.installKind === 'portable',
+  );
+  assert.ok(subjectRow, 'the shipped table names the t3-code/claude/portable row');
+  const facts = rowFacts(subjectRow);
   const core = (overlay) => (input) => commandRunEligibility(input, { runner: () => {} }, overlay);
   const decide = core(overlayWithOutcome('candidate'));
   const cli = async (input) => expectOk(await eligibility(input));
-  for (const run of [decide, cli]) {
+  for (const run of [decide]) {
     const admitted = await run({ ...facts, ...TOP_LEVEL, acceptanceRun: true });
     assert.equal(admitted.verdict, 'eligible');
     assert.equal(admitted.reason, 'acceptance-run');
@@ -1046,11 +1063,19 @@ test('a candidate row admits only an opted-in acceptance run', async () => {
     assert.equal(verdict.verdict, 'eligible');
     assert.equal(verdict.reason, null);
   }
-  // The shipped CLI, against the real table: the other rows stay refused under the opt-in.
-  for (const row of SHIPPED_TABLE.records.filter((candidate) => candidate !== candidateRow)) {
-    const verdict = await cli({ ...rowFacts(row), ...TOP_LEVEL, acceptanceRun: true });
-    assert.equal(verdict.verdict, 'ineligible');
-    assert.equal(verdict.reason, 'row-unproven');
+  // The shipped CLI, against the real table: the opt-in changes no verdict. The qualified row
+  // stays eligible with reason `null`, every other row stays refused.
+  for (const row of SHIPPED_TABLE.records) {
+    for (const acceptanceRun of [true, false]) {
+      const verdict = await cli({ ...rowFacts(row), ...TOP_LEVEL, acceptanceRun });
+      if (row === subjectRow) {
+        assert.equal(verdict.verdict, 'eligible');
+        assert.equal(verdict.reason, null);
+      } else {
+        assert.equal(verdict.verdict, 'ineligible');
+        assert.equal(verdict.reason, 'row-unproven');
+      }
+    }
   }
   // `acceptanceRun` is a closed boolean fact: anything else is refused, absent means `false`.
   for (const bad of [null, 'true', 'yes', 1, 0, {}]) {

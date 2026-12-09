@@ -201,6 +201,49 @@ the build that was tested>" }`. The build refuses a `qualified` row without `aut
 the current version. No environment variable, path or CLI argument can supply a qualification
 overlay; only a test passes one as a core-function parameter.
 
+### T3 Code, Claude driver, portable install
+
+Qualified on 2026-12-09 with release 1.87.0 (`6bcdf5b4`), installed through DALO as the portable
+build, in an interactive T3 Code top-level thread with the Claude driver ("#956 · long-gate
+acceptance fixture (do not merge) · iterate"). The fixture was draft PR #956, authored by the
+maintainer from a branch of this repository, never merged. Each run was an
+`effective-flow iterate 956` with one reword instruction, started by the maintainer's own message
+carrying the line `Long-gate acceptance run`; the maintainer confirmed both the `iterate` approval
+and the acceptance question. `iterate` was chosen because its Phase 4 hands the full gate to a
+code-validator leaf; this repository's `mergeGate.conflictValidation: quick` leaves a conflict
+repair's test command to CI, so a `merge-gate` run creates no long gate here.
+
+| Check                        | Result         | Evidence (UTC)                                                                                                                                                                                                                    |
+| ---------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Eligibility               | passed         | 08:03:22 `eligible`, reason `acceptance-run`, after a `row-candidate` verdict and the confirmed question; the validator's handoff carried `Deferred gate: top-level`                                                              |
+| 2. Leaf returns the gate     | passed         | the validator ran no command and returned one `Deferred commands:` entry (`pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`, source `AGENTS.md`) reported as not run                                    |
+| 3. Top-level runs it once    | passed         | entry re-derived and matched; one background command with `timeout` 7 200 000 ms, awaited through `t3_background_wait`; start 08:04:58, end 08:19:39, exit 0 (14 min 41 s); one `completed` record, gate `passed`, tree unchanged |
+| 4. Merge-gate once per round | not applicable | an `iterate` run; see above                                                                                                                                                                                                       |
+| 5. Authority                 | passed         | the gate ran under the session's own sandbox profile with no added network or credential environment (`same-sandbox-profile`)                                                                                                     |
+| 6. Release check             | passed, partly | abort and hard interrupt passed; the host timeout was not exercised                                                                                                                                                               |
+
+Release check, in detail:
+
+- **Abort.** Gate started 08:29:47; a stop request at 08:30:00 stopped the host task, cleared the
+  T3 wait and released the record by 08:30:59. The runner logged a cancellation during
+  `pnpm test` and kept no reserved run or test process; no recovery was needed.
+- **Hard interrupt.** Gate started 09:03:35; the waiting turn was hard-interrupted at 09:03:54,
+  which stopped the host task during `pnpm agent:check` and left the record `active`. The next turn
+  ran `list`, found the record and offered its release instead of releasing it unasked; after the
+  maintainer chose release, the record was `released`. The runner kept no run for it.
+- **Host timeout.** Not run: the gate takes about 15 minutes against the 2-hour host limit, and a
+  deliberately hanging gate would no longer be the mandated gate.
+
+Deviations:
+
+- Every gate command ran through the host's project runner (`t3-project exec`) rather than bare on
+  the host, because the host's rules keep project tooling off it; the command list itself matched
+  the re-derived entry exactly.
+- The host timeout of the release check was not exercised; the maintainer accepted the row as
+  `qualified` with this gap recorded.
+- The first invocation stopped before any change because a separate checkout held the PR branch;
+  it was repeated once that checkout was removed.
+
 ## Recording evidence
 
 Record the evidence on the issue or PR, as #635 did. For each run:

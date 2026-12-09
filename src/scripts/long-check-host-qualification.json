@@ -13,9 +13,13 @@
       "host": "t3-code",
       "harnessFamily": "claude",
       "installKind": "portable",
-      "outcome": "candidate",
+      "outcome": "qualified",
       "authority": "same-sandbox-profile",
-      "acceptance": null
+      "acceptance": {
+        "doc": "docs/developer-guide/t3-acceptance-runs.md",
+        "anchor": "t3-code-claude-driver-portable-install",
+        "releasedVersion": "1.87.0"
+      }
     },
     {
       "host": "claude-code",

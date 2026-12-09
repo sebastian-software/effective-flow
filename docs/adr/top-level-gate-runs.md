@@ -115,8 +115,9 @@ Mechanics that follow from these decisions:
 - Rows ship `unproven` or `candidate`. An `unproven` row never admits, so no handoff of an ordinary
   run carries a `Deferred gate:` line there and every site behaves as before. A `candidate` row
   admits only a confirmed acceptance-run opt-in; any user of the released build can give it, each
-  time explicitly, and every other admission check still binds. The first `candidate` row is
-  T3 Code with a Claude driver and the portable install; the other four rows are `unproven`. A row
+  time explicitly, and every other admission check still binds. The first `candidate` row was
+  T3 Code with a Claude driver and the portable install; it became `qualified` after its recorded
+  acceptance run on release 1.87.0, and the other four rows are `unproven`. A row
   may become `qualified` only with an `authority` value and an `acceptance` entry (`doc`, `anchor`,
   `releasedVersion`) whose document and heading exist and whose version is not newer than the
   build; a `candidate` row also needs an `authority` value and `acceptance: null`. The build checks
