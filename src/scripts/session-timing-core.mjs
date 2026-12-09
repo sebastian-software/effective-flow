@@ -35,6 +35,7 @@ export const SEGMENT_CATEGORIES = Object.freeze([
   'model',
   'awaitingAsync',
   'awaitingUser',
+  'awaitingAgent',
   'gap',
 ]);
 const SHELL_TOOLS = new Set(['Bash']);
@@ -610,6 +611,14 @@ function isTaskNotification(entry) {
   );
 }
 
+// A user entry another agent wrote to resume this session; reads no other `origin` key. The wait
+// before it is `awaitingAgent`, not `awaitingUser`: no human was being waited for.
+function isAgentResume(entry) {
+  return (
+    object(entry.origin) && (entry.origin.kind === 'coordinator' || entry.origin.kind === 'peer')
+  );
+}
+
 function toolName(value) {
   return typeof value === 'string' && TOOL_NAME_RE.test(value) ? value : 'unknown-tool';
 }
@@ -758,6 +767,13 @@ function createTimeline(identity, adoptIdentity) {
   };
 
   const onUser = (entry, ms) => {
+    // A content-free companion entry changes no timing state (no turn boundary, no wait booked,
+    // no anchor move); the next user entry decides how the wait is attributed.
+    if (
+      entry.turnCompanion === true &&
+      !contentBlocks(entry).some((block) => block.type === 'tool_result')
+    )
+      return;
     // A streamed response may never carry a terminal stop reason. A response that ends with no
     // tool call pending and is followed by a prompt or notification (no tool result) is complete;
     // its last entry is the turn boundary. A pending call or a response without entries is not.
@@ -798,6 +814,9 @@ function createTimeline(identity, adoptIdentity) {
       if (entry.isCompactSummary === true) {
         // Time across a compaction stays an unattributed gap.
       } else if (isTaskNotification(entry)) push('awaitingAsync', state.turnEndedAt, ms);
+      // No human writes into a subagent file, so every resume there is another agent's.
+      else if (isAgentResume(entry) || state.agentId !== null)
+        push('awaitingAgent', state.turnEndedAt, ms);
       else push('awaitingUser', state.turnEndedAt, ms);
       state.turnEndedAt = null;
     }
@@ -854,7 +873,15 @@ function createTimeline(identity, adoptIdentity) {
   return { onLine, finish, state };
 }
 
-const PRECEDENCE = ['shell', 'otherTool', 'model', 'awaitingAsync', 'awaitingUser', 'open'];
+const PRECEDENCE = [
+  'shell',
+  'otherTool',
+  'model',
+  'awaitingAsync',
+  'awaitingUser',
+  'awaitingAgent',
+  'open',
+];
 
 // Splits the wall span into disjoint segments by precedence; open intervals count as gap.
 export function segmentIntervals(intervals, first, last) {
@@ -910,8 +937,12 @@ function median(values) {
 function summarize(label, state) {
   const { segments, openMs } = segmentIntervals(state.intervals, state.first, state.last);
   const wallMs = state.first === null ? 0 : state.last - state.first;
-  const activeMs = wallMs - segments.awaitingUser;
-  const busy = { model: 0, shell: 0, otherTool: 0, awaitingAsync: 0, awaitingUser: 0 };
+  const activeMs = wallMs - segments.awaitingUser - segments.awaitingAgent;
+  const busy = Object.fromEntries(
+    ['model', 'shell', 'otherTool', 'awaitingAsync', 'awaitingUser', 'awaitingAgent'].map(
+      (category) => [category, 0],
+    ),
+  );
   for (const interval of state.intervals) {
     if (Object.hasOwn(busy, interval.category))
       busy[interval.category] += interval.end - interval.start;

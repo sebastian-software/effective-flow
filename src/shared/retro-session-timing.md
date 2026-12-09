@@ -40,7 +40,8 @@ and one literal JSON object:
 ## Content-free contract
 
 The helper reads only timestamps, entry types and tool names, plus a shell command's numeric
-timeout; it classifies a command string in memory into a fixed class such as `pnpm test`,
+timeout, `origin.kind` (compared against fixed strings), `turnOrigin`, `isCompactSummary` and
+`turnCompanion`; it reads no other `origin` field, `body` included. It classifies a command string in memory into a fixed class such as `pnpm test`,
 `node --test`, `build` or `other-shell` and returns only that class. Its result carries no message
 text, thinking, tool input or output, command text, `cwd`, branch or task text. Do not read the
 session files yourself to supplement or check it.
@@ -61,8 +62,9 @@ The `segments` of a row split its wall span into disjoint parts that add up to i
 Agent-tool call, which that call's own row breaks down), `model` (model request including the response,
 queueing and network time), `awaitingAsync` (waiting for a background command or agent until its
 notification; active time), `awaitingUser` (waiting for the user, including a pending question or
-plan approval) and `gap` (unattributed, including compaction and work open at read time).
-`activeSeconds` is the wall span minus `awaitingUser`; `toolShare` is shell plus other tools plus
+plan approval), `awaitingAgent` (waiting for another agent to resume this session after its turn
+ended) and `gap` (unattributed, including compaction and work open at read time).
+`activeSeconds` is the wall span minus `awaitingUser` and `awaitingAgent`; `toolShare` is shell plus other tools plus
 awaiting async over active time; `modelShare` is model over active time. `busy` sums per category
 can exceed the wall span when calls ran in parallel; say so where shown. `toolCalls` groups calls
 by tool and command class with count, total, maximum and `atLimitCount`; `topCalls` lists the
@@ -82,7 +84,7 @@ classes, `atLimit` counts and coverage notes; never paths, files, identities or 
 
 In the conversation result, after the opening coverage, show one compact table with one row per
 `label` and the columns active time, model, shell, other tools, awaiting async, gap, tool share and
-model share; show awaiting-user time once per row outside the shares. Below it, list the slowest
+model share; show awaiting-user and awaiting-agent time once per row outside the shares. Below it, list the slowest
 call classes with their `atLimit` counts. Elapsed time alone still yields no recommendation; a
 timing recommendation needs a remediable cause, such as repeated foreground runs at the limit of
 the same command class.
