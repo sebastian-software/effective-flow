@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.87.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.86.0...effective-flow-v1.87.0) (2026-12-09)
+
+
+### Features
+
+* **agents:** run baseline validation before staged-fixture cases ([#932](https://github.com/sebastian-software/effective-flow/issues/932)) ([06f8cf2](https://github.com/sebastian-software/effective-flow/commit/06f8cf2d94e0427e023f4d7d94c8c05683ee6afd)), closes [#931](https://github.com/sebastian-software/effective-flow/issues/931)
+* **autopilot:** run a plan source in hidden mode ([#926](https://github.com/sebastian-software/effective-flow/issues/926)) ([5d92fa8](https://github.com/sebastian-software/effective-flow/commit/5d92fa8a0ab641f3c269b4d84ef08d75ccf5b290))
+* **capture:** propose and file issues in the repository that owns the remedy ([#944](https://github.com/sebastian-software/effective-flow/issues/944)) ([dc56b72](https://github.com/sebastian-software/effective-flow/commit/dc56b725f567e049abef48286aa08d119e18c7e9))
+* **delegation:** add handoff anchors, a worker edit path and dormant same-worker correction ([#948](https://github.com/sebastian-software/effective-flow/issues/948)) ([c0c2c17](https://github.com/sebastian-software/effective-flow/commit/c0c2c17d159b0943c759cd5a5ae5fddc9f9a3b77))
+* **merge-gate:** admit the first long-gate acceptance run through an opted-in candidate row ([#952](https://github.com/sebastian-software/effective-flow/issues/952)) ([237176a](https://github.com/sebastian-software/effective-flow/commit/237176ab0719960f57e2058229ddcc7feb0aa41f))
+* **plan:** plan a single forge issue locally in hidden mode ([#927](https://github.com/sebastian-software/effective-flow/issues/927)) ([7d13200](https://github.com/sebastian-software/effective-flow/commit/7d13200993a798e47be0641e4f399541a97a0911))
+* **plan:** surface new required dependencies during plan review ([#933](https://github.com/sebastian-software/effective-flow/issues/933)) ([d1f9e6d](https://github.com/sebastian-software/effective-flow/commit/d1f9e6d009868438bc9abc4cd1ff880583d5ecfe)), closes [#930](https://github.com/sebastian-software/effective-flow/issues/930)
+* **retro:** attribute model time and tool time in session retrospectives ([#951](https://github.com/sebastian-software/effective-flow/issues/951)) ([1f44f2c](https://github.com/sebastian-software/effective-flow/commit/1f44f2cf2df63c606559532800da6e689fd214f9))
+* **retro:** group recommendations by where the remedy lands ([#936](https://github.com/sebastian-software/effective-flow/issues/936)) ([991a436](https://github.com/sebastian-software/effective-flow/commit/991a436aa01e69847184317d93f3c27bda8eee80))
+* **retro:** offer fuller sources when the current conversation is compacted ([#946](https://github.com/sebastian-software/effective-flow/issues/946)) ([53366ca](https://github.com/sebastian-software/effective-flow/commit/53366ca7ca388fe7585bd4c5abaed3421b761b85))
+* **router:** match tool names case-insensitively and suggest the closest tool for typos ([#939](https://github.com/sebastian-software/effective-flow/issues/939)) ([3f4b52a](https://github.com/sebastian-software/effective-flow/commit/3f4b52af7c0891aaf244a503cc2911b3f65a0465)), closes [#937](https://github.com/sebastian-software/effective-flow/issues/937)
+
+
+### Bug Fixes
+
+* **agents:** judge implementer checks by the exit code of the complete command ([#943](https://github.com/sebastian-software/effective-flow/issues/943)) ([05ba6ee](https://github.com/sebastian-software/effective-flow/commit/05ba6ee76155f040c277a2860313677e312e4262)), closes [#941](https://github.com/sebastian-software/effective-flow/issues/941)
+* **capture:** allow confirmed issue creation in hidden mode ([#934](https://github.com/sebastian-software/effective-flow/issues/934)) ([184d2ae](https://github.com/sebastian-software/effective-flow/commit/184d2ae6229cab782fd9b0a915b88cee36c9139d))
+* **merge-gate:** request a missing iterate outcome record once instead of failing the round ([#950](https://github.com/sebastian-software/effective-flow/issues/950)) ([eb8926c](https://github.com/sebastian-software/effective-flow/commit/eb8926c921e514660013bcff796147b3ab650c44))
+* **merge-gate:** wait through a background wake when the T3 watch rejects the PR host ([#947](https://github.com/sebastian-software/effective-flow/issues/947)) ([0fd1263](https://github.com/sebastian-software/effective-flow/commit/0fd12638714d4b62619375eb8fe080d1d5eee822))
+* **plan:** run the configured formatter on interactive plans ([#940](https://github.com/sebastian-software/effective-flow/issues/940)) ([d49140e](https://github.com/sebastian-software/effective-flow/commit/d49140eb87eaffc07de23e642b60af833b603e61)), closes [#938](https://github.com/sebastian-software/effective-flow/issues/938)
+* **router:** anchor session titles at every tool and phase start ([#945](https://github.com/sebastian-software/effective-flow/issues/945)) ([4cfbb33](https://github.com/sebastian-software/effective-flow/commit/4cfbb333100c3b4150cdc706e8cd1a5bc77125c0))
+
 ## [1.86.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.85.0...effective-flow-v1.86.0) (2026-12-04)
 
 
