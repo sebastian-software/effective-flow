@@ -445,7 +445,7 @@ test('the timing fragment owns the literal helper command and the content-free c
   // Invariant: the helper's result carries numbers and class labels, never content.
   assert.match(
     text,
-    /reads only timestamps, entry types and tool names, plus a shell command's numeric timeout/,
+    /reads only timestamps, entry types and tool names, plus a shell command's numeric timeout, `origin\.kind` \(compared against fixed strings\), `turnOrigin`, `isCompactSummary` and `turnCompanion`; it reads no other `origin` field, `body` included/,
   );
   assert.match(
     text,

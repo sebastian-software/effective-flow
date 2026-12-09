@@ -119,12 +119,18 @@ Claude JSONL export, owns the call shape, admission and output.
   thinking, tool input or output, command text, `cwd`, branch or task text. It writes nothing and
   starts no process.
 - **Rows:** one `main` row and one row per subagent. Each splits its wall span into disjoint
-  segments by precedence: `shell`, `otherTool`, `model`, `awaitingAsync`, `awaitingUser`, `gap`.
+  segments by precedence: `shell`, `otherTool`, `model`, `awaitingAsync`, `awaitingUser`,
+  `awaitingAgent`, `gap`.
   `awaitingAsync` covers waits for a background command or agent until its task notification
   (`origin.kind` `task-notification` or `turnOrigin` `task_notification`). A pending
   `AskUserQuestion` or `ExitPlanMode` counts as `awaitingUser` and stays out of `topCalls` and the
-  approval-wait count. Active time excludes `awaitingUser`; tool and model
-  shares are taken over active time.
+  approval-wait count. `awaitingAgent` covers waits for another agent to resume the session after
+  its turn ended: the closing user entry has `origin.kind` `coordinator` or `peer`, or, in a
+  subagent row, is any resume that is neither a tool result nor a task notification, because no
+  human writes into a subagent file. Content-free companion entries (`turnCompanion: true`) never
+  close a wait. The helper reads only the fixed `origin.kind` strings, never `origin.body`. Active
+  time excludes `awaitingUser` and `awaitingAgent`; tool and model shares are taken over active
+  time. The contract owner is `src/shared/retro-session-timing.md`.
 - **Calls and limits:** `toolCalls` and `topCalls` carry counts and durations per tool and command
   class. A shell call ending within five seconds on either side of its effective timeout is marked `atLimit`; a
   background shell call (`run_in_background`) never is.

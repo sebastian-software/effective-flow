@@ -1,6 +1,6 @@
 # Book agent resumption waits separately from user waits in session timing
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 
@@ -174,16 +174,16 @@ measure` directly on a T3 Code conversation with Claude subagents: one `main` ro
 
 ## Acceptance criteria
 
-- [ ] In a main row, a wait closed by a user entry with `origin.kind` `coordinator` or `peer` is booked as `awaitingAgent`; one closed by a plain prompt or `{kind: 'human'}` stays `awaitingUser`; a task notification stays `awaitingAsync` (unit tests).
-- [ ] A `turnCompanion` entry without a `tool_result` block changes no timing state: after a companion, a `peer` entry gives `awaitingAgent`, a task notification gives `awaitingAsync`, a plain prompt gives `awaitingUser`, no following entry leaves the wait open, a wait after a response without a terminal stop reason still starts at the last assistant entry, and model time around a mid-turn companion is unchanged (unit tests).
-- [ ] In a subagent row, a wait closed by any non-tool-result user entry that is not a task notification is `awaitingAgent`, for a native subagent file and for an exported one that adopts its identity; a pending `AskUserQuestion` and a pending `ExitPlanMode` each stay `awaitingUser` (unit tests).
-- [ ] Every row carries `segments.awaitingAgent` and `busy.awaitingAgent`, and `activeSeconds` equals `wallSeconds` minus `awaitingUser` minus `awaitingAgent` (`assertRowInvariants`).
-- [ ] No part of a `peer` origin's canary body appears in the serialized helper result (unit test).
-- [ ] The "reads only" sentence of the content-free contract in `src/shared/retro-session-timing.md` names, beside its current items, `origin.kind` (compared against fixed strings), `turnOrigin`, `isCompactSummary` and `turnCompanion`, and states that no other `origin` field, `body` included, is read; `test/retro-contracts.test.mjs` asserts it.
-- [ ] `src/shared/retro-session-timing.md`, `docs/developer-guide/session-retrospectives.md` and `docs/user-guide/tools-quality.md` describe `awaitingAgent`, its signal, the companion rule and its exclusion from active time.
-- [ ] On the frozen copy of session `4ba969a2-dbd5-408b-96c1-f42f5383ad2e` (Approach step 9), for every row the new `awaitingAgent` plus the new `awaitingUser` equals the baseline `awaitingUser` within 0.01 s; every subagent row has `awaitingUser` 0; the rows of agents `a66766e371626fcd4`, `a83c8dfdb687240e5`, `a37907cc6e3e95ca0` and `a04a1b9be67fd23cf` carry their whole baseline `awaitingUser` as `awaitingAgent`; all other segments match the baseline within 0.01 s; the snapshot is deleted afterwards.
-- [ ] Both occurrences of the post-merge criterion in the archived 2026-12-08 plan are ticked, with the verification note under `## Build completion` and no remaining "Pending." on that line.
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] In a main row, a wait closed by a user entry with `origin.kind` `coordinator` or `peer` is booked as `awaitingAgent`; one closed by a plain prompt or `{kind: 'human'}` stays `awaitingUser`; a task notification stays `awaitingAsync` (unit tests).
+- [x] A `turnCompanion` entry without a `tool_result` block changes no timing state: after a companion, a `peer` entry gives `awaitingAgent`, a task notification gives `awaitingAsync`, a plain prompt gives `awaitingUser`, no following entry leaves the wait open, a wait after a response without a terminal stop reason still starts at the last assistant entry, and model time around a mid-turn companion is unchanged (unit tests).
+- [x] In a subagent row, a wait closed by any non-tool-result user entry that is not a task notification is `awaitingAgent`, for a native subagent file and for an exported one that adopts its identity; a pending `AskUserQuestion` and a pending `ExitPlanMode` each stay `awaitingUser` (unit tests).
+- [x] Every row carries `segments.awaitingAgent` and `busy.awaitingAgent`, and `activeSeconds` equals `wallSeconds` minus `awaitingUser` minus `awaitingAgent` (`assertRowInvariants`).
+- [x] No part of a `peer` origin's canary body appears in the serialized helper result (unit test).
+- [x] The "reads only" sentence of the content-free contract in `src/shared/retro-session-timing.md` names, beside its current items, `origin.kind` (compared against fixed strings), `turnOrigin`, `isCompactSummary` and `turnCompanion`, and states that no other `origin` field, `body` included, is read; `test/retro-contracts.test.mjs` asserts it.
+- [x] `src/shared/retro-session-timing.md`, `docs/developer-guide/session-retrospectives.md` and `docs/user-guide/tools-quality.md` describe `awaitingAgent`, its signal, the companion rule and its exclusion from active time.
+- [x] On the frozen copy of session `4ba969a2-dbd5-408b-96c1-f42f5383ad2e` (Approach step 9), for every row the new `awaitingAgent` plus the new `awaitingUser` equals the baseline `awaitingUser` within 0.01 s; every subagent row has `awaitingUser` 0; the rows of agents `a66766e371626fcd4`, `a83c8dfdb687240e5`, `a37907cc6e3e95ca0` and `a04a1b9be67fd23cf` carry their whole baseline `awaitingUser` as `awaitingAgent`; all other segments match the baseline within 0.01 s; the snapshot is deleted afterwards.
+- [x] Both occurrences of the post-merge criterion in the archived 2026-12-08 plan are ticked, with the verification note under `## Build completion` and no remaining "Pending." on that line.
+- [x] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
 
 ## Validation plan
 

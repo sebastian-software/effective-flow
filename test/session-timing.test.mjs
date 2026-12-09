@@ -104,7 +104,15 @@ function assertRowInvariants(row) {
     Math.abs(sum - row.wallSeconds) < 1e-6,
     `segments ${sum} must add up to ${row.wallSeconds}`,
   );
-  assert.ok(Math.abs(row.activeSeconds - (row.wallSeconds - row.segments.awaitingUser)) < 1e-6);
+  // Invariant: neither kind of waiting is active time, and every row books both segments.
+  assert.equal(typeof row.segments.awaitingAgent, 'number', 'segments.awaitingAgent is missing');
+  assert.equal(typeof row.busy.awaitingAgent, 'number', 'busy.awaitingAgent is missing');
+  assert.ok(
+    Math.abs(
+      row.activeSeconds -
+        (row.wallSeconds - row.segments.awaitingUser - row.segments.awaitingAgent),
+    ) < 1e-6,
+  );
   if (row.activeSeconds > 0) {
     const gapShare = row.segments.gap / row.activeSeconds;
     assert.ok(Math.abs(row.toolShare + row.modelShare + gapShare - 1) < 1e-3);
@@ -221,6 +229,7 @@ test('the main fixture splits its wall span into the expected disjoint segments'
     model: 35,
     awaitingAsync: 60,
     awaitingUser: 1810,
+    awaitingAgent: 0,
     gap: 37,
   });
   assert.equal(row.activeSeconds, 1095);
@@ -235,6 +244,7 @@ test('the main fixture splits its wall span into the expected disjoint segments'
     otherTool: 62,
     awaitingAsync: 60,
     awaitingUser: 1810,
+    awaitingAgent: 0,
   });
   assert.deepEqual(data.limits, {
     maxSessionBytes: MAX_SESSION_BYTES,
@@ -289,10 +299,12 @@ test('a completed streamed response with a null stop reason bounds the following
   assert.equal(open.segments.awaitingUser, 0);
 });
 
-test('each task-notification marker alone closes a wait as awaitingAsync, an ordinary prompt as awaitingUser', async (t) => {
+test('each origin marker alone books its wait: task notification awaitingAsync, coordinator or peer awaitingAgent, human or none awaitingUser', async (t) => {
   const cases = [
     ['origin.kind', { origin: { kind: 'task-notification' } }, 'awaitingAsync'],
     ['turnOrigin', { turnOrigin: 'task_notification' }, 'awaitingAsync'],
+    ['origin.kind coordinator', { origin: { kind: 'coordinator' } }, 'awaitingAgent'],
+    ['origin.kind peer', { origin: { kind: 'peer' } }, 'awaitingAgent'],
     ['an unrelated origin', { origin: { kind: 'human' } }, 'awaitingUser'],
     ['no marker', {}, 'awaitingUser'],
   ];
@@ -305,10 +317,91 @@ test('each task-notification marker alone closes a wait as awaitingAsync, an ord
       request(64),
       assistant(66, [], 'end_turn'),
     ]);
-    const other = category === 'awaitingAsync' ? 'awaitingUser' : 'awaitingAsync';
     assert.equal(row.segments[category], 60, name);
-    assert.equal(row.segments[other], 0, name);
+    for (const other of ['awaitingAsync', 'awaitingUser', 'awaitingAgent'])
+      if (other !== category) assert.equal(row.segments[other], 0, `${name}: ${other}`);
   }
+});
+
+// Invariant: a content-free companion entry (`turnCompanion`, `isMeta`, no origin) never closes a
+// wait and moves no request or anchor state; the next user entry alone classifies the wait.
+const companion = (seconds) =>
+  common('user', seconds, {
+    isMeta: true,
+    turnCompanion: true,
+    message: { role: 'user', content: [{ type: 'text', text: 'CANARY_INLINE_COMPANION' }] },
+  });
+const ended = [prompt(0), request(1), assistant(3, [], 'end_turn')];
+const resumed = [request(64), assistant(66, [], 'end_turn')];
+
+test('a companion entry never closes a wait: the following entry decides awaitingAgent, awaitingAsync or awaitingUser', async (t) => {
+  const cases = [
+    ['a peer entry', { origin: { kind: 'peer' }, isMeta: true }, 'awaitingAgent'],
+    ['a task notification', { origin: { kind: 'task-notification' } }, 'awaitingAsync'],
+    ['a plain prompt', {}, 'awaitingUser'],
+  ];
+  for (const [name, extra, category] of cases) {
+    const row = await measureInline(t, [...ended, companion(63), prompt(63, extra), ...resumed]);
+    assert.equal(row.segments[category], 60, name);
+    for (const other of ['awaitingAsync', 'awaitingUser', 'awaitingAgent'])
+      if (other !== category) assert.equal(row.segments[other], 0, `${name}: ${other}`);
+  }
+});
+
+test('a companion that nothing follows leaves the wait open as gap', async (t) => {
+  const row = await measureInline(t, [...ended, companion(100)]);
+  assert.equal(row.segments.awaitingUser, 0);
+  assert.equal(row.segments.awaitingAgent, 0);
+  assert.equal(row.segments.gap, 98);
+  assert.equal(row.wallSeconds, 100);
+});
+
+test('a companion after a response without a terminal stop reason keeps the wait starting at the last assistant entry', async (t) => {
+  const row = await measureInline(t, [
+    prompt(0),
+    request(1),
+    assistant(3, [], null),
+    companion(63),
+    prompt(63, { origin: { kind: 'peer' }, isMeta: true }),
+    ...resumed,
+  ]);
+  assert.equal(row.segments.awaitingAgent, 60);
+  assert.equal(row.segments.awaitingUser, 0);
+  // Gap is [0,1] (prompt to request) plus [63,64] (resume to the next request).
+  assert.equal(row.segments.gap, 2);
+});
+
+test('a companion at the millisecond of its prompt books no extra time', async (t) => {
+  const row = await measureInline(t, [
+    prompt(0),
+    companion(0),
+    request(1),
+    assistant(3, [], 'end_turn'),
+  ]);
+  assert.deepEqual(row.segments, {
+    shell: 0,
+    otherTool: 0,
+    model: 2,
+    awaitingAsync: 0,
+    awaitingUser: 0,
+    awaitingAgent: 0,
+    gap: 1,
+  });
+});
+
+test('a companion between a tool result and the next response leaves segments and busy time unchanged', async (t) => {
+  const base = [
+    prompt(0),
+    request(1),
+    assistant(2, [toolUse('c1', 'Bash', { command: 'sleep 1' })]),
+    toolResult(12, 'c1'),
+  ];
+  const tail = [assistant(15, [], 'end_turn')];
+  const plain = await measureInline(t, [...base, ...tail]);
+  const withCompanion = await measureInline(t, [...base, companion(13), ...tail]);
+  assert.deepEqual(withCompanion.segments, plain.segments);
+  assert.deepEqual(withCompanion.busy, plain.busy);
+  assert.equal(withCompanion.segments.awaitingAgent, 0);
 });
 
 test('a tool_use replayed inside api-request-blob is not counted', async (t) => {
@@ -416,19 +509,85 @@ test('subagent rows follow file-name order, and one foreign agentId fails only i
 
   const sub = data.rows[1];
   assert.equal(sub.agentId, 'a1b2c3');
-  assert.equal(sub.wallSeconds, 128);
+  // The fixture ends with a 120 s idle wait [228,348] closed by a companion and a peer resume.
+  assert.equal(sub.wallSeconds, 252);
   assert.deepEqual(sub.segments, {
     shell: 120,
     otherTool: 0,
-    model: 7,
+    model: 10,
     awaitingAsync: 0,
     awaitingUser: 0,
-    gap: 1,
+    awaitingAgent: 120,
+    gap: 2,
   });
   // No explicit timeout: the 120 s default limit applies and the call ran into it.
   assert.deepEqual(sub.topCalls, [
     { tool: 'Bash', commandClass: 'build', seconds: 120, atLimit: true },
   ]);
+});
+
+// Invariant: no human writes into a subagent file, so the idle time before an agent's resume
+// is awaitingAgent, outside active time, and the peer body never reaches the result.
+test('a native subagent row books the wait before a peer resume as awaitingAgent and leaks no origin body', async (t) => {
+  const env = layout(t);
+  installFixtures(env);
+  const data = await runOk(SESSION_REQUEST, env.deps);
+  const sub = data.rows[1];
+  assert.equal(sub.segments.awaitingAgent, 120);
+  assert.equal(sub.segments.awaitingUser, 0);
+  assert.equal(sub.busy.awaitingAgent, 120);
+  assert.equal(sub.busy.awaitingUser, 0);
+  assert.equal(sub.activeSeconds, sub.wallSeconds - 120);
+  assert.ok(!JSON.stringify(data).includes('CANARY_PEER_BODY_do_not_leak'));
+});
+
+test('every row, main and subagent, carries awaitingAgent in segments and busy', async (t) => {
+  const env = layout(t);
+  installFixtures(env);
+  const data = await runOk(SESSION_REQUEST, env.deps);
+  for (const row of data.rows.filter((entry) => !entry.error)) {
+    assert.equal(typeof row.segments.awaitingAgent, 'number', row.label);
+    assert.equal(typeof row.busy.awaitingAgent, 'number', row.label);
+  }
+  assert.equal(data.rows[0].segments.awaitingAgent, 0);
+});
+
+// Invariant: in an exported subagent file that adopts its identity from `agentId`, a resume after
+// a turn end is awaitingAgent; AskUserQuestion and ExitPlanMode stay explicit waits on the human.
+test('an adopted subagent row books a plain resume as awaitingAgent and user-wait tools as awaitingUser', async (t) => {
+  const asSubagent = (entries) => entries.map((entry) => ({ ...entry, agentId: 'abc123' }));
+  const cases = [
+    ['AskUserQuestion', 'q1', { questions: 'CANARY_QUESTION' }, 603, 'awaitingUser', 600],
+    ['ExitPlanMode', 'x1', { plan: 'CANARY_PLAN' }, 303, 'awaitingUser', 300],
+  ];
+  for (const [tool, id, input, resultAt, category, expected] of cases) {
+    const row = await measureInline(
+      t,
+      asSubagent([
+        prompt(0),
+        request(1),
+        assistant(3, [toolUse(id, tool, input)]),
+        toolResult(resultAt, id),
+        request(resultAt + 1),
+        assistant(resultAt + 3, [], 'end_turn'),
+      ]),
+    );
+    assert.equal(row.agentId, 'abc123', tool);
+    assert.equal(row.segments[category], expected, tool);
+    assert.equal(row.segments.awaitingAgent, 0, tool);
+  }
+  const resume = await measureInline(
+    t,
+    asSubagent([prompt(0), request(1), assistant(3, [], 'end_turn'), prompt(63), ...resumed]),
+  );
+  assert.equal(resume.segments.awaitingAgent, 60);
+  assert.equal(resume.segments.awaitingUser, 0);
+  const notified = await measureInline(
+    t,
+    asSubagent([...ended, prompt(63, { origin: { kind: 'task-notification' } }), ...resumed]),
+  );
+  assert.equal(notified.segments.awaitingAsync, 60);
+  assert.equal(notified.segments.awaitingAgent, 0);
 });
 
 test('includeSubagents false returns only the main row', async (t) => {
@@ -883,6 +1042,7 @@ test('segmentIntervals attributes an instant to the highest category and sends o
     model: 60,
     awaitingAsync: 0,
     awaitingUser: 20,
+    awaitingAgent: 0,
     gap: 80,
   });
   assert.equal(openMs, 80);
@@ -1051,6 +1211,7 @@ test('a streamed response with interleaved tool results keeps its pending shell 
     model: 7,
     awaitingAsync: 0,
     awaitingUser: 0,
+    awaitingAgent: 0,
     gap: 22,
   });
   assert.deepEqual(row.requests, { count: 2, estimated: 0, medianFirstResponseSeconds: 2 });

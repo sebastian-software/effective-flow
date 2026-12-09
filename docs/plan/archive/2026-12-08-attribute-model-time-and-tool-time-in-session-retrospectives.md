@@ -137,7 +137,7 @@ Feature workflow: this adds a new runtime helper, a new evidence category and a 
 - [ ] `src/shared/retro-session-timing.md` states the timing-only admission rule and the content-free contract, and no other fragment repeats them. `src/shared/retro-native-sources.md` carries only the exemption sentence. A contract test asserts both.
 - [ ] `node build.mjs` ships `session-timing.mjs` and `session-timing-core.mjs` in all three targets, and the build guards pass, including the context budget, ownership and mode-gated-lazy guards.
 - [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass in CI order.
-- [ ] Post-merge (maintainer): a `retro` run on a T3 Code conversation with at least one Claude subagent shows the timing table with a `main` row and a `subagent 1` row, each split into model, shell, other tools, awaiting async and gap.
+- [x] Post-merge (maintainer): a `retro` run on a T3 Code conversation with at least one Claude subagent shows the timing table with a `main` row and a `subagent 1` row, each split into model, shell, other tools, awaiting async and gap. (verified via the helper; see Build completion)
 
 ## Validation plan
 
@@ -255,7 +255,7 @@ Documentation sync: `docs/developer-guide/session-retrospectives.md`, `docs/deve
 
 ### Pending post-merge criteria
 
-- [ ] Post-merge (maintainer): a `retro` run on a T3 Code conversation with at least one Claude subagent shows the timing table with a `main` row and a `subagent 1` row, each split into model, shell, other tools, awaiting async and gap. Pending.
+- [x] Post-merge (maintainer): a `retro` run on a T3 Code conversation with at least one Claude subagent shows the timing table with a `main` row and a `subagent 1` row, each split into model, shell, other tools, awaiting async and gap. Verified 2026-12-09 on 1.87.0 by running the bundled `session-timing.mjs measure` directly on a T3 Code conversation with Claude subagents: one `main` row and 27 subagent rows, no coverage codes. A full `retro` rendering was not observed.
 
 ## Review findings
 
