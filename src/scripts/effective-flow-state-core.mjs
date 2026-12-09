@@ -502,6 +502,7 @@ export const OPERATION_KEYS = Object.freeze({
     'forPr',
     'prAuthorTrusted',
     'headRepoIsBase',
+    'acceptanceRun',
   ]),
   'command-run register': Object.freeze([
     'cwd',

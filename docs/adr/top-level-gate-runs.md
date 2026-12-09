@@ -42,7 +42,7 @@ stay unstarted and be named in its result; a deferred gate is such a command. Th
 the mandate's lean bullet, and it binds only the eligibility check, re-derivation, start, await and
 release of a deferred gate. It never interprets a failure.
 
-The user confirmed twelve decisions:
+The user confirmed thirteen decisions:
 
 1. **Owner:** the top-level thread. Of the delegated orchestrators only `merge-gate`'s delegated
    run, and the `iterate` rounds it dispatches, hand the pending gate up; other delegated
@@ -55,7 +55,7 @@ The user confirmed twelve decisions:
    path.
 5. **Merge-gate hand-up:** the delegated run returns a new `SUSPENDED deferred-gate`.
 6. **Qualification key:** host by harness family (by install kind in the table); T3 Code with Codex
-   gets its own candidate row.
+   gets its own host row.
 7. **Sessions:** non-interactive and headless sessions are never eligible. This is session mode,
    not a tool's forwarded run state.
 8. **`review`** adopts the change.
@@ -68,6 +68,19 @@ The user confirmed twelve decisions:
     values; `SUSPENDED host-pr-watch` stays `t3-code` only.
 12. **Proof:** behavioral proof of the active path happens in post-release acceptance runs; this
     delivery proves routing with deterministic unit and contract tests.
+13. **Candidate row and opt-in:** a row has a fourth outcome `candidate`: a commit nominated it for
+    acceptance, and only an opted-in acceptance run is admitted. The opt-in is the closed boolean
+    fact `acceptanceRun` of `command-run eligibility`, not a table, path or overlay key. A
+    `candidate` row yields `eligible` with reason `acceptance-run` under the opt-in and
+    `ineligible` with reason `row-candidate` without it; `qualified` stays eligible with no reason,
+    and `unproven` and `unqualified` stay ineligible even with the opt-in. Every other check
+    (session mode, transport child, caller grant, trusted head) still runs first. Only an
+    interactive top-level orchestrator sets the opt-in: the user's invoking message carries the
+    exact line `Long-gate acceptance run`, a `row-candidate` verdict followed, and the user
+    confirmed one question, asked at most once per run. A delegated orchestrator receives it only
+    through the grant form `Deferred gate: eligible; acceptance-run`. The run exercises the real
+    eligibility path of the released build, with no qualification overlay and no separate
+    acceptance build.
 
 Mechanics that follow from these decisions:
 
@@ -99,12 +112,18 @@ Mechanics that follow from these decisions:
 
 ## Consequences
 
-- The mechanism ships dormant. Every row of the qualification table is `unproven`, so no handoff
-  carries a `Deferred gate:` line and every site behaves as before. A row may become `qualified`
-  only with an `authority` value and an `acceptance` entry (`doc`, `anchor`, `releasedVersion`)
-  whose document and heading exist and whose version is not newer than the build; the build checks
-  this. Rows flip in a follow-up commit after a recorded acceptance run on a released build, never
-  during a run of the build under test. The procedure is in
+- Rows ship `unproven` or `candidate`. An `unproven` row never admits, so no handoff of an ordinary
+  run carries a `Deferred gate:` line there and every site behaves as before. A `candidate` row
+  admits only a confirmed acceptance-run opt-in; any user of the released build can give it, each
+  time explicitly, and every other admission check still binds. The first `candidate` row is
+  T3 Code with a Claude driver and the portable install; the other four rows are `unproven`. A row
+  may become `qualified` only with an `authority` value and an `acceptance` entry (`doc`, `anchor`,
+  `releasedVersion`) whose document and heading exist and whose version is not newer than the
+  build; a `candidate` row also needs an `authority` value and `acceptance: null`. The build checks
+  both. The `candidate` flip precedes the acceptance run and ships with the mechanism; the
+  `qualified` or `unqualified` flip is a follow-up commit after the recorded run on a released
+  build, never during a run of the build under test. A row recorded `unqualified` returns to
+  `candidate` only by a later commit. The procedure is in
   [`t3-acceptance-runs.md`](../developer-guide/t3-acceptance-runs.md#long-gate-acceptance-per-host-row).
 - A new runtime record type exists: one JSON file per owned run below
   `.effective-flow/command-runs/` with its capped log below `.effective-flow/command-runs/logs/`,

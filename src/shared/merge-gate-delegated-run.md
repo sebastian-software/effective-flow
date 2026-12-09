@@ -46,7 +46,8 @@ In this order, before any other write:
    `Host:` accepts `t3-code` or `claude-code`, and `Issue references digest:` only `none` or 64
    lower-case hexadecimal characters. `Deferred gate: eligible` and
    `Deferred gate result:` are accepted only with a `Host:` line, per `deferred-gate-continuation`,
-   and return `ABORT unparseable input line` otherwise. An `Associated plan:` value may end in exactly one suffix
+   and return `ABORT unparseable input line` otherwise; the grant's acceptance form
+   `Deferred gate: eligible; acceptance-run` counts as `Deferred gate: eligible`. An `Associated plan:` value may end in exactly one suffix
    anchored at the line end, `; head=` followed by 40 or 64 lower-case hexadecimal characters;
    everything before it, any other `;` included, is the path. `Resumed wait:` is accepted only
    together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,

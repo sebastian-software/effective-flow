@@ -110,7 +110,8 @@ worker whose handoff carries `Deferred gate: top-level` returns the combined gat
 (`src/shared/top-level-gate-run.md`; rationale in the
 [architecture guide](architecture.md#delegation-mandate) and
 [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md)). The mechanism is active only on a host
-row of `src/scripts/long-check-host-qualification.json` that is `qualified`; a hand-written brief
+row of `src/scripts/long-check-host-qualification.json` that is `qualified` (or a `candidate` row
+for a confirmed acceptance run); a hand-written brief
 for an unqualified host keeps the rule above.
 
 Shell polling loops and detached helper processes are no substitute for a wait: no repeated `sleep`,
@@ -145,22 +146,26 @@ on a branch meant to merge:
 
 ## Long-gate acceptance per host row
 
-Each candidate row of `src/scripts/long-check-host-qualification.json` needs one recorded run
-before it can be `qualified`. The rows are T3 Code with a Claude driver, native Claude Code, and T3
-Code with a Codex driver (the install kinds `native` and `portable` of a row are accepted by the
-same run only where that run used that install kind). A row ships `unproven`, with its `authority`
-value and `acceptance: null`.
+Each host row of `src/scripts/long-check-host-qualification.json` needs one recorded run before it
+can be `qualified`. The five rows are T3 Code with a Claude driver (`native` and `portable`), native
+Claude Code, and T3 Code with a Codex driver (`native` and `portable`); a run covers only the
+install kind it used. A row ships `unproven` or `candidate`, with its `authority` value and
+`acceptance: null`. Only a `candidate` row admits an acceptance run; an `unproven` row first
+becomes `candidate` through a commit.
 
-**Setup.** Run on a released build, in the host and driver of the row, as an interactive top-level
-session; a non-interactive session is never eligible. Use a fixture whose mandated combined gate
+**Setup.** Run on a released build in which the row under test is `candidate`, in the host and
+driver of the row, as an interactive top-level session; a non-interactive session is never
+eligible. Request the run by starting the tool with a message that carries the exact line
+`Long-gate acceptance run`; after the first `row-candidate` verdict, confirm the one question that
+names the row. Use a fixture whose mandated combined gate
 outlasts the foreground limit, and a trusted pull request (author passing the author-trust rule,
 head repository equal to the base repository). A run that needs a PR-watch wake follows "When a run
 needs its own thread".
 
 **Checks, in order.** Each is recorded with host timestamps (see "Waiting and timing"):
 
-1. **Eligibility.** `command-run eligibility` returns the row's `eligible` verdict for the facts
-   of the run; the handoff of a gate-running leaf carries `Deferred gate: top-level`.
+1. **Eligibility.** `command-run eligibility` returns `eligible` with reason `acceptance-run` for
+   the facts of the run, after a `row-candidate` verdict without the opt-in; the handoff of a gate-running leaf carries `Deferred gate: top-level`.
 2. **Leaf returns the gate.** The leaf's result carries `Deferred commands:` naming the combined
    gate with its `cwd` and `source`, reports it as not run, and the leaf starts no member of it.
 3. **Top-level runs it once.** The top-level thread re-derives the entry, starts one background
@@ -188,8 +193,8 @@ results with UTC timestamps and the deviations. No record id, token, absolute pa
 into a forge-bound comment or evidence; quote only exit codes and durations.
 
 **Qualifying a row.** A row flips only in a follow-up commit on a released build, never during a
-run of the build under test. The commit sets `outcome` to `qualified` (or `unqualified` when a check
-failed) and fills `acceptance` with `{ "doc": "docs/developer-guide/t3-acceptance-runs.md",
+run of the build under test. The commit moves the row from `candidate` to `qualified` (or `unqualified` when a check
+failed; a later commit may return it to `candidate` for a retry) and fills `acceptance` with `{ "doc": "docs/developer-guide/t3-acceptance-runs.md",
 "anchor": "<the heading anchor of the row's evidence subsection>", "releasedVersion": "<x.y.z of
 the build that was tested>" }`. The build refuses a `qualified` row without `authority` and an
 `acceptance` entry whose document and heading exist and whose `releasedVersion` is not newer than

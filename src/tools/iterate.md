@@ -540,7 +540,8 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
       `capacity-refusal-retry`; no earlier phase reruns.
     - `Deferred gate: eligible` — optional, honored only above the invocation line of a delegated
       {{SKILL:merge-gate}} handoff beside `Host: t3-code` or `Host: claude-code`; there, misplaced
-      or malformed, it returns `ABORT: unparseable deferred-gate line` before Phase 1.
+      or malformed, it returns `ABORT: unparseable deferred-gate line` before Phase 1. Its
+      acceptance form `Deferred gate: eligible; acceptance-run` is the same grant plus the opt-in.
     - `Host: t3-code` or `Host: claude-code` — once, and only together with that grant; any other
       form, a second one, or one without the grant returns the same `ABORT`.
     - `Deferred gate result: <JSON>` — only beside that grant, verified per

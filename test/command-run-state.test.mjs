@@ -12,6 +12,8 @@ import { test } from 'node:test';
 import { markdownHeadingAnchors } from '../build-lib.mjs';
 import { OPERATION_KEYS, executeOperation } from '../src/scripts/effective-flow-state-core.mjs';
 import {
+  ACCEPTANCE_RUN_REASON,
+  ELIGIBILITY_REASONS,
   LOG_HEAD_BYTES,
   MAX_LOG_BYTES,
   MAX_RECORD_BYTES,
@@ -177,6 +179,7 @@ test('the command-run operations have closed key sets', () => {
         'forPr',
         'prAuthorTrusted',
         'headRepoIsBase',
+        'acceptanceRun',
       ],
       register: [
         'cwd',
@@ -721,28 +724,38 @@ function rowFacts(row) {
   return { host: row.host, harnessFamily: row.harnessFamily, installKind: row.installKind };
 }
 
-function qualifiedOverlay() {
+// A test overlay of the shipped table with every row set to `outcome`; only a `qualified` row
+// carries an acceptance entry.
+function overlayWithOutcome(outcome) {
   return {
     schemaVersion: 1,
     records: SHIPPED_TABLE.records.map((row) => ({
       ...row,
-      outcome: 'qualified',
-      acceptance: {
-        doc: 'docs/developer-guide/t3-acceptance-runs.md',
-        anchor: 'x',
-        releasedVersion: '1.0.0',
-      },
+      outcome,
+      acceptance:
+        outcome === 'qualified'
+          ? {
+              doc: 'docs/developer-guide/t3-acceptance-runs.md',
+              anchor: 'x',
+              releasedVersion: '1.0.0',
+            }
+          : null,
     })),
   };
+}
+
+function qualifiedOverlay() {
+  return overlayWithOutcome('qualified');
 }
 
 function eligibility(input) {
   return executeOperation('command-run eligibility', input, { runner: () => {} });
 }
 
-// Invariant: the shipped table has the three candidate host x harness rows, every row `unproven`
-// with a set authority and no acceptance, so the shipped CLI answers `ineligible` for every row.
-test('every shipped row is unproven and the shipped CLI answers ineligible', async () => {
+// Invariant: the shipped table covers the three host x harness pairs, every row `unproven` except
+// the one named `candidate` (t3-code/claude/portable), each with a set authority and no
+// acceptance, so the shipped CLI answers `ineligible` for every row without the acceptance opt-in.
+test('every shipped row is unproven but the named candidate and the CLI answers ineligible', async () => {
   const keys = SHIPPED_TABLE.records.map((row) => `${row.host}/${row.harnessFamily}`);
   for (const candidate of ['t3-code/claude', 'claude-code/claude', 't3-code/codex']) {
     assert.ok(keys.includes(candidate), candidate);
@@ -752,12 +765,14 @@ test('every shipped row is unproven and the shipped CLI answers ineligible', asy
   );
   validateLongCheckHostQualification(SHIPPED_TABLE);
   for (const row of SHIPPED_TABLE.records) {
-    assert.equal(row.outcome, 'unproven');
+    const candidate =
+      row.host === 't3-code' && row.harnessFamily === 'claude' && row.installKind === 'portable';
+    assert.equal(row.outcome, candidate ? 'candidate' : 'unproven');
     assert.equal(row.authority, 'same-sandbox-profile');
     assert.equal(row.acceptance, null);
     const verdict = expectOk(await eligibility({ ...rowFacts(row), ...TOP_LEVEL }));
     assert.equal(verdict.verdict, 'ineligible');
-    assert.equal(verdict.reason, 'row-unproven');
+    assert.equal(verdict.reason, candidate ? 'row-candidate' : 'row-unproven');
   }
 });
 
@@ -954,6 +969,170 @@ test('the qualification guard refuses a qualified row without resolvable accepta
     '# Long-check acceptance: T3 Code\n## Run\n```\n# not a heading\n```\n## Run\n',
   );
   assert.deepEqual([...anchors], ['long-check-acceptance-t3-code', 'run', 'run-1']);
+});
+
+// Invariant: the verdict matrix of the `candidate` row, through the core (test overlay) and the
+// shipped CLI against the real table: a candidate admits only an opted-in acceptance run at an
+// interactive top level or with the delegated caller's grant, under reason `acceptance-run`; every
+// other gate of the verdict still refuses first or after it; qualification outcomes below
+// `candidate` ignore the opt-in; and `acceptanceRun` is a closed boolean fact.
+test('a candidate row admits only an opted-in acceptance run', async () => {
+  const candidateRow = SHIPPED_TABLE.records.find((row) => row.outcome === 'candidate');
+  assert.ok(candidateRow, 'the shipped table names a candidate row');
+  const facts = rowFacts(candidateRow);
+  const core = (overlay) => (input) => commandRunEligibility(input, { runner: () => {} }, overlay);
+  const decide = core(overlayWithOutcome('candidate'));
+  const cli = async (input) => expectOk(await eligibility(input));
+  for (const run of [decide, cli]) {
+    const admitted = await run({ ...facts, ...TOP_LEVEL, acceptanceRun: true });
+    assert.equal(admitted.verdict, 'eligible');
+    assert.equal(admitted.reason, 'acceptance-run');
+    assert.equal(admitted.acceptanceRun, true);
+    assert.deepEqual(admitted.row, { outcome: 'candidate', authority: 'same-sandbox-profile' });
+    for (const input of [
+      { ...facts, ...TOP_LEVEL },
+      { ...facts, ...TOP_LEVEL, acceptanceRun: false },
+    ]) {
+      const refused = await run(input);
+      assert.equal(refused.verdict, 'ineligible');
+      assert.equal(refused.reason, 'row-candidate');
+      assert.equal(refused.acceptanceRun, false);
+    }
+    const delegated = {
+      ...facts,
+      delegationState: 'delegated-orchestrator',
+      sessionMode: 'interactive',
+      forPr: false,
+      acceptanceRun: true,
+    };
+    assert.equal((await run({ ...delegated, callerGrant: false })).reason, 'no-caller-grant');
+    assert.equal((await run({ ...delegated, callerGrant: true })).reason, 'acceptance-run');
+    const child = { ...delegated, delegationState: 'transport-child', callerGrant: false };
+    assert.equal((await run(child)).reason, 'transport-child');
+    for (const sessionMode of ['non-interactive', 'headless']) {
+      const verdict = await run({ ...facts, ...TOP_LEVEL, sessionMode, acceptanceRun: true });
+      assert.equal(verdict.verdict, 'ineligible');
+      assert.equal(verdict.reason, 'session-mode', sessionMode);
+    }
+    const pr = { ...facts, ...TOP_LEVEL, forPr: true, acceptanceRun: true };
+    assert.equal(
+      (await run({ ...pr, prAuthorTrusted: true, headRepoIsBase: false })).reason,
+      'untrusted-head',
+    );
+    assert.equal(
+      (await run({ ...pr, prAuthorTrusted: true, headRepoIsBase: true })).reason,
+      'acceptance-run',
+    );
+  }
+  // The opt-in never lifts a row below `candidate`, and never changes a qualified verdict.
+  for (const [outcome, reason] of [
+    ['unproven', 'row-unproven'],
+    ['unqualified', 'row-unqualified'],
+  ]) {
+    const verdict = await core(overlayWithOutcome(outcome))({
+      ...facts,
+      ...TOP_LEVEL,
+      acceptanceRun: true,
+    });
+    assert.equal(verdict.verdict, 'ineligible', outcome);
+    assert.equal(verdict.reason, reason, outcome);
+  }
+  for (const acceptanceRun of [true, false, undefined]) {
+    const verdict = await core(overlayWithOutcome('qualified'))({
+      ...facts,
+      ...TOP_LEVEL,
+      acceptanceRun,
+    });
+    assert.equal(verdict.verdict, 'eligible');
+    assert.equal(verdict.reason, null);
+  }
+  // The shipped CLI, against the real table: the other rows stay refused under the opt-in.
+  for (const row of SHIPPED_TABLE.records.filter((candidate) => candidate !== candidateRow)) {
+    const verdict = await cli({ ...rowFacts(row), ...TOP_LEVEL, acceptanceRun: true });
+    assert.equal(verdict.verdict, 'ineligible');
+    assert.equal(verdict.reason, 'row-unproven');
+  }
+  // `acceptanceRun` is a closed boolean fact: anything else is refused, absent means `false`.
+  for (const bad of [null, 'true', 'yes', 1, 0, {}]) {
+    expectError(await eligibility({ ...facts, ...TOP_LEVEL, acceptanceRun: bad }), 'INVALID_INPUT');
+    await assert.rejects(decide({ ...facts, ...TOP_LEVEL, acceptanceRun: bad }), (error) => {
+      assert.equal(error.code, 'INVALID_INPUT');
+      return true;
+    });
+  }
+});
+
+// Invariant: only `null` (a `qualified` row) and `acceptance-run` (an opted-in `candidate` row)
+// ever accompany an `eligible` verdict, and every `ineligible` verdict carries a reason from the
+// closed refusal vocabulary, whatever the row outcome, the opt-in and the facts.
+test('only null and acceptance-run accompany an eligible verdict', async () => {
+  const outcomes = ['qualified', 'candidate', 'unqualified', 'unproven'];
+  const seen = new Set();
+  for (const outcome of outcomes) {
+    const overlay = overlayWithOutcome(outcome);
+    for (const row of SHIPPED_TABLE.records) {
+      for (const acceptanceRun of [false, true]) {
+        for (const delegation of [
+          { delegationState: 'top-level', callerGrant: false },
+          { delegationState: 'delegated-orchestrator', callerGrant: false },
+          { delegationState: 'delegated-orchestrator', callerGrant: true },
+          { delegationState: 'transport-child', callerGrant: false },
+        ]) {
+          for (const sessionMode of ['interactive', 'headless']) {
+            const verdict = await commandRunEligibility(
+              {
+                ...rowFacts(row),
+                ...delegation,
+                sessionMode,
+                forPr: false,
+                acceptanceRun,
+              },
+              { runner: () => {} },
+              overlay,
+            );
+            if (verdict.verdict === 'eligible') {
+              seen.add(`${outcome}/${verdict.reason}`);
+              assert.ok([null, ACCEPTANCE_RUN_REASON].includes(verdict.reason));
+              assert.equal(verdict.reason === null, outcome === 'qualified');
+              assert.equal(verdict.reason === ACCEPTANCE_RUN_REASON, outcome === 'candidate');
+              assert.equal(
+                verdict.reason === ACCEPTANCE_RUN_REASON && acceptanceRun,
+                outcome === 'candidate',
+              );
+            } else {
+              assert.ok(ELIGIBILITY_REASONS.includes(verdict.reason), verdict.reason);
+              assert.notEqual(verdict.reason, ACCEPTANCE_RUN_REASON);
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['candidate/acceptance-run', 'qualified/null']);
+  assert.equal(ACCEPTANCE_RUN_REASON, 'acceptance-run');
+  assert.ok(!ELIGIBILITY_REASONS.includes(ACCEPTANCE_RUN_REASON));
+  assert.ok(ELIGIBILITY_REASONS.includes('row-candidate'));
+});
+
+// Invariant: the guard lets a row be `candidate` only with a set authority and no acceptance entry
+// (it admits before any acceptance is recorded), and a candidate row needs no resolvable doc.
+test('the qualification guard constrains a candidate row', () => {
+  const build = { resolveAcceptance: () => false, currentVersion: '1.83.0' };
+  validateLongCheckHostQualification(withRow({ outcome: 'candidate' }), build);
+  assert.throws(
+    () => validateLongCheckHostQualification(withRow({ outcome: 'candidate', authority: null })),
+    /candidate without an authority/,
+  );
+  assert.throws(
+    () =>
+      validateLongCheckHostQualification(
+        withRow({
+          outcome: 'candidate',
+          acceptance: { doc: 'docs/x.md', anchor: 'x', releasedVersion: '1.0.0' },
+        }),
+      ),
+    /candidate with an acceptance entry/,
+  );
 });
 
 // Invariant: the build validates the shipped table with the doc resolver and the release version,

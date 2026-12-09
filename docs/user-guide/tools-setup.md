@@ -783,7 +783,7 @@ because the base has no archive copy yet, the plan was revised before archiving,
 holds more than the plan, stays listed with the reason and a next step.
 
 Some hosts can let the top-level thread run and await a long combined gate itself instead of a
-worker (the feature is dormant until a host is qualified). Each such gate run keeps a small record
+worker (a `candidate` host admits a user-confirmed long-gate acceptance run; ordinary runs stay dormant until a host is qualified). Each such gate run keeps a small record
 below `.effective-flow/command-runs/` with its capped log. Cleanup lists these records, with their
 state and log size, as a further class. It offers to remove only records that have ended
 (`completed`, `released` or `orphaned`) together with their logs, in one confirmation. An `active`

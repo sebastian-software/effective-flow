@@ -299,7 +299,8 @@ Delete the message file and its snapshot once `{{SKILL:iterate}}` has returned f
 resume or line request below), or in the run's final cleanup after a sender stop.
 
 **Deferred gate legs.** Under an `eligible` verdict, step 4's handoff lines above the invocation
-line also carry this run's `Host:` line and `Deferred gate: eligible`, and a continuation round's
+line also carry this run's `Host:` line and `Deferred gate: eligible`, in its acceptance form
+under an `acceptance-run` verdict, and a continuation round's
 also the `Deferred gate result:` line this run verified, per the Resume of
 `deferred-gate-continuation`, under the session of its own `Wisdom file:`; the round gets no
 session and makes no `command-run` call. A round's `DONE` with `Deferred commands:` has not

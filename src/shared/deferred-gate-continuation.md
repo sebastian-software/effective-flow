@@ -16,6 +16,13 @@ fact; the receiver still calls `eligibility` itself. Under an `eligible` verdict
 `Deferred gate: top-level` to its gate-running leaves and `Deferred gate: eligible` to the `iterate`
 rounds it dispatches, and it starts no deferred entry.
 
+**Acceptance form.** A caller whose verdict reason is `acceptance-run` sends the grant as exactly
+`Deferred gate: eligible; acceptance-run`. Every reader of the grant, a sender checking what its
+own dispatch carried included, treats this form as the grant wherever the grant is named. A
+receiver takes it as the grant plus the opt-in: it calls `eligibility` with `acceptanceRun: true`
+and, under its own `acceptance-run` verdict, forwards this form to its `iterate` rounds. Any other
+text after `eligible` fails closed as an unparseable input line.
+
 ### Suspend
 
 When a leaf or an `iterate` round returns `Deferred commands:`, `register` the run with the
