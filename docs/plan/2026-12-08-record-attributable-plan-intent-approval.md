@@ -15,48 +15,71 @@ Make human approval short and verifiable on the confirming machine and on a sepa
 **Original outcome:** Make human approval short and verifiable on the confirming machine and on a separate runner, while keeping technical edits possible.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
-**Cumulative approach:** Planning baseline only. Prerequisite packages: [0](2026-12-08-establish-the-2-0-integration-branch-and-migration-gate.md)
+**Cumulative approach:** Planning baseline only. Prerequisite packages: [0](archive/2026-12-08-establish-the-2-0-integration-branch-and-migration-gate.md)
 **Continuation decision:** None.
 
 ## Architecture decisions
 
-- Use the integration target established in package 0. Verify the base before implementation.
+- Target `origin/effective-flow/2.0-integration` through the `**Base branch:**` field. Verify the ref descends from `origin/develop` before implementation.
 - Reuse the current workflow entry points and dependency-free CLI/core layout. Keep unrelated 1.x behavior outside the package scope.
+- The human approval is never written into the tracked plan. `plan` and `plan-review` print one line, `Intent approval: <state> (<source>, <digest prefix>)`, from the verifier's decision. No plan heading or field repeats it, and the agent review-result line keeps its own meaning.
+- Agent-posted approvals are blocked at the write path: every remote-tracker write operation rejects outgoing text that carries the approval or withdrawal syntax, reusing the existing outbound text check, and the verifier never admits a comment written through Effective Flow's write path. An agent that calls a forge CLI directly with the maintainer's credential is outside this protection; the plan-approval fragment and the ADR state that limit.
+- Forge confirmation is supported on GitHub and Forgejo with provider-specific evidence. GitHub uses a new GraphQL read carrying `lastEditedAt`, `includesCreatedEdit` and `author.__typename`, plus current write authority. Forgejo accepts only a self-confirmation by the runner's own proven login whose raw API record shows `updated_at == created_at`; the decision names this weaker evidence in its `source` detail, and a Forgejo comment by any other author returns `forge-approval-unsupported`.
+- Record the decision "a person's approval is a separate state bound to the approval view, independent of the agent review result" as an ADR in this package.
+- The view, receipt and forge-approval rules live in a lazily included fragment loaded at the end of `plan` and `plan-review`; each tool's eager core grows only within its `contextBudget` headroom.
 
 ## Affected files
 
-| File                                                                                        | Description                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/shared/plan-contract.md`, `src/tools/plan.md`                                          | Define the approval view, prompt and display record.                                                                                                                          |
-| `src/tools/plan-review.md`, `src/shared/plan-publication.md`                                | Revalidate the view after review and bind approval to the published plan.                                                                                                     |
-| `src/scripts/plan-lint-core.mjs`, `src/scripts/plan-publication-core.mjs`                   | Reuse trusted path and published plan evidence. Add a shared approval helper.                                                                                                 |
-| `src/scripts/remote-tracker-github-core.mjs`, `src/scripts/remote-tracker-forgejo-core.mjs` | Read attributed reviews and dedicated confirmations through capability-checked adapters. Extend the neutral read contract in `src/scripts/remote-tracker-core.mjs` as needed. |
+| File                                                                                                                               | Description                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/shared/plan-contract.md`, `src/tools/plan.md`                                                                                 | Define the approval view and its budget; show the view and offer interactive confirmation at the end of `plan`.                                                                                                                                                                                   |
+| `src/tools/plan-review.md`, `src/shared/plan-publication.md`                                                                       | Deep plan review checks that the view agrees with the body and covers every material step; a gap is an Important finding. Show the view and offer interactive confirmation at the end of `review <plan>`. Bind approval to the published plan.                                                    |
+| `src/shared/plan-approval.md` (new, lazily included)                                                                               | View, serialization, receipt and forge-approval rules for the consuming tools.                                                                                                                                                                                                                    |
+| `src/scripts/plan-approval.mjs`, `src/scripts/plan-approval-core.mjs` (new)                                                        | Shared approval helper: canonical view serialization, digest, receipt write and the shared decision. Thin JSON CLI over a testable core.                                                                                                                                                          |
+| `build.mjs`                                                                                                                        | List the new helper files in `RUNTIME_SCRIPT_FILES`; an unlisted script is never shipped.                                                                                                                                                                                                         |
+| `src/scripts/plan-lint-core.mjs`, `src/scripts/plan-publication-core.mjs`                                                          | Reuse trusted path and published plan evidence.                                                                                                                                                                                                                                                   |
+| `src/scripts/remote-tracker-github-core.mjs`, `src/scripts/remote-tracker-forgejo-core.mjs`, `src/scripts/remote-tracker-core.mjs` | New capability-checked read `pr-approval-evidence-read` returning attributed native reviews and approval comments with author type, edit evidence and creation/update times (GitHub: GraphQL; Forgejo: raw API comment records). Outbound write operations reject approval and withdrawal syntax. |
+| `docs/adr/human-intent-approval.md` (new)                                                                                          | ADR: human approval as a separate state bound to the approval view, independent of the agent review result, including the direct-CLI limit and the weaker Forgejo evidence.                                                                                                                       |
+| `test/plan-approval*.test.mjs` (new)                                                                                               | Golden vectors, forged and altered evidence fixtures, receipt and decision tests.                                                                                                                                                                                                                 |
 
 ## Implementation details
 
 ### Approach
 
-1. Define a short leading view with intent, affected requirement IDs, non-goals, decisions and risks. Start with a 40-line budget including the delta summaries. Oversized material invites plan splitting. Use one canonical versioned serialization for the view and normative delta payload. Define an explicit empty payload for the stage before package 8.
-2. Bind the digest to repository and plan identity in the evidence record. Reuse trusted runtime-state storage for an interactive receipt written only after explicit user confirmation. Display the approval line as a summary; callers verify the underlying evidence. Scope technical edits outside the digest through the coverage check.
+1. Define a short leading view with intent, affected requirement IDs, non-goals, decisions and risks, with a 40-line budget including the delta summaries. A view over the budget blocks the approval offer with the named result `approval-view-over-budget`; the full delta remains inspectable, and the plan must be narrowed or split. Use one canonical versioned serialization for the view and an opaque, versioned normative payload, with an explicit empty payload for the stage before package 8. Before hashing, normalize to LF, strip trailing whitespace, collapse runs of whitespace inside paragraphs and table cells, and drop table alignment padding, so formatting an unchanged view keeps its digest.
+2. Bind the digest to repository and artifact identity in the evidence record. Reuse trusted runtime-state storage for an interactive receipt. The receipt CLI writes only with `runState: interactive` from the top-level session after an `ask` confirmation naming the digest; an unattended or delegated call fails with `receipt-write-forbidden`. The receipt holds only the kind, repository, artifact ID, digest, serialization version, time and source; it holds no forge token, environment or user profile data. Callers verify the underlying evidence, never the displayed line. Technical edits outside the view and payload do not change the digest.
 3. Recover the publish commit and plan blob from the same verified PR. Admit an approving native review for that commit or an explicit authenticated approval comment naming that commit and digest. Verify current human write authority, exact reference and unchanged, unretracted evidence. Carry provider-backed author type and edit evidence through the neutral read instead of treating a creation timestamp as proof. Reject absent edit or actor evidence. A provider with missing evidence returns a named blocker. Reuse source-trust permission helpers rather than trusting body text or display names.
-4. Return one shared decision to plan, review and package 2, including plan identity, digest and decision source. Have package 8 extend the canonical payload with complete scenarios and preconditions before the feature ships.
+4. Return one shared decision to plan, review and the dependent packages. The helper takes `kind: plan | concept`; a concept's digest covers only its view. It returns `{ state: approved | absent | stale | invalid | blocked, kind, repository, artifactId, digest, source: receipt | native-review | approval-comment, blocker? }`. `repository` is the normalized forge host/owner/name, or the local repository root ID in hidden mode. `artifactId` is the file name stem, stable across archival. `stale` means valid evidence whose digest no longer matches; package 4 maps it to a voided approval. A `preOffer` check list, empty in this package, lets package 8 add its delta-precondition check. Package 8 extends the canonical payload with complete scenarios and preconditions through this serializer and updates the golden vectors before the feature ships.
+
+### Edge cases
+
+- A forge read failure or rate limit returns `blocked` and never falls back to another machine's receipt.
+- A publish commit that is no longer reachable from the PR's commit list or the review's commit, for example after a force push, is `invalid`.
+- A later comment from the same author naming the digest with the withdrawal syntax, or deleting the receipt, revokes the approval.
+- In hidden mode there is no PR, so only the interactive receipt is admitted.
 
 ### Dependencies and handoff
 
-- Prerequisite packages: [0](2026-12-08-establish-the-2-0-integration-branch-and-migration-gate.md)
+- Prerequisite packages: [0](archive/2026-12-08-establish-the-2-0-integration-branch-and-migration-gate.md)
 - Verify prerequisite interfaces on the integration target before starting. Resolve an archived prerequisite by the same filename under `docs/plan/archive/`. The cited PR revision fixes the planning scope. Before implementation, compare it with the accepted concept if that revision changed.
-- Preserve the shared interfaces named here for dependent packages.
+- Preserve the shared decision interface of Approach step 4 for packages 2, 3, 4 and 8.
 
 ## Acceptance criteria
 
 - [ ] A trusted local confirmation verifies and user-visible approval text by itself fails.
+- [ ] The receipt write from an unattended or delegated run fails with `receipt-write-forbidden`.
 - [ ] The solo PR author can explicitly confirm on the forge; a separate runner verifies it without a local receipt. An ordinary, deleted, revoked or unauthorized comment fails. Rewriting an earlier ordinary comment into a valid-looking confirmation also fails.
-- [ ] Changing a scenario or precondition invalidates the digest in the structured-delta fixture. Changing an implementation note or test technique preserves an otherwise valid approval.
+- [ ] An approval comment written through the runner's credential by an agent does not authorize a run: a remote-tracker write carrying the approval syntax is rejected, and a comment created through that path is never admitted.
+- [ ] On Forgejo, an unedited self-confirmation by the runner's own login verifies with its weaker-evidence source; an edited one, or one by another author, fails with `forge-approval-unsupported` or `invalid`.
+- [ ] The digest covers the canonical view and an opaque, versioned normative payload. A synthetic payload fixture with `scenarios` and `preconditions` members shows that changing either member changes the digest, and that changing an implementation note or test technique leaves it unchanged.
+- [ ] A golden vector shows that the formatter's output of an unchanged view keeps its digest.
+- [ ] A 41-line view, delta summaries included, cannot be offered for approval (`approval-view-over-budget`).
+- [ ] A body step adding an external interface the view does not name fails the deep plan review.
 
 ## Validation plan
 
 - Use digest golden vectors, forged and altered evidence fixtures, and a provider acceptance exercise with a private test repository in the pilot.
-- Run the applicable source checks and affected behavioral eval evidence checks through the repository's T3 project runtime. For distribution sources follow CI order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. Record manual pilot evidence where this package requires it.
+- Run the applicable source checks and affected behavioral eval evidence checks through the repository's T3 project runtime. For distribution sources follow CI order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. Record manual pilot evidence where this package requires it. Expect behavioural-eval evidence debt for the suites that load `plan` and `plan-review`.
 
 ## Assumptions and open points
 
@@ -68,25 +91,35 @@ Make human approval short and verifiable on the confirming machine and on a sepa
 
 ### Summary
 
-Internal plan review checked scope, dependencies, reuse, failure paths and acceptance evidence. The finding below was incorporated in this plan. Human approval and implementation validation are separate.
+Deep plan review (2026-12-10) checked the plan against the merged concept, package 0 and the sibling plans for packages 2, 3, 4 and 8, and against `origin/develop`. Twelve findings were incorporated directly; the three decision points were decided by the user and incorporated. Human approval and implementation validation are separate.
 
 | Area            | Critical | Important | Note |
 | --------------- | -------: | --------: | ---: |
-| Architecture    |        0 |         0 |    0 |
-| Security        |        0 |         1 |    0 |
-| Data protection |        0 |         0 |    0 |
-| Error cases     |        0 |         0 |    0 |
-| Testability     |        0 |         0 |    0 |
-| Scope           |        0 |         0 |    0 |
-| Maintainability |        0 |         0 |    0 |
+| Architecture    |        0 |         6 |    0 |
+| Security        |        2 |         1 |    0 |
+| Data protection |        0 |         0 |    1 |
+| Error cases     |        0 |         1 |    0 |
+| Testability     |        0 |         1 |    0 |
+| Scope           |        0 |         0 |    1 |
+| Maintainability |        0 |         1 |    1 |
 
 ### Findings
 
-- **Security · Important.** The approval display is copyable and is insufficient evidence. The verifier binds the published plan, trusted event, actor and repository.
-
-### Independent review
-
-- **Security.** Forge confirmation needs neutral, provider-backed evidence of an unedited event and current human write authority. The plan incorporates this finding.
+- **Security · Critical.** An agent holding the maintainer's forge token can post an authenticated, unedited approval comment that passes every check; the runner-login trust rule and the forge user type cannot tell it from a human. Decided: block approval syntax on Effective Flow's write path and never admit comments written through it; the direct-CLI limit is documented. Criterion added.
+- **Security · Critical.** Forgejo cannot provide write authority for another user to a non-admin runner or reliable edit history with today's reads, and GitHub's current comment read lacks edit history. Decided: support both providers; GitHub through a new GraphQL evidence read, Forgejo only for an unedited self-confirmation by the runner's own login, named as weaker evidence. New read operation and criterion added.
+- **Architecture · Important.** The `**Base branch:**` field was missing. Added, and Architecture decisions now target the integration branch.
+- **Architecture · Important.** "Oversized material invites plan splitting" contradicted the concept's stop. An over-budget view now blocks the offer with `approval-view-over-budget`; criterion added.
+- **Architecture · Important.** The shared decision interface for packages 2, 3, 4 and 8 was undefined. Approach step 4 now defines kind, states, identities, `stale` and the `preOffer` extension point.
+- **Testability · Important.** The structured-delta criterion depended on the later packages 7 and 8. It now uses a synthetic payload fixture.
+- **Architecture · Important.** The place of the human approval line was undefined and risked confusion with the agent review result. It is never written into the plan; tools print one `Intent approval:` line.
+- **Architecture · Important.** Review duties from the concept were missing. Deep plan review now checks view coverage, and `plan` and `review <plan>` offer confirmation; criterion added.
+- **Security · Important.** The receipt write was not restricted. It now requires an interactive top-level confirmation; `receipt-write-forbidden` otherwise; criterion added.
+- **Maintainability · Important.** Hashing Markdown prose lacked normalization. Normalization rules and a formatter golden vector added.
+- **Maintainability · Important.** Repository duties were missing: `RUNTIME_SCRIPT_FILES`, CLI/core pair with tests, lazy include, `contextBudget`, eval debt. Added to Affected files, Architecture decisions and Validation plan.
+- **Error cases · Important.** Forge failure, force push, withdrawal and hidden mode were undefined. Edge cases added.
+- **Data protection · Note.** The receipt contents were unspecified. Approach step 2 now names them and excludes tokens and profile data.
+- **Maintainability · Note.** The links to package 0 were broken after its archival. They now point into `archive/`.
+- **Scope · Note.** The concept's ADR candidate for the separate approval state has no owner. Decided: this package records the ADR; Affected files row added.
 
 ## Open points
 
