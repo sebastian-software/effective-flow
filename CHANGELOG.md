@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.89.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.88.0...effective-flow-v1.89.0) (2026-12-10)
+
+
+### Features
+
+* **flow:** add the plan Base branch field and the inactive structure migration gate ([#960](https://github.com/sebastian-software/effective-flow/issues/960)) ([c38d3ac](https://github.com/sebastian-software/effective-flow/commit/c38d3acd806dada7c6d1055a984af2b4f06216da))
+
 ## [1.88.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.87.0...effective-flow-v1.88.0) (2026-12-09)
 
 
