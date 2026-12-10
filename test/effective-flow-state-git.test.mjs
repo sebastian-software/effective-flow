@@ -2405,6 +2405,32 @@ test('cleanup branch: base, return and out-of-prefix branches are never offered'
   assert.deepEqual(retainedOf(planned), {});
 });
 
+// Invariant (plan-contract.md "Base branch"): an open plan's integration target is never a
+// `branch:` candidate, even as a prefixed local branch without own commits (an ancestor of the
+// base); a malformed header excludes nothing.
+test('cleanup branch: an open plan integration target is never offered', async (t) => {
+  const root = wf.repository(t);
+  writeProjectSetup(root, { 'delivery.branchPrefix': 'effective-flow' });
+  mkdirSync(join(root, 'docs', 'plan'), { recursive: true });
+  writeFileSync(
+    join(root, 'docs', 'plan', '2026-12-08-package.md'),
+    '# Package\n\n**Plan status:** Not implemented\n**Base branch:** origin/effective-flow/2.0-integration\n\n## Requirement\n\nShip.\n',
+  );
+  writeFileSync(
+    join(root, 'docs', 'plan', '2026-12-08-malformed.md'),
+    '# Malformed\n\n**Plan status:** Not implemented\n**Base branch:** effective-flow/build/inside\n',
+  );
+  wf.git(root, 'branch', 'effective-flow/2.0-integration');
+  wf.git(root, 'branch', 'effective-flow/build/inside');
+  wf.publishMain(root);
+  const planned = await cleanupPlanOf(root);
+  assert.deepEqual(
+    planned.items.filter((item) => item.kind === 'branch').map((item) => item.branch),
+    ['effective-flow/build/inside'],
+  );
+  assert.equal(retainedOf(planned)['effective-flow/2.0-integration'], undefined);
+});
+
 // Invariant: exactly one retained reason is chosen, always the first of RETAINED_BRANCH_REASONS
 // (repository-wide, exclusions, limits, proof result), whatever order the reasons arrive in.
 test('cleanup branch: the retained reason is the first in precedence order, independent of input order', async () => {

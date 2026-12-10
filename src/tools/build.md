@@ -6,6 +6,8 @@ contextBudget: 226
 
 # Effective Flow Build
 
+{{STRUCTURE_GATE}}
+
 You orchestrate new Feature delivery. Keep the approved-plan caller small; one execution runner owns phases 2–7.
 
 ```include

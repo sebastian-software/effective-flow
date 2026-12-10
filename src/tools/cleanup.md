@@ -6,6 +6,8 @@ contextBudget: 1105
 
 # Effective Flow Cleanup
 
+{{STRUCTURE_GATE}}
+
 You clean up the legacy remnants that Effective Flow's migrations deliberately leave behind and
 inspect the Git worktrees linked to the current repository. All migrations are
 **non-destructive** and explicitly defer actual deletion to the user (see

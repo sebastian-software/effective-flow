@@ -518,7 +518,7 @@ trust filtering, fingerprinting and pass-state operations to its core. The remai
 families include `scripts/remote-tracker.mjs`,
 `scripts/build-run.mjs`, `scripts/config-resolve.mjs`, `scripts/delivery-selection.mjs`, `scripts/delegation-envelope.mjs`,
 `scripts/diff-baseline.mjs`, `scripts/effective-flow-mechanics.mjs`, `scripts/model-selection.mjs`,
-`scripts/plan-lint.mjs`, `scripts/plan-publication.mjs`, `scripts/setup-status.mjs`, `scripts/tool-name-suggest.mjs`,
+`scripts/plan-lint.mjs`, `scripts/plan-publication.mjs`, `scripts/setup-status.mjs`, `scripts/structure-gate.mjs`, `scripts/tool-name-suggest.mjs`,
 `scripts/verification-evidence.mjs`, and `scripts/effective-flow-state.mjs`, each
 beside its importable `-core.mjs` sibling (the state helper also ships
 `effective-flow-state-memory-core.mjs`, `effective-flow-state-harness-core.mjs`, which writes the
@@ -537,7 +537,9 @@ modules, next to the router, tools, and shared resources. The build also generat
 `setup status` ownership projection `scripts/setup-status-owners.json` and ships the Fast probe
 record `scripts/fast-harness-qualification.json` (copied from `src/scripts/`, validated against the
 Fast mapping), both data, not scripts. It also generates the router's tool and alias name list
-`scripts/router-tool-names.json` in every target, which `tool-name-suggest.mjs` reads. The remote tracker ships five
+`scripts/router-tool-names.json` in every target, which `tool-name-suggest.mjs` reads, and the
+structure gate's build-time activation `scripts/structure-gate-activation.json`, which
+`structure-gate.mjs` reads. The remote tracker ships five
 further modules below its core — `remote-tracker-shared-core.mjs`, `-decomposition-core.mjs`,
 `-github-core.mjs`, `-forgejo-core.mjs` and `-ledger-core.mjs` — which the same registration and byte-identity guards
 cover. Installed skills therefore

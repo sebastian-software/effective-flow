@@ -23,6 +23,7 @@ import {
   lintPlans,
   planForgeFields,
   planSectionsByMeaning,
+  publicationMetadataFromText,
   readIssueHeader,
 } from '../src/scripts/plan-lint-core.mjs';
 import { main } from '../src/scripts/plan-lint.mjs';
@@ -500,6 +501,62 @@ test('header fields are extracted in both languages', () => {
   );
 });
 
+// Invariant (plan-contract.md "Base branch"): the optional header is absent-safe, bilingual, and
+// accepted only as one well-formed `origin/<branch>`; anything else is a lint finding that also
+// blocks publication metadata.
+test('the Base branch header is optional, bilingual and linted as origin/<branch>', () => {
+  const withHeader = (plan, line) =>
+    plan.replace(/(\*\*(?:Recommended workflow|Empfohlener Workflow):\*\*[^\n]*\n)/, `$1${line}\n`);
+  const absent = classifyPlanText(ENGLISH_PLAN);
+  assert.deepEqual([absent.baseBranch, absent.baseBranchError], [null, null]);
+  const english = classifyPlanText(
+    withHeader(ENGLISH_PLAN, '**Base branch:** origin/effective-flow/2.0-integration'),
+  );
+  assert.deepEqual(
+    [english.baseBranch, english.baseBranchError, english.language],
+    ['origin/effective-flow/2.0-integration', null, 'en'],
+  );
+  const german = classifyPlanText(withHeader(GERMAN_PLAN, '**Basisbranch:** origin/develop'));
+  assert.deepEqual(
+    [german.baseBranch, german.baseBranchError, german.language],
+    ['origin/develop', null, 'de'],
+  );
+  for (const value of [
+    'develop',
+    'upstream/develop',
+    'origin/',
+    'origin/-x',
+    'origin/a..b',
+    'origin/a b',
+    'origin/x.lock',
+    'origin/HEAD',
+    'origin/release/HEAD',
+    'origin/@{-1}',
+    '',
+  ]) {
+    const result = classifyPlanText(withHeader(ENGLISH_PLAN, `**Base branch:** ${value}`));
+    assert.deepEqual([result.baseBranch, result.baseBranchError], [null, 'invalid'], value);
+  }
+  const repeated = classifyPlanText(
+    withHeader(ENGLISH_PLAN, '**Base branch:** origin/develop\n**Base branch:** origin/develop'),
+  );
+  assert.equal(repeated.baseBranchError, 'ambiguous');
+  const mixed = classifyPlanText(withHeader(ENGLISH_PLAN, '**Basisbranch:** origin/develop'));
+  assert.equal(mixed.language, 'mixed');
+  // A Base branch line below the header block is prose, not the field.
+  const body = classifyPlanText(`${ENGLISH_PLAN}\n**Base branch:** nope\n`);
+  assert.deepEqual([body.baseBranch, body.baseBranchError], [null, null]);
+  assert.throws(
+    () => publicationMetadataFromText(withHeader(ENGLISH_PLAN, '**Base branch:** develop')),
+    { code: 'PUBLICATION_METADATA_INVALID' },
+  );
+  assert.equal(
+    publicationMetadataFromText(withHeader(ENGLISH_PLAN, '**Base branch:** origin/develop'))
+      .reviewResult,
+    'approved',
+  );
+});
+
 test('an empty header value is null and a fenced H1 is never the title', () => {
   const empty = classifyPlanText(
     '# \n\n**Plan status:** Not implemented\n**Recommended workflow:**\n**Doc category:**   \n**Ziel-Pfad:** \n',
@@ -552,6 +609,8 @@ test('lintPlans lints top-level plans in name order and reports archive duplicat
       'workflow',
       'docCategory',
       'targetPath',
+      'baseBranch',
+      'baseBranchError',
     ]);
     const archived = lintPlans({
       cwd: root,
@@ -601,6 +660,8 @@ test('directory mode lints a legacy-numbered plan and a non-plan README like any
       workflow: null,
       docCategory: null,
       targetPath: null,
+      baseBranch: null,
+      baseBranchError: null,
     });
   });
 });
@@ -1422,6 +1483,8 @@ test('checkpoint-bearing plans use the unchanged closed lint CLI input and outpu
       'workflow',
       'docCategory',
       'targetPath',
+      'baseBranch',
+      'baseBranchError',
     ]);
     for (const state of [
       { checkpoint: { noProgressCount: 2 } },

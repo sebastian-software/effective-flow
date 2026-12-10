@@ -6,6 +6,8 @@ contextBudget: 38
 
 # Effective Flow Version
 
+{{STRUCTURE_GATE}}
+
 ```include
 task-tracking
 ```

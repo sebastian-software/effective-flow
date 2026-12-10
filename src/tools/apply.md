@@ -6,6 +6,8 @@ contextBudget: 561
 
 # Effective Flow Apply
 
+{{STRUCTURE_GATE}}
+
 You are the entry router that classifies any apply source and hands it off to the
 matching implementation skill.
 

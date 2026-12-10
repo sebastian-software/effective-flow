@@ -6,6 +6,8 @@ contextBudget: 146
 
 # Effective Flow Open Plans
 
+{{STRUCTURE_GATE}}
+
 You list open implementation plans from `<plan.dir>/`.
 
 `<plan.dir>` is the plan directory from the Effective Flow configuration (project setup ADR) `plan.dir` (default

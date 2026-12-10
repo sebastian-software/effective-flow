@@ -13501,6 +13501,27 @@ test('every workflow action is pinned to a commit', () => {
   }
 });
 
+test('CI runs on pull requests into the 2.0 integration branch and the release triggers only on develop', () => {
+  // Invariant: package pull requests into `effective-flow/2.0-integration` get the full CI run,
+  // because `pull_request` carries no branch filter, and no push to the integration branch can
+  // start a release: release.yml triggers only on a push to `develop` or a manual dispatch.
+  const ciOn = parseWorkflowYaml(source('.github/workflows/ci.yml')).get('on');
+  assert.ok(ciOn.has('pull_request'), 'ci.yml must run on pull requests');
+  assert.equal(
+    ciOn.get('pull_request'),
+    null,
+    'ci.yml must not filter pull requests, so a PR targeting effective-flow/2.0-integration runs CI',
+  );
+  assert.deepEqual([...ciOn.get('push')], [['branches', ['develop']]]);
+
+  const releaseOn = parseWorkflowYaml(source('.github/workflows/release.yml')).get('on');
+  assert.deepEqual([...releaseOn.keys()], ['push', 'workflow_dispatch']);
+  assert.deepEqual([...releaseOn.get('push')], [['branches', ['develop']]]);
+  assert.equal(releaseOn.get('workflow_dispatch'), null);
+  // A manual dispatch from another ref still releases `develop` only.
+  assert.match(source('.github/workflows/release.yml'), /^\s+target-branch: develop$/m);
+});
+
 // --- Deprecated pr-review alias for merge-gate ---
 
 test('src/tools/pr-review.md is a minimal alias that reports deprecation before forwarding to merge-gate', () => {
@@ -34900,5 +34921,32 @@ test('cleanup prunes orphaned pr-wake result files through the helper and the al
   assert.match(
     allowlist,
     /`pr-wake-wait` writes only that one result file below `\.effective-flow\/pr-wake\/` through the runtime-state guard, no-clobber and size-capped/,
+  );
+});
+
+// Invariant: a run on a plan file resolves its base through "Base-branch resolution" with that
+// plan, which passes plan-lint's `baseBranch` as `planBaseBranch`, so start ref and pull-request
+// target follow the plan's Base branch header; a header lint error stops the run.
+test('a run on a plan file passes planBaseBranch to base-branch resolution', () => {
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(
+    integration,
+    /Resolve `delivery\.baseBranch` under "Base-branch resolution", with the run's plan file when it has one\./,
+  );
+  const resolution = prose(source('src/shared/base-branch-resolution.md'));
+  assert.match(
+    resolution,
+    /A run on a plan file also passes `planBaseBranch`: plan-lint's `baseBranch` for that plan \(the Base branch header of `plan-contract`\), or `null`; a non-null `baseBranchError` stops the run\./,
+  );
+  assert.match(resolution, /The helper prefers `planBaseBranch` over `configured`/);
+});
+
+// Invariant: issue buddy never resolves a plan's Base branch header; it refuses to publish a plan
+// whose header names another base than its configured one.
+test('issue buddy refuses a plan whose Base branch header names another base', () => {
+  const buddy = prose(source('src/tools/issue-buddy.md'));
+  assert.match(
+    buddy,
+    /A plan's Base branch header \(`plan-contract`\) must name this base: `publish` refuses another one with `BASE_BRANCH_MISMATCH`\./,
   );
 });

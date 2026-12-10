@@ -6,6 +6,8 @@ contextBudget: 679
 
 # Effective Flow Docs
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator for documentation changes.
 
 ## Goal

@@ -282,7 +282,7 @@ import {
   planCompletionMismatch,
 } from './build-run-core.mjs';
 import { resolutionChain, systemAccounts, untrustedNode } from './path-trust-core.mjs';
-import { UNATTENDED_PLAN_NAME, classifyPlanText } from './plan-lint-core.mjs';
+import { UNATTENDED_PLAN_NAME, classifyPlanText, readBaseBranchHeader } from './plan-lint-core.mjs';
 import { ReuseFactsError, deriveReuseFacts } from './worktree-reuse-facts-core.mjs';
 
 export const RECORDS_DIR = 'worktree-runs';
@@ -5420,7 +5420,7 @@ async function retireInvalidRecord(context, roots, recordId, expectDigest, signa
 // without a trailing `/`; `baseRef` the branch name of `delivery.baseBranch` normalized as Issue
 // Buddy does (an `origin/` prefix stripped, `origin/HEAD` resolved, unset → `origin/HEAD`, else
 // `main`), or null when it names no safe branch; `excluded` the names that are never candidates:
-// the base branch and an explicit `delivery.returnBranch`.
+// the base branch, an explicit `delivery.returnBranch` and every open plan's integration target.
 // `config` may be one `cleanupConfiguration` already resolved in the same call.
 async function deliveryConfiguration(context, deps, config = null) {
   config ??= await cleanupConfiguration(context, deps);
@@ -5440,11 +5440,39 @@ async function deliveryConfiguration(context, deps, config = null) {
   }
   if (baseRef !== null && !isSafeBaseRef(baseRef)) baseRef = null;
   const returnBranch = returnEntry.value && returnEntry.value !== 'auto' ? returnEntry.value : null;
+  const integrationTargets = await planIntegrationTargets(context.fs, config);
   return {
     prefix,
     baseRef,
-    excluded: new Set([configured, baseRef, returnBranch].filter((name) => name !== null)),
+    excluded: new Set(
+      [configured, baseRef, returnBranch, ...integrationTargets].filter((name) => name !== null),
+    ),
   };
+}
+
+// The branch names the open plans directly under `plan.dir` name as their integration target
+// (`**Base branch:** origin/<branch>`, read through `readBaseBranchHeader`), so a local branch
+// equal to one is never a `branch:` candidate. Best effort and read-only: an unreadable directory,
+// file or header contributes nothing.
+async function planIntegrationTargets(fs, config) {
+  const planDir = supersededPlanDirectory(config);
+  const root = config.visibility === 'hidden' ? config.runtimeStateRoot : config.checkoutRoot;
+  if (!fs?.readdir || planDir === null || typeof root !== 'string' || root === '') return [];
+  const directory = path.join(root, planDir);
+  let names;
+  try {
+    names = (await fs.readdir(directory)).filter((name) => name.endsWith('.md')).sort();
+  } catch {
+    return [];
+  }
+  const targets = [];
+  for (const name of names) {
+    const read = await readBoundedFile(fs, path.join(directory, name), MAX_PLAN_BYTES);
+    if (read.state !== 'ok') continue;
+    const { baseBranch } = readBaseBranchHeader(read.content.toString('utf8'));
+    if (baseBranch !== null) targets.push(baseBranch.slice('origin/'.length));
+  }
+  return targets;
 }
 
 // One value of a resolved configuration, trimmed: `{state: 'set', value}`, `{state: 'unset'}` or
@@ -5650,7 +5678,8 @@ async function settleBranchProof(run) {
 // retained as `timeout`, never offered. The
 // candidates are the local branches under `<prefix>/` (only with a non-empty prefix) and the
 // branch of each `retain` record of BRANCH_ITEM_PURPOSES whose `worktree:` item this plan lists
-// (`actionable`), under the prefix unless it is empty; the base and return branch never are.
+// (`actionable`), under the prefix unless it is empty; the base and return branch and an open
+// plan's integration target never are.
 // Every exclusion is decided before any proof; at most MAX_BRANCH_ITEMS candidates, record-bound
 // first, then by name, are proven: pass 1 `ancestor`/`tip-tree` for each, pass 2 the `squash-tree`
 // search for those `not-proven`, with the budget left. Everything else is retained with one reason.

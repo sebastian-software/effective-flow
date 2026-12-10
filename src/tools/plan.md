@@ -1,7 +1,7 @@
 ---
 description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."
 catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan (hidden mode: local plan directly)."
-contextBudget: 849
+contextBudget: 851
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -14,6 +14,8 @@ and abort rules. Returning delegates relay only through their own upstream conte
 calls integrate directly without a fabricated native recipient.
 
 # Effective Flow Plan
+
+{{STRUCTURE_GATE}}
 
 You are the orchestrator for pure implementation planning.
 
@@ -544,7 +546,7 @@ plan-lint
 when: the plan file is written and its mechanical check runs in Phase 5 or reruns in Phase 7
 ```
 
-**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch and points the user deliberately deferred; the Phase 7 rerun accepts every open point without the pending marker (deferred by the user, left open by the batch round, or written blocking by an unattended site), and an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. A failed lint stops the run before the completion report.
+**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch and points the user deliberately deferred; the Phase 7 rerun accepts every open point without the pending marker (deferred by the user, left open by the batch round, or written blocking by an unattended site), and an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. A failed lint stops the run before the completion report.
 
 ### Phase 6: Plan review
 

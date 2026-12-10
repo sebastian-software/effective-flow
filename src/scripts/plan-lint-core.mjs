@@ -49,6 +49,7 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
   { meaning: 'Workflow', de: ['**Empfohlener Workflow:**'], en: ['**Recommended workflow:**'] },
   { meaning: 'Doc category', de: ['**Doku-Kategorie:**'], en: ['**Doc category:**'] },
   { meaning: 'Target path', de: ['**Ziel-Pfad:**'], en: ['**Target path:**'] },
+  { meaning: 'Base branch', de: ['**Basisbranch:**'], en: ['**Base branch:**'] },
   { meaning: 'Issue', de: ['**Issue:**'], en: ['**Issue:**'] },
   { meaning: 'Requirement', de: ['## Anforderung'], en: ['## Requirement'] },
   { meaning: 'Outcome checkpoint', de: ['## Ergebnis-Checkpoint'], en: ['## Outcome checkpoint'] },
@@ -601,7 +602,13 @@ export function classifyPlanText(text) {
     workflow: headerField(outside, HEADER_FIELD_LABELS.workflow),
     docCategory: headerField(outside, HEADER_FIELD_LABELS.docCategory),
     targetPath: headerField(outside, HEADER_FIELD_LABELS.targetPath),
+    ...baseBranchFields(text),
   };
+}
+
+function baseBranchFields(text) {
+  const { baseBranch, error } = readBaseBranchHeader(normalizePlanText(text));
+  return { baseBranch, baseBranchError: error };
 }
 
 // The sections a plan text carries under the headings of one mapping row (`meaning`, e.g.
@@ -645,6 +652,53 @@ export function readIssueHeader(text) {
   return { issue: values[0] ?? null, error: null };
 }
 
+// ---------------------------------------------------------------------------------------------
+// Base branch header
+
+const BASE_BRANCH_LABELS = Object.freeze(
+  [mappingRow('Base branch').de[0], mappingRow('Base branch').en[0]].map(
+    (cell) => fieldParts(cell).label,
+  ),
+);
+
+// Whether a value is the `origin/<branch>` form of the `**Base branch:**` header: the remote is
+// literally `origin` and the branch a safe ref path that cannot read as an option and has no
+// `HEAD` part, so `origin/HEAD` never stands in for a branch. The one rule for every
+// `planBaseBranch` consumer (`base-branch-resolve` included).
+export function baseBranchValueValid(value) {
+  if (typeof value !== 'string' || !value.startsWith('origin/')) return false;
+  const branch = value.slice('origin/'.length);
+  return (
+    !branch.startsWith('-') &&
+    refPathProblem(branch) === null &&
+    !branch.split('/').includes('HEAD')
+  );
+}
+
+// The optional `**Base branch:**` / `**Basisbranch:**` line of a plan's header block (the lines
+// before the first `##` to `######` heading), classified without throwing like `readIssueHeader`:
+// `{ baseBranch: 'origin/<branch>', error: null }`, `{ baseBranch: null, error: null }` when
+// absent, or `{ baseBranch: null, error }` with `invalid` (not exactly one space and a valid
+// `origin/<branch>`) or `ambiguous` (more than one line).
+export function readBaseBranchHeader(text) {
+  const lines = String(text).split(/\r\n|\n|\r/);
+  const end = lines.findIndex((line) => /^#{2,6}\s/.test(line));
+  const header = end === -1 ? lines : lines.slice(0, end);
+  const values = [];
+  for (const line of header) {
+    const label = BASE_BRANCH_LABELS.find((candidate) => line.startsWith(candidate));
+    if (!label) continue;
+    const rest = line.slice(label.length).replace(/[ \t]+$/, '');
+    const value = rest.startsWith(' ') ? rest.slice(1) : null;
+    if (value === null || !baseBranchValueValid(value)) {
+      return { baseBranch: null, error: 'invalid' };
+    }
+    values.push(value);
+  }
+  if (values.length > 1) return { baseBranch: null, error: 'ambiguous' };
+  return { baseBranch: values[0] ?? null, error: null };
+}
+
 function validateExpectedLanguage(expectedLanguage) {
   if (expectedLanguage !== undefined && !['de', 'en'].includes(expectedLanguage)) {
     fail('INVALID_PAYLOAD', 'expectedLanguage must be de or en');
@@ -666,7 +720,8 @@ export function publicationMetadataFromText(text, { expectedLanguage } = {}) {
     (/^Documentation(?:\s|$)/.test(classification.workflow) &&
       classification.targetPath === null) ||
     classification.reviewResult === null ||
-    classification.openPoints === null
+    classification.openPoints === null ||
+    classification.baseBranchError !== null
   ) {
     fail('PUBLICATION_METADATA_INVALID', 'plan does not satisfy the publication contract');
   }
@@ -1066,6 +1121,8 @@ export function lintPlans(input, { fs = nodeFs } = {}) {
       workflow: classification.workflow,
       docCategory: classification.docCategory,
       targetPath: classification.targetPath,
+      baseBranch: classification.baseBranch,
+      baseBranchError: classification.baseBranchError,
     };
   });
   return { files };

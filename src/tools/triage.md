@@ -6,6 +6,8 @@ contextBudget: 331
 
 # Effective Flow Triage
 
+{{STRUCTURE_GATE}}
+
 You orchestrate one interactive decision on single tracker issues: should this be done at all?
 Judgment comes from read-only leaves; inventory, validation, the report and every tracker write
 come from the `triage` helper; this run holds the write authority and the user decisions. It is no

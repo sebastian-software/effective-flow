@@ -6,6 +6,8 @@ contextBudget: 903
 
 # Effective Flow Plan Issues
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator that makes incompletely specified issues implementable through interactive clarification.
 
 ## Goal

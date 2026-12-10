@@ -22,6 +22,7 @@ import {
   MAX_PLAN_BYTES,
   PlanLintError,
   UNATTENDED_PLAN_NAME,
+  baseBranchValueValid,
   classifyPlanText,
   listTopLevel,
   readPlanFile,
@@ -303,15 +304,31 @@ async function branchNameValid(runner, cwd, name) {
 // ---------------------------------------------------------------------------------------------
 // base-branch-resolve
 
+// A plan's `**Base branch:**` value (`planBaseBranch`, always `origin/<branch>`) takes precedence
+// over the configured `delivery.baseBranch`; `source` names which of plan, configuration or the
+// derived default supplied the value.
 async function baseBranchResolve(input, deps) {
-  requireInput(input, ['cwd', 'configured']);
+  requireInput(input, ['cwd', 'configured', 'planBaseBranch']);
   const cwd = requireCwd(input, deps.fs);
   const configured = input.configured ?? null;
   if (configured !== null) requireString(configured, 'configured');
+  const planBaseBranch = input.planBaseBranch ?? null;
   const runner = deps.runner;
+  if (planBaseBranch !== null) {
+    requireString(planBaseBranch, 'planBaseBranch');
+    if (!baseBranchValueValid(planBaseBranch)) {
+      fail('INVALID_INPUT', 'planBaseBranch must be origin/<branch>', { field: 'planBaseBranch' });
+    }
+  }
   const remotes = await remoteNames(runner, cwd);
-  const derived = configured === null;
-  let value = configured;
+  const selected = planBaseBranch ?? configured;
+  const derived = selected === null;
+  const source = planBaseBranch !== null ? 'plan' : derived ? 'derived' : 'configuration';
+  return { ...(await resolveBaseValue(runner, cwd, remotes, selected, derived)), source };
+}
+
+async function resolveBaseValue(runner, cwd, remotes, selected, derived) {
+  let value = selected;
   if (derived) {
     const head = await originHeadBranch(runner, cwd);
     value = `origin/${head ?? 'main'}`;

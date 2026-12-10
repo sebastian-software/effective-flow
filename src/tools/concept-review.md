@@ -5,6 +5,8 @@ contextBudget: 429
 
 # Effective Flow Concept Review
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator for the deep review of one existing concept artifact.
 
 ## Goal

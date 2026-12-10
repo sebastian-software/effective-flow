@@ -8,6 +8,8 @@ contextBudget: 1993
 
 # Effective Flow Iterate
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator that **further changes an already delivered change** instead of
 starting from scratch. Typical occasion: a workflow like {{SKILL:build}} created a pull request,
 and afterwards a review bot like Greptile or a human reviewer leaves notes on the PR that should

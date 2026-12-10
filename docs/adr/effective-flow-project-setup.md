@@ -59,3 +59,28 @@ or developer guide. Nothing is implemented on it.
 off the repository default — a harness-managed worktree, `gh pr create` without an explicit
 `--base` — starts from a tree with no source in it. The divergence between `delivery.baseBranch`
 and the repository default is deliberate and permanent.
+
+## 2.0 integration branch
+
+`effective-flow/2.0-integration` branches from `origin/develop` and collects the Effective Flow 2.0
+work packages until one final pull request brings it to `develop`. A package plan names it in its
+`**Base branch:** origin/effective-flow/2.0-integration` header, which takes precedence over the
+`delivery.baseBranch` row above for that plan only; every other run still starts from and targets
+`develop`.
+
+- **Merge method.** Every change reaches the integration branch through a pull request with CI,
+  merged by the maintainer; nothing is pushed to it directly, and it is never rebased or
+  force-pushed. The branch has no separate forge protection: integration pull requests rely on
+  `merge-gate` with the default `mergeGate.requireAllChecks: true`.
+- **Issue references.** Package pull requests reference their issues with `Refs #N`, never a
+  closing keyword, because `close-develop-issues` runs only for `develop`. Issue closure and the
+  changelog shape are decided by the final pull request into `develop`.
+- **Synchronizing with `develop`.** After each `develop` release, and at least weekly, the
+  maintainer merges `develop` into the integration branch through a merge pull request with CI —
+  a merge, never a rebase.
+- **Release boundary.** Only `develop` releases. The integration branch never triggers the release
+  workflow, so no 2.0 change reaches a 1.x release before the final pull request.
+- **Structure version.** This configuration carries no `structure.version` row: the repository stays
+  on the legacy structure, and the inactive structure gate lets every tool proceed, until the 2.0
+  migration activates the new structure. The key `structure.version` takes an integer; see
+  [Structure version](../developer-guide/configuration.md#structure-version-structureversion).

@@ -1,10 +1,12 @@
 ---
 description: "Runs one bounded, unattended Issue Buddy pass from any checkout of the repository: judges trusted GitHub, Forgejo or Gitea issues, defaults to a local dry run, and with --publish creates only draft plan pull requests, on public repositories or, under an autopilot run's per-run consent, on a private one."
 catalogHint: "Checks trusted issues and optionally publishes draft plans."
-contextBudget: 657
+contextBudget: 659
 ---
 
 # Effective Flow Issue Buddy
+
+{{STRUCTURE_GATE}}
 
 Orchestrate one pass; delegate model judgment and keep publication authority here. Default mode is
 `dry-run`; only `--publish` selects `publish`. Read `AGENTS.md` early. This tool never implements
@@ -154,7 +156,7 @@ Perform these checks in this exact order:
    the configured `delivery.baseBranch` (a remote ref only on `origin`, normalized to the branch
    name), else local `origin/HEAD`, else `origin/main`, without fetching; no branch name is a
    default. Normalize that selected origin ref to `baseBranch`; bounded fetch/resolution belongs to
-   `pass-collect`, and planning starts from its fetched tip. An invalid base stops rather than guessing. Do not evaluate `delivery.completion`.
+   `pass-collect`, and planning starts from its fetched tip. An invalid base stops rather than guessing. A plan's Base branch header (`plan-contract`) must name this base: `publish` refuses another one with `BASE_BRANCH_MISMATCH`. Do not evaluate `delivery.completion`.
    Resolve languages once through `language-rules`; never ask or re-resolve downstream.
    The invoking checkout's tree, index, branch and HEAD are not checked: publication runs only in
    the planning worktree. D4: operator-run public publication uses the operator's

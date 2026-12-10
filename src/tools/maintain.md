@@ -6,6 +6,8 @@ contextBudget: 743
 
 # Effective Flow Maintain
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator for recurring project maintenance – a **thin adapter** around the dependency path of the central `effective-delivery` skill.
 
 ## Goal

@@ -6,6 +6,8 @@ contextBudget: 895
 
 # Effective Flow Review
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator for comprehensive code reviews.
 
 ## Goal
