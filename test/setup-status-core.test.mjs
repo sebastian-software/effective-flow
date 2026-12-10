@@ -1878,6 +1878,7 @@ function skillInstall(t) {
     'remote-tracker.mjs',
     'conflict-validation.mjs',
     'tool-name-suggest.mjs',
+    'structure-gate.mjs',
   ]) {
     write(base, `real/effective-flow/scripts/${name}`, '// helper\n');
   }

@@ -122,6 +122,68 @@ test('base-branch-resolve: local arm without a remote', async (t) => {
   assert.equal(git(seed, 'branch', '--list', 'nope'), '', 'no base branch is ever created');
 });
 
+test('base-branch-resolve: a plan Base branch precedes delivery.baseBranch, absent changes nothing', async (t) => {
+  // base-branch-resolution.md step 1 and plan-contract.md "Base branch": the plan field is the
+  // per-run integration target; without it the configured or derived value resolves as before.
+  const { local } = fixture(t);
+  const integration = 'origin/effective-flow/2.0-integration';
+  const fromPlan = await data('base-branch-resolve', {
+    cwd: local,
+    configured: 'origin/develop',
+    planBaseBranch: integration,
+  });
+  assert.equal(fromPlan.outcome, 'fetch-required');
+  assert.equal(fromPlan.source, 'plan');
+  assert.deepEqual(
+    [fromPlan.value, fromPlan.remote, fromPlan.branch, fromPlan.derived],
+    [integration, 'origin', 'effective-flow/2.0-integration', false],
+  );
+  const overDerived = await data('base-branch-resolve', {
+    cwd: local,
+    configured: null,
+    planBaseBranch: integration,
+  });
+  assert.deepEqual(
+    [overDerived.branch, overDerived.source],
+    ['effective-flow/2.0-integration', 'plan'],
+  );
+  for (const planBaseBranch of [undefined, null]) {
+    const configured = await data('base-branch-resolve', {
+      cwd: local,
+      configured: 'origin/develop',
+      ...(planBaseBranch === undefined ? {} : { planBaseBranch }),
+    });
+    assert.deepEqual([configured.branch, configured.source], ['develop', 'configuration']);
+    const derived = await data('base-branch-resolve', {
+      cwd: local,
+      configured: null,
+      ...(planBaseBranch === undefined ? {} : { planBaseBranch }),
+    });
+    assert.deepEqual([derived.branch, derived.source], ['main', 'derived']);
+  }
+  for (const planBaseBranch of [
+    'develop',
+    'upstream/develop',
+    'origin/',
+    'origin/-x',
+    'origin/a..b',
+    // The plan-lint rule (`baseBranchValueValid`) decides, not `git check-ref-format --branch`,
+    // which would expand `@{-N}`; a `HEAD` part never names a branch.
+    'origin/@{-1}',
+    'origin/HEAD',
+    'origin/release/HEAD',
+    7,
+  ]) {
+    const envelope = await executeOperation(
+      'base-branch-resolve',
+      { cwd: local, configured: 'origin/develop', planBaseBranch },
+      { runner, env: {} },
+    );
+    assert.equal(envelope.ok, false, String(planBaseBranch));
+    assert.equal(envelope.error.code, 'INVALID_INPUT', String(planBaseBranch));
+  }
+});
+
 test('base-branch-fetch resolves the fetched ref and names an origin/HEAD divergence', async (t) => {
   // base-branch-resolution.md "Remote configured" and its origin/HEAD comparison.
   const { seed, local } = fixture(t);

@@ -1,9 +1,11 @@
 ---
 description: "Internal sub-file of apply-review: git commit mutex, worktree isolation and cherry-pick conflict assessment. Loaded by tools/apply-review.md only when a committing strategy was chosen."
-contextBudget: 717
+contextBudget: 719
 ---
 
 # Effective Flow Apply Review – Commit mechanics
+
+{{STRUCTURE_GATE}}
 
 This internal sub-file is loaded by `tools/apply-review.md` as soon as the commit strategy `Individually` or `Individually with worktrees` is fixed in Phase 2. With `No commits` it is not needed.
 

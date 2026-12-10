@@ -14,6 +14,8 @@ calls integrate directly without a fabricated native recipient.
 
 # Effective Flow Plan Review
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator for the deep interactive review of one existing planning artifact.
 
 ## Goal

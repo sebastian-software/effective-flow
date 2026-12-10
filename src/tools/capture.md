@@ -1,10 +1,12 @@
 ---
 description: "Turns a session description or a list of findings into self-contained, reference-verified forge issues, after deterministic duplicate comparison and individual approval."
 catalogHint: "Turns a described problem or idea into tracker issues after a preview you approve."
-contextBudget: 340
+contextBudget: 342
 ---
 
 # Effective Flow Capture
+
+{{STRUCTURE_GATE}}
 
 Record one description or up to ten findings as self-contained GitHub or Forgejo issues.
 This run owns approval; read-only leaves draft and verify; `capture-core` owns every forge write.

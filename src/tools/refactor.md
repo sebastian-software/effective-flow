@@ -6,6 +6,8 @@ contextBudget: 1024
 
 # Effective Flow Refactor
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator for the refactoring workflow.
 
 ## Goal

@@ -6,6 +6,8 @@ contextBudget: 257
 
 # Effective Flow Retro
 
+{{STRUCTURE_GATE}}
+
 You orchestrate an explicitly requested session retrospective. Return a small, prioritized set
 of supported improvements to the environment and working practice, or zero recommendations, in the
 conversation. Retro looks back at a whole session to improve future sessions; `{{SKILL:focus}}`

@@ -252,6 +252,7 @@ string) and use the Mustache syntax `{{…}}`:
 | `{{BUILD_TARGET}}`              | Rendered consumer target         | `claude`, `codex`, or `portable`; lets a shared fragment tell a portable installation from a native one                                                                                                                                                           |
 | `{{PORTABLE_ROUTE:key}}`        | Portable dispatch wording        | Appends one keyed inline sentence in portable orchestrator instructions; empty in native targets and worker contracts. The build checks the key, its unique source owner and its inline length.                                                                   |
 | `{{VERSION}}`                   | Version including git short hash | Manifest version + `git rev-parse --short HEAD`                                                                                                                                                                                                                   |
+| `{{STRUCTURE_GATE}}`            | Structure-gate decision line     | One line of its own before the first section of every tool entry: the tool's `structure-gate.mjs preflight` call with its own name, or the exempt form for a tool admitted under every outcome; see the structure-gate wiring guard                               |
 | `{{TOOL_LIST}}`                 | Router tool list                 | The `EXPOSED_TOOLS` names joined with `, ` in catalog order                                                                                                                                                                                                       |
 | `{{MODEL_TIER_ROLE_DEFAULTS}}`  | Role default tiers               | A Role / Tier table built from every `src/agents/*.md` `tier:`; allowed once, in `src/shared/model-tiers.md` only                                                                                                                                                 |
 | `{{MODEL_TIER_TABLE}}`          | Harness values per tier          | The marked table between `<!-- model-tier-table:start -->` and `<!-- model-tier-table:end -->`: Claude column in `dist/claude`, Codex column in `dist/codex`, both keyed by spawn mechanism in `dist/portable`; allowed once, in `src/shared/model-tiers.md` only |
@@ -532,6 +533,18 @@ The build aborts with an error message if any of these guards is violated:
   exactly `low`, `medium`, `high`, `xhigh`, or `max`; a missing, differently cased, or unknown
   value aborts the build. The native Claude sidecar renders it deterministically next to `model`,
   both derived from the agent's `tier:` (see "Model tiers").
+- **Structure-gate wiring guard:** The entries are the exposed tools, the deprecated aliases and
+  every tool reachable from them through an alias or a `WORKFLOW_EDGES` edge
+  (`structureGateEntries` in `build-lib.mjs`). Each entry's source must carry exactly one
+  `{{STRUCTURE_GATE}}` line of its own before its first `## ` heading, and each generated
+  `tools/<name>.md` must carry exactly that tool's rendered decision line: the
+  `structure-gate.mjs preflight` call with its own name, or the exempt form for a tool the
+  allowlist admits under every outcome (`setup`, `version`, `cleanup`). The one exception,
+  `STRUCTURE_GATE_LINE_EXCEPTIONS` in `build-lib.mjs`, is `focus`: its source and rendered file are
+  digest-bound to its acceptance record, so both must carry no gate line, and the allowlist must
+  admit it under every outcome. Every allowlist entry must name an exposed tool. The build also writes `scripts/structure-gate-activation.json` from
+  `STRUCTURE_GATE_ACTIVE` and ships `shared/structure-gate.md`
+  ([configuration guide](./configuration.md#structure-version-structureversion)).
 - **Reference guard:** Every `{{SKILL:X}}` must point to an existing `src/tools/X.md`, every
   `{{AGENT:X}}` and `{{AGENT_PROFILE:X:fast}}` to an existing `src/agents/X.md`. The profile form
   accepts only `fast`, only for an implementation worker selected by the validated routing table,
@@ -951,6 +964,9 @@ forwarding alias a rename ships, and the `contextBudget` line every tool needs.
    [`AGENTS.md`](../../AGENTS.md); the guards are described under "Guards" above. Every
    `src/tools/*.md` is measured, internal ones included. A new tool fails the build until its own
    file carries a budget, and no second file has to change.
+   Every tool source also carries one `{{STRUCTURE_GATE}}` line directly below its `# ` title; the
+   structure-gate wiring guard fails an exposed tool, alias or reachable internal tool without it
+   (`focus` is the one exception).
 5. A new user-invocable tool opts into the next-steps contract deliberately, either way: add a
    ` ```lazy-include ` fence for `next-steps` plus at least one row for the tool's name in
    `src/shared/next-steps.md`'s edge table, or add the tool to the exemption set in `build.mjs`

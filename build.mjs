@@ -115,7 +115,20 @@ import {
   invocationGuidanceForHarness,
   assertRouterInvocationGuidance,
   docAnchorResolves as docAnchorResolvesBelow,
+  STRUCTURE_GATE_FRAGMENT,
+  STRUCTURE_GATE_LINE_EXCEPTIONS,
+  structureGateEntries,
+  findStructureGateAllowlistViolations,
+  findStructureGateWiringViolations,
+  resolveStructureGatePlaceholder,
+  findRenderedStructureGateViolations,
 } from './build-lib.mjs';
+import {
+  ACTIVATION_FILE as STRUCTURE_GATE_ACTIVATION_FILE,
+  ACTIVATION_SCHEMA_VERSION as STRUCTURE_GATE_ACTIVATION_SCHEMA_VERSION,
+  STRUCTURE_GATE_ALLOWLIST,
+  isExemptTool as isStructureGateExemptTool,
+} from './src/scripts/structure-gate-core.mjs';
 import {
   PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY,
   canonicalizeJson,
@@ -221,6 +234,8 @@ const RUNTIME_SCRIPT_FILES = [
   'setup-status-core.mjs',
   'session-timing.mjs',
   'session-timing-core.mjs',
+  'structure-gate.mjs',
+  'structure-gate-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
   'tool-name-suggest.mjs',
@@ -236,6 +251,11 @@ const MODEL_SELECTION_CONTRACT_FILE = 'model-selection-contract.json';
 // Generated beside the runtime scripts in every target: the router's candidate names, read by
 // tool-name-suggest-core.mjs. Its drift guard is the distribution smoke check.
 const ROUTER_TOOL_NAMES_FILE = 'router-tool-names.json';
+// The repository-structure migration gate's activation (src/scripts/structure-gate-core.mjs). It is
+// projected into `scripts/structure-gate-activation.json` of every target and is the only switch:
+// no configuration key, environment variable or argument changes it. While false, every tool entry
+// still computes and reports its structure outcome, and every decision is `proceed`.
+const STRUCTURE_GATE_ACTIVE = false;
 // The per-harness Fast probe outcome, copied byte for byte beside the runtime scripts of every
 // target and validated below against AGENT_PROFILE_MAPPINGS.fast.
 const FAST_HARNESS_QUALIFICATION_SRC = join(RUNTIME_SCRIPTS_DIR, FAST_HARNESS_QUALIFICATION_FILE);
@@ -539,6 +559,31 @@ const WORKFLOW_POINTER_REFERENCES = [
       );
       process.exit(1);
     }
+  }
+}
+
+// Guard: every structure-gate allowlist entry names a guarded entry, so a renamed tool cannot keep
+// a stale admission while its successor is silently gated, and an internal tool an admitted tool
+// delegates to is admitted for at least the same outcomes.
+{
+  const violations = findStructureGateAllowlistViolations(STRUCTURE_GATE_ALLOWLIST, {
+    exposedTools: EXPOSED_TOOLS,
+    aliases: DEPRECATED_TOOL_ALIASES,
+    workflowEdges: WORKFLOW_EDGES,
+  });
+  for (const { tool, reason } of violations) {
+    process.stderr.write(`ERROR: structure-gate allowlist: "${tool}" ${reason}\n`);
+  }
+  if (violations.length > 0) process.exit(1);
+}
+// Guard: a structure-gate line exception carries no preflight call, so the allowlist must admit it
+// under every outcome.
+for (const tool of STRUCTURE_GATE_LINE_EXCEPTIONS) {
+  if (!isStructureGateExemptTool(tool)) {
+    process.stderr.write(
+      `ERROR: structure-gate line exception "${tool}" is not admitted under every outcome\n`,
+    );
+    process.exit(1);
   }
 }
 
@@ -979,6 +1024,9 @@ let fastProfileAgents = new Set();
 // The spawn sites that render the portable Fast tier line: the one site each authorized initial
 // implementation phase binds its Fast references to.
 const fastSpawnSites = new Set();
+// The structure-gate entries (exposed tools, aliases and every tool they reach); set by the wiring
+// guard once every tool source is read.
+let structureGateEntrySet = new Set();
 const setupStatusProjections = new Map();
 const targetGraphs = new Map();
 let setupStatusProjectionJson = null; // generated scripts/setup-status-owners.json (#485)
@@ -1745,8 +1793,13 @@ try {
 
   for (const file of toolFiles) {
     const context = `tools/${file}`;
-    const { fm, body } = readSource(TOOLS_DIR, file, context);
+    const { fm, body: sourceBody } = readSource(TOOLS_DIR, file, context);
     const name = basename(file, '.md');
+    // The structure-gate decision line, rendered with this tool's own name; the wiring guard below
+    // requires it in every entry.
+    const exempt = isStructureGateExemptTool(name);
+    const body = resolveStructureGatePlaceholder(sourceBody, name, { exempt });
+    if (body !== sourceBody && !exempt) lazyFragments.add(STRUCTURE_GATE_FRAGMENT);
     // Guard: every exposed tool carries a non-empty, strictly double-quoted
     // catalogHint — the usage-oriented one-liner shown in the router catalog.
     if (EXPOSED_TOOLS.includes(name)) {
@@ -1770,6 +1823,32 @@ try {
       contextBudget,
       body,
     });
+  }
+
+  // --- Structure-gate wiring guard (work package 0) ---
+  // Every exposed tool, alias and internal tool reachable from them through an alias or a declared
+  // workflow edge carries its own structure-gate decision line, so no path reaches a tool file
+  // without the preflight.
+  const structureGateEntryList = structureGateEntries({
+    exposedTools: EXPOSED_TOOLS,
+    aliases: DEPRECATED_TOOL_ALIASES,
+    workflowEdges: WORKFLOW_EDGES,
+  });
+  structureGateEntrySet = new Set(structureGateEntryList);
+  const structureGateViolations = findStructureGateWiringViolations(
+    new Map(
+      toolFiles.map((file) => [basename(file, '.md'), runtimeStateSources.get(`tools/${file}`)]),
+    ),
+    structureGateEntryList,
+  );
+  if (structureGateViolations.length > 0) {
+    throw new Error(
+      'structure-gate wiring guard: every tool entry must carry one `{{STRUCTURE_GATE}}` line ' +
+        'before its first section:\n  ' +
+        structureGateViolations
+          .map(({ tool, reason }) => `tools/${tool}.md: ${reason}`)
+          .join('\n  '),
+    );
   }
 
   // --- Documentation-sync consumer guard ---
@@ -2266,15 +2345,35 @@ try {
       )}\n`,
     );
 
+    // The structure gate's build-time activation, read by structure-gate.mjs beside itself.
+    writeFileSync(
+      join(skillDir, 'scripts', STRUCTURE_GATE_ACTIVATION_FILE),
+      `${JSON.stringify(
+        { schemaVersion: STRUCTURE_GATE_ACTIVATION_SCHEMA_VERSION, active: STRUCTURE_GATE_ACTIVE },
+        null,
+        2,
+      )}\n`,
+    );
+
     // Tools (exposed + internal), no frontmatter — loaded on demand by the router.
     for (const t of tools) {
-      writeFileSync(
-        join(skillDir, 'tools', `${t.name}.md`),
-        renderGeneratedBody(t.body, harness, {
-          ...refConfig,
-          context: `tools/${t.name}.md`,
-        }),
-      );
+      const rendered = renderGeneratedBody(t.body, harness, {
+        ...refConfig,
+        context: `tools/${t.name}.md`,
+      });
+      // Guard: the generated entry carries exactly its own structure-gate decision line.
+      if (structureGateEntrySet.has(t.name)) {
+        const violations = findRenderedStructureGateViolations(rendered, t.name, {
+          exempt: isStructureGateExemptTool(t.name),
+        });
+        if (violations.length > 0) {
+          throw new Error(
+            `structure-gate wiring guard: rendered ${harness} tools/${t.name}.md: ` +
+              violations.map(({ reason }) => reason).join('; '),
+          );
+        }
+      }
+      writeFileSync(join(skillDir, 'tools', `${t.name}.md`), rendered);
     }
 
     // Lazy-loaded shared fragments (#99): each deferred fragment is shipped once

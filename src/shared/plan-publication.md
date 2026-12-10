@@ -98,7 +98,7 @@ reason: ask nothing, write nothing, and report it.
 
 1. Issue and verify an execution-location receipt for the invocation checkout and retain its
    verified `RUNTIME_STATE_ROOT`. That receipt authorizes no write in the invocation checkout.
-2. Resolve `delivery.baseBranch` under "Base-branch resolution" and keep both results, the resolved
+2. Resolve the base for the plan at `P` under "Base-branch resolution" and keep both results, the resolved
    base ref to branch from and the resolved local base branch as the pull-request target. The base
    must be resolved through the remote-configured arm on `origin`, as `{{SKILL:pr}}` requires. Its
    fetch is the only Git operation so far, and it commits nothing, moves no local branch, and stages

@@ -133,7 +133,7 @@ each non-destructive or bounded helper operation: the runtime-state helper opera
 `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
 `planning-claim release`, `planning-claim list`, `command-run eligibility`, `command-run register`,
 `command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
-`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`,
+`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`,
 and the read-only `remote-tracker.mjs` operations (never a mutation or `thread-ledger-record`;
 `pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`,
 `pr-wake-wait` one digest-only wake result below `.effective-flow/pr-wake/`, which `pr-wake-result` removes after it matched its wait; an
@@ -157,7 +157,7 @@ it commits only the listed paths and answers `HOOKS_UNTRUSTED` for a fork head o
 configuration, which falls back to a prompting commit. Users must not accept Claude Code's "don't ask again" suggestion for a helper call,
 since it widens the rule to `node <helper> *` or `node *`. The rules live below the main checkout;
 whether Claude Code applies them in a session started inside a linked worktree is unverified.
-The step writes 105 rules in all. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
+The step writes 106 rules in all. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md); the full rule list
 (`RULE_ENTRIES`) is in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs).
@@ -587,6 +587,65 @@ or starts its own clock. The contract is
 [`capacity-refusal-retry`](../../src/shared/capacity-refusal-retry.md); the helper is described under
 "Capacity-wait" in the [build system guide](./build-system.md). Setup asks the key in Guided advanced
 block 11 and accepts it as a Targeted change.
+
+### Structure version (`structure.version`)
+
+`structure.version` is a positive integer naming the repository structure the project uses. A
+repository without the row is on the legacy (1.x) structure; the structure this release expects is
+`CURRENT_STRUCTURE_VERSION` (2) in
+[`structure-gate-core.mjs`](../../src/scripts/structure-gate-core.mjs). `config-resolve` validates
+the value (a transitional JSON value must be a JSON number) and reports a valid entry with a
+`version` field; anything else is `state: invalid` with an `invalid-value` diagnostic. No tool acts
+on the key itself: only the structure gate reads it, and no setup path writes it yet. This
+repository's own configuration carries no row and stays on the legacy structure until the 2.0
+migration.
+
+**Structure gate.** Every tool entry but `focus` carries one build-rendered `Structure gate` line,
+and the router requires it before any other step. A gated tool calls the read-only helper
+`node <skill-root>/scripts/structure-gate.mjs preflight` with `{ cwd, tool }`; the helper resolves
+the configuration through the same locator, so standard, hidden and linked-worktree checkouts are
+read exactly as every other key. It returns one outcome with a distinct code and recovery hint:
+
+| Outcome                | Code                             | Cause                                                                    |
+| ---------------------- | -------------------------------- | ------------------------------------------------------------------------ |
+| `current`              | none                             | the current version and a proving evidence provider                      |
+| `migration-required`   | `STRUCTURE_MIGRATION_REQUIRED`   | no row, an older version, or the current version without evidence        |
+| `unsupported`          | `STRUCTURE_UNSUPPORTED`          | a malformed, ambiguous or future version, or an unreadable configuration |
+| `evidence-unavailable` | `STRUCTURE_EVIDENCE_UNAVAILABLE` | an evidence provider that cannot be read                                 |
+
+A version value alone is never proof of activation. Proof comes only from evidence providers in the
+declared slots `setup-proof` and `activation-record`; this release ships no provider, so no
+repository is `current` yet. `setup`, `version`, `cleanup` and `focus` run under every outcome; the
+first three render an exempt line that calls no helper, and `focus`, a read-only chat tool whose
+source is digest-bound to its acceptance record, carries no line at all. Every other tool stops before any side effect on a non-current
+outcome, interactively with the code and recovery hint, unattended with the line
+`STRUCTURE_GATE <outcome> <code>` (contract: [`structure-gate`](../../src/shared/structure-gate.md)).
+New admissions are added only as entries of `STRUCTURE_GATE_ALLOWLIST_EXTENSIONS` in the core.
+
+The gate's activation is the build-time constant `STRUCTURE_GATE_ACTIVE` in `build.mjs`, projected
+into `scripts/structure-gate-activation.json` of every target. No configuration key, environment
+variable or argument changes it, so users have no opt-out. While it is `false`, every entry still
+computes its outcome (reported as `wouldBlock`) and every decision is `proceed`; the build's wiring
+guard is described in the [build system guide](./build-system.md#guards).
+
+### Plan integration target (`**Base branch:**`)
+
+A plan may name its own integration target in the optional header field `**Base branch:**`
+(German `**Basisbranch:**`), for example `**Base branch:** origin/effective-flow/2.0-integration`.
+`plan-lint` reports it as `baseBranch` and rejects any value that is not `origin/<branch>`.
+Base-branch resolution prefers the plan's value over `delivery.baseBranch`, and plan publication,
+autopilot, build and delegated delivery carry the resolved start ref and pull-request target
+together, so the delivery branch starts from the integration branch and its pull request targets
+it. Issue buddy resolves no plan value: it refuses to publish a plan whose header names another
+base than its configured one (`BASE_BRANCH_MISMATCH`). A plan without the field resolves `delivery.baseBranch`, else the `origin/HEAD` /
+`origin/main` derivation, exactly as before; cleanup never offers the resolved integration target
+as a `branch:` candidate.
+
+**Release boundary.** The field and the inactive gate ship in an ordinary 1.x release, so the
+installed skill can deliver 2.0 work packages into `effective-flow/2.0-integration` without anything
+of them reaching a 1.x release. Only `develop` releases: CI runs on every pull request, the
+integration branch included, while `release.yml` triggers on `develop` alone. The 2.0 work reaches
+`develop`, and with it a release, only through the final integration pull request.
 
 ## Read-time backward compatibility
 

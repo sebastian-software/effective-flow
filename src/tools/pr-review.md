@@ -5,6 +5,8 @@ contextBudget: 38
 
 # Effective Flow PR Review (deprecated alias)
 
+{{STRUCTURE_GATE}}
+
 This tool is the deprecated former name of `{{SKILL:merge-gate}}`. It exists only so the old
 invocation keeps working, and it does two things.
 

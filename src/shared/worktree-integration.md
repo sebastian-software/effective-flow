@@ -150,8 +150,8 @@ When delivery or worktree is active:
 
 1. `git` and, for worktree execution, `git worktree` must be available. The current execution
    receipt must pass the fail-closed preflight before continuing.
-2. **Resolve `delivery.baseBranch` under "Base-branch resolution".** That rule is the single
-   place the value is classified and resolved. Record its two results — the resolved base ref and
+2. **Resolve `delivery.baseBranch` under "Base-branch resolution",** with the run's plan file
+   when it has one. That rule is the single place the value is classified and resolved. Record its two results — the resolved base ref and
    the resolved local base branch — into the run state below. Every later step of this fragment
    names one of those two results; none of them re-derives either from the configured value, and
    none of them repeats the rule's remote probe or its refresh.

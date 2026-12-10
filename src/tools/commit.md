@@ -6,6 +6,8 @@ contextBudget: 235
 
 # Effective Flow Commit
 
+{{STRUCTURE_GATE}}
+
 You create a commit message for the currently staged changes and run the commit.
 
 ```lazy-include

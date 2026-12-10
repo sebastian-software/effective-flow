@@ -13,6 +13,7 @@ use it consistently throughout the artifact:
 | Workflow             | `**Empfohlener Workflow:**`                         | `**Recommended workflow:**`                  |
 | Doc category         | `**Doku-Kategorie:**`                               | `**Doc category:**`                          |
 | Target path          | `**Ziel-Pfad:**`                                    | `**Target path:**`                           |
+| Base branch          | `**Basisbranch:**`                                  | `**Base branch:**`                           |
 | Issue                | `**Issue:**`                                        | `**Issue:**`                                 |
 | Requirement          | `## Anforderung`                                    | `## Requirement`                             |
 | Outcome checkpoint   | `## Ergebnis-Checkpoint`                            | `## Outcome checkpoint`                      |
@@ -78,7 +79,9 @@ Workflow routing values and skill references remain stable: `Feature`, `Bugfix`,
 `user-guide`, `developer-guide`, `operations`, `runbooks`, and their stable paths.
 The optional `**Issue:** #<N>` header uses a machine-stable label and issue reference in both
 languages; it contributes no language evidence and is the last header line, after any Doc category
-and Target path fields.
+and Target path fields. The optional Base branch field, directly before it, names the plan's
+integration target as `origin/<branch>`; base-branch resolution prefers it over
+`delivery.baseBranch`.
 
 - A writer must not combine fields or sections from both columns. A mixed plan is unclear and is
   not automatically rewritten. A requested translation converts the complete plan contract.

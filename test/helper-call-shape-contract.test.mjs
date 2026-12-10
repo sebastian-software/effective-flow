@@ -12,7 +12,11 @@ const READ_HELPERS = ['config-resolve', 'remote-tracker', 'conflict-validation']
 // The router's typo helper is called only from `src/SKILL.md`, which loads no tool fragment, so it
 // joins the shape checks below but neither the fragment nor the inline-ban rule.
 const ROUTER_HELPER = 'tool-name-suggest';
-const HELPERS = [STATE_HELPER, ...READ_HELPERS, ROUTER_HELPER];
+// The structure gate's call is rendered by the build into each gated tool (`renderStructureGateLine`
+// in `build-lib.mjs`), so its shape is checked in `structure-gate.test.mjs`; any call a source shows
+// by hand joins the shape checks here.
+const GATE_HELPER = 'structure-gate';
+const HELPERS = [STATE_HELPER, ...READ_HELPERS, ROUTER_HELPER, GATE_HELPER];
 // The one sentence every source showing a read-helper call carries instead of the fragment; its
 // escape clause keeps untrusted text with a `'` from closing the here-string early.
 const INLINE_BAN =
@@ -49,8 +53,9 @@ const fragment = readFileSync(join(SOURCE_DIR, 'shared', `${FRAGMENT}.md`), 'utf
 // The literal shape per helper, with exactly the argv the helper accepts: `config-resolve.mjs`
 // takes `resolve`, `no-ci-policy`, `conflict-validation` or `review-fix-validation`
 // (CONFIG_RESOLVE_OPERATIONS), and
-// `conflict-validation.mjs` one of CONFLICT_VALIDATION_OPERATIONS, and `tool-name-suggest.mjs` only
-// `suggest`. A state-helper group may be hyphenated (`planning-claim`).
+// `conflict-validation.mjs` one of CONFLICT_VALIDATION_OPERATIONS, `tool-name-suggest.mjs` only
+// `suggest`, and `structure-gate.mjs` only `preflight`. A state-helper group may be hyphenated
+// (`planning-claim`).
 const SHAPES = {
   'effective-flow-state':
     /^node <skill-root>\/scripts\/effective-flow-state\.mjs (?:<group> <operation>|[a-z]+(?:-[a-z]+)* [a-z-]+) <<< '.*'$/,
@@ -61,10 +66,11 @@ const SHAPES = {
   'conflict-validation':
     /^node <skill-root>\/scripts\/conflict-validation\.mjs (?:ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan) <<< '.*'$/,
   'tool-name-suggest': /^node <skill-root>\/scripts\/tool-name-suggest\.mjs suggest <<< '.*'$/,
+  'structure-gate': /^node <skill-root>\/scripts\/structure-gate\.mjs preflight <<< '.*'$/,
 };
 
 // Invariant: the Claude Code allow rules match only a literal single command, so no source may
-// show any of the five helpers behind a shell variable or a pipe; either shape prompts every time.
+// show any of the six helpers behind a shell variable or a pipe; either shape prompts every time.
 test('no source shows a helper call behind a shell variable or a pipe', () => {
   const violations = [];
   for (const { name, text } of sources) {
@@ -82,7 +88,7 @@ test('no source shows a helper call behind a shell variable or a pipe', () => {
   assert.deepEqual(violations, []);
 });
 
-// Invariant: every shown call line of the five helpers is the literal here-string shape with the
+// Invariant: every shown call line of the six helpers is the literal here-string shape with the
 // helper's permitted argv: `node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'`.
 test('every shown helper call uses the literal here-string shape', () => {
   const violations = sources.flatMap(({ name, text }) =>

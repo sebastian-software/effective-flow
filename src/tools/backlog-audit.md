@@ -1,10 +1,12 @@
 ---
 description: "Audits every open tracker issue and open local plan in scope against one explicitly named goal: a deep assessment judges goal fit and names the minimal goal path, and after one bundled confirmation the run creates or updates one goal epic, hands oversized issues to {{SKILL:plan-issue}}, and marks individually confirmed obsolete issues. Deletes and closes nothing."
 catalogHint: "Checks open issues and plans against one goal and maintains its goal epic."
-contextBudget: 414
+contextBudget: 416
 ---
 
 # Effective Flow Backlog Audit
+
+{{STRUCTURE_GATE}}
 
 You orchestrate one interactive goal audit of the backlog. Judgment comes from read-only leaves;
 inventory, validation, merging and every tracker write come from the `backlog-audit` helper; this

@@ -29,6 +29,10 @@ import {
 } from '../build-lib.mjs';
 import { stageDelivery } from './stage-delivery.mjs';
 import { TOOL_ALIASES } from '../src/scripts/config-resolve-core.mjs';
+import {
+  ACTIVATION_FILE as STRUCTURE_GATE_ACTIVATION_FILE,
+  validateActivation as validateStructureGateActivation,
+} from '../src/scripts/structure-gate-core.mjs';
 
 const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const AGENT_PREFIX = 'effective-flow-';
@@ -103,6 +107,8 @@ const RUNTIME_SCRIPT_FILES = [
   'setup-status-core.mjs',
   'session-timing.mjs',
   'session-timing-core.mjs',
+  'structure-gate.mjs',
+  'structure-gate-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
   'tool-name-suggest.mjs',
@@ -820,6 +826,18 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
     const sortedEntries = (map) => JSON.stringify(Object.entries(map ?? {}).sort());
     if (sortedEntries(routerToolNames.aliases) !== sortedEntries(TOOL_ALIASES)) {
       fail(`${target} router-tool-names.json aliases diverge from TOOL_ALIASES`);
+    }
+    // Invariant: every target ships the structure gate's build-time activation in the one shape
+    // `structure-gate.mjs` accepts beside itself.
+    try {
+      validateStructureGateActivation(
+        parseJson(
+          readFileSync(join(scripts, STRUCTURE_GATE_ACTIVATION_FILE), 'utf8'),
+          `${target} structure-gate activation`,
+        ),
+      );
+    } catch (error) {
+      fail(`${target} ${STRUCTURE_GATE_ACTIVATION_FILE} is invalid: ${error.message}`);
     }
     const modelContract = parseJson(
       readFileSync(join(scripts, 'model-selection-contract.json'), 'utf8'),

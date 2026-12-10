@@ -1077,6 +1077,27 @@ test('ISSUE_HEADER_INVALID: a malformed or repeated header is refused before any
   assertNothingWritten(world);
 });
 
+// Invariant (plan-contract.md "Base branch"): a plan's Base branch header is its pull-request
+// target, so publication against another base is refused before any write.
+test('BASE_BRANCH_MISMATCH: the plan Base branch header must name the publication base', async (t) => {
+  const world = createWorld(t);
+  const withHeader = (value) =>
+    PLAN_TEXT.replace(`**Issue:** #${ISSUE}`, `**Base branch:** ${value}\n**Issue:** #${ISSUE}`);
+  write(world.local, PLAN_FILE, withHeader('origin/effective-flow/2.0-integration'));
+  const mismatch = await publish(world);
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.error.code, 'BASE_BRANCH_MISMATCH');
+  assert.equal(mismatch.error.details.header, 'origin/effective-flow/2.0-integration');
+  assertNothingWritten(world);
+  write(world.local, PLAN_FILE, withHeader('main'));
+  const malformed = await publish(world);
+  assert.equal(malformed.error.code, 'BASE_BRANCH_HEADER_INVALID');
+  assertNothingWritten(world);
+  write(world.local, PLAN_FILE, withHeader('origin/main'));
+  const matching = await publish(world, {}, { apply: false });
+  assert.equal(matching.ok, true, JSON.stringify(matching.error));
+});
+
 test('IDENTITY_MISSING: no configured identity writes nothing', async (t) => {
   const world = createWorld(t, { identity: 'none' });
   const objectsBefore = objectCount(world);
@@ -2363,6 +2384,37 @@ test('complete-branch refuses a branch blob with invalid UTF-8 or NUL before any
     );
     assert.equal(world.forge.creates.length, 0, label);
     assert.equal(gitCalls(world, 'push').length, 0, label);
+  }
+});
+
+// Invariant (plan-contract.md "Base branch"): complete-branch honors the plan's Base branch header
+// like publish does: a header naming another base or a malformed one is refused before any write,
+// a matching header proceeds.
+test('complete-branch refuses a plan Base branch header that differs from the base or is malformed', async (t) => {
+  for (const [value, code] of [
+    ['origin/effective-flow/2.0-integration', 'BASE_BRANCH_MISMATCH'],
+    ['main', 'BASE_BRANCH_HEADER_INVALID'],
+    ['origin/main', null],
+  ]) {
+    const world = createWorld(t);
+    createOrphanBranch(world, (second) =>
+      writeFileSync(
+        join(second, PLAN_FILE),
+        PLAN_TEXT.replace(
+          `**Issue:** #${ISSUE}`,
+          `**Base branch:** ${value}\n**Issue:** #${ISSUE}`,
+        ),
+      ),
+    );
+    const envelope = await completeBranch(world, {}, { apply: false });
+    if (code === null) {
+      assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+      continue;
+    }
+    assert.equal(envelope.ok, false, value);
+    assert.equal(envelope.error.code, code, value);
+    assert.equal(world.forge.creates.length, 0, value);
+    assert.equal(gitCalls(world, 'push').length, 0, value);
   }
 });
 

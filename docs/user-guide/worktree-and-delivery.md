@@ -287,6 +287,9 @@ Effective Flow resolves the value locally: as it stands first, and only if that 
 branch part (`main` for `origin/main`), reporting that substitution. If no candidate resolves, the
 run aborts instead of creating a base branch.
 
+A plan's optional `**Base branch:**` header (`origin/<branch>`) takes precedence over
+`delivery.baseBranch` for runs on that plan; an invalid value stops the run.
+
 Resolution records two results, and every later step uses one of them instead of re-reading the
 configured value:
 

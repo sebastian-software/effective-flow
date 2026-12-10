@@ -6,6 +6,8 @@ contextBudget: 426
 
 # Effective Flow Concept
 
+{{STRUCTURE_GATE}}
+
 You are the orchestrator for the initial concept of a new application or program.
 
 ## Goal

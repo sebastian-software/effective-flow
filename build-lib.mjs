@@ -7154,3 +7154,161 @@ export function docAnchorResolves(rootDir, doc, anchor) {
   if (!statSync(target).isFile()) return false;
   return markdownHeadingAnchors(readFileSync(target, 'utf8')).has(anchor);
 }
+
+// --- Structure gate wiring (work package 0) ---
+//
+// Every tool entry carries one `{{STRUCTURE_GATE}}` line before its first `## ` heading, which the
+// build renders per tool: a gated tool calls `structure-gate.mjs preflight` with its own name, a
+// tool every outcome admits renders the exempt form, and a line exception (below) carries none.
+// The entries are the exposed tools, the
+// deprecated aliases and every tool reachable from them through an alias or a declared workflow
+// edge, so neither an alias nor a delegation reaches a tool file without its own decision.
+export const STRUCTURE_GATE_PLACEHOLDER = '{{STRUCTURE_GATE}}';
+export const STRUCTURE_GATE_LINE_PREFIX = '**Structure gate:**';
+export const STRUCTURE_GATE_FRAGMENT = 'structure-gate';
+// The one entry without a decision line: `focus` is a read-only chat tool whose source and
+// rendered file are digest-bound to its T3 acceptance record (`test/fixtures/focus-digests.sha256`),
+// so it carries no `{{STRUCTURE_GATE}}` line and the build requires the allowlist to admit it under
+// every outcome instead.
+export const STRUCTURE_GATE_LINE_EXCEPTIONS = Object.freeze(['focus']);
+
+export function renderStructureGateLine(tool, { exempt = false } = {}) {
+  if (exempt) {
+    return `${STRUCTURE_GATE_LINE_PREFIX} \`${tool}\` runs under every structure outcome and calls no preflight.`;
+  }
+  return (
+    `${STRUCTURE_GATE_LINE_PREFIX} before any other step, once per run of this tool, call ` +
+    `\`node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"${tool}"}'\`` +
+    ' with `cwd` the absolute checkout this run works in; continue only on' +
+    ' `data.decision: proceed`, otherwise, or when the call fails, read' +
+    ` \`shared/${STRUCTURE_GATE_FRAGMENT}.md\` and follow it.`
+  );
+}
+
+// The tool entries the gate guards, sorted: the closure of the exposed tools and aliases over the
+// alias forwarding and the declared workflow edges.
+export function structureGateEntries({ exposedTools, aliases = [], workflowEdges = [] }) {
+  const next = new Map();
+  const link = (from, to) => {
+    if (!next.has(from)) next.set(from, new Set());
+    next.get(from).add(to);
+  };
+  for (const { alias, replacement } of aliases) link(alias, replacement);
+  for (const { from, to } of workflowEdges) link(from, to);
+  const seen = new Set();
+  const pending = [...exposedTools, ...aliases.map(({ alias }) => alias)];
+  while (pending.length > 0) {
+    const name = pending.pop();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    pending.push(...(next.get(name) ?? []));
+  }
+  return [...seen].sort();
+}
+
+// One `{ tool, reason }` per allowlist entry that is no guarded entry (internal tools gate under
+// their own name), and per guarded internal entry an admitted tool reaches through an alias or a
+// declared workflow edge without being admitted for at least the same outcomes, so an admitted run
+// never stops halfway in a delegated tool. Checking each direct edge covers every path by induction.
+export function findStructureGateAllowlistViolations(
+  allowlist,
+  { exposedTools, aliases = [], workflowEdges = [] },
+) {
+  const entries = new Set(structureGateEntries({ exposedTools, aliases, workflowEdges }));
+  const exposed = new Set(exposedTools);
+  const admitted = new Map(allowlist.map(({ tool, outcomes }) => [tool, outcomes]));
+  const violations = [];
+  for (const { tool } of allowlist) {
+    if (!entries.has(tool)) violations.push({ tool, reason: 'not a guarded structure-gate entry' });
+  }
+  const edges = [
+    ...aliases.map(({ alias, replacement }) => ({ from: alias, to: replacement })),
+    ...workflowEdges,
+  ];
+  for (const { from, to } of edges) {
+    if (!admitted.has(from) || exposed.has(to)) continue;
+    const reached = admitted.get(to) ?? [];
+    const missing = admitted.get(from).filter((outcome) => !reached.includes(outcome));
+    if (missing.length > 0) {
+      violations.push({
+        tool: to,
+        reason: `reached from admitted "${from}" but not admitted under ${missing.join(', ')}`,
+      });
+    }
+  }
+  return violations;
+}
+
+// One `{ tool, reason }` per entry whose raw source body does not carry exactly one placeholder
+// line before its first `## ` heading, or, for a line exception, carries any placeholder.
+// `toolSources` maps a tool name to its raw source body.
+export function findStructureGateWiringViolations(
+  toolSources,
+  entries,
+  { exceptions = STRUCTURE_GATE_LINE_EXCEPTIONS } = {},
+) {
+  const violations = [];
+  for (const tool of entries) {
+    const body = toolSources.get(tool);
+    if (body === undefined) {
+      violations.push({ tool, reason: 'no tool source' });
+      continue;
+    }
+    const lines = normalizeLineEndings(body).split('\n');
+    const mentions = lines.filter((line) => line.includes(STRUCTURE_GATE_PLACEHOLDER)).length;
+    if (exceptions.includes(tool)) {
+      if (mentions > 0) {
+        violations.push({ tool, reason: 'a line exception must carry no structure-gate line' });
+      }
+      continue;
+    }
+    const placed = lines.flatMap((line, index) =>
+      line.trim() === STRUCTURE_GATE_PLACEHOLDER ? [index] : [],
+    );
+    const firstSection = lines.findIndex((line) => /^## /.test(line));
+    if (mentions === 0) violations.push({ tool, reason: 'missing the structure-gate line' });
+    else if (mentions > 1) violations.push({ tool, reason: 'more than one structure-gate line' });
+    else if (placed.length !== 1) {
+      violations.push({ tool, reason: 'the structure-gate placeholder must be a line of its own' });
+    } else if (firstSection !== -1 && placed[0] > firstSection) {
+      violations.push({ tool, reason: 'the structure-gate line must precede the first section' });
+    }
+  }
+  return violations;
+}
+
+// Replaces the placeholder line of one tool body with its rendered decision line.
+export function resolveStructureGatePlaceholder(body, tool, { exempt = false } = {}) {
+  return body.replace(/^[ \t]*\{\{STRUCTURE_GATE\}\}[ \t]*$/m, () =>
+    renderStructureGateLine(tool, { exempt }),
+  );
+}
+
+// Whether a generated tool file carries exactly one decision line, and that it is this tool's; a
+// line exception must carry none.
+export function findRenderedStructureGateViolations(
+  rendered,
+  tool,
+  { exempt = false, exceptions = STRUCTURE_GATE_LINE_EXCEPTIONS } = {},
+) {
+  const expected = renderStructureGateLine(tool, { exempt });
+  const lines = rendered
+    .split('\n')
+    .filter((line) => line.trimStart().startsWith(STRUCTURE_GATE_LINE_PREFIX));
+  if (exceptions.includes(tool)) {
+    return lines.length === 0
+      ? []
+      : [
+          {
+            tool,
+            reason: `a line exception must carry no structure-gate line, found ${lines.length}`,
+          },
+        ];
+  }
+  if (lines.length !== 1) {
+    return [{ tool, reason: `expected one structure-gate line, found ${lines.length}` }];
+  }
+  return lines[0].trim() === expected
+    ? []
+    : [{ tool, reason: 'the structure-gate line names another tool or form' }];
+}

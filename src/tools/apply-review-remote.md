@@ -1,9 +1,11 @@
 ---
 description: "Internal sub-file of apply-review: issue-tracker integration, the external-target contract, and the complete tracker flow. Loaded by tools/apply-review.md whenever the resolved tracker target is not local."
-contextBudget: 405
+contextBudget: 407
 ---
 
 # Effective Flow Apply Review – Remote mode
+
+{{STRUCTURE_GATE}}
 
 This internal sub-file is loaded by `tools/apply-review.md` as soon as the resolved tracker target is the forge or an external tool (the argument is an epic/container or finding issue). It contains the full issue-tracker integration, the external-target contract, and the tracker flow; on the `local` target it is never loaded.
 
