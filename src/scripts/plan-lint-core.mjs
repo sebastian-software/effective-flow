@@ -676,12 +676,15 @@ export function baseBranchValueValid(value) {
 }
 
 // The optional `**Base branch:**` / `**Basisbranch:**` line of a plan's header block (the lines
-// before the first `##` to `######` heading), classified without throwing like `readIssueHeader`:
-// `{ baseBranch: 'origin/<branch>', error: null }`, `{ baseBranch: null, error: null }` when
-// absent, or `{ baseBranch: null, error }` with `invalid` (not exactly one space and a valid
-// `origin/<branch>`) or `ambiguous` (more than one line).
+// outside fences before the first `##` to `######` heading outside a fence), classified without
+// throwing like `readIssueHeader`: `{ baseBranch: 'origin/<branch>', error: null }`,
+// `{ baseBranch: null, error: null }` when absent, or `{ baseBranch: null, error }` with `invalid`
+// (not exactly one space and a valid `origin/<branch>`) or `ambiguous` (more than one line).
+// A fenced line neither supplies the field nor ends the header block.
 export function readBaseBranchHeader(text) {
-  const lines = String(text).split(/\r\n|\n|\r/);
+  const lines = inventoryLines(normalizePlanText(text))
+    .filter((entry) => !entry.inFence)
+    .map((entry) => entry.text);
   const end = lines.findIndex((line) => /^#{2,6}\s/.test(line));
   const header = end === -1 ? lines : lines.slice(0, end);
   const values = [];

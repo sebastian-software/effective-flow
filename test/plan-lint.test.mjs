@@ -24,6 +24,7 @@ import {
   planForgeFields,
   planSectionsByMeaning,
   publicationMetadataFromText,
+  readBaseBranchHeader,
   readIssueHeader,
 } from '../src/scripts/plan-lint-core.mjs';
 import { main } from '../src/scripts/plan-lint.mjs';
@@ -555,6 +556,64 @@ test('the Base branch header is optional, bilingual and linted as origin/<branch
       .reviewResult,
     'approved',
   );
+});
+
+// Invariant: the Base branch header block is read outside fenced code (`inventoryLines`), like the
+// other classifier header fields, so a fenced example line never becomes the Base branch and a
+// fenced heading never ends the header block early; an unclosed fence stays ordinary content.
+test('readBaseBranchHeader ignores fenced lines when locating and reading the header', () => {
+  const fencedField = '# Title\n\n```markdown\n**Base branch:** origin/example\n```\n\n## Goal\n';
+  assert.deepEqual(readBaseBranchHeader(fencedField), { baseBranch: null, error: null });
+  assert.deepEqual(
+    readBaseBranchHeader('# Title\n\n```\n**Base branch:** nope\n```\n\n## Goal\n'),
+    { baseBranch: null, error: null },
+  );
+  const fencedHeading =
+    '# Title\n\n~~~\n## Not a section\n~~~\n**Base branch:** origin/develop\n\n## Goal\n';
+  assert.deepEqual(readBaseBranchHeader(fencedHeading), {
+    baseBranch: 'origin/develop',
+    error: null,
+  });
+  assert.deepEqual(
+    readBaseBranchHeader(
+      '# Title\n\n```\n## Example\n**Base branch:** origin/example\n```\n**Base branch:** origin/develop\n\n## Goal\n',
+    ),
+    { baseBranch: 'origin/develop', error: null },
+  );
+  // An unclosed fence is ordinary content: its heading ends the header block, and a field line
+  // after an unclosed opener still counts.
+  assert.deepEqual(
+    readBaseBranchHeader('# Title\n\n```\n## Goal\n**Base branch:** origin/develop\n'),
+    { baseBranch: null, error: null },
+  );
+  assert.deepEqual(readBaseBranchHeader('# Title\n\n```\n**Base branch:** origin/develop\n'), {
+    baseBranch: 'origin/develop',
+    error: null,
+  });
+  // Unfenced behaviour is unchanged: CRLF, invalid, ambiguous and below-header prose.
+  assert.deepEqual(readBaseBranchHeader('# T\r\n**Base branch:** origin/develop\r\n## Goal\r\n'), {
+    baseBranch: 'origin/develop',
+    error: null,
+  });
+  assert.deepEqual(readBaseBranchHeader('# T\n**Base branch:** develop\n'), {
+    baseBranch: null,
+    error: 'invalid',
+  });
+  assert.deepEqual(
+    readBaseBranchHeader('# T\n**Base branch:** origin/a\n**Basisbranch:** origin/b\n'),
+    { baseBranch: null, error: 'ambiguous' },
+  );
+  assert.deepEqual(readBaseBranchHeader('# T\n\n## Goal\n**Base branch:** nope\n'), {
+    baseBranch: null,
+    error: null,
+  });
+  const classified = classifyPlanText(
+    ENGLISH_PLAN.replace(
+      '# Add the widget\n',
+      '# Add the widget\n\n```\n**Base branch:** x\n```\n',
+    ),
+  );
+  assert.deepEqual([classified.baseBranch, classified.baseBranchError], [null, null]);
 });
 
 test('an empty header value is null and a fenced H1 is never the title', () => {
