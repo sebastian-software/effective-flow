@@ -475,7 +475,10 @@ rule by hand.
 
 1. Run `base-branch-resolve` with `cwd` and `configured`: the configured value as written, or
    `null` when the key is absent, from which the helper derives `origin/` plus the branch
-   `origin/HEAD` names, else `origin/main`. By `data.outcome`:
+   `origin/HEAD` names, else `origin/main`. A run on a plan file also passes `planBaseBranch`:
+   plan-lint's `baseBranch` for that plan (the Base branch header of `plan-contract`), or `null`;
+   a non-null `baseBranchError` stops the run. The helper prefers `planBaseBranch` over
+   `configured` and names the winner in `data.source`. By `data.outcome`:
    - `fetch-required`: the part before the value's first `/` is a remote that `git remote` lists
      (the remote-configured arm); continue with step 2.
    - `resolved`: the value resolved as a local ref as it stands (the remote-not-configured arm).
@@ -615,8 +618,8 @@ When delivery or worktree is active:
 
 1. `git` and, for worktree execution, `git worktree` must be available. The current execution
    receipt must pass the fail-closed preflight before continuing.
-2. **Resolve `delivery.baseBranch` under "Base-branch resolution".** That rule is the single
-   place the value is classified and resolved. Record its two results — the resolved base ref and
+2. **Resolve `delivery.baseBranch` under "Base-branch resolution",** with the run's plan file
+   when it has one. That rule is the single place the value is classified and resolved. Record its two results — the resolved base ref and
    the resolved local base branch — into the run state below. Every later step of this fragment
    names one of those two results; none of them re-derives either from the configured value, and
    none of them repeats the rule's remote probe or its refresh.

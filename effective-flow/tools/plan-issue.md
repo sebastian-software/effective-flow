@@ -1,6 +1,8 @@
 
 # Effective Flow Plan Issues
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"plan-issue"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You are the orchestrator that makes incompletely specified issues implementable through interactive clarification.
 
 ## Goal

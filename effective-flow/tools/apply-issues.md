@@ -4,6 +4,8 @@ Names matching `effective-flow-<worker>` in this instruction identify bundled wo
 
 # Effective Flow Apply Issues
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"apply-issues"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You are the orchestrator that analyzes arbitrary issues from the resolved tracker target and hands them off to the matching implementation workflow.
 
 ## Goal

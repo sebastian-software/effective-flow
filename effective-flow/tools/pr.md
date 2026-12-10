@@ -4,6 +4,8 @@ Names matching `effective-flow-<worker>` in this instruction identify bundled wo
 
 # Effective Flow PR
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"pr"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You create a pull request on the detected Git host from a prepared committed branch.
 
 ## Goal
@@ -211,7 +213,10 @@ rule by hand.
 
 1. Run `base-branch-resolve` with `cwd` and `configured`: the configured value as written, or
    `null` when the key is absent, from which the helper derives `origin/` plus the branch
-   `origin/HEAD` names, else `origin/main`. By `data.outcome`:
+   `origin/HEAD` names, else `origin/main`. A run on a plan file also passes `planBaseBranch`:
+   plan-lint's `baseBranch` for that plan (the Base branch header of `plan-contract`), or `null`;
+   a non-null `baseBranchError` stops the run. The helper prefers `planBaseBranch` over
+   `configured` and names the winner in `data.source`. By `data.outcome`:
    - `fetch-required`: the part before the value's first `/` is a remote that `git remote` lists
      (the remote-configured arm); continue with step 2.
    - `resolved`: the value resolved as a local ref as it stands (the remote-not-configured arm).

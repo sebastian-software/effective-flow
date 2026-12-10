@@ -1,6 +1,8 @@
 
 # Effective Flow Triage
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"triage"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You orchestrate one interactive decision on single tracker issues: should this be done at all?
 Judgment comes from read-only leaves; inventory, validation, the report and every tracker write
 come from the `triage` helper; this run holds the write authority and the user decisions. It is no

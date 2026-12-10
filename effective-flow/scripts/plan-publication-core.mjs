@@ -55,6 +55,7 @@ import {
   publicationMetadataFromText,
   PlanLintError,
   UNATTENDED_PLAN_NAME,
+  readBaseBranchHeader,
   readIssueHeader,
   refPathProblem,
 } from './plan-lint-core.mjs';
@@ -725,6 +726,24 @@ export function parseIssueHeader(text) {
     fail('ISSUE_HEADER_INVALID', 'the **Issue:** header appears more than once');
   }
   return issue;
+}
+
+// A plan's `**Base branch:**` header (`origin/<branch>`) is its pull-request target: a publication
+// against any other remote or branch is refused, so start ref and target never part. Without the
+// header the caller's base stands.
+function agreeingBaseBranch(base, planText) {
+  const { baseBranch, error } = readBaseBranchHeader(planText);
+  if (error !== null) {
+    fail('BASE_BRANCH_HEADER_INVALID', 'the **Base branch:** header is not one `origin/<branch>`');
+  }
+  if (baseBranch === null) return;
+  if (base.remote !== 'origin' || baseBranch !== `origin/${base.baseBranch}`) {
+    fail('BASE_BRANCH_MISMATCH', 'the input base differs from the plan header', {
+      header: baseBranch,
+      remote: base.remote,
+      baseBranch: base.baseBranch,
+    });
+  }
 }
 
 function agreeingIssue(inputIssue, headerIssue) {
@@ -2630,6 +2649,7 @@ async function publishOperation(input, context) {
   const plan = readPlanFile(context.fs, cwdReal, planPath, base.planDir);
   const planText = decodePlanBytes(plan.bytes);
   agreeingIssue(base.issue, parseIssueHeader(planText));
+  agreeingBaseBranch(base, planText);
   const nameProblem = planNameViolation(path.posix.basename(planPath), base.issue);
   if (nameProblem) {
     fail('CHANGESET_INVALID', 'the plan file name does not match the issue', {
@@ -3101,6 +3121,7 @@ async function completeBranchOperation(input, context) {
   const network = await networkOptions(git, context);
   const { baseOid, tipOid, changeset, planPath, blobBytes, commitMessage } =
     await inspectBranchContents(input, base, branch, git, network);
+  agreeingBaseBranch(base, decodePlanBytes(blobBytes));
   // The branch keeps its own commit subject; only the pull request carries the derived text.
   const derived = derivedForgeText(decodePlanBytes(blobBytes), planPath, base);
   const body = buildPullRequestBody(derived.prose, planPath, base.issue);

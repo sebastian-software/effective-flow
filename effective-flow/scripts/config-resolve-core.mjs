@@ -153,6 +153,12 @@ const VISIBILITY_KEY = 'visibility';
 export const CAPACITY_BUDGET_KEY = 'validation.capacityWaitBudgetMinutes';
 export const MAX_CAPACITY_BUDGET_MINUTES = 365 * 24 * 60;
 const CAPACITY_BUDGET_FORMAT = /^(?:0|[1-9]\d{0,5})$/;
+// The repository structure version (`structure-gate-core.mjs`): a set entry gains `version` when it
+// is a positive integer, and is invalid otherwise. An unset key stays unreported; the structure gate
+// alone decides what a missing, old, current or future value means.
+export const STRUCTURE_VERSION_KEY = 'structure.version';
+export const MAX_STRUCTURE_VERSION = 999999;
+const STRUCTURE_VERSION_FORMAT = /^[1-9]\d{0,5}$/;
 const VISIBILITY_VALUES = Object.freeze(['hidden', 'standard']);
 
 // ---------------------------------------------------------------------------------------------
@@ -805,7 +811,11 @@ export function flattenJsonConfiguration(root) {
       rows.push({ key: prefix, raw: String(value), decoded: { value, items: [String(value)] } });
     } else {
       const raw = String(value);
-      const decoded = prefix === CAPACITY_BUDGET_KEY && typeof value === 'number' ? value : raw;
+      const decoded =
+        (prefix === CAPACITY_BUDGET_KEY || prefix === STRUCTURE_VERSION_KEY) &&
+        typeof value === 'number'
+          ? value
+          : raw;
       rows.push({ key: prefix, raw, decoded: { value: decoded, items: itemsOf(raw) } });
     }
   };
@@ -1248,6 +1258,19 @@ function capacityBudgetMinutes(entry) {
   return minutes <= MAX_CAPACITY_BUDGET_MINUTES ? minutes : null;
 }
 
+// The positive integer of a set structure-version entry, or null when it is none. A transitional
+// JSON value counts only as a JSON number, so a string "2" there is invalid.
+function structureVersionOf(entry) {
+  if (entry.source === 'transitional-json') {
+    const { value } = entry;
+    return Number.isSafeInteger(value) && value >= 1 && value <= MAX_STRUCTURE_VERSION
+      ? value
+      : null;
+  }
+  if (typeof entry.raw !== 'string' || !STRUCTURE_VERSION_FORMAT.test(entry.raw)) return null;
+  return Number(entry.raw);
+}
+
 // The keys whose rules this resolver owns. No other key is validated here.
 function validateOwnedKeys(values, rows, diagnostics) {
   const fast = values[FAST_PROFILE_KEY];
@@ -1276,6 +1299,15 @@ function validateOwnedKeys(values, rows, diagnostics) {
       diagnostics.push({ code: 'invalid-value', key: CAPACITY_BUDGET_KEY, raw: budget.raw });
       Object.assign(budget, { state: 'invalid', value: null, items: [] });
     } else budget.minutes = minutes;
+  }
+
+  const structure = values[STRUCTURE_VERSION_KEY];
+  if (structure?.state === 'set') {
+    const version = structureVersionOf(structure);
+    if (version === null) {
+      diagnostics.push({ code: 'invalid-value', key: STRUCTURE_VERSION_KEY, raw: structure.raw });
+      Object.assign(structure, { state: 'invalid', value: null, items: [] });
+    } else structure.version = version;
   }
 
   // The structural `visibility` diagnostics come from `buildValues`; only the domain check is here.

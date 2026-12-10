@@ -1,6 +1,8 @@
 
 # Effective Flow Cleanup
 
+**Structure gate:** `cleanup` runs under every structure outcome and calls no preflight.
+
 You clean up the legacy remnants that Effective Flow's migrations deliberately leave behind and
 inspect the Git worktrees linked to the current repository. All migrations are
 **non-destructive** and explicitly defer actual deletion to the user (see

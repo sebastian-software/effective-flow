@@ -1,6 +1,8 @@
 
 # Effective Flow Issue Buddy
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"issue-buddy"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 Orchestrate one pass; delegate model judgment and keep publication authority here. Default mode is
 `dry-run`; only `--publish` selects `publish`. Read `AGENTS.md` early. This tool never implements
 code, switches a checkout's branch, stages, merges, closes issues, writes comments or labels, or
@@ -280,7 +282,7 @@ Perform these checks in this exact order:
    the configured `delivery.baseBranch` (a remote ref only on `origin`, normalized to the branch
    name), else local `origin/HEAD`, else `origin/main`, without fetching; no branch name is a
    default. Normalize that selected origin ref to `baseBranch`; bounded fetch/resolution belongs to
-   `pass-collect`, and planning starts from its fetched tip. An invalid base stops rather than guessing. Do not evaluate `delivery.completion`.
+   `pass-collect`, and planning starts from its fetched tip. An invalid base stops rather than guessing. A plan's Base branch header (`plan-contract`) must name this base: `publish` refuses another one with `BASE_BRANCH_MISMATCH`. Do not evaluate `delivery.completion`.
    Resolve languages once through `language-rules`; never ask or re-resolve downstream.
    The invoking checkout's tree, index, branch and HEAD are not checked: publication runs only in
    the planning worktree. D4: operator-run public publication uses the operator's

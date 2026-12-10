@@ -1,6 +1,8 @@
 
 # Effective Flow Concept Review
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"concept-review"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You are the orchestrator for the deep review of one existing concept artifact.
 
 ## Goal

@@ -1,6 +1,8 @@
 
 # Effective Flow Version
 
+**Structure gate:** `version` runs under every structure outcome and calls no preflight.
+
 ## Task tracking
 
 When there are several tasks to complete, use an available TODO or task-tracking tool (e.g. `TaskCreate`/`TaskUpdate`, `TodoWrite`, or a comparable tool) to create a task list. Set each task to "in progress" before starting it and to "done" after completing it.
@@ -26,7 +28,7 @@ same-session calls integrate into the existing overview without inventing a reci
 
 Output the following Effective Flow version:
 
-**1.88.0 (e00497a8)**
+**1.89.0 (08119fe7)**
 
 ## Version maintenance
 

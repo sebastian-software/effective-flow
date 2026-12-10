@@ -1,6 +1,8 @@
 
 # Effective Flow Deliver
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"deliver"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You turn an exact, user-confirmed selection of local changes into one or more coherent commits on a
 fresh delivery branch, then open a pull request or, on the local path of the completion rule below,
 merge them into the local base branch. You leave the source checkout and its index unchanged from

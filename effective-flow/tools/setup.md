@@ -4,6 +4,8 @@ Names matching `effective-flow-<worker>` in this instruction identify bundled wo
 
 # Effective Flow Setup
 
+**Structure gate:** `setup` runs under every structure outcome and calls no preflight.
+
 You prepare a target project for using Effective Flow: a `.gitignore` entry for the pure runtime directory `.effective-flow/` and interactive maintenance of the Effective Flow configuration in a living **project setup ADR** (by default `docs/adr/effective-flow-project-setup.md`, unless the project declares its own ADR naming convention) that a marker in `AGENTS.md` points to. In **hidden mode** the entry goes into the Git common directory's `info/exclude` and the configuration into the local, untracked `.effective-flow/project-setup.md` instead, and no tracked file is written.
 
 ## Goal

@@ -1,6 +1,8 @@
 
 # Effective Flow Open Plans
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"open-plans"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You list open implementation plans from `<plan.dir>/`.
 
 `<plan.dir>` is the plan directory from the Effective Flow configuration (project setup ADR) `plan.dir` (default

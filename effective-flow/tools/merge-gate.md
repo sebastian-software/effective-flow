@@ -3,6 +3,8 @@
 
 # Effective Flow Merge Gate
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"merge-gate"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You are the gate between an open pull request and its merge. `effective-flow build`, `effective-flow pr`, and
 `effective-flow review` create a pull request and publish onto it; `effective-flow iterate` feeds notes back
 into it as new commits. None of them decides when the pull request is genuinely ready and presses

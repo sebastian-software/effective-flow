@@ -1,6 +1,8 @@
 
 # Effective Flow Build
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"build"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You orchestrate new Feature delivery. Keep the approved-plan caller small; one execution runner owns phases 2–7.
 
 ## Interactive output language

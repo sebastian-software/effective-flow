@@ -130,7 +130,8 @@ plan reference; use `#1234` or an issue URL for a four-digit issue.
 `**Plan status:** Not implemented`), recommended workflow, architecture decisions,
 affected files, acceptance criteria, validation plan, and its own
 plan review section. For documentation plans, the header adds `**Doc category:**` and
-`**Target path:**` per the doc category convention. A new plan uses `language.workflow`
+`**Target path:**` per the doc category convention. A plan that targets an integration branch instead of the default base adds the optional
+`**Base branch:**` header. A new plan uses `language.workflow`
 throughout—header fields, sections, plan review, open points, and status marker are all German or
 all English. A known failure the implementing run must not repair goes under the validation plan as
 one exact line, `Expected failure: <test file path> › <title path>` (German `Erwarteter
@@ -218,7 +219,7 @@ non-interactively reports it as not attempted.
 The offer comes at the end of the run, after the deep plan review ended ready or you declined it.
 A review that returned `Revision required` or blocking open points skips it: close those points
 first. Publication is also unavailable, with the reason named, when the base branch is not
-resolved through the remote-configured arm on `origin`, when the forge CLI cannot create a draft,
+resolved through the remote-configured arm on `origin`, when the plan's Base branch differs from the publication base, when the forge CLI cannot create a draft,
 retitle a pull request, and mark it ready, or when the forge cannot be reached. A first publication
 is unavailable, too, when the base branch already tracks a plan at the same path, for example one
 that reached the base after this plan was named: `plan` names the path and never writes over that

@@ -1,6 +1,8 @@
 
 # Effective Flow Capture
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"capture"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 Record one description or up to ten findings as self-contained GitHub or Forgejo issues.
 This run owns approval; read-only leaves draft and verify; `capture-core` owns every forge write.
 `review` finding issues and `retro` output keep their formats; pasted retro results are valid input.

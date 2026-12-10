@@ -6,6 +6,8 @@ Names matching `effective-flow-<worker>` in this instruction identify bundled wo
 
 # Effective Flow Iterate
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"iterate"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You are the orchestrator that **further changes an already delivered change** instead of
 starting from scratch. Typical occasion: a workflow like effective-flow build created a pull request,
 and afterwards a review bot like Greptile or a human reviewer leaves notes on the PR that should

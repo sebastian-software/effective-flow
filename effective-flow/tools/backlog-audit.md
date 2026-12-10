@@ -1,6 +1,8 @@
 
 # Effective Flow Backlog Audit
 
+**Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"backlog-audit"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
+
 You orchestrate one interactive goal audit of the backlog. Judgment comes from read-only leaves;
 inventory, validation, merging and every tracker write come from the `backlog-audit` helper; this
 run holds the write authority and the user decisions.
