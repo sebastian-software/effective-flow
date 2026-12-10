@@ -561,6 +561,25 @@ test('the Base branch header is optional, bilingual and linted as origin/<branch
 // Invariant: the Base branch header block is read outside fenced code (`inventoryLines`), like the
 // other classifier header fields, so a fenced example line never becomes the Base branch and a
 // fenced heading never ends the header block early; an unclosed fence stays ordinary content.
+test('readBaseBranchHeader ends the header at indented and empty section headings', () => {
+  for (const heading of ['## Goal', '   ## Goal', '##', '   ###', '## ']) {
+    assert.deepEqual(
+      readBaseBranchHeader(`# T\n${heading}\n**Base branch:** origin/develop\n`),
+      { baseBranch: null, error: null },
+      JSON.stringify(heading),
+    );
+  }
+  // Four spaces is indented code, not a heading; `#hashtag` is no heading either.
+  assert.deepEqual(readBaseBranchHeader('# T\n    ## Goal\n**Base branch:** origin/develop\n'), {
+    baseBranch: 'origin/develop',
+    error: null,
+  });
+  assert.deepEqual(readBaseBranchHeader('# T\n##x\n**Base branch:** origin/develop\n'), {
+    baseBranch: 'origin/develop',
+    error: null,
+  });
+});
+
 test('readBaseBranchHeader ignores fenced lines when locating and reading the header', () => {
   const fencedField = '# Title\n\n```markdown\n**Base branch:** origin/example\n```\n\n## Goal\n';
   assert.deepEqual(readBaseBranchHeader(fencedField), { baseBranch: null, error: null });
