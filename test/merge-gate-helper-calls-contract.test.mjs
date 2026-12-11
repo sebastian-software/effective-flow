@@ -164,8 +164,9 @@ function remoteCallsBetween(source, start, end) {
     );
 }
 
-// Invariant: the gate reads its five initial surfaces once with the round snapshot.
-test('merge-gate uses one named snapshot for its initial forge reads', () => {
+// Invariant: the gate reads its five initial surfaces once with the round snapshot, and delegated
+// entry uses one snapshot for the fresh forge evidence with the passed provider.
+test('merge-gate uses one named snapshot at each batched forge read point', () => {
   assert.deepEqual(
     remoteCallsBetween(DELEGATED_RUN, '### Phase 1: Read the state', '2. Evaluate every comment'),
     [
@@ -182,6 +183,21 @@ test('merge-gate uses one named snapshot for its initial forge reads', () => {
             'pr-reviews-read',
             'viewer-read',
           ],
+        },
+      },
+    ],
+  );
+  assert.deepEqual(
+    remoteCallsBetween(DELEGATED_RUN, '4. **Fresh state.**', '5. **Completion source.**'),
+    [
+      {
+        operation: 'merge-gate-entry-snapshot',
+        payload: {
+          cwd: '<RUNTIME_STATE_ROOT>',
+          provider: '<passed provider>',
+          number: 9,
+          planDir: '<plan.dir>',
+          hiddenMode: false,
         },
       },
     ],

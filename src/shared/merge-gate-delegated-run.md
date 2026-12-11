@@ -91,9 +91,13 @@ In this order, before any other write:
    `ABORT unparseable input line`.
    A dispatch whose `Caller limits:` line is missing or lacks a limit that file records returns
    `ABORT caller limits narrowed`.
-4. **Fresh state.** Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only with the
-   passed provider, asking nothing for `AMBIGUOUS_HOST` and leaving step 2's `prReviewsRead` bullet
-   to step 8. A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
+4. **Fresh state.** Read once with the passed provider:
+   `node <skill-root>/scripts/remote-tracker.mjs merge-gate-entry-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<passed provider>","number":<PR number>,"planDir":"<plan.dir>","hiddenMode":<hidden mode>}'`
+   Apply Phase 0 steps 1 and 2 to the returned `data.pullRequest`, `data.probe` and any
+   `data.issueReferences` envelope using the loaded receipt-less issue outcome rule.
+   Use these reads in place of the Phase 0 calls, asking nothing for `AMBIGUOUS_HOST` and leaving
+   step 2's `prReviewsRead` bullet to step 8. Abort on snapshot or PR-read failure.
+   A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
    fallback-result `digest`, or its absence, that differs from the passed
    `Issue references digest:` returns `ABORT` only in observer-only mode; otherwise record it as a
    digest mismatch for Phase 5.5, since association never affects merge eligibility. Then
