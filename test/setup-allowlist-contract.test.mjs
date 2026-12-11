@@ -7,7 +7,9 @@ import { renderBody } from '../build-lib.mjs';
 import {
   ALLOWLISTED_OPERATIONS,
   NEVER_ALLOWLISTED_OPERATIONS,
+  OVERVIEW_ALLOWLISTED_OPERATIONS,
   RULE_ENTRIES,
+  helperRules,
 } from '../src/scripts/claude-settings-core.mjs';
 import { OUTCOME_CODES, STATE_OPERATIONS } from '../src/scripts/effective-flow-state-core.mjs';
 
@@ -279,4 +281,28 @@ test('the rendered setup offers the allowlist step per build target and Codex wr
     allowlistStep,
     /when: the allowlist step is offered: the build is `claude`, or `portable` running in Claude Code/,
   );
+});
+
+// Invariant: the read-only `overview.mjs` helper gets exactly one allow rule per operation
+// (`collect`, `next-step`, `render-html`), none for any other operation, and the allowlist prose
+// names those three operations, so a prompt-free overview run needs no wildcard rule.
+test('the overview helper has one allow rule per operation and the prose names them', () => {
+  assert.deepEqual([...OVERVIEW_ALLOWLISTED_OPERATIONS], ['collect', 'next-step', 'render-html']);
+  const skillRoot = '/home/u/.claude/skills/effective-flow';
+  const rules = helperRules(skillRoot).filter((rule) => rule.includes('/scripts/overview.mjs '));
+  assert.deepEqual(
+    rules,
+    OVERVIEW_ALLOWLISTED_OPERATIONS.map(
+      (operation) => `Bash(node ${skillRoot}/scripts/overview.mjs ${operation} *)`,
+    ),
+  );
+  assert.equal(
+    RULE_ENTRIES.filter((entry) => entry.script === 'overview').length,
+    OVERVIEW_ALLOWLISTED_OPERATIONS.length,
+  );
+  const text = flat(allowlist);
+  for (const operation of OVERVIEW_ALLOWLISTED_OPERATIONS) {
+    assert.ok(text.includes(`\`${operation}\``), `allowlist prose names overview ${operation}`);
+  }
+  assert.match(text, /one per read-only `overview\.mjs` operation/);
 });

@@ -1,6 +1,6 @@
 # Overview tool: current state and best next step for a plan, concept or goal
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -628,3 +628,106 @@ The gap analysis and the internal review ran as one independent `effective-deliv
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-11
+**Workflow:** `effective-flow build` (via `effective-flow apply`), continued on the plan pull request #964
+
+### Requirement
+
+Implemented as specified: the exposed, read-only tool `effective-flow overview` with its deterministic
+helper, session and card fragments, the session-awareness ADR, the wiring and the documentation.
+
+### Architecture decisions
+
+- **One core, one table.** `selectNextStep` in `src/scripts/overview-core.mjs` stays the only copy of
+  the priority table and the stage enum. The tool and the card fragment render its result.
+- **Row tuning, as the plan allows (Assumptions, last item).** Recorded here and in the pull request:
+  - Row 2 (`iterate`) fires only for failing checks or requested changes.
+  - Row 3 (`merge-gate`) also fires for pending checks, for a repository without CI (`pr-no-checks`),
+    for a failed status read (`pr-status-unknown`) and for a merge conflict (`pr-conflicting`). A PR
+    whose status the tool did not read carries `unread` and fires no row.
+  - A draft PR of a plan that is not implemented routes by the plan's stage: ready → `apply`,
+    unreviewed → `review`, blocked or unclear → `plan`. Other drafts go to `merge-gate`. No step
+    passes a PR number to `pr`.
+  - Row 4 recommends `deliver` only for changes in the current checkout, and `pr` only for a branch
+    checked out here with nothing left to commit.
+  - Row 5 also covers an unclear plan status. Row 9 with several candidates suggests
+    `overview <path>`, and `goal.productLevel` lets the core put `concept` before `plan`.
+  - Row 1 does not fire when a session digest says the activity is stale.
+- **Session association on T3 Code.** `t3_thread_list` exposes `currentThreadId` and
+  `pullRequests[]`, but no branch. Verified keys there are the linked PR number and exact title
+  tokens. By user decision (2026-12-11), a plan-H1 prefix of at least 20 characters in a thread
+  title's subject segment also counts as an exact title token. A strict prefix counts only for a
+  plausibly cut title (at least 55 characters, subject segment followed directly by the tool
+  segment); otherwise the segment must equal the H1.
+- **Own identity** is read through a lazy include of the focus session contract, which now also ships
+  as `shared/focus-session-contract.md`.
+- **Helper call shape.** The tool includes `helper-call-shape` eagerly, and that fragment lists
+  `overview.mjs <operation>`, so the three new Claude Code allow rules match.
+- **Input boundary.** `collect` requires `cwd` to be a Git top level, and `render-html` requires a
+  `.git` entry. Unknown fields, inherited keys and free text are rejected.
+
+### Affected files
+
+As listed under "Affected files", plus these consequential edits:
+
+- `src/shared/setup-allowlist.md`, `docs/user-guide/tools-setup.md` and
+  `docs/developer-guide/configuration.md`: the allow-rule count is now 109.
+- `src/shared/helper-call-shape.md`: lists `overview.mjs`.
+- `src/scripts/setup-status-core.mjs` and `src/scripts/effective-flow-state-harness-core.mjs`:
+  comments now say seven helpers.
+- `test/model-tiers-contract.test.mjs`: two spawn-mention allowlist rows.
+- `test/support/state-helper-fixtures.mjs`.
+- User guide (`getting-started.md`, `tool-flow.md`) and developer guide (`architecture.md`,
+  `release-and-installation.md`).
+
+### Implementation details
+
+- `overview.mjs` offers `collect`, `next-step` and `render-html`. The tool's `contextBudget` is 212,
+  and the built core is 212 lines.
+- Every Git call uses `--no-optional-locks`, `core.fsmonitor=false` and `GIT_OPTIONAL_LOCKS=0`.
+  Worktree records are listed read-only, and markers, claims and ledgers come through the existing
+  read-only listings.
+- Plan facts include open points, checked/total acceptance criteria, the recommended workflow and
+  the review result. A missing plan directory reports `available: false`.
+
+### Test results
+
+- **Full suite, Phase 5 tree:** `pnpm test` ran 8377 tests: 8278 passed, 1 new failure, 98 skipped.
+  The failure was the spawn-mention guard in `model-tiers-contract`. It was repaired and re-verified
+  targeted.
+- **Later corrections, verified targeted:** 17 affected test files with 1756 tests, all passing.
+- **Final checks:** `pnpm agent:check`, `node build.mjs`, `pnpm test:distribution` and
+  `mise run readme:check` all exited 0.
+- **No expected failures** were approved or attributed.
+
+### Pending post-merge criteria
+
+- Pending: Post-merge (maintainer): on T3 Code, `overview` runs once without an argument and once
+  with an open plan in this repository. Each answer is a Markdown card within the line budget, plus
+  a rendered HTML card. The recommended step matches `next-step` for the observed facts.
+
+### Notes
+
+- **Eval evidence debt:** `src/shared/next-steps.md` and `src/shared/helper-call-shape.md` changed,
+  so the behavioural eval suites that load them report stale evidence. Rerecording follows
+  `docs/adr/pragmatic-test-release-policy.md`.
+- **Existing installations** report their Claude Code allowlist as stale until setup runs again.
+
+## Review findings
+
+**Date:** 2026-12-11
+**Reviewer:** `effective-flow-nodejs-reviewer` (first review plus full passes on each correction round)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    23 |
+| Open / Not implemented |     0 |
+
+One further note was closed without a change. It is the residual window of the user-accepted
+H1-prefix heuristic: an untruncated title of 55–60 characters can still link a sibling plan whose H1
+extends another plan's H1.

@@ -54,6 +54,7 @@
         { "consumer": "investigate", "classification": "delegate" },
         { "consumer": "retro", "classification": "delegate" },
         { "consumer": "focus", "classification": "route-when-relevant" },
+        { "consumer": "overview", "classification": "route-when-relevant" },
         { "consumer": "backlog-audit", "classification": "route-when-relevant" },
         { "consumer": "issue-assessment", "classification": "route-when-relevant" },
         { "consumer": "triage", "classification": "route-when-relevant" },
@@ -107,7 +108,8 @@
         { "consumer": "iterate", "classification": "route-when-relevant" },
         { "consumer": "pr", "classification": "route-when-relevant" },
         { "consumer": "concept", "classification": "route-when-relevant" },
-        { "consumer": "concept-review", "classification": "route-when-relevant" }
+        { "consumer": "concept-review", "classification": "route-when-relevant" },
+        { "consumer": "overview", "classification": "route-when-relevant" }
       ]
     },
     {

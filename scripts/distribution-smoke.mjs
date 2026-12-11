@@ -93,6 +93,8 @@ const RUNTIME_SCRIPT_FILES = [
   'pilot-measurement.mjs',
   'pilot-measurement-core.mjs',
   'pilot-measurement-protocol.mjs',
+  'overview.mjs',
+  'overview-core.mjs',
   'plan-lint.mjs',
   'plan-lint-core.mjs',
   'plan-publication.mjs',

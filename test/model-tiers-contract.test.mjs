@@ -168,6 +168,16 @@ const SPAWN_MENTION_ALLOWLIST = [
     'result handling: maps outcomes the producer already received from its validator and test-writer spawns; starts nothing',
   ],
   [
+    'tools/overview.md',
+    '**Read-only.** Write no file',
+    'boundary of a read-only tool without a spawn site; starts nothing',
+  ],
+  [
+    'shared/overview-sessions.md',
+    '`includeSubagents: false`',
+    'host listing parameter that excludes delegated threads from the session listing; starts nothing',
+  ],
+  [
     'tools/apply-review.md',
     'Each pre-analysis sub-agent receives',
     'handoff of apply-review/finding-pre-analysis',

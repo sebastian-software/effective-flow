@@ -6445,6 +6445,7 @@ const NEXT_STEPS_EXEMPT = new Set([
   'concept-review', // not user-invocable; its end states live on `review` and `concept`
   'retro', // chat-only analysis result; there is no saved executable source to continue
   'focus', // chat-only snapshot verdict; there is no saved executable source to continue
+  'overview', // chat-only read-only status card; it writes no source and recommends the next step itself
   'apply-review-remote', // internal sub-file of apply-review with no completion phase
   'apply-review-commit-mechanics', // internal sub-file of apply-review with no completion phase
 ]);
