@@ -955,6 +955,37 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         }),
       ]),
     }),
+    // The fix workflow gives reproduction and targeted validation distinct worker scopes.
+    Object.freeze({
+      id: 'code-validator-fix-validation-scopes',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'An **orchestrator-assigned targeted scope** from the `build` workflow, in its correction rounds\n',
+          to:
+            '`Validation scope: fix-reproduction` limits execution to the assigned reproduction and its nearest\n' +
+            'existing tests by file or identity. `Validation scope: fix-targeted` selects affected tests from the\n' +
+            'handed paths and runs named tests by identity, with established non-test checks at repository-native\n' +
+            'breadth. Both replace the mode mapping. Run no whole-suite command or combined gate containing one,\n' +
+            'even when there is no supported selector. Report whether selection is unsupported or there are no\n' +
+            'affected tests, and identify any failed check or test that remains unverified. Only the calling\n' +
+            'workflow can authorize a separate full run.\n\n' +
+            'An **orchestrator-assigned targeted scope** from the `build` workflow, in its correction rounds\n',
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'test-writer-fix-targeted-validation',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '- Return changed tests, the protected claim, exact commands and results, and remaining evidence\n',
+          to:
+            '- Under `Validation: targeted`, run only the assigned tests, by identity when one is named. If\n' +
+            '  no supported selector can run them, report the coverage gap. Never start or defer a whole-suite\n' +
+            '  command or a combined gate containing one under that scope.\n' +
+            '- Return changed tests, the protected claim, exact commands and results, and remaining evidence\n',
+        }),
+      ]),
+    }),
   ]),
 });
 

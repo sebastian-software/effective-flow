@@ -26952,7 +26952,7 @@ test('fix specifies the reproduction test in Phase 2 and writes it after capture
   );
   assert.match(
     phase3,
-    /if it does not, start no implementer and return to Phase 2/,
+    /if the test does not fail as expected, start no implementer and return to Phase 2/i,
     'a reproduction test that does not fail as expected must stop the fix before any implementer',
   );
   assert.match(
