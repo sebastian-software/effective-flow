@@ -2181,12 +2181,12 @@ runs measured, in aggregates:
 **Principle slots.** `AGENTS.md` points 6–9 are reserved in this order. The bold name is the
 stable ID across plans. Each is pending until the plan named here lands it.
 
-| Point | Principle               | Owning plan (file name)                                                         | Lands with     | Status  |
-| ----- | ----------------------- | ------------------------------------------------------------------------------- | -------------- | ------- |
-| 6     | **Round trips**         | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 1    | pending |
-| 7     | **Run-constant values** | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 3    | pending |
-| 8     | **Waiting**             | `2026-12-11-replace-improvised-polling-with-prescribed-blocking-waits.md`       | increment 2    | active  |
-| 9     | **Check runs**          | `2026-12-11-proportionate-check-runs-and-long-command-handling-for-workers.md`  | that plan's PR | active  |
+| Point | Principle               | Owning plan (file name)                                                         | Lands with     | Status |
+| ----- | ----------------------- | ------------------------------------------------------------------------------- | -------------- | ------ |
+| 6     | **Round trips**         | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 1    | active |
+| 7     | **Run-constant values** | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 3    | active |
+| 8     | **Waiting**             | `2026-12-11-replace-improvised-polling-with-prescribed-blocking-waits.md`       | increment 2    | active |
+| 9     | **Check runs**          | `2026-12-11-proportionate-check-runs-and-long-command-handling-for-workers.md`  | that plan's PR | active |
 
 Point 9 is owned by `src/tools/fix.md` and `src/shared/top-level-gate-run.md`; its budget is guarded
 by `test/fix-validation-budget-contract.test.mjs` and the existing build validation budget contract.
@@ -2211,6 +2211,10 @@ limit defers to the top-level orchestrator (**Check runs**).
   principle's wording, the mechanism wins and the principle is reworded in its landing PR.
 - **Enforcement.** It lives in the owning plans' guards and contract tests. There is deliberately
   no counting guard for these principles.
+  [Merge-gate](../../src/shared/merge-gate-delegated-run.md) and [iterate](../../src/tools/iterate.md)
+  apply **Round trips**. The [helper call contract](../../test/merge-gate-helper-calls-contract.test.mjs)
+  verifies both. [Executable model selection](../../src/shared/model-selection.md) and its
+  [contract tests](../../test/model-selection.test.mjs) cover **Run-constant values**.
 - **Byte baseline.** `AGENTS.md` is 19,217 bytes (`wc -c AGENTS.md` on `develop` at commit
   `08119fe7`). Every landing PR checks `wc -c AGENTS.md` and stays at or below the baseline plus
   800 bytes. Its review also checks that no `AGENTS.md` principle points at a file that does not

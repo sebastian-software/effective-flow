@@ -227,6 +227,8 @@ const REMOTE_OPERATIONS = new Set([
   'pr-acceptance-verdicts',
   'pr-merged-plan-evidence',
   'pr-issue-references',
+  'pr-round-snapshot',
+  'merge-gate-entry-snapshot',
   'pr-comments-read',
   'pr-reviews-read',
   'pr-list',
@@ -380,6 +382,8 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   // The composite reference read starts with `pr-read`; GitHub's closing-reference query and the
   // file list ride on the same capability, and the permission read checks its own as it runs.
   'pr-issue-references': 'pullRequestRead',
+  'pr-round-snapshot': 'pullRequestRead',
+  'merge-gate-entry-snapshot': 'pullRequestRead',
   'pr-comments-read': 'prCommentsRead',
   // A named entry, never an absent one. The operation gate tests `capabilities[key] === false`, so
   // an operation missing from this table is waved through unprobed on every provider — which for a
@@ -10164,6 +10168,96 @@ async function executePrIssueReferences(input, repository, runner, probe) {
   return { result, commands: context.commands };
 }
 
+const PR_ROUND_PARTS = new Set([
+  'pr-read',
+  'pr-status-read',
+  'review-threads-read',
+  'pr-comments-read',
+  'pr-reviews-read',
+  'viewer-read',
+]);
+
+function validatePrRoundSnapshotInput(input) {
+  requireString(input.cwd, 'cwd');
+  prNumber(input);
+  const { parts } = input;
+  if (
+    !Array.isArray(parts) ||
+    parts.length === 0 ||
+    parts.length > PR_ROUND_PARTS.size ||
+    new Set(parts).size !== parts.length ||
+    ![...parts].every((part) => PR_ROUND_PARTS.has(part))
+  ) {
+    fail('INVALID_PAYLOAD', 'parts must be a non-empty list of distinct snapshot read operations', {
+      field: 'parts',
+    });
+  }
+}
+
+function publicProbeData(repository, probe) {
+  // The matched login URL may carry userinfo or a token query parameter. It serves the
+  // anonymous visibility proof inside this process only.
+  const { loginUrl: _internalLoginUrl, ...publicProbe } = probe;
+  return { repository, ...publicProbe };
+}
+
+async function snapshotPart(operation, input, context) {
+  let result;
+  try {
+    if (operation === 'pr-issue-references') validatePrIssueReferencesInput(input);
+    result = await executeProbedOperation(operation, input, context);
+  } catch (error) {
+    result = operationErrorEnvelope(operation, input, error, false);
+  }
+  if (result.ok) return { ok: true, data: result.data };
+  const { code, message } = result.error;
+  return { ok: false, error: { code, message } };
+}
+
+async function executeGateSnapshot(operation, input, context) {
+  const { cwd } = input;
+  const number = prNumber(input);
+  if (operation === 'pr-round-snapshot') {
+    const parts = {};
+    for (const part of input.parts) {
+      parts[part] = await snapshotPart(part, { cwd, number }, context);
+    }
+    return { parts };
+  }
+
+  const data = {
+    probe: publicProbeData(context.repository, context.probe),
+    pullRequest: await snapshotPart('pr-read', { cwd, number, receiptContext: {} }, context),
+  };
+  if (data.pullRequest.ok) {
+    const pr = data.pullRequest.data.result;
+    if (
+      pr.issueLifecycleReceipt.state === 'absent' &&
+      (pr.state === 'open' || pr.state === 'merged' || pr.mergedAt != null)
+    ) {
+      const { planDir, hiddenMode } = input;
+      data.issueReferences = await snapshotPart(
+        'pr-issue-references',
+        { cwd, number, planDir, hiddenMode },
+        context,
+      );
+    }
+  }
+  return data;
+}
+
+function operationErrorEnvelope(operation, input, error, dryRun) {
+  return errorEnvelope(
+    operation,
+    (operation === 'pr-list' && input?.planPath !== undefined) ||
+      operation === 'pr-draft-classify' ||
+      REPOSITORY_CONTENT_READS.has(operation)
+      ? withoutOutputExcerpts(error)
+      : error,
+    dryRun,
+  );
+}
+
 export async function executeOperation(operation, input = {}, options = {}) {
   requireString(operation, 'operation');
   requireObject(input);
@@ -10211,6 +10305,11 @@ export async function executeOperation(operation, input = {}, options = {}) {
     if (operation === 'issue-acceptance-criteria') validateIssueAcceptanceCriteriaInput(input);
     if (operation === 'pr-acceptance-verdicts') validatePrAcceptanceVerdictsInput(input);
     if (operation === 'pr-issue-references') validatePrIssueReferencesInput(input);
+    if (operation === 'merge-gate-entry-snapshot') {
+      requireString(input.cwd, 'cwd');
+      prNumber(input);
+    }
+    if (operation === 'pr-round-snapshot') validatePrRoundSnapshotInput(input);
     // Hidden mode and an empty issue list admit nothing, so they return before any forge or Git
     // read, repository resolution and probe included.
     if (operation === 'pr-merged-plan-evidence') {
@@ -10326,6 +10425,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
       dryRun: false,
     });
     if (slicedWait && now() >= deadline) return finishChecksWait(repository, false);
+    const fullProbe = operation === 'probe' || operation === 'merge-gate-entry-snapshot';
     let probe;
     try {
       probe =
@@ -10335,8 +10435,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
               capabilities: {},
             })
           : await probeProvider(repository, probeRunner, {
-              issueSubIssueCreate: operation === 'probe' || operation === 'issue-sub-issue-create',
-              reviewThreadWrites: operation === 'probe' || THREAD_WRITE_OPERATIONS.has(operation),
+              issueSubIssueCreate: fullProbe || operation === 'issue-sub-issue-create',
+              reviewThreadWrites: fullProbe || THREAD_WRITE_OPERATIONS.has(operation),
             });
     } catch (error) {
       if (wakeSettings && error?.code === 'WAIT_DEADLINE' && !wakeSettings.snapshotOnly) {
@@ -10356,15 +10456,11 @@ export async function executeOperation(operation, input = {}, options = {}) {
       throw error;
     }
     if (operation === 'probe') {
-      // The matched login URL is the raw configured value and may carry userinfo or a token query
-      // parameter. It serves the anonymous visibility proof inside this process only, so the
-      // public probe result, which is written to stdout unredacted, never states it.
-      const { loginUrl: _internalLoginUrl, ...publicProbe } = probe;
       return {
         ok: true,
         operation,
         provider: repository.provider,
-        data: { repository, ...publicProbe },
+        data: publicProbeData(repository, probe),
         dryRun: false,
       };
     }
@@ -10374,12 +10470,57 @@ export async function executeOperation(operation, input = {}, options = {}) {
         : repository;
     if (boundedChecksWait && now() >= deadline)
       return finishChecksWait(activeRepository, probe.capabilities?.conditionalWrites === true);
+    return await executeProbedOperation(
+      operation,
+      input,
+      { repository, activeRepository, runner, probe, options },
+      dryRun,
+      {
+        contentRead,
+        wakeSettings,
+        checksWait: boundedChecksWait
+          ? {
+              runner: forgejoWait ? probeRunner : runner,
+              sleeper: options.sleeper,
+              deadline,
+              now,
+              settings: waitSettings,
+              state: waitState,
+              boundOutcome,
+              slicedWait,
+            }
+          : undefined,
+      },
+    );
+  } catch (error) {
+    return operationErrorEnvelope(operation, input, error, dryRun);
+  }
+}
+
+async function executeProbedOperation(
+  operation,
+  input,
+  context,
+  dryRun = false,
+  { contentRead, wakeSettings, checksWait } = {},
+) {
+  const { repository, activeRepository, runner, probe, options } = context;
+  try {
     const capability = CAPABILITY_BY_OPERATION[operation];
     if (probe.capabilities?.[capability] === false) {
       fail('UNSUPPORTED_CAPABILITY', `${repository.provider} does not support ${operation}`, {
         operation,
         capability,
       });
+    }
+    if (operation === 'pr-round-snapshot' || operation === 'merge-gate-entry-snapshot') {
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: await executeGateSnapshot(operation, input, context),
+        dryRun: false,
+      };
     }
     if (
       operation === 'pr-create' &&
@@ -10546,19 +10687,12 @@ export async function executeOperation(operation, input = {}, options = {}) {
         dryRun: false,
       };
     }
-    if (boundedChecksWait) {
-      const waitOptions = {
-        sleeper: options.sleeper,
-        deadline,
-        now,
-        settings: waitSettings,
-        state: waitState,
-        boundOutcome,
-        slicedWait,
-      };
-      const waited = forgejoWait
-        ? await executeForgejoChecksWait(input, activeRepository, probeRunner, waitOptions)
-        : await executeSlicedGithubChecksWait(input, activeRepository, runner, waitOptions);
+    if (checksWait !== undefined) {
+      const wait =
+        activeRepository.provider === 'forgejo'
+          ? executeForgejoChecksWait
+          : executeSlicedGithubChecksWait;
+      const waited = await wait(input, activeRepository, checksWait.runner, checksWait);
       return {
         ok: true,
         operation,
@@ -11118,15 +11252,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
       dryRun: false,
     };
   } catch (error) {
-    return errorEnvelope(
-      operation,
-      (operation === 'pr-list' && input?.planPath !== undefined) ||
-        operation === 'pr-draft-classify' ||
-        REPOSITORY_CONTENT_READS.has(operation)
-        ? withoutOutputExcerpts(error)
-        : error,
-      dryRun,
-    );
+    return operationErrorEnvelope(operation, input, error, dryRun);
   }
 }
 

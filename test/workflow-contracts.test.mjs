@@ -16431,6 +16431,8 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
     '`issue-comments-read`',
     '`pr-merged-plan-evidence`',
     '`pr-issue-references`',
+    '`pr-round-snapshot`',
+    '`merge-gate-entry-snapshot`',
     '`pr-acceptance-sources`',
     '`issue-close`',
   ]);
@@ -16441,10 +16443,10 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
   const flatOps = prose(gateOps);
   assert.match(
     flatOps,
-    /through twelve additional forge operations of the same remote-tracker helper/,
+    /through fourteen additional forge operations of the same remote-tracker helper/,
   );
   assert.equal(
-    flatOps.includes('eleven additional forge operations'),
+    flatOps.includes('twelve additional forge operations'),
     false,
     'the lead-in count must follow the table it introduces',
   );
@@ -29296,7 +29298,10 @@ test('the delegated-run entry validates its input before any write', () => {
     /must resolve under the verified `RUNTIME_STATE_ROOT\/\.effective-flow\/`, its name must match `\.wisdom-accumulation-\*?\.tmp\.md`/,
   );
   assert.match(entry, /touch nothing at that path, never cleaning up a file this check rejected/);
-  assert.match(entry, /Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only/);
+  assert.match(
+    entry,
+    /Apply Phase 0 steps 1 and 2 to the returned `data.pullRequest`, `data.probe`/,
+  );
   assert.match(
     entry,
     /A mismatch with the passed PR, provider or observer-only flag returns `ABORT`/,

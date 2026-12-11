@@ -39,7 +39,7 @@ Whether an enumerated surface is genuinely stale is the owner's judgment, not a 
 - `{{AGENT:marketing-writer}}` — the root `README.md` in its marketing entry-point role
   <!-- spawn-site:documentation-sync-contract/marketing-writer -->
 
-Disjoint file sets may run in parallel. The `Doc categories` write boundary and its conditional
+Disjoint file sets may run in parallel with a batched `select` per "Executable model selection". The `Doc categories` write boundary and its conditional
 root-README follow-up-link rule apply unchanged.
 
 ### Verdict

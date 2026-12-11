@@ -91,9 +91,13 @@ In this order, before any other write:
    `ABORT unparseable input line`.
    A dispatch whose `Caller limits:` line is missing or lacks a limit that file records returns
    `ABORT caller limits narrowed`.
-4. **Fresh state.** Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only with the
-   passed provider, asking nothing for `AMBIGUOUS_HOST` and leaving step 2's `prReviewsRead` bullet
-   to step 8. A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
+4. **Fresh state.** Read once with the passed provider:
+   `node <skill-root>/scripts/remote-tracker.mjs merge-gate-entry-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<passed provider>","number":<PR number>,"planDir":"<plan.dir>","hiddenMode":<hidden mode>}'`
+   Apply Phase 0 steps 1 and 2 to the returned `data.pullRequest`, `data.probe` and any
+   `data.issueReferences` envelope using the loaded receipt-less issue outcome rule.
+   Use these reads in place of the Phase 0 calls, asking nothing for `AMBIGUOUS_HOST` and leaving
+   step 2's `prReviewsRead` bullet to step 8. Abort on snapshot or PR-read failure.
+   A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
    fallback-result `digest`, or its absence, that differs from the passed
    `Issue references digest:` returns `ABORT` only in observer-only mode; otherwise record it as a
    digest mismatch for Phase 5.5, since association never affects merge eligibility. Then
@@ -709,15 +713,15 @@ rule a second exception.
 
 ### Phase 1: Read the state fresh and set the human-comment guard once
 
-1. Read `pr-status-read` plus the review threads, the pull-request comments, and the **submitted
-   reviews** (`pr-reviews-read`, capability key `prReviewsRead`) **fresh** through the loaded
-   operations, all at one instant. Where `prReviewsRead` is unavailable, Phase 0 step 2 has already
-   decided what happens; this read simply carries no reviews and every rule below that needs one
-   records it as unestablished. Read the authenticated identity once through the loaded `viewer-read`
-   operation (capability key `viewerRead`): the login it returns is what lets this run recognize a
-   comment an **earlier** run of this gate wrote under the same account. Nothing else survives
-   between runs – the comment or reply ID a mutation returned is known only to the run that
-   performed that mutation, so a rule built on it reads every earlier run's output as a stranger's.
+1. Read the status, threads, comments, submitted reviews and authenticated identity **fresh**:
+   `node <skill-root>/scripts/remote-tracker.mjs pr-round-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<resolved provider>","number":<PR number>,"parts":["pr-status-read","review-threads-read","pr-comments-read","pr-reviews-read","viewer-read"]}'`
+   Use each envelope in `data.parts` as its primitive read, including the `pr-reviews-read` part
+   from this same instant. A snapshot, status, thread or comment failure blocks the guard and
+   merge; report the failure. Where `prReviewsRead` is unavailable, Phase 0 step 2 has already
+   decided what happens; every rule needing a review records it as unestablished. A transient
+   read failure leaves the verdict unassessed and follows the bounded Phase 3 return rule.
+   The login from `viewer-read` (capability key `viewerRead`) identifies this account's earlier
+   writes. A failed identity read leaves the non-bot items to count under the rules below.
    Before evaluating the guard, apply "Unconfigured automatic-reviewer advisory" to the review
    threads and submitted reviews of this same read and merge its candidates into the wisdom record.
 2. Evaluate every comment, thread, and counting review in **exactly this order** and stop at the

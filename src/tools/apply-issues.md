@@ -226,7 +226,7 @@ Do not expose internal tracking IDs or session details in comments.
 
 ### Phase 3: Analysis & classification (in parallel per work item)
 
-Start an analysis sub-agent in parallel for **each work item**. These sub-agents implement nothing and change no files — they only analyze.
+Start a read-only analysis sub-agent in parallel for **each work item**, with a batched `select` per "Executable model selection".
 <!-- spawn-site:apply-issues/issue-analysis -->
 
 Each analysis sub-agent receives the issue body **and the issue comments** and the task to investigate the codebase and deliver a structured result:
@@ -300,7 +300,7 @@ options:
 
 ### Phase 4: Routing & delegation
 
-The commit/PR strategy is by default **"one PR per issue"** (no commit-strategy question). Every implementable issue without a target PR is its own sub-group in its own delivery branch, preferably with worktree isolation, analogous to the remote mode of `{{SKILL:apply-review}}` (Phase 4 remote): branch off the base branch from the `delivery` config block, one PR via `{{SKILL:pr}}`. File-overlapping issues run sequentially to avoid working-tree conflicts; non-overlapping ones run in parallel.
+The commit/PR strategy is by default **"one PR per issue"** (no commit-strategy question). Every implementable issue without a target PR is its own sub-group in its own delivery branch, preferably with worktree isolation, analogous to the remote mode of `{{SKILL:apply-review}}` (Phase 4 remote): branch off the base branch from the `delivery` config block, one PR via `{{SKILL:pr}}`. File-overlapping issues run sequentially to avoid working-tree conflicts; non-overlapping ones run in parallel with a batched `select` per "Executable model selection".
 
 Every worktree this workflow creates carries the `worktree-lifecycle` contract. It is loaded
 directly through the pointer below rather than referenced through `{{SKILL:apply-review}}`: a
