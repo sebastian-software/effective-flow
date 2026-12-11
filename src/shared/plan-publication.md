@@ -33,6 +33,7 @@ when: a parent directory of the publication worktree below `.effective-flow/` is
   the run;
 - the calling workflow: `plan`, or the implementing tool that reached this fragment through
   `plan-pr-continuation`;
+- from `plan`, the final successful `plan-lint` `openPoints` count and the file's review result;
 - optionally `consent: given-by-caller`. The caller has already posed its own question, which named
   the audience and the content-check findings under "Audience" and "Content check" below, and the
   user chose to republish. This fragment then poses no question and skips the completion-mode,
@@ -71,12 +72,10 @@ Decide these before any Git operation. The first entry that applies ends publica
   plans stay untracked under the forced `plan.dir`, and nothing published may name Effective Flow.
 - **A `non-interactive` run without caller consent:** publish nothing, and report that publication
   was not attempted because the question could not be posed.
-- **The end-state gate, without caller consent:** publication is offered after a deep review that
-  ended ready and after a declined deep review. It is not offered when the deep review returned
-  `Revision required` or a nonzero blocking open-point count — the run's open-points next-step row.
-  The next step there is `{{SKILL:review}}` or `{{SKILL:plan}}` on the plan file, and publishing
-  first would only create a local plan that differs from the published one. Report it as
-  unavailable, naming the open points.
+- **The end-state gate, without caller consent:** treat a positive final `openPoints` value as a
+  blocking open-point count, including after a declined deep review. If the count is positive or
+  the result is `Revision required`, skip the offer and report publication as unavailable, naming
+  the count or review result that requires clarification.
 
 `pr` continues below. `null` continues too, and the single question below is its run-time choice;
 no separate completion question is asked.

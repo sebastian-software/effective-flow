@@ -161,12 +161,10 @@ central-reasoning-delegation
    - German issue comments use `### Offene Punkte` with `- Keine offenen Punkte.`
    - English issue comments use `### Open points` with `- No open points.`
    - If one of the two sections already exists, require it to match the complete plan language.
-   - If a combined section `## Annahmen und offene Punkte` exists:
-     move decision-requiring points to `## Offene Punkte`; leave
-     pure assumptions in the existing section.
-   - If a combined section `## Assumptions and open points` exists:
-     move decision-requiring points to `## Open points`; leave pure
-     assumptions in the existing section.
+   - In `## Annahmen und offene Punkte` or `## Assumptions and open points`, keep pure assumptions
+     and move points that require a decision to the matching open-points section. In file mode,
+     also keep explicit post-implementation or post-live-test deferrals with a re-entry note in
+     assumptions if implementation and acceptance criteria are already determinate.
 5. Ensure that a language-matching `## Plan-Review` / `## Plan review` section exists in file mode
    or `### Plan-Review` / `### Plan review` in issue mode. Older issue comments missing these
    sections are normalized in place; do not reject them or create another comment.
@@ -211,7 +209,8 @@ Split the reported findings into two groups (Effective Flow artifact handling):
   decision. Incorporate it directly and document it in the active artifact's matching Plan-review
   section.
 - **Decision-requiring:** a decision significantly affects behavior, scope,
-  risk, or later implementation. Clarify the point in Phase 3.
+  risk, or later implementation. Clarify it in Phase 3. In file mode, reopen a qualifying deferral
+  only if the review identifies an implementation or acceptance prerequisite.
 
 ### Phase 3: Clarify decisions
 
@@ -241,11 +240,12 @@ After the user's answer:
 
 - For a domain decision: incorporate it into the appropriate artifact section,
   for example architecture decisions, approach, edge cases,
-  acceptance criteria, or validation plan. Remove the corresponding entry from
-  `Offene Punkte` or `Open points`. Continue to recognize the former English spelling
-  `## Open Points` when reading an existing file plan.
-- For "Decide later": add or update a precise entry in the artifact's open-points section with a
-  re-entry note. An unresolved entry blocks implementation.
+  acceptance criteria, or validation plan. Remove its `Offene Punkte` or `Open points` entry. In
+  file mode, drop redundant question text and continue to recognize legacy `## Open Points`.
+- In file mode, a deferral meeting the Phase 1 rule goes in the matching assumptions section
+  with its re-entry note and is removed from open points.
+- For "Decide later" (unless the file-mode deferral rule applies) or an unanswered file-mode prerequisite, add or update a precise
+  open point with a re-entry note. An unresolved entry blocks implementation.
 - For a material addition under `standard-workflow-fit`, "Decide later" or no answer records its
   exclusion and non-blocking re-entry note under `Standard workflow fit` instead, never an open
   point.
@@ -277,8 +277,8 @@ After each decision or direct correction:
    - German: `## Offene Punkte` with the empty state `- Keine offenen Punkte.`
    - English: `## Open points` with the empty state `- No open points.`
    - In issue mode use the same labels at heading level three.
-   - Open points → each decision-oriented, concrete, and with a note on
-     how the review is continued later.
+   - Keep open points decision-oriented and concrete, each with a re-entry note. In file mode,
+     preserve qualifying deferrals in assumptions and treat every remaining open point as blocking.
 3. Update the matching plan-review section in the artifact language and at its adapter's heading
    level, keeping its single result line per `plan-contract`:
    - German uses `**Ergebnis:** Freigegeben` / `**Ergebnis:** Überarbeitung nötig`.
@@ -304,8 +304,8 @@ The loop ends when one of these states is reached:
 
 Return an artifact-specific result:
 
-- **File mode, open points remain:** return the plan path and the number of blocking open points to
-  the caller, which closes the run with its own next-step block. Name no re-entry invocation here.
+- **File mode, open points remain or `Revision required`:** return the plan path, open-point count
+  and review result to the caller for its open-points row. Name no re-entry invocation here.
 - **File mode, ready:** return the plan path and that it is ready for its recommended workflow, on
   the same terms.
 - **Issue mode:** return to `plan-issue` the issue reference, canonical comment ID, latest body and

@@ -66,6 +66,8 @@ instead of relying on the receiving tool to notice.
    finding-admission/no-finding limits above still end without options, even with an associated
    plan, except for the retrospective slot below. The no-action setup/cleanup/commit endings below
    stay silent too, under the same exception. Read no optional plan context for these endings.
+   If `plan` Phase 7 or a returned file-mode plan review requires clarification, select its
+   open-points row below, subject to the continuation rule. Skip steps 2–3 and omit execution options.
    Otherwise retain the already resolved source association and verified outcome from the run or
    returning workflow. Use explicit input or a verified retained link: a source plan, its
    established archive move, or a validated issue lifecycle receipt. Never choose a newest unrelated
@@ -202,10 +204,9 @@ published findings. Fill every `<...>` placeholder from the run's actual state; 
 placeholder is fixed, so the `blocked by failing checks` row never carries a check name or failure
 detail, which the forge supplies and an attacker may control. Omit every `{{SKILL:open-plans}}`
 option when `<plan.dir>/` has no open plan for it to list.
-`plan | deep review declined` still leads with `apply <plan-file>` where its `concept` counterpart
-offers only `review <concept-file>`, because a declined review leaves no readiness verdict to
-contradict and `apply` re-checks the plan itself — the `apply | plan clarity gate failed` row is the
-backstop for one that carries open points.
+The `plan` open-points row applies whenever Phase 7 requires clarification, including after a
+declined deep review. With zero final open points and no `Revision required` result, the
+`plan | deep review declined` row can offer `apply <plan-file>`, which re-checks plan clarity.
 
 <!-- next-steps-table:start -->
 

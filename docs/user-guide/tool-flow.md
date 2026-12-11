@@ -164,6 +164,10 @@ actual unfinished work. This table is a validated fallback map; it does not list
 plan-driven continuation. `Then` is the first option; `Or` is the second, and an em dash means the
 row carries only one. Fill every `<...>` placeholder with the run's actual state.
 
+For `plan`, a positive final `plan-lint` open-point count or a `Revision required` review result
+leads to the open-points row before any plan-aware execution recommendation, including when you
+decline the deep review.
+
 The merged-but-linked-issues-open row applies only when observer-only `merge-gate` re-entry can
 address actual unfinished reconciliation. A parent intentionally kept open for later packages does
 not qualify by itself. The general merged row is omitted when there is no open local plan to list;
