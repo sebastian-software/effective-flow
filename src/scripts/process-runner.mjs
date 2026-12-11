@@ -189,9 +189,12 @@ function runInProcessGroup({ executable, args = [], stdin, cwd, env, timeoutMs, 
       if (child.pid !== undefined) group.membersAfterExit = groupHasMembers(child);
       if (groupKilled) settleAfterKill();
     });
-    child.on('close', (status, signal) =>
-      settle({ status, signal, stdout: collectedStdout(), stderr }),
-    );
+    child.on('close', (status, signal) => {
+      // Closed pipes do not prove a timed-out group is empty. Keep the escalation armed
+      // when a surviving member redirected its own stdio.
+      if (timedOut && !groupKilled && exitedGroupReachable(group)) return;
+      settle({ status, signal, stdout: collectedStdout(), stderr });
+    });
     // See the EPIPE note in `runDirect`.
     child.stdin.on('error', () => {});
     child.stdin.end(stdin);

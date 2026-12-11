@@ -89,6 +89,7 @@ Points 1–4 and 6–9 govern prompt text under `src/` and this file; point 5 go
 
 <!-- Latency principles retain the slot numbers assigned in the build-system guide. -->
 
+8. **Waiting:** use the form in [`waiting.md`](src/shared/waiting.md), keep foreground waits below the host limit, and start no background commands as a delegated orchestrator.
 9. **Check runs:** Follow the workflow's full-suite budget; defer an eligible whole-suite check expected to outlast the foreground limit to the top-level orchestrator.
 
 ## Delegation

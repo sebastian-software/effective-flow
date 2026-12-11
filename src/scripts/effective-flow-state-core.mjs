@@ -534,7 +534,7 @@ export const OPERATION_KEYS = Object.freeze({
     'current',
   ]),
   'command-run release': Object.freeze(['cwd', 'sessionId', 'runId', 'token']),
-  'command-run show': Object.freeze(['cwd', 'sessionId', 'runId', 'token']),
+  'command-run show': Object.freeze(['cwd', 'sessionId', 'runId', 'token', 'expectedState']),
   'command-run list': Object.freeze(['cwd', 'sessionId']),
   'command-run prune': Object.freeze(['cwd', 'items']),
 });

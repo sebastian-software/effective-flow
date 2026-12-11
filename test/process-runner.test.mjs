@@ -13,18 +13,21 @@ import {
 // POSIX process groups are the subject of most tests here; Windows falls back to the direct mode.
 const POSIX = process.platform !== 'win32';
 
-// A Node child fixture. `leader <exit|hang> <none|group|escaped>`: the leader prints its pid, starts
+// A Node child fixture. `leader <exit|hang> <none|group|escaped|resistant>`: the leader prints its pid, starts
 // an optional stdout holder and then either ends on its own or runs until it is stopped. A `group`
 // holder stays in the leader's process group; an `escaped` one is spawned detached (its own
 // session) and unreferenced, so it leaves the group but still holds the inherited stdout.
+// A `resistant` descendant stays in the group, ignores TERM and redirects its stdio.
 const FIXTURE = `
 const { spawn } = require('node:child_process');
 const [mode, holder] = process.argv.slice(2);
 process.stdout.write('leader ' + process.pid + '\\n');
 if (holder !== 'none') {
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  const resistant = holder === 'resistant';
+  const source = resistant ? 'process.on("SIGTERM", () => {}); ' : '';
+  const child = spawn(process.execPath, ['-e', source + 'setInterval(() => {}, 1000)'], {
     detached: holder === 'escaped',
-    stdio: ['ignore', 'inherit', 'inherit'],
+    stdio: resistant ? 'ignore' : ['ignore', 'inherit', 'inherit'],
   });
   process.stdout.write('holder ' + child.pid + '\\n');
   child.unref();
@@ -132,6 +135,21 @@ test(
     assert.ok(elapsed < 5000, `settled after ${elapsed} ms`);
     const leader = pidOf(result.stdout, 'leader');
     assert.equal(await waitUntilGone(leader), true, 'the leader is gone');
+  },
+);
+
+test(
+  'group mode: a timed-out leader closing its pipes does not cancel escalation for its group',
+  { skip: !POSIX },
+  async (t) => {
+    const { file } = fixture(t);
+    const { result } = await timedRun(leaderCall(file, 'hang', 'resistant', 1500));
+    const holder = reapHolder(t, result.stdout);
+    assert.equal(result.signal, 'SIGTERM');
+    assert.equal(result.timedOut, true);
+    assert.equal(result.forcedKill, true);
+    assert.ok(holder !== null);
+    assert.equal(await waitUntilGone(holder), true, 'the remaining member was killed');
   },
 );
 
