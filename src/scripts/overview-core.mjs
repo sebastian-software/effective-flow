@@ -212,14 +212,23 @@ export const SOURCE_STATES = Object.freeze({
 // Identifier patterns
 
 // A repository-relative Markdown path without `..` segments. Letters and digits of any script,
-// combining marks and `._-` are allowed, so configured directory names such as `docs/Pläne` and
-// file names such as `über-änderung.md` stay valid; directory segments may also hold spaces
-// (`docs/my plans`), the file name may not, so prose never passes as a path. Control characters,
-// quotes and shell metacharacters never do. `invocation` quotes what needs it.
-const MD_PATH =
-  /^(?![/\\ ])(?!.*(?:^|\/)\.\.(?:\/|$))(?=.{1,240}$)(?:[\p{L}\p{M}\p{N}._ -]+\/)*[\p{L}\p{M}\p{N}._-]+\.md$/u;
+// combining marks, spaces and `._-+,()@~=#%[]&` are allowed in every segment, so configured
+// directory names such as `docs/Pläne` or `docs/plans+concepts` and file names such as
+// `über-änderung.md` or `docs/plan/cache warmup.md` stay valid, the names the plan resolver lists.
+// A bare file name holds no space, so prose such as `Please delete this plan.md` never passes as a
+// path. Control characters, quotes, backslashes, `$`, `;`, `|`, `<`, `>` and backticks never do.
+// `invocation` quotes what needs it.
+const SEGMENT_CHARS = String.raw`[\p{L}\p{M}\p{N}._ +,()@~=#%[\]&-]`;
+const NAME_CHARS = String.raw`[\p{L}\p{M}\p{N}._+,()@~=#%[\]&-]`;
+const MD_PATH = new RegExp(
+  String.raw`^(?![/\\ ])(?!.*(?:^|\/)\.\.(?:\/|$))(?=.{1,240}$)(?:${NAME_CHARS}+\.md|(?:${SEGMENT_CHARS}+\/)+${SEGMENT_CHARS}+\.md)$`,
+  'u',
+);
 // A repository-relative directory of the same characters, without `..` segments.
-const REL_DIR = /^(?![/\\ ])(?!.*(?:^|\/)\.\.(?:\/|$))[\p{L}\p{M}\p{N}._/ -]{1,200}$/u;
+const REL_DIR = new RegExp(
+  String.raw`^(?![/\\ ])(?!.*(?:^|\/)\.\.(?:\/|$))(?:${SEGMENT_CHARS}|\/){1,200}$`,
+  'u',
+);
 export const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAX_NUMBER = 1_000_000_000;
 const MAX_MINUTES = 10_000_000;
@@ -990,14 +999,60 @@ const PACKAGE_DEPENDENCY_WORDS =
 // Verbs that state the plan's own coverage of a work package.
 const PACKAGE_COVERAGE_WORDS =
   /\b(?:implements?|delivers?|covers?|realizes?|realises?|addresses|executes|scope[sd]?|setzt|liefert|deckt|behandelt|realisiert|umsetzt)\b/i;
-const PACKAGE_MENTION = /(?:work packages?|Arbeitspakete?)\s+(\d+)\b/gi;
+// A mention names one package or an enumerated list: `3`, `3 and 4`, `3, 4 and 6`, `3-5`, `3 to 5`.
+const PACKAGE_NUMBER_LIST =
+  '\\d+(?:(?:\\s*,\\s*(?:(?:and|und)\\s+)?|\\s+(?:and|und|&)\\s+|\\s*[-–]\\s*|\\s+(?:to|bis)\\s+)\\d+)*';
+const PACKAGE_MENTION = new RegExp(
+  `(?:work packages?|Arbeitspakete?)\\s+(${PACKAGE_NUMBER_LIST})(?!\\d)`,
+  'gi',
+);
+// The plan states what it is: "This is work package 0 of ...", "This plan is work package 2 of ...".
+const PACKAGE_SELF_STATEMENT =
+  /\b(?:(?:this|the|our)\s+(?:(?:plan|change|pr|pull request)\s+)?is|(?:dies|dieser plan|dieser plan\s+hier)\s+ist)(?:\s+the\s+implementation\s+of)?\s*$/i;
+// A source label that opens the line: "- **Source concept:** `docs/concept/x.md`, work package 5".
+const PACKAGE_SOURCE_LABEL =
+  /^[\s\->*_|#]*(?:source concept|source|quellkonzept|quelle)\b[\s*_:`,()–—-]*$/i;
+// Clause breaks that end one statement before a different one starts in the same sentence.
+const PACKAGE_CLAUSE_BREAK =
+  /;|,\s+(?:but|while|whereas|though|which)\b|,\s+and(?!\s*\d)\b|\s(?:but|while|whereas)\s/i;
+
+// The package numbers one mention names: a list is every number it holds, a range every number
+// between its ends (at most 50 of them).
+function mentionedPackages(list) {
+  const numbers = [];
+  const tokens = list.match(/\d+|\s(?:to|bis)\s|[-–]/gi) ?? [];
+  let previous = null;
+  let range = false;
+  for (const token of tokens) {
+    if (/^\d+$/.test(token)) {
+      const value = Number(token);
+      const from = range && previous !== null && value >= previous ? previous : value;
+      for (let n = from; n <= value && n - from < 50; n += 1) numbers.push(n);
+      previous = value;
+      range = false;
+    } else range = true;
+  }
+  return numbers;
+}
+
+// The removal of groups and quoted titles that hold no package mention, so wording inside a title
+// such as `(..., stage 1 follow-up)` is not read as a statement about the plan.
+function withoutAsides(text) {
+  const keep = (match) => (/(?:work packages?|Arbeitspakete?)\s+\d/i.test(match) ? match : ' ');
+  let result = text.replace(/"[^"]*"|“[^”]*”/g, keep);
+  for (let pass = 0; pass < 3; pass += 1) result = result.replace(/\([^()]*\)/g, keep);
+  return result;
+}
 
 // The work-package numbers of `conceptName` that some plan (top level or archive) names. Only an
-// explicit relationship counts: a sentence that names the concept file and a work package, states
-// the plan's coverage (a coverage verb ahead of the mention, or the mention opening the sentence)
-// and carries no dependency or follow-up wording. Matching ignores case.
+// explicit relationship counts: a sentence that names the concept file and a work package, and
+// states the plan's coverage of it (a coverage verb or "this is" ahead of the mention, the mention
+// opening the sentence, or a source label opening the line). Dependency and follow-up wording
+// rejects only its own clause: it never discards a coverage statement beside it. Matching ignores
+// case.
 function plannedPackages(conceptName, planFiles, fs) {
   const planned = new Set();
+  const conceptPath = new RegExp(`(?:[^\\s"'()<>\\[\\]]*/)?${escapeRegExp(conceptName)}`, 'g');
   for (const file of planFiles) {
     const text = readPlanText(file, fs);
     if (text === null || !text.includes(conceptName)) continue;
@@ -1005,12 +1060,21 @@ function plannedPackages(conceptName, planFiles, fs) {
       if (!paragraph.includes(conceptName)) continue;
       for (const sentence of paragraph.split(/(?<=[.!?:;])\s+(?=[A-ZÄÖÜ"(`])/)) {
         if (!sentence.includes(conceptName)) continue;
-        // The concept's own file name carries no dependency wording.
-        const wording = sentence.split(conceptName).join(' ');
-        if (PACKAGE_DEPENDENCY_WORDS.test(wording)) continue;
-        for (const match of wording.matchAll(PACKAGE_MENTION)) {
-          const before = wording.slice(0, match.index).trim();
-          if (before === '' || PACKAGE_COVERAGE_WORDS.test(before)) planned.add(Number(match[1]));
+        // The concept's own file name, with its directory, carries no dependency wording.
+        const wording = withoutAsides(sentence.replace(conceptPath, ' '));
+        for (const clause of wording.split(PACKAGE_CLAUSE_BREAK)) {
+          if (PACKAGE_DEPENDENCY_WORDS.test(clause)) continue;
+          for (const match of clause.matchAll(PACKAGE_MENTION)) {
+            const before = clause.slice(0, match.index).trim();
+            if (
+              before === '' ||
+              PACKAGE_COVERAGE_WORDS.test(before) ||
+              PACKAGE_SELF_STATEMENT.test(before) ||
+              PACKAGE_SOURCE_LABEL.test(before)
+            ) {
+              for (const number of mentionedPackages(match[1])) planned.add(number);
+            }
+          }
         }
       }
     }
@@ -2018,12 +2082,23 @@ export function selectNextStep(input) {
   const checked = checkSchema(NEXT_STEP_SCHEMA, input, 'input');
   // An inferred plan holds only while it is the sole candidate: the orchestrator raises
   // `goal.candidates` after the forge and session reads, and a count above one withdraws the
-  // inference so row 9 asks which candidate is meant instead of applying a guess.
+  // inference so row 9 asks which candidate is meant instead of applying a guess. Every fact the
+  // inferred plan brought along (its branch, checkout and change state, issue, pull request and
+  // sessions) is withdrawn with it, so none of them can pick `deliver` or `pr` for an ambiguous goal.
   const facts = {
     ...checked,
     items: checked.items.map((item) =>
       item.association === 'inferred' && item.goal && item.goal.candidates > 1
-        ? { ...item, association: 'subject', plan: null, concept: null }
+        ? {
+            ...item,
+            association: 'subject',
+            plan: null,
+            concept: null,
+            issue: null,
+            pr: null,
+            local: { branch: false, changes: false, checkout: false, checkoutChanges: false },
+            sessions: [],
+          }
         : item,
     ),
   };

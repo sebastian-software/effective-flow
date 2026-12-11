@@ -2069,6 +2069,24 @@ test('collect counts only explicit package-to-concept coverage as planned', asyn
   assert.equal(data.subject.concept.unplannedPackage, 2, 'package 4 is not planned by a mention');
 });
 
+// Invariant: explicit coverage forms count as planned: a statement whose title asides hold
+// follow-up wording, an enumerated list of packages, a source label and a "this is" statement; a
+// dependency clause beside a coverage clause rejects only its own packages.
+test('collect recognizes explicit source relationships and enumerated package lists', async () => {
+  const files = {
+    'docs/concept/big-idea.md': conceptText({ packages: 8 }),
+    'docs/plan/2026-12-01-a.md': `${planText({ title: 'A' })}\nThis plan implements work package 1 ("Helper-step compliance", stage 1 follow-up) of \`docs/concept/big-idea.md\`.\n`,
+    'docs/plan/2026-12-02-b.md': `${planText({ title: 'B' })}\nExtend this existing plan to deliver work packages 2 and 3 of [the concept](../concept/big-idea.md) together: introduce it.\n`,
+    'docs/plan/2026-12-03-c.md': `${planText({ title: 'C' })}\n- **Source concept:** \`docs/concept/big-idea.md\`, work package 4 ("Mechanics\n  computation", stage 3a). It is untracked.\n`,
+    'docs/plan/2026-12-04-d.md': `${planText({ title: 'D' })}\nThis is work package 5 of [Big idea](../concept/big-idea.md), Aspect 10.\n`,
+    'docs/plan/2026-12-05-e.md': `${planText({ title: 'E' })}\nThis plan covers work package 6 of docs/concept/big-idea.md, but depends on work package 7 of docs/concept/big-idea.md.\n`,
+  };
+  const root = repository({ files });
+  const data = await collectOk(root, { kind: 'concept', reference: 'big-idea' });
+  assert.equal(data.subject.concept.plannedPackages, 6);
+  assert.equal(data.subject.concept.unplannedPackage, 7, 'a dependency mention stays unplanned');
+});
+
 // Invariant: a bolded Handoff label of a concept roadmap is read like the plain one.
 test('concept facts accept a bold Handoff label', async () => {
   const text = conceptText({ packages: 1 }).replace(
@@ -2103,6 +2121,28 @@ test('collect seeds an issue with its single linked plan', async () => {
   assert.notEqual(stepResult.data.stage, 'idea');
 });
 
+// Invariant: withdrawing an inferred plan also withdraws the branch, change, pull request and
+// session facts it brought along, so none of them selects `deliver` or `pr` for an ambiguous goal.
+test('next-step withdraws the facts of an inferred plan when several candidates match', () => {
+  const result = next(
+    [
+      planItem({
+        association: 'inferred',
+        reviewResult: 'approved',
+        goal: { verified: false, candidates: 2 },
+        local: { branch: true, changes: true, checkout: true, checkoutChanges: true },
+        pr: pr({ state: 'open', checks: 'passing', review: 'approved' }),
+        sessions: [session()],
+      }),
+    ],
+    { subjectKind: 'goal' },
+  );
+  assert.equal(result.stage, 'idea');
+  assert.equal(result.primary.tool, 'overview');
+  assert.equal(result.primary.fact.code, 'goal-candidates');
+  assert.ok(!['deliver', 'pr'].includes(result.alternative?.tool), 'no branch-state alternative');
+});
+
 // Invariant: an inferred plan stops being the basis once the candidate count rises above one.
 test('next-step withdraws an inferred plan when several candidates match', () => {
   const result = next(
@@ -2117,6 +2157,55 @@ test('next-step withdraws an inferred plan when several candidates match', () =>
   );
   assert.equal(result.primary.tool, 'overview');
   assert.equal(result.primary.fact.code, 'goal-candidates');
+});
+
+// Invariant: the path grammar accepts what the plan resolver lists: file names with spaces and
+// directories with `+`; quoting keeps them one shell argument, and shell metacharacters stay refused.
+test('plan and directory paths follow the plan resolver contract', async () => {
+  const root = repository({
+    files: {
+      'docs/plans+concepts/2026-12-01-cache warmup.md': planText({ title: 'Cache warmup' }),
+    },
+  });
+  const data = await collectOk(
+    root,
+    { kind: 'plan', reference: 'docs/plans+concepts/2026-12-01-cache warmup.md' },
+    { planDir: 'docs/plans+concepts' },
+  );
+  assert.equal(data.subject.resolution, 'resolved');
+  assert.equal(
+    data.nextStepSeed.items[0].plan.path,
+    'docs/plans+concepts/2026-12-01-cache warmup.md',
+  );
+  const seeded = await executeOperation('next-step', data.nextStepSeed);
+  assert.equal(seeded.ok, true, JSON.stringify(seeded.error));
+  const model = cardModel(root, {
+    planDir: 'docs/plans+concepts',
+    subject: { kind: 'plan', path: 'docs/plans+concepts/2026-12-01-cache warmup.md' },
+    next: {
+      primary: {
+        row: 7,
+        action: 'run-tool',
+        tool: 'apply',
+        args: { path: 'docs/plans+concepts/2026-12-01-cache warmup.md' },
+        fact: { code: 'plan-ready' },
+      },
+      alternative: null,
+    },
+  });
+  const rendered = await executeOperation('render-html', model);
+  assert.equal(rendered.ok, true, JSON.stringify(rendered.error));
+  assert.match(
+    rendered.data.html,
+    /apply &#39;docs\/plans\+concepts\/2026-12-01-cache warmup\.md&#39;/,
+  );
+  for (const bad of ['docs/a$b.md', 'docs/a;b.md', 'docs/a`b.md', 'docs/a|b.md', "docs/a'b.md"]) {
+    const refused = await executeOperation('render-html', {
+      ...model,
+      subject: { kind: 'plan', path: bad },
+    });
+    assert.equal(refused.ok, false, bad);
+  }
 });
 
 // Invariant: configured directories and file names with spaces or non-ASCII letters stay valid,
