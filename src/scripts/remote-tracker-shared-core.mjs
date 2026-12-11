@@ -497,15 +497,41 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 // caller's bound travels with the plan as `timeoutMs` and the process runner enforces it. Without
 // that bound a stuck check would hold a run open indefinitely. `--required` is passed only when the
 // caller asks for the required-checks-only criterion; the default watches every check.
-// Forgejo polling shares these settings and bounds all provider calls after repository resolution.
+// Forgejo polling shares these settings.
 export function checksWaitSettings(payload) {
+  const sliceMs =
+    payload.sliceMinutes === undefined
+      ? undefined
+      : payloadInteger(payload.sliceMinutes, 'payload.sliceMinutes') * 60_000;
+  const cursor =
+    payload.cursor === undefined ? undefined : requireObject(payload.cursor, 'payload.cursor');
+  if (cursor !== undefined) {
+    if (sliceMs === undefined) {
+      fail('INVALID_PAYLOAD', 'payload.cursor requires payload.sliceMinutes');
+    }
+    if (
+      !Number.isSafeInteger(cursor.deadlineMs) ||
+      cursor.deadlineMs <= 0 ||
+      !Number.isSafeInteger(cursor.number) ||
+      cursor.number <= 0 ||
+      typeof cursor.repository !== 'string' ||
+      cursor.repository === '' ||
+      typeof cursor.requiredOnly !== 'boolean'
+    ) {
+      fail('INVALID_PAYLOAD', 'payload.cursor has invalid deadline or binding fields', {
+        field: 'payload.cursor',
+      });
+    }
+  }
   const timeoutMs =
-    payload.timeoutMs === undefined
-      ? payloadInteger(
-          payload.timeoutMinutes ?? payload.waitMinutes ?? DEFAULT_CHECKS_WAIT_MINUTES,
-          'payload.timeoutMinutes',
-        ) * 60_000
-      : payloadInteger(payload.timeoutMs, 'payload.timeoutMs');
+    cursor !== undefined
+      ? undefined
+      : payload.timeoutMs === undefined
+        ? payloadInteger(
+            payload.timeoutMinutes ?? payload.waitMinutes ?? DEFAULT_CHECKS_WAIT_MINUTES,
+            'payload.timeoutMinutes',
+          ) * 60_000
+        : payloadInteger(payload.timeoutMs, 'payload.timeoutMs');
   if (timeoutMs > MAX_TIMEOUT_MS) {
     fail('INVALID_PAYLOAD', 'payload.timeoutMs exceeds the supported timer ceiling', {
       field: 'payload.timeoutMs',
@@ -528,7 +554,45 @@ export function checksWaitSettings(payload) {
     timeoutMs,
     intervalSeconds,
     requiredOnly: payload.requiredOnly === true,
+    sliceMs,
+    cursor,
   };
+}
+
+// The wall clock only converts the persisted deadline to a duration at entry. Monitoring
+// that duration on the monotonic clock keeps wall-clock adjustments out of a running slice.
+export function checksWaitWindow(settings, wallNow) {
+  const deadlineMs = Math.min(
+    settings.cursor?.deadlineMs ?? wallNow + settings.timeoutMs,
+    wallNow + MAX_TIMEOUT_MS,
+  );
+  const remainingMs = Math.max(0, deadlineMs - wallNow);
+  return { deadlineMs, remainingMs, timeoutMs: Math.min(settings.sliceMs, remainingMs) };
+}
+
+export function checksWaitCursor(input, repository, settings, deadlineMs) {
+  const slug = repository.provider === 'github' ? repository.slug.toLowerCase() : repository.slug;
+  const { cursor } = settings;
+  const cursorRepository =
+    repository.provider === 'github' && cursor?.repository.startsWith('github:')
+      ? cursor.repository.toLowerCase()
+      : cursor?.repository;
+  const binding = {
+    number: prNumber(input),
+    repository: `${repository.provider}:${repository.host}/${slug}`,
+    requiredOnly: settings.requiredOnly,
+  };
+  if (
+    cursor !== undefined &&
+    (cursor.number !== binding.number ||
+      cursorRepository !== binding.repository ||
+      cursor.requiredOnly !== binding.requiredOnly)
+  ) {
+    fail('INVALID_PAYLOAD', 'payload.cursor does not match the pull request or wait criterion', {
+      field: 'payload.cursor',
+    });
+  }
+  return { ...binding, deadlineMs };
 }
 
 // `pr-wake-wait` runs as a host background command, and the helper cannot know the host's own

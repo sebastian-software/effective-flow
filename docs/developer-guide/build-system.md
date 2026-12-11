@@ -2142,9 +2142,11 @@ the build.
   always-loaded core, and the "**Context budget.**" paragraph below makes each tool's budget a
   ratchet, not room to fill. An eager `src/shared` fragment is charged to every host that includes it, so
   one line added there raises several measurements at once. `AGENTS.md` is paid in every session
-  but has no guard, so the rule is all that holds it. Gate-thread size is a context-cost topic,
-  not a latency principle, and never becomes an `AGENTS.md` point; its note belongs here and is
-  **pending**, owned by `2026-12-11-split-the-merge-gate-delegated-run-and-move-phase-bodies-into-subagents.md`.
+  but has no guard, so the rule is all that holds it.
+  For `merge-gate`, include the built `shared/merge-gate-delegated-run.md` in the gate thread's
+  context cost. Measure its bytes and lines after a build for each target. Moving a section
+  behind a branch-specific load saves a read only on paths that skip that branch. A smaller
+  initial read also leaves more room for later rounds and reduces the cost of rereads after compaction.
 - **State a contract once, in its owning fragment.** Every other source reaches it through an
   ` ```include ` or ` ```lazy-include ` fence (see "Placeholder and directive syntax") or a
   pointer that names the owning file, never through a restated copy. For a playbook a central
@@ -2181,12 +2183,12 @@ runs measured, in aggregates:
 **Principle slots.** `AGENTS.md` points 6–9 are reserved in this order. The bold name is the
 stable ID across plans. Each is pending until the plan named here lands it.
 
-| Point | Principle               | Owning plan (file name)                                                         | Lands with     | Status  |
-| ----- | ----------------------- | ------------------------------------------------------------------------------- | -------------- | ------- |
-| 6     | **Round trips**         | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 1    | active  |
-| 7     | **Run-constant values** | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 3    | active  |
-| 8     | **Waiting**             | `2026-12-11-replace-improvised-polling-with-prescribed-blocking-waits.md`       | increment 2    | pending |
-| 9     | **Check runs**          | `2026-12-11-proportionate-check-runs-and-long-command-handling-for-workers.md`  | that plan's PR | active  |
+| Point | Principle               | Owning plan (file name)                                                         | Lands with     | Status |
+| ----- | ----------------------- | ------------------------------------------------------------------------------- | -------------- | ------ |
+| 6     | **Round trips**         | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 1    | active |
+| 7     | **Run-constant values** | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 3    | active |
+| 8     | **Waiting**             | `2026-12-11-replace-improvised-polling-with-prescribed-blocking-waits.md`       | increment 2    | active |
+| 9     | **Check runs**          | `2026-12-11-proportionate-check-runs-and-long-command-handling-for-workers.md`  | that plan's PR | active |
 
 Point 9 is owned by `src/tools/fix.md` and `src/shared/top-level-gate-run.md`; its budget is guarded
 by `test/fix-validation-budget-contract.test.mjs` and the existing build validation budget contract.
@@ -2197,6 +2199,9 @@ memory (**Run-constant values**); every wait uses a prescribed form, foreground 
 the foreground limit, and delegated orchestrators start no background commands (**Waiting**);
 whole-suite checks follow their full-suite budget, and one expected to outlast the foreground
 limit defers to the top-level orchestrator (**Check runs**).
+
+**Waiting** is owned by [`waiting.md`](../../src/shared/waiting.md) and guarded by
+[`no-improvised-polling-contract.test.mjs`](../../test/no-improvised-polling-contract.test.mjs).
 
 - **Landing rule.** The PR that lands a principle inserts it into `AGENTS.md` at its fixed slot,
   whatever order the plans land in, and switches its entry here from pending to active, naming

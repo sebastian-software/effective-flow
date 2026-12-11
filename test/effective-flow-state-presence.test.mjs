@@ -490,7 +490,7 @@ test('cleanup removes presence markers only through presence prune under the wis
   assert.match(frontmatter, /catalogHint: "[^"\n]*finished merge-gate presence markers/);
   assert.match(
     flat,
-    /a confirmed merge-gate presence marker removed by `presence prune`, a confirmed autopilot run ledger removed by `ledger-prune`,[^;]*; no other active runtime file is a cleanup target/,
+    /a confirmed merge-gate presence marker removed by `presence prune`, a confirmed merge-gate report record removed by `merge-gate run-record prune`, a confirmed autopilot run ledger removed by `ledger-prune`,[^;]*; no other active runtime file is a cleanup target/,
   );
   assert.match(
     flat,

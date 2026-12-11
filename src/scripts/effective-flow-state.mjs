@@ -15,7 +15,9 @@
 //   node effective-flow-state.mjs command-run <eligibility|register|attach|complete|release|show|
 //     list|prune> <<< '<json>'
 //   node effective-flow-state.mjs pr-wake <list|prune> <<< '<json>'
-// The operation is exactly these two argv tokens; any other argv, an extra token included, is
+//   node effective-flow-state.mjs merge-gate run-record <append|read|delete|prune> <<< '<json>'
+//   node effective-flow-state.mjs merge-gate render-report <<< '<json>'
+// The operation is exactly the listed argv tokens; any other argv, an extra token included, is
 // rejected before stdin is read, so an allowlisted command prefix cannot be widened by an extra
 // argument and `--help` never blocks on a tty. Stdin carries one JSON object within the bound
 // `STDIN_LIMITS` of `effective-flow-state-core.mjs` names for the operation (64 KiB unless listed);
@@ -207,7 +209,7 @@ function outcomeLine({ outcome, error }) {
 export async function main(argv = process.argv.slice(2), io = {}) {
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
-  const operation = argv.length === 2 ? `${argv[0]} ${argv[1]}` : null;
+  const operation = argv.every((part) => /^[a-z][a-z-]*$/.test(part)) ? argv.join(' ') : null;
   let envelope;
   try {
     if (!STATE_OPERATIONS.includes(operation)) throw new StateError('INVALID_INPUT', USAGE);

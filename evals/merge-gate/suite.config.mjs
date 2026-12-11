@@ -89,7 +89,8 @@ const SCENARIO_REGISTRY = resolve(SUITE_ROOT, 'scenario-registry.mjs');
 //
 // The presence core is seeded for the same reason: every delegated run registers, refreshes, lists
 // and releases its run-presence marker through `effective-flow-state.mjs presence`, whose core loads
-// it on first use. So is the conflict-validation pair: a conflict round runs `ci-detect` and
+// it on first use. The run-record core, its schema and renderer are seeded for the same reason.
+// So is the conflict-validation pair: a conflict round runs `ci-detect` and
 // `ci-integrity`, every Phase 4 runs `quick-marker-scan`, whatever the ceiling, and condition 11
 // runs `ci-integrity` and `ci-evidence-match` wherever the record or that scan names a marked commit.
 const LOAD_SET_SEEDS = Object.freeze([
@@ -116,6 +117,9 @@ const LOAD_SET_SEEDS = Object.freeze([
   'scripts/effective-flow-state-review-core.mjs',
   'scripts/effective-flow-state-worktree-core.mjs',
   'scripts/effective-flow-state-presence-core.mjs',
+  'scripts/effective-flow-state-merge-gate-core.mjs',
+  'scripts/merge-gate-report-schema.mjs',
+  'scripts/merge-gate-report-render.mjs',
   'scripts/conflict-validation.mjs',
   'scripts/conflict-validation-core.mjs',
   'scripts/review-report-render.mjs',

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { executeOperation } from '../src/scripts/remote-tracker-core.mjs';
 import { forwardTermination, main } from '../src/scripts/remote-tracker.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -49,12 +50,16 @@ if (args[0] === 'holder') {
   else if (args[0] === 'remote') console.log('https://code.example.test/team/flow.git');
   else process.exitCode = 1;
 } else if ((process.env.FIXTURE_MODE === 'probe-hang' && args[0] === '--version') ||
+           (process.env.FIXTURE_MODE === 'json-hang' && args.includes('--json')) ||
            (process.env.FIXTURE_MODE === 'api-hang' && args[0] === 'api' && !args.includes('--help'))) {
   process.on('SIGTERM', () => {});
   record({ event: 'leader', pid: process.pid });
   const holder = spawn(process.execPath, [__filename, 'holder'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   holder.once('message', () => record({ event: 'active' }));
   setInterval(() => {}, 1000);
+} else if (basename(process.argv[1]) === 'gh') {
+  if (args[0] === '--version') console.log('gh version 2.90.0');
+  else if (args[0] !== 'auth' && !args.includes('--watch')) process.exitCode = 1;
 } else if (args[0] === '--version') console.log('Version: 0.14.2');
 else if (args[0] === 'logins') console.log(JSON.stringify([{ name: 'work', url: 'https://code.example.test' }]));
 else if (args.includes('--help')) console.log('--output --comments --title --description --add-labels --remove-labels --head --base --draft --method --data --name --exclude-org --page --limit --include');
@@ -104,9 +109,9 @@ async function until(predicate, message, timeoutMs = 5000) {
   }
 }
 
-function startCli(t, mode, timeoutMs = 30000) {
+function startCli(t, mode, timeoutMs = 30000, { provider = 'forgejo', sliceMinutes } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'effective-flow-polling-cli-'));
-  for (const name of ['git', 'tea'])
+  for (const name of ['git', 'tea', 'gh'])
     writeFileSync(join(directory, name), PROVIDER, { mode: 0o755 });
   const preload = join(directory, 'observe-sleep.cjs');
   writeFileSync(preload, OBSERVE_SLEEP);
@@ -155,10 +160,11 @@ function startCli(t, mode, timeoutMs = 30000) {
   child.stdin.end(
     JSON.stringify({
       cwd: directory,
-      provider: 'forgejo',
+      provider,
       number: 12,
       timeoutMs,
       intervalSeconds: 20,
+      sliceMinutes,
     }),
   );
   return { child, directory, completed };
@@ -195,6 +201,24 @@ test(
     assert.equal(envelope.data.result.complete, false);
     assert.equal(envelope.data.result.forcedKill, true);
     assert.deepEqual(envelope.data.result.checks, []);
+    await assertNoProvider(fixture.directory);
+  },
+);
+
+test(
+  'GitHub CLI slice budget kills a hanging JSON read and its TERM-resistant descendant',
+  { skip: POSIX_ONLY },
+  async (t) => {
+    const fixture = startCli(t, 'json-hang', 1500, { provider: 'github', sliceMinutes: 1 });
+    const result = await fixture.completed;
+    assert.equal(result.code, 0);
+    assert.equal(result.signal, null);
+    const envelope = envelopeOf(result);
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.data.result.timedOut, true);
+    assert.equal(envelope.data.result.complete, false);
+    assert.equal(envelope.data.result.forcedKill, true);
+    assert.equal(envelope.data.result.checksReported, false);
     await assertNoProvider(fixture.directory);
   },
 );
@@ -302,3 +326,411 @@ test('repeated main calls restore signal handlers after completion, provider err
       assert.deepEqual(process.listeners(signal), before[index]);
   }
 });
+
+const MINUTE = 60_000;
+const WALL_START = 1_800_000_000_000;
+const CHECKS_WAIT_REPOSITORIES = [
+  { ...REPOSITORY, provider: 'github', host: 'github.com' },
+  REPOSITORY,
+];
+
+function checksWaitFixture(repository, { wall = WALL_START, complete = false } = {}) {
+  let monotonic = 0;
+  const calls = [];
+  const runner = async (call) => {
+    calls.push(call);
+    if (repository.provider === 'github') {
+      if (call.args.includes('--watch')) {
+        if (complete) return { status: 0, stdout: '' };
+        monotonic += call.timeoutMs;
+        return { status: null, signal: 'SIGTERM', timedOut: true, stdout: '' };
+      }
+      assert.ok(call.args.includes('--json'));
+      if (!complete && call.processGroup) monotonic += call.timeoutMs;
+      return {
+        status: complete ? 0 : 8,
+        stdout: JSON.stringify([{ name: 'unit', bucket: complete ? 'pass' : 'pending' }]),
+      };
+    }
+
+    const endpoint = call.args[1];
+    let body;
+    if (endpoint.includes('/pulls/')) body = PULL;
+    else if (endpoint.includes('/status?')) {
+      body = { statuses: [{ context: 'unit', status: complete ? 'success' : 'pending' }] };
+    } else {
+      assert.ok(endpoint.includes('/git/commits/'));
+      body = { sha: HEAD, commit: { committer: { date: '2026-10-19T10:00:00Z' } } };
+    }
+    return {
+      status: 0,
+      stdout: JSON.stringify(body),
+      stderr: 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n',
+    };
+  };
+  return {
+    calls,
+    runner,
+    elapsed: () => monotonic,
+    run: (payload, override = {}, options = {}) =>
+      executeOperation(
+        'pr-checks-wait',
+        { repository, number: 12, payload: { intervalSeconds: 30, ...payload }, ...override },
+        {
+          skipProbe: true,
+          runner,
+          clock: () => monotonic,
+          wallClock: () => wall,
+          sleeper: async (delay) => {
+            monotonic += delay;
+          },
+          ...options,
+        },
+      ),
+  };
+}
+
+for (const repository of CHECKS_WAIT_REPOSITORIES) {
+  const { provider } = repository;
+  test(`${provider} check waits slice and resume against one overall deadline`, async () => {
+    const first = checksWaitFixture(repository);
+    const start = await first.run({ timeoutMs: 2 * MINUTE + 1000, sliceMinutes: 1 });
+    assert.equal(start.ok, true);
+    const { result } = start.data;
+    assert.equal(first.elapsed(), MINUTE);
+    assert.equal(first.calls[0].timeoutMs, provider === 'github' ? MINUTE - 5000 : MINUTE);
+    assert.equal(result.complete, false);
+    assert.equal(result.resume, true);
+    assert.equal(result.timedOut, false);
+    assert.deepEqual(result.checks, [{ name: 'unit', status: 'PENDING' }]);
+    assert.equal(result.cursor.deadlineMs, WALL_START + 2 * MINUTE + 1000);
+
+    // The delay between calls counts against the deadline. The cursor overrides a new timeout.
+    const second = checksWaitFixture(repository, { wall: WALL_START + MINUTE + 2000 });
+    const finish = await second.run({ sliceMinutes: 1, cursor: result.cursor, timeoutMinutes: 20 });
+    assert.equal(finish.ok, true);
+    assert.equal(second.elapsed(), MINUTE - 1000);
+    assert.equal(second.calls[0].timeoutMs, provider === 'github' ? MINUTE - 6000 : MINUTE - 1000);
+    assert.equal(finish.data.result.timedOut, true);
+    assert.equal(finish.data.result.complete, false);
+    assert.equal(Object.hasOwn(finish.data.result, 'resume'), false);
+    assert.equal(Object.hasOwn(finish.data.result, 'cursor'), false);
+
+    const expired = checksWaitFixture(repository, { wall: result.cursor.deadlineMs });
+    const late = await expired.run({ sliceMinutes: 1, cursor: result.cursor });
+    assert.equal(late.ok, true);
+    assert.equal(late.data.result.timedOut, true);
+    assert.deepEqual(expired.calls, []);
+
+    const completed = checksWaitFixture(repository, {
+      wall: WALL_START + MINUTE,
+      complete: true,
+    });
+    const early = await completed.run({ sliceMinutes: 1, cursor: result.cursor });
+    assert.equal(early.ok, true);
+    assert.equal(early.data.result.complete, true);
+    assert.equal(early.data.result.timedOut, false);
+    assert.equal(Object.hasOwn(early.data.result, 'cursor'), false);
+  });
+
+  test(`${provider} unsliced waits retain the original bound and result shape`, async () => {
+    const original = checksWaitFixture(repository);
+    const envelope = await original.run({ timeoutMs: MINUTE + 1000 });
+    assert.equal(envelope.ok, true);
+    assert.equal(original.elapsed(), MINUTE + 1000);
+    assert.equal(original.calls[0].timeoutMs, MINUTE + 1000);
+    assert.deepEqual(envelope.data.result, {
+      number: 12,
+      repository: 'team/flow',
+      complete: false,
+      timedOut: true,
+      checksReported: true,
+      checkCount: 1,
+      checks: [{ name: 'unit', status: 'PENDING' }],
+    });
+  });
+
+  test(`${provider} caps a future cursor and samples the wall clock once per slice`, async () => {
+    const first = checksWaitFixture(repository);
+    const sliced = await first.run({ sliceMinutes: 1 });
+    assert.equal(sliced.ok, true);
+    const resumed = checksWaitFixture(repository);
+    let wallReads = 0;
+    const envelope = await resumed.run(
+      {
+        sliceMinutes: 1,
+        cursor: { ...sliced.data.result.cursor, deadlineMs: Number.MAX_SAFE_INTEGER },
+      },
+      {},
+      {
+        wallClock: () => (wallReads++ === 0 ? WALL_START : WALL_START + 86_400_000),
+      },
+    );
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.data.result.resume, true);
+    assert.equal(envelope.data.result.cursor.deadlineMs, WALL_START + 2_147_483_647);
+    assert.equal(resumed.elapsed(), MINUTE);
+    assert.equal(wallReads, 1);
+  });
+
+  test(`${provider} sliced waits preserve provider failures`, async () => {
+    const fixture = checksWaitFixture(repository);
+    const envelope = await fixture.run(
+      { sliceMinutes: 1 },
+      {},
+      {
+        runner: async (call) =>
+          call.args.includes('--watch')
+            ? { status: null, timedOut: true, stdout: '' }
+            : { status: 1, stdout: '', stderr: 'fixture provider failure' },
+      },
+    );
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'COMMAND_FAILED');
+  });
+
+  test(`${provider} rejects malformed and mismatched cursors before a provider call`, async () => {
+    const first = checksWaitFixture(repository);
+    const sliced = await first.run({ sliceMinutes: 1 });
+    assert.equal(sliced.ok, true);
+    const { cursor } = sliced.data.result;
+    const reject = checksWaitFixture(repository);
+    for (const [payload, input] of [
+      [{ sliceMinutes: 1, cursor }, { number: 13 }],
+      [{ sliceMinutes: 1, cursor }, { repository: { ...repository, host: 'other.example.test' } }],
+      [{ sliceMinutes: 1, cursor, requiredOnly: true }],
+      [{ sliceMinutes: 1, cursor: { ...cursor, deadlineMs: 'invalid' } }],
+      [{ sliceMinutes: 0 }],
+      [{ cursor }],
+    ]) {
+      const envelope = await reject.run(payload, input, { skipProbe: false });
+      assert.equal(envelope.ok, false);
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+    }
+    assert.deepEqual(reject.calls, []);
+  });
+}
+
+test('a provider command hitting a Forgejo slice bound returns a cursor', async () => {
+  const fixture = checksWaitFixture(REPOSITORY);
+  const envelope = await fixture.run(
+    { sliceMinutes: 1 },
+    {},
+    {
+      skipProbe: false,
+      runner: async (call) => {
+        assert.deepEqual(call.args, ['--version']);
+        assert.equal(call.timeoutMs, MINUTE);
+        assert.equal(call.processGroup, true);
+        return { status: null, timedOut: true, forcedKill: true };
+      },
+    },
+  );
+  assert.equal(envelope.ok, true);
+  assert.equal(envelope.data.result.resume, true);
+  assert.equal(envelope.data.result.timedOut, false);
+  assert.equal(envelope.data.result.forcedKill, true);
+  assert.equal(envelope.data.result.cursor.deadlineMs, WALL_START + 20 * MINUTE);
+});
+
+test('early GitHub pending exits retry within one slice and keep the original deadline', async () => {
+  const fixture = checksWaitFixture(CHECKS_WAIT_REPOSITORIES[0]);
+  const watchStarts = [];
+  const runner = async (call) => {
+    if (call.args.includes('--watch')) watchStarts.push(fixture.elapsed());
+    return { status: 8, stdout: '[{"name":"unit","bucket":"pending"}]' };
+  };
+  const options = { runner, wallClock: () => WALL_START + fixture.elapsed() };
+  const first = await fixture.run({ sliceMinutes: 1, timeoutMs: 2 * MINUTE }, {}, options);
+  assert.equal(first.ok, true);
+  assert.equal(first.data.result.resume, true);
+  assert.equal(first.data.result.timedOut, false);
+  assert.equal(fixture.elapsed(), MINUTE);
+  assert.deepEqual(watchStarts, [0, 30_000]);
+  const { cursor } = first.data.result;
+  assert.equal(cursor.deadlineMs, WALL_START + 2 * MINUTE);
+  const final = await fixture.run({ sliceMinutes: 1, cursor }, {}, options);
+  assert.equal(final.ok, true);
+  assert.equal(final.data.result.timedOut, true);
+  assert.equal(final.data.result.resume, undefined);
+  assert.equal(fixture.elapsed(), 2 * MINUTE);
+  assert.deepEqual(watchStarts, [0, 30_000, MINUTE, MINUTE + 30_000]);
+});
+
+test('a signaled GitHub watch or JSON read fails even when stdout contains checks', async () => {
+  for (const phase of ['--watch', '--json']) {
+    const fixture = checksWaitFixture(CHECKS_WAIT_REPOSITORIES[0]);
+    const envelope = await fixture.run(
+      { sliceMinutes: 1 },
+      {},
+      {
+        runner: async (call) =>
+          call.args.includes(phase)
+            ? { status: null, signal: 'SIGABRT', stdout: '[{"name":"unit","bucket":"pass"}]' }
+            : { status: 0, stdout: '' },
+      },
+    );
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'COMMAND_FAILED');
+    assert.equal(envelope.error.details.signal, 'SIGABRT');
+    assert.equal(fixture.elapsed(), 0);
+  }
+});
+
+test('GitHub cursor replay accepts repository aliases with different casing', async () => {
+  const repository = CHECKS_WAIT_REPOSITORIES[0];
+  const original = checksWaitFixture({ ...repository, owner: 'Team', repository: 'FLOW' });
+  const first = await original.run({ sliceMinutes: 1 });
+  assert.equal(first.ok, true);
+  const { cursor } = first.data.result;
+  assert.equal(cursor.repository, 'github:github.com/team/flow');
+  const alias = checksWaitFixture(repository, { complete: true, wall: WALL_START + MINUTE });
+  const replay = await alias.run({ sliceMinutes: 1, cursor });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.data.result.complete, true);
+});
+
+test('a completed GitHub JSON read before the deadline wins over the reserved watch cutoff', async () => {
+  const fixture = checksWaitFixture(CHECKS_WAIT_REPOSITORIES[0]);
+  let now = 0;
+  const envelope = await fixture.run(
+    { sliceMinutes: 1, timeoutMs: MINUTE },
+    {},
+    {
+      clock: () => now,
+      runner: async (call) => {
+        if (call.args.includes('--watch')) {
+          assert.equal(call.timeoutMs, MINUTE - 5000);
+          now += call.timeoutMs;
+          return { status: null, timedOut: true, forcedKill: true };
+        }
+        assert.ok(call.args.includes('--json'));
+        assert.equal(call.timeoutMs, 5000);
+        now += 2000;
+        return { status: 0, stdout: '[{"name":"unit","bucket":"pass"}]' };
+      },
+    },
+  );
+  assert.equal(envelope.ok, true);
+  assert.equal(envelope.data.result.resume, undefined);
+  assert.equal(envelope.data.result.timedOut, false);
+  assert.equal(envelope.data.result.complete, true);
+  assert.equal(envelope.data.result.forcedKill, true);
+  assert.deepEqual(envelope.data.result.checks, [{ name: 'unit', status: 'COMPLETED' }]);
+});
+
+test('a late clean GitHub JSON read cannot complete a wait after the overall deadline', async () => {
+  const fixture = checksWaitFixture(CHECKS_WAIT_REPOSITORIES[0]);
+  let now = 0;
+  const envelope = await fixture.run(
+    { sliceMinutes: 1, timeoutMs: 1000 },
+    {},
+    {
+      clock: () => now,
+      runner: async (call) => {
+        assert.equal(call.processGroup, true);
+        if (call.args.includes('--watch')) {
+          assert.equal(call.timeoutMs, 800);
+          now += 600;
+          return { status: 0, stdout: '' };
+        }
+        assert.ok(call.args.includes('--json'));
+        assert.equal(call.timeoutMs, 400);
+        now += 401;
+        return { status: 0, stdout: '[{"name":"unit","bucket":"pass"}]' };
+      },
+    },
+  );
+  assert.equal(envelope.ok, true);
+  assert.equal(envelope.data.result.timedOut, true);
+  assert.equal(envelope.data.result.complete, false);
+  assert.deepEqual(envelope.data.result.checks, [{ name: 'unit', status: 'COMPLETED' }]);
+});
+
+test('GitHub discovery, probe, watch and JSON read spend one monotonic budget', async () => {
+  const fixture = checksWaitFixture(CHECKS_WAIT_REPOSITORIES[0]);
+  const steps = [
+    { arg: 'rev-parse', timeout: 1000, elapsed: 100, stdout: 'true' },
+    { arg: 'remote', timeout: 900, elapsed: 100, stdout: 'https://github.com/team/flow.git' },
+    { arg: '--version', timeout: 800, elapsed: 100, stdout: 'gh version 2.90.0' },
+    { arg: 'auth', timeout: 700, elapsed: 100, stdout: '' },
+    { arg: '--watch', timeout: 480, elapsed: 480, result: { status: null, timedOut: true } },
+    { arg: '--json', timeout: 120, elapsed: 120, result: { status: null, timedOut: true } },
+  ];
+  let now = 0;
+  const envelope = await fixture.run(
+    { sliceMinutes: 1, timeoutMs: 1000 },
+    { repository: undefined },
+    {
+      skipProbe: false,
+      clock: () => now,
+      runner: async (call) => {
+        const step = steps.shift();
+        assert.ok(call.args.includes(step.arg));
+        assert.equal(call.timeoutMs, step.timeout);
+        assert.equal(call.processGroup, true);
+        now += step.elapsed;
+        return step.result ?? { status: 0, stdout: step.stdout };
+      },
+    },
+  );
+  assert.equal(envelope.ok, true);
+  assert.deepEqual(steps, []);
+  assert.equal(now, 1000);
+  assert.equal(envelope.data.result.timedOut, true);
+  assert.equal(envelope.data.result.checksReported, false);
+});
+
+for (const repository of CHECKS_WAIT_REPOSITORIES) {
+  const { provider } = repository;
+  test(`${provider} confirms repository identity on an expired cursor replay from cwd`, async () => {
+    const override = { repository: undefined, provider, cwd: process.cwd() };
+    const repositoryRunner =
+      (fixture, resolvingOnly = false) =>
+      async (call) => {
+        if (call.executable === 'git') {
+          assert.equal(call.cwd, override.cwd);
+          assert.equal(call.processGroup, true);
+          if (resolvingOnly) assert.equal(call.timeoutMs, 5000);
+          if (call.args[0] === 'rev-parse') return { status: 0, stdout: 'true' };
+          assert.deepEqual(call.args, ['remote', 'get-url', 'origin']);
+          return { status: 0, stdout: `https://${repository.host}/team/flow.git` };
+        }
+        assert.equal(resolvingOnly, false, 'no provider read after overall expiration');
+        return fixture.runner(call);
+      };
+    const first = checksWaitFixture(repository);
+    const sliced = await first.run({ sliceMinutes: 1, timeoutMs: 2 * MINUTE }, override, {
+      runner: repositoryRunner(first),
+    });
+    assert.equal(sliced.ok, true);
+    assert.equal(sliced.data.result.resume, true);
+    const { cursor } = sliced.data.result;
+    const expired = checksWaitFixture(repository, { wall: cursor.deadlineMs });
+    const replay = await expired.run({ sliceMinutes: 1, cursor }, override, {
+      runner: repositoryRunner(expired, true),
+    });
+    assert.equal(replay.ok, true);
+    assert.equal(replay.data.result.timedOut, true);
+    assert.deepEqual(expired.calls, []);
+  });
+
+  test(`${provider} sliced discovery timeout fails before repository identity is known`, async () => {
+    const fixture = checksWaitFixture(repository);
+    const envelope = await fixture.run(
+      { sliceMinutes: 1, timeoutMs: 1000 },
+      { repository: undefined, provider },
+      {
+        runner: async (call) => {
+          assert.deepEqual(call.args, ['rev-parse', '--is-inside-work-tree']);
+          assert.equal(call.timeoutMs, 1000);
+          assert.equal(call.processGroup, true);
+          return { status: null, timedOut: true };
+        },
+      },
+    );
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'WAIT_DEADLINE');
+    assert.equal(envelope.data, null);
+  });
+}

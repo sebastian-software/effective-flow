@@ -25,7 +25,7 @@ here: it never calls `watch_pull_request`, `unwatch_pull_request`, `link_pull_re
 
 ## T3 Code: wait, link and unwatch
 
-**The host owns every pull-request wait.** Never `sleep`, never run `gh … --watch`, never call `pr-checks-wait`, never poll, and never use Monitor or ScheduleWakeup to wait for a pull request. A wait suspends over the run's wait transport and ends the turn. A wake is no merge decision; the woken run decides from its own fresh reads. A delegated sub-agent never watches and starts no wake.
+**The host owns every pull-request wait.** Use the PR form in `shared/waiting.md`. Never `sleep`, never run `gh … --watch`, never call `pr-checks-wait`, never poll, and never use Monitor or ScheduleWakeup to wait for a pull request. A wait suspends over the run's wait transport and ends the turn. A wake is no merge decision; the woken run decides from its own fresh reads. A delegated sub-agent never watches and starts no wake.
 
 **Wait transport.** The owning top-level thread probes the watch with one `watch_pull_request`
 call, once per run, before the first wait decision, at the point each tool section below names. An
@@ -72,8 +72,13 @@ the router's helper rule, with `number`, `payload.baseline`, `payload.timeoutMin
 section names it and that path as `payload.resultPath`, using the host's maximum background timeout,
 which must exceed the helper's clamped timeout; it adds the task id after the start. The helper
 clamps the timeout to its own ceiling and writes its result to that file; never parse the command's
-output. Await it per driver: Claude, `t3_background_wait` on the task; Codex, end the turn, and T3's
-notification run resumes the thread. Only the owning thread starts or awaits the command.
+output. Only the owning thread starts or awaits the command, using its T3 long-command form in
+`waiting`.
+
+```lazy-include
+waiting
+when: the owning thread is about to start a background PR wake and needs its driver-specific await form
+```
 
 - A task completion or result file counts only when its wait id, path, PR number and baseline match
   the current, unconsumed wait record; ignore every other one, like a foreign wake.
@@ -277,9 +282,13 @@ re-dispatch of the gate run drops it. A non-interactive run takes the same path 
 `non-interactive`.
 
 **Report-and-stop, caller side.** Where the caller is itself a delegated sub-agent and so probes
-and watches nothing, or where a background wake cannot start or fails per "Background wake", report
-the suspension's payload as data with the re-entry `{{SKILL:merge-gate}} <PR>` and any error code,
-dispatch nothing more, delete the wisdom file, and unwatch per "Unwatch". It merges nothing.
+and watches nothing, or where a background wake cannot start or fails per "Background wake", prepare
+the `wait` slot with the Phase-6 renderer and `returnKind: "SUSPENDED host-pr-watch"`, before the
+caller's wisdom deletion. Relay it as data with any new error code, and relay what the dispatch
+did and every ignored handoff request from the current suspension payload. If the wait append failed or
+the slot is missing or empty, report the failure and relay the current suspension's payload with
+`{{SKILL:merge-gate}} <PR>`. Then dispatch nothing more, delete the wisdom file under the merge-gate
+caller rule, and unwatch per "Unwatch". It merges nothing.
 
 **Inline run.** A top-level inline gate run probes at the caller's Phase 0 point, records the wait
 as above, takes its own snapshot before the deciding read under `background-wake`, and follows this caller section itself:
