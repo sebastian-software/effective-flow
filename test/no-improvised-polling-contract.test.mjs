@@ -80,10 +80,7 @@ test('the guard rejects injected code loops and ignores discussion of those loop
   });
   assert.throws(
     () =>
-      assertNoPolling(
-        "`while running; do printf '%s' ';done;'; sleep 5; done`",
-        'quoted argument',
-      ),
+      assertNoPolling("`while running; do printf '%s' ';done;'; sleep 5; done`", 'quoted argument'),
     { message: /quoted argument: code prescribes an improvised sleep loop/ },
   );
   assert.doesNotThrow(() =>
