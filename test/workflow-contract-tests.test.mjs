@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runWorkflowContractTests, selectTests } from '../scripts/workflow-contract-tests.mjs';
@@ -35,6 +38,19 @@ const expected = {
   apply: ['capacity-refusal-retry-contract', 'execution-location-contract'],
   'apply-issues': ['backlog-audit-contract', 'capacity-refusal-retry-contract'],
   'apply-review': ['capacity-refusal-retry-contract', 'execution-location-contract'],
+  fix: [
+    'build-validation-budget-contract',
+    'codex-native-profiles',
+    'diff-baseline',
+    'execution-location-contract',
+    'execution-profile-rendering',
+    'execution-profile-workflow-contract',
+    'fix-validation-budget-contract',
+    'iterate-quick-validation-contract',
+    'model-selection',
+    'same-worker-correction-contract',
+    'scored-decisions-contract',
+  ],
   iterate: [
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
@@ -43,6 +59,14 @@ const expected = {
     'iterate-quick-validation-contract',
     'repair-attempt-contract',
     'validation-environment-fallback-contract',
+  ],
+  'merge-gate': [
+    'build-validation-budget-contract',
+    'capacity-refusal-retry-contract',
+    'execution-location-contract',
+    'merge-gate-eval',
+    'merge-gate-helper-calls-contract',
+    'merge-gate-report',
   ],
   refactor: [
     'build-validation-budget-contract',
@@ -57,6 +81,84 @@ const expected = {
     'scored-decisions-contract',
   ],
 };
+// Non-tool paths carry only their own directly justified tests, without the common tool set.
+const expectedPaths = {
+  'scripts/compare-native-agent-baseline.mjs': [
+    'compare-native-agent-baseline',
+    'execution-profile-rendering',
+  ],
+  'src/agents/code-validator.md': [
+    'build-lib',
+    'build-validation-budget-contract',
+    'capacity-refusal-retry-contract',
+    'compare-native-agent-baseline',
+    'delegation-mandate-contract',
+    'execution-profile-rendering',
+    'iterate-quick-validation-contract',
+    'merge-gate-conflict-validation-contract',
+    'merge-gate-eval',
+    'top-level-gate-run-contract',
+    'validation-environment-fallback-contract',
+  ],
+  'src/agents/test-writer.md': [
+    'build-lib',
+    'build-validation-budget-contract',
+    'compare-native-agent-baseline',
+    'delegation-mandate-contract',
+    'execution-profile-rendering',
+    'top-level-gate-run-contract',
+    'validation-environment-fallback-contract',
+  ],
+  'src/shared/deferred-gate-continuation.md': [
+    'merge-gate-eval',
+    'top-level-gate-run-contract',
+    'workflow-contracts',
+  ],
+  'src/shared/delegation-mandate.md': [
+    'compare-native-agent-baseline',
+    'delegation-mandate-contract',
+    'execution-profile-rendering',
+    'focus-digest-guard',
+    'merge-gate-eval',
+    'model-tiers-contract',
+    'subagent-progress-contract',
+    'top-level-gate-run-contract',
+  ],
+  'src/shared/merge-gate-delegated-run.md': [
+    'build-validation-budget-contract',
+    'capacity-refusal-retry-contract',
+    'helper-call-shape-contract',
+    'iterate-quick-validation-contract',
+    'merge-gate-conflict-validation-contract',
+    'merge-gate-eval',
+    'merge-gate-helper-calls-contract',
+    'merge-gate-report',
+    'model-tiers-contract',
+    'repair-attempt-contract',
+    'session-contracts',
+    'top-level-gate-run-contract',
+    'workflow-contracts',
+    'worktree-lifecycle-contract',
+  ],
+  'src/shared/pr-review-comments.md': [
+    'merge-gate-eval',
+    'scored-decisions-contract',
+    'unattended-planning-contract',
+    'workflow-contracts',
+  ],
+  'src/shared/scored-decisions.md': ['scored-decisions-contract', 'workflow-contracts'],
+  'src/shared/top-level-gate-run.md': [
+    'fix-validation-budget-contract',
+    'helper-call-shape-contract',
+    'merge-gate-eval',
+    'top-level-gate-run-contract',
+  ],
+  'src/shared/waiting.md': [
+    'merge-gate-eval',
+    'model-tiers-contract',
+    'no-improvised-polling-contract',
+  ],
+};
 const path = (tool) => `src/tools/${tool}.md`;
 const files = (names) => names.map((name) => `test/${name}.test.mjs`).sort();
 
@@ -66,6 +168,12 @@ for (const [tool, extra] of Object.entries(expected)) {
       files: files([...common, ...extra]),
       unsupported: [],
     });
+  });
+}
+
+for (const [source, names] of Object.entries(expectedPaths)) {
+  test(`${source} selects exactly its inventoried contract files in isolation`, () => {
+    assert.deepEqual(selectTests([source]), { files: files(names), unsupported: [] });
   });
 }
 
@@ -99,6 +207,98 @@ function invoke(argv, overrides = {}) {
   });
   return { code, out, err, calls };
 }
+
+// Relevant paths from the pinned base/head diffs, including both sides of any renames.
+// The fixtures are lexical and never require those historical commits at test time.
+const historicalCases = [
+  {
+    pr: 966,
+    paths: [
+      'scripts/compare-native-agent-baseline.mjs',
+      'src/agents/code-validator.md',
+      'src/agents/test-writer.md',
+      'src/shared/top-level-gate-run.md',
+      'src/tools/fix.md',
+      'docs/developer-guide/build-system.md',
+    ],
+    failures: ['compare-native-agent-baseline', 'merge-gate-eval', 'workflow-contracts'],
+  },
+  {
+    pr: 967,
+    paths: [
+      'src/shared/deferred-gate-continuation.md',
+      'src/shared/delegation-mandate.md',
+      'src/shared/merge-gate-delegated-run.md',
+      'src/shared/pr-review-comments.md',
+      'src/shared/top-level-gate-run.md',
+      'src/shared/waiting.md',
+      'src/tools/fix.md',
+      'src/tools/iterate.md',
+      'docs/developer-guide/build-system.md',
+    ],
+    failures: [
+      'focus-digest-guard',
+      'model-tiers-contract',
+      'scored-decisions-contract',
+      'unattended-planning-contract',
+      'merge-gate-eval',
+    ],
+  },
+  {
+    pr: 968,
+    paths: [
+      'src/shared/merge-gate-delegated-run.md',
+      'src/tools/merge-gate.md',
+      'src/shared/merge-gate-delegation-contract.md',
+      'docs/developer-guide/build-system.md',
+    ],
+    failures: ['worktree-lifecycle-contract'],
+  },
+];
+
+for (const { pr, paths, failures } of historicalCases) {
+  test(`PR #${pr} changed paths select every historically failing file`, () => {
+    const result = invoke(['--list', ...paths]);
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.calls, []);
+    assert.match(result.err, /partial coverage/);
+    const selected = new Set(result.out.trim().split('\n'));
+    for (const file of files(failures)) assert.ok(selected.has(file), `${pr}: missing ${file}`);
+  });
+}
+
+test('mixed narrow sources forward their exact deduplicated union once', () => {
+  const waiting = 'src/shared/waiting.md';
+  const delegated = 'src/shared/merge-gate-delegated-run.md';
+  const wanted = files([...new Set([...expectedPaths[waiting], ...expectedPaths[delegated]])]);
+  const result = invoke([delegated, waiting, delegated, 'docs/old.md']);
+  assert.equal(result.code, 0);
+  assert.equal(result.out, `${wanted.join('\n')}\n`);
+  assert.match(result.err, /partial coverage/);
+  assert.equal(result.calls.length, 1);
+  assert.deepEqual(result.calls[0][1], ['test', ...wanted]);
+});
+
+test('a renamed source stays selectable by its missing old path', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'workflow-contract-rename-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const oldPath = 'src/shared/waiting.md';
+  const newPath = 'src/shared/renamed-waiting.md';
+  const wanted = files(expectedPaths[oldPath]);
+  mkdirSync(join(root, dirname(oldPath)), { recursive: true });
+  mkdirSync(join(root, 'test'));
+  writeFileSync(join(root, oldPath), '');
+  renameSync(join(root, oldPath), join(root, newPath));
+  for (const file of wanted) writeFileSync(join(root, file), '');
+  assert.equal(existsSync(join(root, oldPath)), false);
+
+  const result = invoke(['--list', oldPath, newPath], { root });
+  assert.equal(result.code, 0);
+  assert.equal(result.out, `${wanted.join('\n')}\n`);
+  assert.match(result.err, /partial coverage/);
+  assert.ok(result.err.includes(newPath));
+  assert.deepEqual(result.calls, []);
+});
 
 test('list-only prints real mapped files and never launches tests', () => {
   const result = invoke(['--list', path('apply')]);
