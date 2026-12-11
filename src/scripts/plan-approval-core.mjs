@@ -1050,14 +1050,16 @@ function receiptWithdrawal(evidence, digest, receiptTime) {
   }
   if (blocker !== null) return blocker;
   // A comment that may have been edited away from a withdrawal since the receipt: one by a possible
-  // withdrawer (any account not stated as a non-human on GitHub, the runner's login on Forgejo)
+  // withdrawer (any account not stated as a bot or other non-human on GitHub, the runner's login
+  // on Forgejo; a stated non-human never withdraws, as the check above ignores its commands)
   // whose content is not older than the receipt cannot be shown to be no withdrawal.
   const unverifiable = (evidence.editedComments ?? []).some((entry) => {
     if (!notOlder(contentTime(entry), receiptTime)) return false;
     if (evidence.provider === 'forgejo') {
       return evidence.viewer === null || sameLogin(entry.author?.login, evidence.viewer.login);
     }
-    return entry.author?.authorType !== 'not-human';
+    const authorType = entry.author?.authorType;
+    return authorType !== 'not-human' && authorType !== 'bot';
   });
   return unverifiable ? 'approval-withdrawal-unverifiable' : null;
 }

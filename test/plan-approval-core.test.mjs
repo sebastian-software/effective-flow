@@ -1423,6 +1423,32 @@ test('verify: a withdrawal edited in after the receipt revokes it, and an edit t
   assert.equal(unverifiable.blocker, 'approval-withdrawal-unverifiable');
 });
 
+test('verify: an edited or undated comment by a stated bot does not block a receipt, a human one does', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  const edited = {
+    createdAt: '2026-12-10T12:30:00Z',
+    updatedAt: '2026-12-10T13:00:00Z',
+    lastEditedAt: '2026-12-10T13:00:00Z',
+  };
+  world.forge.comments = [
+    ghComment(7, 'preview[bot]', 'preview ready', {
+      ...edited,
+      author: { __typename: 'Bot', login: 'preview' },
+    }),
+    ghComment(8, 'ci[bot]', 'build ok', {
+      includesCreatedEdit: undefined,
+      author: { __typename: 'Bot', login: 'ci' },
+    }),
+  ];
+  const approved = await world.verify({ pullRequest: 9 });
+  assert.equal(approved.state, 'approved', 'a bot cannot withdraw, whatever its edit evidence');
+
+  world.forge.comments = [ghComment(9, 'alice', 'never mind', edited)];
+  const blocked = await world.verify({ pullRequest: 9 });
+  assert.equal(blocked.blocker, 'approval-withdrawal-unverifiable');
+});
+
 test('receipt: a malformed receipt is invalid and one from another repository is refused', async (t) => {
   const world = createWorld(t);
   await world.confirm();
