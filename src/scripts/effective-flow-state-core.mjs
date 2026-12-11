@@ -124,6 +124,11 @@ export const STATE_OPERATIONS = Object.freeze([
   'presence list',
   'presence release',
   'presence prune',
+  'merge-gate run-record append',
+  'merge-gate run-record read',
+  'merge-gate run-record delete',
+  'merge-gate run-record prune',
+  'merge-gate render-report',
   'planning-claim key',
   'planning-claim acquire',
   'planning-claim release',
@@ -190,6 +195,11 @@ export const STATE_OPERATION_CLASSES = Object.freeze({
   'presence list': 'allowlisted',
   'presence release': 'allowlisted',
   'presence prune': 'not-allowlisted',
+  'merge-gate run-record append': 'allowlisted',
+  'merge-gate run-record read': 'allowlisted',
+  'merge-gate run-record delete': 'allowlisted',
+  'merge-gate run-record prune': 'not-allowlisted',
+  'merge-gate render-report': 'allowlisted',
   // The per-issue planning claims: `key` only computes, `acquire` creates one claim record of at
   // most 4 KiB no-clobber below `.effective-flow/planning-claims/`, `release` removes only the
   // record whose `claimId` matches, and `list` only reads. `prune` removes other runs' claims under
@@ -478,6 +488,23 @@ export const OPERATION_KEYS = Object.freeze({
   'presence list': Object.freeze(['cwd', 'sessionId']),
   'presence release': Object.freeze(['cwd', 'sessionId', 'token']),
   'presence prune': Object.freeze(['cwd', 'sessionIds']),
+  'merge-gate run-record append': Object.freeze([
+    'cwd',
+    'sessionId',
+    'token',
+    'schemaVersion',
+    'event',
+  ]),
+  'merge-gate run-record read': Object.freeze(['cwd', 'sessionId', 'token']),
+  'merge-gate run-record delete': Object.freeze(['cwd', 'sessionId', 'token']),
+  'merge-gate run-record prune': Object.freeze(['cwd', 'items']),
+  'merge-gate render-report': Object.freeze([
+    'cwd',
+    'sessionId',
+    'token',
+    'returnKind',
+    'invocationPrefix',
+  ]),
   'pr-wake list': Object.freeze(['cwd']),
   'pr-wake prune': Object.freeze(['cwd', 'waitIds']),
   'planning-claim key': Object.freeze(['target', 'issue']),
@@ -1363,6 +1390,7 @@ const loadReview = () => import('./effective-flow-state-review-core.mjs');
 const loadWorktree = () => import('./effective-flow-state-worktree-core.mjs');
 const loadRecovery = () => import('./effective-flow-state-recovery-core.mjs');
 const loadPresence = () => import('./effective-flow-state-presence-core.mjs');
+const loadMergeGate = () => import('./effective-flow-state-merge-gate-core.mjs');
 const loadPlanningClaim = () => import('./effective-flow-state-planning-claim-core.mjs');
 const loadCommandRun = () => import('./effective-flow-state-command-run-core.mjs');
 const loadPrWake = () => import('./effective-flow-state-pr-wake-core.mjs');
@@ -1403,6 +1431,16 @@ const HANDLERS = Object.freeze({
   'presence list': async (input, deps) => (await loadPresence()).presenceList(input, deps),
   'presence release': async (input, deps) => (await loadPresence()).presenceRelease(input, deps),
   'presence prune': async (input, deps) => (await loadPresence()).presencePrune(input, deps),
+  'merge-gate run-record append': async (input, deps) =>
+    (await loadMergeGate()).appendRunRecord(input, deps),
+  'merge-gate run-record read': async (input, deps) =>
+    (await loadMergeGate()).readRunRecord(input, deps),
+  'merge-gate run-record delete': async (input, deps) =>
+    (await loadMergeGate()).deleteRunRecord(input, deps),
+  'merge-gate run-record prune': async (input, deps) =>
+    (await loadMergeGate()).pruneRunRecords(input, deps),
+  'merge-gate render-report': async (input, deps) =>
+    (await loadMergeGate()).renderReport(input, deps),
   'planning-claim key': async (input, deps) =>
     (await loadPlanningClaim()).planningClaimKeyOperation(input, deps),
   'planning-claim acquire': async (input, deps) =>

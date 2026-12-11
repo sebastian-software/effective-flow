@@ -51,7 +51,7 @@ that is no required check.
 
 Record in the wisdom file the ceiling with its source, the detection verbatim, and the candidate
 with every unmet condition. After the return of a delegation that carried the line, where the
-`after` head of "Repair checkpoints" step 3 differs from its `before`, record `after` as the
+`after` head of "Repair checkpoints" step 3 in `merge-gate-repair-checkpoints` differs from its `before`, record `after` as the
 **quick-validated review-fix head**, with the detection's `baseCommit`. The one exception is a
 dispatch whose final return – after any keyword-less resume, never a line-request answer – carries
 exactly one `Review-fix validation result:` line that parses as one compact JSON object with `mode`

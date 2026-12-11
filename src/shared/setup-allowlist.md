@@ -1,6 +1,6 @@
 ## Claude Code allow rules
 
-This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 106
+This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 110
 Claude Code allow rules into `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`, bound to this
 install's absolute path, so later runs call the helpers without a permission prompt:
 
@@ -10,7 +10,8 @@ install's absolute path, so later runs call the helpers without a permission pro
   `worktree transition`, `worktree inspect`, `worktree resume-check`, `worktree path-resolve`,
   `worktree path-prepare`, `worktree reuse-facts`, `cleanup plan`,
   `ledger init`, `ledger append`, `ledger reconcile`, `presence register`, `presence refresh`,
-  `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
+  `presence list`, `presence release`, `merge-gate run-record append`, `merge-gate run-record read`,
+  `merge-gate run-record delete`, `merge-gate render-report`, `planning-claim key`, `planning-claim acquire`,
   `planning-claim release`, `planning-claim list`, `command-run eligibility`,
   `command-run register`, `command-run attach`, `command-run complete`, `command-run release`,
   `command-run show`, `command-run list` and `pr-wake list`;
@@ -61,7 +62,10 @@ reuse-facts` only reads, apart from fetching the base ref and the HEAD branch's 
 remote-tracking refs. `presence register` creates only the calling run's own
 marker below `.effective-flow/merge-gate-presence/`, no-clobber and at most 2 KiB; `presence refresh`
 and `presence release` rewrite or remove only that marker and only with its token; `presence list`
-only reads. `planning-claim key` only computes a claim key; `planning-claim acquire` creates one
+only reads. A merge-gate run record below `.effective-flow/merge-gate-run-records/` is capped at
+1 MiB. `append` creates it no-clobber for the calling run beside its wisdom file, then appends
+one closed-schema event only with its token. `delete` removes only that token-owned file, and
+`read` and `render-report` only read. `planning-claim key` only computes a claim key; `planning-claim acquire` creates one
 claim record below `.effective-flow/planning-claims/`, no-clobber, at most 4 KiB and never over
 another run's claim; `planning-claim release` removes only the record whose `claimId` matches;
 `planning-claim list` only reads and never returns a `claimId`. `command-run eligibility` only
@@ -70,7 +74,7 @@ reads the shipped table; `command-run register` creates one record below
 rewrite only the record whose token and session match, `complete` also capping that run's own log;
 `command-run show` and `command-run list` only read and never return a token. `pr-wake list` only
 reads the wake result files and the wisdom files naming them. `lock break`, `harness allow-rules`
-and the destructive `worktree remove` and `cleanup apply` never get a rule, nor do `presence prune`,
+and the destructive `worktree remove` and `cleanup apply` never get a rule, nor do `presence prune`, `merge-gate run-record prune`,
 `planning-claim prune`, `command-run prune` and `pr-wake prune`, which remove other runs' markers,
 claims, records and wake results.
 Only the helper writes the settings file; never edit it in prose.
@@ -99,7 +103,7 @@ Code asks once for each call.
    node <skill-root>/scripts/effective-flow-state.mjs harness allow-rules <<< '{"cwd":"<RUNTIME_STATE_ROOT>","skillRoot":"<skill-root>","mode":"preview"}'
    ```
 
-   Show `result.target` and the 106 `result.rules`, then `result.added`, `result.removed` (rules of
+   Show `result.target` and the 110 `result.rules`, then `result.added`, `result.removed` (rules of
    an install whose helper no longer exists), `result.keptOtherInstalls` as "other install, kept",
    and every `result.warnings[]` entry with its rule and message (a `helper-wildcard` warning also
    covers a path-prefix rule such as `node ~/.claude/skills/*`, and a rule that admits an excluded

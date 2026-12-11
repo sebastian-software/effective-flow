@@ -277,9 +277,13 @@ re-dispatch of the gate run drops it. A non-interactive run takes the same path 
 `non-interactive`.
 
 **Report-and-stop, caller side.** Where the caller is itself a delegated sub-agent and so probes
-and watches nothing, or where a background wake cannot start or fails per "Background wake", report
-the suspension's payload as data with the re-entry `{{SKILL:merge-gate}} <PR>` and any error code,
-dispatch nothing more, delete the wisdom file, and unwatch per "Unwatch". It merges nothing.
+and watches nothing, or where a background wake cannot start or fails per "Background wake", prepare
+the `wait` slot with the Phase-6 renderer and `returnKind: "SUSPENDED host-pr-watch"`, before the
+caller's wisdom deletion. Relay it as data with any new error code, and relay what the dispatch
+did and every ignored handoff request from the current suspension payload. If the wait append failed or
+the slot is missing or empty, report the failure and relay the current suspension's payload with
+`{{SKILL:merge-gate}} <PR>`. Then dispatch nothing more, delete the wisdom file under the merge-gate
+caller rule, and unwatch per "Unwatch". It merges nothing.
 
 **Inline run.** A top-level inline gate run probes at the caller's Phase 0 point, records the wait
 as above, takes its own snapshot before the deciding read under `background-wake`, and follows this caller section itself:

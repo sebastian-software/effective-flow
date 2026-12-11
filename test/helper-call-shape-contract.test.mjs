@@ -58,7 +58,7 @@ const fragment = readFileSync(join(SOURCE_DIR, 'shared', `${FRAGMENT}.md`), 'utf
 // (`planning-claim`).
 const SHAPES = {
   'effective-flow-state':
-    /^node <skill-root>\/scripts\/effective-flow-state\.mjs (?:<group> <operation>|[a-z]+(?:-[a-z]+)* [a-z-]+) <<< '.*'$/,
+    /^node <skill-root>\/scripts\/effective-flow-state\.mjs (?:<group> <operation>|[a-z]+(?:-[a-z]+)* [a-z-]+|merge-gate run-record (?:append|read|delete|prune)) <<< '.*'$/,
   'config-resolve':
     /^node <skill-root>\/scripts\/config-resolve\.mjs (?:resolve|no-ci-policy|conflict-validation|review-fix-validation) <<< '.*'$/,
   'remote-tracker':
@@ -209,6 +209,7 @@ test('the call-shape fragment states the literal-command rule and its reason', (
   assert.ok(text.includes("node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'"));
   for (const argv of [
     '`effective-flow-state.mjs <group> <operation>`',
+    '`effective-flow-state.mjs merge-gate run-record <operation>`',
     '`config-resolve.mjs resolve`',
     '`config-resolve.mjs conflict-validation`',
     '`conflict-validation.mjs <operation>`',

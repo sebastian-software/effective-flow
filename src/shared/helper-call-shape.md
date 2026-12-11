@@ -4,7 +4,7 @@
 node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'
 ```
 
-with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>`,
+with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>` or `effective-flow-state.mjs merge-gate run-record <operation>`,
 `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`, `config-resolve.mjs conflict-validation` or `config-resolve.mjs review-fix-validation`,
 `conflict-validation.mjs <operation>`, and `remote-tracker.mjs <operation>`, or `<operation> --apply` for a mutation.
 

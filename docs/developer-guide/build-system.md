@@ -2143,6 +2143,10 @@ the build.
   ratchet, not room to fill. An eager `src/shared` fragment is charged to every host that includes it, so
   one line added there raises several measurements at once. `AGENTS.md` is paid in every session
   but has no guard, so the rule is all that holds it.
+  For `merge-gate`, include the built `shared/merge-gate-delegated-run.md` in the gate thread's
+  context cost. Measure its bytes and lines after a build for each target. Moving a section
+  behind a branch-specific load saves a read only on paths that skip that branch. A smaller
+  initial read also leaves more room for later rounds and reduces the cost of rereads after compaction.
 - **State a contract once, in its owning fragment.** Every other source reaches it through an
   ` ```include ` or ` ```lazy-include ` fence (see "Placeholder and directive syntax") or a
   pointer that names the owning file, never through a restated copy. For a playbook a central
