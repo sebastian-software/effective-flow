@@ -26,10 +26,10 @@ Goal: a smaller merge-gate context loaded by the gate thread, with identical gat
 
 **Primary source:** user request in the session analysis of 2026-12-11 (effective-flow repository, `develop`)
 **Original outcome:** smaller merge-gate context loaded by the gate thread, with identical gate decisions and reports
-**Last evaluated attempt:** none
+**Last evaluated attempt:** PR #968 implementation commit `01a29ef8`. The built fragment shrank by 6.3–6.4% per target. Format, build, offline distribution and focused contracts passed. Full CI is outstanding, and strict behavioural verification reported missing and stale evidence.
 **No-progress count:** 0
 **Cumulative approach:** lazy-include split of branch-gated sections; deterministic renderer for the delegated run's own structured report items over a new run record
-**Continuation decision:** user decisions of 2026-12-11: helper renderer over a structured run record written by a helper operation; the renderer covers only items the delegated run owns; no new leaf; Phase 5.5 unchanged
+**Continuation decision:** Continue on PR #968. Require at least 6% net reduction per target and full CI with contract tests before merge. Record the behavioural evidence after merge under the repository's recording policy.
 
 ## Architecture decisions
 
@@ -96,11 +96,12 @@ Goal: a smaller merge-gate context loaded by the gate thread, with identical gat
 ### Approach
 
 1. **Baseline.** Record the built byte and line size of `merge-gate-delegated-run.md` for each target.
-2. **Section audit.** For each split candidate and eager include, record the decision point and `when:` trigger, plus the cross-reference handling. For the renderer, list the owned items and their append points. Derive the size target from the audit. The orientation figure is up to about 12 KB from the split plus at most about 11 KB from the step 2 report list, minus the items that stay prose.
+2. **Section audit.** For each split candidate and eager include, record the decision point and `when:` trigger, plus the cross-reference handling. For the renderer, list the owned items and their append points. Measure the built fragment's net size after adding the load pointers and report handling.
 3. **Move the accepted sections verbatim** and add their pointers. Check the rendered diff for each consumer.
 4. **Run record**: operations, schema, bound, field kinds, guard tests.
 5. **Renderer and format fragment.** Reorder Phase 6 and replace the owned report prose.
-6. **Cleanup prune**, allow rules, and the CI order. Re-record the merge-gate evals per policy.
+6. **Cleanup prune**, allow rules, and the CI order. Use the existing PR branch for the remaining work. Resolve the known conflict with `develop` in `docs/developer-guide/build-system.md`, preserve both sides' relevant documentation, and rerun the measurements and required checks on the integrated candidate.
+7. **Close the plan and finalize the draft.** After acceptance passes, record the results, mark this plan implemented and move it to `docs/plan/archive/` on the same branch. Finish the draft with `effective-flow pr` and use Merge Gate on the resulting head.
 
 ### Edge cases
 
@@ -115,26 +116,28 @@ Not relevant: no external tool prescribing its own workflow is adopted.
 
 ## Acceptance criteria
 
-- [ ] The section audit is recorded in the PR description. The built `merge-gate-delegated-run.md` shrinks by at least the audited size of the moved sections plus the replaced owned report prose.
+- [ ] The PR description records the section audit and before-and-after sizes in bytes and lines. The built `merge-gate-delegated-run.md` uses at least 6% fewer bytes on each of the Claude, Codex and portable targets. Compute the net reduction as `(baseline bytes - candidate bytes) / baseline bytes` against the recorded per-target baseline from the plan-only head `db92540a`. Include the load pointers and report handling in the candidate size.
 - [ ] The rendered per-consumer diff contains only moved text, pointers, repointed references, append points, the Phase 6 reorder and the owned-item replacement.
 - [ ] Run-record tests cover the closed schema, `schemaVersion` mismatch, unknown events, the byte bound, the three field kinds, and writes only below `<RUNTIME_STATE_ROOT>/.effective-flow/`.
 - [ ] Renderer tests pin the format contract and cover the `BLOCKED-USER` (no output) and `SUSPENDED` modes and renderer failure.
 - [ ] The run record is deleted exactly where the wisdom file is deleted, with the same exceptions, and Phase 6 renders before step 1.
 - [ ] Every new lazy pointer names its decision point.
 - [ ] Gate-thread size is documented as a context-cost note under the existing AGENTS.md point 1 mechanics in `docs/developer-guide/build-system.md`. It is not added as an AGENTS.md principle (per `2026-12-11-latency-principles-for-skill-authoring-in-agents-md.md`).
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass. `pnpm eval merge-gate verify --mode strict` passes after re-recording.
+- [ ] Full CI is green for the final candidate, including all unit-test shards and the run-record, renderer and workflow contracts. `pnpm agent:check`, the complete unit suite, `node build.mjs` and `pnpm test:distribution` pass.
+- [ ] The CI behavioural-evidence report has no integrity blockers. Report any stale or missing recordings as evidence debt under the pragmatic test and release policy.
+- [ ] Post-merge (maintainer): re-record affected merge-gate scenarios on the qualified recording host with Codex CLI 0.163.0. Follow the repository's recording policy and record the candidate, cases and results.
 - [ ] Post-merge (maintainer): the skill-doc tokens read per merge-gate run fall measurably against the 2026-12-11 baseline.
 
 ## Validation plan
 
 - Rendered diff review per consumer.
 - Run-record, renderer and contract tests.
-- Merge-gate eval re-recording.
+- Review the merge-gate evidence report before merge. Re-record affected scenarios after merge.
 - Post-merge session-log comparison.
 
 ## Assumptions and open points
 
-- Orientation: about 12 KB from the split plus at most about 11 KB from the renderer, minus the prose items that stay. That is roughly 10–14 % of the built file. The audit sets the final number.
+- Measured at `01a29ef8`: Claude 171,433 → 160,431 bytes, Codex 171,286 → 160,441 bytes, portable 172,634 → 161,792 bytes. Repeat the per-target measurement after integrating current `develop`.
 - Assumption: much of the 2.5M tokens read comes from re-reads after compaction. A smaller file reduces both.
 - Merge order: if the composite-operations plan lands first, the append points follow its changed Phase 1 call sites; the plans have no other ordering dependency.
 
@@ -161,6 +164,7 @@ Not relevant: no external tool prescribing its own workflow is adopted.
 - Deep review, Architecture, Critical: report items owned by other fragments. Decided by the user: the renderer covers only the delegated run's own structured items.
 - Deep review, Important: the 16.8 KB figure was overstated (corrected to at most about 11 KB); `BLOCKED-USER`/`SUSPENDED` lifecycle and partial modes (aligned with the wisdom file); field kinds, sanitizing, `schemaVersion` and byte bound added; cleanup `delete`/`prune` and their allow rules defined; two sources of truth avoided by narrowing the record. All incorporated.
 - Deep review, Notes: the renderer moved into the state helper with a format fragment; tests for `schemaVersion` and unknown events; append points listed in the audit; the latency handover changed to a build-system note; merge order stated.
+- Acceptance revision for PR #968: the maintainer chose 6% net initial-read reduction per target and full CI with contract tests for this merge. Behavioural re-recording is a post-merge follow-up.
 
 ## Open points
 
