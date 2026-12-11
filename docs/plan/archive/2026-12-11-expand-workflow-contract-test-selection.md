@@ -1,6 +1,6 @@
 # Expand workflow contract test selection
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/develop
@@ -194,3 +194,27 @@ justify it. This observation is independent of implementation readiness.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+The selector now maps the `fix` and `merge-gate` tools, two workers, seven shared fragments,
+and the native comparison script. Each non-tool path has its own exact test set. The selector
+unit file passed all 50 tests, including the independent historical file expectations and a
+rename with an absent old path. The section in the build guide records the assertion ownership.
+
+All nine expected failures reproduced on the original CI commits. Each replay matched the test
+file, title, and diagnostic. The expected failures were the only failures in their respective
+runs. The T3 runner used Node 24.22.2 and pnpm 12.5.1 with the historical lockfiles and full Git
+history. The runner verified ancestry from `6055c94` wherever the selection required it.
+
+| PR   | CI checkout                                | Selected / run | Matched failures | Admission wait | Command duration |
+| ---- | ------------------------------------------ | -------------: | ---------------: | -------------: | ---------------: |
+| #966 | `452518cd5db60227428bd74522e9d79f5a021607` |        40 / 40 |                3 |         1.42 s |         182.73 s |
+| #967 | `e811379474c0431d982e069c723e1f5bbfa1e9bf` |        48 / 47 |                5 |         1.03 s |         199.81 s |
+| #968 | `088423c039a868e4ff43ef87b23859561aecd90c` |        33 / 33 |                1 |        47.12 s |          52.56 s |
+
+`merge-gate-report.test.mjs` is absent from #967's tree. Its 47 existing selected files were all
+run. The clean-candidate focused run and GitHub CI matrix are recorded on PR #977.
+
+Two implementation review findings about report and load-set coverage and one note about rename
+coverage were addressed. The independent recheck found no remaining issues.
