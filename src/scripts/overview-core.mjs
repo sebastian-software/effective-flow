@@ -973,7 +973,8 @@ export function conceptFacts(text) {
       packages.push({ number: Number(item[1]), handoff: null });
       continue;
     }
-    const handoff = /^\s+[-*]\s+(?:Handoff|Übergabe):\s+`([^`]+)`/.exec(line);
+    const handoff =
+      /^\s+[-*]\s+(?:\*\*(?:Handoff|Übergabe):\*\*|(?:Handoff|Übergabe):)\s+`([^`]+)`/.exec(line);
     if (handoff && packages.length > 0 && packages.at(-1).handoff === null) {
       packages.at(-1).handoff = handoff[1];
     }

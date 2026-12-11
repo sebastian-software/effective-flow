@@ -2069,6 +2069,30 @@ test('collect counts only explicit package-to-concept coverage as planned', asyn
   assert.equal(data.subject.concept.unplannedPackage, 2, 'package 4 is not planned by a mention');
 });
 
+// Invariant: a bolded Handoff label of a concept roadmap is read like the plain one.
+test('concept facts accept a bold Handoff label', async () => {
+  const text = conceptText({ packages: 1 }).replace(
+    '   - Handoff: `effective-flow plan package-1`',
+    '   - **Handoff:** `effective-flow plan package-1`',
+  );
+  const root = repository({ files: { 'docs/concept/big-idea.md': text } });
+  const envelope = await executeOperation('render-html', {
+    ...cardModel(root, { subject: { kind: 'concept', path: CONCEPT_PATH } }),
+    next: {
+      primary: {
+        row: 8,
+        action: 'run-tool',
+        tool: 'plan',
+        args: { path: CONCEPT_PATH, workPackage: 1 },
+        fact: { code: 'concept-unplanned-package' },
+      },
+      alternative: null,
+    },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.match(envelope.data.html, /effective-flow plan package-1/);
+});
+
 // Invariant: an issue with exactly one linked open plan carries that plan into the seed.
 test('collect seeds an issue with its single linked plan', async () => {
   const root = repository({ files: standardFiles() });
