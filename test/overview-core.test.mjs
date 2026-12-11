@@ -870,6 +870,33 @@ test('collect and render-html require the work-tree top level; a missing base de
   assert.equal(without.checkout.base.ahead, null);
 });
 
+// Invariant: a configured base spelled `origin/<branch>` or `refs/heads/<branch>` names the same
+// base branch as the bare name: base ahead/behind are counted against `refs/remotes/origin/<branch>`
+// and a dirty checkout on the base branch adds no unplanned-changes item.
+test('collect treats origin/ and refs/heads/ base spellings like the bare base branch', async () => {
+  for (const baseBranch of ['develop', 'origin/develop', 'refs/heads/develop']) {
+    const root = repository();
+    write(root, 'extra.txt', 'more\n');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'ahead');
+    write(root, 'dirty.txt', 'untracked\n');
+    const data = await collectOk(root, { kind: 'none' }, { baseBranch });
+    const { base } = data.checkout;
+    assert.equal(base.available, true, `${baseBranch}: base available`);
+    assert.equal(base.ref, 'refs/remotes/origin/develop', `${baseBranch}: base ref`);
+    assert.equal(base.ahead, 1, `${baseBranch}: ahead`);
+    assert.equal(base.behind, 0, `${baseBranch}: behind`);
+    const spurious = data.nextStepSeed.items.filter(
+      (item) => item.local?.checkoutChanges === true && !item.plan,
+    );
+    assert.deepEqual(
+      spurious,
+      [],
+      `${baseBranch}: no unplanned-changes item for the base checkout`,
+    );
+  }
+});
+
 // Invariant: `collect` input is closed; a malformed or unknown value fails the envelope as
 // INVALID_INPUT before any path or Git access.
 test('collect rejects malformed input', async () => {
@@ -884,6 +911,9 @@ test('collect rejects malformed input', async () => {
     { ...valid, planRoot: 'relative' },
     { ...valid, baseBranch: '--upload-pack=x' },
     { ...valid, baseBranch: 'a..b' },
+    { ...valid, baseBranch: 'origin/' },
+    { ...valid, baseBranch: 'refs/heads/' },
+    { ...valid, baseBranch: 'origin/a..b' },
     { ...valid, subject: { kind: 'bogus' } },
     // Inherited object keys are no subject kind (F12).
     { ...valid, subject: { kind: 'constructor' } },

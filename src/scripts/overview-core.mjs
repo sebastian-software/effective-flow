@@ -2,6 +2,7 @@
 // one `{ ok, operation, data }` envelope (precedent: `setup-status-core.mjs`):
 //
 //   collect      { cwd, planRoot?, planDir, conceptDir, baseBranch, subject }
+//                (`baseBranch`: a safe branch name, also `origin/<branch>` or `refs/heads/<branch>`)
 //   next-step    { mode, subjectKind, items }
 //   render-html  { cwd, planDir, conceptDir, language, surface, mode, subject, stage, progress,
 //                  counts, activity, blockers, next, sources }
@@ -1431,13 +1432,20 @@ function stripHeads(branch) {
   return typeof branch === 'string' ? branch.replace(/^refs\/heads\//, '') : null;
 }
 
+// Accepts `<branch>`, `origin/<branch>` and `refs/heads/<branch>`; null for a non-string.
+function normalizeBaseBranch(value) {
+  return typeof value === 'string'
+    ? value.replace(/^refs\/heads\//, '').replace(/^origin\//, '')
+    : null;
+}
+
 // Operation `collect`: resolves the subject and gathers every local fact the overview needs.
 //
 // Input: `{ cwd, planRoot?, planDir, conceptDir, baseBranch, subject }`; `cwd` is the top level of a
 // Git work tree, `planRoot` an existing absolute directory, `planDir` and `conceptDir` repository-relative, `baseBranch` a safe
-// branch name, `subject` one of the shapes in `SUBJECT_FIELDS`. Any other key, or a malformed
-// value, throws `INVALID_INPUT`. `deps`: `runner` (required, the injected process runner), `fs`,
-// `now`.
+// branch name (also `origin/<branch>` or `refs/heads/<branch>`), `subject` one of the shapes in
+// `SUBJECT_FIELDS`. Any other key, or a malformed value, throws `INVALID_INPUT`. `deps`: `runner`
+// (required, the injected process runner), `fs`, `now`.
 //
 // Returns the `data` of the envelope: `mode` (`project` | `subject`), `subject`, `checkout`,
 // `worktrees`, `plans`, `concepts`, `markers`, `associations` and `nextStepSeed` (the `next-step`
@@ -1461,10 +1469,11 @@ export async function collectOverview(input, deps = {}) {
     input.planRoot === undefined ? cwd : requireAbsoluteDirectory(input.planRoot, 'planRoot', fs);
   const planDir = requireRelativeDir(input.planDir, 'planDir');
   const conceptDir = requireRelativeDir(input.conceptDir, 'conceptDir');
-  if (!isSafeBaseRef(input.baseBranch)) {
+  const baseBranch = normalizeBaseBranch(input.baseBranch);
+  if (!isSafeBaseRef(baseBranch)) {
     fail('INVALID_INPUT', 'baseBranch must be a safe branch name', { field: 'baseBranch' });
   }
-  const baseRef = `refs/remotes/origin/${input.baseBranch}`;
+  const baseRef = `refs/remotes/origin/${baseBranch}`;
   const subjectInput = requireSubject(input.subject);
   await requireWorkTreeTop(runner, cwd, fs);
 
@@ -1773,7 +1782,7 @@ export async function collectOverview(input, deps = {}) {
     openPlans,
     branches,
     worktrees,
-    baseBranch: input.baseBranch,
+    baseBranch,
   });
   return data;
 }
