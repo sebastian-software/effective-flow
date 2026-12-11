@@ -1,6 +1,6 @@
 ## Claude Code allow rules
 
-This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 106
+This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 108
 Claude Code allow rules into `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`, bound to this
 install's absolute path, so later runs call the helpers without a permission prompt:
 
@@ -17,7 +17,8 @@ install's absolute path, so later runs call the helpers without a permission pro
 - one for the `config-resolve` helper's `resolve` operation and one each for its read-only
   `no-ci-policy`, `conflict-validation` and `review-fix-validation` operations;
 - one per read-only `remote-tracker.mjs` operation: the forge reads, the pure local computations
-  and `thread-ledger-lookup`, never a mutation or the local write `thread-ledger-record`; the
+  and `thread-ledger-lookup`, including `pr-round-snapshot` and `merge-gate-entry-snapshot`.
+  This excludes mutations and the local write `thread-ledger-record`. The
   forge reads `pr-acceptance-sources` and `pr-wake-wait` also write their private files, bounded
   below;
 - one per read-only `conflict-validation.mjs` operation: `ci-detect`, `ci-integrity`,
@@ -99,7 +100,7 @@ Code asks once for each call.
    node <skill-root>/scripts/effective-flow-state.mjs harness allow-rules <<< '{"cwd":"<RUNTIME_STATE_ROOT>","skillRoot":"<skill-root>","mode":"preview"}'
    ```
 
-   Show `result.target` and the 106 `result.rules`, then `result.added`, `result.removed` (rules of
+   Show `result.target` and the 108 `result.rules`, then `result.added`, `result.removed` (rules of
    an install whose helper no longer exists), `result.keptOtherInstalls` as "other install, kept",
    and every `result.warnings[]` entry with its rule and message (a `helper-wildcard` warning also
    covers a path-prefix rule such as `node ~/.claude/skills/*`, and a rule that admits an excluded

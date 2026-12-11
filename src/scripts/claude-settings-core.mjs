@@ -214,6 +214,8 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-acceptance-verdicts',
   'pr-merged-plan-evidence',
   'pr-issue-references',
+  'pr-round-snapshot',
+  'merge-gate-entry-snapshot',
   'pr-comments-read',
   'pr-reviews-read',
   'pr-list',

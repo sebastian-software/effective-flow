@@ -456,7 +456,7 @@ First review the available skills and include `effective-delivery` per skill dis
 skill-discovery
 ```
 
-This phase consists of up to four independent streams (2a-2c, plus 2d in explicit pull-request mode) that must all be started simultaneously — no stream waits for another. Write each stream's outputs to the wisdom file.
+Start up to four independent streams (2a-2c, plus 2d in explicit pull-request mode) simultaneously. Batch `select` for their ready parallel spawns per "Executable model selection". Write each stream's outputs to the wisdom file.
 
 #### Phase 2a: Design-decision collection (parallel per source)
 

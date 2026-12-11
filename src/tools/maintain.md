@@ -167,7 +167,7 @@ worktree-record-obligation
 
 ### Phase 2: Baseline
 
-Start in parallel with the verified execution-location receipt:
+Start in parallel with the verified execution-location receipt and a batched `select` per "Executable model selection":
 
 1. `{{AGENT:code-validator}}` – type checking, lint, build status.
    <!-- spawn-site:maintain/baseline-checks -->

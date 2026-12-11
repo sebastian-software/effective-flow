@@ -84,6 +84,8 @@ Points 1–4 and 6–9 govern prompt text under `src/` and this file; point 5 go
 3. **Put rare edge cases behind a ` ```lazy-include ` at their decision point,** only where "Progressive disclosure beyond the router" allows it.
 4. **Prefer one precise sentence to its history;** a reason that constrains the next edit is not history.
 5. **A test that reads source prose names the invariant it protects.**
+6. **Round trips:** Group a step's fixed sequence of helper reads in one named composite operation, preserving read order, capability gates and each caller's failure handling.
+7. **Run-constant values:** Select once per ordinary spawn wave and use the per-spawn envelopes verbatim in the same turn. Single spawns, retries, tier moves and panel members use individual selections.
 
 <!-- Latency principles retain the slot numbers assigned in the build-system guide. -->
 
