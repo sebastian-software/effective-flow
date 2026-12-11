@@ -533,26 +533,28 @@ test('a provider command hitting a Forgejo slice bound returns a cursor', async 
   assert.equal(envelope.data.result.cursor.deadlineMs, WALL_START + 20 * MINUTE);
 });
 
-test('repeated early GitHub pending exits wait one poll interval before each resume', async () => {
+test('early GitHub pending exits retry within one slice and keep the original deadline', async () => {
   const fixture = checksWaitFixture(CHECKS_WAIT_REPOSITORIES[0]);
-  const runner = async () => ({
-    status: 8,
-    stdout: '[{"name":"unit","bucket":"pending"}]',
-  });
-  let cursor;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const envelope = await fixture.run(
-      { sliceMinutes: 1, timeoutMs: 2 * MINUTE, cursor },
-      {},
-      { runner, wallClock: () => WALL_START + fixture.elapsed() },
-    );
-    assert.equal(envelope.ok, true);
-    assert.equal(envelope.data.result.resume, true);
-    assert.equal(envelope.data.result.timedOut, false);
-    assert.equal(fixture.elapsed(), attempt * 30_000);
-    cursor = envelope.data.result.cursor;
-    assert.equal(cursor.deadlineMs, WALL_START + 2 * MINUTE);
-  }
+  const watchStarts = [];
+  const runner = async (call) => {
+    if (call.args.includes('--watch')) watchStarts.push(fixture.elapsed());
+    return { status: 8, stdout: '[{"name":"unit","bucket":"pending"}]' };
+  };
+  const options = { runner, wallClock: () => WALL_START + fixture.elapsed() };
+  const first = await fixture.run({ sliceMinutes: 1, timeoutMs: 2 * MINUTE }, {}, options);
+  assert.equal(first.ok, true);
+  assert.equal(first.data.result.resume, true);
+  assert.equal(first.data.result.timedOut, false);
+  assert.equal(fixture.elapsed(), MINUTE);
+  assert.deepEqual(watchStarts, [0, 30_000]);
+  const { cursor } = first.data.result;
+  assert.equal(cursor.deadlineMs, WALL_START + 2 * MINUTE);
+  const final = await fixture.run({ sliceMinutes: 1, cursor }, {}, options);
+  assert.equal(final.ok, true);
+  assert.equal(final.data.result.timedOut, true);
+  assert.equal(final.data.result.resume, undefined);
+  assert.equal(fixture.elapsed(), 2 * MINUTE);
+  assert.deepEqual(watchStarts, [0, 30_000, MINUTE, MINUTE + 30_000]);
 });
 
 test('a signaled GitHub watch or JSON read fails even when stdout contains checks', async () => {

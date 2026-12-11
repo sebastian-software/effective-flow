@@ -5894,57 +5894,60 @@ async function executeSlicedGithubChecksWait(input, repository, runner, options)
   // the slice or the overall wait.
   const readReserve = Math.min(5000, Math.ceil(Math.max(0, deadline - started) / 5));
   const watchDeadline = deadline - readReserve;
-  if (now() < watchDeadline) {
-    const watchPlan = buildGithubCommandPlan(
-      'pr-checks-wait',
-      input,
-      repository,
-      Math.ceil(watchDeadline - started),
-    );
-    try {
-      await runChecked(
-        boundedWaitRunner(runner, watchDeadline, now, state),
-        watchPlan,
-        'pr-checks-watch',
-        { slicedWait: true },
+  const watchRunner = boundedWaitRunner(runner, watchDeadline, now, state);
+  const readRunner = boundedWaitRunner(runner, deadline, now, state);
+  const readPlan = buildChecksReadPlan(input, repository);
+  let snapshot;
+  let cutoff;
+  while (now() < deadline) {
+    const attemptStarted = now();
+    if (attemptStarted < watchDeadline) {
+      const watchPlan = buildGithubCommandPlan(
+        'pr-checks-wait',
+        input,
+        repository,
+        Math.ceil(watchDeadline - attemptStarted),
       );
+      try {
+        await runChecked(watchRunner, watchPlan, 'pr-checks-watch', { slicedWait: true });
+      } catch (error) {
+        if (error?.code !== 'WAIT_DEADLINE') throw error;
+      }
+    }
+
+    let read;
+    let readCompleted = false;
+    try {
+      read = await runChecked(readRunner, readPlan, 'pr-checks-wait', { slicedWait: true });
+      readCompleted = true;
     } catch (error) {
       if (error?.code !== 'WAIT_DEADLINE') throw error;
+      cutoff = error.waitCutoff;
+      if (isJsonArrayPayload(error.waitResult?.stdout)) read = error.waitResult;
     }
+    if (read !== undefined) {
+      const { raw } = parseCommandOutput(read, readPlan, 'pr-checks-wait');
+      snapshot = normalizeRemoteData('pr-checks-wait', raw, repository, input, {
+        requiredChecksDefined: read.requiredChecksDefined,
+      });
+      if (readCompleted && read.pending !== true && snapshot.complete && now() < deadline) {
+        if (state.forcedKill) snapshot.forcedKill = true;
+        return { result: snapshot, commands: state.commands };
+      }
+    }
+
+    // Early pending is internal to the helper. Apply the provider cadence without making
+    // the caller resume before the monotonic slice ends.
+    if (cutoff >= deadline) break;
+    const delay = Math.min(deadline, attemptStarted + settings.intervalSeconds * 1000) - now();
+    if (delay > 0) await sleeper(delay);
   }
 
-  const readPlan = buildChecksReadPlan(input, repository);
-  let read;
-  let cutoff;
-  let readCompleted = false;
-  try {
-    read = await runChecked(
-      boundedWaitRunner(runner, deadline, now, state),
-      readPlan,
-      'pr-checks-wait',
-      { slicedWait: true },
-    );
-    readCompleted = true;
-  } catch (error) {
-    if (error?.code !== 'WAIT_DEADLINE') throw error;
-    cutoff = error.waitCutoff;
-    if (isJsonArrayPayload(error.waitResult?.stdout)) read = error.waitResult;
-  }
-  const { raw } = read === undefined ? {} : parseCommandOutput(read, readPlan, 'pr-checks-wait');
-  const metadata = {
-    forcedKill: state.forcedKill,
-    requiredChecksDefined: read?.requiredChecksDefined,
-  };
-  const result = normalizeRemoteData('pr-checks-wait', raw, repository, input, metadata);
-  if (readCompleted && read.pending !== true && result.complete && now() < deadline) {
-    return { result, commands: state.commands };
-  }
-
-  // If gh returns pending early, keep successive watch attempts at least one poll interval apart.
-  const delay = Math.min(deadline, started + settings.intervalSeconds * 1000) - now();
-  if (cutoff === undefined && delay > 0) await sleeper(delay);
-  Object.assign(result, boundOutcome(cutoff), { complete: false });
-  return { result, commands: state.commands };
+  const outcome = boundOutcome(cutoff);
+  if (snapshot === undefined) return checksWaitResult(input, repository, state, undefined, outcome);
+  Object.assign(snapshot, outcome, { complete: false });
+  if (state.forcedKill) snapshot.forcedKill = true;
+  return { result: snapshot, commands: state.commands };
 }
 
 // ---------------------------------------------------------------------------------------------
