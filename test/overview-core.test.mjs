@@ -2051,3 +2051,20 @@ test('the overview CLI runs collect through the injected runner', async () => {
   );
   assert.deepEqual(envelope.data.plans, direct.plans);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Review corrections: package relationships, bold handoffs, linked plans, ambiguity, path grammar
+
+// Invariant: a work package counts as planned only through an explicit coverage statement that names
+// the concept, ignoring case; a dependency or follow-up mention never does.
+test('collect counts only explicit package-to-concept coverage as planned', async () => {
+  const files = {
+    'docs/concept/big-idea.md': conceptText({ packages: 4 }),
+    'docs/plan/2026-12-01-first.md': `${planText({ title: 'First' })}\nThis plan implements work package 1 of docs/concept/big-idea.md.\n`,
+    'docs/plan/2026-12-02-second.md': `${planText({ title: 'Second' })}\nThis plan covers WORK PACKAGE 3 of the concept\ndocs/concept/big-idea.md.\n\nWork package 4 keeps only the memory part, after work package 2 of big-idea.md.\n`,
+  };
+  const root = repository({ files });
+  const data = await collectOk(root, { kind: 'concept', reference: 'big-idea' });
+  assert.equal(data.subject.concept.plannedPackages, 2);
+  assert.equal(data.subject.concept.unplannedPackage, 2, 'package 4 is not planned by a mention');
+});

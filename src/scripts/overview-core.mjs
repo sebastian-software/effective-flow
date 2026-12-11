@@ -977,14 +977,36 @@ export function conceptFacts(text) {
   return { title, status, packages };
 }
 
-// The work-package numbers of `conceptName` that some plan (top level or archive) names.
+// Words that make a sentence a dependency or follow-up mention rather than a statement of what the
+// plan itself covers: "Work package 4 keeps only ...", "after work package 2", "depends on ...".
+const PACKAGE_DEPENDENCY_WORDS =
+  /\b(?:keeps?|kept|later|earlier|after|before|follow(?:s|ed|-up|ups)?|depend(?:s|ing|ent|encies)?|prerequisites?|builds? on|blocked|blocks?|remaining|requires?|until|unless|without|not|never|defers?|deferred|separate|gates?|nach|vor|später|abhängig|voraussetzung|ohne|nicht)\b/i;
+// Verbs that state the plan's own coverage of a work package.
+const PACKAGE_COVERAGE_WORDS =
+  /\b(?:implements?|delivers?|covers?|realizes?|realises?|addresses|executes|scope[sd]?|setzt|liefert|deckt|behandelt|realisiert|umsetzt)\b/i;
+const PACKAGE_MENTION = /(?:work packages?|Arbeitspakete?)\s+(\d+)\b/gi;
+
+// The work-package numbers of `conceptName` that some plan (top level or archive) names. Only an
+// explicit relationship counts: a sentence that names the concept file and a work package, states
+// the plan's coverage (a coverage verb ahead of the mention, or the mention opening the sentence)
+// and carries no dependency or follow-up wording. Matching ignores case.
 function plannedPackages(conceptName, planFiles, fs) {
   const planned = new Set();
   for (const file of planFiles) {
     const text = readPlanText(file, fs);
     if (text === null || !text.includes(conceptName)) continue;
-    for (const match of text.matchAll(/(?:Work package|Arbeitspaket)\s+(\d+)\b/g)) {
-      planned.add(Number(match[1]));
+    for (const paragraph of text.split(/\r?\n\s*\r?\n/)) {
+      if (!paragraph.includes(conceptName)) continue;
+      for (const sentence of paragraph.split(/(?<=[.!?:;])\s+(?=[A-ZÄÖÜ"(`])/)) {
+        if (!sentence.includes(conceptName)) continue;
+        // The concept's own file name carries no dependency wording.
+        const wording = sentence.split(conceptName).join(' ');
+        if (PACKAGE_DEPENDENCY_WORDS.test(wording)) continue;
+        for (const match of wording.matchAll(PACKAGE_MENTION)) {
+          const before = wording.slice(0, match.index).trim();
+          if (before === '' || PACKAGE_COVERAGE_WORDS.test(before)) planned.add(Number(match[1]));
+        }
+      }
     }
   }
   return planned;
