@@ -21,6 +21,8 @@
 //   ("Unresolved base move") between the derived prose and the marker. With `allowNewerBase`, a
 //   tip that moved past `expectedBaseOid` publishes on that assessed base after the further-range
 //   stops, extends or adds the flag, and reports `furtherBaseMove` (null on an unmoved tip).
+//   An opened publication also reports `approvalDigest`, the intent-approval digest of the
+//   committed plan bytes (`plan-approval-core.mjs`), so a confirmation can name it with `commitOid`.
 //
 // Model judgment stays outside: callers pass the plan file, the run state and the `languageGit` /
 // `languageForge` values, never forge text. `publish` and `complete-branch` derive the title, the
@@ -49,6 +51,7 @@ import {
   inspectPlanPrMarker,
 } from './remote-tracker-core.mjs';
 import { assertPublishable } from './remote-tracker-shared-core.mjs';
+import { approvalViewFromText } from './plan-approval-core.mjs';
 import {
   MAX_PLAN_BYTES,
   planForgeFields,
@@ -2828,11 +2831,19 @@ async function publishOperation(input, context) {
     baseOid,
     commitOid,
     blobOid,
+    approvalDigest: publishedApprovalDigest(committedBytes),
     planFile: planPath,
     pullRequest,
     ignoredPullRequests,
     ...further,
   };
+}
+
+// The intent-approval digest of the published plan bytes (`shared/plan-approval.md`), or null when
+// the plan carries no single approval view. A person approves exactly this digest at the reported
+// commit; the value is published evidence for that confirmation, never an approval itself.
+function publishedApprovalDigest(bytes) {
+  return approvalViewFromText(decodePlanBytes(bytes), { kind: 'plan' }).digest;
 }
 
 function commitMessageOf(raw) {

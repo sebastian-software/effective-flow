@@ -2193,7 +2193,9 @@ test('the plan-lint placeholder guard fails on a drifted placeholder table', () 
   );
   assert.throws(
     () => assertPlanPlaceholderProjection(planPlaceholderRows(extra), { context: 'drifted' }),
-    /^Error: plan-lint projection: placeholder table has 13 rows; expected 12 \(unexpected row "Extra"\)/,
+    new RegExp(
+      `^Error: plan-lint projection: placeholder table has ${PLAN_PLACEHOLDERS.length + 1} rows; expected ${PLAN_PLACEHOLDERS.length} \\(unexpected row "Extra"\\)`,
+    ),
   );
 });
 

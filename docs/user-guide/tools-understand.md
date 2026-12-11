@@ -206,6 +206,34 @@ would change the `**Recommended workflow:**` value, `plan` reports the new class
 for explicit confirmation before rewriting the field — never a silent flip, since `apply` and
 `open-plans` both route on it.
 
+### Intent approval
+
+A plan leads with a short `## Approval view` (German `## Freigabeansicht`) of at most 40 lines: the
+intent, the affected requirement IDs when the plan has any, non-goals, decisions and risks. At the end of an interactive
+`plan` or `review <plan>` run you can approve exactly that view. The approval is separate from the
+agent review result, is never written into the plan, and is shown as one line,
+`Intent approval: <state> (<source>, <digest prefix>)`, with the state `approved`, `absent`,
+`stale`, `invalid` or `blocked`. A view over its budget cannot be offered
+(`approval-view-over-budget`); narrow or split the plan. Formatting-only changes and edits outside
+the view keep the approval; a changed view needs a new one.
+
+Two kinds of evidence count. An interactive confirmation writes a receipt on your machine only
+from the top-level session; a delegated or unattended run gets `RECEIPT_WRITE_FORBIDDEN`. On the
+plan's pull request, you comment `approve-intent <digest> <commit>` (withdraw with
+`withdraw-intent <digest>`), which a separate runner can verify without your receipt. When a plan
+pull request exists, the run prints that exact line, with the full digest and the publication
+commit, for you to post; it never posts it. GitHub accepts the comment, or a native approving
+review of that commit, from a human account with write access, and the comment must be unedited.
+Forgejo accepts only an unedited self-confirmation by the runner's own login as weaker evidence,
+and anything else is `forge-approval-unsupported`. A withdrawal on the pull request also revokes
+your local receipt, and a later comment of yours that was edited blocks it until you confirm
+again. With a plan pull request, a forge read that fails, for example on Forgejo without the
+`tea api` transport or with an unauthenticated `gh`, blocks even a valid local receipt: the
+receipt never stands in for an unread forge.
+Effective Flow never posts that syntax for you. An agent that calls a forge CLI directly with your
+credential is outside this protection. Rationale:
+[Human intent approval](../adr/human-intent-approval.md).
+
 ### Publishing the plan as a draft pull request
 
 When `delivery.completion` is `pr` or `null`, `plan` can publish the finished plan as a **draft pull

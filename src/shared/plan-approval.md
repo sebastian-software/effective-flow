@@ -1,0 +1,127 @@
+## Plan intent approval
+
+A person's approval is a recorded decision bound to the artifact's approval view (`plan-contract`,
+"Approval view"), separate from the agent review result: `**Result:** Approved` never counts as a
+person's approval, and an approval never changes it. Nothing records the approval in the artifact.
+The evidence is an interactive receipt in trusted runtime state or an authenticated event on the
+plan pull request, and only the helper's `verify` decides it; the printed line, agent text and any
+user-visible approval wording are informational.
+
+All three operations, `view`, `receipt-write` and `verify`, take one JSON object on standard input:
+
+```sh
+node <skill-root>/scripts/plan-approval.mjs verify <<< '{"cwd":"<checkout>","kind":"plan","artifactDir":"docs/plan","file":"docs/plan/2026-12-08-demo.md","runtimeRoot":"<RUNTIME_STATE_ROOT>","pullRequest":12}'
+```
+
+Common keys: `cwd` the checkout holding the artifact, `kind` `plan` (or `concept`), `artifactDir`
+the configured `plan.dir`, `file` the artifact's repository-relative path, `runtimeRoot` set to
+`RUNTIME_STATE_ROOT` for `receipt-write` and `verify`, and `hiddenMode: true` in hidden mode, which
+admits no `pullRequest`. A nonzero exit, an unparsable envelope or `ok: false` is reported with its
+error code, `UNSAFE_TARGET` for an unsafe runtime root included; never compute a digest or decision
+by hand.
+
+Before the offer, resolve `RUNTIME_STATE_ROOT`, unless the run already holds it, as the path of the
+first record of `git worktree list --porcelain` run from the checkout (`worktree-integration`).
+
+The plan pull request and its commit have one source: the pull request this run's publication
+reported, with the head OID that publication verified; otherwise one call of `remote-tracker.mjs`,
+the same lookup `plan-publication` "Discovery and verification" runs, with the plan file's
+repository-relative path spelled out:
+
+```sh
+node <skill-root>/scripts/remote-tracker.mjs pr-list <<< '{"cwd":"<RUNTIME_STATE_ROOT>","state":"open","planPath":"docs/plan/2026-12-08-demo.md"}'
+```
+
+Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out
+literally: no shell variable, no pipe, no trailing command, no compound command, and every `'`
+inside the JSON, untrusted text included, spelled as `'\''`. Take only an item whose
+`sameRepository` is `true`, and its commit from
+`git -C <RUNTIME_STATE_ROOT> ls-remote origin refs/pull/<number>/head`. Without such an item,
+`verify` omits `pullRequest`, its line is receipt-only, and step 5 is skipped; an `ls-remote` with
+a nonzero exit or no output yields no commit, so step 5 is skipped with that reason reported.
+
+The offer writes only the receipt and the pull request's head objects that `verify` and step 5
+fetch into the object store; a calling tool's scope boundary admits exactly this state.
+
+### Offer
+
+The offer runs only in an interactive run of the top-level session: in `plan` Phase 7 and in the
+plan-file branch of `review <plan>`, after the final write. `plan-review` never offers it. A
+delegated or non-interactive run never asks, never writes a receipt and treats no answer as
+approval.
+
+1. Run `view`. When `offer` is `blocked`, print its `blocker` and skip the confirmation:
+   `approval-view-missing` asks for the leading view to be added, `approval-view-ambiguous` for
+   exactly one `## Approval view` section to be kept, `approval-view-over-budget` states that the
+   plan must be narrowed or split, and `approval-view-invalid-character` asks for the reserved
+   private-use characters U+E000 and U+E001 to be removed. Otherwise show `viewText` verbatim.
+2. Ask once per view digest whether the person approves this view, naming the digest prefix; a
+   digest already asked in this run is not asked again.
+
+```ask
+header: Approval
+question: Approve the intent shown in this approval view (digest <digestPrefix>)?
+options:
+  - label: Approve
+    description: Record the approval of exactly this view on this machine
+  - label: Not now
+    description: Leave the plan unapproved; approve later or on the plan pull request
+```
+
+3. On `Approve`, run `receipt-write` with `runState: "interactive"`, `invocation: "top-level"` and
+   `confirmedDigest` the full `digest` from step 1. Its refusals: `RECEIPT_WRITE_FORBIDDEN`
+   (`reason: receipt-write-forbidden`) for any other caller, `APPROVAL_NOT_OFFERABLE` when the view
+   became blocked, and `DIGEST_MISMATCH` when the view changed since step 1: run `view` again and
+   treat the new digest as step 2 does. The receipt holds only kind, repository, artifact ID,
+   digest, serialization version, time and source. The run-state guard is cooperative, stated by
+   the caller, and no security boundary.
+4. Run `verify` (with `pullRequest` when a plan pull request exists) and print its `line`,
+   `Intent approval: <state> (<source>, <digest prefix>)`, as the run's only approval line, never a
+   plan field.
+5. When a plan pull request and its commit exist, fetch its head objects with
+   `git -C <RUNTIME_STATE_ROOT> fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules origin refs/pull/<number>/head`, then compare
+   `git -C <RUNTIME_STATE_ROOT> rev-parse --verify --quiet <commitOid>:<file>` with
+   `git -C <cwd> hash-object -- <file>`. Only when they are equal, print the literal line
+   `approve-intent <digest> <commitOid>` for the person to post there themselves, with the full
+   `digest` from `view`. A failed fetch or `rev-parse` reports that the commit is not available
+   locally; a difference reports that the pull request is behind the local plan. Whole-file
+   equality is deliberately stricter than the view digest. This shows the line; it never posts it.
+
+### Forge confirmation
+
+On a published plan's pull request the maintainer confirms with a comment whose whole body is one
+line, `approve-intent <digest> <commit>`: the full digest and a commit of that pull request whose
+plan carries this view. `withdraw-intent <digest>` withdraws it. A runner verifies the confirmation
+without a local receipt:
+
+- **GitHub:** an approval comment or a native approving review of such a commit, by a human
+  account with current write permission; a comment must carry provider evidence that it was never
+  edited.
+- **Forgejo:** only a self-confirmation comment by the runner's own proven login whose raw record
+  shows `updated_at` equal to `created_at`. This is weaker evidence: the decision names it in
+  `sourceDetail: raw-timestamps` and the line reads `(approval-comment: raw-timestamps, …)`. A
+  comment by another author and any native review return `forge-approval-unsupported`.
+
+Effective Flow never writes approval or withdrawal syntax: every remote-tracker write refuses it
+with `INVALID_PAYLOAD` (`reason: approval-syntax`), an update of a comment that carries it is
+refused (`reason: approval-comment-update`), and a run never asks an agent to post it or offers to
+post it for the person. An agent that calls a forge CLI directly with the maintainer's credential
+is outside this protection.
+
+### Decision
+
+`verify` returns `{ state, kind, repository, artifactId, digest, source, sourceDetail?, blocker? }`:
+`approved`, `absent`, `stale` (valid evidence for an earlier view), `invalid`, or `blocked`
+(evidence that could not be read or is missing). With a pull request the forge is always read: a
+read failure is `blocked` and never falls back to a receipt, an exceeded read bound is
+`forge-evidence-bound-exceeded`, and a withdrawal of the current digest not older than an approved
+receipt, by a human with write permission (GitHub) or the runner's login (Forgejo), revokes it,
+and one whose author class or permission cannot be read blocks it; beside a pull request that is
+not verifiably this plan's (`pull-request-not-plan`, `repository-mismatch`, `pull-request-untrusted`,
+or `pull-request-trust-unavailable` when its author's permission cannot be read) the receipt never
+approves. A
+forge approval is revoked by a later withdrawal of its author and `blocked`
+(`approval-withdrawal-unverifiable`) while that author has a later comment that was edited or
+states no edit evidence. Deleting the receipt revokes it; a runtime root that cannot be resolved
+leaves it unavailable (`receipt-unavailable`). In hidden mode only the receipt is admitted.
+Technical edits outside the view keep the digest; a changed view needs a new approval.

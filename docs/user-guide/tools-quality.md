@@ -159,7 +159,8 @@ suitable to deeply cross-check an existing plan before implementation.
   entire code
 - `/effective-flow review <area>` – reviews only the described area
 - `/effective-flow review <plan file>` – starts the deeper interactive
-  plan review for that plan file instead
+  plan review for that plan file instead, and an interactive run ends with the
+  [intent-approval offer](tools-understand.md#intent-approval)
 - `/effective-flow review <concept file>` – starts the deep concept review for that concept file
   instead: it elaborates the concept, clarifies decisions, and records the first work packages. An
   argument that matches both a plan and a concept is not guessed; the tool asks.

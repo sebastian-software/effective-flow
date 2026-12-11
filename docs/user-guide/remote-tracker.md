@@ -484,8 +484,9 @@ unaffected: it is a paginated REST read available on every `gh` 2.x line. `issue
 unaffected by that floor, though it is a **mutation** rather than a read: it maps to a `gh api` PATCH
 of the issue resource, which every `gh` 2.x line serves, so it is always available on GitHub.
 
-**Forgejo** supports `pr-status-read`, `pr-checks-wait`, `pr-reviews-read`, `pr-merge`, `viewer-read`, and
-`issue-close` when the probed `tea api --include` transport is available. Because `tea` has no
+**Forgejo** supports `pr-status-read`, `pr-checks-wait`, `pr-reviews-read`, `pr-merge`, `viewer-read`,
+`issue-close`, and the plan read `pr-approval-evidence-read` when the probed `tea api --include`
+transport is available. Because `tea` has no
 native checks watch, the helper polls bounded status reads internally. Of the other operations
 `merge-gate` and `iterate` use, `review-create` stays unsupported on every `tea`-backed forge, and
 `review-thread-reply` and `review-thread-resolve` are supported only where the instance declares
@@ -775,6 +776,22 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
   answered with, which is that same unobservable outcome with a status line in front of it.
 
 ## Plan pull-request operations
+
+`plan` and `review <plan>` read a person's confirmation of a published plan through one read
+operation (see [Intent approval](tools-understand.md#intent-approval)):
+
+| Operation                   | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-approval-evidence-read` | `prApprovalEvidenceRead` | A read. Returns the comments whose whole body is an `approve-intent` or `withdraw-intent` command, the ids and authors of comments that were edited or state no edit evidence (never their bodies), the pull request's commits, its native reviews and the current permission of each decisive command author. GitHub supplies provider edit history over GraphQL; Forgejo supplies only raw creation and update times over `tea api --include`, so only an unedited self-confirmation by the runner's own login verifies there |
+
+A read pages at most ten pages per list and checks at most twenty author permissions, counting
+only authors of commands and approving reviews that name a commit of the pull request and
+withdrawal authors; on Forgejo only the runner's own login is read. Past either bound it fails with
+`reason: evidence-bound-exceeded`. On GitHub anyone who can comment can post such commands, so more
+than twenty outside authors block the verification of a plan; that denies an approval, never
+grants one. Every write operation refuses text
+that carries the approval syntax, and `issue-comment-update` refuses to rewrite a comment that
+carries it.
 
 ## Issue Buddy and repository visibility
 

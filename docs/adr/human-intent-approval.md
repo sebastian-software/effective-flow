@@ -1,0 +1,108 @@
+# Human intent approval
+
+**Status:** Active
+
+## Context
+
+The agent plan review ends in `**Result:** Approved`, a verdict the review agent writes into the
+plan. A person's approval of what a plan intends to change is a different decision: it must stay
+short enough to confirm in one look, it must be checkable on a machine other than the one that
+confirmed it, and it must survive technical edits that do not change the intent. Work package 1 of
+[Living system state and lightweight approval](../concept/2026-12-08-living-system-state-and-lightweight-approval.md)
+adds it. Any record of it written into the plan would let an agent forge it, and the forge
+identity an unattended runner holds is often the maintainer's own credential, which an agent can
+use to post text that looks like a confirmation.
+
+## Decision
+
+**A person's approval is a separate state, bound to the approval view and independent of the agent
+review result.** `**Result:** Approved` never counts as a person's approval, and an approval never
+changes the review result. The approval is never written into the tracked plan. `plan` and
+`review <plan>` print one line, `Intent approval: <state> (<source>, <digest prefix>)`, derived from
+the verifier's decision; no plan heading or field repeats it.
+
+**The approval view and its digest.** A plan leads with an `## Approval view` of at most 40 lines,
+delta summaries included. A longer view blocks the offer with `approval-view-over-budget`; the plan
+is narrowed or split, and the full delta stays inspectable. The digest covers one canonical,
+versioned serialization of the view and an opaque, versioned normative payload, which is
+explicitly empty before work package 8 extends it with scenarios and preconditions. Before hashing,
+the serialization normalizes every spelling the repository formatter chooses between without a
+change of meaning: line endings, trailing whitespace, rewrapped lines, whitespace runs outside code
+spans, table padding and outer pipes, bullet markers, ordered renumbering after the start number,
+underscore and asterisk emphasis outside code spans and URLs, thematic breaks, link destination
+padding and title quotes, and fence delimiters. What the formatter keeps, such as hard breaks, list
+start numbers and code-span spacing, stays meaning. Formatting an unchanged view keeps its digest. Edits outside the view and the payload never change it; a changed view needs a new
+approval.
+
+**One decision for every consumer.** `plan-approval.mjs` (operations `view`, `receipt-write`,
+`verify`) returns `{ state, kind, repository, artifactId, digest, source, sourceDetail?, blocker? }`
+with `state` one of `approved`, `absent`, `stale` (valid evidence for an earlier view), `invalid`
+and `blocked`, and `source` one of `receipt`, `native-review` and `approval-comment`, or null when
+no single evidence item decides. `sourceDetail` names
+weaker evidence, today only Forgejo's `raw-timestamps`. The helper takes
+`kind: plan | concept`. Callers verify the underlying evidence; the printed line, agent text and
+user-visible approval wording decide nothing. A forge read failure is `blocked` and never falls
+back to another machine's receipt, and in hidden mode, which has no pull request, only the receipt
+is admitted.
+
+**Two evidence routes.**
+
+- **Local receipt.** Only an interactive run of the top-level session writes it, after an `ask`
+  confirmation naming the digest. Any other call fails with `RECEIPT_WRITE_FORBIDDEN`
+  (`reason: receipt-write-forbidden`). The receipt
+  lives in trusted runtime state and holds only kind, repository, artifact ID, digest,
+  serialization version, time and source; it holds no forge token, environment or profile data.
+  Deleting it revokes the approval. With a pull request the forge is read as well: a withdrawal of
+  the current digest that is not older than the receipt, by a human with write permission on GitHub
+  or by the runner's own login on Forgejo, revokes the receipt; one whose author class or
+  permission cannot be read blocks it. A forge read failure, and a pull request that is not
+  verifiably this plan's (another plan, another repository, an untrusted author, or an author whose
+  permission cannot be read), block or invalidate it rather than letting the receipt stand in for
+  an unread forge.
+- **Forge confirmation on the plan pull request.** A comment whose whole body is
+  `approve-intent <64-hex digest> <commit>` confirms, `withdraw-intent <digest>` withdraws, and a
+  later withdrawal by the same author revokes. An edit can remove a withdrawal, so a later comment
+  of the approval author that was edited or states no edit evidence blocks the approval
+  (`approval-withdrawal-unverifiable`), and Effective Flow's own write path refuses to update a
+  comment that carries the syntax. The commit must belong to the verified pull
+  request and carry the plan with that digest; a commit gone after a force push is `invalid`. The
+  read operation `pr-approval-evidence-read` supplies the evidence.
+  - **GitHub:** a GraphQL read carries `lastEditedAt`, `includesCreatedEdit` and the author type.
+    The approver is a human account with current write permission, and the comment is unedited. An
+    approving native review of the commit is admitted likewise.
+  - **Forgejo:** its reads show neither edit history nor another user's write permission. The only
+    admitted evidence is a self-confirmation comment by the runner's own proven login whose raw
+    record shows `updated_at` equal to `created_at`. The decision names this weaker evidence in its
+    source detail (`raw-timestamps`). A comment by any other author, and any native review, return
+    `forge-approval-unsupported`.
+  - Absent author or edit evidence is rejected, never inferred from a creation timestamp.
+
+**Agent-posted approvals are blocked at the write path.** Every remote-tracker write operation
+rejects outgoing text that carries the approval or withdrawal syntax, reusing the outbound text
+check, and the verifier never admits a comment written through Effective Flow's write path. A run
+never asks an agent to post the syntax or offers to post it for the person.
+
+## Consequences
+
+- **Documented limit.** An agent that calls a forge CLI directly with the maintainer's credential
+  bypasses the write-path block and can post an authenticated, unedited confirmation that every
+  check accepts. The protection covers Effective Flow's own write path only; the `plan-approval`
+  fragment states the limit.
+- **Cooperative receipt guard.** The receipt-write guard reads the run state and invocation the
+  caller supplies. It keeps a cooperating workflow from writing a receipt outside an interactive
+  top-level run; it is no security boundary, because any process that can run the helper can state
+  both values, just as it can call a forge CLI directly.
+- **Weaker Forgejo evidence.** Forgejo confirmation proves less than GitHub's, and only the
+  solo maintainer's own confirmation verifies there.
+- **Outsider bound on GitHub.** Anyone who can comment on the pull request can post approval
+  commands naming its commits; past twenty distinct such authors the evidence read stops at its
+  permission bound and the decision is `blocked` (`forge-evidence-bound-exceeded`). This denies
+  verification, never grants it, and the local receipt and a later run remain.
+- **Interface for later packages.** Packages 2, 3, 4 and 8 build on the decision shape. `stale`
+  maps to a voided approval in package 4, and the empty `preOffer` check list is where package 8
+  adds its delta-precondition check. Package 8 extends the canonical payload through the same
+  serializer and updates the golden vectors before it ships.
+- **Cost.** The view is a second statement of intent that the deep plan review keeps in agreement
+  with the body; a gap is an Important finding. The rules load lazily from
+  `src/shared/plan-approval.md` in `plan` Phase 7 and the plan-file branch of `review`, so the
+  eager core of neither tool grows beyond its `contextBudget` headroom.

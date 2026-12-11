@@ -214,6 +214,7 @@ const FIXTURES = {
   'pr-issue-references': { number: 1 },
   'pr-comments-read': { number: 1 },
   'pr-reviews-read': { number: 1 },
+  'pr-approval-evidence-read': { number: 1 },
   'pr-list': {},
   'pr-status-read': { number: 1 },
   'pr-required-policy-read': { number: 1, headSha: SHA, baseRef: 'develop' },

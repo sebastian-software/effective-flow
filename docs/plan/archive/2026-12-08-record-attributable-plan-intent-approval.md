@@ -1,6 +1,6 @@
 # Record attributable plan intent approval
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/2.0-integration
@@ -124,3 +124,81 @@ Deep plan review (2026-12-10) checked the plan against the merged concept, packa
 ## Open points
 
 - No open points.
+
+## Build completion
+
+### Requirement
+
+Make human approval short and verifiable on the confirming machine and on a separate runner, while keeping technical edits possible (work package 1 of the 2.0 concept). Implemented on `effective-flow/plans-2-0-integration` against `origin/effective-flow/2.0-integration` at `7138ed5e`.
+
+### Architecture decisions
+
+- A new CLI/core pair, `plan-approval.mjs` and `plan-approval-core.mjs`, has three operations:
+  - `view`: the 40-line view, its canonical text and its digest.
+  - `receipt-write`: writes a receipt, only for `runState: interactive` from the top-level session; any other caller gets `RECEIPT_WRITE_FORBIDDEN` with reason `receipt-write-forbidden`.
+  - `verify`: returns the shared decision `{ state, kind, repository, artifactId, digest, source, sourceDetail?, blocker? }`.
+- The forge confirmation is a comment whose whole body is one line, `approve-intent <digest> <commit>`, or `withdraw-intent <digest>`. Every remote-tracker write refuses that syntax. The refusal is strictly broader than the parser, covering Unicode whitespace, zero-width characters and every line break. Rewriting a comment that carries the syntax is also refused.
+- On GitHub, the new read `pr-approval-evidence-read` carries edit history, the author's account class and current write permission.
+- On Forgejo, only an unedited self-confirmation by the runner's own login counts. It is reported as weaker evidence, `sourceDetail: raw-timestamps`, and anything else returns `forge-approval-unsupported`.
+- With a pull request the forge is always read:
+  - A read failure, an exceeded evidence bound, an unverifiable withdrawal, or a pull request that is not verifiably the plan's blocks or invalidates the result. A local receipt never stands in for the forge.
+  - A later edited comment by an approver blocks that approval.
+- The canonical serialization absorbs every meaning-preserving rewrite oxfmt makes: emphasis and bullet markers, ordered-list renumbering, task boxes, thematic breaks, fences, pipe-less tables and title quotes. It keeps the meaning-bearing constructs: code spans, URLs, the ordered-list start number, hard breaks and setext heading levels. A view containing the reserved characters U+E000 or U+E001 is refused.
+- The approval offer lives in `src/shared/plan-approval.md` (lazy-included) and runs only in an interactive top-level run: in `plan` Phase 7, and in `review <plan>` after a `ready` plan review. `plan-review` itself never offers it. The ADR is `docs/adr/human-intent-approval.md`.
+
+### Affected files
+
+Product: `build.mjs`, `scripts/distribution-smoke.mjs`, and these sources:
+
+- `src/scripts/`: `plan-approval{,-core}.mjs` (new), `remote-tracker-{core,shared-core,github-core,forgejo-core}.mjs`, `plan-lint-core.mjs`, `plan-publication-core.mjs`, `claude-settings-core.mjs`.
+- `src/shared/`: `plan-approval.md` (new), `plan-contract.md`, `plan-publication.md`, `remote-tracker-operations.md`, `scored-decisions.md`, `setup-allowlist.md`.
+- `src/tools/`: `plan.md`, `plan-review.md`, `review.md`.
+
+Documentation:
+
+- `docs/adr/human-intent-approval.md` (new)
+- `docs/developer-guide/`: `build-system.md`, `configuration.md`
+- `docs/user-guide/`: `remote-tracker.md`, `tools-setup.md`, `tools-understand.md`, `tools-quality.md`
+
+Tests:
+
+- New: `test/plan-approval-core.test.mjs`, `test/plan-approval.test.mjs`.
+- Extended: `remote-tracker`, `plan-lint`, `plan-publication-git`, `build-lib`, `execution-profile-contract`, `remote-tracker-operations-reference` and `unattended-planning-contract`.
+
+### Implementation details
+
+- The view uses the `## Approval view` section of `plan-contract` (local plan files only). Its blockers are `approval-view-missing`, `approval-view-ambiguous`, `approval-view-over-budget` and `approval-view-invalid-character`.
+- The receipt lives in trusted runtime state. It holds only kind, repository, artifact ID, digest, serialization version, time and source.
+- Evidence reads are bounded:
+  - at most 10 pages per list;
+  - at most 20 permission-read authors. Only commands naming a pull-request commit, approving reviews and withdrawals count, and Forgejo reads only the runner's login.
+  - An overrun returns `forge-evidence-bound-exceeded`.
+- The pull-request head is fetched lazily. `verify` resolves the receipt as `receipt-unavailable` when the runtime root cannot be resolved.
+- When a plan pull request exists, the interactive offer prints the `approve-intent <digest> <commitOid>` line for the person to post. It never posts the line itself.
+- Plan-publication `publish` reports `approvalDigest`.
+- New guard rows: scored-decisions site `S-PAP`, and question-inventory entries for the new fragment.
+- The Claude Code allowlist grows to 107 rules for the new read.
+- The approved pilot provider acceptance exercise (a private test repository) is outside this build and still pending.
+
+### Test results
+
+- Targeted runs after the last product correction: 4,576 passed, 78 environment-gated skips, 0 failed.
+- Phase 5 full `pnpm test`: 8,311 passed and 2 new guard failures. Both were repaired (site row and question inventory), so the run was not valid. `pnpm test:distribution` was not reached.
+- Phase 7 full gate (`pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`):
+  - `pnpm agent:check`, `pnpm test` (8,446 tests, 8,348 passed, 0 failed, 98 skipped) and `node build.mjs` passed.
+  - `pnpm test:distribution` failed on the hand-kept runtime-script list in `scripts/distribution-smoke.mjs`. After adding the two new scripts, targeted reruns passed: `pnpm test:distribution`, `pnpm agent:check`, and the three tests that read that list (1,155 passed).
+- Behavioural eval evidence for the suites that load `plan`, `review` and `plan-review` now carries freshness debt. Rerun it by hand per the eval suites' READMEs.
+
+## Review findings
+
+**Date:** 2026-12-11
+**Reviewer:** effective-flow-nodejs-reviewer (first review, four review-depth full passes)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    54 |
+| Open / Not implemented |     0 |
+
+One informational finding was closed as out of scope: a setext heading inside a list item canonicalizes like other list-continuation blocks. The two Critical findings were both fixed: an outbound check bypass through Unicode whitespace, and `review <plan>` never offering the approval.

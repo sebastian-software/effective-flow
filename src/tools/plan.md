@@ -1,7 +1,7 @@
 ---
 description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."
 catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan (hidden mode: local plan directly)."
-contextBudget: 851
+contextBudget: 870
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -132,9 +132,10 @@ when: the run reaches its completion report, or aborts after spawning its first 
 - In the local-plan path, only analysis, follow-up questions, and documentation changes under
   `<plan.dir>/` are allowed.
 - Creating `<plan.dir>/` is allowed if the directory is missing.
-- Two Phase 7 exceptions allow state outside `<plan.dir>/`. Phase 7 publication: a temporary
+- Three Phase 7 exceptions allow state outside `<plan.dir>/`. Phase 7 publication: a temporary
   worktree, the plan branch, its push, and the draft pull request. Phase 7 formatting: only the
-  formatter tooling state that `interactive-plan-formatting` allows.
+  formatter tooling state that `interactive-plan-formatting` allows. Phase 7 intent approval: only
+  the state `plan-approval` names.
 - Changes to source code, tests, configuration, build files, README files, ADRs, and other project files outside `<plan.dir>/` are forbidden.
 - Implementer, test, validator, or reviewer phases that could generate or modify code are forbidden.
 - The plan itself should contain as little code as possible, or none. Describe the desired changes in natural language, with file references, interface names, data shapes, and acceptance criteria instead of complete code blocks.
@@ -363,6 +364,10 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 <!-- For the local issue source or the unattended single-issue path: -->
 **Issue:** #<N>
 
+## Approval view
+
+[Intent, affected requirement IDs, non-goals, decisions, and risks]
+
 ## Requirement
 
 [Requirement, goal, and rationale for the workflow recommendation]
@@ -461,6 +466,8 @@ Rules:
   and is otherwise removed, never written as "Not relevant"; so is `### New required dependencies`
   under the `new-required-dependency` trigger.
 - Use concrete file references as soon as they can be derived from the codebase.
+- Write the approval view per `plan-contract` "Approval view" last, from the finished body, and
+  keep it in agreement with every later revision.
 - Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check. Start a criterion only verifiable after the merge with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`) exactly per `shared/post-merge-criteria.md`, so executing workflows carry it as pending.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
   repair is one exact line (German `Erwarteter Fehlschlag:`):
@@ -633,6 +640,12 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
    Unattended planning passes `non-interactive` without `consent: given-by-caller`, preserving the publication gate before any Git/forge operations or questions.
    With an `outstanding` formatting result, first report its blocker in a visible line, then also
    hand the contract `formatting: outstanding <blocker>`.
+
+   **Intent approval** is its own sub-step, independent of publication: in an interactive run of
+   the top-level session, whether publication ran, was declined or failed, run the offer of the
+   `plan-approval` pointer below on the final file, handing it the plan pull request and its commit
+   when publication reported them.
+
 4. Report to the user:
    - the path of the created plan file
    - a brief summary of the planned approach
@@ -644,6 +657,7 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
      its Git effect, per the revision-mode reporting rule of Phase 1
    - the formatting result, and any setup that ran
    - the publication line, when the publication contract was loaded
+   - the `Intent approval:` line from `verify`, when the approval offer ran
 5. Emit the next-step block per `next-steps` as the last element of the report. Any
    `Revision required` result or nonzero blocking open-point count, whether from Phase 6, the batch
    or the deep review, takes the open-points row, not the ready one — implementation comes after
@@ -652,6 +666,11 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
 ```lazy-include
 interactive-plan-formatting
 when: Phase 7 step 2 is reached in an interactive run
+```
+
+```lazy-include
+plan-approval
+when: the Phase 7 intent-approval sub-step is reached in an interactive top-level run
 ```
 
 ```lazy-include
