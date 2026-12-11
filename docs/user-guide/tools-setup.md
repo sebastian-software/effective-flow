@@ -712,7 +712,7 @@ and the `iterate` thread ledger `.effective-flow/merge-gate/thread-ledger.json`;
 state, not leftovers. It may copy confirmed runtime files into
 `.effective-flow/`, remove a confirmed legacy config from that directory, or remove a confirmed
 stale diff baseline, remove a merge-gate presence marker whose run is provably over, remove a
-finished autopilot ledger, release a confirmed planning claim, Issue Buddy pass record or
+finished autopilot ledger, release a confirmed planning claim, autopilot implementation claim, Issue Buddy pass record or
 unlisted trusted issue text, or abandon a confirmed open pilot record; otherwise
 it preserves active runtime state. A true no-op means there are no
 migration actions, no stale diff baselines, and no eligible worktrees, but the remaining-worktree
@@ -744,6 +744,13 @@ once per claim or pass record. Pruning a pass record also releases the claims th
 holds. Trusted issue text that no pass record lists any more is offered in one more confirmation;
 while any pass record is unreadable, none is offered. A leftover
 `.effective-flow/issue-buddy/pass.lock` from an earlier version is reported, never removed.
+
+An `autopilot` run that implements an approved plan also holds an **implementation claim** per plan
+below `.effective-flow/implementation-claims/` (see [Remote tracker](remote-tracker.md)). Cleanup
+lists it with its plan path, holder, age, liveness and whether the holder's run ledger is closed.
+Because implementation runs often take longer than two hours, age proves nothing: the helper
+re-verifies a proof – the run ledger is closed or the process is dead – or you confirm that a claim
+whose holder is gone is stale. A holder that is alive with an open ledger keeps its claim.
 
 A crashed `build`, `fix` or `refactor` run can leave an open pilot record behind, a sixth class
 (see [Model-tiering pilot data and privacy](model-tiering-pilot.md)). It keeps the Fast pilot's

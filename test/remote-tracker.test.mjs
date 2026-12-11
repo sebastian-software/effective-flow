@@ -14100,6 +14100,124 @@ test('an unsafe planPath is refused before any provider call', async () => {
   }
 });
 
+// Invariant: `planMarker: true` is the body-free listing of every plan pull request, which autopilot's
+// plan-PR input and scheduled discovery rely on so that no pull-request body enters their context:
+// it keeps exactly the items with a valid parsed marker, whatever plan that marker names, strips
+// every `body`, scrubs output excerpts from its errors like `planPath`, and refuses any other value.
+test('planMarker lists every validly marked pull request without a body', async () => {
+  const other = 'docs/plan/2026-09-01-other.md';
+  const pulls = [
+    githubPlanPull({ number: 1 }),
+    githubPlanPull({ number: 2, body: planBody(planMarker(other)) }),
+    githubPlanPull({ number: 3, body: `${planMarker()}\n${planMarker()}` }),
+    githubPlanPull({ number: 4, body: `Plan: ${planMarker()}` }),
+    githubPlanPull({ number: 5, body: `Mentions ${PLAN_PATH} in prose only.` }),
+  ];
+  const listed = await executeOperation(
+    'pr-list',
+    { repository: githubRepository, planMarker: true },
+    {
+      runner: fakeRunner([{ status: 0, stdout: JSON.stringify(pulls), stderr: '' }]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(listed.ok, true, JSON.stringify(listed));
+  assert.deepEqual(
+    listed.data.result.map((item) => [item.number, item.planPrMarker]),
+    [
+      [1, PLAN_PATH],
+      [2, other],
+    ],
+  );
+  for (const item of listed.data.result) assert.equal(Object.hasOwn(item, 'body'), false);
+
+  // The Forgejo listing pages through the API and filters the joined pages the same way.
+  const forgejo = await executeOperation(
+    'pr-list',
+    { repository: forgejoRepository, planMarker: true },
+    {
+      runner: fakeRunner([
+        {
+          status: 0,
+          stdout: JSON.stringify([
+            forgejoPlanPull({ number: 1 }),
+            forgejoPlanPull({ number: 2, body: planBody(planMarker(other)) }),
+            forgejoPlanPull({ number: 3, body: `Mentions ${PLAN_PATH} in prose only.` }),
+          ]),
+          stderr: TEA_OK,
+        },
+        { status: 0, stdout: '[]', stderr: TEA_OK },
+      ]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(forgejo.ok, true, JSON.stringify(forgejo));
+  assert.deepEqual(
+    forgejo.data.result.map((item) => [item.number, item.planPrMarker]),
+    [
+      [1, PLAN_PATH],
+      [2, other],
+    ],
+  );
+  for (const item of forgejo.data.result) assert.equal(Object.hasOwn(item, 'body'), false);
+
+  // A marked item on page 2 is found as well: the filter runs over every fetched page, one read
+  // per page until the empty one.
+  const pagedRunner = fakeRunner([
+    {
+      status: 0,
+      stdout: JSON.stringify([
+        forgejoPlanPull({ number: 3, body: `Mentions ${PLAN_PATH} in prose only.` }),
+      ]),
+      stderr: TEA_OK,
+    },
+    {
+      status: 0,
+      stdout: JSON.stringify([forgejoPlanPull({ number: 7, body: planBody(planMarker(other)) })]),
+      stderr: TEA_OK,
+    },
+    { status: 0, stdout: '[]', stderr: TEA_OK },
+  ]);
+  const paged = await executeOperation(
+    'pr-list',
+    { repository: forgejoRepository, planMarker: true },
+    { runner: pagedRunner, skipProbe: true },
+  );
+  assert.equal(paged.ok, true, JSON.stringify(paged));
+  assert.deepEqual(
+    paged.data.result.map((item) => [item.number, item.planPrMarker]),
+    [[7, other]],
+  );
+  assert.equal(Object.hasOwn(paged.data.result[0], 'body'), false);
+  assert.equal(pagedRunner.calls.length, 3);
+  assert.equal(paged.data.pagesFetched, 3);
+
+  const leaked = 'SECRET-BODY-TEXT from a fork';
+  const malformed = await executeOperation(
+    'pr-list',
+    { repository: githubRepository, planMarker: true },
+    {
+      runner: fakeRunner([{ status: 0, stdout: `[{"body":"${leaked}"`, stderr: '' }]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(malformed.ok, false);
+  assert.equal(JSON.stringify(malformed).includes(leaked), false);
+
+  for (const planMarkerValue of [false, 'true', 1]) {
+    const runner = fakeRunner([]);
+    const refused = await executeOperation(
+      'pr-list',
+      { repository: githubRepository, planMarker: planMarkerValue },
+      { runner },
+    );
+    assert.equal(refused.ok, false, String(planMarkerValue));
+    assert.equal(refused.error.code, 'INVALID_PAYLOAD');
+    assert.equal(refused.error.details.field, 'planMarker');
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
 test('the probes report the title-update and mark-ready capabilities', async () => {
   const github = await probeProvider(
     githubRepository,

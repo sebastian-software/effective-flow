@@ -1491,7 +1491,10 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   `DIGEST_MISMATCH` for a digest that is not the current one. `verify` returns the shared decision
   from the receipt and, with a pull request, from the forge evidence of the remote-tracker's
   `pr-approval-evidence-read`, which the core reads through `remote-tracker-core.mjs`; it never
-  queries the forge itself and reuses the trusted path checks of `plan-lint-core.mjs`. The
+  queries the forge itself and reuses the trusted path checks of `plan-lint-core.mjs`. The optional
+  `commit` input of `verify` (refused in hidden mode, `COMMIT_NOT_FOUND` for a commit absent from
+  the repository) reads the approval view from `<commit>:<file>` instead of the working tree; it is
+  the pre-delivery call of `autopilot`'s intent gates. The
   remote-tracker write path rejects the approval syntax with `INVALID_PAYLOAD`
   (`reason: approval-syntax`). The decision contract and the evidence model are in the
   [human intent approval ADR](../adr/human-intent-approval.md); the caller contract is
@@ -1608,7 +1611,11 @@ key`, `planning-claim acquire`, `planning-claim release` and `planning-claim lis
   (`effective-flow-state-planning-claim-core.mjs`) keeps one claim per issue being planned below
   `.effective-flow/planning-claims/`: `acquire` creates it no-clobber and returns its `claimId`,
   `release` removes it only with that `claimId`, `list` only reads, and `prune`, the cleanup path,
-  removes another run's claim only under a verified orphan proof or confirmed staleness.
+  removes another run's claim only under a verified orphan proof or confirmed staleness. Its
+  optional `family` input on `list` and `prune` (default `issue`) selects `implementation`, the
+  per-plan claims of approved-plan `autopilot` runs below `.effective-flow/implementation-claims/`,
+  whose prune proofs are `run-ledger-closed` and `process-dead`, since implementation runs outlast
+  the two-hour staleness age.
   `lock break`, `worktree remove`, `cleanup apply`, `presence prune` and `planning-claim prune` are
   destructive and
   `harness allow-rules` writes the settings file that holds the rules; none is ever
@@ -1809,7 +1816,8 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   they validate 1–10 option scores and classify them (lead > 3 silent, 1–3 documented, 0 tie;
   distinct tie re-scores; floor 2; cap 20) and parse a plan's "Decided by score" machine block.
   `run-init`, `decision-record`, `blocker-record`, `fit-record`, `plan-reviewed`, `delivery-record`,
-  `delivery-confirm`, `base-move-record`, `delivery-base-record`, `pr-appendix` and `run-close` write the run ledger under `.effective-flow/autopilot/<run-id>/` of the primary checkout through the
+  `delivery-confirm`, `base-move-record`, `base-move-carry`, `comments-dropped-record`, `delivery-base-record`, `pr-appendix`,
+  `implementation-claim-acquire`, `intent-gate`, `awaiting-approval-record` and `run-close` write the run ledger under `.effective-flow/autopilot/<run-id>/` of the primary checkout through the
   runtime-state guard, and `consent-check` reads it for Issue Buddy's per-run private publication;
   it grants only for a ledger whose recorded visibility is `private`. `run-check` (reads only)
   confirms an open ledger as `{runId, status: "open", source}` and otherwise fails with
@@ -1857,7 +1865,37 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   `retained-plan-copy` with `planCopies`; an open run, an open pull request,
   `unavailable` (forge not readable) and a foreign entry keep it. It acts on a pull-request state
   only when the entry's `pullRequest` equals the ledger's (otherwise `pull-request-mismatch`), and
-  retains a closed ledger whose outcome and pull request disagree as `ledger-invalid`. The calling contract is
+  retains a closed ledger whose outcome and pull request disagree as `ledger-invalid`.
+  Approved-plan implementation (work package 2) adds a `plan-pr` source
+  (`{repository, pullRequest, headBranch, creationOid, planPath}`), whose `run-init` reads the plan
+  at `creationOid` and stores its `planSha256`, and a per-plan **implementation claim** below
+  `.effective-flow/implementation-claims/` (the `implementation` family of the `planning-claim`
+  group). `run-init` of a plan pull-request source, or of a plan source naming a `repository`,
+  takes it; `implementation-claim-acquire` takes it for the plan-on-base path of an issue run; a
+  held claim is `IMPLEMENTATION_CLAIMED` with its holder, before any write, and `run-close`
+  releases it for every outcome. `intent-gate` (`entry`, `pre-delivery`) turns a `plan-approval
+verify` decision into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-approved`,
+  `moved-head`, `material-change`, `implementation-claimed`); a gate stop withholds the appendix,
+  writes nothing to the forge and limits `run-close` to `no-pull-request` or, on a plan
+  pull-request source, `plan-pull-request-unchanged`. `awaiting-approval-record` plus the
+  `plan-awaiting-approval` outcome close a direct issue run whose published plan awaits approval,
+  and `base-move-carry` carries the plan publication's unresolved base move and dropped-comment
+  count from the verified classification appendix onto a `plan-pr` ledger (`comments-dropped-record`
+  takes an issue source's count only). On a gated run (a `plan-pr` source or a held implementation
+  claim) `pr-appendix` withholds a blocker-free appendix before the entry approval and records a
+  moved head as the `moved-head` gate stop, `intent-gate` binds the full `verify` result to the
+  plan and, at pre-delivery on a forge repository, to `deliveryHeadOid`, and `delivery-confirm` and
+  a `pull-request` close need the pre-delivery continue. `run-close` of a `plan-pr` source also
+  writes the per-repository attempt record `.effective-flow/autopilot-attempts/<hash>.json` under
+  an exclusive lock (newest last, per pull request only its last written head, skip entries evicted
+  last), a delivered run's pushed head included as `delivered`, and `attempt-record` writes a `preflight-stop` entry for a plan-PR preflight or
+  `run-init` that stopped before any run or a failed scheduled-walk step, or a `not-plan-only` entry
+  for a walked draft that was not plan-only, never replacing a skip result of the same head;
+  `attempt-order` reads it to order scheduled discovery least recently attempted first, to skip a
+  head whose last run ended with a non-gate blocker or a material change or that a run delivered,
+  and, given each
+  candidate's `planPath`, to skip a plan with any implementation claim. It is a local ordering
+  hint, never evidence. The calling contract is
   [`scored-decisions`](../../src/shared/scored-decisions.md); its leaves are the spawn sites
   `scored-decisions/score` and `scored-decisions/tie-rescore`. The tool
   [`autopilot`](../../src/tools/autopilot.md) chains Issue Buddy, `plan-review`, the routed
@@ -1868,8 +1906,16 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   `autopilot-delivery-conflict` (the one delivery-conflict attempt under merge-gate's resolution
   contract, with the spawn sites `autopilot-delivery-conflict/resolver`, `/verification` and
   `/review`), `autopilot-hidden-mode` (plan-source-only hidden runs with a local-only decision
-  record, a local blocker close and a deferred plan archival) and `autopilot-blockers`, which may emit the scored control lines because only an Automation tool
-  reaches them. A receiving tool honours the lines only after the `run-check` of
+  record, a local blocker close and a deferred plan archival), `autopilot-intent-gates` (the entry
+  and pre-delivery calls of `plan-approval verify` and `intent-gate`) and `autopilot-blockers`,
+  which may emit the scored control lines because only an Automation tool
+  reaches them. Two fragments sit outside autopilot: `material-change-gate`, lazily included by
+  `build-delegated-run`, which has every implementer report one `Material change:` line and stops
+  `build` before an unnamed interface, third-party data transfer or user-visible behavior change
+  (`fix` and `refactor`, under scored decision mode, stop only before a new third-party data
+  transfer), and
+  `issue-buddy-scheduled-implementation`, the lazy tail of `issue-buddy` that starts
+  `autopilot --plan-pr <N>` under the operator's `Scheduled implementation:` lines. A receiving tool honours the lines only after the `run-check` of
   `scored-decisions` "Recognition".
 
 Unit tests exercise remote-tracker parsing, payloads, provider plans, redaction, capabilities,

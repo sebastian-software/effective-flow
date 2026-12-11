@@ -14093,11 +14093,12 @@ test('receipt-only producers pass a receipt to pr without started transition or 
     '5. Build. Make',
   );
 
-  // Autopilot: issue sources only, never a plan source, never a closing keyword, errors never block.
+  // Autopilot: the plan-on-base issue path and a plan pull-request source with a verified issue,
+  // never a plain plan source, never a closing keyword, errors never block.
   const before = scored.slice(scored.indexOf('Before `pr`:'));
   assert.match(
     before,
-    /For an issue source, on the plan pull-request and the plan-on-base path alike, `pr` also receives a lifecycle receipt that the run builds as a receipt-only producer under the loaded `issue-lifecycle-receipt` contract\. A plan source gets none, even when it continues a plan pull request whose plan carries `Issue:`: this step is the run's sole receipt producer, and `plan-pr-continuation` builds none under this mode/,
+    /For an issue source on the plan-on-base path, and for a plan pull-request source whose `run-check` source carries `issue`, `pr` also receives a lifecycle receipt that the run builds as a receipt-only producer under the loaded `issue-lifecycle-receipt` contract\. `run-init` records that `issue` only for a verified `<branchPrefix>\/plan\/issue-<N>` head branch \(`plan\/issue-<N>` for an empty prefix\) whose `Issue: #<N>` header agrees\. A plan source gets none, even when its plan carries `Issue:`: this step is the run's sole receipt producer, and `plan-pr-continuation` builds none under this mode/,
   );
   assert.match(
     before,
@@ -32757,7 +32758,7 @@ test('autopilot issue source stops on an existing open pull request and accepts 
   includesAll(
     text,
     [
-      "Restore the plan in this run's own delivery worktree on the plan head branch, never in the invocation or primary checkout.",
+      "restore the plan in this run's own delivery worktree on the plan head branch, never in the invocation or primary checkout.",
       "`git -C <RUNTIME_STATE_ROOT> worktree add <DELIVERY_ROOT> '<head-branch>'` without `-b`",
       'which `plan-pr-continuation` adopts as its `SOURCE_ROOT` and execution root',
     ],
@@ -32765,7 +32766,7 @@ test('autopilot issue source stops on an existing open pull request and accepts 
   );
   assert.match(
     prose(source('src/shared/plan-pr-continuation.md')),
-    /an Automation caller's run-owned delivery worktree: under an autopilot issue source, the worktree `autopilot-issue-source` created on the head branch[\s\S]{0,300}Adopt it as `SOURCE_ROOT` and execution root/,
+    /an Automation caller's run-owned delivery worktree: under an autopilot plan pull-request source, the worktree `autopilot-issue-source` created or adopted on the head branch[\s\S]{0,400}Adopt it as `SOURCE_ROOT` and execution root/,
   );
   const autopilot = prose(source('src/tools/autopilot.md'));
   assert.match(
@@ -32908,14 +32909,14 @@ test('cleanup prunes pass records and trusted text only through the issue-buddy 
 });
 
 // Invariant: an autopilot-adopted pass grants no recovery, so only an opened plan pull request
-// continues and a recovered one is the open-pull-request stop; the run-owned delivery worktree is
-// set up by autopilot, and the continuation that adopts it never skips a pending setup silently.
+// continues (to its awaiting-approval note) and a recovered one is the open-pull-request stop; the
+// run-owned delivery worktree of a later plan pull-request run is set up by autopilot, and the continuation that adopts it never skips a pending setup silently.
 test('autopilot continues only on an opened plan pull request and sets up its delivery worktree', () => {
   const text = prose(source('src/shared/autopilot-issue-source.md'));
   includesAll(
     text,
     [
-      'in `pullRequestsOpened`: continue under "Restore the plan"',
+      'in `pullRequestsOpened`: continue under "Awaiting approval"',
       'a recovered pull request for `#<N>`, should one appear, is the `open-pull-request` stop below, never a continuation',
       'run setup in it per `worktree.setup` as "Worktree execution" step 3 of `worktree-integration` prescribes',
       "record the receipt's final setup status (`complete` or `skipped`)",

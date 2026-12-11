@@ -569,8 +569,13 @@ dry-run-only; the one exception is a run that you start with
 [`autopilot`](tools-automation.md#trust-model) on a single issue, which is your consent to publish
 that plan pull request. The pass stops when configuration, the repository root, the
 visibility read, the Git state, or the required built-in subagent mechanism cannot be verified.
-It never asks a question during the pass and never implements code, changes configuration, closes
-issues or writes issue comments or labels.
+It never asks a question during the pass and never implements code itself, changes configuration,
+closes issues or writes issue comments or labels. The one extension is the operator's own
+`Scheduled implementation: approved-plan-prs` line (plus `Scheduled private implementation:
+approved-plan-prs` on a private repository) in a top-level invocation: a completed pass then ends by
+starting `/effective-flow autopilot --plan-pr <N>` for one plan-only draft pull request it did not
+publish, and autopilot's intent-approval gate alone decides whether it implements. The lines never
+authorize publication; see [Remote tracker](remote-tracker.md#issue-buddy-and-repository-visibility).
 
 **Parallel passes:** there is no repository-wide lock. Each pass claims the issues it plans, so
 passes for different issues run side by side while one issue is planned by at most one run, an

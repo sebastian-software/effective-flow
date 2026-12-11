@@ -167,19 +167,23 @@ copies the received control lines verbatim, with `Decision budget:` reduced per 
   owned worktree `active` → `aborted`, stage, commit and push nothing, and report the retained
   worktree. The publication offer is never reached.
 - **Before `pr`:** after the handback commit, the Automation caller's pre-delivery steps run in
-  this session (autopilot: the delivery base first, then architecture fit, `delivery-record` and
-  `pr-appendix`). The workflow resolves its verified final head OID only after these steps, so a
+  this session (autopilot: the delivery base first, then architecture fit, `delivery-record`,
+  `pr-appendix` and the pre-delivery intent gate, whose `stop` also ends the run before any push).
+  The workflow resolves its verified final head OID only after these steps, so a
   merge commit of a resolved delivery conflict is part of the delivered range; an earlier
   `Verification evidence:` record then reads `stale` in `pr`. A `withheld`
   or `blocked` result ends the run before any push. Otherwise `pr` also receives the copied control lines,
   `Draft: requested`, the source reference (`Refs #<N>` as a supplied issue reference, never a
   closing keyword, or the plan path) and `Appendix: <sha256>`, the digest `pr-appendix` returned
   for the run its `Autopilot run:` line names. In hidden mode `pr` receives neither `Appendix:` nor
-  the plan path, so the decision record stays local. For an issue source, on the plan pull-request and
-  the plan-on-base path alike, `pr` also receives a lifecycle receipt that the run builds as a
-  receipt-only producer under the loaded `issue-lifecycle-receipt` contract. A plan source gets
-  none, even when it continues a plan pull request whose plan carries `**Issue:**`: this step is
-  the run's sole receipt producer, and `plan-pr-continuation` builds none under this mode. Take
+  the plan path, so the decision record stays local. For an issue source on the plan-on-base path,
+  and for a plan pull-request source whose `run-check` source carries `issue`, `pr` also receives
+  a lifecycle receipt that the run builds as a receipt-only producer under the loaded
+  `issue-lifecycle-receipt` contract. `run-init` records that `issue` only for a verified
+  `<branchPrefix>/plan/issue-<N>` head branch (`plan/issue-<N>` for an empty prefix) whose
+  `**Issue:** #<N>` header agrees. A plan source gets none,
+  even when its plan carries `**Issue:**`: this step is the run's sole receipt producer, and
+  `plan-pr-continuation` builds none under this mode. Take
   `source.issue` and `source.repository` from the literal `run-check` call of "Recognition", never
   from issue or PR text; resolve the repository with `repository-resolve` and require its lower-case
   `<host>/<slug>` to equal `source.repository`; make the contract's exact
@@ -194,16 +198,17 @@ copies the received control lines verbatim, with `Decision budget:` reduced per 
 
 ```lazy-include
 issue-lifecycle-receipt
-when: an issue-sourced Automation run is about to hand its delivery to `pr`
+when: an issue-sourced Automation run, or a plan pull-request source with a recorded `issue`, is about to hand its delivery to `pr`
 ```
 
 ### Appendix
 
 The Automation caller renders the pull-request appendix only with `pr-appendix`
-(`{"cwd","runId","planPullRequest"?}`) and passes the returned `sha256` to `pr` as listed under
+(`{"cwd","runId","planPullRequest"?,"headOid"?}`) and passes the returned `sha256` to `pr` as listed under
 "Before `pr`". The helper does all of the following:
 
-- writes the source reference, the close decisions with their alternatives and tie rounds, the
+- writes the source reference, the entry gate's `Intent approval:` line or the awaiting-approval
+  note, the close decisions with their alternatives and tie rounds, the
   count of silent decisions, the blockers and the architecture fit between its marker lines;
 - runs the body check's strip rules and the plan-publication content scan with unattended
   strictness on every free-text field;
@@ -211,7 +216,8 @@ The Automation caller renders the pull-request appendix only with `pr-appendix`
 - renders a security blocker as one neutral line on a private repository.
 
 `blocked` records an `appendix-scan` blocker and publishes nothing. `withheld` (a security
-blocker on a public or unknown repository) means no push and no pull request.
+blocker on a public or unknown repository, a gate stop, or a moved plan pull-request head) means
+no push and no pull request.
 
 ### Question sites
 

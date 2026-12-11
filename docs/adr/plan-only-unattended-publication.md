@@ -27,7 +27,11 @@ publication. An Issue Buddy pass started by an Automation caller with its per-ru
 governed by `docs/adr/automation-tool-category.md` instead. A public operator-run pass may reach the operator's forge credential through the
 unsandboxed model steps, so the single-file assertion and content scan are advisory in stage 1.
 Credential isolation and verified bot branch rules are deferred to WP6b and WP7 before scheduled
-publishing.
+publishing. Amendment 2026-12-11: scheduled _implementation_ of plans a person approved is admitted
+before that, behind the operator's per-run scheduled-implementation lines
+([automation tool category](automation-tool-category.md)); scheduled plan publication stays
+deferred, and the scheduled lines never authorize it. The credential risk this accepts is recorded
+there.
 
 Publication text was originally fixed and contained only the issue number, review result, and
 open-point count. That statement is superseded in part: the plan helper now derives and sanitizes
@@ -82,7 +86,9 @@ Issue Buddy is suitable for bounded, operator-run planning on public repositorie
 be used for private repositories or before publication authority is available. The resulting draft
 pull request contains only the plan; implementation continues later from the pull-request branch.
 Scheduled unattended publication remains out of scope until credential isolation and bot branch
-rules are verified.
+rules are verified. A scheduled pass may implement an intent-approved plan pull request, one per
+pass and never one it published itself, accepting that an agent step holding the runner's
+credential could post an approval meanwhile.
 
 ## Scope boundary
 

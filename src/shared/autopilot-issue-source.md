@@ -8,14 +8,33 @@ External trackers are out of scope for issue sources. Any checkout of the reposi
 may start the run, the primary checkout or a linked or harness worktree; its branch, cleanliness and
 position do not matter, and nothing of this path writes into it.
 
+A **plan pull-request source** is one published plan pull request, given as `--plan-pr <N>` or a
+pull-request URL of this repository. It shares the source preconditions, the quoting rules and
+"Restore the plan"; its own preflight is "Plan pull-request source". No pull-request body or
+comment enters this run on either source: pull requests are read only through `pr-list` with
+`planMarker: true` and `pr-draft-classify`. The one exception is the appendix-only update of
+`pr-automation-lines`: its fresh `pr-read` body passes only opaquely into `body-hash` and
+`appendix-merge`, never read, quoted or interpreted.
+
 `<head-branch>` and every path built from `<plan.dir>` reach a command only as one single-quoted
 literal argument, every `'` inside written as `'\''`, behind `--` where the command takes one.
 Every Git call names its root with `git -C`. Nothing here resets, stashes, force-updates a ref or
 force-pushes.
 
+```lazy-include
+pr-automation-lines
+when: "Awaiting approval" is about to run the appendix-only update itself
+```
+
+```lazy-include
+plan-pr-continuation
+when: "Restore the plan" applies the "Provisioning" holder rules or "Resumption by adoption"
+```
+
 ### Source preconditions
 
-Preflight step 7 for an issue source, in this order, each a stop that names its cause:
+Preflight step 7 for an issue source, and the plan pull-request preflight, in this order, each a
+stop that names its cause:
 
 1. **Tracker.** The configured `tracker.mode` must be `remote`; missing, `null`, `local` or
    `external` stops.
@@ -81,13 +100,13 @@ report, the successful `pass-report` envelope of this same-session pass, never b
   call
   `{cwd, runId, fromBaseOid, toBaseOid, verdict, reason, commitCount, changedPathCount, citedPathCount, citedPaths, overlappingPaths}`
   copied from the entry; that pull request then continues below. An `overlap` or `undecidable`
-  entry is an unresolved move the plan pull request already flags: the run continues to build and
-  its draft pull request, whose appendix leaves the reconciliation to review. An entry without that
+  entry is an unresolved move the plan pull request already flags: the run continues, and its
+  awaiting-approval appendix leaves the reconciliation to review. An entry without that
   pull request records nothing; the run stops without a pull request under `outcome: failed` or
   verdict `failed`, and Phase 6 reports the entry's range `<fromBaseOid>..<toBaseOid>`, `reason`,
   `overlappingPaths` and Issue Buddy's way out.
-- **A confirmed pull request for `#<N>`** in `pullRequestsOpened`: continue under "Restore the
-  plan" with its number and head branch. Before that, record a nonzero
+- **A confirmed pull request for `#<N>`** in `pullRequestsOpened`: continue under "Awaiting
+  approval" with its head branch. Before that, record a nonzero
   `counts["unreadable-comments"]` of the report with the literal
   `autopilot.mjs comments-dropped-record` call `{cwd, runId, count}`, so the appendix names the
   comments the plan never saw. Under `Autopilot run:` the pass grants no recovery, so
@@ -97,7 +116,8 @@ report, the successful `pass-report` envelope of this same-session pass, never b
 - **Skip `plan-on-base`:** continue under "Plan on the base".
 - **Skip `open-pull-request`:** stop with the reason and no pull request. This run never plans or
   implements an issue that already has an open pull request that covers it, a plan pull request
-  from an earlier pass or run included; such a plan is implemented by hand from its plan.
+  from an earlier pass or run included; an approved plan pull request continues through
+  `{{SKILL:autopilot}} --plan-pr <N>`.
 - **Skip `author-permission-unreadable`:** stop, no pull request. The cause names the remedy: the
   forge refused to state the issue author's permission to this runner, so run as a repository admin
   or with an admin token.
@@ -106,6 +126,74 @@ report, the successful `pass-report` envelope of this same-session pass, never b
   `unchanged-would-publish` or `issue-in-progress`:** stop with the reason, no pull request.
 
 Every stop here is a confirmed no-PR exception: `run-close` with `outcome: "no-pull-request"`.
+
+### Awaiting approval
+
+A plan this run just published carries no intent approval yet, so the run implements nothing: it
+skips "Restore the plan" and the gates.
+
+1. **Number.** Find the plan pull request with the literal `remote-tracker.mjs pr-list` call
+   `{cwd, state: "open", head: "<owner>:<head-branch>", planMarker: true}`, `<owner>` from
+   `repository-resolve`. Exactly one item that is `sameRepository: true` and `draft: true` gives
+   `<number>`; anything else closes with `no-pull-request` and names the confirmed pull request.
+2. **Note.** Make the literal `autopilot.mjs awaiting-approval-record` call with
+   `{cwd, runId, planPullRequest: <number>}`, then the literal `autopilot.mjs pr-appendix` call with
+   `{cwd, runId, planPullRequest: <number>}`. On `rendered`, run the "Appendix-only update" of
+   `pr-automation-lines` yourself against that pull request, with the returned `sha256` as
+   `appendixSha256`. Its "Intent approval" section names the pending approval and the re-entry,
+   beside the dropped-comment count and any unresolved base move.
+3. **Close.** A completed update closes with `outcome: "plan-awaiting-approval"` and `<number>`;
+   `blocked` or a failed update closes with `plan-pull-request-unchanged`. Phase 6 names the pull
+   request and the re-entry `{{SKILL:autopilot}} --plan-pr <number>` once a maintainer approved it.
+
+### Plan pull-request source
+
+Preflight for `--plan-pr <N>` or a pull-request URL, in place of Stage A and the source part of
+step 7; each step is a stop before `run-init` that names its cause, a usage error where named:
+
+1. **Usage.** Apply source preconditions 1 and 2 above (Tracker, Forge origin), not the
+   classification leaf. A URL whose host or `<owner>/<name>` is not the resolved repository's is a
+   usage error (foreign repository).
+2. **Listing.** Make the literal `remote-tracker.mjs pr-list` call with
+   `{cwd, state: "open", planMarker: true}`; only without an item numbered `<N>` repeat it with
+   `state: "all"`. Without such an item there either, the usage error is "no plan marker". The item
+   must be `sameRepository: true` (foreign), open (closed or merged) and `draft: true` (not a
+   draft), and its `base` must be the resolved local base branch.
+3. **Head.** Validate and fetch `<head-branch>` and the base as `plan-pr-continuation` check 5
+   does, and read the fetched head OID. An entry of its merge-base diff naming another Markdown file
+   directly under `<plan.dir>/` is the usage error "more than one plan".
+4. **Class.** Make the literal `remote-tracker.mjs pr-draft-classify` call with
+   `{cwd, number: <N>, headSha: <fetched head OID>, baseRef: "<resolved local base branch>"}`,
+   the bare branch name, which the helper resolves below `refs/remotes/origin/`. `plan-only`
+   continues when its `planPath` is the item's `planPrMarker`, as `P`, and
+   `git -C <RUNTIME_STATE_ROOT> cat-file -e '<fetched head OID>:<P>'` succeeds. `delivered`,
+   `finish-incomplete` and a head without `P` (an archive-only head) already carry non-plan commits
+   or the archived plan: stop and name the recovery, a direct `{{SKILL:pr}}` run on
+   `<head-branch>`. Any other result stops for intervention.
+5. **Holder.** Read `git -C <RUNTIME_STATE_ROOT> worktree list --porcelain`. When a linked worktree
+   holds `<head-branch>`, it must be clean (`git -C <path> status --porcelain` prints nothing),
+   else stop and name it; the invocation checkout or any other holder stops as well. For a clean
+   holder read its tip with `git -C <path> rev-parse HEAD`: when `'<tip>:<A>'` exists (`A` the
+   archive path `<plan.dir>/archive/<file>` of `P`) or `'<tip>:<P>'` does not, its handback
+   commit already ran, so stop with the direct `{{SKILL:pr}}` recovery as for a delivered head.
+
+Every stop from step 3 on makes the literal `autopilot.mjs attempt-record` call
+`{cwd, repository, pullRequest: <N>, headOid: <fetched head OID>}` before it reports, and so does a
+failed `run-init` below; its result never changes the stop. It moves that head behind every other
+scheduled candidate until it moves.
+
+Then make the literal `autopilot.mjs run-init` call with `source`
+`{kind: "plan-pr", repository, pullRequest: <N>, headBranch: "<head-branch>", creationOid: <fetched head OID>, planPath: "<P>"}`.
+The helper reads the plan at that commit, takes the implementation claim and returns `planSha256`,
+`issue` (set only for a plan branch `<branchPrefix>/plan/issue-<M>` whose `**Issue:** #<M>` header
+agrees, else `null`) and `implementationClaim`. `IMPLEMENTATION_CLAIMED` stops and names
+`details.holder`; `COMMIT_NOT_FOUND` and `NOT_FOUND` stop. After `run-init`, a classification with
+`appendixTrust: "verified"` carries its appendix items; any other carries nothing, skips the call
+below and restores the plan. For a verified one make the literal `autopilot.mjs base-move-carry`
+call `{cwd, runId, classification: <the pr-draft-classify result as returned>}`; it records the
+appendix's unresolved base move and dropped-comment count, or returns `carried: false`. Its error,
+or `reason: "truncated"` (the cut appendix may have lost the move), closes with
+`plan-pull-request-unchanged` and names the cause. Then restore the plan below.
 
 ### Restore the plan
 
@@ -119,14 +207,15 @@ worktree-conflict-stop
 when: the delivery worktree's or the plan-on-base worktree's `worktree path-resolve` returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run
 ```
 
-Issue Buddy withdraws its planning worktree, and with it the plan, after confirmed publication.
-Make the literal `remote-tracker.mjs pr-read` call with `{cwd, number}` and use only its
-normalized fields: require `sameRepository: true`, `draft: true` and a valid `planPrMarker`, which
-is `P`. Validate the head branch with
-`git -C <RUNTIME_STATE_ROOT> check-ref-format --branch '<head-branch>'` and fetch it with
+A plan pull-request source restores its plan here, after its preflight verified the pull request
+and fetched `<head-branch>` with
 `git -C <RUNTIME_STATE_ROOT> fetch origin 'refs/heads/<head-branch>:refs/remotes/origin/<head-branch>'`.
+A linked worktree the preflight found holding `<head-branch>` is a retained earlier run: take
+`plan-pr-continuation` "Resumption by adoption" with workflow `autopilot` and use the adopted
+worktree as `DELIVERY_ROOT`, its commits beyond `creationOid` included; the record's `creationOid`
+must equal the untouched fetched head OID. A failed adoption is a `post-branch-failure` blocker.
 
-Restore the plan in this run's own **delivery worktree** on the plan head branch, never in the
+Otherwise restore the plan in this run's own **delivery worktree** on the plan head branch, never in the
 invocation or primary checkout. Create it as `plan-pr-continuation`'s "Provisioning" prescribes for
 a dedicated worktree: its local-branch-state rule, then
 `git -C <RUNTIME_STATE_ROOT> worktree add <DELIVERY_ROOT> '<head-branch>'` without `-b`, at the
@@ -145,13 +234,14 @@ or `skipped`) before anything else runs there. A head branch that another checko
 Downstream calls get absolute paths into that worktree: `decision-extract` reads
 `<DELIVERY_ROOT>/<P>`, `plan-lint.mjs publication-metadata` runs with `cwd: <DELIVERY_ROOT>`, and the
 implementing workflow receives `<DELIVERY_ROOT>/<P>`, which `plan-pr-continuation` adopts as its
-`SOURCE_ROOT` and execution root. Then return to Phase 3's extraction and approval with `P` and the
-pull request number as `planPullRequest`.
+`SOURCE_ROOT` and execution root. Then continue with Phase 3's review check with `P` and the pull
+request number.
 
 **Withdrawal at run end.** When the run ends without a blocker, withdraw the delivery worktree with
-one `worktree remove` call; its `retain` policy keeps the plan branch. A run that ends with a
-blocker transitions its record `active` → `aborted` and keeps the worktree for the repair step that
-names it. Any kept worktree is reported with its path.
+one `worktree remove` call; its `retain` policy keeps the plan branch. A gate stop follows
+`autopilot-blockers` "Gate stop". A run that ends with another blocker transitions its record
+`active` → `aborted` and keeps the worktree for the repair step that names it. Any kept worktree is
+reported with its path.
 
 ### Plan on the base
 
@@ -165,9 +255,13 @@ and `worktree-conflict-stop` between them,
 with its receipt and
 `worktree record-init` (workflow `autopilot`). Find the open plans directly under `<plan.dir>/` of
 that worktree whose header carries exactly one `**Issue:** #<N>` line and a canonical open status.
-Exactly one match continues on the plan-source path with that file's absolute path in the worktree
-(file review, extraction, implementation), keeping the issue source in the ledger and `Refs #<N>`
-as reference. No match, several matches, or a match only under `<plan.dir>/archive/` stops with no
+Exactly one match first takes the plan's implementation claim with the literal
+`autopilot.mjs implementation-claim-acquire` call `{cwd, runId, planPath: "<repository-relative plan path>"}`;
+`acquired: false` is the recorded `implementation-claimed` gate stop and names `holder`. Then it
+continues on the plan-source path with that file's absolute path in the worktree (review check,
+entry gate, extraction, implementation), keeping the issue source in the ledger and `Refs #<N>`
+as reference. Without a receipt on this machine its entry gate stops `absent`, and no plan-only
+draft pull request is published. No match, several matches, or a match only under `<plan.dir>/archive/` stops with no
 pull request. On this path a blocker follows the plan-source handling of `autopilot-blockers`. With
 the issue source recorded, it skips `plan-reviewed` and `delivery-record` (`autopilot` Phases 3 and
 4). At run end withdraw the worktree with one `worktree remove` call, which deletes its unadvanced

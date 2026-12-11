@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 1024
+contextBudget: 1027
 ---
 
 # Effective Flow Refactor
@@ -311,6 +311,7 @@ eligibility is never evaluated again.
    - no new behavior
    - no new features
    - no unplanned bug fixes
+   - no new transfer of data to a third party: stop before it, under scored decision mode with a `material-change` blocker
    - anchors: the locations from the Phase 1 analysis and the Phase 2 baseline
 3. A required behavior or public-contract change, migration, concurrency or unsafe-code change, or
    open architecture decision lies outside the refactoring, and Quality does not authorize it: stop

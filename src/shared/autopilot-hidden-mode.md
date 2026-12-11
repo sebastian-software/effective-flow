@@ -22,7 +22,8 @@ when: `delivery-confirm` recorded the verified pushed head and the deferred arch
   `ambiguous`, `none`, `review-report`) is one usage stop before `run-init`: hidden mode supports
   only plan files below `<plan.dir>/` (named with its project-relative path), and the usage form
   is `{{SKILL:autopilot}} <plan-file>`. A plan file outside that directory, such as one left at the
-  standard `docs/plan/`, gets the same stop. The stop creates no run, claim or ledger.
+  standard `docs/plan/`, gets the same stop, as do `--plan-pr <N>` and a pull-request URL. The
+  stop creates no run, claim or ledger.
 - **Step 7** checks the plan below `RUNTIME_STATE_ROOT`, and `run-init` receives its
   repository-relative `planPath` `<plan.dir>/<file>.md`.
 

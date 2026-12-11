@@ -9,8 +9,8 @@
 // - `decision-classify` (pure): validation, classification, tie rule, floor and budget.
 // - `decision-extract` (pure, reads only): the "Decided by score" machine block of a plan file.
 // - `run-init`, `decision-record`, `blocker-record`, `fit-record`, `base-move-record`,
-//   `delivery-base-record`, `plan-reviewed`, `delivery-record`, `delivery-confirm`, `run-close`:
-//   the run ledger
+//   `base-move-carry`, `delivery-base-record`, `plan-reviewed`, `delivery-record`,
+//   `delivery-confirm`, `run-close`: the run ledger
 //   `<cwd>/.effective-flow/autopilot/<run-id>/run.json`, written only through the
 //   `runtime-state-guard.mjs` primitives; `cwd` must be the primary checkout (RUNTIME_STATE_ROOT).
 //   `plan-reviewed` hashes the reviewed plan itself; `delivery-record` stores the archive path (or
@@ -18,6 +18,8 @@
 //   resolved delivery base must contain its merge commit (MERGE_NOT_DELIVERED). `base-move-record`
 //   keeps at most one base move of an issue source's plan publication: a fitting one, or an
 //   unresolved one published with its flag (never a reason in `BASE_MOVE_STOPPING_REASONS`).
+//   `base-move-carry` fills the same slot on a plan pull request source with the unresolved move
+//   its verified `pr-draft-classify` appendix states, short ids and the source pull request kept.
 //   `delivery-base-record` keeps at most one result of the pre-delivery base step on either
 //   source (`none`, `resolved`, `unresolved`, `unchecked`) and verifies a named checkout with Git:
 //   it is on the recorded `branch`, a resolved conflict is exactly one merge commit
@@ -42,7 +44,8 @@
 //   any `worktree-location-conflict` blocker, which `run-close` also limits to `no-pull-request`
 //   or, on an issue source, `plan-pull-request-unchanged`. A `blocked` or `withheld` result and
 //   every later `decision-record`, `blocker-record`, `fit-record`, `base-move-record`,
-//   `delivery-base-record`, `plan-reviewed` and `delivery-record` withdraw that digest, so only a
+//   `base-move-carry`, `delivery-base-record`, `plan-reviewed` and `delivery-record` withdraw that
+//   digest, so only a
 //   render of the current ledger can be merged. `delivery-confirm` changes nothing the appendix
 //   renders and keeps it. A recorded base move and a recorded delivery base each render as their
 //   own appendix section.
@@ -67,6 +70,22 @@
 //   can exclude a save through an open descriptor or an atomic replacement between the check and
 //   the unlink, so any run holding one is retained as `retained-plan-copy` with the copies' paths.
 //
+// - Approved-plan implementation (work package 2). Sources: `issue`, `plan` (with an optional
+//   `repository`) and `plan-pr` `{repository, pullRequest, headBranch, creationOid, planPath}`,
+//   whose `run-init` reads the plan at the creation OID (COMMIT_NOT_FOUND unless fetched), stores
+//   its `planSha256` and, when the head branch is `plan/issue-<N>` and the plan's `**Issue:** #<N>`
+//   header agrees, `issue`. `run-init` on a `plan-pr` source, or a `plan` source with
+//   `repository`, takes the plan's implementation claim (`implementation-claims/`, held claim:
+//   IMPLEMENTATION_CLAIMED with the holder, before any write); `implementation-claim-acquire` is
+//   the ledger-bound acquire of the plan-on-base issue path. `run-close` releases it for every
+//   outcome. `intent-gate` (`entry`, `pre-delivery`) turns a `plan-approval verify` decision into
+//   a continue or a gate stop (GATE_STOP_KINDS), which withholds the appendix and limits
+//   `run-close` to `plan-pull-request-unchanged` (plan-pr) or `no-pull-request`. `run-check`
+//   returns the recorded `intentApproval`. `awaiting-approval-record` and the
+//   `plan-awaiting-approval` outcome close a direct issue run whose plan awaits approval.
+//   `run-close` of a `plan-pr` source writes the per-repository attempt record that
+//   `attempt-order` reads for scheduled discovery.
+//
 // Classification: lead > 3 is `silent`, lead 1–3 `documented` with every alternative within 3
 // points, lead 0 a `tie`. Tie re-scores rank only the tied options, must be pairwise distinct, and
 // the highest wins as `documented`. A winning score ≤ 2 (either round), a stop option as winner and
@@ -81,6 +100,7 @@ import { constants as fsConstants } from 'node:fs';
 import { link, lstat, open, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
   APPENDIX_BEGIN,
@@ -94,8 +114,10 @@ import {
   MAX_BASE_MOVE_PATHS,
   baseMoveRepublishes,
   hasClosingKeyword,
+  parsePlanBranch,
   scanEntries,
 } from './plan-publication-core.mjs';
+import { intentApprovalLine } from './plan-approval-core.mjs';
 import {
   MAX_CONFLICTED_PATHS,
   MERGE_PROOF_UNAVAILABLE_REASONS,
@@ -124,9 +146,14 @@ import {
   runGit,
 } from './runtime-state-guard.mjs';
 import {
+  LOCAL_REPOSITORY_ID_PATTERN,
+  implementationClaimAcquire,
+  implementationClaimRelease,
   planningClaimAcquire,
   planningClaimRelease,
+  readImplementationClaimRecord,
 } from './effective-flow-state-planning-claim-core.mjs';
+import { readIssueHeader } from './plan-lint-core.mjs';
 import { StateOutcome } from './effective-flow-state-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 
@@ -138,6 +165,7 @@ export const AUTOPILOT_OPERATIONS = Object.freeze([
   'blocker-record',
   'fit-record',
   'base-move-record',
+  'base-move-carry',
   'comments-dropped-record',
   'delivery-base-check',
   'delivery-base-record',
@@ -152,6 +180,11 @@ export const AUTOPILOT_OPERATIONS = Object.freeze([
   'run-close',
   'ledger-list',
   'ledger-prune',
+  'implementation-claim-acquire',
+  'intent-gate',
+  'awaiting-approval-record',
+  'attempt-order',
+  'attempt-record',
 ]);
 
 export const SCORE_MIN = 1;
@@ -203,7 +236,63 @@ export const BLOCKER_KINDS = Object.freeze([
   'worktree-location-conflict',
   // A `blocker` row of the question-site table; it always carries that row's `site`.
   'site-blocker',
+  // The gate stops of an approved-plan implementation (`intent-gate`, `implementation-claim-
+  // acquire`): intent approval not `approved` (with the verify `approvalState` and, when the
+  // helper named one, `approvalBlocker`), a plan pull request head that moved past the recorded
+  // creation OID, a view digest that changed after the entry gate, and a plan another run on this
+  // machine holds the implementation claim of. Each writes nothing to the forge: see GATE_STOP_KINDS.
+  'intent-not-approved',
+  'moved-head',
+  'material-change',
+  'implementation-claimed',
 ]);
+// The blocker kinds that end a run without any forge write: no appendix is rendered or merged, and
+// `run-close` accepts only `plan-pull-request-unchanged` on a plan pull request source (its own
+// number) or `no-pull-request` on any other source.
+export const GATE_STOP_KINDS = Object.freeze([
+  'intent-not-approved',
+  'moved-head',
+  'material-change',
+  'implementation-claimed',
+]);
+// The `plan-approval.mjs verify` states and the ones that stop a gate.
+export const APPROVAL_STATES = Object.freeze(['approved', 'absent', 'stale', 'invalid', 'blocked']);
+export const APPROVAL_SOURCES = Object.freeze(['receipt', 'native-review', 'approval-comment']);
+export const INTENT_GATES = Object.freeze(['entry', 'pre-delivery']);
+// The source kinds a ledger records: an issue, a plan file, or a verified plan pull request.
+export const SOURCE_KINDS = Object.freeze(['issue', 'plan', 'plan-pr']);
+// The per-repository attempt record of plan pull request runs, outside the run directories.
+export const ATTEMPTS_DIR = `${RUNTIME_STATE_DIR}/autopilot-attempts`;
+// `material-change` is the gate stop a rerun of the same head would repeat, `delivered` the pushed
+// head of a delivered run, `preflight-stop` a plan pull request preflight or `run-init` that ended
+// before any run or a failed scheduled-walk step, and `not-plan-only` a scheduled-walk entry whose
+// draft classification was not `plan-only` (both through `attempt-record`).
+export const ATTEMPT_RESULTS = Object.freeze([
+  'delivered',
+  'gate-stop',
+  'material-change',
+  'non-gate-blocker',
+  'not-plan-only',
+  'preflight-stop',
+  'closed',
+]);
+// The results whose head `attempt-order` skips until it moves; every other result only moves the
+// head back by its attempt time.
+export const ATTEMPT_SKIP_RESULTS = Object.freeze([
+  'non-gate-blocker',
+  'material-change',
+  'delivered',
+]);
+// The results `attempt-record` writes; it never replaces a skip result of the same head.
+export const ATTEMPT_RECORD_RESULTS = Object.freeze(['preflight-stop', 'not-plan-only']);
+export const MAX_ATTEMPTS = 256;
+export const MAX_ATTEMPT_CANDIDATES = 256;
+// The attempt record's exclusive lock: tries and delay before a write reports `LOCKED`, and the
+// age past which a lock left by an interrupted write is removed (a write holds it for a few guarded
+// git calls, so the waiter allows about two seconds; no caller is latency-sensitive).
+export const ATTEMPTS_LOCK_TRIES = 20;
+export const ATTEMPTS_LOCK_RETRY_MS = 100;
+export const ATTEMPTS_LOCK_STALE_MS = 10 * 60 * 1000;
 // The blocker kinds that always name the question site they arose at.
 export const SITE_REQUIRED_KINDS = Object.freeze(['site-blocker']);
 // The blocker kind whose ledger entry is `{kind, recordedAt}` and nothing else: no summary, no
@@ -232,6 +321,10 @@ export const RUN_OUTCOMES = Object.freeze([
   // pull request is open.
   'plan-pull-request-unchanged',
   'no-pull-request',
+  // An issue source whose plan pull request awaits intent approval: the run made its appendix-only
+  // update with the `awaiting-approval-record` note and implements nothing; the report names the
+  // re-entry `autopilot --plan-pr <N>`.
+  'plan-awaiting-approval',
 ]);
 
 export const LIMITS = Object.freeze({
@@ -788,15 +881,95 @@ function requireSource(value) {
     return { kind: 'issue', issue: value.issue, repository: value.repository };
   }
   if (value.kind === 'plan') {
-    closed(value, ['kind', 'planPath', 'planSha256'], [], 'source');
+    closed(value, ['kind', 'planPath', 'planSha256'], ['repository'], 'source');
     relativePath(value.planPath, 'source.planPath');
     if (!value.planPath.endsWith('.md')) invalid('source.planPath must name a Markdown plan');
     if (typeof value.planSha256 !== 'string' || !SHA256.test(value.planSha256)) {
       invalid('source.planSha256 must be a lowercase SHA-256 hex digest');
     }
-    return { kind: 'plan', planPath: value.planPath, planSha256: value.planSha256 };
+    // With `repository` (the forge identity, or the hidden-mode local repository root ID) the run
+    // takes the plan's implementation claim; without it, as before, none.
+    if (
+      value.repository !== undefined &&
+      (typeof value.repository !== 'string' ||
+        !(REPOSITORY.test(value.repository) || LOCAL_REPOSITORY_ID_PATTERN.test(value.repository)))
+    ) {
+      invalid('source.repository must be <host>/<owner>/<name> in lower case or local:<32 hex>');
+    }
+    return {
+      kind: 'plan',
+      planPath: value.planPath,
+      planSha256: value.planSha256,
+      ...(value.repository === undefined ? {} : { repository: value.repository }),
+    };
   }
-  invalid('source.kind must be issue or plan');
+  if (value.kind === 'plan-pr') {
+    closed(
+      value,
+      ['kind', 'repository', 'pullRequest', 'headBranch', 'creationOid', 'planPath'],
+      [],
+      'source',
+    );
+    if (typeof value.repository !== 'string' || !REPOSITORY.test(value.repository)) {
+      invalid('source.repository must be <host>/<owner>/<name> in lower case');
+    }
+    positiveInteger(value.pullRequest, 'source.pullRequest');
+    if (!isSafeBaseRef(value.headBranch)) invalid('source.headBranch must be a safe branch name');
+    objectId(value.creationOid, 'source.creationOid');
+    relativePath(value.planPath, 'source.planPath');
+    if (!value.planPath.endsWith('.md')) invalid('source.planPath must name a Markdown plan');
+    return {
+      kind: 'plan-pr',
+      repository: value.repository,
+      pullRequest: value.pullRequest,
+      headBranch: value.headBranch,
+      creationOid: value.creationOid,
+      planPath: value.planPath,
+    };
+  }
+  invalid('source.kind must be issue, plan or plan-pr');
+}
+
+// The source kinds whose ledger carries a plan path: a plan file or a plan pull request.
+function planBearing(source) {
+  return source?.kind === 'plan' || source?.kind === 'plan-pr';
+}
+
+// The implementation-claim target of a repository identity: the forge identity
+// `<host>/<owner>/<name>` or the hidden-mode local repository root ID.
+function implementationTargetOf(repository) {
+  if (LOCAL_REPOSITORY_ID_PATTERN.test(repository)) return { kind: 'local', id: repository };
+  const [host, owner, name] = repository.split('/');
+  return { kind: 'forge', host, owner, repository: name };
+}
+
+// A plan pull request source at `run-init`: the plan as committed at the creation OID, which must
+// be present in the repository (the preflight fetched the head). Returns `{planSha256, issue}`:
+// `issue` is the issue number only when the head branch is a plan branch
+// `<branchPrefix>/plan/issue-<N>` (`plan/issue-<N>` for an empty prefix, `parsePlanBranch`) and the
+// plan's own `**Issue:** #<N>` header (plan-lint's `readIssueHeader`) names the same N, else null.
+async function planPullRequestFacts(ctx, source) {
+  const present = await runGit(ctx, ctx.cwd, ['cat-file', '-e', `${source.creationOid}^{commit}`]);
+  if (present?.error) fail('GIT_FAILED', 'git cat-file failed');
+  if (present?.status !== 0) {
+    fail('COMMIT_NOT_FOUND', 'source.creationOid is not present in the repository; fetch the head');
+  }
+  const blob = await runGit(ctx, ctx.cwd, [
+    'cat-file',
+    'blob',
+    `${source.creationOid}:${source.planPath}`,
+  ]);
+  if (blob?.error) fail('GIT_FAILED', 'git cat-file failed');
+  if (blob?.status !== 0) fail('NOT_FOUND', 'source.planPath is not a file at source.creationOid');
+  const bytes = asBuffer(blob.stdout);
+  if (bytes.length > MAX_PLAN_BYTES) fail('INPUT_TOO_LARGE', 'the plan exceeds its bound');
+  const branch = parsePlanBranch(source.headBranch);
+  let issue = null;
+  if (branch !== null) {
+    const header = readIssueHeader(bytes.toString('utf8'));
+    if (header.error === null && header.issue === branch.issue) issue = header.issue;
+  }
+  return { planSha256: sha256(bytes), issue };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -901,6 +1074,85 @@ async function releaseRunClaim(ctx, ledger, deps) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Implementation claim of a plan
+
+// The holder an IMPLEMENTATION_CLAIMED failure or an `implementation-claimed` stop names, never
+// its token.
+function implementationHolder(details) {
+  if (details.state !== 'valid') return { state: 'invalid', reason: details.reason };
+  return {
+    workflow: details.workflow,
+    runId: details.runId,
+    pullRequest: details.pullRequest,
+    acquiredAt: details.acquiredAt,
+    ageMs: details.ageMs,
+    liveness: details.liveness,
+    holderLedger: details.holderLedger,
+  };
+}
+
+// Takes the implementation claim of `planPath` in `repository` for `runId`. Returns the internal
+// ledger field `{claimId, targetKey, planKey, acquiredAt, repository, planPath}`, or `{held}` with
+// the holder when another record exists, whatever its liveness.
+async function takeImplementationClaim(ctx, { repository, planPath, pullRequest }, runId, deps) {
+  const acquired = await implementationClaimAcquire(
+    {
+      cwd: ctx.cwd,
+      target: implementationTargetOf(repository),
+      planPath,
+      runId,
+      ...(pullRequest === undefined ? {} : { pullRequest }),
+    },
+    deps,
+  );
+  if (acquired instanceof StateOutcome) return { held: implementationHolder(acquired.details) };
+  return {
+    claim: {
+      claimId: acquired.claimId,
+      targetKey: acquired.targetKey,
+      planKey: acquired.planKey,
+      acquiredAt: acquired.acquiredAt,
+      repository,
+      planPath,
+    },
+  };
+}
+
+// Releases the implementation claim a ledger holds, like `releaseRunClaim`: `null` without one,
+// else `{targetKey, planKey, released: true}` or `{..., released: false, reason}`.
+async function releaseImplementationClaim(ctx, ledger, deps) {
+  const claim = ledger.implementationClaim;
+  if (!isObject(claim)) return null;
+  const names = { targetKey: claim.targetKey, planKey: claim.planKey };
+  try {
+    const result = await implementationClaimRelease(
+      {
+        cwd: ctx.cwd,
+        target: implementationTargetOf(claim.repository),
+        planPath: claim.planPath,
+        claimId: claim.claimId,
+      },
+      deps,
+    );
+    if (result instanceof StateOutcome) {
+      return { ...names, released: false, reason: 'not-owner', detail: result.details.reason };
+    }
+    return result.released
+      ? { ...names, released: true }
+      : { ...names, released: false, reason: 'missing' };
+  } catch (error) {
+    if (!(error instanceof RuntimeStateError || error instanceof AutopilotError)) throw error;
+    return {
+      ...names,
+      released: false,
+      reason: 'release-failed',
+      code: error.code,
+      message: error.message,
+    };
+  }
+}
+
 async function runInitOperation(input, deps) {
   closed(input, ['cwd', 'source', 'visibility', 'language'], ['delegationRoute'], 'input');
   const { delegationRoute = 'native' } = input;
@@ -910,9 +1162,36 @@ async function runInitOperation(input, deps) {
   oneOf(input.language, LANGUAGES, 'language');
   const ctx = await rootContext(input, deps);
   const runId = mintRunId(deps);
+  // A plan pull request is read at its creation OID before anything is claimed or written.
+  const facts = source.kind === 'plan-pr' ? await planPullRequestFacts(ctx, source) : null;
+  if (facts !== null) {
+    source.planSha256 = facts.planSha256;
+    if (facts.issue !== null) source.issue = facts.issue;
+  }
   // Claim, then ledger: a held claim creates no run directory and no ledger.
   const planningClaim =
     source.kind === 'issue' ? await acquireRunClaim(ctx, source, runId, deps) : null;
+  let implementationClaim = null;
+  if (planBearing(source) && typeof source.repository === 'string') {
+    const taken = await takeImplementationClaim(
+      ctx,
+      {
+        repository: source.repository,
+        planPath: source.planPath,
+        ...(source.kind === 'plan-pr' ? { pullRequest: source.pullRequest } : {}),
+      },
+      runId,
+      deps,
+    );
+    if (taken.held !== undefined) {
+      fail('IMPLEMENTATION_CLAIMED', `plan ${source.planPath} is already being implemented`, {
+        planPath: source.planPath,
+        repository: source.repository,
+        holder: taken.held,
+      });
+    }
+    implementationClaim = taken.claim;
+  }
   try {
     await ensureGuardedDirectory(ctx, path.join(ctx.cwd, RUNTIME_STATE_DIR));
     await ensureGuardedDirectory(ctx, path.join(ctx.cwd, AUTOPILOT_DIR));
@@ -932,6 +1211,7 @@ async function runInitOperation(input, deps) {
       blockers: [],
       fit: null,
       ...(planningClaim === null ? {} : { planningClaim }),
+      ...(implementationClaim === null ? {} : { implementationClaim }),
     };
     const created = await createNoClobber(
       ctx,
@@ -940,22 +1220,44 @@ async function runInitOperation(input, deps) {
       { tempPrefix: '.autopilot-' },
     );
     if (!created.created) fail('RUN_EXISTS', `run ${runId} already exists`);
-    return { runId, ledgerDirectory: directory, budget: DECISION_CAP };
+    return {
+      runId,
+      ledgerDirectory: directory,
+      budget: DECISION_CAP,
+      ...(facts === null ? {} : { planSha256: facts.planSha256, issue: facts.issue }),
+      ...(implementationClaim === null
+        ? {}
+        : {
+            implementationClaim: {
+              targetKey: implementationClaim.targetKey,
+              planKey: implementationClaim.planKey,
+            },
+          }),
+    };
   } catch (error) {
-    // No ledger holds the claim, so nothing could release it later: give it back now. A release
-    // that fails as well never hides the original error: it is attached as `claimReleaseError`
-    // (non-enumerable, so no envelope changes) and the original is rethrown; `cleanup` can still
-    // prune the left claim once its ledger proves absent.
+    const attach = (name, value) => {
+      if (error !== null && typeof error === 'object' && Object.isExtensible(error)) {
+        Object.defineProperty(error, name, { value, configurable: true });
+      }
+    };
+    // No ledger holds a claim, so nothing could release it later: give it back now. A release that
+    // fails as well never hides the original error: it is attached (non-enumerable, so no envelope
+    // changes) as `implementationClaimRelease`, a reported release that did not release, or as
+    // `claimReleaseError`, and the original is rethrown; `cleanup` can still prune the left claim
+    // once its ledger proves absent.
+    if (implementationClaim !== null) {
+      try {
+        const released = await releaseImplementationClaim(ctx, { implementationClaim }, deps);
+        if (released?.released !== true) attach('implementationClaimRelease', released);
+      } catch (releaseError) {
+        attach('implementationClaimRelease', releaseError);
+      }
+    }
     if (planningClaim !== null) {
       try {
         await releaseRunClaim(ctx, { source, planningClaim }, deps);
       } catch (releaseError) {
-        if (error !== null && typeof error === 'object' && Object.isExtensible(error)) {
-          Object.defineProperty(error, 'claimReleaseError', {
-            value: releaseError,
-            configurable: true,
-          });
-        }
+        attach('claimReleaseError', releaseError);
       }
     }
     throw error;
@@ -1188,7 +1490,10 @@ async function baseMoveRecordOperation(input, deps) {
   const record = Object.fromEntries(BASE_MOVE_FIELDS.map((key) => [key, input[key]]));
   const ctx = await rootContext(input, deps);
   const ledger = await openLedger(ctx, input.runId);
-  if (ledger.source?.kind !== 'issue') invalid('base-move-record requires an issue source');
+  // A plan pull request source carries the base move its plan publication recorded.
+  if (!['issue', 'plan-pr'].includes(ledger.source?.kind)) {
+    invalid('base-move-record requires an issue or plan pull request source');
+  }
   const stored = storedBaseMove(ledger);
   if (stored !== null) {
     if (!isDeepStrictEqual(stored, record)) {
@@ -1215,7 +1520,11 @@ async function commentsDroppedRecordOperation(input, deps) {
   }
   const ctx = await rootContext(input, deps);
   const ledger = await openLedger(ctx, input.runId);
-  if (ledger.source?.kind !== 'issue') invalid('comments-dropped-record requires an issue source');
+  // A plan pull request source carries the count of its verified appendix through
+  // `base-move-carry`, never a caller's count.
+  if (ledger.source?.kind !== 'issue') {
+    invalid('comments-dropped-record requires an issue source');
+  }
   const stored = storedCommentsDropped(ledger);
   if (stored !== null) {
     if (stored.count !== input.count) {
@@ -1233,6 +1542,215 @@ async function commentsDroppedRecordOperation(input, deps) {
 function storedCommentsDropped(ledger) {
   if (!isObject(ledger.commentsDropped)) return null;
   return { count: ledger.commentsDropped.count };
+}
+
+// The keys of a `remote-tracker.mjs pr-draft-classify` result, the one input `base-move-carry`
+// reads: the caller hands over that result as returned, never a statement of its own.
+const CLASSIFICATION_REQUIRED = Object.freeze([
+  'number',
+  'class',
+  'planPath',
+  'appendixTrust',
+  'appendix',
+]);
+const CLASSIFICATION_OPTIONAL = Object.freeze([
+  'archivePath',
+  'markerError',
+  'draft',
+  'readyTitle',
+  'appendixPresent',
+  'appendixDigest',
+  'appendixTrustReason',
+  'appendixTruncated',
+  'blockers',
+]);
+const SHORT_OBJECT_ID = /^[0-9a-f]{7}$/;
+const MARKDOWN_HEADING = /^#{1,6}(?:[ \t]|$)/;
+
+// Reads the unresolved base move out of the base-move section a plan pull request's verified,
+// neutralized appendix carries, as `renderAppendix` wrote it in either language: an optional
+// carried-from line naming this same pull request, the range line, the unresolved line and an
+// optional overlapping-paths line, nothing else. Each line must equal its re-rendered copy, so only
+// the rendered form passes and a template change fails closed. Returns `{ move }` with the parsed
+// fields, `{ skipped: 'absent' }` without a section or `{ skipped: 'fits' }` for a fitting move.
+function parseCarriedBaseMove(appendix, pullRequest) {
+  const lines = appendix.split('\n');
+  const headings = [];
+  for (const [index, line] of lines.entries()) {
+    const language = LANGUAGES.find((key) => line.trim() === COPY[key].baseMove);
+    if (language !== undefined) headings.push({ index, language });
+  }
+  if (headings.length === 0) return { skipped: 'absent' };
+  if (headings.length > 1) invalid('the appendix carries more than one base-move section');
+  const [{ index, language }] = headings;
+  const copy = COPY[language];
+  const section = [];
+  for (const line of lines.slice(index + 1)) {
+    if (MARKDOWN_HEADING.test(line.trim())) break;
+    if (line.trim() !== '') section.push(line);
+  }
+  const malformed = () => invalid('the appendix base-move section is not in its rendered form');
+  // A move this run's own pull request already carried, rendered back onto it by a rerun update.
+  const carried = /#(\d{1,9})\.$/.exec(section[0] ?? '');
+  if (carried !== null && section[0] === copy.baseMoveCarried(Number(carried[1]))) {
+    if (Number(carried[1]) !== pullRequest) malformed();
+    section.shift();
+  }
+  const range = /^[^`]*`([0-9a-f]{7})`[^`]*`([0-9a-f]{7})`\D*(\d{1,9})\D+(\d{1,9})\D*$/.exec(
+    section[0] ?? '',
+  );
+  if (range === null) malformed();
+  const [, fromBaseShortOid, toBaseShortOid] = range;
+  const commitCount = Number(range[3]);
+  const changedPathCount = Number(range[4]);
+  if (
+    section[0] !==
+    copy.baseMoveRange(fromBaseShortOid, toBaseShortOid, commitCount, changedPathCount)
+  ) {
+    malformed();
+  }
+  // A fitting move's line opens with its cited-path sentence: one path, or the count it names first.
+  const citedCount = Number(/\d{1,9}/.exec(section[1] ?? '')?.[0] ?? 1);
+  if (
+    section[1] !== undefined &&
+    [1, citedCount].some((count) => section[1].startsWith(copy.baseMoveCited(count)))
+  ) {
+    return { skipped: 'fits' };
+  }
+  const reason = /\(`([a-z-]{1,40})`\)/.exec(section[1] ?? '')?.[1];
+  const verdict = BASE_MOVE_VERDICTS.find(
+    (candidate) => candidate !== 'fits' && BASE_MOVE_REASONS[candidate].includes(reason),
+  );
+  if (verdict === undefined || section[1] !== copy.baseMoveUnresolved(reason)) malformed();
+  if (!baseMoveRepublishes(reason)) malformed();
+  const overlappingPaths = [];
+  if (section.length > 2) {
+    const prefix = `${copy.baseMoveOverlapping}: `;
+    if (section.length > 3 || !section[2].startsWith(prefix)) malformed();
+    overlappingPaths.push(
+      ...[...section[2].slice(prefix.length).matchAll(/`([^`]+)`/g)].map((match) => match[1]),
+    );
+    const rerendered = overlappingPaths.map((entry) => `\`${entry}\``).join(', ');
+    if (overlappingPaths.length === 0 || section[2] !== `${prefix}${rerendered}`) malformed();
+    if (overlappingPaths.length > MAX_BASE_MOVE_PATHS) {
+      invalid(`overlappingPaths exceeds ${MAX_BASE_MOVE_PATHS} entries`);
+    }
+    overlappingPaths.forEach((entry, position) =>
+      relativePath(entry, `overlappingPaths[${position}]`),
+    );
+  }
+  return {
+    move: {
+      carriedFrom: pullRequest,
+      verdict,
+      reason,
+      fromBaseShortOid,
+      toBaseShortOid,
+      commitCount,
+      changedPathCount,
+      overlappingPaths,
+    },
+  };
+}
+
+// The dropped-comment count of a verified appendix's dropped-comments section, in either language,
+// or null without one. The count line must equal its re-rendered copy.
+function parseCarriedCommentsDropped(appendix) {
+  const lines = appendix.split('\n');
+  const found = [];
+  for (const [index, line] of lines.entries()) {
+    const language = LANGUAGES.find((key) => line.trim() === COPY[key].commentsDropped);
+    if (language !== undefined) found.push({ index, language });
+  }
+  if (found.length === 0) return null;
+  if (found.length > 1) invalid('the appendix carries more than one dropped-comments section');
+  const [{ index, language }] = found;
+  const line = lines.slice(index + 1).find((entry) => entry.trim() !== '') ?? '';
+  const count = Number(/\d{1,9}/.exec(line)?.[0] ?? Number.NaN);
+  if (
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    line !== COPY[language].commentsDroppedCount(count)
+  ) {
+    invalid('the appendix dropped-comments section is not in its rendered form');
+  }
+  return count;
+}
+
+// After `run-init` on a plan pull request source: the unresolved base move and the dropped-comment
+// count its plan publication recorded, carried from the verified, neutralized appendix
+// `pr-draft-classify` returned for this same pull request and plan (`classification`, that result
+// as returned). The neutralized text holds no full object id, so the base-move record keeps the
+// shown short ids and names the pull request it came from; `pr-appendix` renders both. A missing
+// section and a fitting move carry no base move (`carried: false` with `reason` `absent` or
+// `fits`); a truncated appendix without a base-move section is `reason: 'truncated'` and records
+// nothing, since the cut may have dropped it. A carried count is returned as `commentsDropped`. The
+// ledger keeps one of each: an identical repeat returns without a write, any other recorded value
+// is INVALID_STATE.
+async function baseMoveCarryOperation(input, deps) {
+  closed(input, ['cwd', 'runId', 'classification'], [], 'input');
+  requireRunId(input.runId);
+  const classification = closed(
+    input.classification,
+    CLASSIFICATION_REQUIRED,
+    CLASSIFICATION_OPTIONAL,
+    'classification',
+  );
+  positiveInteger(classification.number, 'classification.number');
+  if (classification.class !== 'plan-only') {
+    invalid('classification.class must be plan-only');
+  }
+  if (classification.appendixTrust !== 'verified') {
+    invalid('an unverified appendix carries nothing');
+  }
+  if (typeof classification.appendix !== 'string') {
+    invalid('classification.appendix must be the verified appendix text');
+  }
+  if (Buffer.byteLength(classification.appendix, 'utf8') > MAX_APPENDIX_BYTES) {
+    invalid(`classification.appendix exceeds ${MAX_APPENDIX_BYTES} bytes`);
+  }
+  const ctx = await rootContext(input, deps);
+  const ledger = await openLedger(ctx, input.runId);
+  const { source } = ledger;
+  if (source?.kind !== 'plan-pr') invalid('base-move-carry requires a plan pull request source');
+  if (classification.number !== source.pullRequest) {
+    invalid('classification.number is not the recorded plan pull request');
+  }
+  if (classification.planPath !== source.planPath) {
+    invalid('classification.planPath is not the recorded plan path');
+  }
+  const parsed = parseCarriedBaseMove(classification.appendix, source.pullRequest);
+  if (parsed.skipped === 'absent' && classification.appendixTruncated === true) {
+    return { carried: false, reason: 'truncated' };
+  }
+  const dropped = parseCarriedCommentsDropped(classification.appendix);
+  const storedDropped = storedCommentsDropped(ledger);
+  if (dropped !== null && storedDropped !== null && storedDropped.count !== dropped) {
+    fail('INVALID_STATE', 'this run already recorded a different dropped-comment count');
+  }
+  const stored = storedBaseMove(ledger);
+  if (parsed.move !== undefined && stored !== null && !isDeepStrictEqual(stored, parsed.move)) {
+    fail('INVALID_STATE', 'this run already recorded a different base move');
+  }
+  let changed = false;
+  if (dropped !== null && storedDropped === null) {
+    ledger.commentsDropped = { count: dropped, recordedAt: timestamp(deps) };
+    changed = true;
+  }
+  if (parsed.move !== undefined && stored === null) {
+    ledger.baseMove = { ...parsed.move, recordedAt: timestamp(deps) };
+    changed = true;
+  }
+  if (changed) {
+    withdrawAppendix(ledger);
+    await writeLedger(ctx, ledger);
+  }
+  return {
+    ...(parsed.move === undefined
+      ? { carried: false, reason: parsed.skipped }
+      : { carried: true, baseMove: parsed.move }),
+    ...(dropped === null ? {} : { commentsDropped: { count: dropped } }),
+  };
 }
 
 // The recorded base move without its timestamp, or `null` when none was recorded.
@@ -1592,7 +2110,7 @@ async function readPlanFile(root, relative) {
 }
 
 function requirePlanSource(ledger, operation) {
-  if (ledger.source?.kind !== 'plan') invalid(`${operation} requires a plan source`);
+  if (!planBearing(ledger.source)) invalid(`${operation} requires a plan source`);
   return ledger.source;
 }
 
@@ -1603,12 +2121,22 @@ function requirePlanSource(ledger, operation) {
 // restore act on the reviewed copy. A later call replaces both, but only before any delivery
 // record: afterwards the delivered head carries the reviewed text, and a new digest would let the
 // restore discard an edit made after delivery (INVALID_STATE).
+// `mode: 'hash-only'` records the digest of a plan that the read-only review check found approved
+// without any edit (the autopilot plan-file, plan-on-base and plan pull request paths): it stores
+// `source.reviewMode: 'hash-only'`, so `plan-copy-restore` reports `not-applicable` with
+// `no-reviewed-copy`, and reports `matchesSource` (whether the digest equals `source.planSha256`).
+// A plan pull request source accepts only this mode.
 async function planReviewedOperation(input, deps) {
-  closed(input, ['cwd', 'runId', 'sourceRoot'], [], 'input');
+  closed(input, ['cwd', 'runId', 'sourceRoot'], ['mode'], 'input');
   requireRunId(input.runId);
+  if (input.mode !== undefined) oneOf(input.mode, ['hash-only'], 'mode');
+  const hashOnly = input.mode === 'hash-only';
   const ctx = await rootContext(input, deps);
   const ledger = await openLedger(ctx, input.runId);
   const source = requirePlanSource(ledger, 'plan-reviewed');
+  if (source.kind === 'plan-pr' && !hashOnly) {
+    invalid('a plan pull request source records its review only with mode hash-only');
+  }
   if (ledger.delivery !== undefined) {
     fail('INVALID_STATE', 'plan-reviewed is not allowed once a delivery is recorded');
   }
@@ -1626,9 +2154,32 @@ async function planReviewedOperation(input, deps) {
   }
   source.reviewedPlanSha256 = plan.sha256;
   source.sourceRoot = root;
+  if (hashOnly) source.reviewMode = 'hash-only';
+  else delete source.reviewMode;
+  // A hash-only review of a plan that changed since preflight never reaches a gate: the helper
+  // records the `plan-not-approved` blocker itself, once: a repeated call finds it standing.
+  const matchesSource = plan.sha256 === source.planSha256;
+  const changedSummary = 'The plan changed after the run started; it was not implemented.';
+  const standing = ledger.blockers.some(
+    (entry) => entry.kind === 'plan-not-approved' && entry.summary === changedSummary,
+  );
+  if (hashOnly && !matchesSource && !standing) {
+    ledger.blockers.push(blockerEntry('plan-not-approved', { summary: changedSummary }, deps));
+  }
   withdrawAppendix(ledger);
   await writeLedger(ctx, ledger);
-  return { recorded: true, reviewedPlanSha256: plan.sha256, sourceRoot: root };
+  return {
+    recorded: true,
+    reviewedPlanSha256: plan.sha256,
+    sourceRoot: root,
+    ...(hashOnly
+      ? {
+          mode: 'hash-only',
+          matchesSource,
+          ...(matchesSource ? {} : { blocker: 'plan-not-approved' }),
+        }
+      : {}),
+  };
 }
 
 // The archive-path rule lives in `pr-delivery-git-core.mjs`, which the plan-only evidence shares;
@@ -1676,6 +2227,16 @@ async function confirmDeliveryOperation(input, deps) {
   }
   const ctx = await rootContext(input, deps);
   const ledger = await openLedger(ctx, input.runId);
+  // A gated run delivers only after its pre-delivery gate continued, and `pr` is bound to the head
+  // that gate verified: any other pushed head never counts.
+  requirePreDeliveryContinue(ledger, 'delivery-confirm');
+  const verified = ledger.intentGate?.deliveryHeadOid;
+  if (typeof verified === 'string' && verified !== input.headOid) {
+    fail('HEAD_NOT_VERIFIED', 'the pushed head is not the head the pre-delivery gate verified', {
+      verifiedHeadOid: verified,
+      headOid: input.headOid,
+    });
+  }
   if (isObject(ledger.deliveryBase) && ledger.deliveryBase.result === 'resolved') {
     await requireMergeDelivered(ctx, ledger.deliveryBase.mergeOid, input.headOid);
   }
@@ -1729,7 +2290,18 @@ async function runCheckOperation(input, deps) {
     status: 'open',
     source: ledger.source,
     delegationRoute: ledger.delegationRoute ?? 'native',
+    // The entry gate's approved view digest that `build` compares before each implementing phase,
+    // `null` until (or without) an entry gate.
+    intentApproval: storedIntentApproval(ledger),
   };
+}
+
+// The recorded entry-gate decision without its timestamp: `{digest, source, sourceDetail?,
+// creationOid?}`, or `null`.
+function storedIntentApproval(ledger) {
+  if (!isObject(ledger.intentApproval)) return null;
+  const { recordedAt: _recordedAt, ...approval } = ledger.intentApproval;
+  return approval;
 }
 
 function counts(ledger) {
@@ -1748,17 +2320,53 @@ function counts(ledger) {
 }
 
 async function runCloseOperation(input, deps) {
-  closed(input, ['cwd', 'runId', 'outcome'], ['pullRequest'], 'input');
+  closed(input, ['cwd', 'runId', 'outcome'], ['pullRequest', 'headOid'], 'input');
   requireRunId(input.runId);
   oneOf(input.outcome, RUN_OUTCOMES, 'outcome');
   const withPr = input.outcome !== 'no-pull-request';
   if (withPr) positiveInteger(input.pullRequest, 'pullRequest');
   else if (input.pullRequest !== undefined)
     invalid('pullRequest is not allowed without a pull request');
+  if (input.headOid !== undefined) objectId(input.headOid, 'headOid');
   const ctx = await rootContext(input, deps);
   const ledger = await openLedger(ctx, input.runId);
-  if (input.outcome === 'appendix-update' && ledger.source.kind !== 'issue') {
-    invalid('appendix-update requires an issue source');
+  const { source } = ledger;
+  if (input.headOid !== undefined && source.kind !== 'plan-pr') {
+    invalid('headOid is allowed only for a plan pull request source');
+  }
+  if (source.kind === 'plan-pr') {
+    if (withPr && input.pullRequest !== source.pullRequest) {
+      invalid('a plan pull request source closes only with its own pull request');
+    }
+    if (input.outcome === 'plan-only-pull-request') {
+      invalid('a plan pull request source publishes no further plan-only pull request');
+    }
+    // The appendix-only update of a non-gate blocker happens only while the freshly fetched head
+    // is still the recorded creation OID; otherwise the run closes with the pull request unchanged.
+    if (input.outcome === 'appendix-update') {
+      if (input.headOid === undefined) invalid('appendix-update on a plan-pr source needs headOid');
+      if (input.headOid !== source.creationOid) {
+        fail('HEAD_MOVED', 'the plan pull request head moved past the recorded creation OID', {
+          creationOid: source.creationOid,
+          headOid: input.headOid,
+        });
+      }
+    }
+  } else if (input.outcome === 'appendix-update' && source.kind !== 'issue') {
+    invalid('appendix-update requires an issue or plan pull request source');
+  }
+  if (input.outcome === 'plan-awaiting-approval') {
+    if (source.kind !== 'issue') invalid('plan-awaiting-approval requires an issue source');
+    if (ledger.awaitingApproval?.pullRequest !== input.pullRequest) {
+      invalid('plan-awaiting-approval needs awaiting-approval-record for the same pull request');
+    }
+  }
+  // A gate stop writes nothing to the forge: the run closes with the plan pull request it left
+  // unchanged (a plan pull request source) or without a pull request (any other source).
+  const stop = gateStop(ledger);
+  if (stop !== undefined) {
+    const allowed = source.kind === 'plan-pr' ? 'plan-pull-request-unchanged' : 'no-pull-request';
+    if (input.outcome !== allowed) invalid(`a ${stop.kind} stop closes only with ${allowed}`);
   }
   // A worktree location conflict publishes nothing: the run closes without a pull request, or on
   // an issue source with the plan pull request it left unchanged, like a public security blocker.
@@ -1768,12 +2376,14 @@ async function runCloseOperation(input, deps) {
         `a worktree-location-conflict blocker closes only with ${WORKTREE_LOCATION_CONFLICT_OUTCOMES.join(' or ')}`,
       );
     }
-    if (input.outcome === 'plan-pull-request-unchanged' && ledger.source.kind !== 'issue') {
+    if (input.outcome === 'plan-pull-request-unchanged' && source.kind === 'plan') {
       invalid(
-        'a worktree-location-conflict blocker keeps a plan pull request only on an issue source',
+        'a worktree-location-conflict blocker keeps a plan pull request only on an issue or plan pull request source',
       );
     }
   }
+  // A delivered implementation of a gated run needs the pre-delivery gate's continue.
+  if (input.outcome === 'pull-request') requirePreDeliveryContinue(ledger, 'pull-request');
   // The closed ledger is written first and the claim released only afterwards, whatever the
   // outcome and whatever blockers stand: a failed ledger write leaves the run open with its claim,
   // and a repeated `run-close` closes and releases both. A failed release after the write is
@@ -1784,6 +2394,8 @@ async function runCloseOperation(input, deps) {
   if (withPr) ledger.pullRequest = input.pullRequest;
   await writeLedger(ctx, ledger);
   const planningClaim = await releaseRunClaim(ctx, ledger, deps);
+  const implementationClaim = await releaseImplementationClaim(ctx, ledger, deps);
+  const attempt = source.kind === 'plan-pr' ? await recordAttempt(ctx, ledger, deps) : null;
   return {
     runId: ledger.runId,
     outcome: ledger.outcome,
@@ -1796,6 +2408,9 @@ async function runCloseOperation(input, deps) {
       ? {}
       : { commentsDropped: storedCommentsDropped(ledger) }),
     ...(planningClaim === null ? {} : { planningClaim }),
+    ...(implementationClaim === null ? {} : { implementationClaim }),
+    ...(stop === undefined ? {} : { gateStop: stop.kind }),
+    ...(attempt === null ? {} : { attempt }),
   };
 }
 
@@ -2057,6 +2672,8 @@ const COPY = Object.freeze({
     baseMoveUnresolved: (reason) =>
       `The move is unresolved (\`${reason}\`): reconciling the plan with the new base is left to review.`,
     baseMoveOverlapping: 'Overlapping paths',
+    baseMoveCarried: (number) =>
+      `Carried from the verified appendix of plan pull request #${number}.`,
     commentsDropped: '### Dropped comments',
     commentsDroppedCount: (count) =>
       `Issue Buddy dropped ${count} ${count === 1 ? 'comment' : 'comments'} on the issue because the forge did not state the author's repository permission to this runner; the plan does not consider ${count === 1 ? 'it' : 'them'}.`,
@@ -2077,6 +2694,9 @@ const COPY = Object.freeze({
     deliveryBaseAsk:
       '`mergeGate.conflictResolution` is `ask`; this unattended run counted it as its one automatic resolution attempt.',
     more: (count) => `(+${count} more)`,
+    awaiting: '### Intent approval',
+    awaitingLine: (number) =>
+      `Awaiting intent approval: this plan is implemented only after a maintainer approves it, by a later run of \`autopilot --plan-pr ${number}\`.`,
   }),
   de: Object.freeze({
     title: '## Autopilot-Protokoll',
@@ -2108,6 +2728,8 @@ const COPY = Object.freeze({
     baseMoveUnresolved: (reason) =>
       `Die Verschiebung ist ungelöst (\`${reason}\`): den Plan mit der neuen Basis abzugleichen bleibt dem Review überlassen.`,
     baseMoveOverlapping: 'Überschneidende Pfade',
+    baseMoveCarried: (number) =>
+      `Übernommen aus dem verifizierten Anhang von Plan-Pull-Request #${number}.`,
     commentsDropped: '### Verworfene Kommentare',
     commentsDroppedCount: (count) =>
       `Issue Buddy hat ${count} ${count === 1 ? 'Kommentar' : 'Kommentare'} zum Issue verworfen, weil die Forge diesem Lauf die Repository-Berechtigung ${count === 1 ? 'des Autors' : 'der Autoren'} nicht genannt hat; der Plan berücksichtigt ${count === 1 ? 'ihn' : 'sie'} nicht.`,
@@ -2128,6 +2750,9 @@ const COPY = Object.freeze({
     deliveryBaseAsk:
       '`mergeGate.conflictResolution` steht auf `ask`; dieser unbeaufsichtigte Lauf hat das als seinen einen automatischen Lösungsversuch gezählt.',
     more: (count) => `(+${count} weitere)`,
+    awaiting: '### Freigabe der Absicht',
+    awaitingLine: (number) =>
+      `Wartet auf die Freigabe der Absicht: Dieser Plan wird erst umgesetzt, nachdem ihn eine Maintainerin oder ein Maintainer freigegeben hat, durch einen späteren Lauf von \`autopilot --plan-pr ${number}\`.`,
   }),
 });
 
@@ -2158,12 +2783,28 @@ export function renderAppendix(ledger, { planPullRequest } = {}) {
     return result.text;
   };
   const lines = [APPENDIX_BEGIN, copy.title, ''];
+  const { source } = ledger;
   const reference =
-    ledger.source.kind === 'issue'
-      ? [copy.issue(ledger.source.issue)]
-      : [copy.plan(field(appendixPlanPath(ledger), 'source.planPath'))];
-  if (planPullRequest !== undefined) reference.push(copy.planPr(planPullRequest));
+    source.kind === 'issue'
+      ? [copy.issue(source.issue)]
+      : [
+          // A plan pull request source keeps its verified issue's reference for the lifecycle.
+          ...(source.kind === 'plan-pr' && Number.isSafeInteger(source.issue)
+            ? [copy.issue(source.issue)]
+            : []),
+          copy.plan(field(appendixPlanPath(ledger), 'source.planPath')),
+        ];
+  const continued = source.kind === 'plan-pr' ? source.pullRequest : planPullRequest;
+  if (continued !== undefined) reference.push(copy.planPr(continued));
   lines.push(`${copy.source} ${reference.join('; ')}`, '');
+  // The entry gate's verify decision, the evidence that admitted the implementation.
+  // `plan-approval-core.mjs` owns the line's form; the recorded decision is always `approved`.
+  if (isObject(ledger.intentApproval)) {
+    lines.push(intentApprovalLine({ ...ledger.intentApproval, state: 'approved' }), '');
+  }
+  if (isObject(ledger.awaitingApproval)) {
+    lines.push(copy.awaiting, '', copy.awaitingLine(ledger.awaitingApproval.pullRequest), '');
+  }
 
   const visible = ledger.decisions.filter((entry) => !entry.localOnly);
   const documented = visible.filter((entry) => entry.classification === 'documented');
@@ -2211,14 +2852,18 @@ export function renderAppendix(ledger, { planPullRequest } = {}) {
   }
 
   // The base move sits before the blocker section, so blocker counting never reads its lines. An
-  // unresolved move is the PR's flag: its line replaces the "no overlap" line of a fitting one.
+  // unresolved move is the PR's flag: its line replaces the "no overlap" line of a fitting one. A
+  // move `base-move-carry` took from a plan pull request's appendix keeps its short ids and opens
+  // with the line naming that pull request.
   if (isObject(ledger.baseMove)) {
     const move = ledger.baseMove;
+    const carried = Number.isSafeInteger(move.carriedFrom);
     const paths = (list, label) => list.map((entry) => `\`${field(entry, label)}\``).join(', ');
     const moveLines = [
+      ...(carried ? [copy.baseMoveCarried(move.carriedFrom)] : []),
       copy.baseMoveRange(
-        move.fromBaseOid.slice(0, SHORT_OID_LENGTH),
-        move.toBaseOid.slice(0, SHORT_OID_LENGTH),
+        (carried ? move.fromBaseShortOid : move.fromBaseOid).slice(0, SHORT_OID_LENGTH),
+        (carried ? move.toBaseShortOid : move.toBaseOid).slice(0, SHORT_OID_LENGTH),
         move.commitCount,
         move.changedPathCount,
       ),
@@ -2350,13 +2995,69 @@ function worktreeLocationConflict(ledger) {
   return ledger.blockers.some((entry) => entry.kind === WORKTREE_LOCATION_CONFLICT);
 }
 
+// The first gate-stop blocker of a ledger, or undefined: the run writes nothing to the forge.
+function gateStop(ledger) {
+  return ledger.blockers.find((entry) => GATE_STOP_KINDS.includes(entry.kind));
+}
+
+// A run whose delivery the intent gates bind: a plan pull request source, or any run holding a
+// plan's implementation claim (a plan source with `repository`, the plan-on-base issue path). A plan
+// source without `repository` (a ledger written before the gates) stays ungated.
+function gatedLedger(ledger) {
+  return ledger.source?.kind === 'plan-pr' || isObject(ledger.implementationClaim);
+}
+
+// Delivery of a gated run needs the pre-delivery gate's recorded continue (INVALID_STATE).
+function requirePreDeliveryContinue(ledger, operation) {
+  if (gatedLedger(ledger) && !isObject(ledger.intentGate)) {
+    fail('INVALID_STATE', `${operation} needs the pre-delivery gate's continue on a gated run`);
+  }
+}
+
 async function prAppendixOperation(input, deps) {
-  closed(input, ['cwd', 'runId'], ['planPullRequest'], 'input');
+  closed(input, ['cwd', 'runId'], ['planPullRequest', 'headOid'], 'input');
   requireRunId(input.runId);
   if (input.planPullRequest !== undefined)
     positiveInteger(input.planPullRequest, 'planPullRequest');
+  if (input.headOid !== undefined) objectId(input.headOid, 'headOid');
   const ctx = await rootContext(input, deps);
   const ledger = await openLedger(ctx, input.runId);
+  const { source } = ledger;
+  // A plan pull request source renders only against its own number and only while the freshly
+  // fetched head (`headOid`) is still the recorded creation OID; a moved head withholds it.
+  if (source.kind === 'plan-pr') {
+    if (input.headOid === undefined) invalid('headOid is required for a plan pull request source');
+    if (input.planPullRequest !== undefined && input.planPullRequest !== source.pullRequest) {
+      invalid('planPullRequest must be the plan pull request of the source');
+    }
+  } else if (input.headOid !== undefined) {
+    invalid('headOid is allowed only for a plan pull request source');
+  }
+  const stop = gateStop(ledger);
+  if (stop !== undefined) {
+    withdrawAppendix(ledger);
+    await writeLedger(ctx, ledger);
+    return { status: 'withheld', reason: stop.kind };
+  }
+  // A moved head is the recorded `moved-head` gate stop, so the run takes "Gate stop" from here.
+  if (source.kind === 'plan-pr' && input.headOid !== source.creationOid) {
+    ledger.blockers.push(
+      blockerEntry(
+        'moved-head',
+        { summary: GATE_SUMMARIES['moved-head'], headOid: input.headOid },
+        deps,
+      ),
+    );
+    withdrawAppendix(ledger);
+    await writeLedger(ctx, ledger);
+    return { status: 'withheld', reason: 'moved-head' };
+  }
+  // A gated run without a blocker renders only for delivery, which needs the entry approval.
+  if (gatedLedger(ledger) && ledger.blockers.length === 0 && !isObject(ledger.intentApproval)) {
+    withdrawAppendix(ledger);
+    await writeLedger(ctx, ledger);
+    return { status: 'withheld', reason: 'intent-not-verified' };
+  }
   if (publicSecurityBlocker(ledger)) {
     // A withheld render also withdraws any earlier appendix from `appendix-merge`.
     withdrawAppendix(ledger);
@@ -2369,7 +3070,7 @@ async function prAppendixOperation(input, deps) {
     return { status: 'withheld', reason: WORKTREE_LOCATION_CONFLICT };
   }
   const { appendix, sanitized } = renderAppendix(ledger, {
-    planPullRequest: input.planPullRequest,
+    planPullRequest: source.kind === 'plan-pr' ? undefined : input.planPullRequest,
   });
   const scan = scanEntries([{ field: 'body', text: appendix }], 'unattended');
   const appendixLines = appendix.split('\n');
@@ -2475,6 +3176,9 @@ async function appendixMergeOperation(input, deps) {
   }
   if (worktreeLocationConflict(ledger)) {
     fail('APPENDIX_WITHHELD', 'a worktree-location-conflict blocker withholds the appendix');
+  }
+  if (gateStop(ledger) !== undefined) {
+    fail('APPENDIX_WITHHELD', `a ${gateStop(ledger).kind} stop writes nothing to the forge`);
   }
   const directory = runDirectory(ctx, ledger.runId);
   await assertDirectoryChain(ctx.cwd, directory);
@@ -2667,9 +3371,13 @@ async function planCopyRestoreOperation(input, deps) {
   requireAbsoluteSourceRoot(input.sourceRoot);
   const { source } = ledger;
   // Nothing in an issue source's checkout is run-owned, so its root is never even checked.
-  if (source?.kind !== 'plan') return { result: 'not-applicable', reason: 'issue-source' };
+  if (source?.kind === 'issue') return { result: 'not-applicable', reason: 'issue-source' };
   const planPath = source.planPath;
   const notApplicable = (reason) => ({ result: 'not-applicable', reason, planPath });
+  // A plan pull request is restored into a run-owned worktree, and a hash-only review edited
+  // nothing: neither leaves a reviewed copy in the invocation checkout.
+  if (source.kind === 'plan-pr') return notApplicable('plan-pr-source');
+  if (source.reviewMode === 'hash-only') return notApplicable('no-reviewed-copy');
   const kept = (reason, extra = {}) => ({ result: 'kept', reason, planPath, ...extra });
   try {
     const root = await requireSourceRoot(ctx, input.sourceRoot);
@@ -2824,6 +3532,548 @@ async function restorePlanCopy(ctx, root, ledger, deps, { planPath, notApplicabl
 }
 
 // ---------------------------------------------------------------------------------------------
+// Approved-plan implementation: ledger-bound claim, intent gates, awaiting approval, attempts
+
+const GATE_SUMMARIES = Object.freeze({
+  'intent-not-approved': 'The plan has no current intent approval; nothing was implemented.',
+  'moved-head': 'The plan pull request head moved after the run started; the run stopped.',
+  'material-change':
+    'The approved view changed before delivery; the change needs a renewed intent approval.',
+  'implementation-claimed': 'Another run on this machine is implementing this plan.',
+});
+const VERIFY_TOKEN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+// The ledger-bound acquire of the plan-on-base issue path: right after the single plan match and
+// before `decision-extract`, an open issue-source run takes the matched plan's implementation claim
+// (target: the source repository). A held claim is a recorded `implementation-claimed` stop (a gate
+// stop: no forge write, close with `no-pull-request`) that names the holder; nothing else changes.
+async function implementationClaimAcquireOperation(input, deps) {
+  closed(input, ['cwd', 'runId', 'planPath'], [], 'input');
+  requireRunId(input.runId);
+  relativePath(input.planPath, 'planPath');
+  if (!input.planPath.endsWith('.md')) invalid('planPath must name a Markdown plan');
+  const ctx = await rootContext(input, deps);
+  const ledger = await openLedger(ctx, input.runId);
+  if (ledger.source?.kind !== 'issue') {
+    invalid('implementation-claim-acquire requires an issue source; run-init claims plan sources');
+  }
+  if (isObject(ledger.implementationClaim)) {
+    fail('INVALID_STATE', 'this run already holds an implementation claim');
+  }
+  const taken = await takeImplementationClaim(
+    ctx,
+    { repository: ledger.source.repository, planPath: input.planPath },
+    ledger.runId,
+    deps,
+  );
+  if (taken.held !== undefined) {
+    ledger.blockers.push(
+      blockerEntry(
+        'implementation-claimed',
+        { summary: GATE_SUMMARIES['implementation-claimed'] },
+        deps,
+      ),
+    );
+    withdrawAppendix(ledger);
+    await writeLedger(ctx, ledger);
+    return { acquired: false, blocker: 'implementation-claimed', holder: taken.held };
+  }
+  ledger.implementationClaim = taken.claim;
+  try {
+    await writeLedger(ctx, ledger);
+  } catch (error) {
+    await releaseImplementationClaim(ctx, ledger, deps).catch(() => {});
+    throw error;
+  }
+  return { acquired: true, targetKey: taken.claim.targetKey, planKey: taken.claim.planKey };
+}
+
+// The `plan-approval.mjs verify` result, passed unchanged: the decision `{state, digest, source,
+// sourceDetail?, blocker?}` plus its identity (`kind`, `repository`, `artifactId`), the `commit` the
+// view was read at, and the informational `line`, `serializationVersion` and `diagnostics`, which
+// the gate never reads. The run's composed `verify-failed` decision carries the first five only.
+const VERIFY_RESULT_KEYS = Object.freeze([
+  'sourceDetail',
+  'blocker',
+  'kind',
+  'repository',
+  'artifactId',
+  'commit',
+  'line',
+  'serializationVersion',
+  'diagnostics',
+]);
+
+function requireVerifyDecision(value) {
+  if (!isObject(value)) invalid('decision must be a JSON object');
+  closed(value, ['state', 'digest', 'source'], VERIFY_RESULT_KEYS, 'decision');
+  oneOf(value.state, APPROVAL_STATES, 'decision.state');
+  if (value.kind !== undefined && value.kind !== 'plan') invalid('decision.kind must be plan');
+  for (const key of ['repository', 'artifactId', 'line', 'serializationVersion']) {
+    if (value[key] !== undefined) text(value[key], `decision.${key}`, 512);
+  }
+  if (value.commit !== undefined) objectId(value.commit, 'decision.commit');
+  if (value.diagnostics !== undefined && !Array.isArray(value.diagnostics)) {
+    invalid('decision.diagnostics must be an array');
+  }
+  if (value.digest !== null && (typeof value.digest !== 'string' || !SHA256.test(value.digest))) {
+    invalid('decision.digest must be a lowercase SHA-256 hex digest or null');
+  }
+  if (value.source !== null) oneOf(value.source, APPROVAL_SOURCES, 'decision.source');
+  for (const key of ['sourceDetail', 'blocker']) {
+    if (
+      value[key] !== undefined &&
+      (typeof value[key] !== 'string' || !VERIFY_TOKEN.test(value[key]))
+    ) {
+      invalid(`decision.${key} must be a lower-case token`);
+    }
+  }
+  if (value.state === 'approved' && (value.digest === null || value.source === null)) {
+    invalid('an approved decision names its digest and source');
+  }
+  return value;
+}
+
+// Whether a verify decision belongs to this run's plan and, at the pre-delivery gate of a forge
+// repository, to its delivery head. Stated identity fields must match; an `approved` decision at that
+// gate must state all of them and `commit`.
+function decisionBound(decision, ledger, input) {
+  const { source } = ledger;
+  const planPath = isObject(ledger.implementationClaim)
+    ? ledger.implementationClaim.planPath
+    : source.planPath;
+  const expected = {
+    kind: 'plan',
+    artifactId: path.posix.basename(planPath, '.md'),
+    ...(typeof source.repository === 'string' ? { repository: source.repository } : {}),
+  };
+  const bindsHead =
+    input.gate === 'pre-delivery' &&
+    typeof source.repository === 'string' &&
+    REPOSITORY.test(source.repository);
+  if (bindsHead) expected.commit = input.deliveryHeadOid;
+  for (const [key, value] of Object.entries(expected)) {
+    if (decision[key] === undefined) {
+      if (bindsHead && decision.state === 'approved') return false;
+      continue;
+    }
+    if (decision[key] !== value) return false;
+  }
+  return true;
+}
+
+// One gate of an approved-plan implementation, from `plan-approval.mjs verify`'s decision (`state`,
+// `digest`, `source`, `sourceDetail?`, `blocker?`). A plan pull request source also passes the
+// freshly fetched head as `headOid`, which must still be the recorded creation OID.
+// - `entry` (after the read-only review check): `approved` records `intentApproval` (digest,
+//   source, sourceDetail, and the creation OID of a plan pull request), which `run-check` returns
+//   and the appendix renders as the `Intent approval:` line. Recorded once per run.
+// - `pre-delivery` (after pre-delivery step 4, before `pr`): continues only on `approved` with the
+//   recorded digest; a changed digest is `material-change` whatever the state. A given
+//   `deliveryHeadOid` (the commit verify read with `commit`) is stored, and `delivery-confirm` then
+//   refuses any other pushed head (HEAD_NOT_VERIFIED). A continue changes nothing the appendix
+//   renders.
+// A stop records its gate-stop blocker (`moved-head`, `material-change`, `intent-not-approved` with
+// `approvalState` and `approvalBlocker`) and returns `{result: 'stop', blocker, ...}`; a continue
+// returns `{result: 'continue', gate, digest}`.
+// The decision is bound to this run: a stated `kind`, `repository` and `artifactId` must be the
+// plan's, and at the pre-delivery gate of a forge repository `deliveryHeadOid` is required and an
+// `approved` decision must carry it as `commit`. A mismatch, or an `approved` decision missing a
+// binding, is the `intent-not-approved` stop with `approvalBlocker: 'decision-binding-mismatch'`.
+// A pre-delivery gate continues at most once per delivery head: a repeat names the same head.
+async function intentGateOperation(input, deps) {
+  closed(input, ['cwd', 'runId', 'gate', 'decision'], ['headOid', 'deliveryHeadOid'], 'input');
+  requireRunId(input.runId);
+  oneOf(input.gate, INTENT_GATES, 'gate');
+  const decision = requireVerifyDecision(input.decision);
+  if (input.headOid !== undefined) objectId(input.headOid, 'headOid');
+  if (input.deliveryHeadOid !== undefined) {
+    if (input.gate !== 'pre-delivery') invalid('deliveryHeadOid belongs to the pre-delivery gate');
+    objectId(input.deliveryHeadOid, 'deliveryHeadOid');
+  }
+  const ctx = await rootContext(input, deps);
+  const ledger = await openLedger(ctx, input.runId);
+  const { source } = ledger;
+  if (!planBearing(source) && !isObject(ledger.implementationClaim)) {
+    invalid('intent-gate requires a plan source or an implementation claim');
+  }
+  // A gated plan run took its claim at `run-init`; only a plan source without `repository` (a
+  // ledger written before the gates) runs the gate without one.
+  const claimRequired =
+    source.kind === 'plan-pr' || (source.kind === 'plan' && source.repository !== undefined);
+  if (claimRequired && !isObject(ledger.implementationClaim)) {
+    fail('INVALID_STATE', 'a gated plan run holds its implementation claim');
+  }
+  const forgeRepository =
+    typeof source.repository === 'string' && REPOSITORY.test(source.repository);
+  if (input.gate === 'pre-delivery' && forgeRepository && input.deliveryHeadOid === undefined) {
+    invalid('deliveryHeadOid is required at the pre-delivery gate of a forge repository');
+  }
+  if (source.kind === 'plan-pr' && input.headOid === undefined) {
+    invalid('headOid is required for a plan pull request source');
+  }
+  if (source.kind !== 'plan-pr' && input.headOid !== undefined) {
+    invalid('headOid is allowed only for a plan pull request source');
+  }
+  if (gateStop(ledger) !== undefined) {
+    fail('INVALID_STATE', `the run already stopped at ${gateStop(ledger).kind}`);
+  }
+  const recorded = storedIntentApproval(ledger);
+  if (input.gate === 'entry' && recorded !== null) {
+    fail('INVALID_STATE', 'the entry gate already recorded its approval');
+  }
+  if (input.gate === 'pre-delivery' && recorded === null) {
+    fail('INVALID_STATE', 'the pre-delivery gate needs the recorded entry approval');
+  }
+  const previous = ledger.intentGate;
+  if (
+    input.gate === 'pre-delivery' &&
+    isObject(previous) &&
+    previous.deliveryHeadOid !== input.deliveryHeadOid
+  ) {
+    fail('INVALID_STATE', 'the pre-delivery gate already verified another delivery head');
+  }
+  const stop = async (kind, extra = {}, summary = GATE_SUMMARIES[kind]) => {
+    ledger.blockers.push(blockerEntry(kind, { summary, ...extra }, deps));
+    withdrawAppendix(ledger);
+    await writeLedger(ctx, ledger);
+    return { result: 'stop', gate: input.gate, blocker: kind, ...extra };
+  };
+  if (source.kind === 'plan-pr' && input.headOid !== source.creationOid) {
+    return stop('moved-head', { headOid: input.headOid });
+  }
+  if (!decisionBound(decision, ledger, input)) {
+    return stop(
+      'intent-not-approved',
+      { approvalState: decision.state, approvalBlocker: 'decision-binding-mismatch' },
+      'The verify decision does not belong to this plan or delivery head; the run stopped.',
+    );
+  }
+  if (input.gate === 'pre-delivery' && decision.digest !== recorded.digest) {
+    return stop('material-change', { approvalState: decision.state });
+  }
+  if (decision.state !== 'approved') {
+    return stop('intent-not-approved', {
+      approvalState: decision.state,
+      ...(decision.blocker === undefined ? {} : { approvalBlocker: decision.blocker }),
+    });
+  }
+  if (input.gate === 'entry') {
+    ledger.intentApproval = {
+      digest: decision.digest,
+      source: decision.source,
+      ...(decision.sourceDetail === undefined ? {} : { sourceDetail: decision.sourceDetail }),
+      ...(source.kind === 'plan-pr' ? { creationOid: source.creationOid } : {}),
+      recordedAt: timestamp(deps),
+    };
+    withdrawAppendix(ledger);
+  } else {
+    ledger.intentGate = {
+      ...(input.deliveryHeadOid === undefined ? {} : { deliveryHeadOid: input.deliveryHeadOid }),
+      verifiedAt: timestamp(deps),
+    };
+  }
+  await writeLedger(ctx, ledger);
+  return { result: 'continue', gate: input.gate, digest: decision.digest };
+}
+
+// Direct issue intake that published a plan pull request: records that the plan awaits intent
+// approval, so the appendix-only update of that pull request carries the note and the re-entry
+// `autopilot --plan-pr <N>`, and `run-close` accepts `plan-awaiting-approval` for it.
+async function awaitingApprovalRecordOperation(input, deps) {
+  closed(input, ['cwd', 'runId', 'planPullRequest'], [], 'input');
+  requireRunId(input.runId);
+  positiveInteger(input.planPullRequest, 'planPullRequest');
+  const ctx = await rootContext(input, deps);
+  const ledger = await openLedger(ctx, input.runId);
+  if (ledger.source?.kind !== 'issue') invalid('awaiting-approval-record requires an issue source');
+  if (isObject(ledger.awaitingApproval)) {
+    if (ledger.awaitingApproval.pullRequest !== input.planPullRequest) {
+      fail('INVALID_STATE', 'this run already awaits approval of another pull request');
+    }
+    return { recorded: true, pullRequest: input.planPullRequest };
+  }
+  ledger.awaitingApproval = { pullRequest: input.planPullRequest, recordedAt: timestamp(deps) };
+  withdrawAppendix(ledger);
+  await writeLedger(ctx, ledger);
+  return { recorded: true, pullRequest: input.planPullRequest };
+}
+
+// The attempt record of plan pull request runs for one repository:
+// `.effective-flow/autopilot-attempts/<sha256(repository) prefix>.json`, holding
+// `{schemaVersion, repository, attempts: [{pullRequest, headOid, attemptedAt, result}]}` with at
+// most MAX_ATTEMPTS entries, newest last and per pull request only its last written head (with the
+// delivered head of a `pull-request` close). `run-close` of a plan
+// pull request source and `attempt-record` (a stop before any run) write it under the exclusive
+// lock `<record>.lock`, since a lost update could drop a skip entry and relaunch its head;
+// scheduled discovery reads it through `attempt-order`. It is a local ordering hint, never
+// evidence.
+function attemptsFile(ctx, repository) {
+  const name = createHash('sha256').update(repository, 'utf8').digest('hex').slice(0, 32);
+  return path.join(ctx.cwd, ATTEMPTS_DIR, `${name}.json`);
+}
+
+async function readAttempts(ctx, repository) {
+  const target = attemptsFile(ctx, repository);
+  if (!(await assertDirectoryChain(ctx.cwd, path.dirname(target), { allowMissing: true }))) {
+    return [];
+  }
+  let bytes;
+  try {
+    bytes = await readBoundedRegular(target, MAX_LEDGER_BYTES, 'the attempt record');
+  } catch (error) {
+    if (error instanceof AutopilotError && error.code === 'NOT_FOUND') return [];
+    throw error;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    return [];
+  }
+  if (!isObject(parsed) || parsed.repository !== repository || !Array.isArray(parsed.attempts)) {
+    return [];
+  }
+  return parsed.attempts.filter(
+    (entry) =>
+      isObject(entry) &&
+      Number.isSafeInteger(entry.pullRequest) &&
+      typeof entry.headOid === 'string' &&
+      OBJECT_ID.test(entry.headOid) &&
+      typeof entry.attemptedAt === 'string' &&
+      ATTEMPT_RESULTS.includes(entry.result),
+  );
+}
+
+function attemptResult(ledger) {
+  const stop = gateStop(ledger);
+  if (stop?.kind === 'material-change') return 'material-change';
+  if (stop !== undefined) return 'gate-stop';
+  if (ledger.blockers.length > 0) return 'non-gate-blocker';
+  return ledger.outcome === 'pull-request' ? 'delivered' : 'closed';
+}
+
+// Records the closed run of a plan pull request source under its creation OID and, for a
+// `pull-request` close, its confirmed delivered head as `delivered`, so scheduled discovery skips
+// that head instead of classifying it on every pass. A failure is reported, never thrown, as the
+// ledger is already closed.
+async function recordAttempt(ctx, ledger, deps) {
+  const { repository, pullRequest, creationOid } = ledger.source;
+  const result = attemptResult(ledger);
+  const entries = [{ headOid: creationOid, result }];
+  const deliveredHead = ledger.delivery?.headOid;
+  const withDelivered =
+    ledger.outcome === 'pull-request' &&
+    typeof deliveredHead === 'string' &&
+    OBJECT_ID.test(deliveredHead) &&
+    deliveredHead !== creationOid;
+  if (withDelivered) entries.push({ headOid: deliveredHead, result: 'delivered' });
+  const written = await writeAttempts(ctx, { repository, pullRequest }, entries, deps);
+  return withDelivered && written.recorded
+    ? { ...written, deliveredHeadOid: deliveredHead }
+    : written;
+}
+
+// Drops the oldest entries over MAX_ATTEMPTS, entries without a skip result first, never the
+// `fresh` entries just written, so a skip entry outlives later non-skip writes.
+function capAttempts(older, fresh) {
+  const room = MAX_ATTEMPTS - fresh.length;
+  let excess = older.length - room;
+  const evict = new Set();
+  for (const skip of [false, true]) {
+    for (const entry of older) {
+      if (excess <= 0) break;
+      if (ATTEMPT_SKIP_RESULTS.includes(entry.result) === skip) {
+        evict.add(entry);
+        excess -= 1;
+      }
+    }
+  }
+  return [...older.filter((entry) => !evict.has(entry)), ...fresh];
+}
+
+// Takes the attempt record's lock: `{token}` once created, null after ATTEMPTS_LOCK_TRIES tries. A
+// lock older than ATTEMPTS_LOCK_STALE_MS is removed best-effort: the identity re-check narrows, but
+// does not close, the window in which a concurrent writer replaced it. A removal costs no try.
+async function acquireAttemptsLock(ctx, lock, deps) {
+  const token = randomBytes(16).toString('hex');
+  const content = `${JSON.stringify({ token, createdAt: timestamp(deps) })}\n`;
+  for (let tries = 0; tries < ATTEMPTS_LOCK_TRIES; tries += 1) {
+    if (tries > 0) await sleep(ATTEMPTS_LOCK_RETRY_MS);
+    const created = await createNoClobber(ctx, lock, content, { tempPrefix: '.attempts-lock-' });
+    if (created.created) return { token };
+    const stale = await lstat(lock, { bigint: true }).catch(() => null);
+    if (stale?.isFile() && Date.now() - Number(stale.mtimeMs) > ATTEMPTS_LOCK_STALE_MS) {
+      const again = await lstat(lock, { bigint: true }).catch(() => null);
+      if (again?.dev === stale.dev && again.ino === stale.ino) {
+        await guardedUnlink(ctx, lock);
+        tries -= 1;
+      }
+    }
+  }
+  return null;
+}
+
+// Removes the lock only while it holds this write's token; a failure is left to the stale bound.
+async function releaseAttemptsLock(ctx, lock, { token }) {
+  try {
+    const bytes = await readBoundedRegular(lock, 4096, 'the attempt record lock');
+    if (JSON.parse(bytes.toString('utf8'))?.token === token) await guardedUnlink(ctx, lock);
+  } catch {
+    // The stale bound removes a lock this release could not.
+  }
+}
+
+// Writes the entries of one pull request for the given heads under the record's lock, dropping
+// that pull request's entries for any other head, since a skip result holds only until the head
+// moves; `{recorded, result, code?}` with the first entry's result, never thrown, and `code:
+// 'LOCKED'` when another write holds the lock. With `keepSkip` an existing skip result of the
+// first entry's head stays and nothing is written: `{recorded: false, result: <that result>,
+// kept: true}`.
+async function writeAttempts(ctx, { repository, pullRequest }, entries, deps, { keepSkip } = {}) {
+  const { result } = entries[0];
+  const target = attemptsFile(ctx, repository);
+  const lock = `${target}.lock`;
+  let held = null;
+  try {
+    await ensureGuardedDirectory(ctx, path.join(ctx.cwd, RUNTIME_STATE_DIR));
+    await ensureGuardedDirectory(ctx, path.join(ctx.cwd, ATTEMPTS_DIR));
+    held = await acquireAttemptsLock(ctx, lock, deps);
+    if (held === null) return { recorded: false, result, code: 'LOCKED' };
+    const attempts = await readAttempts(ctx, repository);
+    if (keepSkip) {
+      const standing = attempts.find(
+        (entry) => entry.pullRequest === pullRequest && entry.headOid === entries[0].headOid,
+      );
+      if (ATTEMPT_SKIP_RESULTS.includes(standing?.result)) {
+        return { recorded: false, result: standing.result, kept: true };
+      }
+    }
+    const older = attempts.filter((entry) => entry.pullRequest !== pullRequest);
+    const attemptedAt = timestamp(deps);
+    const fresh = entries.map((entry) => ({
+      pullRequest,
+      headOid: entry.headOid,
+      attemptedAt,
+      result: entry.result,
+    }));
+    const record = { schemaVersion: 1, repository, attempts: capAttempts(older, fresh) };
+    await atomicWrite(ctx, target, `${JSON.stringify(record, null, 2)}\n`);
+    return { recorded: true, result };
+  } catch (error) {
+    if (!(error instanceof RuntimeStateError || error instanceof AutopilotError)) throw error;
+    return { recorded: false, result, code: error.code };
+  } finally {
+    if (held !== null) await releaseAttemptsLock(ctx, lock, held);
+  }
+}
+
+// Reads only. Orders scheduled-discovery candidates `[{pullRequest, headOid, planPath?}]` least
+// recently attempted first: a pull request and head never attempted on this runner first (by
+// number), then by the last attempt's time, so a recorded preflight stop, gate stop or
+// `not-plan-only` walk entry only moves a head back. A head whose last run here closed with a
+// non-gate blocker or a material change, or that a run here delivered, is skipped
+// (`non-gate-blocker-on-head`, `material-change-on-head`, `delivered-on-head`) until it moves. With
+// `planPath` (the item's plan marker) a plan whose implementation claim exists here, valid or not,
+// is skipped as `implementation-claimed` or `implementation-claim-invalid`; `cleanup` prunes it.
+async function attemptOrderOperation(input, deps) {
+  closed(input, ['cwd', 'repository', 'candidates'], [], 'input');
+  if (typeof input.repository !== 'string' || !REPOSITORY.test(input.repository)) {
+    invalid('repository must be <host>/<owner>/<name> in lower case');
+  }
+  if (!Array.isArray(input.candidates) || input.candidates.length > MAX_ATTEMPT_CANDIDATES) {
+    invalid(`candidates must hold at most ${MAX_ATTEMPT_CANDIDATES} entries`);
+  }
+  const seen = new Set();
+  for (const [index, entry] of input.candidates.entries()) {
+    closed(entry, ['pullRequest', 'headOid'], ['planPath'], `candidates[${index}]`);
+    positiveInteger(entry.pullRequest, `candidates[${index}].pullRequest`);
+    objectId(entry.headOid, `candidates[${index}].headOid`);
+    if (entry.planPath !== undefined) {
+      relativePath(entry.planPath, `candidates[${index}].planPath`);
+      if (!entry.planPath.endsWith('.md')) invalid('planPath must name a Markdown plan');
+    }
+    if (seen.has(entry.pullRequest)) invalid('candidates must name each pull request once');
+    seen.add(entry.pullRequest);
+  }
+  const ctx = await rootContext(input, deps);
+  const attempts = await readAttempts(ctx, input.repository);
+  const last = (candidate) =>
+    attempts.find(
+      (entry) => entry.pullRequest === candidate.pullRequest && entry.headOid === candidate.headOid,
+    ) ?? null;
+  const ordered = [];
+  const skipped = [];
+  for (const candidate of input.candidates) {
+    const attempt = last(candidate);
+    if (ATTEMPT_SKIP_RESULTS.includes(attempt?.result)) {
+      skipped.push({ ...candidate, reason: `${attempt.result}-on-head` });
+      continue;
+    }
+    if (candidate.planPath !== undefined) {
+      const claim = await readImplementationClaimRecord(
+        {
+          cwd: ctx.cwd,
+          target: implementationTargetOf(input.repository),
+          planPath: candidate.planPath,
+        },
+        deps,
+      );
+      if (claim.state !== 'missing') {
+        skipped.push({
+          ...candidate,
+          reason:
+            claim.state === 'valid' ? 'implementation-claimed' : 'implementation-claim-invalid',
+        });
+        continue;
+      }
+    }
+    ordered.push({
+      pullRequest: candidate.pullRequest,
+      headOid: candidate.headOid,
+      lastAttemptAt: attempt?.attemptedAt ?? null,
+      lastResult: attempt?.result ?? null,
+    });
+  }
+  ordered.sort((left, right) => {
+    if (left.lastAttemptAt === null || right.lastAttemptAt === null) {
+      if (left.lastAttemptAt !== right.lastAttemptAt) return left.lastAttemptAt === null ? -1 : 1;
+      return left.pullRequest - right.pullRequest;
+    }
+    if (left.lastAttemptAt !== right.lastAttemptAt) {
+      return left.lastAttemptAt < right.lastAttemptAt ? -1 : 1;
+    }
+    return left.pullRequest - right.pullRequest;
+  });
+  return { ordered, skipped };
+}
+
+// A plan pull request preflight or `run-init` that stopped before any run, or a scheduled-walk
+// entry that was not selected: records the pull request and head as `result` (`preflight-stop` by
+// default, `not-plan-only` for a walked classification other than `plan-only`), so `attempt-order`
+// moves that head behind every other candidate instead of choosing or classifying it on each pass.
+// A standing skip result of the same head is kept (`kept: true`), so this never lifts it. Writes
+// only the attempt record; a failure is reported as `{recorded: false, code}`, never thrown, so it
+// never changes the stop.
+async function attemptRecordOperation(input, deps) {
+  closed(input, ['cwd', 'repository', 'pullRequest', 'headOid'], ['result'], 'input');
+  if (typeof input.repository !== 'string' || !REPOSITORY.test(input.repository)) {
+    invalid('repository must be <host>/<owner>/<name> in lower case');
+  }
+  positiveInteger(input.pullRequest, 'pullRequest');
+  objectId(input.headOid, 'headOid');
+  if (input.result !== undefined) oneOf(input.result, ATTEMPT_RECORD_RESULTS, 'result');
+  const ctx = await rootContext(input, deps);
+  return writeAttempts(
+    ctx,
+    { repository: input.repository, pullRequest: input.pullRequest },
+    [{ headOid: input.headOid, result: input.result ?? 'preflight-stop' }],
+    deps,
+    { keepSkip: true },
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
 // Dispatch and envelopes
 
 const HANDLERS = Object.freeze({
@@ -2834,6 +4084,7 @@ const HANDLERS = Object.freeze({
   'blocker-record': blockerRecordOperation,
   'fit-record': fitRecordOperation,
   'base-move-record': baseMoveRecordOperation,
+  'base-move-carry': baseMoveCarryOperation,
   'comments-dropped-record': commentsDroppedRecordOperation,
   'delivery-base-check': deliveryBaseCheckOperation,
   'delivery-base-record': deliveryBaseRecordOperation,
@@ -2848,6 +4099,11 @@ const HANDLERS = Object.freeze({
   'run-close': runCloseOperation,
   'ledger-list': ledgerListOperation,
   'ledger-prune': ledgerPruneOperation,
+  'implementation-claim-acquire': implementationClaimAcquireOperation,
+  'intent-gate': intentGateOperation,
+  'awaiting-approval-record': awaitingApprovalRecordOperation,
+  'attempt-order': attemptOrderOperation,
+  'attempt-record': attemptRecordOperation,
 });
 
 export async function executeOperation(operation, input = {}, deps = {}) {

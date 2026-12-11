@@ -308,9 +308,9 @@ test('autopilot Phase 6 reports the base move', () => {
 
 // Invariant (issue #734 follow-up): the autopilot issue source records every base move beside a
 // confirmed pull request for `#<N>` through the literal `base-move-record` call with its exact key
-// list, `verdict`, `reason` and `overlappingPaths` included, before that pull request continues; an
-// unresolved move continues the run, and an entry without that pull request records nothing and
-// stops.
+// list, `verdict`, `reason` and `overlappingPaths` included, before that pull request continues to
+// its awaiting-approval note; an unresolved move continues the run into that note, and an entry
+// without that pull request records nothing and stops.
 test('autopilot issue source records a base move beside its pull request and continues', () => {
   const mapping = read('shared/autopilot-issue-source.md').replace(/\s+/g, ' ');
   assert.match(
@@ -319,7 +319,7 @@ test('autopilot issue source records a base move beside its pull request and con
   );
   assert.match(
     mapping,
-    /An `overlap` or `undecidable` entry is an unresolved move the plan pull request already flags: the run continues to build and its draft pull request/,
+    /An `overlap` or `undecidable` entry is an unresolved move the plan pull request already flags: the run continues, and its awaiting-approval appendix leaves the reconciliation to review/,
   );
   assert.match(
     mapping,
@@ -328,7 +328,7 @@ test('autopilot issue source records a base move beside its pull request and con
   assert.doesNotMatch(mapping, /only verdict `fits` beside/);
   const record = mapping.indexOf('`autopilot.mjs base-move-record`');
   const continuation = mapping.indexOf(
-    'in `pullRequestsOpened`: continue under "Restore the plan"',
+    'in `pullRequestsOpened`: continue under "Awaiting approval"',
   );
   assert.ok(
     record !== -1 && continuation !== -1 && record < continuation,
@@ -638,9 +638,10 @@ test('pr keeps drafts and merges the appendix after the body check', () => {
   );
   assert.match(before, /A `withheld` or `blocked` result ends the run before any push/);
   // The handback output the Automation caller reads for `delivery-record` and `delivery-confirm`.
+  // The pre-delivery intent gate is the last step before `pr`, and its stop ends the run unpushed.
   assert.match(
     before,
-    /autopilot: the delivery base first, then architecture fit, `delivery-record` and `pr-appendix`\)/,
+    /autopilot: the delivery base first, then architecture fit, `delivery-record`, `pr-appendix` and the pre-delivery intent gate, whose `stop` also ends the run before any push\)/,
   );
   assert.match(
     before,
@@ -825,8 +826,9 @@ test('the plan carry-over bullet owns preconditions, completion target and block
   assert.match(flat(read('shared/plan-archival.md')), /a scored-mode plan carry-over happened/);
 });
 
-// Invariant: autopilot retains only fields `config-resolve` returns, runs (never delegates) its
-// inline plan review, wires the four delivery-state calls at their fixed points
+// Invariant: autopilot retains only fields `config-resolve` returns, never reviews or edits a plan
+// itself (the read-only review check and a hash-only `plan-reviewed` replace the file review, so
+// the person approves the reviewed state), wires the four delivery-state calls at their fixed points
 // (`plan-reviewed` → `delivery-record` → `pr-appendix` → `delivery-confirm` → `plan-copy-restore`
 // → `run-close`), and collects architecture-fit sources from the delivered head, not a withdrawn
 // worktree, keeping the spawn marker directly after its spawn.
@@ -838,20 +840,21 @@ test('autopilot wires the delivery-state calls and reads fit sources from the de
     /Retain `RUNTIME_STATE_ROOT` \(`data\.runtimeStateRoot`; `null` stops\), `SOURCE_ROOT` \(`data\.checkoutRoot`\)/,
   );
   assert.doesNotMatch(text, /execution-location receipt|EXECUTION_ROOT/);
-  assert.match(text, /\*\*Plan source:\*\* run the autopilot file review/);
+  assert.doesNotMatch(text, /autopilot file review/);
+  assert.match(text, /so this run never reviews or edits it/);
   assert.match(
     text,
-    /`autopilot\.mjs plan-reviewed` call with `\{cwd, runId, sourceRoot: <SOURCE_ROOT>\}`/,
+    /`autopilot\.mjs plan-reviewed` call with `\{cwd, runId, sourceRoot: <SOURCE_ROOT>, mode: "hash-only"\}`/,
   );
   // Both helper calls reject an issue ledger, so they are conditional on the recorded source, and
   // the plan-on-base issue path, which keeps the issue source, skips them and gets no carry-over.
   assert.match(
     text,
-    /After `DONE`, when `run-init` recorded a plan source, make the literal `autopilot\.mjs plan-reviewed` call/,
+    /\*\*Hash\.\*\* When `run-init` recorded a plan or plan pull-request source, make the literal `autopilot\.mjs plan-reviewed` call/,
   );
   assert.match(
     text,
-    /\*\*Delivery record\.\*\* When `run-init` recorded a plan source, make the literal `autopilot\.mjs delivery-record` call/,
+    /\*\*Delivery record\.\*\* When `run-init` recorded a plan or plan pull-request source, make the literal `autopilot\.mjs delivery-record` call/,
   );
   assert.match(
     text,
@@ -989,4 +992,25 @@ test('the handback hidden exception defers to the scored carry-over', () => {
     /scored decision mode, `scored-decisions` "Plan carry-over" defers that arm to the caller/,
   );
   assert.match(exception, /report the plan pending archival/);
+});
+
+// Invariant: splitting a direct issue run into planning and a later plan pull-request run keeps the
+// issue lifecycle receipt: "Before `pr`" builds it for a plan pull-request source whose ledger
+// recorded a verified `issue`, a plain plan source still gets none, and S-PAP still writes no
+// receipt under scored mode.
+test('the plan pull-request source keeps the issue lifecycle receipt', () => {
+  const before = flat(FRAGMENT);
+  assert.match(
+    before,
+    /for a plan pull-request source whose `run-check` source carries `issue`, `pr` also receives a lifecycle receipt/,
+  );
+  assert.match(
+    before,
+    /only for a verified `<branchPrefix>\/plan\/issue-<N>` head branch \(`plan\/issue-<N>` for an empty prefix\) whose `\*\*Issue:\*\* #<N>` header agrees/,
+  );
+  assert.match(before, /A plan source gets none, even when its plan carries `\*\*Issue:\*\*`/);
+  assert.match(
+    before,
+    /\| S-PAP \| src\/shared\/plan-approval\.md \| header: Approval \| `fixed` \| Not now; no receipt is written\. \|/,
+  );
 });

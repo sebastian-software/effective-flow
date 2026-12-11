@@ -2094,3 +2094,81 @@ test('verify: an approved receipt never wins beside an untrusted pull request or
   assert.equal(unreadable.state, 'blocked');
   assert.equal(unreadable.blocker, 'pull-request-trust-unavailable');
 });
+
+// --- verify with `commit`: the view digest of committed objects --------------------------------
+
+test('verify with commit: the view is read from the commit, never from the working tree', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  // An uncommitted edit of the view changes the working tree only.
+  writeFileSync(world.planPath, planText(VIEW.replace('R-2', 'R-3')));
+  assert.equal((await world.verify()).state, 'stale');
+  const atCommit = await world.verify({ commit: world.first });
+  assert.equal(atCommit.state, 'approved');
+  assert.equal(atCommit.digest, DIGEST);
+  assert.equal(atCommit.commit, world.first, 'the verified commit is echoed for the push binding');
+  assert.equal(world.ghCalls().length, 0);
+});
+
+test('verify with commit: the archive path at a delivery head verifies after the working copy is gone', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  mkdirSync(join(world.repo, PLAN_DIR, 'archive'), { recursive: true });
+  const archived = `${PLAN_DIR}/archive/${ARTIFACT_ID}.md`;
+  world.git('mv', PLAN_FILE, archived);
+  world.git('commit', '--quiet', '-m', 'docs: archive plan');
+  const head = world.git('rev-parse', 'HEAD');
+  // The delivery worktree is withdrawn: the archived file is no longer in any working tree.
+  rmSync(join(world.repo, archived));
+  const data = await world.verify({ commit: head, file: archived });
+  assert.equal(data.state, 'approved');
+  assert.equal(data.artifactId, ARTIFACT_ID);
+});
+
+test('verify with commit: a delivery head whose merge changed the view is stale, not approved', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  const merged = world.commit(VIEW.replace('R-2', 'R-3'), 'Merge base edit of the view');
+  // The working tree is reset to the approved view; only the delivery head carries the change.
+  writeFileSync(world.planPath, planText(VIEW));
+  assert.equal((await world.verify()).state, 'approved');
+  const atHead = await world.verify({ commit: merged });
+  assert.equal(atHead.state, 'stale');
+  assert.equal(atHead.digest, OTHER_DIGEST);
+});
+
+test('verify with commit: forge evidence still decides beside the committed view', async (t) => {
+  const world = createWorld(t);
+  world.forge.comments = [ghComment(101, 'alice', approveBody(DIGEST, world.first))];
+  const data = await world.verify({ pullRequest: 9, commit: world.first });
+  assert.equal(data.state, 'approved');
+  assert.equal(data.source, 'approval-comment');
+  assert.equal(data.commit, world.first);
+});
+
+test('verify with commit: hidden mode, a malformed or absent commit and a path outside the plan directory are refused', async (t) => {
+  const world = createWorld(t);
+  const hidden = await world.run('verify', { hiddenMode: true, commit: world.first });
+  assert.equal(hidden.ok, false);
+  assert.equal(hidden.error.code, 'INVALID_INPUT');
+  assert.equal(hidden.error.details.field, 'commit');
+  for (const commit of ['HEAD', world.first.slice(0, 12), world.first.toUpperCase(), 7]) {
+    const malformed = await world.run('verify', { commit });
+    assert.equal(malformed.error.code, 'INVALID_INPUT', String(commit));
+  }
+  const absent = await world.run('verify', { commit: 'f'.repeat(40) });
+  assert.equal(absent.ok, false);
+  assert.equal(absent.error.code, 'COMMIT_NOT_FOUND');
+  assert.equal(absent.error.details.reason, 'commit-absent');
+  const noFile = await world.run('verify', {
+    commit: world.first,
+    file: `${PLAN_DIR}/2026-12-08-nothing.md`,
+  });
+  assert.equal(noFile.error.code, 'NOT_FOUND');
+  assert.equal(noFile.error.details.reason, 'file-absent-at-commit');
+  for (const file of ['../escape.md', '/etc/passwd', `${PLAN_DIR}/../x.md`, 'README.md']) {
+    const refused = await world.run('verify', { commit: world.first, file });
+    assert.equal(refused.error.code, 'UNSAFE_PATH', file);
+  }
+  assert.equal(world.ghCalls().length, 0);
+});

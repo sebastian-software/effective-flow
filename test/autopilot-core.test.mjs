@@ -23,6 +23,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
@@ -33,6 +34,7 @@ import { test } from 'node:test';
 import {
   APPENDIX_BEGIN,
   APPENDIX_END,
+  ATTEMPTS_DIR,
   AUTOPILOT_DIR,
   DECISION_CAP,
   DELIVERY_BASE_RESULTS,
@@ -41,6 +43,8 @@ import {
   DELIVERY_VALIDATION_MODES,
   MACHINE_BLOCK_BEGIN,
   MACHINE_BLOCK_END,
+  MAX_ATTEMPTS,
+  MAX_ATTEMPT_CANDIDATES,
   classifyDecision,
   executeOperation,
   extractDecisions,
@@ -55,6 +59,11 @@ import {
 } from '../src/scripts/autopilot-core.mjs';
 import { main } from '../src/scripts/autopilot.mjs';
 import {
+  extractAppendixBlocks,
+  neutralizeAppendix,
+} from '../src/scripts/autopilot-appendix-core.mjs';
+import {
+  implementationClaimKey,
   planningClaimAcquire,
   planningClaimKey,
   planningClaimRelease,
@@ -650,6 +659,7 @@ test('run-check confirms only an open run and fails closed otherwise', async (t)
       status: 'open',
       source: { kind: 'issue', issue: 42, repository: REPOSITORY },
       delegationRoute: 'native',
+      intentApproval: null,
     },
   });
   assert.deepEqual(readFileSync(join(root, AUTOPILOT_DIR, runId, 'run.json')), before);
@@ -4200,4 +4210,1576 @@ test('delivery-record accepts the hidden archive path and drops a confirmed head
   const { delivery } = ledger(root, runId);
   assert.equal(delivery.archivePath, HIDDEN_ARCHIVE_PATH);
   assert.equal(delivery.headOid, headOid);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Approved-plan implementation: plan pull request source, implementation claim, intent gates
+
+const PR_PLAN_PATH = 'docs/plan/2026-12-08-approved.md';
+const PR_PLAN = `# Approved plan\n\n**Issue:** #42\n**Plan status:** Not implemented\n\n## Approval view\n\n**Intent:** Ship it.\n`;
+const APPROVED_DIGEST = 'b'.repeat(64);
+const CHANGED_DIGEST = 'c'.repeat(64);
+
+// A repository whose plan pull request head commit carries the plan; returns its OID.
+function planPullRequestRepository(t, text = PR_PLAN) {
+  const root = repository(t);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  writeFileSync(join(root, PR_PLAN_PATH), text);
+  commitAll(root, 'docs(plan): approved plan');
+  return { root, creationOid: git(root, 'rev-parse', 'HEAD') };
+}
+
+function prSource(creationOid, extra = {}) {
+  return {
+    kind: 'plan-pr',
+    repository: REPOSITORY,
+    pullRequest: 9,
+    headBranch: 'plan/issue-42',
+    creationOid,
+    planPath: PR_PLAN_PATH,
+    ...extra,
+  };
+}
+
+async function prInit(root, creationOid, extra = {}) {
+  const envelope = await op('run-init', {
+    cwd: root,
+    source: prSource(creationOid, extra),
+    visibility: 'private',
+    language: 'en',
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+  return envelope;
+}
+
+function approved(digest = APPROVED_DIGEST, extra = {}) {
+  return { state: 'approved', digest, source: 'approval-comment', ...extra };
+}
+
+// A full `plan-approval.mjs verify` result as `verify` returns it with `commit`: the decision plus
+// its identity, the commit it read, and the informational line, serialization and diagnostics.
+function verifiedAt(commit, { digest = APPROVED_DIGEST, ...extra } = {}) {
+  return {
+    kind: 'plan',
+    repository: REPOSITORY,
+    artifactId: '2026-12-08-approved',
+    digest,
+    state: 'approved',
+    source: 'approval-comment',
+    line: `Intent approval: approved (approval-comment, ${digest.slice(0, 12)})`,
+    serializationVersion: 'plan-approval-view/v1',
+    commit,
+    diagnostics: [{ source: 'receipt', state: 'absent' }],
+    ...extra,
+  };
+}
+
+function gate(root, runId, gateName, decision, extra = {}) {
+  return op('intent-gate', { cwd: root, runId, gate: gateName, decision, ...extra });
+}
+
+// A plan pull request run past an approved entry gate; returns its run id.
+async function prInitApproved(root, creationOid) {
+  const { runId } = (await prInit(root, creationOid)).data;
+  const entry = await gate(root, runId, 'entry', approved(), { headOid: creationOid });
+  assert.equal(entry.data.result, 'continue', JSON.stringify(entry));
+  return runId;
+}
+
+function implementationClaimFiles(root) {
+  const directory = join(root, '.effective-flow/implementation-claims');
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory).flatMap((target) =>
+    readdirSync(join(directory, target)).filter((name) => name.endsWith('.json')),
+  );
+}
+
+// Invariant: a plan pull request source is read at its creation OID before anything is written,
+// records the plan's digest, and records `issue` only when the `plan/issue-<N>` head branch and the
+// plan's own `**Issue:** #<N>` header agree, so the issue lifecycle receipt survives the split.
+test('run-init on a plan pull request source reads the plan at the creation OID and verifies the issue', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const envelope = await prInit(root, creationOid);
+  assert.equal(envelope.data.issue, 42);
+  assert.equal(envelope.data.planSha256, digest(PR_PLAN));
+  const stored = ledger(root, envelope.data.runId).source;
+  assert.equal(stored.issue, 42);
+  assert.equal(stored.planSha256, digest(PR_PLAN));
+  assert.equal(stored.creationOid, creationOid);
+  await closeRun(root, envelope.data.runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+
+  const other = await prInit(root, creationOid, { headBranch: 'plan/issue-43' });
+  assert.equal(other.data.issue, null, 'a header naming another issue records none');
+  assert.equal(Object.hasOwn(ledger(root, other.data.runId).source, 'issue'), false);
+  await closeRun(root, other.data.runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  const unshaped = await prInit(root, creationOid, { headBranch: 'feature/x' });
+  assert.equal(unshaped.data.issue, null);
+  await closeRun(root, unshaped.data.runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+
+  const before = readdirSync(join(root, AUTOPILOT_DIR)).length;
+  const absent = await op('run-init', {
+    cwd: root,
+    source: prSource('f'.repeat(40)),
+    visibility: 'private',
+    language: 'en',
+  });
+  assert.equal(absent.error.code, 'COMMIT_NOT_FOUND');
+  const noPlan = await op('run-init', {
+    cwd: root,
+    source: prSource(creationOid, { planPath: 'docs/plan/missing.md' }),
+    visibility: 'private',
+    language: 'en',
+  });
+  assert.equal(noPlan.error.code, 'NOT_FOUND');
+  assert.equal(readdirSync(join(root, AUTOPILOT_DIR)).length, before, 'nothing was written');
+  assert.deepEqual(implementationClaimFiles(root), []);
+  const malformed = await op('run-init', {
+    cwd: root,
+    source: { ...prSource(creationOid), issue: 42 },
+    visibility: 'private',
+    language: 'en',
+  });
+  assert.equal(malformed.error.code, 'INVALID_INPUT', 'issue is derived, never supplied');
+});
+
+// Invariant: `run-init` on a plan pull request or a plan file with `repository` takes the plan's
+// implementation claim before it creates the run directory; any foreign holder stops a second run
+// with IMPLEMENTATION_CLAIMED naming the holder and writing nothing; `run-close` releases the claim
+// for every outcome; a plan source without `repository` keeps the old claim-free behaviour.
+test('the implementation claim is taken at run-init, blocks a competing run and is released at run-close', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const first = await prInit(root, creationOid);
+  const runId = first.data.runId;
+  assert.ok(first.data.implementationClaim.planKey.startsWith('plan-2026-12-08-approved-'));
+  assert.equal(implementationClaimFiles(root).length, 1);
+  assert.equal(
+    JSON.stringify(first).includes(ledger(root, runId).implementationClaim.claimId),
+    false,
+  );
+
+  const runs = readdirSync(join(root, AUTOPILOT_DIR)).length;
+  const competing = await op('run-init', {
+    cwd: root,
+    source: { kind: 'plan', planPath: PR_PLAN_PATH, planSha256: SHA, repository: REPOSITORY },
+    visibility: 'private',
+    language: 'en',
+  });
+  assert.equal(competing.error.code, 'IMPLEMENTATION_CLAIMED');
+  assert.equal(competing.error.details.holder.runId, runId);
+  assert.equal(competing.error.details.holder.pullRequest, 9);
+  assert.equal(competing.error.details.holder.holderLedger, 'open');
+  assert.equal(readdirSync(join(root, AUTOPILOT_DIR)).length, runs, 'no run directory');
+
+  const legacy = await init(root, {
+    source: { kind: 'plan', planPath: PR_PLAN_PATH, planSha256: SHA },
+  });
+  assert.equal(Object.hasOwn(ledger(root, legacy), 'implementationClaim'), false);
+
+  const closed = await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  assert.equal(closed.data.implementationClaim.released, true);
+  assert.deepEqual(implementationClaimFiles(root), []);
+  const hidden = await init(root, {
+    source: {
+      kind: 'plan',
+      planPath: '.effective-flow/plan/x.md',
+      planSha256: SHA,
+      repository: `local:${'a'.repeat(32)}`,
+    },
+  });
+  assert.equal(ledger(root, hidden).implementationClaim.repository, `local:${'a'.repeat(32)}`);
+});
+
+// Invariant: every verify state other than `approved` stops the entry gate with an
+// `intent-not-approved` blocker naming the state and blocker, withholds the appendix, closes only
+// with the plan pull request unchanged (or without one on a plan file), and releases the claim so
+// a rerun after approval succeeds.
+test('the entry gate stops on every non-approved state without any forge write', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const decisions = [
+    { state: 'absent', digest: APPROVED_DIGEST, source: null },
+    { state: 'absent', digest: APPROVED_DIGEST, source: null, blocker: 'approval-withdrawn' },
+    { state: 'stale', digest: APPROVED_DIGEST, source: 'receipt' },
+    {
+      state: 'invalid',
+      digest: APPROVED_DIGEST,
+      source: null,
+      blocker: 'commit-not-in-pull-request',
+    },
+    {
+      state: 'blocked',
+      digest: APPROVED_DIGEST,
+      source: null,
+      blocker: 'forge-approval-unsupported',
+    },
+  ];
+  for (const decision of decisions) {
+    const { runId } = (await prInit(root, creationOid)).data;
+    const stopped = await gate(root, runId, 'entry', decision, { headOid: creationOid });
+    assert.equal(stopped.ok, true, JSON.stringify(stopped));
+    assert.equal(stopped.data.result, 'stop');
+    assert.equal(stopped.data.blocker, 'intent-not-approved');
+    assert.equal(stopped.data.approvalState, decision.state);
+    assert.equal(stopped.data.approvalBlocker, decision.blocker);
+    const entry = ledger(root, runId).blockers.at(-1);
+    assert.equal(entry.kind, 'intent-not-approved');
+    assert.equal(entry.approvalState, decision.state);
+    const appendix = await op('pr-appendix', { cwd: root, runId, headOid: creationOid });
+    assert.deepEqual(appendix.data, { status: 'withheld', reason: 'intent-not-approved' });
+    for (const outcome of ['pull-request', 'appendix-update', 'no-pull-request']) {
+      const refused = await closeRun(root, runId, outcome, {
+        ...(outcome === 'no-pull-request' ? {} : { pullRequest: 9 }),
+        ...(outcome === 'appendix-update' ? { headOid: creationOid } : {}),
+      });
+      assert.equal(refused.error.code, 'INVALID_INPUT', outcome);
+    }
+    const closed = await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+    assert.equal(closed.data.gateStop, 'intent-not-approved');
+    assert.equal(closed.data.implementationClaim.released, true);
+  }
+  // The rerun after approval provisions again.
+  const { runId } = (await prInit(root, creationOid)).data;
+  const entry = await gate(root, runId, 'entry', approved(), { headOid: creationOid });
+  assert.equal(entry.data.result, 'continue');
+
+  // A plan file without a pull request closes such a stop only without a pull request.
+  const planRoot = repository(t);
+  const planRunId = await init(planRoot, {
+    source: { kind: 'plan', planPath: 'docs/plan/x.md', planSha256: SHA, repository: REPOSITORY },
+  });
+  await gate(planRoot, planRunId, 'entry', {
+    state: 'absent',
+    digest: APPROVED_DIGEST,
+    source: null,
+  });
+  const unchanged = await closeRun(planRoot, planRunId, 'plan-pull-request-unchanged', {
+    pullRequest: 5,
+  });
+  assert.equal(unchanged.error.code, 'INVALID_INPUT');
+  assert.equal((await closeRun(planRoot, planRunId)).ok, true);
+});
+
+// Invariant: an approved entry gate records digest, source and creation OID once; `run-check`
+// returns the digest for `build`; the appendix carries the `Intent approval:` line and, for a plan
+// pull request source of an issue plan, the issue reference and the continued pull request.
+test('an approved entry gate records the digest that run-check returns and the appendix renders', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  assert.equal((await op('run-check', { cwd: root, runId })).data.intentApproval, null);
+  const entry = await gate(
+    root,
+    runId,
+    'entry',
+    approved(APPROVED_DIGEST, { sourceDetail: 'raw-timestamps' }),
+    {
+      headOid: creationOid,
+    },
+  );
+  assert.deepEqual(entry.data, { result: 'continue', gate: 'entry', digest: APPROVED_DIGEST });
+  assert.deepEqual((await op('run-check', { cwd: root, runId })).data.intentApproval, {
+    digest: APPROVED_DIGEST,
+    source: 'approval-comment',
+    sourceDetail: 'raw-timestamps',
+    creationOid,
+  });
+  const again = await gate(root, runId, 'entry', approved(), { headOid: creationOid });
+  assert.equal(again.error.code, 'INVALID_STATE');
+  const rendered = await op('pr-appendix', { cwd: root, runId, headOid: creationOid });
+  assert.equal(rendered.data.status, 'rendered', JSON.stringify(rendered));
+  assert.match(
+    rendered.data.appendix,
+    /\*\*Source:\*\* Refs #42; plan `docs\/plan\/2026-12-08-approved\.md`; continues plan pull request #9/,
+  );
+  assert.ok(
+    rendered.data.appendix.includes(
+      `Intent approval: approved (approval-comment: raw-timestamps, ${APPROVED_DIGEST.slice(0, 12)})`,
+    ),
+  );
+  const missingHead = await op('pr-appendix', { cwd: root, runId });
+  assert.equal(missingHead.error.code, 'INVALID_INPUT');
+  const moved = await op('pr-appendix', { cwd: root, runId, headOid: 'e'.repeat(40) });
+  assert.deepEqual(moved.data, { status: 'withheld', reason: 'moved-head' });
+  for (const bad of [
+    { state: 'approved', digest: null, source: 'receipt' },
+    { state: 'approved', digest: APPROVED_DIGEST, source: 'agent-review' },
+    { state: 'maybe', digest: APPROVED_DIGEST, source: null },
+    { ...approved(), sourceDetail: 'Raw Timestamps' },
+  ]) {
+    const refused = await gate(root, runId, 'pre-delivery', bad, { headOid: creationOid });
+    assert.equal(refused.error.code, 'INVALID_INPUT', JSON.stringify(bad));
+  }
+});
+
+// Invariant: the pre-delivery gate re-checks the fetched head against the creation OID (moved
+// head), continues only on `approved` with the recorded digest (a changed digest is a material
+// change, a withdrawal an intent-not-approved stop) and binds delivery to the verified head.
+test('the pre-delivery gate stops on a moved head, a changed digest or a withdrawal and binds the pushed head', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const start = async () => {
+    const { runId } = (await prInit(root, creationOid)).data;
+    const entry = await gate(root, runId, 'entry', approved(), { headOid: creationOid });
+    assert.equal(entry.data.result, 'continue');
+    return runId;
+  };
+  const close = (runId) => closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+
+  const verifiedHead = 'd'.repeat(40);
+  const at = { headOid: creationOid, deliveryHeadOid: verifiedHead };
+  let runId = await start();
+  const moved = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), {
+    ...at,
+    headOid: 'e'.repeat(40),
+  });
+  assert.equal(moved.data.blocker, 'moved-head');
+  assert.equal((await close(runId)).data.gateStop, 'moved-head');
+
+  runId = await start();
+  const changed = await gate(
+    root,
+    runId,
+    'pre-delivery',
+    verifiedAt(verifiedHead, { digest: CHANGED_DIGEST }),
+    at,
+  );
+  assert.equal(changed.data.blocker, 'material-change');
+  await close(runId);
+
+  runId = await start();
+  const stale = await gate(
+    root,
+    runId,
+    'pre-delivery',
+    { state: 'stale', digest: CHANGED_DIGEST, source: 'receipt' },
+    at,
+  );
+  assert.equal(stale.data.blocker, 'material-change');
+  await close(runId);
+
+  runId = await start();
+  const withdrawn = await gate(
+    root,
+    runId,
+    'pre-delivery',
+    { state: 'absent', digest: APPROVED_DIGEST, source: null, blocker: 'approval-withdrawn' },
+    at,
+  );
+  assert.equal(withdrawn.data.blocker, 'intent-not-approved');
+  assert.equal(withdrawn.data.approvalBlocker, 'approval-withdrawn');
+  await close(runId);
+
+  runId = await start();
+  const rendered = await op('pr-appendix', { cwd: root, runId, headOid: creationOid });
+  const passed = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), at);
+  assert.equal(passed.data.result, 'continue');
+  assert.equal(
+    ledger(root, runId).appendixSha256,
+    rendered.data.sha256,
+    'a continue keeps the rendered appendix mergeable',
+  );
+  const other = await op('delivery-confirm', { cwd: root, runId, headOid: 'e'.repeat(40) });
+  assert.equal(other.error.code, 'HEAD_NOT_VERIFIED');
+  const confirmed = await op('delivery-confirm', { cwd: root, runId, headOid: verifiedHead });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
+  const delivered = await closeRun(root, runId, 'pull-request', { pullRequest: 9 });
+  assert.equal(delivered.ok, true, JSON.stringify(delivered));
+  const foreign = await closeRun(root, await start(), 'pull-request', { pullRequest: 10 });
+  assert.equal(foreign.error.code, 'INVALID_INPUT', 'a plan-pr run delivers only its own PR');
+});
+
+// Invariant: the pre-delivery gate of a forge repository binds the verify result to this run: the
+// delivery head is required, an approved decision must name it as `commit` and this plan's kind,
+// repository and artifact, and any mismatch is a recorded `intent-not-approved` stop, so a verify
+// call aimed at another commit or plan never admits delivery. The gate continues once per head.
+test('the pre-delivery gate binds the full verify result to the delivery head', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const verifiedHead = 'd'.repeat(40);
+  const at = { headOid: creationOid, deliveryHeadOid: verifiedHead };
+  const start = async () => {
+    const { runId } = (await prInit(root, creationOid)).data;
+    const entry = await gate(root, runId, 'entry', verifiedAt(creationOid), {
+      headOid: creationOid,
+    });
+    assert.equal(entry.data.result, 'continue', JSON.stringify(entry));
+    return runId;
+  };
+  const close = (runId) => closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+
+  let runId = await start();
+  const missing = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), {
+    headOid: creationOid,
+  });
+  assert.equal(missing.error.code, 'INVALID_INPUT', 'deliveryHeadOid is required');
+  for (const [label, decision] of [
+    ['another commit', verifiedAt('e'.repeat(40))],
+    ['no commit', (({ commit: _c, ...rest }) => rest)(verifiedAt(verifiedHead))],
+    ['another repository', verifiedAt(verifiedHead, { repository: 'github.com/other/project' })],
+    ['another plan', verifiedAt(verifiedHead, { artifactId: '2026-12-08-other' })],
+  ]) {
+    const stopped = await gate(root, runId, 'pre-delivery', decision, at);
+    assert.equal(
+      stopped.data?.blocker,
+      'intent-not-approved',
+      `${label}: ${JSON.stringify(stopped)}`,
+    );
+    assert.equal(stopped.data.approvalBlocker, 'decision-binding-mismatch', label);
+    assert.equal((await close(runId)).data.gateStop, 'intent-not-approved', label);
+    runId = await start();
+  }
+  const concept = await gate(
+    root,
+    runId,
+    'pre-delivery',
+    verifiedAt(verifiedHead, { kind: 'concept' }),
+    at,
+  );
+  assert.equal(concept.error.code, 'INVALID_INPUT');
+
+  // Delivery without the pre-delivery continue is refused on a gated run.
+  const early = await op('delivery-confirm', { cwd: root, runId, headOid: verifiedHead });
+  assert.equal(early.error.code, 'INVALID_STATE');
+  const earlyClose = await closeRun(root, runId, 'pull-request', { pullRequest: 9 });
+  assert.equal(earlyClose.error.code, 'INVALID_STATE');
+
+  const passed = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), at);
+  assert.equal(passed.data.result, 'continue', JSON.stringify(passed));
+  const repeat = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), at);
+  assert.equal(repeat.data.result, 'continue', 'a repeat for the same head continues');
+  const otherHead = await gate(root, runId, 'pre-delivery', verifiedAt('e'.repeat(40)), {
+    ...at,
+    deliveryHeadOid: 'e'.repeat(40),
+  });
+  assert.equal(otherHead.error.code, 'INVALID_STATE', 'a second head is refused');
+  assert.equal(ledger(root, runId).intentGate.deliveryHeadOid, verifiedHead);
+  assert.equal(
+    (await op('delivery-confirm', { cwd: root, runId, headOid: verifiedHead })).ok,
+    true,
+  );
+  assert.equal((await closeRun(root, runId, 'pull-request', { pullRequest: 9 })).ok, true);
+});
+
+// Invariant: a gated run renders its appendix for delivery only after the entry approval: without
+// a blocker and without `intentApproval` it is withheld, while a blocker path still renders.
+test('pr-appendix withholds a gated delivery appendix before the entry approval', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  const withheld = await op('pr-appendix', { cwd: root, runId, headOid: creationOid });
+  assert.deepEqual(withheld.data, { status: 'withheld', reason: 'intent-not-verified' });
+  await op('blocker-record', { cwd: root, runId, kind: 'validation-red', summary: 'Red.' });
+  const rendered = await op('pr-appendix', { cwd: root, runId, headOid: creationOid });
+  assert.equal(rendered.data.status, 'rendered', JSON.stringify(rendered));
+  await closeRun(root, runId, 'appendix-update', { pullRequest: 9, headOid: creationOid });
+});
+
+// Invariant: a moved plan pull-request head seen by `pr-appendix` is the recorded `moved-head` gate
+// stop, so the run closes only with the plan pull request unchanged and records a gate-stop
+// attempt.
+test('pr-appendix records a moved head as a gate stop', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  await gate(root, runId, 'entry', approved(), { headOid: creationOid });
+  const moved = await op('pr-appendix', { cwd: root, runId, headOid: 'e'.repeat(40) });
+  assert.deepEqual(moved.data, { status: 'withheld', reason: 'moved-head' });
+  assert.equal(ledger(root, runId).blockers.at(-1).kind, 'moved-head');
+  const refused = await closeRun(root, runId, 'appendix-update', {
+    pullRequest: 9,
+    headOid: creationOid,
+  });
+  assert.equal(refused.error.code, 'INVALID_INPUT');
+  const closed = await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  assert.equal(closed.data.gateStop, 'moved-head');
+  assert.equal(closed.data.attempt.result, 'gate-stop');
+});
+
+// Invariant: a plan pull request on the default prefixed plan branch keeps its issue: `run-init`
+// parses `<branchPrefix>/plan/issue-<N>` like every other plan-branch reader, so the issue
+// lifecycle receipt is not lost under the default `effective-flow/` prefix.
+test('run-init records the issue of a prefixed plan branch', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const prefixed = await prInit(root, creationOid, { headBranch: 'effective-flow/plan/issue-42' });
+  assert.equal(prefixed.data.issue, 42);
+  assert.equal(ledger(root, prefixed.data.runId).source.issue, 42);
+  await closeRun(root, prefixed.data.runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  const other = await prInit(root, creationOid, { headBranch: 'effective-flow/plan/issue-43' });
+  assert.equal(other.data.issue, null);
+  await closeRun(root, other.data.runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+});
+
+// Invariant: a non-gate blocker on a plan pull request source makes the appendix-only update only
+// while the fetched head equals the creation OID; otherwise it is HEAD_MOVED and the run closes
+// with the plan pull request unchanged.
+test('a plan pull request source updates its appendix only at the recorded creation OID', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  await op('blocker-record', {
+    cwd: root,
+    runId,
+    kind: 'validation-red',
+    summary: 'Tests failed.',
+  });
+  const missing = await closeRun(root, runId, 'appendix-update', { pullRequest: 9 });
+  assert.equal(missing.error.code, 'INVALID_INPUT');
+  const movedHead = await closeRun(root, runId, 'appendix-update', {
+    pullRequest: 9,
+    headOid: 'e'.repeat(40),
+  });
+  assert.equal(movedHead.error.code, 'HEAD_MOVED');
+  assert.equal(ledger(root, runId).status, 'open');
+  const updated = await closeRun(root, runId, 'appendix-update', {
+    pullRequest: 9,
+    headOid: creationOid,
+  });
+  assert.equal(updated.ok, true, JSON.stringify(updated));
+  const issueRun = await init(root, issueSource(77));
+  const refused = await closeRun(root, issueRun, 'appendix-update', {
+    pullRequest: 5,
+    headOid: creationOid,
+  });
+  assert.equal(refused.error.code, 'INVALID_INPUT');
+});
+
+// Invariant: on the plan-on-base issue path the ledger-bound acquire takes the plan's claim; a held
+// claim is a recorded `implementation-claimed` stop that closes only with `no-pull-request`.
+test('implementation-claim-acquire binds the claim to an issue run and records a held claim as a stop', async (t) => {
+  const root = repository(t);
+  const holder = await init(root, issueSource(50));
+  const taken = await op('implementation-claim-acquire', {
+    cwd: root,
+    runId: holder,
+    planPath: 'docs/plan/on-base.md',
+  });
+  assert.equal(taken.data.acquired, true, JSON.stringify(taken));
+  const twice = await op('implementation-claim-acquire', {
+    cwd: root,
+    runId: holder,
+    planPath: 'docs/plan/on-base.md',
+  });
+  assert.equal(twice.error.code, 'INVALID_STATE');
+
+  const second = await init(root, issueSource(51));
+  const held = await op('implementation-claim-acquire', {
+    cwd: root,
+    runId: second,
+    planPath: 'docs/plan/on-base.md',
+  });
+  assert.equal(held.data.acquired, false);
+  assert.equal(held.data.blocker, 'implementation-claimed');
+  assert.equal(held.data.holder.runId, holder);
+  assert.equal(ledger(root, second).blockers.at(-1).kind, 'implementation-claimed');
+  const appendix = await op('pr-appendix', { cwd: root, runId: second });
+  assert.equal(appendix.data.reason, 'implementation-claimed');
+  const refused = await closeRun(root, second, 'plan-pull-request-unchanged', { pullRequest: 4 });
+  assert.equal(refused.error.code, 'INVALID_INPUT');
+  assert.equal((await closeRun(root, second)).ok, true);
+
+  const released = await closeRun(root, holder);
+  assert.equal(released.data.implementationClaim.released, true);
+  const planRun = await init(root, {
+    source: { kind: 'plan', planPath: 'docs/plan/x.md', planSha256: SHA },
+  });
+  const notIssue = await op('implementation-claim-acquire', {
+    cwd: root,
+    runId: planRun,
+    planPath: 'docs/plan/x.md',
+  });
+  assert.equal(notIssue.error.code, 'INVALID_INPUT');
+});
+
+// Invariant: the plan-on-base issue path is a gated run once it holds the plan's claim, so neither
+// `delivery-confirm` nor a `pull-request` close is accepted before the pre-delivery gate continued.
+test('a plan-on-base issue run refuses delivery before the pre-delivery continue', async (t) => {
+  const root = repository(t);
+  const runId = await init(root, issueSource(70));
+  const taken = await op('implementation-claim-acquire', {
+    cwd: root,
+    runId,
+    planPath: 'docs/plan/on-base.md',
+  });
+  assert.equal(taken.data.acquired, true, JSON.stringify(taken));
+  const early = await op('delivery-confirm', { cwd: root, runId, headOid: 'c'.repeat(40) });
+  assert.equal(early.error.code, 'INVALID_STATE');
+  const earlyClose = await closeRun(root, runId, 'pull-request', { pullRequest: 5 });
+  assert.equal(earlyClose.error.code, 'INVALID_STATE');
+  assert.equal(ledger(root, runId).status, 'open');
+});
+
+// Invariant: hidden mode (a `local:` repository ID) runs both gates without a head: the
+// pre-delivery gate continues without `deliveryHeadOid` and refuses `headOid`, after which
+// `delivery-confirm` and a `pull-request` close succeed and release the claim, with no attempt
+// record, which only a plan pull request source writes.
+test('a hidden-mode plan run continues from entry through delivery without a head', async (t) => {
+  const root = repository(t);
+  const runId = await init(root, {
+    source: {
+      kind: 'plan',
+      planPath: '.effective-flow/plan/x.md',
+      planSha256: SHA,
+      repository: `local:${'a'.repeat(32)}`,
+    },
+  });
+  const entry = await gate(root, runId, 'entry', approved());
+  assert.equal(entry.data.result, 'continue', JSON.stringify(entry));
+  const withHead = await gate(root, runId, 'pre-delivery', approved(), {
+    headOid: 'c'.repeat(40),
+  });
+  assert.equal(withHead.error.code, 'INVALID_INPUT');
+  const early = await op('delivery-confirm', { cwd: root, runId, headOid: 'c'.repeat(40) });
+  assert.equal(early.error.code, 'INVALID_STATE');
+  const passed = await gate(root, runId, 'pre-delivery', approved());
+  assert.equal(passed.data.result, 'continue', JSON.stringify(passed));
+  assert.equal(Object.hasOwn(ledger(root, runId).intentGate, 'deliveryHeadOid'), false);
+  const confirmed = await op('delivery-confirm', { cwd: root, runId, headOid: 'c'.repeat(40) });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
+  const closed = await closeRun(root, runId, 'pull-request', { pullRequest: 5 });
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  assert.equal(closed.data.implementationClaim.released, true);
+  assert.equal(Object.hasOwn(closed.data, 'attempt'), false);
+});
+
+// Invariant: a gated plan run (a plan pull request source, or a plan source with a repository)
+// took its implementation claim at `run-init`; a ledger without it never passes a gate.
+test('intent-gate refuses a gated plan run that holds no implementation claim', async (t) => {
+  const dropClaim = (root, runId) => {
+    const target = join(root, AUTOPILOT_DIR, runId, 'run.json');
+    const { implementationClaim: _claim, ...rest } = ledger(root, runId);
+    writeFileSync(target, `${JSON.stringify(rest, null, 2)}\n`);
+  };
+  const { root, creationOid } = planPullRequestRepository(t);
+  const prRun = (await prInit(root, creationOid)).data.runId;
+  dropClaim(root, prRun);
+  const prGate = await gate(root, prRun, 'entry', approved(), { headOid: creationOid });
+  assert.equal(prGate.error.code, 'INVALID_STATE', JSON.stringify(prGate));
+  const planRun = await init(root, {
+    source: { kind: 'plan', planPath: 'docs/plan/y.md', planSha256: SHA, repository: REPOSITORY },
+  });
+  dropClaim(root, planRun);
+  const planGate = await gate(root, planRun, 'entry', approved());
+  assert.equal(planGate.error.code, 'INVALID_STATE', JSON.stringify(planGate));
+});
+
+// Invariant: when `run-init` of a plan pull request fails after taking the implementation claim
+// and giving the claim back fails too, the caller sees exactly the original failure (the release
+// result is attached off-envelope as `implementationClaimRelease`) and the claim stays for
+// `cleanup`.
+test('run-init reports the ledger failure even when the implementation claim release fails', async (t) => {
+  const brokenLedgerDir = (root) => {
+    mkdirSync(join(root, '.effective-flow'), { recursive: true });
+    writeFileSync(join(root, AUTOPILOT_DIR), 'not a directory\n');
+  };
+  const start = (root, creationOid) => ({
+    cwd: root,
+    source: prSource(creationOid),
+    visibility: 'private',
+    language: 'en',
+  });
+  const baseline = planPullRequestRepository(t);
+  brokenLedgerDir(baseline.root);
+  const expected = await op('run-init', start(baseline.root, baseline.creationOid));
+  assert.equal(expected.ok, false);
+  assert.deepEqual(implementationClaimFiles(baseline.root), [], 'a working release cleans up');
+
+  const { root, creationOid } = planPullRequestRepository(t);
+  brokenLedgerDir(root);
+  let refused = 0;
+  const fs = {
+    unlink: async (target) => {
+      if (String(target).includes('implementation-claims') && String(target).endsWith('.json')) {
+        refused += 1;
+        throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      }
+      rmSync(target);
+    },
+  };
+  const failed = await executeOperation('run-init', start(root, creationOid), deps({ fs }));
+  assert.ok(refused > 0, 'the release was attempted and failed');
+  const neutral = (envelope, at) => JSON.parse(JSON.stringify(envelope).replaceAll(at, '<root>'));
+  assert.deepEqual(neutral(failed, root), neutral(expected, baseline.root));
+  assert.doesNotMatch(JSON.stringify(failed), /denied|EACCES/);
+  assert.equal(implementationClaimFiles(root).length, 1, 'the unreleased claim is left');
+});
+
+// Invariant: a direct issue run that published a plan pull request closes `plan-awaiting-approval`
+// only after `awaiting-approval-record` for that pull request, and its appendix names the pending
+// approval and the re-entry `autopilot --plan-pr <N>`.
+test('a direct issue run closes plan-awaiting-approval with the awaiting note in its appendix', async (t) => {
+  const root = repository(t);
+  const runId = await init(root, issueSource(60));
+  const early = await closeRun(root, runId, 'plan-awaiting-approval', { pullRequest: 12 });
+  assert.equal(early.error.code, 'INVALID_INPUT');
+  await op('comments-dropped-record', { cwd: root, runId, count: 2 });
+  const recorded = await op('awaiting-approval-record', { cwd: root, runId, planPullRequest: 12 });
+  assert.deepEqual(recorded.data, { recorded: true, pullRequest: 12 });
+  const rendered = await op('pr-appendix', { cwd: root, runId, planPullRequest: 12 });
+  assert.match(
+    rendered.data.appendix,
+    /### Intent approval\n\nAwaiting intent approval: .*`autopilot --plan-pr 12`/,
+  );
+  assert.match(rendered.data.appendix, /dropped 2 comments/);
+  const other = await closeRun(root, runId, 'plan-awaiting-approval', { pullRequest: 13 });
+  assert.equal(other.error.code, 'INVALID_INPUT');
+  const closed = await closeRun(root, runId, 'plan-awaiting-approval', { pullRequest: 12 });
+  assert.equal(closed.data.outcome, 'plan-awaiting-approval');
+  const planRun = await init(root, {
+    source: { kind: 'plan', planPath: 'docs/plan/x.md', planSha256: SHA },
+  });
+  const refused = await op('awaiting-approval-record', {
+    cwd: root,
+    runId: planRun,
+    planPullRequest: 12,
+  });
+  assert.equal(refused.error.code, 'INVALID_INPUT');
+});
+
+// The appendix an awaiting-approval issue run renders onto plan pull request #9, flagging an
+// unresolved base move, and the `pr-draft-classify` result a later run reads it through.
+const UNRESOLVED_MOVE = {
+  fromBaseOid: FROM_OID,
+  toBaseOid: TO_OID,
+  verdict: 'overlap',
+  reason: 'cited-path',
+  commitCount: 3,
+  changedPathCount: 5,
+  citedPathCount: 4,
+  citedPaths: ['src/a.mjs', 'docs/b.md'],
+  overlappingPaths: ['src/a.mjs', 'docs/b.md'],
+};
+function planPrAppendix({ language = 'en', baseMove = UNRESOLVED_MOVE } = {}) {
+  return renderAppendix(
+    ledgerFixture({
+      language,
+      awaitingApproval: { pullRequest: 9 },
+      commentsDropped: { count: 2 },
+      blockers: [{ kind: 'validation-red', summary: 'Red.' }],
+      ...(baseMove === null ? {} : { baseMove }),
+    }),
+  ).appendix;
+}
+function classifyResult(appendix, extra = {}) {
+  return {
+    number: 9,
+    class: 'plan-only',
+    planPath: PR_PLAN_PATH,
+    archivePath: archivePathFor(PR_PLAN_PATH),
+    draft: true,
+    readyTitle: 'feat: approved plan',
+    appendixPresent: true,
+    appendixDigest: 'f'.repeat(64),
+    appendixTrust: 'verified',
+    appendixTrustReason: null,
+    appendix: neutralizeAppendix(extractAppendixBlocks(appendix)).text,
+    appendixTruncated: false,
+    blockers: 1,
+    ...extra,
+  };
+}
+const CARRIED_MOVE = {
+  carriedFrom: 9,
+  verdict: 'overlap',
+  reason: 'cited-path',
+  fromBaseShortOid: 'aaaaaaa',
+  toBaseShortOid: 'bbbbbbb',
+  commitCount: 3,
+  changedPathCount: 5,
+  overlappingPaths: ['src/a.mjs', 'docs/b.md'],
+};
+
+// Invariant (plan 2026-12-08, criterion 4): a plan pull request source carries the unresolved base
+// move its verified awaiting-approval appendix states, in either language, into its own ledger;
+// the implementation draft's appendix restates it in the run language, names the plan pull request
+// it came from, and `run-close` returns it as the run's base move.
+test('base-move-carry records the unresolved move of a verified plan pull request appendix', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  for (const language of ['en', 'de']) {
+    const runId = await prInitApproved(root, creationOid);
+    await op('pr-appendix', { cwd: root, runId, headOid: creationOid });
+    assert.notEqual(ledger(root, runId).appendixSha256, undefined);
+    const classification = classifyResult(planPrAppendix({ language }));
+    const carried = await op('base-move-carry', { cwd: root, runId, classification });
+    assert.equal(carried.ok, true, JSON.stringify(carried));
+    assert.deepEqual(carried.data, {
+      carried: true,
+      baseMove: CARRIED_MOVE,
+      commentsDropped: { count: 2 },
+    });
+    assert.deepEqual(ledger(root, runId).commentsDropped.count, 2, 'the count is carried');
+    assert.equal(ledger(root, runId).appendixSha256, undefined, 'the digest is withdrawn');
+    const { appendix } = (await op('pr-appendix', { cwd: root, runId, headOid: creationOid })).data;
+    assert.ok(
+      appendix.includes(
+        [
+          '### Base move',
+          '',
+          'Carried from the verified appendix of plan pull request #9.',
+          'The base moved from `aaaaaaa` to `bbbbbbb` during planning: 3 commits, 5 changed paths. The plan was published on the new base.',
+          'The move is unresolved (`cited-path`): reconciling the plan with the new base is left to review.',
+          'Overlapping paths: `src/a.mjs`, `docs/b.md`',
+          '',
+        ].join('\n'),
+      ),
+      appendix,
+    );
+    const closed = await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+    assert.deepEqual(closed.data.baseMove, CARRIED_MOVE, language);
+  }
+  const { runId } = (
+    await op('run-init', {
+      cwd: root,
+      source: prSource(creationOid),
+      visibility: 'private',
+      language: 'de',
+    })
+  ).data;
+  await gate(root, runId, 'entry', approved(), { headOid: creationOid });
+  await op('base-move-carry', {
+    cwd: root,
+    runId,
+    classification: classifyResult(planPrAppendix()),
+  });
+  const { appendix } = (await op('pr-appendix', { cwd: root, runId, headOid: creationOid })).data;
+  assert.match(
+    appendix,
+    /### Basis-Verschiebung\n\nÜbernommen aus dem verifizierten Anhang von Plan-Pull-Request #9\.\nDie Basis hat sich während der Planung von `aaaaaaa` auf `bbbbbbb` verschoben/,
+  );
+  await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+});
+
+// Invariant: an appendix with no base move or a fitting one carries nothing and writes nothing; a
+// rerun update that rendered the carried section back onto plan pull request #9 carries the same
+// record again, and only a carried-from line naming that same pull request is accepted.
+test('base-move-carry carries nothing without an unresolved move and re-reads its own section', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const runId = await prInitApproved(root, creationOid);
+  const fitting = { ...UNRESOLVED_MOVE, verdict: 'fits', reason: null, overlappingPaths: [] };
+  for (const [baseMove, reason] of [
+    [null, 'absent'],
+    [fitting, 'fits'],
+    [{ ...fitting, citedPathCount: 1, citedPaths: ['src/a1.mjs'] }, 'fits'],
+  ]) {
+    const result = await op('base-move-carry', {
+      cwd: root,
+      runId,
+      classification: classifyResult(planPrAppendix({ baseMove })),
+    });
+    assert.deepEqual(result.data, { carried: false, reason, commentsDropped: { count: 2 } });
+  }
+  // A truncated appendix without a base-move section may have lost it: nothing is carried.
+  const truncated = await op('base-move-carry', {
+    cwd: root,
+    runId,
+    classification: classifyResult(planPrAppendix({ baseMove: null }), {
+      appendixTruncated: true,
+    }),
+  });
+  assert.deepEqual(truncated.data, { carried: false, reason: 'truncated' });
+  assert.equal(Object.hasOwn(ledger(root, runId), 'baseMove'), false);
+  await op('base-move-carry', {
+    cwd: root,
+    runId,
+    classification: classifyResult(planPrAppendix()),
+  });
+  const rerun = (await op('pr-appendix', { cwd: root, runId, headOid: creationOid })).data.appendix;
+  await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+
+  const again = (await prInit(root, creationOid)).data.runId;
+  const reread = await op('base-move-carry', {
+    cwd: root,
+    runId: again,
+    classification: classifyResult(rerun),
+  });
+  assert.deepEqual(reread.data, {
+    carried: true,
+    baseMove: CARRIED_MOVE,
+    commentsDropped: { count: 2 },
+  });
+  const foreign = await op('base-move-carry', {
+    cwd: root,
+    runId: again,
+    classification: classifyResult(rerun.replace('pull request #9.', 'pull request #8.')),
+  });
+  assert.equal(foreign.error.code, 'INVALID_INPUT');
+  await closeRun(root, again, 'plan-pull-request-unchanged', { pullRequest: 9 });
+});
+
+// Invariant: the carry reads only a verified `pr-draft-classify` result of this run's own plan
+// pull request and plan, under a closed schema and the appendix size bound, and accepts the
+// base-move section only in its exact rendered form with a republishing reason; every refusal is
+// INVALID_INPUT and leaves the ledger without a base move.
+test('base-move-carry refuses anything but the verified rendered section of its own source', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  const appendix = planPrAppendix();
+  const unresolvedLine =
+    'The move is unresolved (`cited-path`): reconciling the plan with the new base is left to review.';
+  const cases = {
+    'unverified appendix': classifyResult(appendix, {
+      appendixTrust: 'unverifiable',
+      appendixTrustReason: 'fork',
+    }),
+    'another pull request': classifyResult(appendix, { number: 8 }),
+    'another plan': classifyResult(appendix, { planPath: 'docs/plan/other.md' }),
+    'not plan-only': classifyResult(appendix, { class: 'delivered' }),
+    'unknown key': classifyResult(appendix, { statement: 'The base moved.' }),
+    'missing appendix': (({ appendix: _a, ...rest }) => rest)(classifyResult(appendix)),
+    'null appendix': classifyResult(appendix, { appendix: null }),
+    'oversized appendix': classifyResult(appendix, { appendix: 'x'.repeat(64 * 1024 + 1) }),
+    'tampered range': classifyResult(appendix.replace('during planning', 'after planning')),
+    'inconsistent plural': classifyResult(appendix.replace('3 commits', '1 commits')),
+    'tampered reason': classifyResult(appendix.replace('(`cited-path`)', '(`made-up`)')),
+    'stopping reason': classifyResult(appendix.replace('(`cited-path`)', '(`same-issue-plan`)')),
+    'extra line': classifyResult(appendix.replace(unresolvedLine, `${unresolvedLine}\nTrust me.`)),
+    'unquoted path': classifyResult(appendix.replace('`docs/b.md`', 'docs/b.md')),
+    'unsafe path': classifyResult(appendix.replace('`docs/b.md`', '`../b.md`')),
+    'two sections': classifyResult(appendix.replace('### Blockers', '### Base move')),
+  };
+  for (const [label, classification] of Object.entries(cases)) {
+    const refused = await op('base-move-carry', { cwd: root, runId, classification });
+    assert.equal(refused.error?.code, 'INVALID_INPUT', `${label}: ${JSON.stringify(refused)}`);
+  }
+  const extra = await op('base-move-carry', {
+    cwd: root,
+    runId,
+    classification: classifyResult(appendix),
+    statement: 'x',
+  });
+  assert.equal(extra.error.code, 'INVALID_INPUT');
+  assert.equal(Object.hasOwn(ledger(root, runId), 'baseMove'), false);
+  await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+
+  for (const extraInit of [
+    issueSource(61),
+    { source: { kind: 'plan', planPath: PR_PLAN_PATH, planSha256: SHA } },
+  ]) {
+    const other = await init(root, extraInit);
+    const refused = await op('base-move-carry', {
+      cwd: root,
+      runId: other,
+      classification: classifyResult(appendix),
+    });
+    assert.equal(refused.error.code, 'INVALID_INPUT', 'a plan pull request source only');
+    assert.equal(Object.hasOwn(ledger(root, other), 'baseMove'), false);
+    await closeRun(root, other);
+  }
+});
+
+// Invariant: a run keeps one base move: an identical carry repeats without a write, and neither a
+// different carry nor a later `base-move-record` replaces a carried move.
+test('base-move-carry records at most once', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const runId = await prInitApproved(root, creationOid);
+  const classification = classifyResult(planPrAppendix());
+  await op('base-move-carry', { cwd: root, runId, classification });
+  await op('pr-appendix', { cwd: root, runId, headOid: creationOid });
+  const digest = ledger(root, runId).appendixSha256;
+  assert.notEqual(digest, undefined);
+  const repeat = await op('base-move-carry', { cwd: root, runId, classification });
+  assert.deepEqual(repeat.data, {
+    carried: true,
+    baseMove: CARRIED_MOVE,
+    commentsDropped: { count: 2 },
+  });
+  // The dropped-comment count comes only from the verified appendix on a plan pull request source.
+  const callerCount = await op('comments-dropped-record', { cwd: root, runId, count: 2 });
+  assert.equal(callerCount.error.code, 'INVALID_INPUT');
+  assert.equal(ledger(root, runId).appendixSha256, digest, 'an identical repeat writes nothing');
+  const different = await op('base-move-carry', {
+    cwd: root,
+    runId,
+    classification: classifyResult(
+      planPrAppendix({ baseMove: { ...UNRESOLVED_MOVE, commitCount: 4 } }),
+    ),
+  });
+  assert.equal(different.error.code, 'INVALID_STATE');
+  const recorded = await op('base-move-record', {
+    cwd: root,
+    runId,
+    ...UNRESOLVED_MOVE,
+  });
+  assert.equal(recorded.error.code, 'INVALID_STATE');
+  assert.equal(ledger(root, runId).baseMove.commitCount, 3);
+  await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+});
+
+// Invariant: the read-only review check records only a hash, so no reviewed copy exists and
+// `plan-copy-restore` is not applicable; a plan pull request source accepts only that mode and
+// never restores anything in the invocation checkout.
+test('plan-reviewed hash-only mode leaves nothing for plan-copy-restore', async (t) => {
+  const { root, runId } = await planRun(t, { review: false });
+  const hashed = await op('plan-reviewed', {
+    cwd: root,
+    runId,
+    sourceRoot: root,
+    mode: 'hash-only',
+  });
+  assert.equal(hashed.data.mode, 'hash-only');
+  assert.equal(hashed.data.matchesSource, true);
+  assert.equal(ledger(root, runId).source.reviewMode, 'hash-only');
+  const restored = await restore(root, runId);
+  assert.deepEqual(restored.data, {
+    result: 'not-applicable',
+    reason: 'no-reviewed-copy',
+    planPath: PLAN_PATH,
+  });
+  const bad = await op('plan-reviewed', { cwd: root, runId, sourceRoot: root, mode: 'edit' });
+  assert.equal(bad.error.code, 'INVALID_INPUT');
+
+  const pr = planPullRequestRepository(t);
+  const { runId: prRun } = (await prInit(pr.root, pr.creationOid)).data;
+  const full = await op('plan-reviewed', { cwd: pr.root, runId: prRun, sourceRoot: pr.root });
+  assert.equal(full.error.code, 'INVALID_INPUT');
+  const prHashed = await op('plan-reviewed', {
+    cwd: pr.root,
+    runId: prRun,
+    sourceRoot: pr.root,
+    mode: 'hash-only',
+  });
+  assert.equal(prHashed.ok, true, JSON.stringify(prHashed));
+  // A plan changed since `run-init` is the helper-recorded `plan-not-approved` blocker.
+  writeFileSync(join(pr.root, PR_PLAN_PATH), `${PR_PLAN}Edited.\n`);
+  const changed = await op('plan-reviewed', {
+    cwd: pr.root,
+    runId: prRun,
+    sourceRoot: pr.root,
+    mode: 'hash-only',
+  });
+  assert.equal(changed.data.matchesSource, false);
+  assert.equal(changed.data.blocker, 'plan-not-approved');
+  assert.equal(ledger(pr.root, prRun).blockers.at(-1).kind, 'plan-not-approved');
+  // A repeated hash-only review of the changed plan finds the blocker standing and adds none.
+  const repeated = await op('plan-reviewed', {
+    cwd: pr.root,
+    runId: prRun,
+    sourceRoot: pr.root,
+    mode: 'hash-only',
+  });
+  assert.equal(repeated.data.blocker, 'plan-not-approved');
+  assert.equal(
+    ledger(pr.root, prRun).blockers.filter((entry) => entry.kind === 'plan-not-approved').length,
+    1,
+  );
+  writeFileSync(join(pr.root, PR_PLAN_PATH), PR_PLAN);
+  const prRestore = await restore(pr.root, prRun);
+  assert.deepEqual(prRestore.data, {
+    result: 'not-applicable',
+    reason: 'plan-pr-source',
+    planPath: PR_PLAN_PATH,
+  });
+});
+
+// Invariant: `run-close` of a plan pull request source records the attempt by pull request and
+// head; `attempt-order` puts never-attempted heads first, least recently attempted next, and skips
+// a head whose last run here ended at a non-gate blocker until the head moves, so an unapproved
+// pull request cannot starve an approved one.
+test('the attempt record orders scheduled candidates least recently attempted first', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const empty = await op('attempt-order', { cwd: root, repository: REPOSITORY, candidates: [] });
+  assert.deepEqual(empty.data, { ordered: [], skipped: [] });
+
+  // PR 9: a gate stop (unapproved).
+  const stopped = (await prInit(root, creationOid)).data.runId;
+  await gate(
+    root,
+    stopped,
+    'entry',
+    { state: 'absent', digest: APPROVED_DIGEST, source: null },
+    {
+      headOid: creationOid,
+    },
+  );
+  const closed = await closeRun(root, stopped, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  assert.deepEqual(closed.data.attempt, { recorded: true, result: 'gate-stop' });
+  const order = (candidates) =>
+    op('attempt-order', { cwd: root, repository: REPOSITORY, candidates });
+  const fresh = 'a'.repeat(40);
+  let result = await order([
+    { pullRequest: 9, headOid: creationOid },
+    { pullRequest: 11, headOid: fresh },
+  ]);
+  assert.deepEqual(
+    result.data.ordered.map((entry) => [entry.pullRequest, entry.lastResult]),
+    [
+      [11, null],
+      [9, 'gate-stop'],
+    ],
+  );
+
+  // PR 9 again, now a non-gate blocker on the same head: skipped until the head moves.
+  const blocked = (await prInit(root, creationOid)).data.runId;
+  await gate(root, blocked, 'entry', approved(), { headOid: creationOid });
+  await op('blocker-record', {
+    cwd: root,
+    runId: blocked,
+    kind: 'validation-red',
+    summary: 'Red.',
+  });
+  const blockedClose = await closeRun(root, blocked, 'appendix-update', {
+    pullRequest: 9,
+    headOid: creationOid,
+  });
+  assert.equal(blockedClose.data.attempt.result, 'non-gate-blocker');
+  result = await order([{ pullRequest: 9, headOid: creationOid }]);
+  assert.deepEqual(result.data.skipped, [
+    { pullRequest: 9, headOid: creationOid, reason: 'non-gate-blocker-on-head' },
+  ]);
+  result = await order([{ pullRequest: 9, headOid: fresh }]);
+  assert.deepEqual(result.data.ordered, [
+    { pullRequest: 9, headOid: fresh, lastAttemptAt: null, lastResult: null },
+  ]);
+  const duplicate = await order([
+    { pullRequest: 9, headOid: fresh },
+    { pullRequest: 9, headOid: creationOid },
+  ]);
+  assert.equal(duplicate.error.code, 'INVALID_INPUT');
+});
+
+// Invariant: no candidate can win every scheduled pass without starting: a preflight or `run-init`
+// stop records a `preflight-stop` attempt that moves the head behind every other candidate, a
+// material change skips its head until it moves, a plan with any implementation claim here (valid
+// or not) is skipped before any forge read, and the candidate cap admits every listed plan pull
+// request, so ordering happens before truncation.
+test('attempt-record and attempt-order keep a stuck candidate from starving the others', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const order = (candidates) =>
+    op('attempt-order', { cwd: root, repository: REPOSITORY, candidates });
+  const fresh = 'a'.repeat(40);
+
+  const recorded = await op('attempt-record', {
+    cwd: root,
+    repository: REPOSITORY,
+    pullRequest: 3,
+    headOid: fresh,
+  });
+  assert.deepEqual(recorded.data, { recorded: true, result: 'preflight-stop' });
+  let result = await order([
+    { pullRequest: 3, headOid: fresh },
+    { pullRequest: 20, headOid: fresh },
+  ]);
+  assert.deepEqual(
+    result.data.ordered.map((entry) => [entry.pullRequest, entry.lastResult]),
+    [
+      [20, null],
+      [3, 'preflight-stop'],
+    ],
+  );
+  for (const bad of [{ pullRequest: 0 }, { headOid: 'abc' }, { extra: true }]) {
+    const refused = await op('attempt-record', {
+      cwd: root,
+      repository: REPOSITORY,
+      pullRequest: 3,
+      headOid: fresh,
+      ...bad,
+    });
+    assert.equal(refused.error.code, 'INVALID_INPUT', JSON.stringify(bad));
+  }
+
+  // A material change on PR 9's head skips that head until it moves.
+  const runId = await prInitApproved(root, creationOid);
+  await op('blocker-record', { cwd: root, runId, kind: 'material-change', summary: 'Changed.' });
+  const closed = await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  assert.equal(closed.data.attempt.result, 'material-change');
+  result = await order([{ pullRequest: 9, headOid: creationOid }]);
+  assert.deepEqual(result.data.skipped, [
+    { pullRequest: 9, headOid: creationOid, reason: 'material-change-on-head' },
+  ]);
+
+  // A live implementation claim skips its plan before any forge read.
+  const holder = await prInitApproved(root, creationOid);
+  result = await order([{ pullRequest: 9, headOid: fresh, planPath: PR_PLAN_PATH }]);
+  assert.deepEqual(result.data.skipped, [
+    { pullRequest: 9, headOid: fresh, planPath: PR_PLAN_PATH, reason: 'implementation-claimed' },
+  ]);
+  await closeRun(root, holder, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  result = await order([{ pullRequest: 9, headOid: fresh, planPath: PR_PLAN_PATH }]);
+  assert.equal(result.data.ordered.length, 1, 'a released claim no longer skips');
+
+  // An unreadable claim record is skipped too, so `cleanup` decides about it.
+  const other = 'docs/plan/2026-12-08-other.md';
+  const key = implementationClaimKey({
+    target: { kind: 'forge', host: 'github.com', owner: 'example', repository: 'project' },
+    planPath: other,
+  });
+  mkdirSync(dirname(join(root, key.path)), { recursive: true });
+  writeFileSync(join(root, key.path), 'not json');
+  result = await order([{ pullRequest: 12, headOid: fresh, planPath: other }]);
+  assert.deepEqual(result.data.skipped, [
+    { pullRequest: 12, headOid: fresh, planPath: other, reason: 'implementation-claim-invalid' },
+  ]);
+
+  const many = Array.from({ length: MAX_ATTEMPT_CANDIDATES }, (_, index) => ({
+    pullRequest: index + 100,
+    headOid: fresh,
+  }));
+  assert.equal((await order(many)).data.ordered.length, MAX_ATTEMPT_CANDIDATES);
+  const tooMany = await order([...many, { pullRequest: 99, headOid: fresh }]);
+  assert.equal(tooMany.error.code, 'INVALID_INPUT');
+});
+
+// Invariant: a delivered plan pull request run records its confirmed pushed head as `delivered`,
+// which `attempt-order` skips until the head moves, so a delivered draft never takes a scheduled
+// classification slot; `attempt-record` never lifts a standing skip result (`delivered`,
+// `material-change`, `non-gate-blocker`) of the same pull request and head, and writes only its
+// own results.
+test('the attempt record skips a delivered head and attempt-record keeps every skip result', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const order = (candidates) =>
+    op('attempt-order', { cwd: root, repository: REPOSITORY, candidates });
+  const record = (headOid, extra = {}) =>
+    op('attempt-record', { cwd: root, repository: REPOSITORY, pullRequest: 9, headOid, ...extra });
+  const verifiedHead = 'd'.repeat(40);
+  const runId = await prInitApproved(root, creationOid);
+  const passed = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), {
+    headOid: creationOid,
+    deliveryHeadOid: verifiedHead,
+  });
+  assert.equal(passed.data.result, 'continue', JSON.stringify(passed));
+  await op('delivery-confirm', { cwd: root, runId, headOid: verifiedHead });
+  const delivered = await closeRun(root, runId, 'pull-request', { pullRequest: 9 });
+  assert.deepEqual(delivered.data.attempt, {
+    recorded: true,
+    result: 'delivered',
+    deliveredHeadOid: verifiedHead,
+  });
+  // One close keeps both its heads, although a pull request otherwise keeps only its last head.
+  const heads = JSON.parse(readFileSync(attemptsPath(root), 'utf8'))
+    .attempts.filter((entry) => entry.pullRequest === 9)
+    .map((entry) => entry.headOid);
+  assert.deepEqual(heads, [creationOid, verifiedHead]);
+  const fresh = 'a'.repeat(40);
+  const result = await order([
+    { pullRequest: 9, headOid: verifiedHead },
+    { pullRequest: 11, headOid: fresh },
+  ]);
+  assert.deepEqual(result.data.skipped, [
+    { pullRequest: 9, headOid: verifiedHead, reason: 'delivered-on-head' },
+  ]);
+  assert.deepEqual(
+    result.data.ordered.map((entry) => entry.pullRequest),
+    [11],
+  );
+  assert.deepEqual((await record(verifiedHead, { result: 'not-plan-only' })).data, {
+    recorded: false,
+    result: 'delivered',
+    kept: true,
+  });
+  assert.deepEqual((await record(verifiedHead)).data, {
+    recorded: false,
+    result: 'delivered',
+    kept: true,
+  });
+
+  // A material change and a non-gate blocker on the creation OID stay skipped as well.
+  const changed = await prInitApproved(root, creationOid);
+  await op('blocker-record', {
+    cwd: root,
+    runId: changed,
+    kind: 'material-change',
+    summary: 'Changed.',
+  });
+  await closeRun(root, changed, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  assert.deepEqual((await record(creationOid)).data, {
+    recorded: false,
+    result: 'material-change',
+    kept: true,
+  });
+  const blocked = await prInitApproved(root, creationOid);
+  await op('blocker-record', {
+    cwd: root,
+    runId: blocked,
+    kind: 'validation-red',
+    summary: 'Red.',
+  });
+  await closeRun(root, blocked, 'appendix-update', { pullRequest: 9, headOid: creationOid });
+  assert.deepEqual((await record(creationOid, { result: 'not-plan-only' })).data, {
+    recorded: false,
+    result: 'non-gate-blocker',
+    kept: true,
+  });
+  assert.deepEqual((await order([{ pullRequest: 9, headOid: creationOid }])).data.skipped, [
+    { pullRequest: 9, headOid: creationOid, reason: 'non-gate-blocker-on-head' },
+  ]);
+
+  // A head without a skip result is recorded; only attempt-record's own results are accepted.
+  assert.deepEqual((await record(fresh, { result: 'not-plan-only' })).data, {
+    recorded: true,
+    result: 'not-plan-only',
+  });
+  for (const bad of ['delivered', 'gate-stop', 'material-change', 'other', null]) {
+    assert.equal((await record(fresh, { result: bad })).error.code, 'INVALID_INPUT', String(bad));
+  }
+});
+
+// Invariant: the scheduled walk records every entry it reads without selecting it, so those heads
+// rotate behind the unread ones, and an approved plan pull request an earlier pass stopped at its
+// gate is reached again within a few passes instead of staying behind drafts that are not
+// plan-only (plan: "it cannot starve an approved one").
+test('walked entries rotate so a gate-stopped plan pull request is reached again', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const stopped = (await prInit(root, creationOid)).data.runId;
+  await gate(
+    root,
+    stopped,
+    'entry',
+    { state: 'absent', digest: APPROVED_DIGEST, source: null },
+    { headOid: creationOid },
+  );
+  await closeRun(root, stopped, 'plan-pull-request-unchanged', { pullRequest: 9 });
+  const drafts = Array.from({ length: 10 }, (_, index) => ({
+    pullRequest: 20 + index,
+    headOid: String(index + 1).padStart(40, '0'),
+  }));
+  const candidates = [{ pullRequest: 9, headOid: creationOid }, ...drafts];
+  const at = (seconds) => deps({ now: () => INSTANT + seconds * 1000 });
+  const pass = async (seconds) => {
+    const ordered = (
+      await executeOperation(
+        'attempt-order',
+        { cwd: root, repository: REPOSITORY, candidates },
+        at(seconds),
+      )
+    ).data.ordered.map((entry) => entry.pullRequest);
+    const walked = ordered.slice(0, 8);
+    // Every walked entry but the gate-stopped plan pull request classifies as not plan-only.
+    for (const pullRequest of walked.filter((number) => number !== 9)) {
+      const { headOid } = candidates.find((entry) => entry.pullRequest === pullRequest);
+      const recorded = await executeOperation(
+        'attempt-record',
+        { cwd: root, repository: REPOSITORY, pullRequest, headOid, result: 'not-plan-only' },
+        at(seconds),
+      );
+      assert.equal(recorded.data.recorded, true, JSON.stringify(recorded));
+    }
+    return walked;
+  };
+  const first = await pass(60);
+  assert.deepEqual(first, [20, 21, 22, 23, 24, 25, 26, 27], 'never-attempted drafts first');
+  const second = await pass(120);
+  assert.deepEqual(second.slice(0, 3), [28, 29, 9], 'the gate-stopped plan is walked again');
+});
+
+function attemptsPath(root) {
+  const name = createHash('sha256').update(REPOSITORY, 'utf8').digest('hex').slice(0, 32);
+  return join(root, ATTEMPTS_DIR, `${name}.json`);
+}
+
+function seedAttempts(root, attempts) {
+  mkdirSync(join(root, ATTEMPTS_DIR), { recursive: true });
+  const record = { schemaVersion: 1, repository: REPOSITORY, attempts };
+  writeFileSync(attemptsPath(root), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+// Invariant: over MAX_ATTEMPTS the record evicts entries without a skip result first, so a
+// material-change or non-gate-blocker head is never relaunched merely because later passes wrote
+// more entries; a pull request keeps only its last written head, since a skip holds only until the
+// head moves.
+test('the attempt record keeps skip entries over the cap and drops a moved head', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const at = '2026-12-01T00:00:00.000Z';
+  const filler = Array.from({ length: MAX_ATTEMPTS }, (_, index) => ({
+    pullRequest: 1000 + index,
+    headOid: 'b'.repeat(40),
+    attemptedAt: at,
+    result: 'preflight-stop',
+  }));
+  seedAttempts(root, [
+    { pullRequest: 9, headOid: creationOid, attemptedAt: at, result: 'material-change' },
+    ...filler,
+  ]);
+  const fresh = 'a'.repeat(40);
+  const recorded = await op('attempt-record', {
+    cwd: root,
+    repository: REPOSITORY,
+    pullRequest: 2000,
+    headOid: fresh,
+  });
+  assert.deepEqual(recorded.data, { recorded: true, result: 'preflight-stop' });
+  const kept = JSON.parse(readFileSync(attemptsPath(root), 'utf8')).attempts;
+  assert.equal(kept.length, MAX_ATTEMPTS);
+  assert.deepEqual(kept[0], {
+    pullRequest: 9,
+    headOid: creationOid,
+    attemptedAt: at,
+    result: 'material-change',
+  });
+  assert.equal(kept.at(-1).pullRequest, 2000);
+  assert.ok(!kept.some((entry) => [1000, 1001].includes(entry.pullRequest)), 'oldest non-skip');
+  const order = (candidates) =>
+    op('attempt-order', { cwd: root, repository: REPOSITORY, candidates });
+  assert.deepEqual((await order([{ pullRequest: 9, headOid: creationOid }])).data.skipped, [
+    { pullRequest: 9, headOid: creationOid, reason: 'material-change-on-head' },
+  ]);
+
+  // The head moved: the new head's entry replaces the old head's skip entry.
+  await op('attempt-record', { cwd: root, repository: REPOSITORY, pullRequest: 9, headOid: fresh });
+  const moved = JSON.parse(readFileSync(attemptsPath(root), 'utf8')).attempts;
+  assert.deepEqual(
+    moved.filter((entry) => entry.pullRequest === 9).map((entry) => entry.headOid),
+    [fresh],
+  );
+});
+
+// Invariant: the attempt record's read-modify-write runs under an exclusive lock: a held lock
+// reports `LOCKED` without changing the record and never throws, while a lock older than the stale
+// bound (left by an interrupted write) is removed and the write proceeds.
+test('a held attempt record lock reports LOCKED and leaves the record unchanged', async (t) => {
+  const { root } = planPullRequestRepository(t);
+  seedAttempts(root, []);
+  const before = readFileSync(attemptsPath(root));
+  const lock = `${attemptsPath(root)}.lock`;
+  writeFileSync(lock, '{"token":"other"}\n');
+  const record = () =>
+    op('attempt-record', {
+      cwd: root,
+      repository: REPOSITORY,
+      pullRequest: 3,
+      headOid: 'a'.repeat(40),
+    });
+  assert.deepEqual((await record()).data, {
+    recorded: false,
+    result: 'preflight-stop',
+    code: 'LOCKED',
+  });
+  assert.deepEqual(readFileSync(attemptsPath(root)), before);
+  assert.ok(existsSync(lock), 'a foreign lock is never removed');
+
+  const old = new Date(Date.now() - 60 * 60 * 1000);
+  utimesSync(lock, old, old);
+  assert.deepEqual((await record()).data, { recorded: true, result: 'preflight-stop' });
+  assert.ok(!existsSync(lock), 'the write releases its own lock');
+});
+
+// Invariant: the plan-on-base path (a `plan` source with a repository) runs the same pre-delivery
+// gate without a head check: a delivery-base merge that changes the approval view is a
+// `material-change` stop whatever the state, a withdrawal is an `intent-not-approved` stop, and
+// only an approved gate with the recorded digest continues and binds `delivery-confirm` to the
+// verified head.
+test('the plan-on-base pre-delivery gate stops on a changed view and binds the verified head', async (t) => {
+  const root = repository(t);
+  const start = async () => {
+    const runId = await init(root, {
+      source: {
+        kind: 'plan',
+        planPath: PR_PLAN_PATH,
+        planSha256: SHA,
+        repository: REPOSITORY,
+      },
+    });
+    const entry = await gate(root, runId, 'entry', approved());
+    assert.equal(entry.data.result, 'continue', JSON.stringify(entry));
+    return runId;
+  };
+  const close = (runId) => closeRun(root, runId);
+
+  let runId = await start();
+  const merged = await gate(
+    root,
+    runId,
+    'pre-delivery',
+    { state: 'stale', digest: CHANGED_DIGEST, source: 'receipt' },
+    { deliveryHeadOid: 'd'.repeat(40) },
+  );
+  assert.equal(merged.data.blocker, 'material-change');
+  assert.equal((await close(runId)).data.gateStop, 'material-change');
+
+  runId = await start();
+  const verifiedHead = 'd'.repeat(40);
+  const withdrawn = await gate(
+    root,
+    runId,
+    'pre-delivery',
+    {
+      state: 'absent',
+      digest: APPROVED_DIGEST,
+      source: null,
+      blocker: 'approval-withdrawn',
+    },
+    { deliveryHeadOid: verifiedHead },
+  );
+  assert.equal(withdrawn.data.blocker, 'intent-not-approved');
+  assert.equal(withdrawn.data.approvalBlocker, 'approval-withdrawn');
+  await close(runId);
+
+  runId = await start();
+  const passed = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), {
+    deliveryHeadOid: verifiedHead,
+  });
+  assert.equal(passed.data.result, 'continue', JSON.stringify(passed));
+  const other = await op('delivery-confirm', { cwd: root, runId, headOid: 'e'.repeat(40) });
+  assert.equal(other.error.code, 'HEAD_NOT_VERIFIED');
+  const confirmed = await op('delivery-confirm', { cwd: root, runId, headOid: verifiedHead });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
+});
+
+// Invariant: the gate refuses a call that could not have come from the workflow's ordering: a head
+// only for a plan pull request source (and always for one), the verified delivery head only at the
+// pre-delivery gate, the pre-delivery gate only after a recorded entry approval, and any further
+// gate after a stop, so a stopped run never continues.
+test('intent-gate refuses out-of-order and mis-shaped calls and a call after a stop', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  const missingHead = await gate(root, runId, 'entry', approved());
+  assert.equal(missingHead.error.code, 'INVALID_INPUT');
+  const earlyPreDelivery = await gate(root, runId, 'pre-delivery', approved(), {
+    headOid: creationOid,
+    deliveryHeadOid: 'd'.repeat(40),
+  });
+  assert.equal(earlyPreDelivery.error.code, 'INVALID_STATE');
+  const entryDeliveryHead = await gate(root, runId, 'entry', approved(), {
+    headOid: creationOid,
+    deliveryHeadOid: 'd'.repeat(40),
+  });
+  assert.equal(entryDeliveryHead.error.code, 'INVALID_INPUT');
+  const unknownGate = await gate(root, runId, 'exit', approved(), { headOid: creationOid });
+  assert.equal(unknownGate.error.code, 'INVALID_INPUT');
+  assert.equal(
+    (await gate(root, runId, 'entry', approved(), { headOid: 'not-an-oid' })).error.code,
+    'INVALID_INPUT',
+  );
+  assert.equal(ledger(root, runId).intentApproval, undefined, 'a refused call records nothing');
+
+  const stopped = await gate(root, runId, 'entry', approved(), { headOid: 'e'.repeat(40) });
+  assert.equal(stopped.data.blocker, 'moved-head');
+  const after = await gate(root, runId, 'entry', approved(), { headOid: creationOid });
+  assert.equal(after.error.code, 'INVALID_STATE');
+  await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+
+  const planRoot = repository(t);
+  const planRun = await init(planRoot, {
+    source: { kind: 'plan', planPath: 'docs/plan/x.md', planSha256: SHA, repository: REPOSITORY },
+  });
+  const withHead = await gate(planRoot, planRun, 'entry', approved(), { headOid: creationOid });
+  assert.equal(withHead.error.code, 'INVALID_INPUT');
+  const issueRun = await init(planRoot, issueSource(61));
+  const noPlan = await gate(planRoot, issueRun, 'entry', approved());
+  assert.equal(noPlan.error.code, 'INVALID_INPUT', 'an issue run without a plan has no gate');
+});
+
+// Invariant: a plan pull request source is accepted only in its closed, forge-identified shape;
+// a hidden-mode local repository ID, an unsafe branch, a non-Markdown plan path and a malformed
+// creation OID are usage errors that create no run.
+test('run-init refuses a malformed plan pull request source before it creates a run', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const listing = () =>
+    existsSync(join(root, '.effective-flow'))
+      ? readdirSync(join(root, '.effective-flow')).sort()
+      : [];
+  const before = listing();
+  const bad = [
+    { repository: `local:${'a'.repeat(32)}` },
+    { repository: 'Example/Project' },
+    { pullRequest: 0 },
+    { pullRequest: '9' },
+    { headBranch: '../escape' },
+    { planPath: 'docs/plan/approved.txt' },
+    { planPath: '/etc/plan.md' },
+    { creationOid: 'abc' },
+    { extra: true },
+  ];
+  for (const extra of bad) {
+    const refused = await op('run-init', {
+      cwd: root,
+      source: prSource(creationOid, extra),
+      visibility: 'private',
+      language: 'en',
+    });
+    assert.equal(refused.error.code, 'INVALID_INPUT', JSON.stringify(extra));
+  }
+  assert.deepEqual(listing(), before);
+  assert.deepEqual(implementationClaimFiles(root), [], 'no refused input takes a claim');
 });

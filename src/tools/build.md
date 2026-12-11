@@ -98,7 +98,7 @@ when: the argument could point to an existing plan file
 apply-clarity-gate
 ```
 
-A referenced unbuilt Feature plan must pass the clarification gate. Failure refers to `{{SKILL:plan}}` or `{{SKILL:review}} <planfile>` and ends this run. Passing skips Phase 1: referencing that plan is approval for phases 2–7, because the user deliberately chose it and it passed clarification. Preserve any verified association supplied by `{{SKILL:apply-plan}}`; it follows this caller in the current run and creates no additional runner boundary. Initial state documentation and every execution gate still apply.
+A referenced unbuilt Feature plan must pass the clarification gate. Failure refers to `{{SKILL:plan}}` or `{{SKILL:review}} <planfile>` and ends this run. Passing skips Phase 1: referencing that plan is approval for phases 2–7, because the user deliberately chose it and it passed clarification. That consent covers the plan's stated intent only: a material change found during implementation stops as `build-delegated-run` applies `material-change-gate`. Preserve any verified association supplied by `{{SKILL:apply-plan}}`; it follows this caller in the current run and creates no additional runner boundary. Initial state documentation and every execution gate still apply.
 
 ## Phase 1: Planning when no unbuilt plan was referenced
 

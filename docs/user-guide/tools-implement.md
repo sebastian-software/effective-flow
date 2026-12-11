@@ -159,7 +159,16 @@ delivery branch with PR, merge, or left-standing branch.
 **Interplay:** Delegates internally per affected file/domain to specialized or reduced-depth
 implementer and reviewer workers, plus repository-native test, validation, and documentation
 workers. Mixed repositories keep each route separate. Current-scope findings must be corrected in
-the active run or keep it blocked. Only an independent admitted residual may be written to a report
+the active run or keep it blocked.
+
+**Material changes:** Naming a plan file is consent to its stated intent. Every implementer reports
+whether it found a change the plan does not name – a new or changed external interface (CLI, API,
+configuration or data format, network endpoint), a new transfer of data to a third party, or
+user-visible behavior beyond the stated outcome. Such a change stops the run, so you revise and
+re-approve the plan or narrow the change; a technical change such as a different test strategy
+continues. Under `autopilot`, `build` also checks before each implementing phase that the plan's
+approval view still matches the approved one. `fix` and `refactor` stop before a new third-party
+data transfer. Only an independent admitted residual may be written to a report
 under `.effective-flow/review/` for later processing through `/effective-flow apply` or the
 appropriate implementation workflow.
 
