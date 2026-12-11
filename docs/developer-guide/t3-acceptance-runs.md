@@ -146,10 +146,12 @@ on a branch meant to merge:
 
 ## Long-gate acceptance per host row
 
-Each host row of `src/scripts/long-check-host-qualification.json` needs one recorded run before it
-can be `qualified`. The five rows are T3 Code with a Claude driver (`native` and `portable`), native
+The normal qualification path records a run before a host row of
+`src/scripts/long-check-host-qualification.json` becomes `qualified`. Four existing rows were
+qualified without recorded runs by [maintainer decision](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
+with post-merge proof still required. The five rows are T3 Code with a Claude driver (`native` and `portable`), native
 Claude Code, and T3 Code with a Codex driver (`native` and `portable`); a run covers only the
-install kind it used. A row ships `unproven` or `candidate`, with its `authority` value and
+install kind it used. On the normal acceptance path, a row begins as `unproven` or `candidate`, with its `authority` value and
 `acceptance: null`. Only a `candidate` row admits an acceptance run; an `unproven` row first
 becomes `candidate` through a commit.
 
@@ -192,7 +194,7 @@ guide, one heading per row, naming the build version and commit, the thread link
 results with UTC timestamps and the deviations. No record id, token, absolute path or log text goes
 into a forge-bound comment or evidence; quote only exit codes and durations.
 
-**Qualifying a row.** A row flips only in a follow-up commit on a released build, never during a
+**Qualifying a row.** On the normal acceptance path, a row flips in a follow-up commit on a released build, never during a
 run of the build under test. The commit moves the row from `candidate` to `qualified` (or `unqualified` when a check
 failed; a later commit may return it to `candidate` for a retry) and fills `acceptance` with `{ "doc": "docs/developer-guide/t3-acceptance-runs.md",
 "anchor": "<the heading anchor of the row's evidence subsection>", "releasedVersion": "<x.y.z of
@@ -200,6 +202,8 @@ the build that was tested>" }`. The build refuses a `qualified` row without `aut
 `acceptance` entry whose document and heading exist and whose `releasedVersion` is not newer than
 the current version. No environment variable, path or CLI argument can supply a qualification
 overlay; only a test passes one as a core-function parameter.
+The maintainer decision above is an explicit exception: its `releasedVersion` identifies the
+manifest version at promotion, not a tested build, and the ADR records the outstanding proof.
 
 ### T3 Code, Claude driver, portable install
 

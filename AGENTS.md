@@ -87,6 +87,10 @@ Points 1–4 and 6–9 govern prompt text under `src/` and this file; point 5 go
 6. **Round trips:** Group a step's fixed sequence of helper reads in one named composite operation, preserving read order, capability gates and each caller's failure handling.
 7. **Run-constant values:** Select once per ordinary spawn wave and use the per-spawn envelopes verbatim in the same turn. Single spawns, retries, tier moves and panel members use individual selections.
 
+<!-- Latency principles retain the slot numbers assigned in the build-system guide. -->
+
+9. **Check runs:** Follow the workflow's full-suite budget; defer an eligible whole-suite check expected to outlast the foreground limit to the top-level orchestrator.
+
 ## Delegation
 
 The contract is [`src/shared/delegation-mandate.md`](src/shared/delegation-mandate.md), eager in every delegating tool and every `src/agents/*.md` worker. Every `src/agents/<name>.md` omits `Agent` and `Task` from `claude.tools`, writing or not: withholding them is the only enforceable Claude leaf boundary, since neither prose nor a parenthesised `Agent(<type>)` constrains a child once the tool is granted. Codex and portable workers carry the same leaf contract in their instructions instead. Workflow-to-workflow delegation (`apply-plan`, `merge-gate` → `iterate`) keeps the receiving tool's mechanics and gates; `merge-gate` carries the eager include for its worker roles and dispatches each `iterate` round in a built-in subagent at its own spawn site.

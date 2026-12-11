@@ -602,7 +602,9 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta e2e-tester-check-exit-status: effective-flow-e2e-tester\n' +
       'Expected delta merge-conflict-resolver-check-exit-status: effective-flow-merge-conflict-resolver\n' +
       'Expected delta test-writer-check-exit-status: effective-flow-test-writer\n' +
-      'Expected delta implementer-check-exit-status: effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n',
+      'Expected delta implementer-check-exit-status: effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
+      'Expected delta code-validator-fix-validation-scopes: effective-flow-code-validator\n' +
+      'Expected delta test-writer-fix-targeted-validation: effective-flow-test-writer\n',
   );
 });
 
