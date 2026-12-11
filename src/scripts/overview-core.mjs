@@ -1011,7 +1011,7 @@ const PACKAGE_COVERAGE_WORDS =
 const PACKAGE_NUMBER_LIST =
   '\\d+(?:(?:\\s*,\\s*(?:(?:and|und)\\s+)?|\\s+(?:and|und|&)\\s+|\\s*[-–]\\s*|\\s+(?:to|bis)\\s+)\\d+)*';
 const PACKAGE_MENTION = new RegExp(
-  `(?:work packages?|Arbeitspakete?)\\s+(${PACKAGE_NUMBER_LIST})(?!\\d)`,
+  `(?:(?:work packages?|Arbeitspakete?)\\s+|\\bWPs?\\s*)(${PACKAGE_NUMBER_LIST})(?!\\d)`,
   'gi',
 );
 // The plan states what it is: "This is work package 0 of ...", "This plan is work package 2 of ...".
@@ -1047,14 +1047,15 @@ const PACKAGE_COUNT_WORDS = {
 // words that state a dependency.
 const CONCEPT_MARK = '\u0001';
 // An ownership declaration: "Work package 1 (title) of <concept>: what the plan records ...". The
-// description after the colon or dash is the plan's own wording and states no dependency.
+// description after the colon or dash, or after a verb that states what the plan does ("Work package
+// 5 of <concept> makes ..."), is the plan's own wording and states no dependency.
 const PACKAGE_DECLARATION = new RegExp(
-  `^\\s*(?:of|von|aus)\\s+[\\[\`(]*${CONCEPT_MARK}[\\]\`)]*(?:\\([^()]*\\))?\\s*(?::|[–—]|\\s-\\s|$)`,
+  `^\\s*(?:of|von|aus)\\s+[\\[\`(]*${CONCEPT_MARK}[\\]\`)]*(?:\\([^()]*\\))?\\s*(?::|[–—]|\\s-\\s|$|(?:makes?|adds?|introduces?|creates?|builds?|provides?|records?|defines?|writes?|extends?|ships?|wires?|gives?|turns?|macht|führt|ergänzt|erstellt|definiert)\\b)`,
   'i',
 );
 // A source label that opens the line: "- **Source concept:** `docs/concept/x.md`, work package 5".
 const PACKAGE_SOURCE_LABEL =
-  /^[\s\->*_|#]*(?:source concept|source|quellkonzept|quelle)\b[\s*_:`,()–—-]*$/i;
+  /^[\s\->*_|#]*(?:primary source|source concept|source|quellkonzept|quelle)\b[\s*_:`,()–—-]*$/i;
 // Clause breaks that end one statement before a different one starts in the same sentence.
 const PACKAGE_CLAUSE_BREAK =
   /;|,\s+(?:but|while|whereas|though|which)\b|,\s+and(?!\s*\d)\b|\s(?:but|while|whereas)\s/i;
@@ -1081,7 +1082,8 @@ function mentionedPackages(list) {
 // The removal of groups and quoted titles that hold no package mention, so wording inside a title
 // such as `(..., stage 1 follow-up)` is not read as a statement about the plan.
 function withoutAsides(text) {
-  const keep = (match) => (/(?:work packages?|Arbeitspakete?)\s+\d/i.test(match) ? match : ' ');
+  const keep = (match) =>
+    /(?:(?:work packages?|Arbeitspakete?)\s+|\bWPs?\s*)\d/i.test(match) ? match : ' ';
   let result = text.replace(/"[^"]*"|“[^”]*”/g, keep);
   for (let pass = 0; pass < 3; pass += 1) result = result.replace(/\([^()]*\)/g, keep);
   return result;

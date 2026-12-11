@@ -2318,3 +2318,19 @@ test('paths with spaces and non-ASCII letters are accepted and quoted', async ()
     assert.equal(refused.ok, false, bad);
   }
 });
+
+// Invariant: the existing ownership forms of archived plans count as planned ("Deliver WP5 of
+// <concept>: ...", "Work package N of <concept> makes ... before ...", a "Primary source" label),
+// while a dependency or exclusion mention in the same forms never does.
+test('collect recognizes abbreviated, verb-led and primary-source package ownership', async () => {
+  const files = {
+    'docs/concept/big-idea.md': conceptText({ packages: 6 }),
+    'docs/plan/archive/2026-12-01-a.md': `${planText({ title: 'A' })}\nDeliver WP1 of [\`big-idea.md\`](../../concept/big-idea.md): an exposed tool, after the prerequisite packages.\n`,
+    'docs/plan/archive/2026-12-02-b.md': `${planText({ title: 'B' })}\nWork package 2 of \`docs/concept/big-idea.md\` ("Eval instrument") makes evidence reproducible before the suite exists.\n`,
+    'docs/plan/archive/2026-12-03-c.md': `${planText({ title: 'C' })}\n**Primary source:** \`docs/concept/big-idea.md\`, work package 3, repository \`x/y\`\n`,
+    'docs/plan/2026-12-04-d.md': `${planText({ title: 'D' })}\nThis plan depends on WP4 of docs/concept/big-idea.md.\n\nWP5 of docs/concept/big-idea.md is deferred.\n\nWork package 6 of docs/concept/big-idea.md makes it so and is out of scope.\n`,
+  };
+  const data = await collectOk(repository({ files }), { kind: 'concept', reference: 'big-idea' });
+  assert.equal(data.subject.concept.plannedPackages, 3);
+  assert.equal(data.subject.concept.unplannedPackage, 4);
+});
