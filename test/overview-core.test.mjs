@@ -2069,6 +2069,16 @@ test('collect counts only explicit package-to-concept coverage as planned', asyn
   assert.equal(data.subject.concept.unplannedPackage, 2, 'package 4 is not planned by a mention');
 });
 
+// Invariant: an issue with exactly one linked open plan carries that plan into the seed.
+test('collect seeds an issue with its single linked plan', async () => {
+  const root = repository({ files: standardFiles() });
+  const ref = await collectOk(root, { kind: 'ref', refKind: 'issue', number: 12 });
+  assert.equal(ref.nextStepSeed.items[0].plan.path, 'docs/plan/2026-12-01-cache-warmup.md');
+  const stepResult = await executeOperation('next-step', ref.nextStepSeed);
+  assert.equal(stepResult.ok, true, JSON.stringify(stepResult.error));
+  assert.notEqual(stepResult.data.stage, 'idea');
+});
+
 // Invariant: an inferred plan stops being the basis once the candidate count rises above one.
 test('next-step withdraws an inferred plan when several candidates match', () => {
   const result = next(

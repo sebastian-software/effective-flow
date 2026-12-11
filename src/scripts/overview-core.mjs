@@ -1717,6 +1717,11 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
     };
   }
   if (subject.kind === 'ref') {
+    // An issue with exactly one linked open plan carries that plan, as the plan's own overview does.
+    const linked = subject.ref?.linkedPlans ?? [];
+    const linkedPlan =
+      linked.length === 1 ? openPlans.find((entry) => entry.path === linked[0]) : undefined;
+    if (linkedPlan) return { ...base, items: [planItem(linkedPlan, 'subject')] };
     return {
       ...base,
       items: [
