@@ -83,7 +83,8 @@ In this order, before any other write:
    absent on a dispatch without a `Relayed answer:` line; otherwise return `ABORT invalid wisdom file` and touch nothing at that path, never cleaning up a
    file this check rejected. A present file is this gate run's record from an earlier dispatch.
    A `Resumed wait:` dispatch instead requires a present file holding an unconsumed wait record
-   whose kind and round equal the line's; otherwise it returns `ABORT unparseable input line`.
+   whose kind and round equal the line's and that passes the resume validation of `host-pr-watch`;
+   otherwise it returns `ABORT unparseable input line`.
    A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of
    this gate run.
    A dispatch with a `Relayed answer:` line, `Relayed answer: none` included, requires a present
@@ -1061,9 +1062,11 @@ run can push an unbounded number of commits onto someone's pull request.
      edits.
    - Both stops retain the worktree and its branch for inspection.
 2. **Pending checks.** Where the configured-reviewer route is loaded, first apply `## Early entry`
-   in that fragment. On the T3 path of `host-pr-watch`, apply its pending read instead of this
-   step; `## Early entry` takes it as its status read. Otherwise call `pr-checks-wait` with `mergeGate.checkWaitMinutes` as its timeout and let
-   the provider watch or deterministic helper poller block; the run consumes no tokens while CI runs. Restrict the wait to the forge's own
+   in that fragment. On the T3 path of `host-pr-watch`, a delegated or inline run applies its
+   pending read and suspension rules; `## Early entry` takes it as its status read. The delegated
+   run observes the PR wait boundary there and returns control to its caller.
+   Otherwise call `pr-checks-wait` with `mergeGate.checkWaitMinutes` as its timeout and let the
+   provider watch or deterministic helper poller block; the run consumes no tokens while CI runs. Restrict the wait to the forge's own
    required checks exactly when `mergeGate.requireAllChecks` is `false`; the helper owns the provider
    form of that restriction. On **Forgejo**, where the policy read for the run's latest check result
    finds the declared no-CI policy active, first perform one `pr-status-read`: where it states
@@ -1191,13 +1194,12 @@ returning conditions are unmet in the same evaluation, they do not return twice:
 carries **every** unmet returning condition's items together – the unassessed threads and the
 unassessed verdicts in one Phase-3 round – and the counter increases by one.
 
-**Condition 11 performs no return.** An unmet returning condition takes precedence over it: the
+**Condition 11 performs no Phase-3 return.** An unmet returning condition takes precedence over it: the
 return carries no condition-11 item, and the next Phase-4 evaluation decides condition 11 afresh.
 Where conditions 7 and 10 are met, a not-yet condition 11 – `missing` or `pending` – also takes
 precedence over a condition 2 that only still-pending checks leave unmet, which then ends nothing;
 any other unmet condition still ends the run. Its `missing` wait and the evaluation after it
-happen once per round and open no round; its `pending` result starts a Phase-2 round, counted like
-any other.
+happen once per round and open no round; the `pending` route below starts a counted Phase-2 round.
 
 **The ready-step return** of "Draft ready for review" starts a Phase-2 round, counted like any
 other, and is that subsection's only exception to ending the run; on a merge state `BEHIND` – which
@@ -1420,14 +1422,42 @@ condition leaves the next returning condition unbounded the day it is added.
     with that detection's `data` as `<detection>` must match, `data.evidence` `true`; all spelled
     out under the no-CI policy read's spelling rule. Two `ci-evidence-match` `data.reason` values
     are not yet satisfied, and are handled only where conditions 7 and 10 are met, per "Round
-    accounting".
-    `missing` – the expected instances have not registered on this head yet, as right after the
-    push – waits inside this round: run Phase 2 step 2's check wait once, counting the missing
-    instances as pending on its `host-pr-watch` path, then evaluate Phase 4 again on a new batch.
-    Still `missing` then, the run stops naming that reason, not exhausted rounds. `pending` is a
-    still-pending check: it ends this evaluation and starts a new Phase-2 round, so step 2's check
-    wait and `mergeGate.maxRounds` bound it. A failed fetch or call, any other result, or a missing
-    object or ref is no evidence; the waiver and the no-CI policy never satisfy this condition.
+    accounting". Preserve final failures across all marked commits before classifying a wait.
+
+    On the T3 path of `host-pr-watch`, collect every `missing` and reported `pending` instance
+    from `data.jobs[].instances` for all marked commits, even if the top-level reason is
+    `pending`. With any missing instance, spend at most one wait in this round and continue at
+    Phase 4 per "Resume". A spent wait with any instance still missing stops with that reason.
+    An unreported check list keeps its existing handling and supplies no suspension.
+
+    Before the first suspension decision, take one fresh Phase 4 batch. Under `background-wake`
+    take the "Background wake" snapshot immediately before its status read. Re-evaluate the
+    batch once under the same condition order, using only its facts for the wait. If it still
+    calls for this wait, `background-wake` goes to "Suspend"; `host-watch` requires either:
+
+    - A reported pending instance whose unique check matches the expected name, detected workflow,
+      app identity, `pull_request` event and current head, and states `required: true`.
+    - A missing instance with an unambiguous `missing` context in `pr-required-policy-read`.
+      Require `ok: true`, `availability: verified` and the same repository, PR number, head and
+      base as the fresh batch. The context must match the instance name and carry an app ID
+      positively bound to its expected provider app. A uniquely identified reported sibling of
+      that workflow may bind app ID to slug if it is the only same-named check in the fresh rollup
+      and the same verified policy confirms a unique app-bound sibling context present.
+      Separately require evidence that the detected workflow is the sole producer of this context
+      for the expected PR event and head. Use the integrity-verified workflow definitions only
+      where they establish that uniqueness, including ruling out other same-name producers.
+      Reject ambiguous matches and missing identity.
+
+    If neither qualifies, take "Report-and-stop, run side" for the missing CI. This eligibility
+    rule replaces ordinary checks "No-wake stop" for this wait only. Otherwise apply "Suspend"
+    with the condition 11 marker and the expected instance identities from the fresh batch.
+
+    On other hosts, a `missing` result waits inside this round: run Phase 2 step 2's check wait
+    once, then evaluate Phase 4 again on a fresh batch. Still `missing` then, stop naming that
+    reason. On every host, when the result is `pending` with no missing instance to handle under
+    the path above, end this evaluation and start a counted Phase 2 round. A failed fetch or
+    call, any other result, or a missing object or ref is no evidence; the waiver and the no-CI
+    policy never satisfy this condition.
     Unmet, it stops the run naming what is missing – a CI definition changed since a marked commit
     included – the scan's `data.commits` or failure reason, and the remedy where CI cannot supply
     the evidence: a merge by hand, or a history rewrite that drops the marked commits. A recorded
@@ -1435,6 +1465,7 @@ condition leaves the next returning condition unbounded the day it is added.
     protection to the required job, or a merge by hand once that job passed. It leaves the
     pushed commit in place: no force push and no local `full` run. Phase 2 step 2's check-wait
     timeout path is unchanged.
+
 12. every plan the pull request changes is closed out. In hidden mode (`visibility: hidden`) it
     holds without a helper call, and the report says it did not apply. Otherwise, after this
     batch's fetches, rooted in `RUNTIME_STATE_ROOT`, call

@@ -23931,11 +23931,7 @@ test('every fresh review read accumulates advisory candidates before evaluation'
   const phase1 = flat(section(gate, '### Phase 1', '\n### Phase 2'));
   const phase3 = configuredReviewerSection('## Phase 3: Automatic reviewer round');
   const postWait = flat(
-    section(
-      phase3,
-      '4. **The wait is one blocking wait, not a poll.**',
-      '\n5. **When the bot has run:**',
-    ),
+    section(phase3, '4. **Pending reviewer wait.**', '\n5. **When the bot has run:**'),
   );
   const phase4 = flat(section(gate, '### Phase 4', '\n### Phase 5'));
 
@@ -34655,6 +34651,135 @@ test('the T3 host-pr-watch fragment probes watch_pull_request once and falls bac
   const reportAndStop = boundedSlice(text, '**Report-and-stop, caller side.**', '**Inline run.**');
   assert.doesNotMatch(reportAndStop, /Forgejo included/);
   assert.match(reportAndStop, /delegated sub-agent/i);
+});
+
+// Invariant: each bot wait selects the T3 handback before reaching the other-host waiter.
+const T3_WAIT_ROUTE = 'T3 path of `host-pr-watch`';
+const PR_WAIT =
+  /`(?:sleep|pr-checks-wait|pr-wake-wait|t3_background_wait)`|single wait of step 4|blocking wait|block once/i;
+
+function assertT3BeforePrWait(step) {
+  const t3At = step.indexOf(T3_WAIT_ROUTE);
+  const waitAt = step.search(PR_WAIT);
+  assert.ok(t3At >= 0 && waitAt > t3At, 'select T3 before the first blocking PR waiter');
+  assert.match(step.slice(t3At, waitAt), /\botherwise\b/i, 'only the other-host branch may block');
+}
+
+test('configured reviewer step 4 selects the T3 suspension before the blocking bot wait', () => {
+  const phase = configuredReviewerSection('## Phase 3: Automatic reviewer round');
+  const step = prose(boundedSlice(phase, '4. **', '\n5. **'));
+  assertT3BeforePrWait(step);
+  assert.match(step, /T3 path of `host-pr-watch`[\s\S]*?(?:suspend|suspension)/i);
+  assert.throws(() =>
+    assertT3BeforePrWait(step.replace(T3_WAIT_ROUTE, '`sleep`. ' + T3_WAIT_ROUTE)),
+  );
+});
+
+test('configured reviewer stale-verdict re-trigger selects the T3 suspension before its wait', () => {
+  const phase = configuredReviewerSection('## Phase 3: Automatic reviewer round');
+  const step = prose(boundedSlice(phase, '5. **', '\n6. **'));
+  const retrigger = step.slice(step.indexOf('Post only the literal trigger text'));
+  assert.ok(retrigger.startsWith('Post only the literal trigger text'));
+  assertT3BeforePrWait(retrigger);
+  assert.match(retrigger.slice(0, retrigger.search(PR_WAIT)), /suspend|suspension/i);
+  assert.throws(() =>
+    assertT3BeforePrWait(
+      retrigger.replace(T3_WAIT_ROUTE, 'single wait of step 4. ' + T3_WAIT_ROUTE),
+    ),
+  );
+});
+
+// Invariant: checks preserve Early Entry and route through the canonical identity and wait contract.
+test('delegated checks choose the T3 pending read before the other-host waiter', () => {
+  const run = source('src/shared/merge-gate-delegated-run.md');
+  const checks = prose(boundedSlice(run, '2. **Pending checks.**', '\n3. **Failed checks.**'));
+  ordered(checks, '## Early entry', T3_WAIT_ROUTE, '`pr-checks-wait`');
+  assertT3BeforePrWait(checks);
+  assert.throws(() =>
+    assertT3BeforePrWait(checks.replace(T3_WAIT_ROUTE, '`pr-checks-wait`. ' + T3_WAIT_ROUTE)),
+  );
+  assert.match(checks, /T3 path of `host-pr-watch`[\s\S]*?pending read/i);
+  const watch = prose(source('src/shared/host-pr-watch.md'));
+  assert.match(
+    watch,
+    /T3 path is a delegated run that received `Host: t3-code`, and an inline gate run whose running environment identifies T3 Code/,
+  );
+  assert.match(watch, /A delegated sub-agent never watches and starts no wake/);
+  assert.match(watch, /`pr-wake-wait` call with `payload\.snapshotOnly: true`/);
+  assert.match(watch, /Only the owning thread starts or awaits the command/);
+});
+
+test('condition 11 marks a once-only missing-CI continuation with verified wake evidence', () => {
+  const run = source('src/shared/merge-gate-delegated-run.md');
+  const condition = prose(boundedSlice(run, '\n11. where the wisdom file', '\n12. every plan'));
+  const otherHostWait = "run Phase 2 step 2's check wait";
+  const assertConditionWaitOrder = (text) => {
+    const t3 = text.indexOf(T3_WAIT_ROUTE);
+    const otherHost = text.indexOf('On other hosts,');
+    assert.ok(t3 >= 0 && t3 < otherHost && otherHost < text.indexOf(otherHostWait));
+  };
+  assertConditionWaitOrder(condition);
+  assert.throws(() =>
+    assertConditionWaitOrder(
+      condition.replace(T3_WAIT_ROUTE, otherHostWait + '. ' + T3_WAIT_ROUTE),
+    ),
+  );
+
+  const t3 = boundedSlice(condition, 'On the ' + T3_WAIT_ROUTE, 'On other hosts,');
+  ordered(
+    t3,
+    'missing',
+    'at most one wait',
+    'Phase 4',
+    'Before the first suspension decision',
+    'fresh Phase 4 batch',
+    '"Suspend"',
+  );
+  assert.match(t3, /spent wait with any instance still missing stops/i);
+  assert.match(
+    t3,
+    /every `missing` and reported `pending` instance from `data\.jobs\[\]\.instances` for all marked commits/,
+  );
+  assert.match(t3, /even if the top-level reason is `pending`/);
+  assert.match(
+    t3,
+    /reported pending instance whose unique check matches the expected name, detected workflow, app identity, `pull_request` event and current head, and states `required: true`/,
+  );
+  assert.match(
+    t3,
+    /missing instance with an unambiguous `missing` context in `pr-required-policy-read`/,
+  );
+  assert.match(
+    t3,
+    /`availability: verified` and the same repository, PR number, head and base as the fresh batch/,
+  );
+  assert.match(t3, /app ID positively bound to its expected provider app/);
+  assert.match(t3, /sole producer of this context for the expected PR event and head/);
+  assert.match(
+    t3,
+    /Reject ambiguous matches and missing identity\. If neither qualifies, take "Report-and-stop, run side"/,
+  );
+  assert.match(
+    condition.slice(condition.indexOf('On other hosts,')),
+    /waits inside this round[\s\S]*?once[\s\S]*?Phase 4/i,
+  );
+
+  const watch = source('src/shared/host-pr-watch.md');
+  const accept = prose(boundedSlice(watch, '**Accept**', '**Watch.**'));
+  assert.match(
+    accept,
+    /condition 11 reason and the matching valid private wait record together, for the returned kind and round/,
+  );
+  assert.match(accept, /only in the typed return/);
+  const resume = prose(boundedSlice(watch, '- **Condition 11** spends', '- **Checks** re-enter'));
+  assert.match(resume, /(?:first|one) (?:accepted )?wake/i);
+  assert.match(resume, /(?:same|unchanged) head[\s\S]*?Phase 4/i);
+  assert.match(resume, /Phase 4[\s\S]*?ahead of ordinary checks[\s\S]*?re-suspension/i);
+  assert.match(resume, /(?:still.missing|still `missing`)[\s\S]*?stop/i);
+  assert.match(resume, /pending[\s\S]*?Phase 2/i);
+  assert.match(resume, /changed head[\s\S]*?Phase 2/i);
+  const caller = prose(boundedSlice(watch, '**Watch.**', '**Wakes and requests.**'));
+  assert.match(caller, /condition 11[\s\S]*?(?:once|one wait|first wake)/i);
 });
 
 // --- Background wake for a pull request the T3 watch rejects (host-pr-watch transports) ---

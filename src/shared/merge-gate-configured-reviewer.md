@@ -349,14 +349,13 @@ entries that denote the same reviewer – two spellings of one account are one r
      apply step 4's single wait as if it had been posted.
    - If no trigger text is configured for that login, post nothing and apply the same single wait for
      the bot's own schedule; report that no trigger is configured.
-4. **The wait is one blocking wait, not a poll.** Both states above end in the same wait. There is no
-   helper operation for a bot the way `pr-checks-wait` exists for the checks, so block once for
+4. **Pending reviewer wait.** On the T3 path of `host-pr-watch`, apply its "Bot order" and
+   suspend or report-and-stop per that fragment. Otherwise block once for
    `mergeGate.botWaitMinutes` – a single `sleep` of that span in the shell, or the harness's
    equivalent single blocking wait – then re-read exactly once and observe the state again. Never
    substitute a sequence of status reads: that is the per-interval model turn the design rejects.
    Apply "Unconfigured automatic-reviewer advisory" to the review surfaces of that same re-read,
    merge its candidates into the wisdom record, and only then decide whether the reviewer has run.
-   On the T3 path of `host-pr-watch`, suspend and resume per that fragment instead of this wait.
    - If the harness cannot block that long (a tool timeout below the configured span), block for the
      longest single span it allows, re-read once, and, if the bot still has not run, end with a
      report naming it. Do not chain further waits to make up the difference.
@@ -403,9 +402,10 @@ entries that denote the same reviewer – two spellings of one account are one r
      verdict is nevertheless stale, record the stale-verdict state with the reason "already
      triggered this round".
 
-     Post only the literal trigger text, through the same PR-comment mutation step 3 uses, then apply
-     the single wait of step 4 and re-read once; on the T3 path of `host-pr-watch` that wait
-     suspends per that fragment too. **The reviewer has answered** only when that re-read
+     Post only the literal trigger text, through the same PR-comment mutation step 3 uses. On the
+     T3 path of `host-pr-watch`, apply its "Bot order" and suspend or report-and-stop per that
+     fragment. Otherwise apply the single wait of step 4 and re-read once. **The reviewer has
+     answered** only when the post-wait read
      shows a new submitted review at `REVIEW_HEAD_SHA` whose `submittedAt` is later than the
      re-trigger comment's `createdAt`; a reviewer check that was already `COMPLETED` is not an answer.
      Take a `pr-reviews-read` just before posting. A re-trigger that failed with

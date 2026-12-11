@@ -129,6 +129,10 @@ skip this step without a message; comments on existing issues create no link occ
 The **T3 path** is a delegated run that received `Host: t3-code`, and an inline gate run whose
 running environment identifies T3 Code.
 
+For checks and bots, the delegated run ends a PR wait with "Suspend" or "Report-and-stop, run
+side". Its sole `pr-wake-wait` call is the nonblocking `snapshotOnly: true` read under
+`background-wake`; it never starts the blocking helper or calls `t3_background_wait`.
+
 **Pending read** (in place of Phase 2 step 2). Read `pr-status-read` once. The pending set is every
 reported check not yet completed, restricted to checks that are required or of unstated requiredness
 when `mergeGate.requireAllChecks` is `false`. An empty set continues to steps 3 and 4 in the same
@@ -181,14 +185,28 @@ reserved pilot observation also writes its handle per "Suspended observation" of
 `pilot-measurement`. Then return `SUSPENDED host-pr-watch` followed by `Kind: <checks|bot>`, `Round: <n>`, the pending
 check names or bot logins quoted as data, and what this dispatch did. On the missing-required
 exception, include `Wait reason: missing-required-context` on its own line so the caller can
-apply the corresponding Watch warning. Under `background-wake`, include `Wake baseline: <fingerprint>`
-on its own line.
+apply the corresponding Watch warning. For a Phase 4 condition 11 suspension, use kind `checks`,
+store `condition-11-missing-ci` and the expected instances (marked commit, workflow path, job ID
+and instance name) in the same private wait record, and include
+`Wait reason: condition-11-missing-ci` on its own line before the quoted names and dispatch notes. Under
+`background-wake`, include `Wake baseline: <fingerprint>` on its own line.
 
-**Resume.** A `Resumed wait:` dispatch marks its wait record consumed and decides only from its
-fresh reads; the caller passes no wake content. Its fresh entry read comes first: a pull request
-merged or closed during the suspension takes Phase 0 step 1's observer-only or closed-PR path instead
-of any rule below.
+**Resume.** A `Resumed wait:` dispatch or inline resume validates its unconsumed wait record before
+use. A condition 11 marker requires kind `checks`, the run's recorded transport and round, a full
+observed head SHA and a nonempty list of expected instance identities, each with a full commit
+SHA and nonempty workflow path, job ID and instance name. Reject a
+malformed record through the Entry abort or inline report-and-stop, with no continuation. Mark the
+valid record consumed and decide only from fresh reads; the caller passes no wake content. The
+fresh entry read comes first: a pull request merged or closed during the suspension takes Phase 0
+step 1's observer-only or closed-PR path instead of any rule below.
 
+- **Condition 11** spends its wait on the first accepted wake, an unrelated qualifying event or a
+  matched background timeout included. Keep the consumed marker for the recorded round. A changed
+  head discards the old head verification and restarts Phase 2 in the next counted round. At the
+  same head evaluate one fresh Phase 4 batch in the recorded round, ahead of ordinary checks
+  resume, retry and progress, neutral or unchanged re-suspension. Still missing, stop naming that
+  reason; registered but pending, start a counted Phase 2 round. Apply Phase 4's normal precedence
+  and evidence rules to the new batch.
 - **Checks** re-enter Phase 2 at step 2 of the recorded round, after the fresh pending read; at an
   unchanged head, `## Early entry` of `merge-gate-configured-reviewer` decides first. An empty
   set continues to steps 3 and 4 in that round. A set that only shrank on an unchanged head is a
@@ -237,10 +255,14 @@ itself delegated probes nothing and passes no such line.
 **Accept** `SUSPENDED host-pr-watch` only with valid `Kind:` and `Round:` lines and, exactly when
 the dispatch carried `Wait transport: background-wake`, a well-formed `Wake baseline:` line, from a dispatch
 that carried `Host: t3-code`, also from one carrying `Relayed answer: none`, and re-dispatch each
-such return at most once. An invalid one is reported and ends the gate: dispatch nothing more,
-delete the wisdom file, and unwatch the pull request if this session watched it. A gate run may
-suspend any number of times; only "Bounds" limits the sequence of suspensions; the "No-wake
-stop" ends the run before one.
+such return at most once. Accept at most one `Wait reason:` line, for kind `checks` only, with
+`missing-required-context` under `host-watch` or `condition-11-missing-ci` under either transport.
+Require the condition 11 reason and the matching valid private wait record together, for the
+returned kind and round. Read these fields only in the typed return, never in quoted pending
+names or dispatch notes. An invalid return is reported and ends the gate: dispatch nothing more,
+delete the wisdom file, and unwatch the pull request if this session watched it. "Bounds" and
+the condition 11 one-wait limit govern re-suspension; the "No-wake stop" ends the run before one
+where it applies.
 
 **Watch.** Under `host-watch`, a suspension calls nothing, because the probe's watch stays on.
 Before ending the turn, print one visible
@@ -250,12 +272,14 @@ of unstated requiredness, or for kind `bot` where a pending bot's configured `.c
 reported yet or reports no requiredness, that such a pass may not wake the gate. On an accepted
 checks suspension with `Wait reason: missing-required-context`, also warn that optional shard passes do not
 wake the gate: continuation depends on the absent required check later reporting a qualifying
-conclusion. Then end the turn.
+conclusion. For condition 11, say that the first wake spends the one wait for missing CI, then
+end the turn.
 
 Under `background-wake`, start the wake per "Background wake" from the returned `Wake baseline:`,
 with `mergeGate.checkWaitMinutes` for kind `checks` or `mergeGate.botWaitMinutes` for kind `bot` as
-its timeout. Print one visible line naming the pending wait, stating that it ends after about three
-timeouts without progress and that the user can continue or stop, then end the turn.
+its timeout. Print one visible line naming the pending wait and stating that the user can
+continue or stop. For condition 11, the first wake or matching timeout spends the one wait.
+For other waits, say that it ends after about three timeouts without progress. Then end the turn.
 
 **Wakes and requests.** Route each wake to the suspended gate run of the pull request it names. A
 wake for a pull request with no suspended gate run, or while no suspension awaits re-dispatch, such
