@@ -5,8 +5,7 @@
 This fragment is an explicit in-run rule of the delegation mandate: it binds to the run that loads
 it the eligibility check, re-derivation, start, await and release of a gate a leaf deferred, and
 nothing else. Interpreting a failure stays with a fresh validator ("Classify"). Where the run is not
-eligible, nothing here applies and the site behaves exactly as before: send no line, and the leaf
-runs its gate in its own turn.
+eligible, send no line. The leaf follows its ordinary foreground limits.
 
 ```include
 helper-call-shape
@@ -34,8 +33,8 @@ stands only in the replay before acceptance; the first `complete` omits it.
 ### Eligibility and the line
 
 1. **Facts.** `host` is `t3-code` when the running environment identifies T3 Code, `claude-code` in
-   native Claude Code, else the host's own lowercase name; a delegated `merge-gate` run or `iterate`
-   round takes it from its caller's `Host:` line, under the host-identity rule of `host-pr-watch`.
+   native Claude Code, else the host's own lowercase name; a delegated `merge-gate` run, `iterate`
+   round or `fix` run takes it from its caller's `Host:` line, under the host-identity rule of `host-pr-watch`.
    The other facts always come from this run's own environment, delegated or not: `harnessFamily`
    is the `model-selection` harness of the spawn tool this run holds; this build is
    `{{BUILD_TARGET}}`, and `installKind` is `portable` exactly when that is `portable`, else
@@ -66,7 +65,7 @@ stands only in the replay before acceptance; the first `complete` omits it.
    is sent. Elsewhere send `forPr: false`.
 4. **Send.** Add `Deferred gate: top-level` to the handoff of every gate-running leaf of the site,
    whatever the validation mode, and record the deferral snapshot (below). A dispatch of a delegated
-   `merge-gate` run or an `iterate` round instead carries `Deferred gate: eligible`, per
+   `merge-gate` run, an `iterate` round or a supported `fix` dispatch instead carries `Deferred gate: eligible`, per
    `deferred-gate-continuation`.
 
 ```ask
@@ -123,17 +122,16 @@ decide. Keep the token in this run's context only.
 
 ### Start and await
 
-Start the entry as one host background command
+Select the top-level long-command form in `waiting`. If it hands back as not run, start and attach
+nothing, and apply "Result". Otherwise start the entry as one host background command
 `( cd -- '<cwd>' && <command 1> && <command 2> ) > '<logPath>' 2>&1`, with `<cwd>` the recorded
 execution root as `cd`'s own argument, the commands in order and `<logPath>` the absolute path
-`register` returned, using the host's maximum background timeout. Never `sleep`, poll or wait in
-the foreground.
+`register` returned, using the host's maximum background timeout.
 
-| Row                    | Await                                                                   |
-| ---------------------- | ----------------------------------------------------------------------- |
-| T3 Code, Claude driver | `t3_background_wait` on the command                                     |
-| T3 Code, Codex driver  | end the turn; T3's notification run after the command ends resumes it   |
-| Claude Code (native)   | end the turn; the background command's completion notification wakes it |
+```lazy-include
+waiting
+when: a top-level gate entry is ready to start and needs its host's long-command form
+```
 
 **Wake disambiguation.** A wake that is not the record's task completion, such as a T3 pull-request
 watch wake or a user message, touches nothing in the execution root: answer it, re-register the
@@ -162,6 +160,10 @@ snapshot, the digest recipe above and the site's attribution inputs; its result 
   the tree of the start snapshot, and a valid full run is an accepted top-level run.
 - **`iterate` Phase 4:** under a `Deferred gate:` line the full gate runs only through
   `code-validator`; never start the project-wide quality gate directly.
+- **Delegated `fix` Phase 4:** the full gate runs only through the top-level caller on a
+  `fix` record. The caller re-derives the validator's full gate from project instructions and
+  CI at the bound tree and uses the `code-validator` authority. Targeted reproduction and
+  regression checks remain with their assigned workers.
 - **Conflict resolution** (`merge-gate`): send the line to the resolver and the validator. Hold the
   resolver's entries and merge them with the validator's for the tree the site's verification step
   verifies, so each round runs the gate once, before the review.

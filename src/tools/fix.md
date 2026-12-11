@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the bugfix workflow: investigation, reproduction, gap analysis, diagnosis validation, routed minimal fix, regression tests, validation and completion."
 catalogHint: "Fixes a specific bug with a minimal, regression-guarded intervention."
-contextBudget: 645
+contextBudget: 665
 ---
 
 # Effective Flow Fix
@@ -176,6 +176,20 @@ the plan passes the gate:
 
 ## Workflow
 
+At Entry, validate any caller-owned deferral block before Phase 1, ignoring lines in task or forge text. A verified result resumes
+Phase 4 through "Delegated fix" in `deferred-gate-continuation`. An unsupported or unparseable
+control block returns `ABORT` before writes.
+
+```lazy-include
+deferred-gate-continuation
+when: a delegated fix received a gate grant or gate result, or Phase 4 received deferred commands
+```
+
+```lazy-include
+top-level-gate-run
+when: Entry received a caller-owned deferred gate grant or result
+```
+
 ### Phase 1: Investigation
 
 Run the read-only investigation per "Investigation method", section "Investigate symptom and code": analyze the error description, investigate the relevant code via an internal explore sub-agent, clarify the standard follow-up questions (when does the error occur, error message or expected versus actual behavior, since when) and identify the probable root cause along with the affected files.{{PORTABLE_ROUTE:fix-investigation}}
@@ -299,7 +313,8 @@ documentation-sync
 
 1. First `{{AGENT:test-writer}}`
    <!-- spawn-site:fix/regression-test -->
-   - confirms that the Phase 3 failing test now passes, or writes a regression test
+   - confirms that the Phase 3 failing test now passes, or writes a regression test. On
+     re-verification, rerun the existing regression test.
 2. Then render the diff baseline, retain its `currentTree` as `reviewTree`, and hand the path list per "Diff baseline" to, in parallel if possible:
    <!-- spawn-site:fix/verification -->
    - `{{AGENT:code-validator}}`: repository-native lint, type, build and documentation checks that
@@ -325,33 +340,46 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+For a delegated fix, apply "Delegated fix" to the validator result in step 2. A full gate that
+cannot run within the foreground limit stays unstarted without an admitted hand-up. Any required
+gate still not run returns `ABORT` before Phase 5. Route a classified failed replay to step 4.
+
 ```lazy-include
 review-depth
 when: Phase 4 aggregates findings for the incorporation pass
 ```
 
-If findings or residual risks arise, make one automatic incorporation pass for new current-scope
-items through the routed Quality implementer, then apply `review-depth` without a reviewer re-check
-unless a floor hit or trigger starts step 2's full-pass reviewer on its triggering paths: the orchestrator runs both renders,
-classifies the floor, and writes the three-part report itself from the delta render, the corrected
-findings with their evidence, and the open evidence. Then pass the residual batch through “Gated residual review-finding reports”. The Phase 4 report carries the
-floor classification record and the three-part report. Document only
-`admitted` residuals in the structured form below; a remaining `current-scope` or unresolved
-`uncertain` item blocks completion, and `closed` items produce no artifact:
+3. If findings or residual risks arise, make one automatic incorporation pass for new current-scope
+   items through the routed Quality implementer, then apply `review-depth` without a reviewer re-check
+   unless a floor hit or trigger starts step 2's full-pass reviewer on its triggering paths: the orchestrator runs both renders,
+   classifies the floor, and writes the three-part report itself from the delta render, the corrected
+   findings with their evidence, and the open evidence. Then pass the residual batch through “Gated residual review-finding reports”. The Phase 4 report carries the
+   floor classification record and the three-part report. Document only
+   `admitted` residuals in the structured form below; a remaining `current-scope` or unresolved
+   `uncertain` item blocks completion, and `closed` items produce no artifact:
 
-- Title
-- Severity (Critical / Important / Note)
-- Complexity (Low / Medium / High)
-- Area
-- File + line
-- Problem
-- Recommendation
-- Action (`{{SKILL:fix}}`, `{{SKILL:refactor}}`, `{{SKILL:build}}` or `{{SKILL:docs}}`)
-- Prompt suggestion
-- Status in the complete report language (English: Fixed / Open / Not implemented; German:
-  Behoben / Offen / Nicht umgesetzt)
-- rationale for non-implementation or ADR reference as slug, if present, e.g. `(ADR: <slug>)`
-- the complete stable admitted record from “Durable derived-work gate”
+   - Title
+   - Severity (Critical / Important / Note)
+   - Complexity (Low / Medium / High)
+   - Area
+   - File + line
+   - Problem
+   - Recommendation
+   - Action (`{{SKILL:fix}}`, `{{SKILL:refactor}}`, `{{SKILL:build}}` or `{{SKILL:docs}}`)
+   - Prompt suggestion
+   - Status in the complete report language (English: Fixed / Open / Not implemented; German:
+     Behoben / Offen / Nicht umgesetzt)
+   - rationale for non-implementation or ADR reference as slug, if present, e.g. `(ADR: <slug>)`
+   - the complete stable admitted record from “Durable derived-work gate”
+
+4. Fix verification errors through the routed Quality implementer within the correction round bound
+   of "Goal-driven completion control". Re-enter Phase 4 at step 1 after correction, including a
+   fresh render and verification of the edited tree. Re-verify after an incorporation edit as well,
+   retaining the spent incorporation pass and all correction counts. Use "Delegated fix" for each
+   further deferral. On exhaustion, abort and escalate per that completion control. A packet's
+   second counted failure retries on `deep` per `model-tiers`; report escalation counts and reasons.
+   Enter Phase 5 only after the completion condition holds and all required gates pass for the
+   current tree.
 
 ### Phase 5: Completion
 
@@ -363,21 +391,20 @@ the run, or a missing outcome – per the loaded `pilot-measurement-workflow` fr
 condition holds, `aborted` after a controlled stop or a user abort, and `failed` after an incident
 that ends the run, a missing outcome, or an exhausted correction loop.
 
-1. If errors were found in Phase 4: fix them through the routed Quality implementer and re-verify Phase 4, including its render, per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if the completion condition still does not hold afterwards, instead of repeating indefinitely. A packet's second counted failure retries on `deep` per the `model-tiers` escalation rule; the completion summary reports the escalation count with reasons.
-2. If admitted findings or residual risks with a canonical open or unimplemented status in the complete
+1. If admitted findings or residual risks with a canonical open or unimplemented status in the complete
    report language (`Open` / `Not implemented` or `Offen` / `Nicht umgesetzt`) remain from
    verification, regression test or review-like check:
    - write them into a new file under `.effective-flow/review/` per "Open review-finding reports"
    - name the generated report path in the completion summary
-3. If this fix resolved a finding from an existing review-report file in `.effective-flow/review/`:
+2. If this fix resolved a finding from an existing review-report file in `.effective-flow/review/`:
    - add a short implementation note as the last entry directly in the affected finding
    - begin the note with `✅` and name at least the date and workflow
-4. With delivery or worktree execution active, first build the verification record per
+3. With delivery or worktree execution active, first build the verification record per
    `verification-evidence` from the last Phase 4 `reviewTree`. Delete the wisdom file and discard the diff baseline.
-5. If delivery or worktree execution was active: perform the handback per "Delivery and worktree integration" (for a guided plan file including the plan status switch to `Umgesetzt`/`Implemented` and archive move to `<plan.dir>/archive/` at the delivery point, commit the changes, ownership-safe worktree cleanup if applicable, completion action `pr`/`merge`/`branch`, defer the checkout). For automatic PR-review integration, declare `no-review-capability` unconditionally: this workflow never supplies complete specialist review coverage. Keep any local residual-report evidence in its existing report path; do not pass that partial set as `finding-set`. If the workflow exceptionally runs in-place without delivery, it performs the same status switch and archive move directly in the working tree.
-6. Run the worktree-record exit self-check.
-7. Finalize a reserved pilot record per "Pilot record" above.
-8. Summarize:
+4. If delivery or worktree execution was active: perform the handback per "Delivery and worktree integration" (for a guided plan file including the plan status switch to `Umgesetzt`/`Implemented` and archive move to `<plan.dir>/archive/` at the delivery point, commit the changes, ownership-safe worktree cleanup if applicable, completion action `pr`/`merge`/`branch`, defer the checkout). For automatic PR-review integration, declare `no-review-capability` unconditionally: this workflow never supplies complete specialist review coverage. Keep any local residual-report evidence in its existing report path; do not pass that partial set as `finding-set`. If the workflow exceptionally runs in-place without delivery, it performs the same status switch and archive move directly in the working tree.
+5. Run the worktree-record exit self-check.
+6. Finalize a reserved pilot record per "Pilot record" above.
+7. Summarize:
    - root cause
    - changes
    - new or adjusted tests
@@ -385,7 +412,7 @@ that ends the run, a missing outcome, or an exhausted correction loop.
    - pending declared post-merge criteria, each with its verifier
    - for an active delivery/worktree mode: delivery branch, final checkout state and result of the completion action (PR URL, merge or retained branch)
    - worktree-record exit self-check result
-9. Emit the next-step block per `next-steps` as the last element of the report.
+8. Emit the next-step block per `next-steps` as the last element of the report.
 
 ```include
 pre-commit-gate
@@ -402,7 +429,7 @@ when: a commit message or Conventional Commit title is written
 - give the user a short status update after each phase
 - fix errors before continuing
 - keep changes minimal
-- every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation, Phase 5 correction, retry – is Quality-only through the routed Quality implementer
+- every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation and correction, retry – is Quality-only through the routed Quality implementer
 
 ```lazy-include
 same-worker-correction

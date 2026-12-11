@@ -1,0 +1,45 @@
+## Prescribed wait mechanisms
+
+Select one form by wait kind, caller position and host. Never improvise a sleep or status-read
+loop, poll an output file or a log, or replace a missing supported wait with a background command.
+
+| Wait kind                    | Caller position                     | Host                                                      | Mechanism                                                                                                                                                                                            |
+| ---------------------------- | ----------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pull-request checks or bot   | Top level or delegated orchestrator | T3 Code                                                   | Follow `host-pr-watch`. Only the owning thread starts or awaits a watch or wake. Apply its no-wake stop when no approved transport can wake the run.                                                 |
+| Checks helper                | Any position admitted by the site   | Non-T3 hosts                                              | Foreground `pr-checks-wait`, one 8-minute slice at a time under "Foreground waits".                                                                                                                  |
+| Bot wait                     | Any position admitted by the site   | Non-T3 hosts                                              | One foreground sleep under "Foreground waits", followed by the site's re-read.                                                                                                                       |
+| Capacity backoff             | Any position admitted by the site   | Any                                                       | One foreground wait under "Foreground waits", only within the existing retry budget.                                                                                                                 |
+| Post-merge issue observation | Any position admitted by the site   | Any                                                       | Use the bounded foreground grace period in `issue-post-merge-observation`.                                                                                                                           |
+| Long command                 | Top level                           | T3 Code, Claude driver                                    | Start a host background command and await its task with `t3_background_wait`.                                                                                                                        |
+| Long command                 | Top level                           | T3 Code, Codex driver                                     | Start a host background command and end the turn. T3's completion notification resumes the run.                                                                                                      |
+| Long command                 | Top level                           | Native Claude Code                                        | Start a background Bash command and end the turn. Its completion notification wakes the run.                                                                                                         |
+| Long command                 | Top level                           | Native Codex or a host without a verified completion wait | Leave it unstarted and hand back to the user as not run.                                                                                                                                             |
+| Long command                 | Delegated orchestrator              | Any                                                       | Leave it unstarted. Hand it up only at a site admitted by `deferred-gate-continuation`; otherwise report it as not run.                                                                              |
+| Long command                 | Leaf                                | Any                                                       | Leave it unstarted and report it as not run, or return the entries to your caller under `deferred-gate-return`.                                                                                      |
+| Child result                 | Top level                           | Claude native sub-agent transport                         | Use foreground `Agent` or `Task`, or await the host's completion notification for an admitted background child.                                                                                      |
+| Child result                 | Top level                           | Codex native sub-agent transport                          | Use `wait_agent` on the existing child until terminal.                                                                                                                                               |
+| Child result                 | Top level                           | T3 Code with admitted leaf transport                      | Apply the task's `next` under `t3-delegation-transport`.                                                                                                                                             |
+| Child result                 | Delegated orchestrator              | Native sub-agent transport                                | Claude `Agent` or `Task` in the foreground. Codex native `wait_agent` on the child until terminal. Honour host prohibitions on native agents. T3 delegate transport is unavailable at this position. |
+| Publication thread           | Top level at a publication site     | T3 Code                                                   | Use the bounded thread wait in `pr-publication-thread`.                                                                                                                                              |
+| Qualified self-report reply  | Observer at a qualified send site   | Native Claude Code                                        | Use the short foreground receive window in `focus-session-contract`.                                                                                                                                 |
+
+### Foreground waits
+
+Claude Code Bash defaults to 120000 ms and allows at most 600000 ms. Pass
+`timeout: 600000` for the prescribed foreground waits. On another host use its verified foreground
+limit and leave time for startup and cleanup. A bounded equivalent may run only when the host can
+return its result within that bound. The native Codex foreground limit and long-command completion
+wake are unverified. An exec session ID alone establishes neither.
+
+- **Checks.** Pass `payload.sliceMinutes: 8` or a smaller supported slice when needed. Continue
+  only on `result.resume: true`, passing `result.cursor` as `payload.cursor` with the original
+  pull-request identity and slice. Use the same overall deadline and wait budget. A tool timeout,
+  failure, missing cursor or unsupported blocking form ends the wait without a passing result.
+- **Bot.** Use one `sleep` of `min(mergeGate.botWaitMinutes, 9) * 60` seconds, at most
+  `sleep 540`. Report a configured value above nine minutes and the cap once per top-level
+  `merge-gate` or `iterate` invocation, including waits made by its delegated rounds. Keep the
+  disclosure marker in the invocation's wisdom file across re-dispatch and include the clamp in
+  its report once. Use a shorter single wait if the verified host limit requires it. If no bounded form is available,
+  leave the wait unstarted and apply the site's pending-reviewer report. Never chain bot waits.
+- **Capacity.** Pass the safe foreground bound as `hostMaxWaitSeconds` to the scheduler in
+  `capacity-refusal-retry` and use its returned backoff. An unsupported wait takes its punt path.

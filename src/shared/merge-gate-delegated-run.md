@@ -1062,15 +1062,17 @@ run can push an unbounded number of commits onto someone's pull request.
    - Both stops retain the worktree and its branch for inspection.
 2. **Pending checks.** Where the configured-reviewer route is loaded, first apply `## Early entry`
    in that fragment. On the T3 path of `host-pr-watch`, apply its pending read instead of this
-   step; `## Early entry` takes it as its status read. Otherwise call `pr-checks-wait` with `mergeGate.checkWaitMinutes` as its timeout and let
-   the provider watch or deterministic helper poller block; the run consumes no tokens while CI runs. Restrict the wait to the forge's own
+   step; `## Early entry` takes it as its status read. Otherwise use the checks form in `waiting`
+   for `pr-checks-wait` with `payload.timeoutMinutes` set to `mergeGate.checkWaitMinutes` and
+   `payload.sliceMinutes: 8` (or its smaller host-safe slice). Resume only with the returned cursor
+   and original identity. Restrict the wait to the forge's own
    required checks exactly when `mergeGate.requireAllChecks` is `false`; the helper owns the provider
    form of that restriction. On **Forgejo**, where the policy read for the run's latest check result
    finds the declared no-CI policy active, first perform one `pr-status-read`: where it states
    `checksReported: false` with zero checks it replaces the wait, so an empty list waits for no
    timeout; otherwise wait as above. A wait or read whose `checksReported` is `false` is the
    unreported list, never pending checks: the loop exit below decides it.
-   - On a **timeout result** or when the provider has no **`pullRequestChecksWait` capability**: do
+   - On **`timedOut: true`**, an unconfirmed wait, or no **`pullRequestChecksWait` capability**: do
      **not** fall back
      to a prompt-driven poll loop. Report the still-pending checks by name and ask the user **once
      per run, not once per round** – with `mergeGate.maxRounds` at 10 and a 20-minute

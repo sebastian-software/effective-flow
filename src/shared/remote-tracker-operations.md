@@ -194,6 +194,13 @@ Notes that need more than a phrase:
   with `COMMAND_FAILED`, `details.step` and `details.gitCode` (`SHALLOW_REPOSITORY` for a shallow
   clone).
 
+### Sliced check waits
+
+`pr-checks-wait` accepts optional `payload.sliceMinutes` and `payload.cursor`. A slice can
+return `resume: true` and `cursor` before the overall deadline; pass that cursor with the
+original PR number, repository and required-only criterion to continue. Only an overall
+deadline returns `timedOut: true`. Without a slice, use the existing single wait.
+
 ### Required policy evidence for a T3 checks wait
 
 `pr-required-policy-read` is a bounded, read-only exception to the optional-pending no-wake stop,

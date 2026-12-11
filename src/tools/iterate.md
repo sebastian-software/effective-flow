@@ -693,7 +693,7 @@ header: In flight
 question: An automatic reviewer is still working on the current head. Wait for it, work with the notes that are already there, or stop?
 options:
   - label: Wait
-    description: Block once for mergeGate.botWaitMinutes and re-read; continue with the reviewer's notes if it finished by then, otherwise end the run with a report
+    description: Wait once for up to nine minutes and re-read; continue with the reviewer's notes if it finished by then, otherwise end with a report
   - label: Proceed
     description: Classify the threads that are there now; notes arriving afterwards stay for a later run
   - label: Abort
@@ -713,15 +713,17 @@ options:
     description: End the run without classifying, implementing, replying, or pushing
 ```
 
-5. **"Wait" is one bounded blocking wait, never a poll loop.** Block once for
-   `mergeGate.botWaitMinutes` — a single `sleep` of that span in the shell, or the harness's
-   equivalent single blocking wait — the same single-wait shape {{SKILL:merge-gate}} Phase 3 uses.
+5. **"Wait" is one bounded blocking wait.** Use the capped bot form in `waiting`.
    Then re-read the pull request, its review threads, and `pr-status-read` once per Phase 1, at one
    instant as before, and observe the state again. If every reviewer has finished, continue into
    Phase 2 with what they produced. If one is still running, end the run with a report naming it
-   instead of chaining a second wait or asking again. If the harness cannot block that long, block
-   for the longest single span it allows and re-read once; do not make up the difference with further
-   waits.
+   instead of chaining a second wait or asking again.
+
+```lazy-include
+waiting
+when: Phase 1.5 step 5 needs the capped foreground bot wait outside the host-pr-watch path
+```
+
 6. **Fail closed when the question cannot be asked.** A run whose run state per Phase 0 step 10 is
    non-interactive — a `Run state: non-interactive` line, or a delimiter-invoked run that announced
    none; any other run without the line is gated — and that did not receive `Review guard: established` returns `ABORT: review still in flight`, naming the reviewers and the

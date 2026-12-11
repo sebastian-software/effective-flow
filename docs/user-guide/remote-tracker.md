@@ -493,7 +493,17 @@ both of their routes (see below). `pr-reviews-read` is **not** among the unsuppo
 raw route the review-thread walk already pages there, and it is paginated to exhaustion, because a
 truncated review list would report a missing verdict as a verdict that does not exist.
 
-For Forgejo, the check wait starts one monotonic deadline after repository resolution and includes
+On either provider, `payload.sliceMinutes` opts into a bounded foreground slice of
+`pr-checks-wait`. When a slice ends before the overall deadline, `result.resume: true` and
+`result.cursor` let the caller continue. Send the cursor as `payload.cursor` with
+`payload.sliceMinutes` and the same PR number, repository and `payload.requiredOnly` criterion.
+A mismatched cursor gives `INVALID_PAYLOAD`. The cursor's absolute wall-clock deadline takes
+precedence over a new `payload.timeoutMinutes` and is subject to the helper's maximum wait. A
+wall-clock change between calls can shift the remaining time. Each call stays bounded by a
+monotonic clock. `timedOut: true` means the overall deadline was reached. Omitting
+`payload.sliceMinutes` keeps the single-call wait.
+
+An unsliced Forgejo check wait starts one monotonic deadline after repository resolution and includes
 the capability probe, every status/head API read, head confirmation, and polling sleeps. Each `tea`
 subprocess receives only the remaining budget; the process runner may use its bounded termination and
 drain grace for cleanup, which is separate from the polling deadline. A changed head discards the
