@@ -331,6 +331,28 @@ test('open points count the canonical empty state as zero in both languages', ()
   assert.equal(classifyPlanText(GERMAN_PLAN).openPoints, 0);
 });
 
+test('the same deferred decision counts only in the open-points section in both languages', () => {
+  for (const [assumptions, openPoints, empty, decision] of [
+    [
+      'Assumptions and open points',
+      'Open points',
+      'No open points.',
+      'Decide the color after the live test; revisit after collecting user feedback.',
+    ],
+    [
+      'Annahmen und offene Punkte',
+      'Offene Punkte',
+      'Keine offenen Punkte.',
+      'Farbe nach dem Live-Test festlegen; nach dem Nutzerfeedback erneut prüfen.',
+    ],
+  ]) {
+    const deferred = `## ${assumptions}\n\n- ${decision}\n\n## ${openPoints}\n\n- ${empty}\n`;
+    const open = `## ${assumptions}\n\n## ${openPoints}\n\n- ${decision}\n`;
+    assert.equal(classifyPlanText(deferred).openPoints, 0, assumptions);
+    assert.equal(classifyPlanText(open).openPoints, 1, openPoints);
+  }
+});
+
 test('open points count one and three filled entries', () => {
   assert.equal(classifyPlanText('## Open points\n\n- Decide the color.\n').openPoints, 1);
   assert.equal(

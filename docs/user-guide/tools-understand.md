@@ -156,7 +156,10 @@ sections are reviewed again. If an answer touched a section on a consequential b
 list covering security, secrets, personal data, persistence, destructive operations, money, public
 API, dependencies, and CI/release), the whole plan gets another internal review. New decisions from
 that re-review become open points without another round; only a new critical finding triggers a
-second round. Unanswered points and "Decide later" stay open points with a re-entry note. An
+second round. Unanswered points and "Decide later" stay open points with a re-entry note; unresolved
+implementation prerequisites remain there. In a local plan, an explicitly deferred decision for after
+implementation or a live test instead goes into the matching assumptions section with a re-entry
+note, provided implementation and acceptance criteria are already determinate. An
 undecided critical point stays a blocking open point: the plan is still written, but marked
 `Revision required`, and the deep review is not offered. Unattended runs ask nothing: every
 collected point becomes a blocking open point.
@@ -188,8 +191,11 @@ unsourced coverage claim.
 
 **Interplay:** A finished local plan is implemented later with `/effective-flow apply <plan file>`,
 which reads the plan's own `**Recommended workflow:**` field and routes to the matching
-implementation tool, so the routing decision is made once, at invocation time. Optionally,
-`plan` offers a deeper interactive plan review after the decision round, and an explicit request
+implementation tool, so the routing decision is made once, at invocation time. If the final
+`plan-lint` count of open points is positive or the review result is `Revision required`, the plan
+needs clarification and `plan` offers neither `apply` nor draft publication, even if you declined
+the deep review. Optionally, `plan` offers a deeper interactive plan review after the decision
+round, and an explicit request
 for a full re-review or the deep review is always honored. A skipped review can be caught up later
 via `/effective-flow review <plan file>`. That review gives
 each option of a decision it asks about a [fit score](glossary.md#fit-score) from 1 to 10 for
@@ -216,9 +222,10 @@ With `merge`, `branch`, or no `completion` row, the plan stays local as before a
 Publication is never offered in [hidden mode](configuration.md#hidden-mode), and a run delegated
 non-interactively reports it as not attempted.
 
-The offer comes at the end of the run, after the deep plan review ended ready or you declined it.
-A review that returned `Revision required` or blocking open points skips it: close those points
-first. Publication is also unavailable, with the reason named, when the base branch is not
+The offer comes at the end of the run, after the deep plan review ended ready or you declined it,
+only if the final `plan-lint` open-points count is zero and the review result is not
+`Revision required`. Otherwise, clarify the plan first. Publication is also unavailable, with the
+reason named, when the base branch is not
 resolved through the remote-configured arm on `origin`, when the plan's Base branch differs from the publication base, when the forge CLI cannot create a draft,
 retitle a pull request, and mark it ready, or when the forge cannot be reached. A first publication
 is unavailable, too, when the base branch already tracks a plan at the same path, for example one

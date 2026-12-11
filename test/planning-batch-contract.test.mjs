@@ -121,8 +121,8 @@ test('plan maps the batch roles and batches decision-requiring Important finding
 });
 
 // Invariant: only the Phase 5 mechanical check accepts points pending the batch; its Phase 7 rerun
-// accepts every open point without the marker and converts a marked entry like an unanswered
-// point without a new round, and the plan-lint script stays unaware of the marker.
+// converts a marked entry like an unanswered point without a new round, and the plan-lint script
+// stays unaware of the marker. Final readiness uses the count after marker normalization.
 test('only the Phase 5 mechanical check accepts points pending the batch', () => {
   const phase5 = flat(section(plan, '### Phase 5: Plan validation', '### Phase 6'));
   ordered(
@@ -134,10 +134,6 @@ test('only the Phase 5 mechanical check accepts points pending the batch', () =>
   ordered(
     check,
     'here it may hold points pending the batch',
-    'the Phase 7 rerun accepts every open point without the pending marker',
-    'deferred by the user',
-    'left open by the batch round',
-    'written blocking by an unattended site',
     'still carrying the marker is converted like an unanswered point',
     'a concrete open point (blocking in an unattended run) with a re-entry note',
     'its marker removed, without a new round',
@@ -179,7 +175,7 @@ test('the batch round runs once after Phase 6 and before Phase 6b', () => {
 // Invariant: an undecided Critical point, from the first or the second round, can never be
 // downgraded; it ends as a blocking open point with `Revision required`, no interactive
 // deep-review offer, and a plan that is still written and reported through the open-points row,
-// which every `Revision required` result or blocking count takes, whatever phase produced it.
+// regardless of how the final readiness check counts open points.
 test('an undecided Critical point ends as a blocking open point with Revision required', () => {
   const answers = flat(section(rule, 'An answered point', '### Planning ladder'));
   ordered(
@@ -192,9 +188,15 @@ test('an undecided Critical point ends as a blocking open point with Revision re
   );
   assert.match(flat(rule), /an undecided Critical one stays blocking as above/);
   assert.doesNotMatch(flat(plan), /do not complete the plan while/);
+});
+
+// Invariant: any positive final lint count selects clarification, independently of the review
+// verdict and regardless of whether an entry was previously described as non-blocking.
+test('Phase 7 routes every positive final plan-lint openPoints count to clarification', () => {
+  const completion = flat(section(plan, '### Phase 7: Completion', '\n## '));
   assert.match(
-    flat(section(plan, '### Phase 7: Completion', '\n## ')),
-    /Any `Revision required` result or nonzero blocking open-point count, whether from Phase 6, the batch or the deep review, takes the open-points row, not the ready one/,
+    completion,
+    /Any `Revision required` result or (?:a )?(?:positive|nonzero) final (?:`plan-lint` )?`openPoints` count[^.]*takes the open-points row/,
   );
 });
 
