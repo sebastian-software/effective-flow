@@ -152,8 +152,8 @@ On Phase 4 `Deferred commands:`, use "Suspend" with `workflow: "fix"`, `round: 1
 the caller's session id, `requestingStep: "fix-phase-4"`, and the verified fix execution root.
 Use the supplied dispatch number, the pre-fix HEAD as `before`, no returned commits, no scope
 record or merge head, and the live HEAD as `head`. Retain the Phase 4 inputs and results so far,
-including regression evidence, review tree and any pending reviewer results, together with the
-diff baseline, spent incorporation pass, correction counts and any pilot observation handle.
+including regression evidence, review tree, any pending reviewer results, the spent incorporation
+pass, correction counts and any pilot observation handle.
 Join all children before suspending and store their results. Fix the leg bound on first
 registration from the Phase 4 budget: one initial verification, at most one incorporation
 re-verification and one re-verification per allowed correction round, within the helper's limit.

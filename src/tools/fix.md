@@ -415,6 +415,7 @@ or `Validation: targeted`.
 For a delegated fix, apply "Delegated fix" to the validator result in step 2. A full gate that
 cannot run within the foreground limit stays unstarted without an admitted hand-up. Any required
 gate still not run returns `ABORT` before Phase 5. Route a classified failed replay to step 4.
+Retain the diff baseline and persisted validation budget across suspension and replay.
 
 ```lazy-include
 review-depth

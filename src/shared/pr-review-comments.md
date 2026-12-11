@@ -241,8 +241,9 @@ and an explicit overall timeout. The helper blocks inside the provider watch or 
 returns the normalized check list, not deduplicated and without timestamps. A returned `resume: true`
 with its cursor is the only repetition within one wait. Never loop around the status read.
 
-On `timedOut: true`, an unconfirmed wait, or `UNSUPPORTED_CAPABILITY`, report the still-pending
-checks and ask the user **once per run**. A later wait may report the checks again and asks nothing.
+On `timedOut: true`, an unconfirmed wait, or `UNSUPPORTED_CAPABILITY`,
+report the still-pending checks and ask the user instead – **once per run**, not once per repeated
+wait, so a consumer that waits again later reports the pending checks and asks nothing.
 
 **Forgejo:** `pr-checks-wait` is supported when the existing `tea api --include` transport is
 available. Because `tea` has no native checks watch, the helper polls the same status reader within
