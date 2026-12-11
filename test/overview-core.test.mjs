@@ -2087,6 +2087,40 @@ test('collect recognizes explicit source relationships and enumerated package li
   assert.equal(data.subject.concept.unplannedPackage, 7, 'a dependency mention stays unplanned');
 });
 
+// Invariant: an apostrophe is a valid path character; the rendered invocation quotes it as `'\''`
+// so the path stays one shell argument, and `collect` accepts the directory and the file.
+test('paths with apostrophes are accepted and quoted at the shell boundary', async () => {
+  const root = repository({
+    files: { "docs/team's plans/2026-12-03-customer's-cache.md": planText({ title: 'Cache' }) },
+  });
+  const file = "docs/team's plans/2026-12-03-customer's-cache.md";
+  const data = await collectOk(
+    root,
+    { kind: 'plan', reference: file },
+    { planDir: "docs/team's plans" },
+  );
+  assert.equal(data.subject.resolution, 'resolved');
+  const seeded = await executeOperation('next-step', data.nextStepSeed);
+  assert.equal(seeded.ok, true, JSON.stringify(seeded.error));
+  const model = cardModel(root, {
+    planDir: "docs/team's plans",
+    subject: { kind: 'plan', path: file },
+    next: {
+      primary: {
+        row: 7,
+        action: 'run-tool',
+        tool: 'apply',
+        args: { path: file },
+        fact: { code: 'plan-ready' },
+      },
+      alternative: null,
+    },
+  });
+  const rendered = await executeOperation('render-html', model);
+  assert.equal(rendered.ok, true, JSON.stringify(rendered.error));
+  assert.match(rendered.data.html, /apply &#39;docs\/team&#39;\\&#39;&#39;s plans/);
+});
+
 // Invariant: a bolded Handoff label of a concept roadmap is read like the plain one.
 test('concept facts accept a bold Handoff label', async () => {
   const text = conceptText({ packages: 1 }).replace(
@@ -2199,7 +2233,7 @@ test('plan and directory paths follow the plan resolver contract', async () => {
     rendered.data.html,
     /apply &#39;docs\/plans\+concepts\/2026-12-01-cache warmup\.md&#39;/,
   );
-  for (const bad of ['docs/a$b.md', 'docs/a;b.md', 'docs/a`b.md', 'docs/a|b.md', "docs/a'b.md"]) {
+  for (const bad of ['docs/a$b.md', 'docs/a;b.md', 'docs/a`b.md', 'docs/a|b.md']) {
     const refused = await executeOperation('render-html', {
       ...model,
       subject: { kind: 'plan', path: bad },

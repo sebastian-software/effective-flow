@@ -212,14 +212,14 @@ export const SOURCE_STATES = Object.freeze({
 // Identifier patterns
 
 // A repository-relative Markdown path without `..` segments. Letters and digits of any script,
-// combining marks, spaces and `._-+,()@~=#%[]&` are allowed in every segment, so configured
+// combining marks, spaces, apostrophes and `._-+,()@~=#%[]&` are allowed in every segment, so configured
 // directory names such as `docs/Pläne` or `docs/plans+concepts` and file names such as
 // `über-änderung.md` or `docs/plan/cache warmup.md` stay valid, the names the plan resolver lists.
 // A bare file name holds no space, so prose such as `Please delete this plan.md` never passes as a
-// path. Control characters, quotes, backslashes, `$`, `;`, `|`, `<`, `>` and backticks never do.
-// `invocation` quotes what needs it.
-const SEGMENT_CHARS = String.raw`[\p{L}\p{M}\p{N}._ +,()@~=#%[\]&-]`;
-const NAME_CHARS = String.raw`[\p{L}\p{M}\p{N}._+,()@~=#%[\]&-]`;
+// path. Control characters, double quotes, backslashes, `$`, `;`, `|`, `<`, `>` and backticks never do.
+// `invocation` quotes what needs it, an apostrophe as `'\''`.
+const SEGMENT_CHARS = String.raw`[\p{L}\p{M}\p{N}._ +,()@~=#%[\]&'-]`;
+const NAME_CHARS = String.raw`[\p{L}\p{M}\p{N}._+,()@~=#%[\]&'-]`;
 const MD_PATH = new RegExp(
   String.raw`^(?![/\\ ])(?!.*(?:^|\/)\.\.(?:\/|$))(?=.{1,240}$)(?:${NAME_CHARS}+\.md|(?:${SEGMENT_CHARS}+\/)+${SEGMENT_CHARS}+\.md)$`,
   'u',
