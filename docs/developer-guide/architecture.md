@@ -195,8 +195,10 @@ which cannot await, hands the gate up through `SUSPENDED deferred-gate` and resu
 invoked the tool with the line `Long-gate acceptance run` and confirmed one question after a
 `row-candidate` verdict; `command-run eligibility` then returns `eligible` with reason
 `acceptance-run`, and a delegated orchestrator receives the opt-in only through the grant
-`Deferred gate: eligible; acceptance-run`. The recorded acceptance run qualifies the row
-([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)). This supersedes
+`Deferred gate: eligible; acceptance-run`. A recorded acceptance run normally qualifies the row
+([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); four existing
+rows were instead promoted by [maintainer decision](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
+with post-merge proof required. This supersedes
 the #841 decision that no workflow runs a handed-back command; the ADR
 [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
 rejected option "Orchestrator runs it".

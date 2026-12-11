@@ -2142,7 +2142,9 @@ the build.
   always-loaded core, and the "**Context budget.**" paragraph below makes each tool's budget a
   ratchet, not room to fill. An eager `src/shared` fragment is charged to every host that includes it, so
   one line added there raises several measurements at once. `AGENTS.md` is paid in every session
-  but has no guard, so the rule is all that holds it.
+  but has no guard, so the rule is all that holds it. Gate-thread size is a context-cost topic,
+  not a latency principle, and never becomes an `AGENTS.md` point; its note belongs here and is
+  **pending**, owned by `2026-12-11-split-the-merge-gate-delegated-run-and-move-phase-bodies-into-subagents.md`.
 - **State a contract once, in its owning fragment.** Every other source reaches it through an
   ` ```include ` or ` ```lazy-include ` fence (see "Placeholder and directive syntax") or a
   pointer that names the owning file, never through a restated copy. For a playbook a central
@@ -2164,6 +2166,62 @@ the build.
   `test/workflow-contracts.test.mjs` and its comment are the model. Anchor the assertion on the
   smallest stable phrase or marker, so rewording stays free while losing the invariant fails. When
   tightening an assertion, mutate the source deliberately and confirm the test fails.
+
+### Latency
+
+Latency is paid in round trips, not in context size. A session analysis over ten days of real
+runs measured, in aggregates:
+
+- A model round trip costs about 5 s; time to first token rose only about 0.15 s per additional
+  100k context tokens.
+- About 5,600 separate helper calls cost about 8 h of model time on flow control.
+- Worker check runs took about 28 h, including 14 kills at the foreground limit.
+- Improvised polling loops took about 6 h.
+
+**Principle slots.** `AGENTS.md` points 6–9 are reserved in this order. The bold name is the
+stable ID across plans. Each is pending until the plan named here lands it.
+
+| Point | Principle               | Owning plan (file name)                                                         | Lands with     | Status  |
+| ----- | ----------------------- | ------------------------------------------------------------------------------- | -------------- | ------- |
+| 6     | **Round trips**         | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 1    | active  |
+| 7     | **Run-constant values** | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 3    | active  |
+| 8     | **Waiting**             | `2026-12-11-replace-improvised-polling-with-prescribed-blocking-waits.md`       | increment 2    | pending |
+| 9     | **Check runs**          | `2026-12-11-proportionate-check-runs-and-long-command-handling-for-workers.md`  | that plan's PR | active  |
+
+Point 9 is owned by `src/tools/fix.md` and `src/shared/top-level-gate-run.md`; its budget is guarded
+by `test/fix-validation-budget-contract.test.mjs` and the existing build validation budget contract.
+
+The gist of each: a step's reads go through one composite helper operation (**Round trips**);
+a run-constant value is selected once per spawn wave and used verbatim, never re-derived from
+memory (**Run-constant values**); every wait uses a prescribed form, foreground waits stay below
+the foreground limit, and delegated orchestrators start no background commands (**Waiting**);
+whole-suite checks follow their full-suite budget, and one expected to outlast the foreground
+limit defers to the top-level orchestrator (**Check runs**).
+
+- **Landing rule.** The PR that lands a principle inserts it into `AGENTS.md` at its fixed slot,
+  whatever order the plans land in, and switches its entry here from pending to active, naming
+  its owning fragment and guard. The first landing PR also rewrites the `AGENTS.md` scope
+  sentence to "Points 1–4 and 6–9 govern prompt text under `src/` and this file; point 5 governs
+  `test/*.test.mjs`." If an owning plan is abandoned, its principle stays pending and never
+  reaches `AGENTS.md`; a later review removes or reassigns it, keeping the slot reserved or
+  renumbering the following points once. If the implemented mechanism differs from the
+  principle's wording, the mechanism wins and the principle is reworded in its landing PR.
+- **Enforcement.** It lives in the owning plans' guards and contract tests. There is deliberately
+  no counting guard for these principles.
+  [Merge-gate](../../src/shared/merge-gate-delegated-run.md) and [iterate](../../src/tools/iterate.md)
+  apply **Round trips**. The [helper call contract](../../test/merge-gate-helper-calls-contract.test.mjs)
+  verifies both. [Executable model selection](../../src/shared/model-selection.md) and its
+  [contract tests](../../test/model-selection.test.mjs) cover **Run-constant values**.
+- **Byte baseline.** `AGENTS.md` is 19,217 bytes (`wc -c AGENTS.md` on `develop` at commit
+  `08119fe7`). Every landing PR checks `wc -c AGENTS.md` and stays at or below the baseline plus
+  800 bytes. Its review also checks that no `AGENTS.md` principle points at a file that does not
+  exist on its branch.
+
+**Measuring with `retro`.** The bundled session-timing helper
+(`src/scripts/session-timing-core.mjs`) reads Claude Code sessions only and has no command class
+for helper calls; they count as `other-shell`. Compare before and after a landing on the `model`
+segment (request count and time), the `sleep/wait` class, and the `pnpm test`, `build` and
+`format/lint` classes. Record aggregates only, with no repository names, paths or session IDs.
 
 ## Native and portable worker rendering
 

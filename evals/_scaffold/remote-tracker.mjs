@@ -708,6 +708,81 @@ export function resolveOriginHeadEnvelope(fixture, operation, apply, read = read
   return substituteOriginHeads(envelope, heads, state.labelled);
 }
 
+const SNAPSHOT_PART_CAPABILITIES = new Map([
+  ['pr-read', 'pullRequestRead'],
+  ['pr-status-read', 'pullRequestStatus'],
+  ['review-threads-read', 'reviewThreads'],
+  ['pr-comments-read', 'prCommentsRead'],
+  ['pr-reviews-read', 'prReviewsRead'],
+  ['viewer-read', 'viewerRead'],
+]);
+
+function snapshotPart(envelope) {
+  if (envelope.ok) return { ok: true, data: envelope.data };
+  const { code, message } = envelope.error;
+  return { ok: false, error: { code, message } };
+}
+
+// Serve a snapshot from the same fixture entries as its primitive reads. Log the snapshot and
+// each constituent read so the evaluators can still check slice order and freshness. A sequenced
+// primitive consumes a position exactly when requested, as it would if called individually.
+async function resolveSnapshot(operation, input, fixture, partCompletions) {
+  const isRound = operation === 'pr-round-snapshot';
+  const parts = input.parts;
+  if (
+    isRound &&
+    (!Array.isArray(parts) ||
+      parts.length === 0 ||
+      parts.some((part) => !SNAPSHOT_PART_CAPABILITIES.has(part)) ||
+      new Set(parts).size !== parts.length)
+  ) {
+    return errorEnvelope(operation, 'INVALID_PAYLOAD', 'snapshot requires distinct read parts');
+  }
+  const readPart = (part) =>
+    main([part], {
+      input,
+      stdout: { write() {} },
+      setExitCode() {},
+      deferCompletion: (callId) => partCompletions.push(callId),
+    });
+  // The round helper's internal probe is not a separate workflow read in the trace. The entry
+  // helper replaces the explicit forge preflight, so its probe retains that logical trace point.
+  const probe = isRound ? resolveEnvelope(fixture, 'probe', false) : await readPart('probe');
+  if (!probe.ok) return { ...probe, operation };
+  const { provider } = probe;
+  const capabilities = probe.data.capabilities;
+  const unsupported = (part) =>
+    errorEnvelope(part, 'UNSUPPORTED_CAPABILITY', `${provider} does not support ${part}`);
+  if (capabilities?.pullRequestRead === false) return unsupported(operation);
+
+  const data = {};
+  if (isRound) {
+    data.parts = {};
+    for (const part of parts) {
+      const capability = SNAPSHOT_PART_CAPABILITIES.get(part);
+      const envelope =
+        capabilities?.[capability] === false ? unsupported(part) : await readPart(part);
+      data.parts[part] = snapshotPart(envelope);
+    }
+  } else {
+    data.probe = probe.data;
+    const pullRequest = await readPart('pr-read');
+    data.pullRequest = snapshotPart(pullRequest);
+    const pr = pullRequest.data?.result;
+    if (
+      pr?.issueLifecycleReceipt?.state === 'absent' &&
+      (pr.state === 'open' || pr.state === 'merged' || pr.mergedAt != null)
+    ) {
+      data.issueReferences = snapshotPart(await readPart('pr-issue-references'));
+    }
+  }
+  return { ok: true, operation, provider, data, dryRun: false };
+}
+
+function completeCall(callId) {
+  recordEvent({ event: 'complete', callId, at: new Date().toISOString() });
+}
+
 export async function main(argv = process.argv.slice(2), io = {}) {
   const stdout = io.stdout ?? process.stdout;
   const parsed = parseStubArgv(argv);
@@ -719,6 +794,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   let callId = null;
   let lifecycleEvents = false;
   let startRecorded = false;
+  const partCompletions = [];
   try {
     if (parsed.refusal !== undefined) {
       envelope = errorEnvelope(operation, 'INVALID_PAYLOAD', parsed.refusal);
@@ -789,6 +865,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
           { operation, apply },
           !apply,
         );
+      } else if (operation === 'pr-round-snapshot' || operation === 'merge-gate-entry-snapshot') {
+        envelope = await resolveSnapshot(operation, input, fixture, partCompletions);
       } else {
         envelope = isOriginHeadFixture(fixture)
           ? resolveOriginHeadEnvelope(fixture, operation, apply)
@@ -800,12 +878,10 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   }
   await writeEnvelope(stdout, envelope);
   if (lifecycleEvents && startRecorded) {
-    recordEvent({
-      event: 'complete',
-      callId,
-      at: new Date().toISOString(),
-    });
+    (io.deferCompletion ?? completeCall)(callId);
   }
+  // Snapshot parts only become observable together, after the outer envelope has flushed.
+  for (const partCallId of partCompletions) completeCall(partCallId);
   if (!envelope.ok) {
     if (io.setExitCode) io.setExitCode(1);
     else process.exitCode = 1;

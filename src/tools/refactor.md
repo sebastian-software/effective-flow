@@ -243,7 +243,7 @@ delivery/worktree mode and its verified execution-location receipt, then run any
 baseline is collected. Pass that receipt into phases 2–5 (baseline, refactoring and
 post-validation); each write-capable boundary revalidates it and roots every operation there.
 
-Start in parallel:
+Start the parallel wave with a batched `select` per "Executable model selection":
 
 1. `{{AGENT:code-validator}}`
    <!-- spawn-site:refactor/baseline-checks -->
@@ -377,7 +377,7 @@ when: Phase 4 aggregates review findings for the incorporation pass
 
 ### Phase 5: Post-validation
 
-Render the diff baseline, then start in parallel:
+Render the diff baseline, then start the parallel wave with a batched `select` per "Executable model selection":
 
 1. `{{AGENT:code-validator}}` with the path list per "Diff baseline"
    <!-- spawn-site:refactor/post-validation-checks -->
