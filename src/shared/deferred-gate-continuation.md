@@ -64,7 +64,8 @@ returns `DONE` with `Deferred commands:` beside `Returned commits:` and `Scope e
 On `SUSPENDED deferred-gate`, run the entries under `top-level-gate-run` in the recorded `cwd` on
 the returned `Record:` and `Token:`: `attach` and `complete` that record, never `register` again,
 with `sessionId` the session id of the `Wisdom file:` line this caller sent. Then re-dispatch the
-same delegated run with its original lines plus one closed line:
+same delegated run with its original lines, dropping any `Resumed wait:` per `host-pr-watch`.
+Add one closed line:
 
 ```text
 Deferred gate result: {"record":"<record id>","token":"<token>","exit":<integer or null>,"tree":{"head":"<sha>","index":"<tree sha>","status":"<digest>"}}

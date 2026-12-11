@@ -79,13 +79,16 @@ In this order, before any other write:
    with the line's head as `headSha` and fetches nothing; a line without one is checked without
    `headSha` and never takes the fallback.
 3. **Wisdom file.** The path must resolve under the verified `RUNTIME_STATE_ROOT/.effective-flow/`,
-   its name must match `.wisdom-accumulation-*.tmp.md`, and it must be absent or a regular file,
-   absent on a dispatch without a `Relayed answer:` line; otherwise return `ABORT invalid wisdom file` and touch nothing at that path, never cleaning up a
-   file this check rejected. A present file is this gate run's record from an earlier dispatch.
+   its name must match `.wisdom-accumulation-*.tmp.md`, and an existing file must be a regular file.
+   The file must be absent on a fresh dispatch without `Relayed answer:`, `Resumed wait:` or
+   `Deferred gate result:`. If any of these checks fail, return `ABORT invalid wisdom file` and
+   touch nothing at that path, never cleaning up a file this check rejected.
+   A present file is this gate run's record from an earlier dispatch.
    A `Resumed wait:` dispatch instead requires a present file holding an unconsumed wait record
    whose kind and round equal the line's; otherwise it returns `ABORT unparseable input line`.
-   A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of
-   this gate run.
+   A `Deferred gate result:` redispatch requires a present file from an earlier dispatch of this
+   same gate run, even without `Relayed answer:`, and if the file is missing returns
+   `ABORT unparseable input line`.
    A dispatch with a `Relayed answer:` line, `Relayed answer: none` included, requires a present
    file from an earlier dispatch of this gate run; without one it returns
    `ABORT unparseable input line`.

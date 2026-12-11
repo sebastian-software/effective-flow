@@ -698,11 +698,6 @@ test('a deferred gate result without a matching completed record is rejected', (
     prose(entry),
     /`Deferred gate result:` are accepted only with a `Host:` line, per `deferred-gate-continuation`, and return `ABORT unparseable input line` otherwise/,
   );
-  assert.match(
-    prose(readSource('shared', 'merge-gate-delegated-run.md')),
-    /A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of this gate run/,
-  );
-
   const resume = prose(
     sliceBetween(readSource('shared', 'deferred-gate-continuation.md'), '### Resume', '**Legs.**'),
   );
@@ -715,6 +710,89 @@ test('a deferred gate result without a matching completed record is rejected', (
     /its `Returned commits:` match, and the worktree, the in-progress merge and `tree` match the record/,
   );
   assert.match(resume, /Anything else fails closed/);
+});
+
+// Invariant: returning a deferred result must not replay a consumed host wait.
+test('a deferred-gate redispatch drops the consumed host-wait marker', () => {
+  const caller = prose(
+    sliceBetween(readSource('shared', 'deferred-gate-continuation.md'), '### Caller', '### Resume'),
+  );
+  assert.match(caller, /re-dispatch[^.]*dropping any `Resumed wait:` per `host-pr-watch`/);
+});
+
+// Invariant: the fresh-file absence condition cannot also reject a result redispatch without an answer.
+test('a deferred result without a relayed answer requires the same run wisdom file', () => {
+  const entry = prose(
+    sliceBetween(
+      readSource('shared', 'merge-gate-delegated-run.md'),
+      '3. **Wisdom file.**',
+      '4. **Fresh state.**',
+    ),
+  );
+  assert.match(entry, /RUNTIME_STATE_ROOT\/\.effective-flow\//);
+  assert.match(entry, /regular file/);
+  assert.match(entry, /ABORT invalid wisdom file/);
+  assert.match(entry, /Caller limits:/);
+  assert.match(entry, /Resumed wait:/);
+  assert.match(entry, /Relayed answer:/);
+  const absence = /(?:absent|absence)[^;]*?(?:dispatch|initial)[^;]*[;.]/i.exec(entry);
+  assert.ok(absence, 'fresh dispatch absence condition');
+  assert.match(
+    absence[0],
+    /Deferred gate result:/,
+    'absence excludes a deferred-result redispatch',
+  );
+  assert.match(
+    entry,
+    /`Deferred gate result:`[^.]*requires[^.]*present[^.]*earlier dispatch[^.]*gate run/i,
+  );
+  assert.match(
+    entry,
+    /`Deferred gate result:`[^.]*(?:otherwise|without|missing)[^.]*ABORT/i,
+    'missing result file is rejected',
+  );
+});
+
+// Invariant: both portable receiver sites reach one fact rule, whose grant is accepted provenance.
+test('an accepted caller grant supplies the interactive top-level session mode', () => {
+  const portable = join(distRoot, 'portable', 'effective-flow');
+  for (const [file, from, to] of [
+    ['shared/merge-gate-delegation-contract.md', '## Delegation contract', null],
+    ['tools/iterate.md', '### Phase 4: Validation', '### Phase 5:'],
+  ]) {
+    const text = readFileSync(join(portable, file), 'utf8');
+    const section = to ? sliceBetween(text, from, to) : text.slice(text.indexOf(from));
+    assert.ok(section.includes('top-level-gate-run'), `${file} reaches the shared fact rule`);
+  }
+  const grant = prose(
+    sliceBetween(
+      readSource('shared', 'deferred-gate-continuation.md'),
+      '### The grant',
+      '### Suspend',
+    ),
+  );
+  assert.match(grant, /own `command-run eligibility` verdict is `eligible`/);
+  assert.match(grant, /valid `Host:` line and verified roots/);
+  assert.match(grant, /acceptance-run/);
+  const facts = prose(
+    sliceBetween(readSource('shared', 'top-level-gate-run.md'), '1. **Facts.**', '2. **Verdict.**'),
+  );
+  assert.match(
+    facts,
+    /(?:grant[^.]*interactive|interactive[^.]*grant)/i,
+    'accepted grant supplies the interactive top-level mode',
+  );
+  assert.match(
+    facts,
+    /(?:otherwise|all other cases|without[^.]*grant)[^.]*session/i,
+    'other cases use the local harness session mode',
+  );
+  assert.match(facts, /`Run state:`/);
+  assert.match(
+    facts,
+    /(?:issue|artifact)[^.]*worker text/i,
+    'untrusted artifact and worker text cannot supply the mode',
+  );
 });
 
 // Invariant: whichever qualification rows are `qualified` or `candidate`, no rendered handoff can

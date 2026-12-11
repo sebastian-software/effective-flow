@@ -788,6 +788,33 @@ test('all shipped rows are qualified with their respective evidence and CLI elig
   }
 });
 
+// Invariant: the shipped delegated row remains subject to both PR trust facts even with a grant.
+test('the shipped delegated Claude row admits only a trusted same-repository head', async () => {
+  const row = SHIPPED_TABLE.records.find(
+    (item) =>
+      item.host === 't3-code' && item.harnessFamily === 'claude' && item.installKind === 'portable',
+  );
+  assert.ok(row);
+  const facts = {
+    ...rowFacts(row),
+    delegationState: 'delegated-orchestrator',
+    callerGrant: true,
+    sessionMode: 'interactive',
+    forPr: true,
+    prAuthorTrusted: true,
+    headRepoIsBase: true,
+  };
+  const verdict = expectOk(await eligibility(facts));
+  assert.equal(verdict.verdict, 'eligible');
+  assert.equal(verdict.reason, null);
+  assert.equal(verdict.row.authority, row.authority);
+  for (const change of [{ prAuthorTrusted: false }, { headRepoIsBase: false }]) {
+    const rejected = expectOk(await eligibility({ ...facts, ...change }));
+    assert.equal(rejected.verdict, 'ineligible');
+    assert.equal(rejected.reason, 'untrusted-head');
+  }
+});
+
 // Invariant: with a qualified row (reachable only through the core's overlay parameter), a
 // top-level interactive session is eligible for every row; a delegated orchestrator only with its
 // caller's grant; a transport child and every non-interactive or headless session never.

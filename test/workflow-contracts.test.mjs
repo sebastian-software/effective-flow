@@ -29872,10 +29872,12 @@ test('the nested-spawn probe runs whenever its passed record is missing', () => 
   );
   assert.match(probe, /returns `DONE`, then write that record to the wisdom file\./);
   assert.doesNotMatch(probe, /first dispatch|wisdom file absent/, 'no presence-keyed condition');
+  assert.match(entry, /an existing file must be a regular file\./);
   assert.match(
     entry,
-    /it must be absent or a regular file, absent on a dispatch without a `Relayed answer:` line; otherwise return `ABORT invalid wisdom file`/,
+    /must be absent on a fresh dispatch without `Relayed answer:`, `Resumed wait:` or `Deferred gate result:`/,
   );
+  assert.match(entry, /return `ABORT invalid wisdom file`/);
   assert.match(entry, /A present file is this gate run's record from an earlier dispatch\./);
 });
 
