@@ -709,15 +709,15 @@ rule a second exception.
 
 ### Phase 1: Read the state fresh and set the human-comment guard once
 
-1. Read `pr-status-read` plus the review threads, the pull-request comments, and the **submitted
-   reviews** (`pr-reviews-read`, capability key `prReviewsRead`) **fresh** through the loaded
-   operations, all at one instant. Where `prReviewsRead` is unavailable, Phase 0 step 2 has already
-   decided what happens; this read simply carries no reviews and every rule below that needs one
-   records it as unestablished. Read the authenticated identity once through the loaded `viewer-read`
-   operation (capability key `viewerRead`): the login it returns is what lets this run recognize a
-   comment an **earlier** run of this gate wrote under the same account. Nothing else survives
-   between runs – the comment or reply ID a mutation returned is known only to the run that
-   performed that mutation, so a rule built on it reads every earlier run's output as a stranger's.
+1. Read the status, threads, comments, submitted reviews and authenticated identity **fresh**:
+   `node <skill-root>/scripts/remote-tracker.mjs pr-round-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<resolved provider>","number":<PR number>,"parts":["pr-status-read","review-threads-read","pr-comments-read","pr-reviews-read","viewer-read"]}'`
+   Use each envelope in `data.parts` as its primitive read, including the `pr-reviews-read` part
+   from this same instant. A snapshot, status, thread or comment failure blocks the guard and
+   merge; report the failure. Where `prReviewsRead` is unavailable, Phase 0 step 2 has already
+   decided what happens; every rule needing a review records it as unestablished. A transient
+   read failure leaves the verdict unassessed and follows the bounded Phase 3 return rule.
+   The login from `viewer-read` (capability key `viewerRead`) identifies this account's earlier
+   writes. A failed identity read leaves the non-bot items to count under the rules below.
    Before evaluating the guard, apply "Unconfigured automatic-reviewer advisory" to the review
    threads and submitted reviews of this same read and merge its candidates into the wisdom record.
 2. Evaluate every comment, thread, and counting review in **exactly this order** and stop at the

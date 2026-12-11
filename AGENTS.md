@@ -77,13 +77,14 @@ New tools and agents must also satisfy "Delegation" below.
 
 ### Writing prompt text
 
-Points 1–4 govern prompt text under `src/` and this file; point 5 governs `test/*.test.mjs`. Mechanics: [`build-system.md`](docs/developer-guide/build-system.md), "Writing prompt text".
+Points 1–4 and 6–9 govern prompt text under `src/` and this file; point 5 governs `test/*.test.mjs`. Mechanics: [`build-system.md`](docs/developer-guide/build-system.md), "Writing prompt text".
 
 1. **Length is paid on every run:** a tool's eager core on every run of it, an eager `src/shared` fragment on every including host, `AGENTS.md` in every session.
 2. **State a contract once, in its owning fragment;** never keep a second copy.
 3. **Put rare edge cases behind a ` ```lazy-include ` at their decision point,** only where "Progressive disclosure beyond the router" allows it.
 4. **Prefer one precise sentence to its history;** a reason that constrains the next edit is not history.
 5. **A test that reads source prose names the invariant it protects.**
+6. **Round trips:** Group a step's fixed sequence of helper reads in one named composite operation, preserving read order, capability gates and each caller's failure handling.
 
 ## Delegation
 

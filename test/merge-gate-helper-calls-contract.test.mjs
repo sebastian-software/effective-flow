@@ -40,8 +40,8 @@ const OPERATIONS_BY_HELPER = {
 const flat = (text) => text.replace(/\s+/g, ' ');
 
 // Every inline code span of merge-gate.md that starts a helper call, with its source line.
-function helperCalls() {
-  return MERGE_GATE.split('\n').flatMap((line, index) =>
+function helperCalls(source = MERGE_GATE) {
+  return source.split('\n').flatMap((line, index) =>
     [...line.matchAll(/`(node <skill-root>\/scripts\/([\w-]+)\.mjs[^`]*)`/g)].map((match) => ({
       line: index + 1,
       span: match[1],
@@ -148,6 +148,72 @@ const DELEGATED_RUN = readFileSync(
   join(ROOT_DIR, 'src', 'shared', 'merge-gate-delegated-run.md'),
   'utf8',
 );
+const ITERATE = readFileSync(join(ROOT_DIR, 'src', 'tools', 'iterate.md'), 'utf8');
+
+function remoteCallsBetween(source, start, end) {
+  const first = source.indexOf(start);
+  const last = source.indexOf(end, first + start.length);
+  assert.ok(first >= 0 && last > first, `missing section ${start}`);
+  return helperCalls(source.slice(first, last))
+    .filter(({ helper }) => helper === 'remote-tracker')
+    .map((call) =>
+      parseCall({
+        ...call,
+        span: call.span.replace('<PR number>', '9').replace('<hidden mode>', 'false'),
+      }),
+    );
+}
+
+// Invariant: the gate reads its five initial surfaces once with the round snapshot.
+test('merge-gate uses one named snapshot for its initial forge reads', () => {
+  assert.deepEqual(
+    remoteCallsBetween(DELEGATED_RUN, '### Phase 1: Read the state', '2. Evaluate every comment'),
+    [
+      {
+        operation: 'pr-round-snapshot',
+        payload: {
+          cwd: '<RUNTIME_STATE_ROOT>',
+          provider: '<resolved provider>',
+          number: 9,
+          parts: [
+            'pr-status-read',
+            'review-threads-read',
+            'pr-comments-read',
+            'pr-reviews-read',
+            'viewer-read',
+          ],
+        },
+      },
+    ],
+  );
+});
+
+// Invariant: iterate reads the PR, threads, status and submitted reviews as one ordered observation
+// at each read point. It skips status-dependent guard evaluation when the status part fails.
+test('iterate batches only its own surfaces and an unavailable status still skips the guard', () => {
+  const snapshot = {
+    operation: 'pr-round-snapshot',
+    payload: {
+      cwd: '<RUNTIME_STATE_ROOT>',
+      provider: '<resolved provider>',
+      number: 9,
+      parts: ['pr-read', 'review-threads-read', 'pr-status-read', 'pr-reviews-read'],
+    },
+  };
+  assert.deepEqual(remoteCallsBetween(ITERATE, '### Phase 1: Gather context', '### Phase 1.5:'), [
+    snapshot,
+  ]);
+  assert.deepEqual(
+    remoteCallsBetween(ITERATE, '5. **"Wait" is one bounded blocking wait', '### Phase 2:'),
+    [snapshot],
+  );
+  assert.match(flat(ITERATE), /omit that part when `pr-list` already resolved the PR/);
+  assert.match(
+    flat(ITERATE),
+    /`pr-status-read` part \(`pullRequestStatus`\) is unsupported or failed, record that status is unavailable and continue/,
+  );
+});
+
 const PLAN_CLOSEOUT_CALL =
   'node <skill-root>/scripts/remote-tracker.mjs plan-closeout-check <<< \'{"cwd":"<RUNTIME_STATE_ROOT>","planDir":"<plan.dir>","headSha":"<VERIFIED_HEAD_SHA>","baseRef":"<baseRef>","textTrusted":<true|false>,"associatedPlan":"<path>"}\'';
 

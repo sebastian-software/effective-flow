@@ -16431,6 +16431,8 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
     '`issue-comments-read`',
     '`pr-merged-plan-evidence`',
     '`pr-issue-references`',
+    '`pr-round-snapshot`',
+    '`merge-gate-entry-snapshot`',
     '`pr-acceptance-sources`',
     '`issue-close`',
   ]);
@@ -16441,10 +16443,10 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
   const flatOps = prose(gateOps);
   assert.match(
     flatOps,
-    /through twelve additional forge operations of the same remote-tracker helper/,
+    /through fourteen additional forge operations of the same remote-tracker helper/,
   );
   assert.equal(
-    flatOps.includes('eleven additional forge operations'),
+    flatOps.includes('twelve additional forge operations'),
     false,
     'the lead-in count must follow the table it introduces',
   );
