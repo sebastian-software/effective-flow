@@ -56,8 +56,9 @@ The user confirmed thirteen decisions:
 5. **Merge-gate hand-up:** the delegated run returns a new `SUSPENDED deferred-gate`.
 6. **Qualification key:** host by harness family (by install kind in the table); T3 Code with Codex
    gets its own host row.
-7. **Sessions:** non-interactive and headless sessions are never eligible. This is session mode,
-   not a tool's forwarded run state.
+7. **Sessions:** non-interactive and headless top-level sessions are ineligible. A delegated
+   orchestrator with an accepted caller grant uses the issuing top-level session's interactive
+   mode as specified in the [shared eligibility rules](../../src/shared/top-level-gate-run.md#eligibility-and-the-line).
 8. **`review`** adopts the change.
 9. **Authority and trust:** the top-level thread re-derives every command and runs it with at most
    the leaf's authority. Deferral requires a trusted head: the pull request author passes the
@@ -66,8 +67,9 @@ The user confirmed thirteen decisions:
 11. **Host line:** merge-gate's `Host:` line gains the value `claude-code`, so the native Claude
     Code row also covers merge-gate's delegated path. `SUSPENDED deferred-gate` is allowed under both
     values; `SUSPENDED host-pr-watch` stays `t3-code` only.
-12. **Proof:** behavioral proof of the active path happens in post-release acceptance runs; this
-    delivery proves routing with deterministic unit and contract tests.
+12. **Proof:** deterministic unit and contract tests prove routing; behavioral proof normally
+    comes from post-release acceptance runs. The later maintainer decision below promotes four
+    existing rows without recorded acceptance, with post-merge runs still required.
 13. **Candidate row and opt-in:** a row has a fourth outcome `candidate`: a commit nominated it for
     acceptance, and only an opted-in acceptance run is admitted. The opt-in is the closed boolean
     fact `acceptanceRun` of `command-run eligibility`, not a table, path or overlay key. A
@@ -112,18 +114,19 @@ Mechanics that follow from these decisions:
 
 ## Consequences
 
-- Rows ship `unproven` or `candidate`. An `unproven` row never admits, so no handoff of an ordinary
+- An `unproven` row never admits, so no handoff of an ordinary
   run carries a `Deferred gate:` line there and every site behaves as before. A `candidate` row
   admits only a confirmed acceptance-run opt-in; any user of the released build can give it, each
   time explicitly, and every other admission check still binds. The first `candidate` row was
   T3 Code with a Claude driver and the portable install; it became `qualified` after its recorded
-  acceptance run on release 1.87.0, and the other four rows are `unproven`. A row
+  acceptance run on release 1.87.0. The other four existing rows are qualified by the maintainer
+  decision below. A row
   may become `qualified` only with an `authority` value and an `acceptance` entry (`doc`, `anchor`,
   `releasedVersion`) whose document and heading exist and whose version is not newer than the
   build; a `candidate` row also needs an `authority` value and `acceptance: null`. The build checks
   both. The `candidate` flip precedes the acceptance run and ships with the mechanism; the
-  `qualified` or `unqualified` flip is a follow-up commit after the recorded run on a released
-  build, never during a run of the build under test. A row recorded `unqualified` returns to
+  `qualified` or `unqualified` flip normally follows a recorded run on a released build, never
+  during a run of the build under test; the promotion below is an explicit exception. A row recorded `unqualified` returns to
   `candidate` only by a later commit. The procedure is in
   [`t3-acceptance-runs.md`](../developer-guide/t3-acceptance-runs.md#long-gate-acceptance-per-host-row).
 - A new runtime record type exists: one JSON file per owned run below
@@ -149,3 +152,18 @@ Mechanics that follow from these decisions:
   would carry no session id and the orphan proof would be vacuous.
 - Out of scope: the planned-build delegated runner (dormant, no hand-up channel), transport
   children, and any host not listed in the table.
+
+## Promotion by maintainer decision
+
+On 2026-12-11 the user approved qualifying the four previously unproven rows without recorded
+acceptance runs: T3 Code with the Claude driver and native install, native Claude Code, and T3 Code
+with the Codex driver and native or portable install. Their `acceptance` entries point to this
+decision; `releasedVersion: 1.89.0` is the manifest version current at promotion, not a tested
+build. The earlier T3 Code Claude portable acceptance evidence remains unchanged.
+
+After merge, maintainers must complete at least one interactive top-level `fix` run per promoted
+row with a deferred whole-suite gate. For each run, verify that `command-run list` has no active
+record for it, `t3-project` has no active run, and no whole-suite command was killed at the
+foreground limit. Fix defects forward, or return a defective row to `unproven` with a note if a
+quick fix is not possible. Qualification does not relax the existing session, trust, authority,
+transport or candidate-run restrictions; native Codex outside T3 Code is not a table row.

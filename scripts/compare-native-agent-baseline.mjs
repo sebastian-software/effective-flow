@@ -448,6 +448,16 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         }),
       ]),
     }),
+    // The delegated-orchestrator bullet points to the shared blocking-wait contract.
+    Object.freeze({
+      id: 'delegation-mandate-prescribed-waits',
+      edits: Object.freeze([
+        Object.freeze({
+          from: "- An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.\n",
+          to: '- A delegated orchestrator starts no background commands. It reads `shared/waiting.md` before using its delegated forms and **never ends its turn while a child is still pending**. The handoff that started it keeps the mechanics below.\n',
+        }),
+      ]),
+    }),
     // The generic-product reviewer accepts the `tooling` paths a pre-commit review assigns, and
     // its reduced-depth notice no longer calls them product code.
     Object.freeze({
@@ -952,6 +962,37 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
             '`pnpm agent:check`).\n\n' +
             CHECK_EXIT_STATUS +
             '\n- If a check reports errors: fix the errors first, then check again.\n',
+        }),
+      ]),
+    }),
+    // The fix workflow gives reproduction and targeted validation distinct worker scopes.
+    Object.freeze({
+      id: 'code-validator-fix-validation-scopes',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'An **orchestrator-assigned targeted scope** from the `build` workflow, in its correction rounds\n',
+          to:
+            '`Validation scope: fix-reproduction` limits execution to the assigned reproduction and its nearest\n' +
+            'existing tests by file or identity. `Validation scope: fix-targeted` selects affected tests from the\n' +
+            'handed paths and runs named tests by identity, with established non-test checks at repository-native\n' +
+            'breadth. Both replace the mode mapping. Run no whole-suite command or combined gate containing one,\n' +
+            'even when there is no supported selector. Report whether selection is unsupported or there are no\n' +
+            'affected tests, and identify any failed check or test that remains unverified. Only the calling\n' +
+            'workflow can authorize a separate full run.\n\n' +
+            'An **orchestrator-assigned targeted scope** from the `build` workflow, in its correction rounds\n',
+        }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'test-writer-fix-targeted-validation',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '- Return changed tests, the protected claim, exact commands and results, and remaining evidence\n',
+          to:
+            '- Under `Validation: targeted`, run only the assigned tests, by identity when one is named. If\n' +
+            '  no supported selector can run them, report the coverage gap. Never start or defer a whole-suite\n' +
+            '  command or a combined gate containing one under that scope.\n' +
+            '- Return changed tests, the protected claim, exact commands and results, and remaining evidence\n',
         }),
       ]),
     }),

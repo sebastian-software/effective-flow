@@ -2782,19 +2782,19 @@ test('fix adopts the shared initial implementation phase after its failing-test 
 });
 
 // Invariant: no fix seam after the initial Phase 3 attempt can reach a Fast worker; Phase 4
-// incorporation and every Phase 5 correction name the routed Quality implementer.
+// incorporation and every Phase 4 correction name the routed Quality implementer.
 test('every fix pass after the initial Phase 3 attempt is Quality-only', () => {
   assert.match(
     flat(fixPhase4),
     /make one automatic incorporation pass for new current-scope items through the routed Quality implementer/,
   );
   assert.match(
-    flat(section(fixPhase5, '1. If errors were found', '2. If admitted')),
-    /fix them through the routed Quality implementer and re-verify Phase 4/,
+    flat(fixPhase4.slice(fixPhase4.indexOf('4. Fix verification errors'))),
+    /Fix verification errors through the routed Quality implementer within the correction round bound.* Re-enter Phase 4 at step 1 after correction/,
   );
   assert.match(
     flat(section(fix, '\n## Rules')),
-    /every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation, Phase 5 correction, retry – is Quality-only through the routed Quality implementer/,
+    /every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation and correction, retry – is Quality-only through the routed Quality implementer/,
   );
   const outsidePhase3 = fix.replace(fixPhase3, '');
   assert.doesNotMatch(outsidePhase3, /\{\{AGENT_PROFILE:/, 'profile tokens stay in Phase 3');
@@ -2837,7 +2837,7 @@ test('fix reviews a Fast packet at deep and finalizes its pilot record on every 
   ]) {
     assert.ok(review.includes(clause), `the Fast-packet review is missing: ${clause}`);
   }
-  const record = flat(section(fixPhase5, '**Pilot record.**', '\n1. If errors'));
+  const record = flat(section(fixPhase5, '**Pilot record.**', '\n1. If admitted'));
   for (const clause of [
     'A pilot record reserved in Phase 3 is finalized exactly once on every terminal exit – success, a controlled stop, an abort, an exhausted correction loop, an incident that ends the run, or a missing outcome – per the loaded `pilot-measurement-workflow` fragment',
     'Its `validation` comes from the last Phase 4 run',
@@ -2849,7 +2849,7 @@ test('fix reviews a Fast packet at deep and finalizes its pilot record on every 
     assert.ok(record.includes(clause), `the fix pilot record paragraph is missing: ${clause}`);
   }
   assert.doesNotMatch(
-    fix.replace(section(fixPhase5, '**Pilot record.**', '\n1. If errors'), ''),
+    fix.replace(section(fixPhase5, '**Pilot record.**', '\n1. If admitted'), ''),
     /`completionStatus`/,
     'the status mapping lives in the paragraph alone',
   );

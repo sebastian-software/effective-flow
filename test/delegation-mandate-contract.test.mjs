@@ -358,7 +358,7 @@ test('delegation-mandate.md makes a leaf worker await every command it started b
 test('delegation-mandate.md forbids a delegated orchestrator from ending its turn with a pending child', () => {
   const bullet = delegationMandate
     .split('\n')
-    .find((line) => /orchestrator that itself runs as a sub-agent/i.test(line));
+    .find((line) => /A delegated orchestrator starts no background commands/i.test(line));
   assert.ok(
     bullet,
     'missing: the rule for an orchestrator that itself runs as a sub-agent (a workflow delegated ' +
@@ -366,20 +366,12 @@ test('delegation-mandate.md forbids a delegated orchestrator from ending its tur
   );
   assertClauses(bullet, [
     [
-      /workflow delegated by another workflow/i,
-      'missing: the orchestrator-as-sub-agent case is a workflow delegated by another workflow',
-    ],
-    [
-      /in the foreground or awaits each one['’]s result/i,
-      'missing: its own sub-agents start in the foreground or each result is awaited',
+      /reads `shared\/waiting\.md` before using its delegated forms/i,
+      'missing: the delegated orchestrator uses the prescribed blocking form',
     ],
     [
       /never ends its turn while a child is still pending/i,
       'missing: a delegated orchestrator never ends its turn while a child is still pending',
-    ],
-    [
-      /binds its own fan-out only/i,
-      'missing: the rule binds only the delegated orchestrator’s own fan-out',
     ],
     [
       /handoff that started it keeps the mechanics below/i,

@@ -265,7 +265,7 @@ worktree-record-obligation
    - `{{AGENT:marketing-writer}}` for the root `README.md` as the marketing entry point
    - `{{AGENT:docs-writer}}` for category guides, category entry-point READMEs (e.g. `docs/user-guide/README.md`, `docs/developer-guide/README.md`), API/CLI docs, migration, changelog and skill documentation – **not** for the root marketing README
    - `{{AGENT:code-documenter}}` for repository-native API/code documentation, inline comments and CLI help texts in code files
-3. For clearly separated file and doc areas, both agents may run in parallel.
+3. For clearly separated file and doc areas, agents may run in parallel with a batched `select` per "Executable model selection".
 4. Give the agents:
    - the approved documentation plan including doc category and target path
    - relevant code/doc contexts the plan names, forwarded as anchors

@@ -18,8 +18,18 @@ t3-delegation-transport
 when: the spawn site or preflight names the T3 delegation transport and no native spawn tool is available or permitted
 ```
 
-1. Call `select` immediately before every Quality spawn, including analysis and delegated
-   workflows. Supply `harness: codex|claude`, the generated **Model selection site**, and `role`
+1. Select immediately before Quality dispatch, including analysis and delegated workflows. For an
+   ordinary parallel wave, call `select` once with `{"wave":[<input>,...]}`, each entry a complete
+   single-spawn input. The outer object takes only `wave` with 2–32 entries, within the 64 KiB stdin
+   limit. Split oversized waves within both bounds. Use individual `select` calls for entries that
+   cannot fit with a partner. A single spawn, a retry, a tier move, or a panel model uses an
+   individual `select` call.
+   The batch returns standalone-equivalent envelopes in input order at `data.selections`, including
+   entry errors inside an outer success. An outer error yields no selections. Apply step 4 to
+   each envelope. Use each verbatim for dispatch in the same turn, retain its selection for
+   verification, and write no wave file.
+
+   For each input supply `harness: codex|claude`, the generated **Model selection site**, and `role`
    for a role-based site. For a correction without a site, supply the underlying base `role`.
    `role` is always the bare role name, such as `code-validator`; the helper rejects the rendered
    `effective-flow-<role>` form, which `data.spawn.role` returns for a native selection.
@@ -30,6 +40,9 @@ when: the spawn site or preflight names the T3 delegation transport and no nativ
    A panel site (`Panel: yes` in `model-tiers`) requires `panelModel`: one model from the
    contract's panel allowlist for that harness. The helper rejects it at any other site, outside
    the allowlist, or equal to the harness's `deep` model, and takes the effort from `deep`.
+   An eligible T3 entry uses its complete transport input instead and applies the transport's
+   existing per-worker availability and lookup rules.
+
 2. Omit `tier` for the default. A permitted move supplies `tier` and a concrete `reason`, retained
    in the handoff and run summary. A new attempt after failure supplies `retry: true`; a resume
    of the same attempt is not a retry and retains its selection. A same-worker correction is the

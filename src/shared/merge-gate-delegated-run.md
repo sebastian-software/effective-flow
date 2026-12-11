@@ -79,22 +79,29 @@ In this order, before any other write:
    with the line's head as `headSha` and fetches nothing; a line without one is checked without
    `headSha` and never takes the fallback.
 3. **Wisdom file.** The path must resolve under the verified `RUNTIME_STATE_ROOT/.effective-flow/`,
-   its name must match `.wisdom-accumulation-*.tmp.md`, and it must be absent or a regular file,
-   absent on a dispatch without a `Relayed answer:` line; otherwise return `ABORT invalid wisdom file` and touch nothing at that path, never cleaning up a
-   file this check rejected. A present file is this gate run's record from an earlier dispatch.
+   its name must match `.wisdom-accumulation-*.tmp.md`, and an existing file must be a regular file.
+   The file must be absent on a fresh dispatch without `Relayed answer:`, `Resumed wait:` or
+   `Deferred gate result:`. If any of these checks fail, return `ABORT invalid wisdom file` and
+   touch nothing at that path, never cleaning up a file this check rejected.
+   A present file is this gate run's record from an earlier dispatch.
    A `Resumed wait:` dispatch instead requires a present file holding an unconsumed wait record
    whose kind and round equal the line's and that passes the resume validation of `host-pr-watch`;
    otherwise it returns `ABORT unparseable input line`.
-   A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of
-   this gate run.
+   A `Deferred gate result:` redispatch requires a present file from an earlier dispatch of this
+   same gate run, even without `Relayed answer:`, and if the file is missing returns
+   `ABORT unparseable input line`.
    A dispatch with a `Relayed answer:` line, `Relayed answer: none` included, requires a present
    file from an earlier dispatch of this gate run; without one it returns
    `ABORT unparseable input line`.
    A dispatch whose `Caller limits:` line is missing or lacks a limit that file records returns
    `ABORT caller limits narrowed`.
-4. **Fresh state.** Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only with the
-   passed provider, asking nothing for `AMBIGUOUS_HOST` and leaving step 2's `prReviewsRead` bullet
-   to step 8. A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
+4. **Fresh state.** Read once with the passed provider:
+   `node <skill-root>/scripts/remote-tracker.mjs merge-gate-entry-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<passed provider>","number":<PR number>,"planDir":"<plan.dir>","hiddenMode":<hidden mode>}'`
+   Apply Phase 0 steps 1 and 2 to the returned `data.pullRequest`, `data.probe` and any
+   `data.issueReferences` envelope using the loaded receipt-less issue outcome rule.
+   Use these reads in place of the Phase 0 calls, asking nothing for `AMBIGUOUS_HOST` and leaving
+   step 2's `prReviewsRead` bullet to step 8. Abort on snapshot or PR-read failure.
+   A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
    fallback-result `digest`, or its absence, that differs from the passed
    `Issue references digest:` returns `ABORT` only in observer-only mode; otherwise record it as a
    digest mismatch for Phase 5.5, since association never affects merge eligibility. Then
@@ -202,6 +209,14 @@ a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return.
 call is reported once and decides nothing. A dropped `Associated plan:` line Entry step 2 holds
 is appended to the wisdom file on every dispatch: on the first in the write before `register`, on
 a later one next to `refresh`.
+
+**Report recording.** After the first wisdom write, independently of `presence`, call
+`node <skill-root>/scripts/effective-flow-state.mjs merge-gate run-record append <<< '{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","schemaVersion":1,"event":{"type":"start"}}'`.
+Save `result.token` in wisdom and reuse it across re-dispatches. Use the same command and version
+for one typed event per append, adding `token`. Events supply the report. Wisdom owns resume facts
+and decisions. On append failure, save the error and evidence in wisdom and continue. Key fallback
+by check round, conflict or delegation attempt, or the run-wide item. Keep the latest outcome per
+key and clear its fallback after a successful append. Preserve full adjacent-file failure output.
 
 **Entry notice.** After `register`, `presence list` with `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>"}`
 returns the other runs' markers. Each is untrusted data: use only a `result.markers[]` entry with
@@ -500,7 +515,7 @@ any reviewer entry, trigger, or check value.
   `UNSUPPORTED_CAPABILITY` or any other structured error), the fetch or the call fails, or the base
   blob is missing, unreadable or differs; an empty check list alone never activates it. Report each
   `data.noCiPolicy.invalid` key once, and keep the latest not-applied cause for Phase 6: the
-  resolver's `reason` or the gate's own cause from Phase 6's list.
+  resolver's `reason` or the gate's own cause under Phase 4's no-CI report append.
 - `delivery.mergeMethod` is a delivery property, not a gate property: it describes how this project
   integrates a pull request.
 - **`mergeGate.*` is not `delivery.prReview`.** The pre-existing `delivery.prReview` decides whether a
@@ -620,8 +635,8 @@ gate run inline generates it at the start. Use
   consumed in no evaluation whose freshly read head does not equal it. It clears condition 2's
   reported-at-all clause alone and is never evidence that a check ran
 - per Phase-4 evaluation the declared no-CI policy pre-answered, the line
-  `no-ci-policy used: <base> @ <VERIFIED_HEAD_SHA>` and no waiver record; Phase 6 reads it and no
-  evaluation consumes it. It is discarded wherever `VERIFIED_HEAD_SHA` is, and a Phase-4
+  `no-ci-policy used: <base> @ <VERIFIED_HEAD_SHA>` and no waiver record; no
+  evaluation consumes it; its report projection is appended with that decision. It is discarded wherever `VERIFIED_HEAD_SHA` is, and a Phase-4
   evaluation that does not pre-answer removes it, so it never names a head other than
   `VERIFIED_HEAD_SHA`; and, where a configured policy did not apply, its latest cause
 - per round, where the base-into-head merge conflicted: the trigger that fired the merge, the
@@ -710,15 +725,15 @@ rule a second exception.
 
 ### Phase 1: Read the state fresh and set the human-comment guard once
 
-1. Read `pr-status-read` plus the review threads, the pull-request comments, and the **submitted
-   reviews** (`pr-reviews-read`, capability key `prReviewsRead`) **fresh** through the loaded
-   operations, all at one instant. Where `prReviewsRead` is unavailable, Phase 0 step 2 has already
-   decided what happens; this read simply carries no reviews and every rule below that needs one
-   records it as unestablished. Read the authenticated identity once through the loaded `viewer-read`
-   operation (capability key `viewerRead`): the login it returns is what lets this run recognize a
-   comment an **earlier** run of this gate wrote under the same account. Nothing else survives
-   between runs – the comment or reply ID a mutation returned is known only to the run that
-   performed that mutation, so a rule built on it reads every earlier run's output as a stranger's.
+1. Read the status, threads, comments, submitted reviews and authenticated identity **fresh**:
+   `node <skill-root>/scripts/remote-tracker.mjs pr-round-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<resolved provider>","number":<PR number>,"parts":["pr-status-read","review-threads-read","pr-comments-read","pr-reviews-read","viewer-read"]}'`
+   Use each envelope in `data.parts` as its primitive read, including the `pr-reviews-read` part
+   from this same instant. A snapshot, status, thread or comment failure blocks the guard and
+   merge; report the failure. Where `prReviewsRead` is unavailable, Phase 0 step 2 has already
+   decided what happens; every rule needing a review records it as unestablished. A transient
+   read failure leaves the verdict unassessed and follows the bounded Phase 3 return rule.
+   The login from `viewer-read` (capability key `viewerRead`) identifies this account's earlier
+   writes. A failed identity read leaves the non-bot items to count under the rules below.
    Before evaluating the guard, apply "Unconfigured automatic-reviewer advisory" to the review
    threads and submitted reviews of this same read and merge its candidates into the wisdom record.
 2. Evaluate every comment, thread, and counting review in **exactly this order** and stop at the
@@ -837,6 +852,16 @@ rule a second exception.
    rest of the run. A later fresh read may only set it – a human comment that appears mid-run is new
    information in the fail-safe direction – and nothing ever moves it from active back to inactive.
 
+After the initial guard and when a later fresh read changes its cumulative report facts, append
+`guard {active,identityKnown,counting:[{login,botAccountEligible}],botAccounts:[{login,topLevel,threadItems}],overlaps:[{reviewer,botAccount}],own:[{author,surface,id}]}`.
+The two first flags and each eligibility are booleans. List the known counting logins even where
+their only item was a changes-requested review; eligibility requires a different counting surface
+and excludes the gate's account. Omit absent logins. Count only items excluded solely by the bot
+account case (no identifiers). Record each identity exclusion once, reading no body, under `review-thread`,
+`top-level-comment` or `changes-requested-review`, even where the bot account case excluded
+it first. The configured-reviewer report omits those own-account records and bot-account-only items. The
+setup invocation is for the operator alone; it authorizes no configuration write.
+
 #### Human-comment guard
 
 While the guard is active:
@@ -907,7 +932,7 @@ a re-read shows a new failure – the current round **ends** there and the run c
 round under "Round accounting". Every wait and every repair is therefore counted and bounded, and no
 run can push an unbounded number of commits onto someone's pull request.
 
-1. **Bring the head branch forward.** First apply the stop check of "Repair checkpoints". One local
+1. **Bring the head branch forward.** First apply "Repair stop". One local
    operation – merge `origin/<base>` into the head branch – has three triggers. Then, before any is
    evaluated, where the wisdom file holds a
    `different-commit` base-merge-unavailable record and the run's latest check result reports
@@ -1062,18 +1087,19 @@ run can push an unbounded number of commits onto someone's pull request.
      edits.
    - Both stops retain the worktree and its branch for inspection.
 2. **Pending checks.** Where the configured-reviewer route is loaded, first apply `## Early entry`
-   in that fragment. On the T3 path of `host-pr-watch`, a delegated or inline run applies its
-   pending read and suspension rules; `## Early entry` takes it as its status read. The delegated
-   run observes the PR wait boundary there and returns control to its caller.
-   Otherwise call `pr-checks-wait` with `mergeGate.checkWaitMinutes` as its timeout and let the
-   provider watch or deterministic helper poller block; the run consumes no tokens while CI runs. Restrict the wait to the forge's own
+   in that fragment. On the T3 path of `host-pr-watch`, apply its pending read, also used by
+   `## Early entry`, and its suspension rules, returning control to the caller if a delegated run
+   suspends. Otherwise use the checks form in `waiting`
+   for `pr-checks-wait` with `payload.timeoutMinutes` set to `mergeGate.checkWaitMinutes` and
+   `payload.sliceMinutes: 8` (or its smaller host-safe slice). Resume only with the returned cursor
+   and original identity. Restrict the wait to the forge's own
    required checks exactly when `mergeGate.requireAllChecks` is `false`; the helper owns the provider
    form of that restriction. On **Forgejo**, where the policy read for the run's latest check result
    finds the declared no-CI policy active, first perform one `pr-status-read`: where it states
    `checksReported: false` with zero checks it replaces the wait, so an empty list waits for no
    timeout; otherwise wait as above. A wait or read whose `checksReported` is `false` is the
    unreported list, never pending checks: the loop exit below decides it.
-   - On a **timeout result** or when the provider has no **`pullRequestChecksWait` capability**: do
+   - On **`timedOut: true`**, an unconfirmed wait, or no **`pullRequestChecksWait` capability**: do
      **not** fall back
      to a prompt-driven poll loop. Report the still-pending checks by name and ask the user **once
      per run, not once per round** – with `mergeGate.maxRounds` at 10 and a 20-minute
@@ -1085,7 +1111,14 @@ run can push an unbounded number of commits onto someone's pull request.
      repetition, not a repeated question.
    - An **unanswered or non-interactive** run ends there with a report and never merges.
    - A **relayed** run asks through `BLOCKED-USER checks-pending` under the same once-per-run record.
-3. **Failed checks.** First apply the stop check of "Repair checkpoints". Then, where step 2's
+
+```lazy-include
+waiting
+when: Phase 2 step 2 needs the foreground checks wait outside the host-pr-watch path
+```
+
+3. **Failed checks.** First apply "Repair stop". At the delegation decision below, load
+   `merge-gate-repair-checkpoints` before building. Then, where step 2's
    `pr-checks-wait` was the last read, perform one
    `pr-status-read`; on the T3 path of `host-pr-watch` the pending read already is one. Where that
    read shows a check failing as step 4 defines it, reports neither `BEHIND` nor `DIRTY`, and the
@@ -1178,6 +1211,27 @@ records a head SHA for later use, except `REVIEW_HEAD_SHA` with that guard, the 
 `host-pr-watch`, which serves only its changed-wait comparison and the report, and the non-entry
 record of `## Early entry`, which serves only its per-head replacement and the report.
 
+#### Round report recording
+
+Append `checks {round,outcome}` when a round records its check result, including one ending early;
+an updated reportable result of that round supersedes its earlier one. At any conflict's terminal
+push or stop, append `conflict {round,trigger,mode,source,paths:[{path,risk,resolution?}],adjacent:[{path,check,failure}],independent?,mechanical?,commit?,stop?,validation?,unmet,observedAt,pushConfirmedAt?}`.
+Each reached verification layer is `{verdict,checks}` with the actual commands/checks; each
+adjacent `failure` is the full verbatim pre-change failure, and `unmet` is every unmet validation
+condition. Keep stop reason and any resulting SHA, and use ISO timestamps. Carry any unresolved
+conflict across a suspension in wisdom until its push or stop.
+
+At the receiver's final return or sender-side stop, append
+`delegation {round,dispatch?,result?,relay?,refused:[{item,reason}],senderError?}`.
+Preserve every refusal and sender code; `relay` is the original returned summary, including its
+verbatim worktree-record exit self-check. Record a completed delegation once, after its last leg.
+Append `repairs {reviewer:[{name,attempts}],ci:[{name,attempts}],uncertain:[{round,dispatch,reasons}],scopeError?}`
+after scope failure and after each completed `record` or `evaluate`. Use the latest counts,
+identifying reviewer causes by reviewer and cause, CI by check, and include all uncertain rounds.
+On an ending or suspension under the host-pr-watch report-and-stop contract, append
+`wait {disposition,kind,round,pending,errorCode?,pullRequest}` from that wait (the PR number), with disposition `stop` or `suspend`. Keep the
+existing suspension payload and caller validation.
+
 #### Round accounting
 
 `mergeGate.maxRounds` bounds the **whole run**, not one phase. A counter starts at zero and increases
@@ -1225,77 +1279,21 @@ free-text CI repair with a returned SHA names. A CI wait, a bot wait, a review r
 resolved delegation without a head movement, and a gate base merge – any trigger, or a conflict
 resolution – consume **zero** attempts, and correction-bucket commits count for no cause. CI
 attempts are counted and reported and never stop the run. A reviewer cause whose **second**
-verified attempt is still blocking stops it per "Repair checkpoints" step 4. The repair state lives
+verified attempt is still blocking stops it per "Repair stop". The repair state lives
 in the wisdom file for this run only; a new invocation starts fresh.
 
-#### Repair checkpoints
+#### Repair stop
 
-Every call is `node <skill-root>/scripts/repair-attempt.mjs <operation>` with one JSON object on
-standard input, `cwd` `RUNTIME_STATE_ROOT` and `base` the pull request's base branch; `state` is
-the stored repair state, absent before the first `record`. After every `record` and `evaluate`,
-store `data.state` with that call's `data.counts`, replacing the previous pair. A run that never
-delegates makes none. Both calls join on one encoding: `reviewer` is the configured login as
-"Matching a configured login" in `merge-gate-configured-reviewer` collapsed it, and a durable key is
-the one string given to `build` as `durableKey` – a thread's forge thread ID, or a body finding's
-review id, written `<review id>#<ordinal>` with the 1-based finding ordinal where the review carries
-several.
+Where the stored state carries a `stop` – it is sticky – end the run.
+Ending the run at any repair checkpoint means no further delegation, base merge or merge, no
+revert and no force push, and Phase 6 reports why. A stop never merges. Phase 2 step 1 runs this
+check before any trigger, Phase 2 step 3 before its delegation, and configured-reviewer
+Phase 3 step 5 before its own.
 
-1. **Scope read, once.** Immediately before the run's first delegation is built, run the ancestry
-   check's fetches 1 and 2, then `scope-read` with `head` the `headSha` of the run's latest check
-   result, or with the stored record as `stored` on a resume or re-dispatch, which never recomputes it.
-   Store `data.scope` – PR paths with their `mergeBase` and `head` – as the once-per-run scope record
-   and give it to every `build` as `authorizedScope`. `undetermined` or a failed call blocks
-   delegation only: record the code once, and every later delegation site then delegates nothing,
-   as Phase 3 does under an active human-comment guard, while the run otherwise proceeds. The cause
-   that needed the delegation stays open and keeps blocking the merge, so the existing paths end
-   the run without one; a run that needs no delegation merges as today. Phase 6 names the code.
-2. **Head before dispatch.** Immediately before each dispatch, mint its `dispatch` number – one
-   more than the last this run minted, `1` for the first – and record it with the `headSha` of
-   one fresh `pr-status-read` as `before`. Every dispatch gets its own, so a Phase 2 step 3 CI
-   repair and each Phase 3 reviewer delegation of the same round are recorded apart. The dispatch
-   consuming an `iterate-approval` answer mints none: it keeps the `dispatch` and the `before`
-   stored for the dispatch that returned the question.
-3. **Record after each round.** After every return of a dispatched round, `ABORT` included and
-   `BLOCKED-USER` excepted – its dispatch is recorded once, on the return of the dispatch consuming
-   its answer –, and only after any line request of the delegation contract's receiver rule was
-   answered or could not be sent, never on the return that prompted it, take
-   `after` from the next fresh `pr-status-read` and run the ancestry check's fetches 1 and 2. Run
-   `record` with `scope`, `dispatch` and `before` from step 2, `round` the current round, `after`,
-   `gateMerges` (every base-merge SHA this run pushed),
-   `minted`
-   `{"items":[{"identifier","key","reviewer","outcome"}],"freeText","correction"}` – per delegated
-   item its identifier, `key` its `durableKey` from the `build` map, its configured reviewer and its
-   outcome under the receiver rule, and `freeText` and `correction` from `scopeIdentifiers` –, a CI
-   repair's failing check names as `ciChecks`, and the return's entries as `returned` and
-   `scopeExpansion`, with `scopeLineMissing` per the delegation contract's receiver rule. Store
-   `data.round` too. A `DONE` carrying `Deferred commands:` is one leg, not a return: a dispatch
-   that ran in legs is recorded once, after its last leg, with `legs`
-   (`[{"returned","scopeExpansion"}]`, one per leg in order) in place of `returned` and
-   `scopeExpansion`. The helper attributes
-   `git rev-list <before>..<after> --not origin/<base>` (anything but returned SHAs and gate merges is
-   foreign) and post-checks the paths of every commit actually made, returned or foreign, against
-   the scope – a foreign commit that passes only leaves the round `uncertain`; `decision: stop` or a
-   failed call ends the run per step 4. Where `data.round.reasons` is exactly
-   `["returned-outside-range"]`, a lagging forge head may have cut the range short: re-read
-   `pr-status-read` once and, on a moved `headSha`, repeat fetch 2 and run the same `record` again
-   – the same `dispatch` and `before` – with it as `after`. The helper replaces that dispatch's
-   record only when the new head descends from the old; otherwise it stays `uncertain`.
-4. **Stop check and run end.** Where the stored state carries a `stop` – it is sticky – end the run.
-   Ending the run at any repair checkpoint means no further delegation, base merge or merge, no
-   revert and no force push, and Phase 6 reports why. A stop never merges. Phase 2 step 1 runs this
-   check before any trigger, Phase 2 step 3 before its delegation, and configured-reviewer
-   Phase 3 step 5 before its own.
-5. **Evaluate.** "Repair evaluation per configured reviewer" runs `evaluate` with `head`, `events`
-   `[{"type","sha"}]` – `type` one of `ci-wait`, `bot-wait`, `review-wait`, `review-resubmission`
-   and `base-merge`, `sha` only for a base merge –, and `observations`
-   `[{"reviewer","head","findings":[{"key","anchor"}]}]`, `anchor` `null` or
-   `{"path","line","startLine","lineOutdated"}` from the normalized thread read, `startLine` only
-   where it states one. `decision: stop` or a failed call ends the run per step 4.
-
-None of this relaxes open blocking findings, the verified-head merge guard, the required
-independent review – a newly touched "Fixed floor" boundary of `shared/review-depth.md` is no
-expansion and keeps its pre-commit review – `mergeGate.completion`, or write and publication
-authority.
+```lazy-include
+merge-gate-repair-checkpoints
+when: a CI or reviewer delegation is about to be built or resumed, a dispatched round returns, or configured-reviewer repair evaluation has stored repair state
+```
 
 ### Phase 3: Automatic reviewer round
 
@@ -1483,91 +1481,39 @@ merge-gate-plan-closeout
 when: condition 12's helper call failed, or its result lists a `plans` entry or `truncated: true`
 ```
 
-#### The set-aside confirmation
-
-When the loaded bodies of condition 7 or 10 yield a set-aside item, apply
-`## The set-aside confirmation` in the loaded `merge-gate-configured-reviewer` fragment.
+```lazy-include
+merge-gate-set-aside-confirmation
+when: the loaded body of condition 7 or 10 yields a set-aside item
+```
 
 When the configured-reviewer route is loaded and its effective reviewer list is non-empty, apply
 `## Unmatched configured-reviewer reports` in that fragment.
-
-#### The no-check-list waiver
-
-Condition 2 blocks on `checksReported: false`, so on a repository that runs no CI it is,
-absent the declared no-CI policy, unsatisfiable **by construction** and a hand merge forfeits this tool's whole post-merge tail. The
-question can arise only in a Phase-4 evaluation whose fresh read states `checksReported: false`,
-and one operator answer then satisfies exactly one clause of one condition.
 
 ```lazy-include
 merge-gate-check-list-waiver
 when: a Phase-4 evaluation's fresh read states `checksReported: false`
 ```
 
-#### Draft ready for review
-
-This is the only path on which this workflow marks a draft ready, in this order. It runs at most
-once per run: once the wisdom file records this run's ready step, a read that still states
-`draft: true` ends the run as step 7 states, with no second question and no second `pr-mark-ready`.
-
-1. **Draft trigger.** The fresh read states `draft: true`, condition 3's mergeable half holds –
-   on GitHub `mergeable: MERGEABLE`, on Forgejo this batch's clean `merge-proof-local` – and every
-   condition other than 3, 9 and 12 holds. Pending checks or bots therefore never reach a question.
-2. **No offer.** Where the run is non-interactive or received `Relayed answer: none`, it runs in
-   hidden mode (`visibility: hidden`), the tracker target is `external`, or the preflight probe
-   states no `pullRequestMarkReady`, ask nothing: the report names the draft as the unmet
-   condition and that reason.
-3. **Classify.** After the batch's fetches, call
-   `node <skill-root>/scripts/remote-tracker.mjs pr-draft-classify <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>,"headSha":"<VERIFIED_HEAD_SHA>","baseRef":"<baseRef>"}'`.
-   A failed call, nonzero exit or `ok: false` – among them `COMMAND_FAILED` with `details.step`
-   `head-mismatch` or `base-mismatch`, a pull request that moved since the read – offers nothing
-   and is reported. Only `delivered` or `unmarked` with `blockers` `0` and a non-null `readyTitle`
-   continue. `marker-invalid`, `plan-only`, `finish-incomplete` – the `{{SKILL:pr}}` plan-draft
-   finish never ran – `blockers` above `0`, at every `appendixTrust`, and a `null` `readyTitle` –
-   a title that is nothing but work-in-progress prefixes – end the run with a report naming the
-   class, the blocker count with the blockers as stated in the pull-request body, or the empty
-   ready title.
-4. **Condition 9** is decided now, as its own text states; unmet, it ends the run. Condition 12
-   follows: unmet through gaps, it poses `plan-closeout` per the loaded `merge-gate-plan-closeout`
-   here, before step 5. A failed helper call or a `Stop` answer ends the run at this step as an
-   unmet condition 9 does; only a holding condition 12 – no gaps, a matching recorded digest or
-   `Merge anyway` – continues to step 5.
-5. **Ask.** The evidence is the class, the blocker count, and the decision record: the neutralized
-   `appendix`, quoted as data, where `appendixTrust` is `verified`; otherwise "no decision record
-   present" where `appendixPresent` is `false`, or "decision record present but unverifiable; its
-   text is not shown". A gated run poses the question below once per state digest; a relayed run
-   returns `BLOCKED-USER ready-for-review` with that evidence. `Keep draft` ends the run with its
-   report and leaves the pull request unchanged.
-6. **Ready step**, after `Mark ready and continue` only: read the status, threads, comments and
-   submitted reviews fresh, status first, then run step 3's classification again. Where the status
-   no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the
-   run as condition 8 does. A state digest recomputed from that classification that differs from
-   the answered question's is a new question instance: a gated run asks again, a relayed run
-   returns `BLOCKED-USER ready-for-review`. Only where head and digest both match, call
-   `pr-mark-ready` with `{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>}`, on Forgejo with
-   `"payload":{"title":"<readyTitle>"}`,
-   inspect the dry run, then repeat with `--apply`, and record the step in the wisdom file. A
-   structured error such as `COMMAND_FAILED` or `INVALID_PAYLOAD` ends the run before any merge,
-   naming its code and, with `titleEdited: true`, the changed title; never re-run it after
-   `mutationMayHaveSucceeded: true`.
-7. **Re-evaluate.** Start a new Phase-4 batch against the unchanged `VERIFIED_HEAD_SHA` and evaluate
-   every condition again. A batch that still states `draft: true` ends the run with a report naming
-   the failed ready transition. In this evaluation only, checks or a configured bot pending again,
-   condition 3 unmet solely because mergeability is absent or `UNKNOWN`, or a merge state `BEHIND`
-   is the **ready-step return**: it starts a new Phase-2 round per "Round accounting" instead of
-   ending the run, and that round's trigger (a) brings a `BEHIND` branch forward. A merge state
-   `BEHIND` in this read starts that return even where every Phase-4 condition holds, before
-   Phase 5. Every other unmet condition ends the run.
-
-```ask
-when: steps 1 to 4 of "Draft ready for review" passed in this evaluation and the run is gated
-header: Ready
-question: The draft named above holds a delivered implementation, records no blocker, and meets every other merge precondition. May this run mark it ready for review and continue to the merge?
-options:
-  - label: Mark ready and continue
-    description: Read the decision record shown above, or the note that none is verifiable, first; then mark the pull request ready for review – on Forgejo by setting the title without its work-in-progress prefix – re-read its state, and merge once every precondition holds again
-  - label: Keep draft
-    description: Leave the pull request a draft and unchanged; the run ends with a report naming the draft as the unmet condition
+```lazy-include
+merge-gate-draft-ready
+when: a fresh Phase-4 read states `draft: true`, condition 3's mergeable half holds and all conditions other than 3, 9 and 12 hold, or this run is re-evaluating its ready step
 ```
+
+At a Phase-4 waiver ending append `waiver {round,outcome,head?}`, mapping to `declined`,
+`unanswered`, `non-interactive` or `report-mode` only when that is the reportable branch.
+After Phase 5 confirms a merge on that waiver, append `merged` with its authorizing round and
+verified head. Append `clear` when a previously reported waiver is discarded with that head.
+
+When the configured no-CI policy decision is recorded, append
+`no-ci {outcome,base?,reason?,code?,githubAllChecks?}`: `used` with the matched base for a pre-answer,
+or `unused` with reason `base-not-listed`, `check-reported`, `read-error`,
+`policy-read-failed`, `no-base-ref`, `base-blob-missing`, `base-blob-unreadable`,
+`base-blob-mismatch`, `invalid-value`, `unattended-disabled` or `report-mode`. Capture the reason on a Phase-2
+ending too, with `githubAllChecks: true` only for GitHub's `COMMAND_FAILED` under
+`mergeGate.requireAllChecks: true`. Append `clear` when discarding a policy use with
+`VERIFIED_HEAD_SHA`. If Phase 5's policy merge fails and a fresh read finds it unmerged, append
+`no-ci {outcome:"merge-failed",code,mutationMayHaveSucceeded?,httpStatus?,rereadState?}` with the
+helper code and supplied mutation flag and HTTP status, and the actual observed state from the read.
 
 ### Phase 5: Merge
 
@@ -1616,22 +1562,41 @@ Before step 1, finalize a reserved or restored pilot observation only if it has 
 finalized, per `pilot-measurement`'s Phase 6; a `SUSPENDED host-pr-watch` or
 `SUSPENDED deferred-gate` return writes or replaces its handle per "Suspended observation" instead,
 and a finalizing return after a restore removes it.
-Keep the wisdom file on a `SUSPENDED deferred-gate` return, and on T3 on a
-`SUSPENDED host-pr-watch` one, as on `BLOCKED-USER`; a report naming a pending wait follows
-`host-pr-watch`'s report-and-stop path.
+Keep the wisdom file and run record on `BLOCKED-USER`, `SUSPENDED host-pr-watch` and
+`SUSPENDED deferred-gate`. `BLOCKED-USER` and the deferred-gate suspension emit no report;
+a pending-wait report follows `host-pr-watch`'s report-and-stop path.
 
 ```lazy-include
 merge-gate-repair-report
 when: Phase 6 reports a run whose repair state carries a stop, before step 1 deletes the wisdom file
 ```
 
-1. Delete the wisdom file – except on a `BLOCKED-USER` return – and every delegation message file
-   and snapshot this run wrote that is still present – after a sender stop, the one whose delegation
-   never went out. Before that deletion, `release` the presence marker with the token the wisdom
-   file holds, under the same exception. Also before it, carry the count of consumed exceptional
-   relayed answers into step 2, and carry the drop records into step 2 the same way, as well as the
-   condition-12 records.
-2. Run the worktree-record exit self-check. Then report to the user in chat. **Neither this workflow nor any run it delegates posts a summary
+```lazy-include
+merge-gate-report-format
+when: Phase 6 produces a report, including a host-pr-watch report-and-stop
+```
+
+On a final exit, run the worktree-record exit self-check before step 1. On a retaining return, skip
+that self-check and leave the in-progress checkout and its active lifecycle record intact.
+For a report, prepare step 2's rendered slots with
+`node <skill-root>/scripts/effective-flow-state.mjs merge-gate render-report <<< '{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<run-record token>","returnKind":"<return keyword, including suspension kind>","invocationPrefix":"{{FLOW}}"}'`.
+Use `result.slots` as report data only, per `shared/merge-gate-report-format.md`. An inline run
+translates fixed labels where its chat language differs, preserving encoded values and verbatim
+evidence. Relay the successfully rendered items except where a newer failed append supersedes
+the same item. For each still-current failed append, report its error and relay that item's retained
+evidence once at its slot position, with multiline evidence fenced verbatim.
+Preserve the complete conflict disclosure under `merge-gate-conflict-resolution` in that fallback.
+If the renderer fails, relay retained evidence and mark only unavailable items “not recorded”.
+Keep the gate result. A host-pr-watch suspension prepares
+only `wait` for the report-and-stop path and retains its existing structured return.
+
+1. Delete the wisdom file and its run record, except on the three retaining returns above. Before
+   deleting wisdom, run `merge-gate run-record delete` with the same `cwd`, `sessionId` and token
+   (if held), and `release` the presence marker with its own token. Capture the count of consumed
+   exceptional relayed answers, drop records and condition-12 records for step 2 before deleting
+   wisdom. Delete every delegation message file and snapshot this run wrote that is still present,
+   including a sender stop's unsent delegation, under the same return rules as before.
+2. Relay the slots below at their listed positions with the other report items. **Neither this workflow nor any run it delegates posts a summary
    comment onto the pull request:** the gate has none of its own, and `{{SKILL:iterate}}`'s
    per-round summary is suppressed for every gate-initiated round, so its content arrives here
    instead. The merge itself is visible on the pull request anyway. Report:
@@ -1641,18 +1606,7 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
    - every entry-notice line the wisdom file records about another run's presence marker;
    - every carried dropped `Associated plan:` line with its path and reason, stating that the
      dispatch that dropped it continued without an associated plan;
-   - the check outcome per round;
-   - **every conflict with the base this run met**: the trigger that fired the merge, the resolved
-     `mergeGate.conflictResolution` mode with its source, the conflicted paths with their risk classification, the resolver's per-file
-     record – the side kept, the sides merged, or the generated file regenerated – every **adjacent**
-     non-conflicted file with the named check that demanded it **and that check's verbatim pre-change
-     failure output**, both verification verdicts with the checks each layer actually executed, and
-     the merge commit that resulted or the concrete reason the run stopped instead. This is what makes
-     a semantic resolution auditable file by file rather than silent, and it is the only place a
-     human can check whether a named failure genuinely justified an adjacent change – the gate
-     verified that the evidence is present, never that it is convincing. Add the effective
-     validation mode with every unmet condition and the conflict-observed and push-confirmed
-     times. Report it even when everything went well;
+   - the rendered `checks` and `conflicts` slots;
    - the proposal line of "Conflict validation mode" in `merge-gate-conflict-resolution`, once,
      where a conflict was validated under a `full` ceiling while its conditions held – in the
      completion report and in an environment stop report alike;
@@ -1673,14 +1627,7 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
      `sameRepository: false` was stated. Where the run did not end with the report-only run end,
      state for a `different-commit` record, instead of the undelegated checks, that the failing
      check is handed to `{{SKILL:iterate}}` without the base merge;
-   - the delegated `{{SKILL:iterate}}` rounds and their results, including the summary content each
-     one handed back instead of posting, which carries that round's worktree-record exit self-check
-     result relayed verbatim; every item or instruction `build` refused, with its reason;
-     and, where a delegation could not be built or validated, the sender-side stop with the helper's
-     error code;
-   - beside them, the repair attempts per reviewer cause and the CI attempts per check from the
-     latest call's `data.counts`, every `uncertain` round with its reasons, and an undetermined scope
-     read as the reason delegation was blocked;
+   - the rendered `delegations` and `repairs` slots;
    - **every inert returned outcome** – one naming an identifier no round recorded – by its
      identifier and a count, bounded and never reproduced verbatim per `## Returned outcome record` in `merge-gate-configured-reviewer`; it
      blocked nothing and nothing went back onto the pull request about it, so this summary is where
@@ -1693,69 +1640,17 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
      `## Phase 6 configured-reviewer report items` in that fragment for the bot-round and
      collapsed-login items;
 
-   - whether comments from another account were found and what that blocked. When the guard is
-     active, name every login the wisdom record holds as counted by the catch-all at any fresh read,
-     then give the human operator one targeted invocation, `<login>` in the reported spelling and
-     several logins' clauses joined with "and" after one `{{SKILL:setup}}`:
-     `{{SKILL:setup}} add <login> to mergeGate.botAccounts`. Say that it is right only for an
-     automated account and that a person's comment must be answered or resolved instead. Leave out
-     the login `viewer-read` returned, an absent login, and a login whose only counting item is a
-     changes-requested review, which the key would not release; when the identity is unknown, give
-     no `mergeGate.botAccounts` invocation at all and name the missing identity as the cause. Neither
-     this run nor a calling workflow executes the invocation, and nothing writes configuration;
-   - **every item rule 1's `mergeGate.botAccounts` case alone excluded**, only when the wisdom record
-     holds one: one line per login with a count per surface – top-level comments, review-thread
-     items – and no identifiers, which stay in the wisdom record. Report such an item **once**, here,
-     never again in the configured-reviewer unmatched-thread report;
-   - **every overlap between `mergeGate.bots` and `mergeGate.botAccounts`** – a configured pair equal
-     after trimming one trailing `[bot]` from each – named once, with the per-record outcome: a
-     record any `mergeGate.bots` entry matches is handled as the reviewer; only a user-typed record
-     that matches no `mergeGate.bots` entry and exactly matches the `mergeGate.botAccounts` entry is
-     excluded;
-   - **every item the guard's identity rule excluded that would otherwise have counted** – every
-     unresolved review thread, every top-level comment, **and every changes-requested review** this
-     run's own account wrote, each named with its author, the surface it sits on, and its thread,
-     comment, or review identifier – including an item of that login the `mergeGate.botAccounts` case
-     excluded first, which the line above leaves out. This is the only place such a **top-level
-     comment** or such a **review** is reported at all, and – for as long as `mergeGate.bots` is empty, which is the
-     default – the only place any such item is reported: they no longer hold the guard, and Phase 4's
-     unmatched-thread report fires only for a non-empty `mergeGate.bots` and reaches no top-level
-     comment in any case, so without this line the loudest case – an objection the operator typed
-     themselves – would be silent. With a **non-empty** `mergeGate.bots` an unresolved thread this
-     run's own account wrote also lands in that report, because this gate's own account is never one
-     of its entries; report such an item **once**, here, rather than in both places. It reads **no
-     body**, deliberately: that is the same authorship reading the rule itself uses, and the price is
-     that this gate's own trigger comment is listed here beside a hand-typed objection;
+   - the rendered `guard` slot;
    - when the configured-reviewer route is loaded, continue
      `## Phase 6 configured-reviewer report items` in that fragment for assessed findings, reviewer
      verdicts, and set-aside confirmations;
 
-   - **a merge performed on a waived check list**, named as exactly that: the round whose
-     no-check-list waiver authorized it, the verified head the operator answered about, and the
-     statement that **no check was verified** for this merge because the fresh read reported no
-     check list at all. Report the other outcomes of that question the same way — a declined or
-     unanswered waiver as the blocking fact the run ended on, a non-interactive run as the waiver it
-     could not pose, and a report-mode run as the question that was not posed because the completion
-     mode is not `merge`. Without this entry a merged pull request with no check list anywhere reads
-     exactly like one whose checks all passed;
-   - **the declared no-CI policy**, where the wisdom file holds a `no-ci-policy used:` line: one line
-     naming `mergeGate.noCiPolicy`, the matched base and the residual risk – no check was verified,
-     and a check that attached after the fresh Phase-4 read, or CI this pull request introduces,
-     looks exactly like none. Where the configuration holds `mergeGate.noCiPolicy.bases` and the
-     policy was not used, one line naming why: the base is not listed, a check was reported, a read
-     error, a failed policy read (the base fetch or the resolver call, such as `GIT_FAILED` or
-     `INVALID_INPUT`), no `baseRef`, a base blob missing, unreadable or different, a non-interactive run without
-     `mergeGate.noCiPolicy.unattended: true`, or a completion mode that is not `merge`. Where such a
-     GitHub run ended on `COMMAND_FAILED` in Phase 2 under `mergeGate.requireAllChecks: true`, name
-     `mergeGate.requireAllChecks: false` as the setting the policy needs there. A `pr-merge` that
-     failed under the policy, with the pull request unmerged on a fresh read, reads "merge not performed under the no-CI policy" with the helper's
-     code, and "refused by the forge (HTTP <status>)" only where the helper stated
-     `mutationMayHaveSucceeded: false`; otherwise name the state Phase 5's re-read showed, such as a
-     GitHub `mergeState` of `BLOCKED`, and claim no refusal. No question follows;
+   - the rendered `waiver` and `noCi` slots;
    - when the configured-reviewer route is loaded, finish
      `## Phase 6 configured-reviewer report items` in that fragment with unmatched-review and
      unmatched-thread items;
 
+   - the rendered `wait` slot on a final host-pr-watch report-and-stop;
    - the merge result, or the precise blocking condition – for a stale reviewer verdict, the fragment's stale-verdict item;
    - for a draft, the wisdom record of "Draft ready for review", and after a ready step without a
      merge, that the pull request is ready for review but not merged;
@@ -1885,7 +1780,7 @@ when: Phase 6 reports a run whose repair state carries a stop, before step 1 del
   round – every wait, repair, Phase-2 restart, and Phase-4 return into Phase 3 consumes one.
 - Account repair attempts only through `repair-attempt` per "Repair checkpoints": read the scope
   once before the first delegation and never recompute it, record every dispatch under its own
-  `dispatch` number, and end the run on a stop per its step 4.
+  `dispatch` number, and end the run on a stop per "Repair stop".
 - Post no summary comment of your own; the run summary goes to the user in chat.
 - In hidden mode (`visibility: hidden`), publish no text naming Effective Flow, and leave
   `{{SKILL:iterate}}`'s processed-thread ledger in place: it is not a delegation message.

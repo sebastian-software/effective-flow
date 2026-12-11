@@ -319,7 +319,7 @@ test('Phase 4 requires CI evidence for a quick-validated conflict commit', () =>
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );
@@ -344,7 +344,7 @@ test('Phase 4 pins detection and integrity to every marked commit', () => {
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );
@@ -443,7 +443,7 @@ test('a missing CI evidence reason waits in the round and a pending one starts a
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );
@@ -492,16 +492,11 @@ test('Phase 6 releases the presence marker before deleting the wisdom file', () 
     /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
   );
   const step1 = prose(
-    slice(
-      delegatedRun,
-      '1. Delete the wisdom file',
-      '2. Run the worktree-record exit self-check.',
-      'delegated run',
-    ),
+    slice(delegatedRun, '1. Delete the wisdom file', '2. Relay the slots', 'delegated run'),
   );
   assert.match(
     step1,
-    /Before that deletion, `release` the presence marker with the token the wisdom file holds, under the same exception\./,
+    /Before deleting wisdom, run `merge-gate run-record delete`.{0,125}and `release` the presence marker with its own token\./,
   );
 });
 
@@ -588,7 +583,7 @@ test('condition 11 covers a recorded conflict commit and a recorded review-fix h
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );

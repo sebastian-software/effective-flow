@@ -16,6 +16,7 @@ export const FAST_HARNESS_QUALIFICATION_FILE = 'fast-harness-qualification.json'
 export const QUALIFICATION_OUTCOMES = Object.freeze(['qualified', 'unqualified', 'unproven']);
 export const MODEL_COMPLIANCE_VALUES = Object.freeze(['verified', 'mismatch', 'unverified']);
 export const MAX_STDIN_BYTES = 64 * 1024;
+const MAX_WAVE_ENTRIES = 32;
 export const MAX_EVIDENCE_BYTES = 16 * 1024 * 1024;
 const MAX_CONTRACT_BYTES = 1024 * 1024;
 const TIERS = Object.freeze(['mechanical', 'standard', 'deep-fast', 'deep']);
@@ -507,7 +508,8 @@ function contractDigest(contract) {
 }
 
 function select(input, contract) {
-  if (object(input) && Object.hasOwn(input, 'transport')) return selectTransport(input, contract);
+  if (!object(input)) fail('INVALID_INPUT', 'stdin JSON must be an object');
+  if (Object.hasOwn(input, 'transport')) return selectTransport(input, contract);
   keys(input, SELECT_KEYS);
   if (!HARNESSES.includes(input.harness))
     fail('INVALID_INPUT', 'harness must identify codex or claude');
@@ -545,6 +547,22 @@ function select(input, contract) {
     expected,
     spawn: { role: spawnRole, parameters },
   };
+}
+
+function selectWave(input, contract) {
+  keys(input, ['wave']);
+  const { wave } = input;
+  if (!Array.isArray(wave) || wave.length < 2 || wave.length > MAX_WAVE_ENTRIES) {
+    fail('INVALID_INPUT', `wave must contain 2 to ${MAX_WAVE_ENTRIES} selection inputs`);
+  }
+  const selections = wave.map((entry) => {
+    try {
+      return { ok: true, operation: 'select', data: select(entry, contract) };
+    } catch (error) {
+      return errorEnvelope('select', error);
+    }
+  });
+  return { selections };
 }
 
 function transportUnavailable(reason, message, extra = {}) {
@@ -1069,12 +1087,16 @@ export async function executeOperation(operation, input = {}, deps = {}) {
     if (!MODEL_SELECTION_OPERATIONS.includes(operation))
       fail('INVALID_INPUT', 'Unknown model-selection operation');
     const contract = await loadContract(deps);
-    const data =
-      operation === 'select'
-        ? select(input, contract)
-        : operation === 'fast'
-          ? fastLookup(input, contract)
-          : await verify(input, contract, deps);
+    let data;
+    if (operation === 'select') {
+      data =
+        object(input) && Object.hasOwn(input, 'wave')
+          ? selectWave(input, contract)
+          : select(input, contract);
+    } else {
+      data =
+        operation === 'fast' ? fastLookup(input, contract) : await verify(input, contract, deps);
+    }
     return { ok: true, operation, data };
   } catch (error) {
     return errorEnvelope(operation, error);

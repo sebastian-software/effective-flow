@@ -4,13 +4,13 @@ This fragment applies only while the Phase 0 `pr-read` reports the lifecycle rec
 `invalid` or `unavailable` receipt never reaches it and keeps its reported ending, so a malformed
 receipt is never bypassed by closing keywords in the same body.
 
-1. **One helper read per read point.** At each of Phase 0 step 1, the delegated Entry re-read and
-   the Phase 5.5 entry, make exactly one call:
+1. **One helper read per read point.** At Phase 0 step 1 and the Phase 5.5 entry, make one call:
    `node <skill-root>/scripts/remote-tracker.mjs pr-issue-references <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<PR number>,"planDir":"<plan.dir>","hiddenMode":<hidden mode>}'`,
    with `planDir` from the configured `plan.dir` and `hiddenMode` from the resolved visibility as a
    JSON boolean. Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`. The helper alone reads the body, the forge links and the archived plans, and
    applies the source-trust gate and the bound of five; never take an issue number from the prose
-   yourself.
+   yourself. At delegated Entry step 4, use the snapshot's `data.issueReferences` as this envelope
+   and make no separate call.
 2. **Outcome.** Retain `items`, `digest`, `truncated` and `ignored`. Only `trusted: true` with at
    least one item is a **fallback result**. `trusted: false` records "issue observation unavailable:
    untrusted source"; a trusted empty result records "no referenced issue"; a nonzero exit, an

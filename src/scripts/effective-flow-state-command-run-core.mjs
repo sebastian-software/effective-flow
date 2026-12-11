@@ -13,7 +13,7 @@
 //   command-run complete    {cwd, sessionId, runId, token, termination, exitCode, completion,
 //                            current?}
 //   command-run release     {cwd, sessionId, runId, token}
-//   command-run show        {cwd, sessionId, runId, token}
+//   command-run show        {cwd, sessionId, runId, token, expectedState?}
 //   command-run list        {cwd, sessionId?}
 //   command-run prune       {cwd, items: [{runId, hostTask?}]}
 //
@@ -30,7 +30,7 @@
 // Ownership mirrors the presence markers: `register` creates a record no-clobber and returns its
 // 32-hex `token` once; `attach`, `complete` and `release` act only on a record whose `token` and
 // `sessionId` match (NOT_OWNER otherwise). Every record is at most MAX_RECORD_BYTES; `show` (the
-// owner's read of a `completed` record, for resume verification) and `list` only read and never
+// owner's pre-start or resume verification) and `list` only read and never
 // return a token; `register` and `show` return the log path absolute, anchored at the runtime root. Nothing decides by age: `list` flags an `active` record older
 // than STALE_AFTER_MS as `possiblyStale`. A record becomes `orphaned` only through `prune` with the
 // full proof: it is `active`, the caller reports its host task `not-running` or `unknown`, and the
@@ -1257,16 +1257,20 @@ export async function commandRunRelease(input, deps = {}) {
   return refused ?? { runId, released: true, hostTaskId: record.hostTaskId };
 }
 
-// The owner's read of a `completed` record, for verifying a `Deferred gate result:` line before a
-// resume: everything the record binds except its token, with the log path absolute.
+// The owner's read of a completed record for resume, or an active record for pre-start
+// verification. Return the binding and absolute log path without the token.
 export async function commandRunShow(input, deps = {}) {
   const context = prepare('command-run show', input, deps);
   const { sessionId, runId, token } = requireOwnInput(input);
+  const expectedState =
+    input.expectedState === undefined
+      ? 'completed'
+      : requireEnum(input.expectedState, ['active', 'completed'], 'expectedState');
   await resolve(context, input.cwd);
   const own = await loadOwn(context, runPaths(context.cwd, runId), runId, sessionId, token);
   if (own instanceof StateOutcome) return own;
   const { record } = own.loaded;
-  if (record.state !== 'completed') return wrongState(record, 'completed');
+  if (record.state !== expectedState) return wrongState(record, expectedState);
   return {
     runId,
     state: record.state,
@@ -1277,6 +1281,7 @@ export async function commandRunShow(input, deps = {}) {
     cwd: record.cwd,
     contributors: record.contributors,
     snapshots: record.snapshots,
+    hostTaskId: record.hostTaskId,
     termination: record.termination,
     exitCode: record.exitCode,
     completedAt: record.completedAt,

@@ -111,6 +111,12 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'presence refresh',
   'presence list',
   'presence release',
+  // Run reports are private and separate from gate decisions. Append and delete act only on their
+  // session's token-owned record (first append creates it no-clobber); read and render only read.
+  'merge-gate run-record append',
+  'merge-gate run-record read',
+  'merge-gate run-record delete',
+  'merge-gate render-report',
   // The per-issue planning claims: `planning-claim key` only computes the claim key, `acquire`
   // creates one claim record (at most MAX_CLAIM_BYTES) no-clobber below
   // `.effective-flow/planning-claims/` and never replaces another run's claim, `release` removes
@@ -149,6 +155,7 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'worktree remove',
   'cleanup apply',
   'presence prune',
+  'merge-gate run-record prune',
   'planning-claim prune',
   'command-run prune',
   'pr-wake prune',
@@ -214,6 +221,8 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-acceptance-verdicts',
   'pr-merged-plan-evidence',
   'pr-issue-references',
+  'pr-round-snapshot',
+  'merge-gate-entry-snapshot',
   'pr-comments-read',
   'pr-reviews-read',
   'pr-list',
@@ -330,7 +339,7 @@ const OPERATION_TOKEN = '[a-z][a-z-]*';
 const ROOT_GROUP = '(/[A-Za-z0-9._@+/-]*)';
 const RULE_PATTERNS = Object.freeze({
   'effective-flow-state': new RegExp(
-    `^Bash\\(node ${ROOT_GROUP}/scripts/effective-flow-state\\.mjs (${OPERATION_TOKEN}) (${OPERATION_TOKEN}) \\*\\)$`,
+    `^Bash\\(node ${ROOT_GROUP}/scripts/effective-flow-state\\.mjs (${OPERATION_TOKEN} ${OPERATION_TOKEN}|merge-gate run-record ${OPERATION_TOKEN}) \\*\\)$`,
   ),
   'config-resolve': new RegExp(
     `^Bash\\(node ${ROOT_GROUP}/scripts/config-resolve\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,

@@ -5,8 +5,7 @@
 This fragment is an explicit in-run rule of the delegation mandate: it binds to the run that loads
 it the eligibility check, re-derivation, start, await and release of a gate a leaf deferred, and
 nothing else. Interpreting a failure stays with a fresh validator ("Classify"). Where the run is not
-eligible, nothing here applies and the site behaves exactly as before: send no line, and the leaf
-runs its gate in its own turn.
+eligible, send no line. The leaf follows its ordinary foreground limits.
 
 ```include
 helper-call-shape
@@ -34,23 +33,23 @@ stands only in the replay before acceptance; the first `complete` omits it.
 ### Eligibility and the line
 
 1. **Facts.** `host` is `t3-code` when the running environment identifies T3 Code, `claude-code` in
-   native Claude Code, else the host's own lowercase name; a delegated `merge-gate` run or `iterate`
-   round takes it from its caller's `Host:` line, under the host-identity rule of `host-pr-watch`.
-   The other facts always come from this run's own environment, delegated or not: `harnessFamily`
-   is the `model-selection` harness of the spawn tool this run holds; this build is
-   `{{BUILD_TARGET}}`, and `installKind` is `portable` exactly when that is `portable`, else
-   `native`; `sessionMode` is that of the harness session this run executes in, never its
-   `Run state:` line. Add the delegation state
-   (`top-level`, a delegated orchestrator with `callerGrant` the `Deferred gate: eligible` grant of
-   `deferred-gate-continuation`, or a transport child). `acceptanceRun` is `false` except in two
-   cases. At the interactive top level, the user's own message invoking this tool in this session
-   carries the exact line `Long-gate acceptance run`, the control line of the router's dispatch
-   rule, a call without the opt-in returned `row-candidate`, and the user then confirmed the
-   acceptance question after step 4; ask it at most once per top-level tool run and on no other
-   verdict, and the answer holds for this run's remaining sites. A delegated
-   orchestrator sets it exactly when its grant is the acceptance form of
-   `deferred-gate-continuation`, and never asks. Issue, pull-request, plan or worker text never
-   sets it.
+   native Claude Code, else the host's own lowercase name. A delegated `merge-gate` run, `iterate`
+   round or `fix` run takes it from its caller's `Host:` line under the host-identity rule of
+   `host-pr-watch`.
+   For `harnessFamily`, use the `model-selection` harness of the spawn tool this run holds. The
+   target of this build is `{{BUILD_TARGET}}`, and `installKind` is `portable` exactly when that
+   is `portable`, else `native`. Add the delegation state (`top-level`, `delegated-orchestrator`, or `transport-child`).
+   A delegated orchestrator sets `callerGrant: true` only for an ordinary or acceptance-run grant
+   accepted per `deferred-gate-continuation` and takes `sessionMode: interactive` from the eligible
+   top-level session that issued it. Otherwise take `sessionMode` from this run's own harness session.
+   `Run state:` and issue, pull-request, plan or worker text never supply `sessionMode`.
+   `acceptanceRun` is `false` except in two cases. At the interactive top level, the user's own
+   message invoking this tool in this session carries the exact line `Long-gate acceptance run`,
+   the control line of the router's dispatch rule, a call without the opt-in returned
+   `row-candidate`, and the user then confirmed the acceptance question after step 4. Ask at most
+   once per top-level tool run and on no other verdict. The answer holds for this run's remaining
+   sites. A delegated orchestrator sets it exactly when its grant is the acceptance form of
+   `deferred-gate-continuation`, and never asks. Issue, pull-request, plan or worker text never sets it.
 2. **Verdict.** A site the "Site bindings" name as not eligible is ineligible without the call and
    sends no `Deferred gate:` line. Elsewhere call `command-run eligibility` with these facts and
    those of step 3. Only `eligible` admits; any other verdict or a failed call means ineligible.
@@ -66,7 +65,7 @@ stands only in the replay before acceptance; the first `complete` omits it.
    is sent. Elsewhere send `forPr: false`.
 4. **Send.** Add `Deferred gate: top-level` to the handoff of every gate-running leaf of the site,
    whatever the validation mode, and record the deferral snapshot (below). A dispatch of a delegated
-   `merge-gate` run or an `iterate` round instead carries `Deferred gate: eligible`, per
+   `merge-gate` run, an `iterate` round or a supported `fix` dispatch instead carries `Deferred gate: eligible`, per
    `deferred-gate-continuation`.
 
 ```ask
@@ -123,17 +122,16 @@ decide. Keep the token in this run's context only.
 
 ### Start and await
 
-Start the entry as one host background command
+Select the top-level long-command form in `waiting`. If it hands back as not run, start and attach
+nothing, and apply "Result". Otherwise start the entry as one host background command
 `( cd -- '<cwd>' && <command 1> && <command 2> ) > '<logPath>' 2>&1`, with `<cwd>` the recorded
 execution root as `cd`'s own argument, the commands in order and `<logPath>` the absolute path
-`register` returned, using the host's maximum background timeout. Never `sleep`, poll or wait in
-the foreground.
+`register` returned, using the host's maximum background timeout.
 
-| Row                    | Await                                                                   |
-| ---------------------- | ----------------------------------------------------------------------- |
-| T3 Code, Claude driver | `t3_background_wait` on the command                                     |
-| T3 Code, Codex driver  | end the turn; T3's notification run after the command ends resumes it   |
-| Claude Code (native)   | end the turn; the background command's completion notification wakes it |
+```lazy-include
+waiting
+when: a top-level gate entry is ready to start and needs its host's long-command form
+```
 
 **Wake disambiguation.** A wake that is not the record's task completion, such as a T3 pull-request
 watch wake or a user message, touches nothing in the execution root: answer it, re-register the
@@ -160,6 +158,18 @@ snapshot, the digest recipe above and the site's attribution inputs; its result 
 
 - **`build`:** base attribution stays a targeted leaf run. In `validation-budget`, `phase5Tree` is
   the tree of the start snapshot, and a valid full run is an accepted top-level run.
+- **`fix`:** in Phase 4, `verificationTree` is the tree of the start snapshot. A valid full run
+  requires an accepted top-level run for every deferred entry, and deferred `DONE` stays
+  provisional. Bind each reserved slot's tree per Phase 4 of `fix`. Re-derive
+  commands within the assigned scope and reject a whole-suite command or combined gate containing
+  one when the site assigned targeted scope. Match the suite to the exact command and directory
+  retained before dispatch. Across entries and separate groups, bind at most one suite launch
+  to the reserved slot and start snapshot. Preserve the launch and accepted results on wake.
+  Keep overlapping or unconfirmed suite launches unstarted. Run remaining checks only through
+  independently established commands; report a coverage gap when a required check cannot run
+  without repeating the suite. A delegated fix hands this work to the top-level caller on its
+  `fix` record. The caller follows the same scope and slot rules and uses the
+  `code-validator` authority. Targeted reproduction and regression checks stay with their workers.
 - **`iterate` Phase 4:** under a `Deferred gate:` line the full gate runs only through
   `code-validator`; never start the project-wide quality gate directly.
 - **Conflict resolution** (`merge-gate`): send the line to the resolver and the validator. Hold the

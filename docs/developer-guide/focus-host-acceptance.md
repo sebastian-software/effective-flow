@@ -100,6 +100,13 @@ its recorded candidate.
   for the qualified path: the F record for `87851907` spawned no analysis leaf, so no leaf handoff
   applies to it. The clause only adds an optional handoff field and grants or forbids nothing to
   the orchestrator.
+- **Prescribed waits (#967).** The only changed digest-bound file is the built portable
+  `dist/portable/effective-flow/tools/focus.md` (`d23a5d96…` to `d59f4490…`). Replacing the
+  delegated-orchestrator bullet inherited from `src/shared/delegation-mandate.md` with its previous
+  text restores the recorded digest exactly. The F record for `87851907` ran the observer inline
+  and started no analysis leaf. The qualified path starts no background command, and its sole
+  admitted analysis child, when used, is a read-only leaf that cannot wait or delegate. The new
+  bullet governs delegated orchestrators, so it leaves the recorded Focus behavior intact.
 
 ## Observed run and corrections
 
