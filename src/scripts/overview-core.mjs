@@ -2004,7 +2004,18 @@ function sameStep(left, right) {
 // once two distinct steps (different action, tool and args) have matched.
 export function selectNextStep(input) {
   // Input-schema rejection happens here, before any row sees the facts.
-  const facts = checkSchema(NEXT_STEP_SCHEMA, input, 'input');
+  const checked = checkSchema(NEXT_STEP_SCHEMA, input, 'input');
+  // An inferred plan holds only while it is the sole candidate: the orchestrator raises
+  // `goal.candidates` after the forge and session reads, and a count above one withdraws the
+  // inference so row 9 asks which candidate is meant instead of applying a guess.
+  const facts = {
+    ...checked,
+    items: checked.items.map((item) =>
+      item.association === 'inferred' && item.goal && item.goal.candidates > 1
+        ? { ...item, association: 'subject', plan: null, concept: null }
+        : item,
+    ),
+  };
   if (facts.mode === 'subject' && facts.items.length > 1) {
     fail('INVALID_INPUT', 'input.items holds at most one item in subject mode', {
       field: 'input.items',

@@ -2068,3 +2068,19 @@ test('collect counts only explicit package-to-concept coverage as planned', asyn
   assert.equal(data.subject.concept.plannedPackages, 2);
   assert.equal(data.subject.concept.unplannedPackage, 2, 'package 4 is not planned by a mention');
 });
+
+// Invariant: an inferred plan stops being the basis once the candidate count rises above one.
+test('next-step withdraws an inferred plan when several candidates match', () => {
+  const result = next(
+    [
+      planItem({
+        association: 'inferred',
+        reviewResult: 'approved',
+        goal: { verified: false, candidates: 2 },
+      }),
+    ],
+    { subjectKind: 'goal' },
+  );
+  assert.equal(result.primary.tool, 'overview');
+  assert.equal(result.primary.fact.code, 'goal-candidates');
+});
