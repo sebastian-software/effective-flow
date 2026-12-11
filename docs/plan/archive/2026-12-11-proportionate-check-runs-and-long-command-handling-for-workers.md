@@ -1,6 +1,6 @@
 # Proportionate check runs and long-command handling for workers
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -150,3 +150,10 @@ None.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+- Implemented the `fix` validation budget, the deferred gate binding, the four host promotions, and latency principle 9.
+- Independent review findings were addressed. Contract tests and the related native worker comparison passed.
+- `pnpm agent:check`, `node build.mjs`, and `pnpm test:distribution` passed. The local `pnpm test` hit the runner deadline. Its two reported failures passed on a targeted recheck. Full-suite verification remains with the pull request CI.
+- The `build-context` report found no integrity blockers and no archived recordings. The four interactive host checks remain due after merge.
