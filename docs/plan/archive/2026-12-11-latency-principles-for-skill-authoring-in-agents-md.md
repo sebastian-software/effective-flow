@@ -1,6 +1,6 @@
 # Latency principles for skill authoring in AGENTS.md
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Documentation (`effective-flow docs`)
 **Doc category:** developer-guide
@@ -106,3 +106,15 @@ The goal is a short set of latency principles where every contributor and agent 
 ## Open points
 
 - No open points.
+
+## Test results
+
+- `pnpm agent:check` (runner environment `effective-flow-node24-catalog-d03e`): exit 0.
+- `wc -c AGENTS.md`: 19217, equal to the recorded baseline; `git diff --quiet origin/develop -- AGENTS.md`: exit 0 (unchanged).
+- Link and reference check of the new "Latency" part: `src/scripts/session-timing-core.mjs` exists; the metric names `model`, `sleep/wait`, `pnpm test`, `build`, `format/lint` and `other-shell` match its `SEGMENT_CATEGORIES`, `COMMAND_CLASSES` and `OTHER_SHELL_CLASS`; the four sibling plan names are code text, not links.
+- Verified present: the four sibling plans carry their handover criterion (composite operations: principles 6 and 7; polling: principle 8; check runs: principle 9; split: gate-thread cost note in `build-system.md`).
+- `pnpm test` and the build were not run: the change touches no source under `src/`.
+
+## Review findings
+
+- No findings. `AGENTS.md` stays unchanged because no owning plan has landed yet; the scope sentence is rewritten by the first landing PR.
