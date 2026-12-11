@@ -365,7 +365,7 @@ waiting
 when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
 ```
 
-5. **When the bot has run:** first apply the stop check of "Repair checkpoints" in
+5. **When the bot has run:** first apply "Repair stop" in
    `merge-gate-delegated-run`, then the stale-verdict re-trigger below, never on the path of "Early
    entry", then "Repair evaluation per configured reviewer" – a stop from either ends the run
    before any delegation – and only then hand
@@ -516,7 +516,7 @@ when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
 
 ## Repair evaluation per configured reviewer
 
-Where the wisdom file holds a repair state, run `evaluate` per "Repair checkpoints" step 5 with
+Where the wisdom file holds a repair state, load `merge-gate-repair-checkpoints` and run `evaluate` per `merge-gate-repair-checkpoints` step 5 with
 `head` the fresh read's `headSha`, the recorded `events`, and one observation for this reviewer – its
 login as "Matching a configured login" collapsed it, that `head`, and `findings`: each unresolved
 thread not provider-settled with its anchor, and each finding of its latest changes-requested review
@@ -649,7 +649,7 @@ cause resolves, its counter reset, once its reviewer ran on a later head with no
     and is stated as what it is: it proves that a **commit** existed in that round, never that the
     commit addressed this finding, and one real commit satisfies it for every finding of the same
     round. It closes the "claim implemented, change nothing" path and nothing beyond it. Its two
-    heads are the `before` and `after` of "Repair checkpoints", whose attribution is what counts a
+    heads are the `before` and `after` of `merge-gate-repair-checkpoints`, whose attribution is what counts a
     repair attempt per finding from its own returned SHA. Without an
     observed head movement the finding is fail-closed exactly as `rejected` is, and the confirmation
     does **not** reach it: that question is about a finding the delegated run deliberately set

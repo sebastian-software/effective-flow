@@ -61,7 +61,7 @@ const condition11 = prose(
   slice(
     delegatedRun,
     '11. where the wisdom file records a quick-validated',
-    '#### The set-aside confirmation',
+    '```lazy-include\nmerge-gate-set-aside-confirmation',
     'delegated run',
   ),
 );
@@ -480,7 +480,7 @@ test('a missing iterate outcome is recorded fail-closed as a quick-validated rev
   includesAll(
     record,
     [
-      'where the `after` head of "Repair checkpoints" step 3 differs from its `before`, record `after` as the **quick-validated review-fix head**, with the detection\'s `baseCommit`.',
+      'where the `after` head of "Repair checkpoints" step 3 in `merge-gate-repair-checkpoints` differs from its `before`, record `after` as the **quick-validated review-fix head**, with the detection\'s `baseCommit`.',
       'The one exception is a dispatch whose final return – after any keyword-less resume, never a line-request answer – carries exactly one `Review-fix validation result:` line that parses as one compact JSON object with `mode` `full`, a non-empty `reason` string and a `head` of 40 hex characters equal to `after`.',
       'Every other return records `after`, and a parsed `quick` head other than `after` is recorded as well.',
       'A later round never removes the record;',

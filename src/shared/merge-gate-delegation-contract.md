@@ -184,8 +184,8 @@ url=<review URL>`. Below the delimiter stand the bodies themselves and nothing e
   `ABORT: unparseable language-context switch`;
 - the **authorized scope**, on its own line, as `Authorized scope: <JSON>`. This is mandatory in
   **every** delegation from this gate, though the envelope keeps it optional for other senders:
-  `build` receives the once-per-run scope record of "Repair checkpoints" in
-  `merge-gate-delegated-run` as `authorizedScope`, writes it with two freshly minted identifiers –
+  Before `build`, load `merge-gate-repair-checkpoints`. `build` receives its once-per-run scope
+  record as `authorizedScope`, writes it with two freshly minted identifiers –
   one for the free-text repair, one for the Phase-4 correction bucket – and returns them as
   `scopeIdentifiers`. With the per-item identifiers they are the whole minted key set the return's
   commit and scope-expansion entries are read against. No scope record, no delegation;
@@ -267,7 +267,7 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    instruction line and no file. The last two end the delegation here, as "What `build` refuses"
    states.
 2. **Record** that map in the wisdom file before anything is dispatched, with `scopeIdentifiers`
-   and the head before dispatch per "Repair checkpoints" in `merge-gate-delegated-run`.
+   and the head before dispatch per `merge-gate-repair-checkpoints`.
 3. **Validate.** Run `node <skill-root>/scripts/delegation-envelope.mjs validate` with the same `cwd`
    and the returned path and digest. It recomputes the digest first, so text added to or changed in
    the file after `build` fails here, then re-checks the structure against the snapshot. It never
@@ -360,8 +360,7 @@ identifier, below.
 
 **Returned commits and declared scope expansion.** A `DONE` and every `ABORT` but a Phase-0 refusal
 state the `Returned commits:` and `Scope expansion:` lines; read them only from the return's final
-text, and hand every entry of every such line, unfiltered, to `record` per "Repair checkpoints" in
-`merge-gate-delegated-run`, which applies this receiver rule:
+text, and hand every entry of every such line, unfiltered, to `record` per `merge-gate-repair-checkpoints`, which applies this receiver rule:
 
 - an entry under an identifier this run did not mint – `ci`, `validation`, a thread ID – is inert
   whatever its shape, and an identical repeat is idempotent;
@@ -369,12 +368,12 @@ text, and hand every entry of every such line, unfiltered, to `record` per "Repa
   attributed range makes the round `uncertain`, and no attempt is counted in it;
 - a commit no minted entry returns is foreign: `record` post-checks it like a returned one;
 - any `Scope expansion:` entry for a minted identifier – an item, the free-text repair or the
-  correction bucket – stops the run, failing closed, per "Repair checkpoints" step 4.
+  correction bucket – stops the run, failing closed, per "Repair stop" in `merge-gate-delegated-run`.
 
 A `BLOCKED-USER` return and a Phase-0 refusal – an `ABORT` naming `duplicated control line`,
 `manifest and body mismatch`, a reason starting `unparseable` or one starting `scope bind refused` –
 carry neither line and edited nothing, and the keyword is handled as below. A `BLOCKED-USER` return gets no `record` call: the
-delegation consuming its answer re-enters the same round, which "Repair checkpoints" records once,
+delegation consuming its answer re-enters the same round, which the loaded `merge-gate-repair-checkpoints` records once,
 on that delegation's return. A Phase-0 refusal gets `record` with `returned: []` and
 `scopeExpansion: []`, which counts nothing, or leaves the round `uncertain` with its foreign commits
 where the head moved anyway. On any other return a missing or unparseable line is never guessed. A
