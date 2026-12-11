@@ -158,12 +158,20 @@ snapshot, the digest recipe above and the site's attribution inputs; its result 
 
 - **`build`:** base attribution stays a targeted leaf run. In `validation-budget`, `phase5Tree` is
   the tree of the start snapshot, and a valid full run is an accepted top-level run.
+- **`fix`:** in Phase 4, `verificationTree` is the tree of the start snapshot. A valid full run
+  requires an accepted top-level run for every deferred entry, and deferred `DONE` stays
+  provisional. Bind each reserved slot's tree per Phase 4 of `fix`. Re-derive
+  commands within the assigned scope and reject a whole-suite command or combined gate containing
+  one when the site assigned targeted scope. Match the suite to the exact command and directory
+  retained before dispatch. Across entries and separate groups, bind at most one suite launch
+  to the reserved slot and start snapshot. Preserve the launch and accepted results on wake.
+  Keep overlapping or unconfirmed suite launches unstarted. Run remaining checks only through
+  independently established commands; report a coverage gap when a required check cannot run
+  without repeating the suite. A delegated fix hands this work to the top-level caller on its
+  `fix` record. The caller follows the same scope and slot rules and uses the
+  `code-validator` authority. Targeted reproduction and regression checks stay with their workers.
 - **`iterate` Phase 4:** under a `Deferred gate:` line the full gate runs only through
   `code-validator`; never start the project-wide quality gate directly.
-- **Delegated `fix` Phase 4:** the full gate runs only through the top-level caller on a
-  `fix` record. The caller re-derives the validator's full gate from project instructions and
-  CI at the bound tree and uses the `code-validator` authority. Targeted reproduction and
-  regression checks remain with their assigned workers.
 - **Conflict resolution** (`merge-gate`): send the line to the resolver and the validator. Hold the
   resolver's entries and merge them with the validator's for the tree the site's verification step
   verifies, so each round runs the gate once, before the review.

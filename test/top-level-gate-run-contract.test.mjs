@@ -439,7 +439,7 @@ test('fix corrects a failed replay and verifies the edited tree before completio
   );
   assert.match(
     correction,
-    /Re-verify after an incorporation edit as well, retaining the spent incorporation pass and all correction counts/,
+    /Keep the incorporation verification from step 3 and all correction counts/,
   );
   assert.match(
     correction,
