@@ -14,7 +14,9 @@ import {
   RemoteTrackerError,
   assertNoIssueCloseStateOverride,
   assertPublishable,
+  checksWaitCursor,
   checksWaitSettings,
+  checksWaitWindow,
   WAKE_RESULT_DIR,
   isWakeFingerprint,
   wakeResultPath,
@@ -1598,8 +1600,7 @@ const CHECKS_READ_TIMEOUT_MS = 60_000;
 // waits on every check, so the narrowing happens here, once, on a payload rather than on the
 // blocking. It resolves that criterion through `checksWaitSettings`, the same helper the watch uses
 // for its bound, so both commands stay derived from one settings object. It stays out of
-// `buildCommandPlan` on purpose: that builder answers `pr-checks-wait` with the watch, which is the
-// plan a caller previews and the only one carrying a caller-supplied bound.
+// `buildCommandPlan` on purpose: that builder answers `pr-checks-wait` with the watch.
 function buildChecksReadPlan(input, repository) {
   const { requiredOnly } = checksWaitSettings(input.payload ?? input);
   return mutationPlan(
@@ -2558,7 +2559,7 @@ function isNoRequiredChecksResponse(result, plan) {
   return (result.stderr ?? '').includes(NO_REQUIRED_CHECKS_STDERR);
 }
 
-async function runChecked(runner, plan, label) {
+async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
   const result = await runner(plan);
   if (result?.error?.code === 'ENOENT') {
     fail('CLI_MISSING', `${plan.executable} is not installed`, { executable: plan.executable });
@@ -2570,11 +2571,18 @@ async function runChecked(runner, plan, label) {
   // nothing downstream can observe it. Treating any other exit as a failure would turn a finished
   // watch over a red check into a COMMAND_FAILED and withhold the list the caller waited for; a
   // missing gh is already caught above and stays a CLI_MISSING.
-  if (label === 'pr-checks-watch') {
+  if (label === 'pr-checks-watch' && !slicedWait) {
     return isChecksWaitTimeout(result) ? { ...result, timedOut: true } : result;
   }
-  if (label === 'pr-checks-wait') {
-    if (isChecksWaitTimeout(result)) {
+  // A sliced watch can exit red when checks fail. A signal or spawn failure has no such meaning.
+  if (label === 'pr-checks-watch' && Number.isInteger(result?.status) && !result.error) {
+    return result;
+  }
+  if (label === 'pr-checks-wait' && (!slicedWait || Number.isInteger(result?.status))) {
+    if (slicedWait && result.status === CHECKS_PENDING_EXIT_CODE) {
+      return { ...result, status: 0, stdout: parsableJsonOrEmpty(result.stdout), pending: true };
+    }
+    if (!slicedWait && isChecksWaitTimeout(result)) {
       return { ...result, status: 0, stdout: parsableJsonOrEmpty(result.stdout), timedOut: true };
     }
     // A red check also makes `gh pr checks` exit non-zero, although it printed exactly the check
@@ -2637,6 +2645,7 @@ async function runChecked(runner, plan, label) {
         executable: plan.executable,
         args: redact(plan.args),
         status: result?.status,
+        ...(slicedWait && result?.signal ? { signal: result.signal } : {}),
         stderr: redact(result?.stderr ?? ''),
         ...(mayHaveApplied ? { mutationMayHaveSucceeded: true } : {}),
       },
@@ -4449,8 +4458,12 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         // that — the gate takes its criterion from a fresh `pr-status-read`, and the wait matters
         // through its blocking and its `timedOut` flag.
         complete:
-          !timedOut && checks.length > 0 && checks.every((check) => check.status === 'COMPLETED'),
+          !timedOut &&
+          metadata.resume !== true &&
+          checks.length > 0 &&
+          checks.every((check) => check.status === 'COMPLETED'),
         timedOut,
+        ...(metadata.resume === true ? { resume: true, cursor: metadata.cursor } : {}),
         ...(metadata.forcedKill === true ? { forcedKill: true } : {}),
         ...(noRequiredChecks ? { requiredChecksDefined: false } : {}),
         checksReported: Array.isArray(reported),
@@ -5768,8 +5781,8 @@ function waitDeadlineError() {
   return new RemoteTrackerError('WAIT_DEADLINE', 'pr-checks-wait deadline elapsed');
 }
 
-// One wrapper owns the probe and every later provider read. Record at launch so a partially read
-// snapshot or a timed-out subprocess remains visible without retaining any API response body.
+// Record bounded calls at launch so a partially read snapshot or a timed-out subprocess remains
+// visible without exposing response bodies in command evidence.
 function boundedWaitRunner(runner, deadline, now, state, deadlineError = waitDeadlineError) {
   return async (plan) => {
     const remaining = Math.floor(deadline - now());
@@ -5790,7 +5803,10 @@ function boundedWaitRunner(runner, deadline, now, state, deadlineError = waitDea
         ['SIGTERM', 'SIGKILL'].includes(result?.signal) &&
         now() >= deadline)
     ) {
-      throw deadlineError();
+      throw Object.assign(deadlineError(), {
+        waitCutoff: call.timeoutMs === remaining ? deadline : undefined,
+        waitResult: result,
+      });
     }
     // Let the reader classify HTTP, JSON and command failures before checking the clock again.
     // An operational error at the boundary must not be hidden by a simultaneously elapsed bound.
@@ -5798,14 +5814,14 @@ function boundedWaitRunner(runner, deadline, now, state, deadlineError = waitDea
   };
 }
 
-function forgejoChecksWaitResult(input, repository, state, snapshot, timedOut) {
+function checksWaitResult(input, repository, state, snapshot, outcome) {
   return {
     result: normalizeRemoteData(
       'pr-checks-wait',
       { checks: snapshot?.checksReported === true ? snapshot.checks : undefined },
       repository,
       input,
-      { timedOut, forcedKill: state.forcedKill },
+      { ...outcome, forcedKill: state.forcedKill },
     ),
     commands: state.commands,
   };
@@ -5821,7 +5837,7 @@ async function readForgejoWaitHead(input, repository, runner) {
 }
 
 async function executeForgejoChecksWait(input, repository, runner, options) {
-  const { deadline, now, settings, state } = options;
+  const { deadline, now, settings, state, boundOutcome, slicedWait } = options;
   const sleeper =
     options.sleeper ?? ((durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs)));
   let snapshot;
@@ -5836,12 +5852,16 @@ async function executeForgejoChecksWait(input, repository, runner, options) {
     }
     headSha = currentHead;
   };
-  const timeoutResult = () => forgejoChecksWaitResult(input, repository, state, snapshot, true);
+  const boundResult = (cutoff) =>
+    checksWaitResult(input, repository, state, snapshot, boundOutcome(cutoff));
   while (true) {
-    if (now() >= deadline) return timeoutResult();
+    if (now() >= deadline) return boundResult();
     try {
       const read = await readPullRequestStatus(input, repository, runner, { onHead: observeHead });
-      if (now() >= deadline) return timeoutResult();
+      if (now() >= deadline) {
+        if (slicedWait) snapshot = read.result;
+        return boundResult();
+      }
       snapshot = read.result;
       const checks = snapshot.checks;
       const complete =
@@ -5850,19 +5870,89 @@ async function executeForgejoChecksWait(input, repository, runner, options) {
         checks.every((check) => check.status === 'COMPLETED');
       if (complete) {
         observeHead(await readForgejoWaitHead(input, repository, runner));
-        if (now() >= deadline) return timeoutResult();
+        if (now() >= deadline) return boundResult();
         if (snapshot !== undefined) {
-          return forgejoChecksWaitResult(input, repository, state, snapshot, false);
+          return checksWaitResult(input, repository, state, snapshot, {});
         }
       }
     } catch (error) {
-      if (error?.code === 'WAIT_DEADLINE') return timeoutResult();
+      if (error?.code === 'WAIT_DEADLINE') return boundResult(error.waitCutoff);
       throw error;
     }
     const remaining = deadline - now();
-    if (remaining <= 0) return timeoutResult();
+    if (remaining <= 0) return boundResult();
     await sleeper(Math.min(settings.intervalSeconds * 1000, remaining));
   }
+}
+
+async function executeSlicedGithubChecksWait(input, repository, runner, options) {
+  const { deadline, now, settings, state, boundOutcome } = options;
+  const sleeper =
+    options.sleeper ?? ((durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs)));
+  const started = now();
+  // Leave part of this slice for the JSON read. The watch's earlier cutoff does not expire
+  // the slice or the overall wait.
+  const readReserve = Math.min(5000, Math.ceil(Math.max(0, deadline - started) / 5));
+  const watchDeadline = deadline - readReserve;
+  let watch;
+  if (now() < watchDeadline) {
+    const watchPlan = buildGithubCommandPlan(
+      'pr-checks-wait',
+      input,
+      repository,
+      Math.ceil(watchDeadline - started),
+    );
+    try {
+      watch = await runChecked(
+        boundedWaitRunner(runner, watchDeadline, now, state),
+        watchPlan,
+        'pr-checks-watch',
+        { slicedWait: true },
+      );
+    } catch (error) {
+      if (error?.code !== 'WAIT_DEADLINE') throw error;
+    }
+  }
+
+  const readPlan = buildChecksReadPlan(input, repository);
+  let read;
+  let cutoff;
+  let readCompleted = false;
+  try {
+    read = await runChecked(
+      boundedWaitRunner(runner, deadline, now, state),
+      readPlan,
+      'pr-checks-wait',
+      { slicedWait: true },
+    );
+    readCompleted = true;
+  } catch (error) {
+    if (error?.code !== 'WAIT_DEADLINE') throw error;
+    cutoff = error.waitCutoff;
+    if (isJsonArrayPayload(error.waitResult?.stdout)) read = error.waitResult;
+  }
+  const { raw } = read === undefined ? {} : parseCommandOutput(read, readPlan, 'pr-checks-wait');
+  const metadata = {
+    forcedKill: state.forcedKill,
+    requiredChecksDefined: read?.requiredChecksDefined,
+  };
+  const result = normalizeRemoteData('pr-checks-wait', raw, repository, input, metadata);
+  if (
+    watch !== undefined &&
+    watch.status !== CHECKS_PENDING_EXIT_CODE &&
+    readCompleted &&
+    read.pending !== true &&
+    result.complete &&
+    now() < deadline
+  ) {
+    return { result, commands: state.commands };
+  }
+
+  // If gh returns pending early, keep successive watch attempts at least one poll interval apart.
+  const delay = Math.min(deadline, started + settings.intervalSeconds * 1000) - now();
+  if (cutoff === undefined && delay > 0) await sleeper(delay);
+  Object.assign(result, boundOutcome(cutoff), { complete: false });
+  return { result, commands: state.commands };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -10087,7 +10177,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
     return await executePrWakeWaitCall(input, options);
   }
   try {
-    if (operation === 'pr-checks-wait') checksWaitSettings(input.payload ?? input);
+    const waitSettings =
+      operation === 'pr-checks-wait' ? checksWaitSettings(input.payload ?? input) : undefined;
     const runLocal = localOperation(operation, input, options);
     if (runLocal !== undefined) {
       if (input.cwd !== undefined) requireExistingDirectory(input.cwd);
@@ -10168,7 +10259,18 @@ export async function executeOperation(operation, input = {}, options = {}) {
     const wakeRunner = wakeSettings
       ? boundedWaitRunner(runner, wakeSettings.deadline, wakeSettings.now, wakeState)
       : runner;
-    const repository = await resolveRepositoryInput(input, wakeRunner);
+    const slicedWait = waitSettings?.sliceMs !== undefined;
+    const waitState = { commands: [], forcedKill: false };
+    const sliceNow = slicedWait ? waitClock(options.clock) : undefined;
+    const sliceStarted = sliceNow?.();
+    const window = slicedWait
+      ? checksWaitWindow(waitSettings, (options.wallClock ?? Date.now)())
+      : undefined;
+    const sliceDeadline = slicedWait ? sliceStarted + window.timeoutMs : undefined;
+    const sliceRunner = slicedWait
+      ? boundedWaitRunner(runner, sliceDeadline, sliceNow, waitState)
+      : undefined;
+    const repository = await resolveRepositoryInput(input, sliceRunner ?? wakeRunner);
     if (operation === 'repository-resolve') {
       return {
         ok: true,
@@ -10188,17 +10290,41 @@ export async function executeOperation(operation, input = {}, options = {}) {
             };
       return { ok: true, operation, provider: repository.provider, data: evidence, dryRun: false };
     }
-    const forgejoWait = operation === 'pr-checks-wait' && repository.provider === 'forgejo';
-    const waitSettings = forgejoWait ? checksWaitSettings(input.payload ?? input) : undefined;
-    if (forgejoWait && options.sleeper !== undefined && typeof options.sleeper !== 'function') {
+    const forgejoWait = waitSettings !== undefined && repository.provider === 'forgejo';
+    const boundedChecksWait = forgejoWait || slicedWait;
+    if (
+      boundedChecksWait &&
+      options.sleeper !== undefined &&
+      typeof options.sleeper !== 'function'
+    ) {
       fail('INVALID_PAYLOAD', 'pr-checks-wait requires a callable sleeper');
     }
-    const now = forgejoWait ? waitClock(options.clock) : undefined;
-    const deadline = forgejoWait ? now() + waitSettings.timeoutMs : undefined;
-    const waitState = { commands: [], forcedKill: false };
-    const probeRunner = forgejoWait
-      ? boundedWaitRunner(runner, deadline, now, waitState)
-      : wakeRunner;
+    const now = sliceNow ?? (forgejoWait ? waitClock(options.clock) : undefined);
+    const deadline = sliceDeadline ?? (forgejoWait ? now() + waitSettings.timeoutMs : undefined);
+    const cursor = slicedWait
+      ? checksWaitCursor(input, repository, waitSettings, window.deadlineMs)
+      : undefined;
+    const overallDeadline = slicedWait ? sliceStarted + window.remainingMs : undefined;
+    const boundOutcome = (cutoff) => {
+      if (!slicedWait || cutoff >= overallDeadline || now() >= overallDeadline) {
+        return { timedOut: true };
+      }
+      return { resume: true, cursor };
+    };
+    const probeRunner =
+      sliceRunner ??
+      (forgejoWait ? boundedWaitRunner(runner, deadline, now, waitState) : wakeRunner);
+    const finishChecksWait = (repository, conditionalWriteAvailable, cutoff) => ({
+      ok: true,
+      operation,
+      provider: repository.provider,
+      data: {
+        ...checksWaitResult(input, repository, waitState, undefined, boundOutcome(cutoff)),
+        conditionalWriteAvailable,
+      },
+      dryRun: false,
+    });
+    if (slicedWait && now() >= deadline) return finishChecksWait(repository, false);
     let probe;
     try {
       probe =
@@ -10224,18 +10350,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
           dryRun: false,
         };
       }
-      if (forgejoWait && error?.code === 'WAIT_DEADLINE') {
-        return {
-          ok: true,
-          operation,
-          provider: repository.provider,
-          data: {
-            ...forgejoChecksWaitResult(input, repository, waitState, undefined, true),
-            conditionalWriteAvailable: false,
-          },
-          dryRun: false,
-        };
-      }
+      if (boundedChecksWait && error?.code === 'WAIT_DEADLINE')
+        return finishChecksWait(repository, false, error.waitCutoff);
       throw error;
     }
     if (operation === 'probe') {
@@ -10255,18 +10371,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
       repository.provider === 'forgejo' && probe.login
         ? { ...repository, login: probe.login }
         : repository;
-    if (forgejoWait && now() >= deadline) {
-      return {
-        ok: true,
-        operation,
-        provider: activeRepository.provider,
-        data: {
-          ...forgejoChecksWaitResult(input, activeRepository, waitState, undefined, true),
-          conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
-        },
-        dryRun: false,
-      };
-    }
+    if (boundedChecksWait && now() >= deadline)
+      return finishChecksWait(activeRepository, probe.capabilities?.conditionalWrites === true);
     const capability = CAPABILITY_BY_OPERATION[operation];
     if (probe.capabilities?.[capability] === false) {
       fail('UNSUPPORTED_CAPABILITY', `${repository.provider} does not support ${operation}`, {
@@ -10439,21 +10545,25 @@ export async function executeOperation(operation, input = {}, options = {}) {
         dryRun: false,
       };
     }
-    if (operation === 'pr-checks-wait' && activeRepository.provider === 'forgejo') {
-      const observed = await executeForgejoChecksWait(input, activeRepository, probeRunner, {
+    if (boundedChecksWait) {
+      const waitOptions = {
         sleeper: options.sleeper,
         deadline,
         now,
         settings: waitSettings,
         state: waitState,
-      });
+        boundOutcome,
+        slicedWait,
+      };
+      const waited = forgejoWait
+        ? await executeForgejoChecksWait(input, activeRepository, probeRunner, waitOptions)
+        : await executeSlicedGithubChecksWait(input, activeRepository, runner, waitOptions);
       return {
         ok: true,
         operation,
         provider: activeRepository.provider,
         data: {
-          result: observed.result,
-          commands: observed.commands,
+          ...waited,
           conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
         },
         dryRun: false,
