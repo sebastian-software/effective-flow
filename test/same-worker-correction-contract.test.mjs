@@ -24,7 +24,7 @@ const flatFragment = flat(fragment);
 
 const CONSUMERS = Object.freeze({
   'tools/fix.md':
-    "every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation, Phase 5 correction, retry – is Quality-only through the routed Quality implementer",
+    "every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation and correction, retry – is Quality-only through the routed Quality implementer",
   'tools/refactor.md':
     "every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation, Phase 6 regression correction, retry – is Quality-only through the routed Quality implementer",
   'shared/build-delegated-run.md':
@@ -137,14 +137,10 @@ test('every continuation condition has its evidence and fails closed to a fresh 
     row('a permitted way to address a finished worker'),
     /address or handle was kept from its spawn result/,
   );
-  // Waiting rule: a top-level orchestrator may wait for the notification; a delegated one needs a
-  // blocking form.
-  const waiting = rows.find(([cell]) => cell.includes('can wait for the continued worker'))?.[0];
-  assert.match(waiting ?? '', /A top-level orchestrator may wait for its completion notification/);
-  assert.match(
-    waiting ?? '',
-    /a delegated orchestrator needs a blocking form and never ends its turn while a child is pending/,
-  );
+  // The continuation site uses the single wait table to choose the host and caller-position form.
+  const waiting = rows.find(([cell]) => cell.includes('child-result form'));
+  assert.match(waiting?.[0] ?? '', /child-result form in `shared\/waiting\.md`/);
+  assert.match(waiting?.[1] ?? '', /Orchestrator level plus the host mechanism's form/);
   assert.match(
     rows.find(([cell]) => cell.includes('dispatched natively'))?.[0] ?? '',
     /A T3 delegation-transport child starts fresh and cannot be continued\./,

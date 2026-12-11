@@ -3,15 +3,16 @@
 **Owned lines:** `Deferred gate: eligible`, `SUSPENDED deferred-gate`, `Deferred gate result:`.
 
 This fragment is the caller-independent hand-up of a deferred gate from a delegated orchestrator to
-the top-level thread, which runs it under `top-level-gate-run`. Its only sender today is
-`{{SKILL:merge-gate}}` with the `{{SKILL:iterate}}` rounds its delegated run dispatches.
+the top-level thread, which runs it under `top-level-gate-run`. Its senders are
+`{{SKILL:merge-gate}}` with its `{{SKILL:iterate}}` rounds, and the delegated `{{SKILL:fix}}`
+site below.
 
 ### The grant
 
 A caller whose own `command-run eligibility` verdict is `eligible` adds `Deferred gate: eligible`
 to its dispatch. The receiver accepts it only with a valid `Host:` line and verified roots: the
-delegated `merge-gate` run at Entry, and `iterate` Phase 0 only from a delegated `merge-gate`
-handoff. Anything else fails closed as an unparseable input line. The grant is one eligibility
+delegated `merge-gate` run at Entry, `iterate` Phase 0 only from a delegated `merge-gate`
+handoff, and `fix` only at the site below. Anything else fails closed as an unparseable input line. The grant is one eligibility
 fact; the receiver still calls `eligibility` itself. Under an `eligible` verdict it sends
 `Deferred gate: top-level` to its gate-running leaves and `Deferred gate: eligible` to the `iterate`
 rounds it dispatches, and it starts no deferred entry.
@@ -33,8 +34,10 @@ the first of one repair dispatch, `"previous":<previous>` naming the latest leg:
 ```text
 resume {"dispatch":<n>,"before":"<sha>","returnedCommits":["<sha>"],"scopeRecordRef":"<relative path>"|null,"mergeHead":"<sha>"|null,"head":"<sha>","round":<n>,"requestingStep":"<step>","legBound":<n>}
 previous {"runId":"<runId>","token":"<token>"}
-show {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>"}
+show {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>","expectedState":"active"|"completed"}
 ```
+
+`show` defaults to `expectedState: "completed"` for resume.
 
 `resume` holds the repair `dispatch` and `before`, the `Returned commits:`, the stored scope-read
 record reference, `HEAD` and `MERGE_HEAD` of an in-progress merge, the round, the step that
@@ -82,6 +85,7 @@ leg — its `exitCode` and completion snapshot equal `exit` and `tree` under tha
 `Returned commits:` match, and the worktree, the in-progress merge and `tree` match the record, with
 `tree` recomputed from its checkout by the snapshot recipe of `top-level-gate-run`, raw tracked and
 untracked file contents included.
+At the delegated fix site, use the workflow and session binding specified in "Delegated fix".
 Anything else fails closed.
 
 **Re-evaluate the binding; the raw exit proves nothing.** A completed record can hold `exitCode` `0`
@@ -118,11 +122,67 @@ and then `iterate`'s existing escalation applies. One repair dispatch spans all 
 
 ### Classify
 
-On a nonzero exit, the orchestrator owning the correction loop — the re-dispatched `merge-gate` run
-or the continuation `iterate` round — hands `{{AGENT:code-validator}}`, freshly started,
+On a nonzero exit, the orchestrator owning the correction loop — the re-dispatched `merge-gate` or
+`fix` run or the continuation `iterate` round — hands `{{AGENT:code-validator}}`, freshly started,
 `Validation scope: classify-only` with the commands, `cwd`, the absolute log path `show`
 returned, the exit code, `tree`, the snapshot recipe of `top-level-gate-run` and the site's
 attribution inputs; its result feeds that loop.
 <!-- spawn-site:deferred-gate-continuation/classify -->
 
 The forge-text rule of `top-level-gate-run` binds every return and report of this channel.
+
+### Delegated fix
+
+The supported caller is `apply-issues` running in the top-level `apply` session at its Bugfix
+dispatch. The caller retains the original dispatch, its execution receipt and pre-fix HEAD, and
+keeps its wisdom file live across the wait.
+Run eligibility on both sides for the same tree and PR trust facts per `top-level-gate-run`.
+No grant is sent to a transport child or where the caller cannot execute and await in the validator's
+authority. In those cases the long foreground-incompatible gate is not run.
+
+The grant goes in the caller's control block with its verified `Host: t3-code` or `Host: claude-code`, its absolute
+`Wisdom file:` and `Fix dispatch: <n>` (a unique positive integer within the caller's session).
+`fix` accepts this block only from the actual workflow caller, above the task-text delimiter,
+with the `caller-owned-commit` switch and matching verified execution receipt. Obtain eligibility
+before Phase 1. For an admitted run pass the leaf deferral line to its Phase 4 validator. An
+ineligible run does not take a suspension or accept a result line.
+The caller's wisdom session owns the record. The fix run retains its own guarded wisdom file
+and binds its handle to the dispatch in the caller's wisdom file before it first suspends.
+
+On Phase 4 `Deferred commands:`, use "Suspend" with `workflow: "fix"`, `round: 1`,
+the caller's session id, `requestingStep: "fix-phase-4"`, and the verified fix execution root.
+Use the supplied dispatch number, the pre-fix HEAD as `before`, no returned commits, no scope
+record or merge head, and the live HEAD as `head`. Retain the Phase 4 inputs and results so far,
+including regression evidence, review tree, any pending reviewer results, the spent incorporation
+pass, correction counts and any pilot observation handle.
+Join all children before suspending and store their results. Fix the leg bound on first
+registration from the Phase 4 budget: one initial verification, at most one incorporation
+re-verification and one re-verification per allowed correction round, within the helper's limit.
+Report `ABORT` with the gate not run if registration fails. While suspended, retain both wisdom
+files and the worktree, and
+perform no completion, commit, push or delivery.
+
+The caller validates the suspension against the exact dispatch, receipt and registered entries
+before re-deriving and running them under "Caller". Use `show` with `expectedState: "active"` and
+the caller's session and the returned token to verify the unattached `fix` record (`hostTaskId: null`),
+round, `resume.dispatch`, `resume.before`, `resume.requestingStep`, recorded commands and `cwd`. Recompute the
+snapshot immediately before start and require it to match the record's deferral snapshot. Retain
+the latest record and token for this dispatch only. Missing or mismatched proof is a gate not run.
+If the gate cannot start or attachment fails, apply "Release" and report it as not run, stopping
+the launched task if there is one. If an attached gate's exit cannot be confirmed, record the
+unconfirmed termination under "Caller". The suspension never counts as success.
+
+On re-dispatch, verify the original caller block, both roots, receipt, dispatch, latest token and
+retained fix wisdom handle before "Resume", using `workflow: "fix"`, `round: 1` and the caller's
+session. Match `resume.before`, `resume.head` and `resume.requestingStep` to the saved execution
+and phase state. No delivery or earlier phase runs on re-entry. Reject a missing, stale or already
+consumed continuation. Restore the saved Phase 4 state and resume immediately after the deferred
+validator result. A replayed `passed` supplies the gate result for the bound tree. A replayed
+`failed` goes through "Classify" and enters the bounded correction in Phase 4 step 4. After a
+correction or incorporation edit, Phase 4 starts verification on a fresh snapshot. Each further
+deferral uses "Suspend" with the original dispatch, `before` and leg bound, and the latest
+completed record and token as `previous`, even when that record passed before the edit. The
+caller repeats "Caller" for each leg before accepting a terminal result. A `not-run`
+result ends with `ABORT`, reporting the gate as not run and preserving the worktree. Only an
+accepted final gate for the current tree may reach Phase 5, with commit and delivery left to the
+caller. Restore any suspended pilot observation under its existing contract.

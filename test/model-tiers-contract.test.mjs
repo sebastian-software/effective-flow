@@ -414,8 +414,6 @@ const SPAWN_MENTION_ALLOWLIST = [
     '## Sparse subagent progress',
     'contract heading; starts no worker',
   ],
-  // The tool itself running as a delegated sub-agent.
-  ['tools/apply-issues.md', '**Dropping the gate:**', 'this run as a sub-agent of a caller'],
   [
     'shared/documentation-sync-contract.md',
     '**non-interactive delegation**',
@@ -496,11 +494,6 @@ const SPAWN_MENTION_ALLOWLIST = [
     'shared/delegation-mandate.md',
     'Only the workflow/tool orchestrator may start',
     'leaf rule, included into worker bodies',
-  ],
-  [
-    'shared/delegation-mandate.md',
-    'An orchestrator that itself runs as a sub-agent',
-    'pending-child rule, included into worker bodies',
   ],
   [
     'shared/delegation-mandate.md',
@@ -660,6 +653,11 @@ const SPAWN_MENTION_ALLOWLIST = [
     'shared/host-pr-watch.md',
     'The exceptions are a delegated `merge-gate` run',
     'host-identity rule for a transport-started orchestrator whose spawn is marked at its own site; starts nothing',
+  ],
+  [
+    'shared/waiting.md',
+    '| Wait kind ',
+    'wait table selects how to await a child admitted at a marked spawn site; starts nothing',
   ],
   [
     'shared/next-steps.md',

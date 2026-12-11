@@ -4890,6 +4890,7 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) 
   const gatedSites = new Set([
     'autopilot-issue-source/issue-classification',
     'build-delegated-run/nested-spawn-probe',
+    'deferred-gate-continuation/classify',
     'issue-buddy/nested-spawn-probe',
     'merge-gate-conflict-resolution/resolver',
     'merge-gate-conflict-resolution/review',

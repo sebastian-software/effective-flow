@@ -1,7 +1,7 @@
 ---
-description: "Takes any apply source (plan file, review report, tracker issue or review epic), classifies it via the shared apply-source detection and delegates to the responsible skill {{SKILL:apply-plan}}, {{SKILL:apply-review}} or {{SKILL:apply-issues}}. Pure routing layer with no implementation of its own."
+description: "Takes any apply source (plan file, review report, tracker issue or review epic), classifies it via the shared apply-source detection and routes to {{SKILL:apply-plan}}, {{SKILL:apply-review}} or {{SKILL:apply-issues}}. Pure routing layer with no implementation of its own."
 catalogHint: "Starts implementation from a finished source (plan, issue or review finding)."
-contextBudget: 561
+contextBudget: 564
 ---
 
 # Effective Flow Apply
@@ -14,14 +14,14 @@ matching implementation skill.
 ## Goal
 
 This skill takes a single argument (or none), determines the source type via the
-shared apply-source detection and delegates to the responsible skill:
+shared apply-source detection and routes to the responsible skill:
 
 - Plan file → `{{SKILL:apply-plan}}`
 - Review report (local) → `{{SKILL:apply-review}}`
 - Review epic / review finding issue (remote) → `{{SKILL:apply-review}}`
 - Container issue / free-form issue → `{{SKILL:apply-issues}}`
 
-The skill implements nothing itself; it only classifies and delegates. Implementation,
+The router classifies and routes. Implementation,
 validation, review, status/comment updates and commit preparation lie entirely with the
 target skill.
 
@@ -123,7 +123,7 @@ when: the resolved tracker target is `external`
      same target skill, continue normally. A list that mixes a forge reference with an
      external-target reference is likewise split by the user, never resolved heuristically.
 
-### Phase 2: Delegate to the responsible skill
+### Phase 2: Route to the responsible skill
 
 1. Give the user a short output:
    - detected source type
@@ -134,11 +134,14 @@ when: the resolved tracker target is `external`
 2. Start the responsible skill with the original argument:
    - `plan` → `{{SKILL:apply-plan}} <arg>`
    - `review-report` / `review-epic` / `review-finding` → `{{SKILL:apply-review}} <arg>`
-   - `container-issue` / `plain-issue` → `{{SKILL:apply-issues}} <arg>`
+   - `container-issue` / `plain-issue` → read and run `{{SKILL:apply-issues}} <arg>` in this
+     session as the issue workflow owner, with no adapter delegation. Preserve the actual caller
+     position and session mode; a top-level interactive invocation keeps both and runs the issue
+     approval gate.
 3. Pass as context that `{{SKILL:apply}}` has already classified the source, including
    the detected source type, resolved source handle and tracker target; retain that verified
    association with the returned outcome. After that, responsibility lies with the target skill.
-4. Every one of those three delegations carries the literal line `Next steps: suppressed` on its
+4. Every route carries the literal line `Next steps: suppressed` on its
    own line: the target skill emits no block of its own, and this run closes the report if control
    returns here.
 5. The target skill checks the basis itself against the "clarification gate" before it
@@ -164,4 +167,4 @@ when: the resolved tracker target is `external`
 - If the source type is unclear or ambiguous, ask instead of guessing.
 - Output paths relative to the project root.
 
-Apply keeps the existing overview through returning apply-issues/apply-review adapters; apply-plan transfers it to its target. Eligible cross-agent adapters use their own immediate-parent progress context under `shared/subagent-progress.md`; same-session adapters integrate directly. Never forward downstream headers or infer reporting support from an adapter name.
+Apply keeps the existing overview through returning apply-issues/apply-review adapters; apply-plan transfers it to its target. Eligible cross-agent adapters use their own immediate-parent progress context under `shared/subagent-progress.md`; the same-session issue adapter integrates directly. Never forward downstream headers or infer reporting support from an adapter name.

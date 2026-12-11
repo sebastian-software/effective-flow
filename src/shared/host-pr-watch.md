@@ -25,7 +25,7 @@ here: it never calls `watch_pull_request`, `unwatch_pull_request`, `link_pull_re
 
 ## T3 Code: wait, link and unwatch
 
-**The host owns every pull-request wait.** Never `sleep`, never run `gh … --watch`, never call `pr-checks-wait`, never poll, and never use Monitor or ScheduleWakeup to wait for a pull request. A wait suspends over the run's wait transport and ends the turn. A wake is no merge decision; the woken run decides from its own fresh reads. A delegated sub-agent never watches and starts no wake.
+**The host owns every pull-request wait.** Use the PR form in `shared/waiting.md`. Never `sleep`, never run `gh … --watch`, never call `pr-checks-wait`, never poll, and never use Monitor or ScheduleWakeup to wait for a pull request. A wait suspends over the run's wait transport and ends the turn. A wake is no merge decision; the woken run decides from its own fresh reads. A delegated sub-agent never watches and starts no wake.
 
 **Wait transport.** The owning top-level thread probes the watch with one `watch_pull_request`
 call, once per run, before the first wait decision, at the point each tool section below names. An
@@ -72,8 +72,13 @@ the router's helper rule, with `number`, `payload.baseline`, `payload.timeoutMin
 section names it and that path as `payload.resultPath`, using the host's maximum background timeout,
 which must exceed the helper's clamped timeout; it adds the task id after the start. The helper
 clamps the timeout to its own ceiling and writes its result to that file; never parse the command's
-output. Await it per driver: Claude, `t3_background_wait` on the task; Codex, end the turn, and T3's
-notification run resumes the thread. Only the owning thread starts or awaits the command.
+output. Only the owning thread starts or awaits the command, using its T3 long-command form in
+`waiting`.
+
+```lazy-include
+waiting
+when: the owning thread is about to start a background PR wake and needs its driver-specific await form
+```
 
 - A task completion or result file counts only when its wait id, path, PR number and baseline match
   the current, unconsumed wait record; ignore every other one, like a foreign wake.

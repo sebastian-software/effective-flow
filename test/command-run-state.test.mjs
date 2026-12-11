@@ -204,7 +204,7 @@ test('the command-run operations have closed key sets', () => {
         'current',
       ],
       release: ['cwd', 'sessionId', 'runId', 'token'],
-      show: ['cwd', 'sessionId', 'runId', 'token'],
+      show: ['cwd', 'sessionId', 'runId', 'token', 'expectedState'],
       list: ['cwd', 'sessionId'],
       prune: ['cwd', 'items'],
     },
@@ -752,11 +752,9 @@ function eligibility(input) {
   return executeOperation('command-run eligibility', input, { runner: () => {} });
 }
 
-// Invariant: the shipped table covers the three host x harness pairs, every row `unproven` except
-// the one named `qualified` (t3-code/claude/portable, by its recorded acceptance run), each with a
-// set authority; only the qualified row carries an acceptance entry, so the shipped CLI answers
-// `eligible` for that row and `ineligible` for every other.
-test('every shipped row is unproven but the qualified one and the CLI answers accordingly', async () => {
+// Invariant: all five shipped rows are qualified; the original acceptance evidence is retained,
+// and the other four promotions cite the maintainer decision rather than a recorded run.
+test('all shipped rows are qualified with their respective evidence and CLI eligibility', async () => {
   const keys = SHIPPED_TABLE.records.map((row) => `${row.host}/${row.harnessFamily}`);
   for (const candidate of ['t3-code/claude', 'claude-code/claude', 't3-code/codex']) {
     assert.ok(keys.includes(candidate), candidate);
@@ -765,23 +763,28 @@ test('every shipped row is unproven but the qualified one and the CLI answers ac
     SHIPPED_TABLE.records.some((row) => row.host === 'claude-code' && row.installKind === 'native'),
   );
   validateLongCheckHostQualification(SHIPPED_TABLE);
+  assert.equal(SHIPPED_TABLE.records.length, 5);
   for (const row of SHIPPED_TABLE.records) {
-    const qualified =
+    const original =
       row.host === 't3-code' && row.harnessFamily === 'claude' && row.installKind === 'portable';
-    assert.equal(row.outcome, qualified ? 'qualified' : 'unproven');
+    assert.equal(row.outcome, 'qualified');
     assert.equal(row.authority, 'same-sandbox-profile');
-    if (qualified) {
+    if (original) {
       assert.deepEqual(row.acceptance, {
         doc: 'docs/developer-guide/t3-acceptance-runs.md',
         anchor: 't3-code-claude-driver-portable-install',
         releasedVersion: '1.87.0',
       });
     } else {
-      assert.equal(row.acceptance, null);
+      assert.deepEqual(row.acceptance, {
+        doc: 'docs/adr/top-level-gate-runs.md',
+        anchor: 'promotion-by-maintainer-decision',
+        releasedVersion: '1.89.0',
+      });
     }
     const verdict = expectOk(await eligibility({ ...rowFacts(row), ...TOP_LEVEL }));
-    assert.equal(verdict.verdict, qualified ? 'eligible' : 'ineligible');
-    assert.equal(verdict.reason, qualified ? null : 'row-unproven');
+    assert.equal(verdict.verdict, 'eligible');
+    assert.equal(verdict.reason, null);
   }
 });
 
@@ -961,7 +964,20 @@ test('the CLI renders the command-run outcomes', async (t) => {
 const RESOLVES = () => true;
 
 function withRow(row) {
-  return { schemaVersion: 1, records: [{ ...SHIPPED_TABLE.records[0], ...row }] };
+  return {
+    schemaVersion: 1,
+    records: [
+      {
+        host: 't3-code',
+        harnessFamily: 'claude',
+        installKind: 'native',
+        outcome: 'unproven',
+        authority: 'same-sandbox-profile',
+        acceptance: null,
+        ...row,
+      },
+    ],
+  };
 }
 
 // Invariant: a row may be `qualified` only with a set authority and an acceptance entry whose doc
@@ -973,7 +989,7 @@ test('the qualification guard refuses a qualified row without resolvable accepta
     releasedVersion: '1.83.0',
   };
   const build = { resolveAcceptance: RESOLVES, currentVersion: '1.83.0' };
-  // The shipped table, against the current release: its qualified row was recorded on a released build.
+  // Shipped qualification entries cannot cite a version newer than the current release.
   const currentVersion = JSON.parse(
     readFileSync(new URL('../.release-please-manifest.json', import.meta.url), 'utf8'),
   )['.'];
@@ -995,7 +1011,7 @@ test('the qualification guard refuses a qualified row without resolvable accepta
     [withRow({ authority: 'anything' }), build, /authority/],
     [withRow({ acceptance: { ...acceptance, doc: '../README.md' } }), build, /below docs/],
     [
-      { schemaVersion: 1, records: [SHIPPED_TABLE.records[0], SHIPPED_TABLE.records[0]] },
+      { schemaVersion: 1, records: [...withRow({}).records, ...withRow({}).records] },
       build,
       /repeats/,
     ],
@@ -1090,18 +1106,12 @@ test('a candidate row admits only an opted-in acceptance run', async () => {
     assert.equal(verdict.verdict, 'eligible');
     assert.equal(verdict.reason, null);
   }
-  // The shipped CLI, against the real table: the opt-in changes no verdict. The qualified row
-  // stays eligible with reason `null`, every other row stays refused.
+  // The shipped CLI, against the real table: the opt-in changes no qualified verdict.
   for (const row of SHIPPED_TABLE.records) {
     for (const acceptanceRun of [true, false]) {
       const verdict = await cli({ ...rowFacts(row), ...TOP_LEVEL, acceptanceRun });
-      if (row === subjectRow) {
-        assert.equal(verdict.verdict, 'eligible');
-        assert.equal(verdict.reason, null);
-      } else {
-        assert.equal(verdict.verdict, 'ineligible');
-        assert.equal(verdict.reason, 'row-unproven');
-      }
+      assert.equal(verdict.verdict, 'eligible');
+      assert.equal(verdict.reason, null);
     }
   }
   // `acceptanceRun` is a closed boolean fact: anything else is refused, absent means `false`.
@@ -1347,6 +1357,23 @@ test('show returns a completed record to its owner only', async (t) => {
   assert.equal(notCompleted.expected, 'completed');
 });
 
+test('show can bind an unattached fix record before the caller starts its gate', async (t) => {
+  const root = fakeRoot(t);
+  const run = await register(root, { workflow: 'fix' });
+  const input = { ...own(run), expectedState: 'active' };
+  const shown = expectOk(await call('show', root, input));
+  assert.equal(shown.state, 'active');
+  assert.equal(shown.workflow, 'fix');
+  assert.equal(shown.hostTaskId, null);
+  assert.deepEqual(shown.snapshots.deferral, snap());
+  assert.ok(!JSON.stringify(shown).includes(run.token));
+  const foreign = expectOutcome(
+    await call('show', root, { ...input, token: 'f'.repeat(32) }),
+    'NOT_OWNER',
+  );
+  assert.equal(foreign.reason, 'token-mismatch');
+});
+
 // Invariant: the log path `register` and `show` return is anchored at the runtime root (`cwd`),
 // never at the execution root, so redirecting the gate output to it lands where `complete` caps
 // and `prune` removes it.
@@ -1442,7 +1469,7 @@ test('a pull-request site needs both trust facts', async () => {
     expectOk(
       await eligibility({ ...facts, forPr: false, prAuthorTrusted: null, headRepoIsBase: null }),
     ).reason,
-    'row-unproven',
+    null,
   );
   const { forPr, ...withoutForPr } = facts;
   assert.equal(forPr, true);
