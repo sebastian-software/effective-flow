@@ -146,6 +146,7 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'delegation-mandate-triviality-scope',
       'delegation-mandate-await-commands',
       'delegation-mandate-handoff-anchors',
+      'delegation-mandate-prescribed-waits',
       'generic-product-reviewer-tooling-assignment',
       'generic-product-reviewer-implementation-full-pass',
       'code-validator-conflict-commit-scope',

@@ -448,6 +448,16 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         }),
       ]),
     }),
+    // The delegated-orchestrator bullet points to the shared blocking-wait contract.
+    Object.freeze({
+      id: 'delegation-mandate-prescribed-waits',
+      edits: Object.freeze([
+        Object.freeze({
+          from: "- An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.\n",
+          to: '- A delegated orchestrator starts no background commands. It reads `shared/waiting.md` before using its delegated forms and **never ends its turn while a child is still pending**. The handoff that started it keeps the mechanics below.\n',
+        }),
+      ]),
+    }),
     // The generic-product reviewer accepts the `tooling` paths a pre-commit review assigns, and
     // its reduced-depth notice no longer calls them product code.
     Object.freeze({
