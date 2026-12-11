@@ -5,15 +5,15 @@ Owned gate-run records (`.effective-flow/command-runs/<RUN_ID>.json`, each with 
 record has ended. An `active` one may be an awaited gate or a leftover; age never decides, and
 `possiblyStale` only flags it. Cleanup never stops or kills a process.
 
-**Helper call shape.** Write every call of the four JSON helpers as exactly one simple command:
+**Helper call shape.** Write every call of the five JSON helpers as exactly one simple command:
 
 ```text
 node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'
 ```
 
-with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>`,
+with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>` or `effective-flow-state.mjs merge-gate run-record <operation>`,
 `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`, `config-resolve.mjs conflict-validation` or `config-resolve.mjs review-fix-validation`,
-`conflict-validation.mjs <operation>`, and `remote-tracker.mjs <operation>`, or `<operation> --apply` for a mutation.
+`conflict-validation.mjs <operation>`, `overview.mjs <operation>`, and `remote-tracker.mjs <operation>`, or `<operation> --apply` for a mutation.
 
 - Resolve `<skill-root>` from the currently loaded Effective Flow skill, in the form it was
   reached (a symlinked install path included, never resolved through `realpath`), and spell it out

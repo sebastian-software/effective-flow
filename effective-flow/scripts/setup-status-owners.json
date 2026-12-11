@@ -7,6 +7,7 @@
     "investigate",
     "plan",
     "open-plans",
+    "overview",
     "plan-issue",
     "triage",
     "issue-buddy",
@@ -1688,6 +1689,10 @@
       "reach": [
         {
           "tool": "apply",
+          "scope": "tools.apply-issues"
+        },
+        {
+          "tool": "apply",
           "scope": "tools.build"
         },
         {
@@ -1785,6 +1790,210 @@
         {
           "tool": "refactor",
           "scope": "tools.refactor"
+        },
+        {
+          "tool": "review",
+          "scope": "tools.review"
+        }
+      ]
+    },
+    {
+      "skill": "effective-delivery",
+      "consumer": "full-suite-limits",
+      "consumerKind": "shared",
+      "classification": "delegate",
+      "tools": [
+        "apply",
+        "autopilot",
+        "build",
+        "docs",
+        "fix",
+        "iterate",
+        "maintain",
+        "merge-gate",
+        "refactor",
+        "review"
+      ],
+      "reach": [
+        {
+          "tool": "apply",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "apply",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.apply-issues"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.apply-review"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "apply",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.autopilot"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "autopilot",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "build",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "build",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "build",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "docs",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "docs",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "fix",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "fix",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "fix",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "iterate",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "iterate",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.iterate"
+        },
+        {
+          "tool": "iterate",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "maintain",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "maintain",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "maintain",
+          "scope": "tools.maintain"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.build"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.docs"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.fix"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.iterate"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.merge-gate"
+        },
+        {
+          "tool": "merge-gate",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "refactor",
+          "scope": "agents.code-validator"
+        },
+        {
+          "tool": "refactor",
+          "scope": "agents.test-writer"
+        },
+        {
+          "tool": "refactor",
+          "scope": "tools.refactor"
+        },
+        {
+          "tool": "review",
+          "scope": "agents.code-validator"
         },
         {
           "tool": "review",
@@ -2603,6 +2812,7 @@
         "maintain",
         "merge-gate",
         "open-plans",
+        "overview",
         "plan",
         "plan-issue",
         "pr",
@@ -3313,6 +3523,10 @@
           "scope": "tools.open-plans"
         },
         {
+          "tool": "overview",
+          "scope": "tools.overview"
+        },
+        {
           "tool": "plan",
           "scope": "tools.commit"
         },
@@ -3482,6 +3696,7 @@
         "maintain",
         "merge-gate",
         "open-plans",
+        "overview",
         "plan",
         "plan-issue",
         "pr",
@@ -3763,6 +3978,10 @@
         {
           "tool": "open-plans",
           "scope": "tools.open-plans"
+        },
+        {
+          "tool": "overview",
+          "scope": "tools.overview"
         },
         {
           "tool": "plan",

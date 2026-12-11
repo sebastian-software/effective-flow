@@ -46,7 +46,7 @@ Whether an enumerated surface is genuinely stale is the owner's judgment, not a 
   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
   Model selection site: `documentation-sync-contract/marketing-writer` (`shared/model-selection.md`).
 
-Disjoint file sets may run in parallel. The `Doc categories` write boundary and its conditional
+Disjoint file sets may run in parallel with a batched `select` per "Executable model selection". The `Doc categories` write boundary and its conditional
 root-README follow-up-link rule apply unchanged.
 
 ### Verdict

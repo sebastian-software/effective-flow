@@ -79,7 +79,8 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
 8. **Reconcile, then verify independently**, in that order, through `effective-flow-code-validator` in
    the effective mode. Both handoffs use the run's `Capacity wait:` line. A `not executed (capacity)`
    check is read first and is neither a signature nor a failing verdict. If it still cannot start,
-   take the wait exit below. A reconciliation mismatch, a failing or unverified verification and
+   take the wait exit below. A check `not executed (time)` keeps its cause's handling per
+   `full-suite-limits`. A reconciliation mismatch, a failing or unverified verification and
    an environment signature remain `verification-failed`.
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `autopilot-delivery-conflict/verification` (`shared/model-selection.md`).

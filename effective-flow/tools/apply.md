@@ -9,14 +9,14 @@ matching implementation skill.
 ## Goal
 
 This skill takes a single argument (or none), determines the source type via the
-shared apply-source detection and delegates to the responsible skill:
+shared apply-source detection and routes to the responsible skill:
 
 - Plan file → `tools/apply-plan.md`
 - Review report (local) → `tools/apply-review.md`
 - Review epic / review finding issue (remote) → `tools/apply-review.md`
 - Container issue / free-form issue → `tools/apply-issues.md`
 
-The skill implements nothing itself; it only classifies and delegates. Implementation,
+The router classifies and routes. Implementation,
 validation, review, status/comment updates and commit preparation lie entirely with the
 target skill.
 
@@ -512,7 +512,7 @@ The complete external contract — connection discovery with its fail-closed rul
      same target skill, continue normally. A list that mixes a forge reference with an
      external-target reference is likewise split by the user, never resolved heuristically.
 
-### Phase 2: Delegate to the responsible skill
+### Phase 2: Route to the responsible skill
 
 1. Give the user a short output:
    - detected source type
@@ -523,11 +523,14 @@ The complete external contract — connection discovery with its fail-closed rul
 2. Start the responsible skill with the original argument:
    - `plan` → `tools/apply-plan.md <arg>`
    - `review-report` / `review-epic` / `review-finding` → `tools/apply-review.md <arg>`
-   - `container-issue` / `plain-issue` → `tools/apply-issues.md <arg>`
+   - `container-issue` / `plain-issue` → read and run `tools/apply-issues.md <arg>` in this
+     session as the issue workflow owner, with no adapter delegation. Preserve the actual caller
+     position and session mode; a top-level interactive invocation keeps both and runs the issue
+     approval gate.
 3. Pass as context that `effective-flow apply` has already classified the source, including
    the detected source type, resolved source handle and tracker target; retain that verified
    association with the returned outcome. After that, responsibility lies with the target skill.
-4. Every one of those three delegations carries the literal line `Next steps: suppressed` on its
+4. Every route carries the literal line `Next steps: suppressed` on its
    own line: the target skill emits no block of its own, and this run closes the report if control
    returns here.
 5. The target skill checks the basis itself against the "clarification gate" before it
@@ -553,4 +556,4 @@ The complete external contract — connection discovery with its fail-closed rul
 - If the source type is unclear or ambiguous, ask instead of guessing.
 - Output paths relative to the project root.
 
-Apply keeps the existing overview through returning apply-issues/apply-review adapters; apply-plan transfers it to its target. Eligible cross-agent adapters use their own immediate-parent progress context under `shared/subagent-progress.md`; same-session adapters integrate directly. Never forward downstream headers or infer reporting support from an adapter name.
+Apply keeps the existing overview through returning apply-issues/apply-review adapters; apply-plan transfers it to its target. Eligible cross-agent adapters use their own immediate-parent progress context under `shared/subagent-progress.md`; the same-session issue adapter integrates directly. Never forward downstream headers or infer reporting support from an adapter name.

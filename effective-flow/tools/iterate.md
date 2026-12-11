@@ -95,7 +95,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
 - Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently. For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load shared/t3-delegation-transport.md and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.
-- An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
+- A delegated orchestrator starts no background commands. It reads `shared/waiting.md` before using its delegated forms and **never ends its turn while a child is still pending**. The handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
 
 **Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.
@@ -209,6 +209,8 @@ review-in-flight guard; effective-flow autopilot reads the conflict keys for its
 | `mergeGate.botAccounts`           | comma list of logins                  | `(empty)` |
 | `mergeGate.noCiPolicy.bases`      | comma list of exact base branch names | unset     |
 | `mergeGate.noCiPolicy.unattended` | `true`, `false`                       | `false`   |
+
+A foreground bot wait uses the nine-minute cap in `waiting`. The T3 PR wait uses its host transport.
 
 A login containing brackets (`greptileai[bot]`) is a valid middle segment, because the encoding
 splits on `.` only.
@@ -720,13 +722,12 @@ what supersedes a standing verdict, so neither tool restates that rule.
 
 ### Wait for pending checks
 
-Use the helper's `pr-checks-wait` operation (capability key `pullRequestChecksWait`). It blocks
-inside the provider watch or deterministic helper poller until the checks are complete or the supplied timeout elapses and returns
-the normalized check list, not deduplicated and without timestamps; a timeout is a normalized timeout result, not an error. It is a read
-operation and needs an explicit timeout so it cannot hang a run indefinitely.
+Use the checks form in `shared/waiting.md` with `pr-checks-wait` (capability `pullRequestChecksWait`)
+and an explicit overall timeout. The helper blocks inside the provider watch or bounded poller and
+returns the normalized check list, not deduplicated and without timestamps. A returned `resume: true`
+with its cursor is the only repetition within one wait. Never loop around the status read.
 
-Never rebuild this wait as a prompt-driven poll loop around the status read: that spends a model
-turn per interval for no additional information. On a timeout, or on `UNSUPPORTED_CAPABILITY`,
+On `timedOut: true`, an unconfirmed wait, or `UNSUPPORTED_CAPABILITY`,
 report the still-pending checks and ask the user instead – **once per run**, not once per repeated
 wait, so a consumer that waits again later reports the pending checks and asks nothing.
 
@@ -1321,32 +1322,22 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
 
 ### Phase 1: Gather context
 
-- **PR mode:** Detect the host and CLI and check availability (see
-  "PR review comment integration"). Resolve the PR and read the review threads **fresh**. Read the
-  pull-request status through `pr-status-read` (capability key `pullRequestStatus`) at the **same
-  instant** as those threads, and carry its head SHA, `headCommittedAt`, `checksReported`, and
-  normalized `checks` array into Phase 1.5 — that phase observes every reviewer against exactly this
-  one read, so a status read taken at another instant would describe a state the pull request never
-  had. Both providers support it; on Forgejo it composes three `tea api` reads — the pull request,
-  its head commit's combined status, and that commit's committer date — which is one read for the
-  caller and reports every command it issued. It states no `mergeState` there and no `required` flag
-  per check, because Forgejo exposes neither. On `UNSUPPORTED_CAPABILITY` or a failed read, record
-  that the status is unavailable and
-  continue; Phase 1.5 states what that costs.
+- **PR mode:** Detect the host and CLI and identify the PR number per "PR review comment
+  integration". Read the PR and its review surfaces **fresh**:
+  `node <skill-root>/scripts/remote-tracker.mjs pr-round-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<resolved provider>","number":<PR number>,"parts":["pr-read","review-threads-read","pr-status-read","pr-reviews-read"]}'`
+  Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`.
+  This supplies the resolution's `pr-read`; omit that part when `pr-list` already resolved the PR.
+  Use the individual envelopes in `data.parts`. A snapshot outer error, or a failed PR or thread
+  read, ends PR mode under the loaded resolution and thread-read rules.
 
-  Read the **submitted reviews** at that same instant through `pr-reviews-read` (capability key
-  `prReviewsRead`), alongside the threads and the status. This is not optional detail: the shared
-  "Automatic reviewer state" is loaded by this workflow **and** by effective-flow merge-gate, each
-  evaluates it against its own fresh read, and its fallback signal now weighs a reviewer's submitted
-  reviews beside its comments, threads and thread replies. A run that read one surface fewer than the
-  gate would resolve a different state for the same reviewer on the same pull request — exactly the
-  drift that shared contract exists to prevent. It also closes the standalone case: an
-  `effective-flow iterate <PR>` invoked directly would otherwise be blind to a finding a reviewer stated
-  only in a review body. On `UNSUPPORTED_CAPABILITY` or a failed review read, record that the reviews
-  are unavailable, **report that this run sees no review bodies and no verdicts, and why**, and
-  continue with the surfaces that did read. Phase 1.5 then resolves every reviewer without that
-  surface, exactly as it does for any other absent evidence — never silently, because what is lost is
-  a finding nobody in this run can see.
+  Carry the status head SHA, `headCommittedAt`, `checksReported`, and normalized `checks` into
+  Phase 1.5. If the `pr-status-read` part (`pullRequestStatus`) is unsupported or failed, record
+  that status is unavailable and continue; Phase 1.5 states what that costs. The
+  `pr-reviews-read` part (`prReviewsRead`) supplies **submitted reviews** from the same instant,
+  alongside the threads and status, for "Automatic reviewer state" and review-body findings. On
+  `UNSUPPORTED_CAPABILITY` or a failed review read, record that the reviews are unavailable,
+  **report that this run sees no review bodies and no verdicts, and why**, and continue with the
+  surfaces that did read.
 
   Take the free-text instructions in as additional items.
   Fetch the PR head branch (update via fetch/pull without rebase or force). When the invocation
@@ -1417,7 +1408,7 @@ because classification is the thing being protected.
    run, whatever the answer leads to.
 
 If at least one configured automatic reviewer counts as running for the current head: Ask the user: **An automatic reviewer is still working on the current head. Wait for it, work with the notes that are already there, or stop?**
-- Wait -- Block once for mergeGate.botWaitMinutes and re-read; continue with the reviewer's notes if it finished by then, otherwise end the run with a report
+- Wait -- Wait once for up to nine minutes and re-read; continue with the reviewer's notes if it finished by then, otherwise end with a report
 - Proceed -- Classify the threads that are there now; notes arriving afterwards stay for a later run
 - Abort -- End the run without classifying, implementing, replying, or pushing
 
@@ -1426,15 +1417,15 @@ If at least one configured automatic reviewer counts as running for the current 
 - Proceed -- Classify the threads that are there now; notes arriving afterwards stay for a later run
 - Abort -- End the run without classifying, implementing, replying, or pushing
 
-5. **"Wait" is one bounded blocking wait, never a poll loop.** Block once for
-   `mergeGate.botWaitMinutes` — a single `sleep` of that span in the shell, or the harness's
-   equivalent single blocking wait — the same single-wait shape effective-flow merge-gate Phase 3 uses.
-   Then re-read the pull request, its review threads, and `pr-status-read` once per Phase 1, at one
-   instant as before, and observe the state again. If every reviewer has finished, continue into
+5. **"Wait" is one bounded blocking wait.** Use the capped bot form in `waiting`.
+   Then read the same instant again with Phase 1's per-part rules:
+   `node <skill-root>/scripts/remote-tracker.mjs pr-round-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<resolved provider>","number":<PR number>,"parts":["pr-read","review-threads-read","pr-status-read","pr-reviews-read"]}'`
+   Observe the state again. If every reviewer has finished, continue into
    Phase 2 with what they produced. If one is still running, end the run with a report naming it
-   instead of chaining a second wait or asking again. If the harness cannot block that long, block
-   for the longest single span it allows and re-read once; do not make up the difference with further
-   waits.
+   instead of chaining a second wait or asking again.
+
+**Load on demand:** Read `shared/waiting.md`, when Phase 1.5 step 5 needs the capped foreground bot wait outside the host-pr-watch path.
+
 6. **Fail closed when the question cannot be asked.** A run whose run state per Phase 0 step 10 is
    non-interactive — a `Run state: non-interactive` line, or a delimiter-invoked run that announced
    none; any other run without the line is gated — and that did not receive `Review guard: established` returns `ABORT: review still in flight`, naming the reviewers and the
@@ -1592,7 +1583,7 @@ set-aside confirmation clears. Paths alone decide, never a line count.
    message, leaving the changes in the working tree for step 3 and the orchestrator's commit in
    step 4. Beside `Commit: caller-owned` it carries the literal line `Validation: targeted`
    (`caller-owned-commit`), so the item runs targeted checks for its changed paths and no
-   full-suite run of any role: Phase 4 is the round's only full-suite run. Its `DONE` also lists
+   full-suite run of any role: Phase 4 is the round's full-suite point. Its `DONE` also lists
    the affected tests it ran, or states that none was identifiable. Its `delegation` value `<runId>/<n>` numbers this run's item delegations, an inline item
    included.
    Each delegation receives its analyzed owned paths and reports its actual
@@ -1647,15 +1638,15 @@ verifies the commit, and releases the lock. The orchestrator issues the call its
 absolute helper path `<skill-root>/scripts/effective-flow-state.mjs`, with `cwd` set to
 `RUNTIME_STATE_ROOT`; the helper applies the runtime-state guard itself.
 
-**Helper call shape.** Write every call of the four JSON helpers as exactly one simple command:
+**Helper call shape.** Write every call of the five JSON helpers as exactly one simple command:
 
 ```text
 node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'
 ```
 
-with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>`,
+with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>` or `effective-flow-state.mjs merge-gate run-record <operation>`,
 `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`, `config-resolve.mjs conflict-validation` or `config-resolve.mjs review-fix-validation`,
-`conflict-validation.mjs <operation>`, and `remote-tracker.mjs <operation>`, or `<operation> --apply` for a mutation.
+`conflict-validation.mjs <operation>`, `overview.mjs <operation>`, and `remote-tracker.mjs <operation>`, or `<operation> --apply` for a mutation.
 
 - Resolve `<skill-root>` from the currently loaded Effective Flow skill, in the form it was
   reached (a symlinked install path included, never resolved through `realpath`), and spell it out
@@ -1780,7 +1771,7 @@ carries the same owner and identity details as `lock acquire`.
 
 ### Phase 4: Validation
 
-This phase is the round's only full-suite run. Its mode is `full` unless Phase 0 honored a
+This phase is the round's full-suite point. Its mode is `full` unless Phase 0 honored a
 `Review-fix validation:` line, which effective-flow merge-gate never sends for a CI repair: a standalone
 run in local or PR mode and a CI repair therefore always validate `full`, reported with one reason
 line.
@@ -1788,6 +1779,8 @@ line.
 **Load on demand:** Read `shared/iterate-review-fix-validation.md`, when Phase 0 honored a `Review-fix validation:` line and Phase 4 is about to decide the round's effective validation mode.
 
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
+
+**Load on demand:** Read `shared/full-suite-limits.md`, when this phase starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`.
 
 1. Start `effective-flow-code-validator` with an explicit mode, its scope excluding every rejected item's
    paths. Under `full`, hand it `full`, or start the project-wide quality gate instead, as before. A
@@ -1803,7 +1796,8 @@ line.
 
 **Capacity first.** Adopt a returned `Capacity wait:` line before interpreting any verdict,
 even if the retry ran and passed or failed. Before steps 2 and 3, a check left `not executed (capacity)` follows that
-fragment and becomes no correction item. A round that ends waiting for capacity keeps its Phase 3
+fragment and becomes no correction item; so does a check `not executed (time)`, which keeps its
+cause's handling per `full-suite-limits`. A round that ends waiting for capacity keeps its Phase 3
 commits and pushes, replies, resolves and comments nothing. A resume on drift validates `full`.
 Before proceeding to Phase 5 on resume, re-establish the retained PR head, input and write
 authority. If any changed or cannot be verified, finish with a local report, not publication.
@@ -1813,18 +1807,22 @@ authority. If any changed or cannot be verified, finish with a local report, not
    never inline, and verify again per "Goal-driven completion control":
    limit the internal correction rounds and escalate to the user if the checks still fail
    afterwards. A correction item that cannot run or stays blocked leaves the failure reported.
-   Re-validation after a correction item belongs to this round and its mode decision.
+   Re-validation after a correction item belongs to this round and its mode decision; under
+   `full` it is targeted over the correction's paths and the failed checks by identity, with a
+   second full run only under the rerun rule of `full-suite-limits`, the first run's tree and the
+   `secondFullUsed` flag kept in the run's wisdom file.
 3. **Environment preflight.** When the validator, or the project-wide gate step 1 started
    directly, reports the suite stopped at the project's own environment preflight, both fragments
    below apply; step 1's gate is then a test-executing role, and no environment result becomes a
    correction item. In PR mode the round continues to Phase 5 with the redacted limitation in its
    report or summary comment. In local mode the run ends reporting the blocked prerequisite; the
    Phase 3 commits stay and nothing is pushed. A rule handed under step 5 of
-   `iterate-review-fix-validation` governs the signature classes it names instead.
+   `iterate-review-fix-validation` governs the signature classes it names instead. A suite
+   `not executed (time)` takes this same path, never rerun.
 
 **Load on demand:** Read `shared/validation-environment-unsupported.md`, when Phase 4's validator or project-wide gate reports the suite stopped at the project's own environment preflight, or a check reports version control unavailable.
 
-**Load on demand:** Read `shared/validation-environment-continuation.md`, when Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` and step 3 decides whether the round continues.
+**Load on demand:** Read `shared/validation-environment-continuation.md`, when Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or `not executed (time)` and step 3 decides whether the round continues.
 
 ### Phase 5: Delivery back (PR mode only)
 

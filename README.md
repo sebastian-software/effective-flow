@@ -30,6 +30,9 @@ and one verdict label; it closes nothing. See the [Triage guide](docs/user-guide
 `backlog-audit` checks every open issue and open plan against one goal you name, marks drift and the
 minimal path to that goal, and, after your confirmation, maintains one goal epic; it deletes and closes
 nothing. See the [Backlog Audit guide](docs/user-guide/tools-understand.md#effective-flow-backlog-audit).
+`overview` shows where a plan, concept, issue, pull request, goal or the whole project stands as one short
+compact card, with the most likely best next step and the fact behind it; it is read-only and never runs
+the step it recommends.
 `/effective-flow retro` reviews the current visible conversation, one supplied transcript export, or,
 when the running host supports it and an exact identity plus granted account/project scope are available,
 one native historical session, then returns a small, evidence-backed set of improvements to the environment

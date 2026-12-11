@@ -78,7 +78,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
 - Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently. For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load shared/t3-delegation-transport.md and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.
-- An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
+- A delegated orchestrator starts no background commands. It reads `shared/waiting.md` before using its delegated forms and **never ends its turn while a child is still pending**. The handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
 
 **Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.
@@ -781,7 +781,7 @@ This phase consists of three sub-steps. Goal: maximize parallelism without break
 
 #### Phase 4.1: Pre-analysis (in parallel per finding)
 
-Start a pre-analysis sub-agent in parallel for **each implementable finding**. These sub-agents implement nothing and change no files — they only analyze.
+Start a read-only pre-analysis sub-agent in parallel for **each implementable finding**, with a batched `select` per "Executable model selection".
 Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
 Model selection site: `apply-review/finding-pre-analysis` (`shared/model-selection.md`).
 
@@ -832,7 +832,7 @@ Example (across actions) with five findings over multiple actions:
 
 #### Phase 4.3: Parallel delegation
 
-1. Start a delegation sub-agent for each **overlap component** from Phase 4.2. All components run in parallel (by construction they share no file); within a sub-agent its findings are worked through **sequentially** in component order — even if the component contains findings of multiple action groups.
+1. Start a delegation sub-agent for each **overlap component** from Phase 4.2 in parallel with a batched `select` per "Executable model selection". Each sub-agent works through its findings **sequentially** in component order, including across action groups.
    Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
    Model selection site: `apply-review/component-delegation` (`shared/model-selection.md`).
    - With commit strategy `Individually with worktrees`: create the worktree and its separate
@@ -995,8 +995,13 @@ Ask the user: **How should this stash be handled?**
 
 ### Phase 7: Final validation
 
+**Load on demand:** Read `shared/full-suite-limits.md`, when this phase starts a full suite, decides a second full run, or reads a check `not executed (time)`.
+
 1. Observe `applyReview.finalValidation`:
-   - `full`: the current project-wide quality gate.
+   - `full`: the current project-wide quality gate, run once on the complete candidate as its
+     full-suite point; later repairs re-check targeted over their paths, with a second full run
+     only under the rerun rule of `full-suite-limits`, that run's tree and the `secondFullUsed`
+     flag kept in the wisdom file.
    - `changedScope`: use only existing fast or scope-aware checks if the project offers them; do not invent your own tool arguments. If no such check exists, run a one-time standard check and do not start a global fix loop.
    - `off`: explicitly skip final validation, create no validation-fix commit and name the residual risk in the summary.
 2. If `off` is active: after a short message go to Phase 8.
@@ -1006,7 +1011,7 @@ Ask the user: **How should this stash be handled?**
    - fix all errors and warnings, even if they do not stem directly from the findings of this run. The final validation is a project-wide quality gate, not merely a finding-scope check.
    - With `changedScope`: fix only errors that clearly arose from this run in the changed scope or the one-time standard check; if the assignment is unclear, inform the user instead of broadly implementing unrelated fixes.
    - log in the wisdom file which files were changed by final validation fixes and whether they belong directly to findings or are unrelated validation fixes.
-   - run the checks again
+   - run the checks again, under `full` targeted per step 1
    - with `full`: fix and re-check per "Goal-driven completion control"; limit the internal correction rounds and escalate to the user if the checks still fail afterwards, instead of repeating without limit
    - with `changedScope`: repeat only if the affected check is scope-aware or fast enough; otherwise document the result and ask the user on unclear residual errors
 6. If the commit strategy "Individually" was chosen in Phase 2 and fixes were necessary:

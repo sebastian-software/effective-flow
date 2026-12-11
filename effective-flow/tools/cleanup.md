@@ -241,15 +241,15 @@ facts must then hold fresh before the ordinary removal.
 
 ### Helper operations
 
-**Helper call shape.** Write every call of the four JSON helpers as exactly one simple command:
+**Helper call shape.** Write every call of the five JSON helpers as exactly one simple command:
 
 ```text
 node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'
 ```
 
-with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>`,
+with exactly this `<argv>` per helper: `effective-flow-state.mjs <group> <operation>` or `effective-flow-state.mjs merge-gate run-record <operation>`,
 `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`, `config-resolve.mjs conflict-validation` or `config-resolve.mjs review-fix-validation`,
-`conflict-validation.mjs <operation>`, and `remote-tracker.mjs <operation>`, or `<operation> --apply` for a mutation.
+`conflict-validation.mjs <operation>`, `overview.mjs <operation>`, and `remote-tracker.mjs <operation>`, or `<operation> --apply` for a mutation.
 
 - Resolve `<skill-root>` from the currently loaded Effective Flow skill, in the form it was
   reached (a symlinked install path included, never resolved through `realpath`), and spell it out
@@ -527,7 +527,8 @@ If the project has an `AGENTS.md`, read it before cleaning up and follow its gui
   `config.json` exception remains governed by the legacy classes below. The only current
   runtime-state deletions allowed are the lifecycle record of a successfully reconciled
   `cleanup apply` claim, a confirmed stale diff baseline, a confirmed merge-gate presence
-  marker removed by `presence prune`, a confirmed autopilot run ledger removed by
+  marker removed by `presence prune`, a confirmed merge-gate report record removed by
+  `merge-gate run-record prune`, a confirmed autopilot run ledger removed by
   `ledger-prune`, a confirmed planning claim removed by `planning-claim prune`, a confirmed
   Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by
   `trusted-prune`, a confirmed finished triage report removed by `report-prune`, a confirmed ended
@@ -670,6 +671,10 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    `node <skill-root>/scripts/effective-flow-state.mjs presence list <<< '{"cwd":"<RUNTIME_STATE_ROOT>"}'`.
    A marker with `wisdomFile: "absent"` is a removal candidate; any other is kept as possibly
    suspended (`present`) or unverifiable (`unreadable`).
+   **Merge-gate report records:** call
+   `node <skill-root>/scripts/effective-flow-state.mjs merge-gate run-record prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>"}'`
+   for a read-only preview. List each returned session ID separately in the dry run and report
+   truncation. Keep the corresponding `result.items` with their digests for the confirmation.
    **Autopilot ledgers:** when `.effective-flow/autopilot/` exists, inventory them as
    `cleanup-autopilot-ledgers` defines.
    **Planning claims:** call
@@ -816,7 +821,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    every merge-gate branch, remains. Cleanup never runs `git worktree prune` or `git branch -D`.
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
-9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
+9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
    action set a no-op, but continue to Phase 6 so the mandatory retained-worktree report is
    still produced.
 
@@ -847,6 +852,10 @@ If there is at least one `branch:` item: Ask the user: **Delete the local branch
 If there is at least one presence-marker removal candidate: Ask the user: **Remove the merge-gate presence markers listed in the dry run, whose runs left no wisdom file?**
 - Remove all listed -- Remove every listed marker whose wisdom file is still absent
 - Keep all -- Remove no marker; each stays for a later cleanup run
+
+If the dry run lists a merge-gate report record: Ask the user: **Remove the listed merge-gate report records whose runs left no wisdom file?**
+- Remove all listed -- Remove each listed record whose digest still matches and whose wisdom file is still absent
+- Keep all -- Keep each listed record
 
 If there is at least one stale diff baseline: Ask the user: **Discard the stale diff baselines listed in the dry run now? Removal is physical and irreversible.**
 - Remove all listed -- Discard every listed diff-baseline directory
@@ -883,6 +892,9 @@ Execute per class:
   `node <skill-root>/scripts/effective-flow-state.mjs presence prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","sessionIds":["<SESSION_ID>"]}'`.
   It re-checks each wisdom file and removes a marker only while that file is absent (`removed`);
   `possibly-suspended`, `missing`, `not-regular`, `wisdom-unreadable` and `changed` markers stay.
+- **Merge-gate report records:** after confirmation, pass the exact listed `items` of the preview
+  back to `merge-gate run-record prune` with `cwd`. Report each outcome. The helper removes only a
+  matching record whose wisdom file remains absent.
 - **Autopilot ledgers:** confirm and prune as `cleanup-autopilot-ledgers` defines.
 - **Triage reports:** confirm and prune as `cleanup-triage-reports` defines.
 - **Pass records and planning claims:** For portable cleanup, load shared/issue-buddy-flat-planning.md and follow its guarded stale-findings prune contract; preserve every survivor whose ownership or inactive-process proof is incomplete. ask "Claim" above once per listed item, never for all at
@@ -1016,11 +1028,12 @@ report that found neither matches no row.
   unselected simultaneous legacy directory.
 - Preserve the active `.effective-flow/` directory and all unrelated runtime state. Mutate below
   it only for the explicitly confirmed carry-over copies, migration and `cleanup apply` above, a
-  confirmed stale diff-baseline discard, a confirmed `presence prune`, or a confirmed
+  confirmed stale diff-baseline discard, a confirmed `presence prune`, a confirmed `merge-gate run-record prune`, or a confirmed
   `ledger-prune`, a confirmed `planning-claim prune`, `pass-prune`, `trusted-prune`,
   `report-prune`, `command-run prune` or `pr-wake prune`, always
   through runtime-state safety, or a confirmed `abandon-reservation` or `abandon-observation`,
-  which guard themselves. Remove a presence marker only through `presence prune`. Remove an
+  which guard themselves. Remove a presence marker only through `presence prune`. Remove a merge-gate
+  report record only through `merge-gate run-record prune`. Remove an
   autopilot ledger only through `ledger-prune`. Remove a planning claim only through
   `planning-claim prune`, a pass record only through `pass-prune` (never `pass-close`) and
   trusted text only through `trusted-prune`. Close a pilot reservation only through

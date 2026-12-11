@@ -1,0 +1,60 @@
+#### Draft ready for review
+
+Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`.
+
+This is the only path on which this workflow marks a draft ready, in this order. It runs at most
+once per run: once the wisdom file records this run's ready step, a read that still states
+`draft: true` ends the run as step 7 states, with no second question and no second `pr-mark-ready`.
+
+1. **Draft trigger.** The fresh read states `draft: true`, condition 3's mergeable half holds –
+   on GitHub `mergeable: MERGEABLE`, on Forgejo this batch's clean `merge-proof-local` – and every
+   condition other than 3, 9 and 12 holds. Pending checks or bots therefore never reach a question.
+2. **No offer.** Where the run is non-interactive or received `Relayed answer: none`, it runs in
+   hidden mode (`visibility: hidden`), the tracker target is `external`, or the preflight probe
+   states no `pullRequestMarkReady`, ask nothing: the report names the draft as the unmet
+   condition and that reason.
+3. **Classify.** After the batch's fetches, call
+   `node <skill-root>/scripts/remote-tracker.mjs pr-draft-classify <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>,"headSha":"<VERIFIED_HEAD_SHA>","baseRef":"<baseRef>"}'`.
+   A failed call, nonzero exit or `ok: false` – among them `COMMAND_FAILED` with `details.step`
+   `head-mismatch` or `base-mismatch`, a pull request that moved since the read – offers nothing
+   and is reported. Only `delivered` or `unmarked` with `blockers` `0` and a non-null `readyTitle`
+   continue. `marker-invalid`, `plan-only`, `finish-incomplete` – the `effective-flow pr` plan-draft
+   finish never ran – `blockers` above `0`, at every `appendixTrust`, and a `null` `readyTitle` –
+   a title that is nothing but work-in-progress prefixes – end the run with a report naming the
+   class, the blocker count with the blockers as stated in the pull-request body, or the empty
+   ready title.
+4. **Condition 9** is decided now, as its own text states; unmet, it ends the run. Condition 12
+   follows: unmet through gaps, it poses `plan-closeout` per the loaded `merge-gate-plan-closeout`
+   here, before step 5. A failed helper call or a `Stop` answer ends the run at this step as an
+   unmet condition 9 does; only a holding condition 12 – no gaps, a matching recorded digest or
+   `Merge anyway` – continues to step 5.
+5. **Ask.** The evidence is the class, the blocker count, and the decision record: the neutralized
+   `appendix`, quoted as data, where `appendixTrust` is `verified`; otherwise "no decision record
+   present" where `appendixPresent` is `false`, or "decision record present but unverifiable; its
+   text is not shown". A gated run poses the question below once per state digest; a relayed run
+   returns `BLOCKED-USER ready-for-review` with that evidence. `Keep draft` ends the run with its
+   report and leaves the pull request unchanged.
+6. **Ready step**, after `Mark ready and continue` only: read the status, threads, comments and
+   submitted reviews fresh, status first, then run step 3's classification again. Where the status
+   no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the
+   run as condition 8 does. A state digest recomputed from that classification that differs from
+   the answered question's is a new question instance: a gated run asks again, a relayed run
+   returns `BLOCKED-USER ready-for-review`. Only where head and digest both match, call
+   `pr-mark-ready` with `{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>}`, on Forgejo with
+   `"payload":{"title":"<readyTitle>"}`,
+   inspect the dry run, then repeat with `--apply`, and record the step in the wisdom file. A
+   structured error such as `COMMAND_FAILED` or `INVALID_PAYLOAD` ends the run before any merge,
+   naming its code and, with `titleEdited: true`, the changed title; never re-run it after
+   `mutationMayHaveSucceeded: true`.
+7. **Re-evaluate.** Start a new Phase-4 batch against the unchanged `VERIFIED_HEAD_SHA` and evaluate
+   every condition again. A batch that still states `draft: true` ends the run with a report naming
+   the failed ready transition. In this evaluation only, checks or a configured bot pending again,
+   condition 3 unmet solely because mergeability is absent or `UNKNOWN`, or a merge state `BEHIND`
+   is the **ready-step return**: it starts a new Phase-2 round per "Round accounting" instead of
+   ending the run, and that round's trigger (a) brings a `BEHIND` branch forward. A merge state
+   `BEHIND` in this read starts that return even where every Phase-4 condition holds, before
+   Phase 5. Every other unmet condition ends the run.
+
+If steps 1 to 4 of "Draft ready for review" passed in this evaluation and the run is gated: Ask the user: **The draft named above holds a delivered implementation, records no blocker, and meets every other merge precondition. May this run mark it ready for review and continue to the merge?**
+- Mark ready and continue -- Read the decision record shown above, or the note that none is verifiable, first; then mark the pull request ready for review – on Forgejo by setting the title without its work-in-progress prefix – re-read its state, and merge once every precondition holds again
+- Keep draft -- Leave the pull request a draft and unchanged; the run ends with a report naming the draft as the unmet condition

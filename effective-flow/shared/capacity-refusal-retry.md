@@ -32,12 +32,15 @@ every `'` inside the JSON spelled `'\''`.
 
 1. Count attempts from 1, the refused launch, and keep the first refusal's time.
 2. After `n` refused attempts wait 1, 2, 5, then 10 minutes, each capped to end one second before
-   the deadline and at the host's documented longest safe wait. Start no attempt with budget `0`,
+   the deadline and at the safe foreground limit from `waiting`. Start no attempt with budget `0`,
    at or after the deadline, after cancellation, or where the host offers no safe way to wait.
    `schedule` with `{budgetMinutes, attempts, deadline, firstRefusalAt, hostMaxWaitSeconds,
 cancelled}` returns the same decision for a launcher that holds the skill root.
    In live use pass `hostMaxWaitSeconds: 0` for an unproven wait capability, and `null` only
    for a documented safe wait with no shorter limit. Do not schedule while cancellation is unknown.
+
+**Load on demand:** Read `shared/waiting.md`, when a capacity refusal requires a foreground backoff before redispatch.
+
 3. Immediately before redispatch, recheck that the deadline has not elapsed, cancellation is
    ruled out, and the original context is intact. Retry exactly the refused command, in its original
    working directory, environment and execution root, with nothing changed and nothing else rerun.

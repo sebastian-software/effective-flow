@@ -108,8 +108,9 @@ value or default as the pre-selection:
 - `mergeGate.requireAllChecks`: `true` (default) requires **every** check to be green; `false` falls
   back to the checks the forge itself marks as required — useful for a project with a permanently
   red optional check.
-- `mergeGate.checkWaitMinutes`, `mergeGate.botWaitMinutes`: how long a single wait for the checks or
-  for an automatic reviewer may take before the run reports instead of waiting longer.
+- `mergeGate.checkWaitMinutes`: the overall deadline for a check wait.
+- `mergeGate.botWaitMinutes`: the reviewer wait budget. A single foreground bot wait is capped at
+  nine minutes by `waiting`. The T3 host-owned PR wait follows `host-pr-watch`.
 - `mergeGate.maxRounds`: how many repair rounds one run may spend in total before it ends with a
   report instead of a merge.
 - `mergeGate.bots`: the logins of the automatic reviewers this project expects (e.g.

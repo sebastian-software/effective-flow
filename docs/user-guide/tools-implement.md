@@ -228,6 +228,13 @@ the packet from the Fast measurement. Setup and baseline start are described und
 diagnosis validation, minimal fix, regression test, validation, and completion – leaner
 than `build`, since by default no dedicated planning phase is prepended.
 
+**Validation budget:** Reproduction, regression-test confirmation, and checks after review
+corrections use targeted tests. Phase 4 verification is the scheduled full-suite check. A
+second full-suite run is reserved for a missing verification result or changes to the
+project's CI, build, or test configuration that require broader coverage. An environment
+failure or timeout rules out a second run. A caller that requests `Validation: targeted`
+uses targeted checks throughout.
+
 **Fast field pilot:** `fix` takes part in the opt-in Quality/Fast pilot and follows the `build` pilot
 rules for its initial implementation packets. They are classified once phase 3 has prepared its
 working location and, when phase 2 specified a failing test, only after that test fails as

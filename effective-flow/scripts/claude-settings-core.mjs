@@ -4,7 +4,7 @@
 // neither of those imports the other. This module reads only and imports no script but the
 // dependency-free `runtime-file-primitives.mjs`.
 //
-// One rule shape per allowlisted operation of six JSON helpers (see RULE_ENTRIES):
+// One rule shape per allowlisted operation of seven JSON helpers (see RULE_ENTRIES):
 //
 //   Bash(node <skillRoot>/scripts/effective-flow-state.mjs <group> <operation> *)
 //   Bash(node <skillRoot>/scripts/config-resolve.mjs <operation> *)
@@ -12,6 +12,7 @@
 //   Bash(node <skillRoot>/scripts/conflict-validation.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/tool-name-suggest.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/structure-gate.mjs <operation> *)
+//   Bash(node <skillRoot>/scripts/overview.mjs <operation> *)
 //
 // `<skillRoot>` is the loaded skill's directory in its symlinked install form. The trailing `*`
 // admits the here-string; each helper itself rejects any argv beyond its operation tokens, and
@@ -30,9 +31,10 @@ export const REMOTE_TRACKER_RELATIVE_PATH = 'scripts/remote-tracker.mjs';
 export const CONFLICT_VALIDATION_RELATIVE_PATH = 'scripts/conflict-validation.mjs';
 export const TOOL_NAME_SUGGEST_RELATIVE_PATH = 'scripts/tool-name-suggest.mjs';
 export const STRUCTURE_GATE_RELATIVE_PATH = 'scripts/structure-gate.mjs';
+export const OVERVIEW_RELATIVE_PATH = 'scripts/overview.mjs';
 export const SETTINGS_RELATIVE_PATH = '.claude/settings.local.json';
 
-// The six helpers an allow rule may name, by script name.
+// The seven helpers an allow rule may name, by script name.
 export const RULE_SCRIPTS = Object.freeze({
   'effective-flow-state': HELPER_RELATIVE_PATH,
   'config-resolve': CONFIG_RESOLVE_RELATIVE_PATH,
@@ -40,6 +42,7 @@ export const RULE_SCRIPTS = Object.freeze({
   'conflict-validation': CONFLICT_VALIDATION_RELATIVE_PATH,
   'tool-name-suggest': TOOL_NAME_SUGGEST_RELATIVE_PATH,
   'structure-gate': STRUCTURE_GATE_RELATIVE_PATH,
+  overview: OVERVIEW_RELATIVE_PATH,
 });
 export const RULE_SCRIPT_NAMES = Object.freeze(Object.keys(RULE_SCRIPTS));
 
@@ -111,6 +114,12 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'presence refresh',
   'presence list',
   'presence release',
+  // Run reports are private and separate from gate decisions. Append and delete act only on their
+  // session's token-owned record (first append creates it no-clobber); read and render only read.
+  'merge-gate run-record append',
+  'merge-gate run-record read',
+  'merge-gate run-record delete',
+  'merge-gate render-report',
   // The per-issue planning claims: `planning-claim key` only computes the claim key, `acquire`
   // creates one claim record (at most MAX_CLAIM_BYTES) no-clobber below
   // `.effective-flow/planning-claims/` and never replaces another run's claim, `release` removes
@@ -149,6 +158,7 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'worktree remove',
   'cleanup apply',
   'presence prune',
+  'merge-gate run-record prune',
   'planning-claim prune',
   'command-run prune',
   'pr-wake prune',
@@ -183,6 +193,16 @@ export const TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS = Object.freeze(['suggest'
 // the configuration, the generated activation file beside it and stdin, and never writes.
 export const STRUCTURE_GATE_ALLOWLISTED_OPERATIONS = Object.freeze(['preflight']);
 
+// Every `overview.mjs` operation reads only: `collect` reads the checkout, plan and concept files
+// and runtime-state records, with Git under `--no-optional-locks`, and never writes; `next-step`
+// is a pure computation, and `render-html` a pure computation that re-reads plan and concept
+// titles confined to their configured directories.
+export const OVERVIEW_ALLOWLISTED_OPERATIONS = Object.freeze([
+  'collect',
+  'next-step',
+  'render-html',
+]);
+
 // The `remote-tracker.mjs` operations that get one allow rule each: the forge reads, the pure local
 // computations, `thread-ledger-lookup`, a local read of runtime state, `merge-proof-local`, a
 // local Git read whose merged objects land only in a temporary private object directory, and
@@ -214,6 +234,8 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-acceptance-verdicts',
   'pr-merged-plan-evidence',
   'pr-issue-references',
+  'pr-round-snapshot',
+  'merge-gate-entry-snapshot',
   'pr-comments-read',
   'pr-reviews-read',
   'pr-list',
@@ -291,6 +313,7 @@ export const ALLOWLISTED_BY_SCRIPT = Object.freeze({
   'conflict-validation': CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS,
   'tool-name-suggest': TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
   'structure-gate': STRUCTURE_GATE_ALLOWLISTED_OPERATIONS,
+  overview: OVERVIEW_ALLOWLISTED_OPERATIONS,
 });
 
 // Every rule `harness allow-rules` writes, in write order: `{ script, operation }`.
@@ -317,6 +340,7 @@ const NEVER_ADMITTED_CALLS = Object.freeze({
   'conflict-validation': [],
   'tool-name-suggest': [],
   'structure-gate': [],
+  overview: [],
 });
 
 export const MAX_SETTINGS_BYTES = 1024 * 1024;
@@ -330,7 +354,7 @@ const OPERATION_TOKEN = '[a-z][a-z-]*';
 const ROOT_GROUP = '(/[A-Za-z0-9._@+/-]*)';
 const RULE_PATTERNS = Object.freeze({
   'effective-flow-state': new RegExp(
-    `^Bash\\(node ${ROOT_GROUP}/scripts/effective-flow-state\\.mjs (${OPERATION_TOKEN}) (${OPERATION_TOKEN}) \\*\\)$`,
+    `^Bash\\(node ${ROOT_GROUP}/scripts/effective-flow-state\\.mjs (${OPERATION_TOKEN} ${OPERATION_TOKEN}|merge-gate run-record ${OPERATION_TOKEN}) \\*\\)$`,
   ),
   'config-resolve': new RegExp(
     `^Bash\\(node ${ROOT_GROUP}/scripts/config-resolve\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
@@ -346,6 +370,9 @@ const RULE_PATTERNS = Object.freeze({
   ),
   'structure-gate': new RegExp(
     `^Bash\\(node ${ROOT_GROUP}/scripts/structure-gate\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
+  ),
+  overview: new RegExp(
+    `^Bash\\(node ${ROOT_GROUP}/scripts/overview\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
   ),
 });
 // A rule naming one of the helper files in any other form than its exact shape is widened.
@@ -396,7 +423,7 @@ export function parseHelperRule(rule) {
 // null. The widened rules are warned about and never removed: the user may have chosen them.
 //   any-command        `Bash` or `Bash(*)`
 //   any-node-command   `Bash(node *)`, `Bash(node:*)` or another bare `node` prefix
-//   helper-wildcard    a rule naming one of the six helper files that is not of its exact shape,
+//   helper-wildcard    a rule naming one of the seven helper files that is not of its exact shape,
 //                      or any pattern that matches a never-admitted call (NEVER_ADMITTED_CALLS) of
 //                      a helper beside one of `helperPaths`, such as
 //                      `Bash(node <skillRoot>/scripts/*)` or `Bash(node ~/.claude/skills/*)`

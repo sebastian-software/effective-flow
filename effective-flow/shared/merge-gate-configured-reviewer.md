@@ -346,23 +346,20 @@ entries that denote the same reviewer – two spellings of one account are one r
      apply step 4's single wait as if it had been posted.
    - If no trigger text is configured for that login, post nothing and apply the same single wait for
      the bot's own schedule; report that no trigger is configured.
-4. **The wait is one blocking wait, not a poll.** Both states above end in the same wait. There is no
-   helper operation for a bot the way `pr-checks-wait` exists for the checks, so block once for
-   `mergeGate.botWaitMinutes` – a single `sleep` of that span in the shell, or the harness's
-   equivalent single blocking wait – then re-read exactly once and observe the state again. Never
-   substitute a sequence of status reads: that is the per-interval model turn the design rejects.
+4. **Pending reviewer wait.** On the T3 path of `host-pr-watch`, apply its "Bot order" and
+   suspend or report-and-stop per that fragment. Otherwise use the capped bot form in `waiting`,
+   then re-read exactly once and observe the state again.
    Apply "Unconfigured automatic-reviewer advisory" to the review surfaces of that same re-read,
    merge its candidates into the wisdom record, and only then decide whether the reviewer has run.
-   On the T3 path of `host-pr-watch`, suspend and resume per that fragment instead of this wait.
-   - If the harness cannot block that long (a tool timeout below the configured span), block for the
-     longest single span it allows, re-read once, and, if the bot still has not run, end with a
-     report naming it. Do not chain further waits to make up the difference.
    - If the bot is still not **has run** after the wait, the run ends with a report naming that bot
      and its observed state as the blocking condition. A timeout here is always a report, never a
      merge – and that holds for **running** exactly as it does for **not started**: a reviewer this
      run watched working is still a reviewer whose notes nobody has answered. This report also
      covers an unconfirmed trigger of step 3 that never landed.
-5. **When the bot has run:** first apply the stop check of "Repair checkpoints" in
+
+**Load on demand:** Read `shared/waiting.md`, when step 4 needs the capped foreground bot wait outside the host-pr-watch path.
+
+5. **When the bot has run:** first apply "Repair stop" in
    `merge-gate-delegated-run`, then the stale-verdict re-trigger below, never on the path of "Early
    entry", then "Repair evaluation per configured reviewer" – a stop from either ends the run
    before any delegation – and only then hand
@@ -400,9 +397,10 @@ entries that denote the same reviewer – two spellings of one account are one r
      verdict is nevertheless stale, record the stale-verdict state with the reason "already
      triggered this round".
 
-     Post only the literal trigger text, through the same PR-comment mutation step 3 uses, then apply
-     the single wait of step 4 and re-read once; on the T3 path of `host-pr-watch` that wait
-     suspends per that fragment too. **The reviewer has answered** only when that re-read
+     Post only the literal trigger text, through the same PR-comment mutation step 3 uses. On the
+     T3 path of `host-pr-watch`, apply its "Bot order" and suspend or report-and-stop per that
+     fragment. Otherwise apply the single wait of step 4 and re-read once. **The reviewer has
+     answered** only when the post-wait read
      shows a new submitted review at `REVIEW_HEAD_SHA` whose `submittedAt` is later than the
      re-trigger comment's `createdAt`; a reviewer check that was already `COMPLETED` is not an answer.
      Take a `pr-reviews-read` just before posting. A re-trigger that failed with
@@ -513,7 +511,7 @@ entries that denote the same reviewer – two spellings of one account are one r
 
 ## Repair evaluation per configured reviewer
 
-Where the wisdom file holds a repair state, run `evaluate` per "Repair checkpoints" step 5 with
+Where the wisdom file holds a repair state, load `merge-gate-repair-checkpoints` and run `evaluate` per `merge-gate-repair-checkpoints` step 5 with
 `head` the fresh read's `headSha`, the recorded `events`, and one observation for this reviewer – its
 login as "Matching a configured login" collapsed it, that `head`, and `findings`: each unresolved
 thread not provider-settled with its anchor, and each finding of its latest changes-requested review
@@ -646,7 +644,7 @@ cause resolves, its counter reset, once its reviewer ran on a later head with no
     and is stated as what it is: it proves that a **commit** existed in that round, never that the
     commit addressed this finding, and one real commit satisfies it for every finding of the same
     round. It closes the "claim implemented, change nothing" path and nothing beyond it. Its two
-    heads are the `before` and `after` of "Repair checkpoints", whose attribution is what counts a
+    heads are the `before` and `after` of `merge-gate-repair-checkpoints`, whose attribution is what counts a
     repair attempt per finding from its own returned SHA. Without an
     observed head movement the finding is fail-closed exactly as `rejected` is, and the confirmation
     does **not** reach it: that question is about a finding the delegated run deliberately set

@@ -18,7 +18,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
 - Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently. For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load shared/t3-delegation-transport.md and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.
-- An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
+- A delegated orchestrator starts no background commands. It reads `shared/waiting.md` before using its delegated forms and **never ends its turn while a child is still pending**. The handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
 
 **Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.
@@ -369,7 +369,7 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
    - Rust: `Use the effective-flow-rust-implementer skill for this phase.` Fast: `effective-flow-rust-implementer` at the Fast tier.
    - Other clearly identified product code: emit the contract’s reduced-depth notice, then use `Use the effective-flow-generic-product-implementer skill for this phase.` Fast: `effective-flow-generic-product-implementer` at the Fast tier.
    - Tooling/CI/configuration/repository metadata: `Use the effective-flow-generic-implementer skill for this phase.` Fast: `effective-flow-generic-implementer` at the Fast tier.
-   - Fullstack: both in parallel or in clearly separated subphases
+   - Fullstack: both in parallel with a batched Quality `select` per "Executable model selection", or in clearly separated subphases
    - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found
 
 2. Check for the done protocol when delegating internally, and check the result against the
@@ -399,7 +399,7 @@ surface prevents completion under the blocking rule of the detail contract.
 
 ### Phase 4: Tests
 
-Start in parallel if possible, and assign each writer only new tests and the existing tests the
+Start in parallel if possible with a batched `select` per "Executable model selection", and assign each writer only new tests and the existing tests the
 change affects, never a whole-suite run; outside `Validation: targeted`, Phase 5 step 1 is the
 run's one full-suite point:
 
@@ -430,6 +430,8 @@ run's one full-suite point:
    id; Phase 7 step 1 decides whether the run continues. A check reported with an environment
    signature, and a validator host-tool timeout, is such a result too: not executed, with its class
    (`wall-clock`, `no-space`, `version-control`, `process-termination`) or `host-timeout` as the id.
+   A suite `not executed (time)` under `full-suite-limits` takes `wall-clock` for an environment
+   deadline and `host-timeout` otherwise.
 
    **Capacity.** Every validator this workflow starts, under `Validation: targeted` too, gets the
    run's `Capacity wait:` line: the one the caller handed beside the plan argument, else one from
@@ -442,7 +444,7 @@ run's one full-suite point:
 
    **Validation budget.** This step is the run's one full-suite point. Phase 4's tests, every
    correction round and Phase 7 run targeted; a second full run happens at most once, only in
-   Phase 7 under its condition (a) or (b), so the run never exceeds two full runs. Beside the path
+   Phase 7 under the rerun rule of `full-suite-limits`, so the run never exceeds two full runs. Beside the path
    list, hand the validator the line `Failure attribution: base-ci-then-local`, `baselineHead` and
    `baselineTree`, the approved expected-failure lines of the plan's `## Validation plan`
    (`## Validierungsplan`) verbatim,
@@ -481,13 +483,15 @@ run's one full-suite point:
 
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
+**Load on demand:** Read `shared/full-suite-limits.md`, when this phase reserves, starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`.
+
 **Load on demand:** Read `shared/worktree-conflict-stop.md`, when the `base-validation` worktree's `worktree path-resolve` returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run.
 
 **Load on demand:** Read `shared/protected-validation.md`, when the validation decision selects the protected native macOS GitHub Actions bridge.
 
 **Load on demand:** Read `shared/validation-environment-unsupported.md`, when the validator reports the suite stopped at the project's own environment preflight, or a check reports version control unavailable.
 
-**Load on demand:** Read `shared/validation-environment-continuation.md`, when the validator reports the suite as `SKIPPED (environment: <prerequisite id>)`.
+**Load on demand:** Read `shared/validation-environment-continuation.md`, when the validator reports the suite as `SKIPPED (environment: <prerequisite id>)` or `not executed (time)`.
 
 **Load on demand:** Read `shared/capacity-refusal-retry.md`, when Phase 5 is about to dispatch its first validator, or the run was invoked with a `Capacity resume:` line.
 
@@ -571,6 +575,8 @@ severity. An admitted Critical residual also requires the existing explicit comp
 
 **Load on demand:** Read `shared/top-level-gate-run.md`, when this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line.
 
+**Load on demand:** Read `shared/full-suite-limits.md`, when this phase reserves, starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`.
+
 1. Render the diff baseline and hand the path list to `effective-flow-code-validator` per "Diff baseline" one last time as a final check; repair a failure through the routed Quality implementer.
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
    Model selection site: `build-delegated-run/final-validation` (`shared/model-selection.md`).
@@ -586,16 +592,9 @@ severity. An admitted Critical residual also requires the existing explicit comp
    signature or host-tool timeout, stay targeted over the cumulative path list: the affected tests
    of the whole change plus the non-test checks, no Delta and no full run; any other Phase 5 run
    without a valid full run takes that cumulative scope too unless `full` applies. You, never the
-   validator, classify `full`, and only while the second-full slot is unused:
-   - (a) Phase 5 has no valid full run because its validator was never reached or the persisted
-     budget state is missing;
-   - (b) a Delta path is on this closed list, and on nothing else: `.github/workflows/`,
-     `.forgejo/workflows/`, `.gitea/workflows/`; `action.yml` or `action.yaml` anywhere; the root
-     files of `MANIFEST_FILES` in `conflict-validation-core.mjs` (`package.json`, `Cargo.toml`,
-     `go.mod`, `pyproject.toml`, `pytest.ini`, `setup.cfg`, `setup.py`, `tox.ini`, `GNUmakefile`,
-     `makefile`, `Makefile`) plus `pnpm-workspace.yaml`; the root lockfiles `pnpm-lock.yaml`,
-     `package-lock.json`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `uv.lock`; `conftest.py`
-     anywhere; `*.config.{js,mjs,cjs,ts}`, `tsconfig*.json`, `build.mjs`.
+   validator, classify `full`, and only while the second-full slot is unused and the rerun rule of
+   `full-suite-limits` admits it, its (a) reading the persisted budget state as the first-run record
+   and its (b) the Delta since `phase5Tree`.
 
    Before that second full run, record `secondFullUsed: true` in the wisdom file and, for delegated
    execution, retain the updated state with `retain-evidence` as `validation-budget-second-full`;

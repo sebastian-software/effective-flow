@@ -91,7 +91,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
 - Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently. For portable worker leaves and analysis fan-out (including unnamed leaves), select native when permitted and available, otherwise load shared/t3-delegation-transport.md and select t3-delegate only if eligible; do not reselect a route already fixed by the caller. Missing-mechanism fallback applies only if neither route is available; site-specific stops, including no inline work under scored mode, still win.
-- An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
+- A delegated orchestrator starts no background commands. It reads `shared/waiting.md` before using its delegated forms and **never ends its turn while a child is still pending**. The handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
 
 **Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.
@@ -379,12 +379,10 @@ channel and preserve this analysis's exact terminal output and read-only authori
    - German issue comments use `### Offene Punkte` with `- Keine offenen Punkte.`
    - English issue comments use `### Open points` with `- No open points.`
    - If one of the two sections already exists, require it to match the complete plan language.
-   - If a combined section `## Annahmen und offene Punkte` exists:
-     move decision-requiring points to `## Offene Punkte`; leave
-     pure assumptions in the existing section.
-   - If a combined section `## Assumptions and open points` exists:
-     move decision-requiring points to `## Open points`; leave pure
-     assumptions in the existing section.
+   - In `## Annahmen und offene Punkte` or `## Assumptions and open points`, keep pure assumptions
+     and move points that require a decision to the matching open-points section. In file mode,
+     also keep explicit post-implementation or post-live-test deferrals with a re-entry note in
+     assumptions if implementation and acceptance criteria are already determinate.
 5. Ensure that a language-matching `## Plan-Review` / `## Plan review` section exists in file mode
    or `### Plan-Review` / `### Plan review` in issue mode. Older issue comments missing these
    sections are normalized in place; do not reject them or create another comment.
@@ -423,7 +421,8 @@ Split the reported findings into two groups (Effective Flow artifact handling):
   decision. Incorporate it directly and document it in the active artifact's matching Plan-review
   section.
 - **Decision-requiring:** a decision significantly affects behavior, scope,
-  risk, or later implementation. Clarify the point in Phase 3.
+  risk, or later implementation. Clarify it in Phase 3. In file mode, reopen a qualifying deferral
+  only if the review identifies an implementation or acceptance prerequisite.
 
 ### Phase 3: Clarify decisions
 
@@ -453,11 +452,12 @@ After the user's answer:
 
 - For a domain decision: incorporate it into the appropriate artifact section,
   for example architecture decisions, approach, edge cases,
-  acceptance criteria, or validation plan. Remove the corresponding entry from
-  `Offene Punkte` or `Open points`. Continue to recognize the former English spelling
-  `## Open Points` when reading an existing file plan.
-- For "Decide later": add or update a precise entry in the artifact's open-points section with a
-  re-entry note. An unresolved entry blocks implementation.
+  acceptance criteria, or validation plan. Remove its `Offene Punkte` or `Open points` entry. In
+  file mode, drop redundant question text and continue to recognize legacy `## Open Points`.
+- In file mode, a deferral meeting the Phase 1 rule goes in the matching assumptions section
+  with its re-entry note and is removed from open points.
+- For "Decide later" (unless the file-mode deferral rule applies) or an unanswered file-mode prerequisite, add or update a precise
+  open point with a re-entry note. An unresolved entry blocks implementation.
 - For a material addition under `standard-workflow-fit`, "Decide later" or no answer records its
   exclusion and non-blocking re-entry note under `Standard workflow fit` instead, never an open
   point.
@@ -489,8 +489,8 @@ After each decision or direct correction:
    - German: `## Offene Punkte` with the empty state `- Keine offenen Punkte.`
    - English: `## Open points` with the empty state `- No open points.`
    - In issue mode use the same labels at heading level three.
-   - Open points → each decision-oriented, concrete, and with a note on
-     how the review is continued later.
+   - Keep open points decision-oriented and concrete, each with a re-entry note. In file mode,
+     preserve qualifying deferrals in assumptions and treat every remaining open point as blocking.
 3. Update the matching plan-review section in the artifact language and at its adapter's heading
    level, keeping its single result line per `plan-contract`:
    - German uses `**Ergebnis:** Freigegeben` / `**Ergebnis:** Überarbeitung nötig`.
@@ -516,8 +516,8 @@ The loop ends when one of these states is reached:
 
 Return an artifact-specific result:
 
-- **File mode, open points remain:** return the plan path and the number of blocking open points to
-  the caller, which closes the run with its own next-step block. Name no re-entry invocation here.
+- **File mode, open points remain or `Revision required`:** return the plan path, open-point count
+  and review result to the caller for its open-points row. Name no re-entry invocation here.
 - **File mode, ready:** return the plan path and that it is ready for its recommended workflow, on
   the same terms.
 - **Issue mode:** return to `plan-issue` the issue reference, canonical comment ID, latest body and

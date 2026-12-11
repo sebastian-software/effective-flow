@@ -61,7 +61,7 @@ Invoking an Effective Flow tool **is** the user's standing request for internal 
 - For analysis, exploration, and research, orchestration-level delegation is the **default**. Work inline only under this **triviality exception**: a single known file, one lookup, or a step whose whole cost is smaller than briefing a worker. Sites that name this exception mean exactly this definition. It waives delegation only, never a workflow step such as a reservation, a report, a lock or a commit. The orchestrator sends all other substantive work to a sub-agent as well, unless a tool's explicit in-run rule binds that work to the run (such as the `merge-gate` state reading and guard evaluation) or the triviality exception applies.
 - Only the workflow/tool orchestrator may start worker roles or analysis fan-out. Every named worker is a **leaf executor**: it starts no sub-agent, never re-delegates its assignment or a write, and returns missing essential context to the orchestrator instead of seeking it through child delegation. A leaf starts no background command it would have to wait for; it runs each command in the foreground and returns `DONE` or `ABORT` only after every foreground call it made has returned. A command it expects to outlast the foreground limit stays unstarted and is named in its result as not run. Start each worker with **zero inherited turns** when supported, otherwise the smallest host-supported history, and supply a compact, self-contained handoff with the objective; relevant artifact paths; anchors; scoped paths and ownership; execution and runtime-state roots when writes are allowed; resolved language; authority and write limits; and the completion protocol. Anchors are the locations the orchestrator already holds, forwarded without exploring to produce them: a repository-relative path plus a symbol, heading or test title, with a line number as a hint and an optional staleness label that is never a location. They are starting points, not scope. The worker resolves each anchor path against its own execution root and checks the anchor with its first read of that file, searching on its own when it no longer matches; it drops a path that is absolute, contains `..` or resolves through a symlink out of the execution root, and names each dropped or unresolved anchor in its result. The orchestrator gives every spawn it starts the tier rendered at its spawn site. **Load on demand:** Read `shared/subagent-progress.md` only as an orchestrator considering longer delegated work or receiving trusted progress context; leaves never load it. An eligible compact handoff supplies the actual immediate-parent tool/channel, parent address and dispatch. A leaf verifies its own tool and that parent; when it has confirmed a materially useful intermediate result for that parent and necessary domain work remains, it sends one `PROGRESS/1 <dispatch>: <checkpoint>` (phase, observed result, next action; checkpoint at most 20 words). Keep at most one per logical handoff. Stay silent for short work, no such result, unsupported shape, missing/denied channel or missing trusted parent; continue domain work without acknowledgement. Require no parent idle/busy attestation or probe; use no time/read/file-count trigger or artificial work/delay. Send only to that parent; no sibling/cross-session/ancestor messages, starts/resumes, permission forwarding or message-based approvals. Recovery resumes keep the same allowance.
 - If the orchestrator's harness offers no such mechanism, or a delegation is declined at runtime, the orchestrator works inline and says so in one visible line — never silently.
-- An orchestrator that itself runs as a sub-agent — a workflow delegated by another workflow — starts its own worker and analysis sub-agents in the foreground or awaits each one's result, and **never ends its turn while a child is still pending**: a delegated run is not reliably resumed when a background child finishes. This binds its own fan-out only; the handoff that started it keeps the mechanics below.
+- A delegated orchestrator starts no background commands. It reads `shared/waiting.md` before using its delegated forms and **never ends its turn while a child is still pending**. The handoff that started it keeps the mechanics below.
 - This mandate covers worker roles and analysis fan-out only. Delegation from one workflow to another keeps that tool's own mechanics, including its interactive/gated path. Before dispatch, resume, or terminal result acceptance, the orchestrator reads `shared/model-selection.md` and applies its executable selection and result checks.
 
 **Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected, a host overrides the spawn model, or a spawn has no rendered tier line.
@@ -211,12 +211,21 @@ comments. Only a direct invocation resolves the shared language rule itself.
 - `off`: run nothing and return `SKIPPED (validation mode off)`.
 
 If no mode is supplied, use `full`. Never execute both a combined command and the covered
-subcommands merely to fill a report.
+subcommands merely to fill a report. Every targeted scope below selects its tests through the
+targeted selector of the full-suite limits further down.
 
 A **targeted scope** from an item workflow under `Validation: targeted` replaces the mode mapping:
 run the established non-test checks for the assigned paths and only the tests affected by them,
 never a whole-suite command or a combined gate that contains one. With no identifiable affected
 test, report the test surface as `SKIPPED (coverage from the round validator)`.
+
+`Validation scope: fix-reproduction` limits execution to the assigned reproduction and its nearest
+existing tests by file or identity. `Validation scope: fix-targeted` selects affected tests from the
+handed paths and runs named tests by identity, with established non-test checks at repository-native
+breadth. Both replace the mode mapping. Run no whole-suite command or combined gate containing one,
+even when there is no supported selector. Report whether selection is unsupported or there are no
+affected tests, and identify any failed check or test that remains unverified. Only the calling
+workflow can authorize a separate full run.
 
 An **orchestrator-assigned targeted scope** from the `build` workflow, in its correction rounds
 and final check after its one full run, replaces the mode mapping too: its assigned paths select
@@ -248,7 +257,8 @@ its prerequisite id:
 
 They apply only where the handoff switches the environment-signature rule on. A check with one
 counts as not executed. A timeout of your own host tool, or one you cannot attribute, is none of
-these.
+these. A `wall-clock` signature and such a timeout are both labeled `not executed (time)` per
+`full-suite-limits`, which changes neither's handling.
 
 **Preflight mapping, only where the handoff names it:** a test entrypoint stopped at its own
 environment preflight carries a signature only where its failed check is `git-checkout`, which is
@@ -280,6 +290,66 @@ result `SKIPPED (environment: <prerequisite id>)` apply unchanged to a stopped p
 
 **Load on demand:** Read `shared/validation-case-order.md`, when you are about to stage a fixture file in the checkout or its build output.
 
+**Full-suite limits.** This fragment owns the constraints Effective Flow adds around a run of the
+project's full test suite: where it may start, its timeout bound, the `not executed (time)` label
+and its evidence. `effective-delivery` owns command discovery, safe execution and terminal result
+states; nothing here is a second timeout protocol.
+
+**Full-suite point.** A workflow's full-suite point is its one designated full validation of the
+complete candidate, usually the first; later repairs re-check targeted. The one rerun below is a
+full-suite point too. Every other round is not final: it validates targeted and never starts, defers
+or queues for the full suite. Where the project instructions declare a targeted selector, a targeted
+run uses it, by its declared invocation, over the changed paths, and records each path it reports
+unsupported as `not covered (targeted)`, left to the full-suite point; with none declared, select
+the affected tests yourself. Neither falls back to a whole-suite command. A dependency workflow's
+per-group run over a closed-list manifest or lockfile change is that group's full-suite point and
+uses no rerun slot.
+
+**Rerun rule (orchestrator only).** A candidate gets at most one second full run. Only the owning
+orchestrator decides it, never a validator, and only while its second slot is unused, with no
+environment signature or host-tool timeout on the first full run, under:
+
+- (a) the first full run is invalid because its validator was never reached or the workflow's
+  persisted first-run record is missing. A missing record cannot itself prove the slot free, and an
+  unknown launch does not prove the validator was never reached.
+- (b) a path changed since the first full run's tree is on this closed list, and on nothing else:
+  `.github/workflows/`, `.forgejo/workflows/`, `.gitea/workflows/`; `action.yml` or `action.yaml`
+  anywhere; the root files of `MANIFEST_FILES` in `conflict-validation-core.mjs` (`package.json`,
+  `Cargo.toml`, `go.mod`, `pyproject.toml`, `pytest.ini`, `setup.cfg`, `setup.py`, `tox.ini`,
+  `GNUmakefile`, `makefile`, `Makefile`) plus `pnpm-workspace.yaml`; the root lockfiles
+  `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `uv.lock`;
+  `conftest.py` anywhere; `*.config.{js,mjs,cjs,ts}`, `tsconfig*.json`, `build.mjs`.
+
+Each workflow keeps its own slot record, reservation and resume mechanics.
+
+**Timeout bound.** A full suite started as a host background command or through the top-level gate
+uses the host's maximum background timeout, never below 4500 s. Where that maximum is lower, leave
+such a launch unstarted, report it `not executed (time)` and leave the suite to CI evidence. A leaf
+without a qualified top-level wait keeps its ordinary foreground limits; a focused selection may use
+a shorter limit. The timeout counts from the call's start: it covers the execution environment's
+admission-wait limit, that limit's documented overrun and the run time, summed over every link of a
+chained command. Size the admission-wait limits to fit, never the timeout, and spend the rest of the
+capacity-wait budget on `capacity-refusal-retry`. Set no environment-imposed run-time limit on a full
+suite below the timeout minus that admission sizing.
+
+**`not executed (time)`.** The label for a full suite or check that ended before a result existed:
+an environment-reported termination reason `deadline`, a timeout of your own host tool, a harness
+interruption before a confirmed result, started or not, or a launch left unstarted under the bound.
+An environment-reported hang keeps its own handling, a confirmed project exit code, 124 included, is
+a test result, and an expired admission wait is a capacity refusal; none of them is time. The label
+only reports: it neither passes nor fails a check, goes to no implementer and changes no rule. The
+cause keeps its handling: an environment deadline is the `wall-clock` signature, every other case a
+host-tool timeout (`host-timeout` in a build-run receipt). Never rerun it with the same limit, extend
+a timeout or replay a command whose start is unproven; the environment's own recovery instructions
+decide inspection first. A full run it ended is invalid and blocks the second slot. The suite goes to
+the workflow's existing environment continuation and CI evidence.
+
+**Evidence.** Record a full suite's durations as `admission wait <duration>; run time <duration>`,
+the admission wait measured from the caller-recorded call start to the run start the execution
+environment reports. Without a reported run start, record `run time <call duration>; admission wait
+unknown`, never an estimate. Forge-bound text carries durations only, never the names of other runs
+from the environment's wait messages.
+
 ## Minimal fallback
 
 If `effective-delivery` is unavailable, derive commands from scoped instructions, CI, task
@@ -298,6 +368,8 @@ Return, in project-routing order:
 - validation-generated working-tree changes and skipped prerequisites;
 - each `not executed (capacity)` check with its `Capacity refusal:` line, and the current
   `Capacity wait:` line;
+- each `not executed (time)` check with its cause, and each full suite's admission wait and run
+  time;
 - one honest overall result and the evidence gaps that remain.
 
 **Check exit status.** A check passes only when the complete project command exits with status 0.

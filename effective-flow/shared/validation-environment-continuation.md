@@ -3,6 +3,8 @@
 This fragment decides how a workflow carries a suite that its validator reported as
 `SKIPPED (environment: <prerequisite id>)` under `validation-environment-unsupported`. Only
 `effective-flow build` and `effective-flow iterate` load it; the owning phase applies the lane decision below.
+A full suite reported `not executed (time)` under `full-suite-limits` is carried the same way, with
+`wall-clock` or `host-timeout` as its prerequisite id, and is never rerun.
 
 **Recording.** Record "no local full-suite evidence" with the prerequisite id and a short reason
 class, such as `version control unavailable` or `temporary space`. Never report validation as fully

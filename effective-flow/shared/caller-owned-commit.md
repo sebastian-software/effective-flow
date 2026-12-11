@@ -43,7 +43,8 @@ no full-suite `effective-flow-code-validator` and no `effective-flow-test-writer
 
 - Each such run covers the **targeted scope** instead: `effective-flow-code-validator` receives the
   changed paths (before the change, the paths the approved scope will change) as an explicit
-  targeted scope, and `effective-flow-test-writer` runs only the tests affected by those paths.
+  targeted scope, and `effective-flow-test-writer` runs only the tests affected by those paths,
+  selected through the project-declared targeted selector when one exists (`full-suite-limits`).
 - Reproduction and diagnostic runs stay, limited to that scope.
 - Its `DONE` result lists the affected tests it ran. With no identifiable affected test, the
   workflow runs the established non-test checks only and states in its `DONE` result that test

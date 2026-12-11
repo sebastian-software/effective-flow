@@ -29,8 +29,10 @@ format. Consecutive ask calls with no analysis in between count as one round whe
 the questions per call. With no pending point there is no round.
 
 An answered point is incorporated into its artifact section and its open-points entry removed. An
-unanswered point or "Decide later" becomes a concrete open point with a re-entry note. Before
-completion no entry keeps the pending marker. A point the internal review classifies as Critical,
+unanswered point or "Decide later" becomes a concrete open point with a re-entry note. In file
+mode, move an explicitly deferred post-implementation or post-live-test decision with its re-entry
+note to the matching assumptions section only if implementation and acceptance criteria are
+already determinate. Before completion no entry keeps the pending marker. A point the internal review classifies as Critical,
 a gap-step point included, stays blocking and is never downgraded: left undecided, it becomes a
 blocking open point, the review result is `Revision required`, in an interactive run the deep
 review is not offered, and the completion phase still writes and reports the artifact with its open
