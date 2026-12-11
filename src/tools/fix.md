@@ -240,11 +240,11 @@ worktree-record-obligation
    roots every operation there. Last, capture the diff baseline per "Diff baseline".
 1. If Phase 2 specified a failing test, `{{AGENT:test-writer}}` writes it and confirms that it
    fails as expected with a supported targeted invocation selecting that test, before any
-   implementer starts. Hand `Validation: targeted` and the exact test scope. If the expected
-   failure is unconfirmed, start no implementer and return to Phase 2 with the result. If no focused
-   invocation can establish the required pre-fix failure, stop with the coverage gap instead of
-   repeating Phase 2 or running the full suite. Re-entering Phase 3 skips step 0, keeping the
-   receipt and diff baseline, and resumes here: the test-writer revises the test in place.
+   implementer starts. Hand `Validation: targeted` and the exact test scope. If no focused
+   invocation can establish the required pre-fix failure, stop with the coverage gap. If the test
+   does not fail as expected, start no implementer and return to Phase 2 with the result.
+   Re-entering Phase 3 skips step 0, keeping the receipt and diff baseline, and resumes here: the
+   test-writer revises the test in place.
    <!-- spawn-site:fix/failing-test -->
 
 ```lazy-include
@@ -355,9 +355,10 @@ pending or its launch or termination is unknown, start no other full run.
 For `full` mode, derive and retain the exact repository-native suite command and its working
 directory before dispatch. Give the validator that command and directory, the cumulative path
 list, and the ordinary non-test checks. The validator executes or defers the suite once for the
-reserved slot. Bind `verificationTree`
-to the `currentTree` of the render preceding the first full run, using the `fix` site binding for
-deferred checks. Record its validity and reason only after the outcome is known and every deferred
+reserved slot. Bind `verificationTree` to the `currentTree` of the diff-baseline render preceding
+the first full run. For each deferred full run, take the deferral snapshot with its render and use
+that tree only when the start snapshot matches. The index tree alone omits working-tree changes.
+Record validity and reason only after the outcome is known and every deferred
 entry has been accounted for. Store the second run's tree and outcome alongside the first run's.
 A full run is valid only when all established checks ran to a known outcome and the remaining
 failures were repaired and re-verified. A skipped check with no established command does not
