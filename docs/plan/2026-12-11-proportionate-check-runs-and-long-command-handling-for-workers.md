@@ -141,7 +141,12 @@ None.
 - Deep review, Scope, Important: ineligible contexts stay excluded. Decided by the user: limit the outcome to interactive top-level sessions.
 - Deep review, Important: reproduction cannot run a test that does not exist yet; the second-run condition was vague; state location was unknown; the targeted-mode exemption was missing; there was no `fix` binding in `top-level-gate-run`; `releasedVersion` was unspecified; old-rule passages in three docs were missing; the post-merge criterion was ambiguous; the principle-handover order was unclear. All incorporated.
 - Deep review, Note: "native Codex" corrected to T3 Code with the Codex driver.
+- Revision review: moving the host-side follow-up preserves the approved scope and acceptance criteria. No findings.
+
+## Follow-up
+
+- After [dal12/t3-project#50](https://git.dal12.de/dal12/t3-project/issues/50) lands, check whether its changes to preflight repetition, timeout handling, caching, or warm containers warrant adjusting the `fix` budget or host qualifications.
 
 ## Open points
 
-- Host-side causes (preflight repetition, a hang threshold or `--timeout` below the foreground limit, caching or warm containers) are tracked in dal12/t3-project#50 (https://git.dal12.de/dal12/t3-project/issues/50). They do not block this plan. Re-entry: when that issue lands, check whether the `fix` budget or the host rows need adjusting.
+- No open points.
