@@ -5,9 +5,13 @@
       "host": "t3-code",
       "harnessFamily": "claude",
       "installKind": "native",
-      "outcome": "unproven",
+      "outcome": "qualified",
       "authority": "same-sandbox-profile",
-      "acceptance": null
+      "acceptance": {
+        "doc": "docs/adr/top-level-gate-runs.md",
+        "anchor": "promotion-by-maintainer-decision",
+        "releasedVersion": "1.89.0"
+      }
     },
     {
       "host": "t3-code",
@@ -25,25 +29,37 @@
       "host": "claude-code",
       "harnessFamily": "claude",
       "installKind": "native",
-      "outcome": "unproven",
+      "outcome": "qualified",
       "authority": "same-sandbox-profile",
-      "acceptance": null
+      "acceptance": {
+        "doc": "docs/adr/top-level-gate-runs.md",
+        "anchor": "promotion-by-maintainer-decision",
+        "releasedVersion": "1.89.0"
+      }
     },
     {
       "host": "t3-code",
       "harnessFamily": "codex",
       "installKind": "native",
-      "outcome": "unproven",
+      "outcome": "qualified",
       "authority": "same-sandbox-profile",
-      "acceptance": null
+      "acceptance": {
+        "doc": "docs/adr/top-level-gate-runs.md",
+        "anchor": "promotion-by-maintainer-decision",
+        "releasedVersion": "1.89.0"
+      }
     },
     {
       "host": "t3-code",
       "harnessFamily": "codex",
       "installKind": "portable",
-      "outcome": "unproven",
+      "outcome": "qualified",
       "authority": "same-sandbox-profile",
-      "acceptance": null
+      "acceptance": {
+        "doc": "docs/adr/top-level-gate-runs.md",
+        "anchor": "promotion-by-maintainer-decision",
+        "releasedVersion": "1.89.0"
+      }
     }
   ]
 }

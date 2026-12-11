@@ -181,7 +181,7 @@ planning-readiness
 when: Phase 4 briefs or retries an assessment leaf and a rubric rule must be checked; the leaf always receives this fragment's shipped path, never pasted text
 ```
 
-Start one read-only `deep` leaf per item, in parallel. Hand each the absolute paths
+Start one read-only `deep` leaf per item, in parallel with a batched `select` per "Executable model selection". Hand each the absolute paths
 `<skill-root>/shared/issue-assessment-criteria.md`, `<skill-root>/shared/issue-assessment.md` and
 `<skill-root>/shared/planning-readiness.md` to apply as written, under `triage`'s input scope; its
 item `id` and snapshot `<snapshotDir>/<snapshotFile>`; `overlapIndexPath`; the architecture
@@ -214,7 +214,7 @@ skips to Phase 10.
 ## Phase 7: Drafts
 
 For each item that is not `security: true`, start one standard read-only drafting leaf in
-`language.forge`, in parallel. Its input is only that item's validated record without `summary`,
+`language.forge`, in parallel with a batched `select` per "Executable model selection". Its input is only that item's validated record without `summary`,
 `flagged` and every question with `to: "maintainer"`; never a snapshot, the report or another
 item's data. It returns `{item, body}` JSON only: for `needs-work` the author questions, for
 `reject` and `implement` the cited rationale. The body quotes no issue or comment text, names no
