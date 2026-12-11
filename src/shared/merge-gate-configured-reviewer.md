@@ -349,11 +349,11 @@ entries that denote the same reviewer – two spellings of one account are one r
      apply step 4's single wait as if it had been posted.
    - If no trigger text is configured for that login, post nothing and apply the same single wait for
      the bot's own schedule; report that no trigger is configured.
-4. **The wait is one blocking wait.** Both states above use the capped bot form in `waiting`,
+4. **Pending reviewer wait.** On the T3 path of `host-pr-watch`, apply its "Bot order" and
+   suspend or report-and-stop per that fragment. Otherwise use the capped bot form in `waiting`,
    then re-read exactly once and observe the state again.
    Apply "Unconfigured automatic-reviewer advisory" to the review surfaces of that same re-read,
    merge its candidates into the wisdom record, and only then decide whether the reviewer has run.
-   On the T3 path of `host-pr-watch`, suspend and resume per that fragment instead of this wait.
    - If the bot is still not **has run** after the wait, the run ends with a report naming that bot
      and its observed state as the blocking condition. A timeout here is always a report, never a
      merge – and that holds for **running** exactly as it does for **not started**: a reviewer this
@@ -403,9 +403,10 @@ when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
      verdict is nevertheless stale, record the stale-verdict state with the reason "already
      triggered this round".
 
-     Post only the literal trigger text, through the same PR-comment mutation step 3 uses, then apply
-     the single wait of step 4 and re-read once; on the T3 path of `host-pr-watch` that wait
-     suspends per that fragment too. **The reviewer has answered** only when that re-read
+     Post only the literal trigger text, through the same PR-comment mutation step 3 uses. On the
+     T3 path of `host-pr-watch`, apply its "Bot order" and suspend or report-and-stop per that
+     fragment. Otherwise apply the single wait of step 4 and re-read once. **The reviewer has
+     answered** only when the post-wait read
      shows a new submitted review at `REVIEW_HEAD_SHA` whose `submittedAt` is later than the
      re-trigger comment's `createdAt`; a reviewer check that was already `COMPLETED` is not an answer.
      Take a `pr-reviews-read` just before posting. A re-trigger that failed with
