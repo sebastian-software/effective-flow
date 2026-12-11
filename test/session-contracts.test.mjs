@@ -97,7 +97,7 @@ function near(first, second, span = 300) {
 }
 
 const CHECKPOINTS = 'src/shared/session-title-checkpoints.md';
-const SILENT_TOOLS = ['version', 'setup', 'cleanup', 'open-plans', 'retro', 'focus'];
+const SILENT_TOOLS = ['version', 'setup', 'cleanup', 'open-plans', 'retro', 'focus', 'overview'];
 
 function silentToolsOf(fragment) {
   const silent = fragment.match(/(`version`[\s\S]*?) stay silent/);
@@ -186,11 +186,11 @@ test('the session-title checkpoints stay inside their line cap', () => {
   }
 });
 
-// Invariant: exactly six exposed tools stay silent and every other built tool titles its session,
+// Invariant: exactly seven exposed tools stay silent and every other built tool titles its session,
 // except the deprecated `pr-review` alias, whose target titles. The partition is reconciled
 // against the built tool set, internal tools included, so a new tool cannot inherit undefined
 // behaviour, and the formerly silent tools are pinned out of the list so the inversion holds.
-test('the silent list names exactly six exposed tools and every other built tool titles', () => {
+test('the silent list names exactly seven exposed tools and every other built tool titles', () => {
   const fragment = source(CHECKPOINTS);
   const silent = silentToolsOf(fragment);
   assert.deepEqual([...silent].sort(), [...SILENT_TOOLS].sort());

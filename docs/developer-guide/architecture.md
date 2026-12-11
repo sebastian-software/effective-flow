@@ -99,7 +99,7 @@ catalog-only invocations and the silent tools pay for the core again, offset by 
 fences the 17 tools no longer carry. Both retired fragments live on only in this core, which carries
 its own failure path, because a fragment ships only when some source lazy-includes it.
 
-The core names `version`, `setup`, `cleanup`, `open-plans`, `retro` and `focus` as silent; every
+The core names `version`, `setup`, `cleanup`, `open-plans`, `overview`, `retro` and `focus` as silent; every
 other built tool titles, except the deprecated `pr-review` alias, and
 `test/session-contracts.test.mjs` reconciles that partition against the built tool set. `setup`'s
 fixed probe title is a capability check, not a work title: it lives in

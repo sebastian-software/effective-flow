@@ -220,7 +220,7 @@ says nothing once several runs are open at the same time. Two things help:
   only move forward: a loop that re-enters an earlier phase keeps the highest one. `triage` and
   `issue-buddy` title by the reference of the issue they are working on, `backlog-audit` by its
   goal, `capture` by the captured description. `version`, `setup`, `cleanup`, `open-plans`,
-  `retro` and `focus` never retitle the session, and neither do unattended runs.
+  `overview`, `retro` and `focus` never retitle the session, and neither do unattended runs.
 
   - In the **Codex tab embedded in the ChatGPT Desktop app**, Effective Flow applies the title to
     the current task through the app's native capability. It needs no installation or hook. A

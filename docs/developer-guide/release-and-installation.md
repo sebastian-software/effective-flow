@@ -518,7 +518,7 @@ trust filtering, fingerprinting and pass-state operations to its core. The remai
 families include `scripts/remote-tracker.mjs`,
 `scripts/build-run.mjs`, `scripts/config-resolve.mjs`, `scripts/delivery-selection.mjs`, `scripts/delegation-envelope.mjs`,
 `scripts/diff-baseline.mjs`, `scripts/effective-flow-mechanics.mjs`, `scripts/model-selection.mjs`,
-`scripts/plan-lint.mjs`, `scripts/plan-publication.mjs`, `scripts/setup-status.mjs`, `scripts/structure-gate.mjs`, `scripts/tool-name-suggest.mjs`,
+`scripts/overview.mjs`, `scripts/plan-lint.mjs`, `scripts/plan-publication.mjs`, `scripts/setup-status.mjs`, `scripts/structure-gate.mjs`, `scripts/tool-name-suggest.mjs`,
 `scripts/verification-evidence.mjs`, and `scripts/effective-flow-state.mjs`, each
 beside its importable `-core.mjs` sibling (the state helper also ships
 `effective-flow-state-memory-core.mjs`, `effective-flow-state-harness-core.mjs`, which writes the

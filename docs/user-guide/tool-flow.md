@@ -108,6 +108,9 @@ an associated plan; they read no optional planning context:
 - **`/effective-flow commit`** with nothing staged, a commit a hook blocked, or a commit on the base
   branch itself.
 
+`/effective-flow overview` emits no separate block: its status card already ends in a "Next step"
+section, selected by the same priority order, and that card is the requested result.
+
 A delivery that merged its branch in `apply`, `build`, `fix`, `refactor`, `docs`, `maintain`, or
 `iterate` has no pull-request row: there is no remaining branch from which to open a pull request.
 It can still recommend an unfinished package from its verified associated plan. When a merged

@@ -310,6 +310,57 @@ unclear status (missing, multiple, or invalid status line).
 `/effective-flow refactor`, `/effective-flow docs` (depending on the recommended workflow of the listed plans), or
 `/effective-flow review <plan file>`.
 
+## `/effective-flow overview`
+
+**Purpose:** Shows one short status card for a plan, a concept, an issue or pull request, or a
+free-text goal – or for the whole project when called without an argument – with the single most
+likely best next step and the fact behind it. It is read-only and never runs the step it
+recommends.
+
+**When to use:** When you resume work or return to a subject and want to know where it stands and
+whether another session is already working on it, before choosing a tool.
+
+**Typical calls:**
+
+```text
+/effective-flow overview
+/effective-flow overview docs/plan/2026-12-11-my-plan.md
+/effective-flow overview #959
+/effective-flow overview "faster nightly build"
+```
+
+**Subjects:** Without an argument, project mode counts open plans, open pull requests, worktrees
+and sessions and lists the items that matter. A plan or concept path or reference is resolved
+locally; an issue or pull request reference reads that item; anything else is a goal, for which
+the card lists open issues that look related and asks you to pass the intended path when several
+fit. An ambiguous reference is asked once.
+
+**What it reads:** The checkout (branch, ahead/behind, uncommitted changes), the plan and concept
+files with their progress, the forge (pull requests, check states, reviews, issues) when it is
+reachable and authenticated, and the sessions of the current project. Without forge access, in
+hidden mode, the card says so in its source line and recommends from local facts only. The
+recommendation comes from the same deterministic `next-step` priority order as the closing block of
+other tools; the card never re-ranks it.
+
+**Sessions:** To avoid recommending work that a parallel session already holds, the tool lists the
+current project's sessions – metadata only, never another project or account, never itself – and
+reads a few associated ones in bounded form. This is a deliberate, bounded exception to the
+session-inventory ban of `focus` and `retro`. It is available on T3 Code only for now; on Claude
+Code, Codex and other hosts the session section says "not available on this host" and every other
+section still runs. Session content is treated as untrusted data and nothing from it is saved.
+Rationale and limits: [Overview session awareness](../adr/overview-session-awareness.md).
+
+**Read-only guarantee:** It writes no file, runtime state, tracker state, branch, worktree,
+configuration or session title, starts no sub-agent and runs no test, build or check.
+
+**Input/output:** A Markdown card in chat: header with subject, stage and reference, a progress
+bar, an activity table (at most six rows), blockers, and the next step with its triggering fact and
+an optional alternative. On T3 Code an HTML card of the same facts follows.
+
+**Interplay:** The card is the requested result, so no separate next-steps block follows it. Its
+next step names the tool to run, typically `/effective-flow plan`, `apply`, `merge-gate`, `iterate`
+or `concept`.
+
 ## `/effective-flow plan-issue`
 
 **Purpose:** Collects issues that `/effective-flow apply` (more precisely: the internal
