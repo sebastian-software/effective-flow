@@ -2084,3 +2084,44 @@ test('next-step withdraws an inferred plan when several candidates match', () =>
   assert.equal(result.primary.tool, 'overview');
   assert.equal(result.primary.fact.code, 'goal-candidates');
 });
+
+// Invariant: configured directories and file names with spaces or non-ASCII letters stay valid,
+// and the rendered invocation quotes them as one shell argument.
+test('paths with spaces and non-ASCII letters are accepted and quoted', async () => {
+  const root = repository({
+    files: {
+      'docs/Pläne/2026-12-01-über-änderung.md': planText({ title: 'Über Änderung' }),
+      'docs/my plans/2026-12-02-x.md': planText({ title: 'Space plan' }),
+    },
+  });
+  const data = await collectOk(
+    root,
+    { kind: 'plan', reference: 'docs/Pläne/2026-12-01-über-änderung.md' },
+    { planDir: 'docs/Pläne' },
+  );
+  assert.equal(data.subject.resolution, 'resolved');
+  assert.equal(data.nextStepSeed.items[0].plan.path, 'docs/Pläne/2026-12-01-über-änderung.md');
+  const spaced = await collectOk(root, { kind: 'none' }, { planDir: 'docs/my plans' });
+  assert.equal(spaced.mode, 'project');
+  const model = cardModel(root, {
+    planDir: 'docs/my plans',
+    subject: { kind: 'plan', path: 'docs/my plans/2026-12-02-x.md' },
+    next: {
+      primary: {
+        row: 7,
+        action: 'run-tool',
+        tool: 'apply',
+        args: { path: 'docs/my plans/2026-12-02-x.md' },
+        fact: { code: 'plan-ready' },
+      },
+      alternative: null,
+    },
+  });
+  const rendered = await executeOperation('render-html', model);
+  assert.equal(rendered.ok, true, JSON.stringify(rendered.error));
+  assert.match(rendered.data.html, /apply &#39;docs\/my plans\/2026-12-02-x\.md&#39;/);
+  for (const bad of ['docs/../x', '/abs', 'docs/a;b', 'docs/a\nb']) {
+    const refused = await executeOperation('render-html', cardModel(root, { planDir: bad }));
+    assert.equal(refused.ok, false, bad);
+  }
+});

@@ -211,10 +211,15 @@ export const SOURCE_STATES = Object.freeze({
 // ---------------------------------------------------------------------------------------------
 // Identifier patterns
 
-// A repository-relative Markdown path of safe characters, without `..` segments.
-const MD_PATH = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]{1,240}\.md$/;
-// A repository-relative directory of safe characters, without `..` segments.
-const REL_DIR = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]{1,200}$/;
+// A repository-relative Markdown path without `..` segments. Letters and digits of any script,
+// combining marks and `._-` are allowed, so configured directory names such as `docs/Pläne` and
+// file names such as `über-änderung.md` stay valid; directory segments may also hold spaces
+// (`docs/my plans`), the file name may not, so prose never passes as a path. Control characters,
+// quotes and shell metacharacters never do. `invocation` quotes what needs it.
+const MD_PATH =
+  /^(?![/\\ ])(?!.*(?:^|\/)\.\.(?:\/|$))(?=.{1,240}$)(?:[\p{L}\p{M}\p{N}._ -]+\/)*[\p{L}\p{M}\p{N}._-]+\.md$/u;
+// A repository-relative directory of the same characters, without `..` segments.
+const REL_DIR = /^(?![/\\ ])(?!.*(?:^|\/)\.\.(?:\/|$))[\p{L}\p{M}\p{N}._/ -]{1,200}$/u;
 export const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAX_NUMBER = 1_000_000_000;
 const MAX_MINUTES = 10_000_000;
@@ -2337,6 +2342,12 @@ function conceptHandoff(model, conceptPath, workPackage, fs) {
   return conceptFacts(text).packages.find((pkg) => pkg.number === workPackage)?.handoff ?? null;
 }
 
+// One shell argument: kept as is when it holds only safe characters, else single-quoted with every
+// `'` written as `'\''` (the shared quoting rule).
+function shellArgument(value) {
+  return /^[A-Za-z0-9._/-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 function invocation(model, stepValue, labels, fs) {
   if (stepValue.action === 'watch-session') return `${labels.watch} ${stepValue.args.threadId}`;
   const prefix = SURFACES[model.surface];
@@ -2350,7 +2361,7 @@ function invocation(model, stepValue, labels, fs) {
   }
   const parts = [prefix, stepValue.tool];
   if (args.pr !== null) parts.push(String(args.pr));
-  else if (args.path !== null) parts.push(args.path);
+  else if (args.path !== null) parts.push(shellArgument(args.path));
   else if (args.goal) parts.push(`"${labels.goalPlaceholder}"`);
   // Row 9 with several candidates: the rerun names the chosen candidate's path.
   else if (stepValue.tool === 'overview') parts.push(labels.pathPlaceholder);
