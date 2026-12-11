@@ -1,6 +1,6 @@
 # Replace improvised polling with prescribed blocking waits
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -161,3 +161,24 @@ None.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+Implemented on PR #967. The wait contract covers blocking mechanisms by host and caller,
+bounded check slices with a shared deadline, one capped bot wait, and the hand-up of eligible
+long validation gates from delegated `fix` runs. The polling guard rejects the loop shapes
+that caused foreground timeouts.
+
+All eight [GitHub checks](https://github.com/sebastian-software/effective-flow/actions/runs/48834840852)
+passed on implementation commit `6acfbbfb`, including all three unit-test shards, formatting,
+the build, and the distribution checks. A local run passed 791 workflow, remote-tracker
+reference, and eval fixture tests. Independent reviews identified deadline, process cleanup,
+and continuation issues that were addressed before CI passed.
+
+Manual Merge Gate eval recording was moved to #975 under acceptance epic #903. The live
+`apply` to `fix` suspension and replay remains part of post-merge host acceptance under the
+[top-level gate ADR](../../adr/top-level-gate-runs.md#promotion-by-maintainer-decision).
+
+### Pending post-merge measurement
+
+- [ ] Post-merge (maintainer): across at least five real `fix` and merge-gate runs, `retro` session timing shows zero `sleep`/`until` loop commands and zero helper waits at the foreground limit.
