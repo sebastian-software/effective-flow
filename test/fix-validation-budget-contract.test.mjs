@@ -4,8 +4,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { MANIFEST_FILES } from '../src/scripts/conflict-validation-core.mjs';
-
 const root = fileURLToPath(new URL('..', import.meta.url));
 const readSource = (...path) => readFileSync(join(root, 'src', ...path), 'utf8');
 const prose = (text) => text.replace(/\s+/g, ' ');
@@ -26,40 +24,25 @@ const verification = section(fix, '### Phase 4: Verification', '### Phase 5:');
 const budget = section(fix, '**Validation budget.**', 'review-depth\nwhen: Phase 4 aggregates');
 const secondRun = budget.slice(budget.indexOf('A later verification may use the second full slot'));
 
-// Invariant: the first full suite is Phase 4 verification; there is at most one more,
-// and the decision belongs to the orchestrator under the closed conditions (a) and (b).
-test('fix has at most two full runs and a closed second-run decision', () => {
+// Invariant: the first full suite is Phase 4 verification; there is at most one more, decided by
+// the orchestrator under the rerun rule that `full-suite-limits` owns (its closed list is pinned in
+// test/full-suite-limits-contract.test.mjs), while fix keeps its own slot state.
+test('fix has at most two full runs and defers the second-run decision to the fragment', () => {
   assert.match(budget, /Phase 4 step 2 is the run's one full-suite point/);
-  assert.match(budget, /At most one second full run is allowed under \(a\) or \(b\)/);
-  assert.match(secondRun, /only while `secondFullUsed` is durably `false`/);
+  assert.match(
+    budget,
+    /At most one second full run is allowed, under the rerun rule of `full-suite-limits`, so the run never exceeds two full runs/,
+  );
   assert.match(
     secondRun,
-    /\(a\).*validator was never reached or the persisted verification result is missing/,
+    /only while `secondFullUsed` is durably `false` and the rerun rule of `full-suite-limits` admits it/,
   );
-  assert.match(secondRun, /\(b\) a Delta path since `verificationTree` is on this closed list/);
-  const closed = secondRun.slice(secondRun.indexOf('(b)'), secondRun.indexOf('Persist'));
-  for (const marker of [
-    '.github/workflows/',
-    '.forgejo/workflows/',
-    '.gitea/workflows/',
-    'action.yml',
-    'action.yaml',
-    'MANIFEST_FILES',
-    ...MANIFEST_FILES,
-    'pnpm-workspace.yaml',
-    'pnpm-lock.yaml',
-    'package-lock.json',
-    'yarn.lock',
-    'Cargo.lock',
-    'poetry.lock',
-    'uv.lock',
-    'conftest.py',
-    '*.config.{js,mjs,cjs,ts}',
-    'tsconfig*.json',
-    'build.mjs',
-  ]) {
-    assert.ok(closed.includes(marker), `closed condition (b) must include ${marker}`);
-  }
+  assert.match(
+    secondRun,
+    /its \(a\) reading the persisted verification result as the first-run record and its \(b\) the Delta since `verificationTree`/,
+  );
+  assert.match(verification, /```lazy-include full-suite-limits when: /);
+  assert.ok(!budget.includes('`conftest.py` anywhere'), 'fix keeps no copy of the closed list');
 });
 
 // Invariant: reproduction, test writing and the post-verification incorporation pass use
@@ -94,7 +77,10 @@ test('wisdom persists the budget and missing state fails closed', () => {
   assert.match(budget, /unknown slot counts as used/);
   assert.match(budget, /write and read back `firstFullUsed: true` before that handoff/);
   assert.match(secondRun, /Persist `secondFullUsed` as `true` before that handoff/);
-  assert.match(secondRun, /no environment signature or host-tool timeout/);
+  assert.match(
+    budget,
+    /After a signature or host-tool timeout, retain the reason, do not repeat that command or start a second full run/,
+  );
 });
 
 // Invariant: the top-level gate can validate only the tree it actually started on; a deferred

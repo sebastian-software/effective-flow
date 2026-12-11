@@ -876,7 +876,7 @@ set-aside confirmation clears. Paths alone decide, never a line count.
    message, leaving the changes in the working tree for step 3 and the orchestrator's commit in
    step 4. Beside `Commit: caller-owned` it carries the literal line `Validation: targeted`
    (`caller-owned-commit`), so the item runs targeted checks for its changed paths and no
-   full-suite run of any role: Phase 4 is the round's only full-suite run. Its `DONE` also lists
+   full-suite run of any role: Phase 4 is the round's full-suite point. Its `DONE` also lists
    the affected tests it ran, or states that none was identifiable. Its `delegation` value `<runId>/<n>` numbers this run's item delegations, an inline item
    included.
    Each delegation receives its analyzed owned paths and reports its actual
@@ -1016,7 +1016,7 @@ commit-lock-contract
 
 ### Phase 4: Validation
 
-This phase is the round's only full-suite run. Its mode is `full` unless Phase 0 honored a
+This phase is the round's full-suite point. Its mode is `full` unless Phase 0 honored a
 `Review-fix validation:` line, which {{SKILL:merge-gate}} never sends for a CI repair: a standalone
 run in local or PR mode and a CI repair therefore always validate `full`, reported with one reason
 line.
@@ -1029,6 +1029,11 @@ when: Phase 0 honored a `Review-fix validation:` line and Phase 4 is about to de
 ```lazy-include
 top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
+```lazy-include
+full-suite-limits
+when: this phase starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
 ```
 
 1. Start {{AGENT:code-validator}} with an explicit mode, its scope excluding every rejected item's
@@ -1047,7 +1052,8 @@ when: Phase 4 is about to dispatch validation or run a project-wide gate, or Pha
 
 **Capacity first.** Adopt a returned `Capacity wait:` line before interpreting any verdict,
 even if the retry ran and passed or failed. Before steps 2 and 3, a check left `not executed (capacity)` follows that
-fragment and becomes no correction item. A round that ends waiting for capacity keeps its Phase 3
+fragment and becomes no correction item; so does a check `not executed (time)`, which keeps its
+cause's handling per `full-suite-limits`. A round that ends waiting for capacity keeps its Phase 3
 commits and pushes, replies, resolves and comments nothing. A resume on drift validates `full`.
 Before proceeding to Phase 5 on resume, re-establish the retained PR head, input and write
 authority. If any changed or cannot be verified, finish with a local report, not publication.
@@ -1057,14 +1063,18 @@ authority. If any changed or cannot be verified, finish with a local report, not
    never inline, and verify again per "Goal-driven completion control":
    limit the internal correction rounds and escalate to the user if the checks still fail
    afterwards. A correction item that cannot run or stays blocked leaves the failure reported.
-   Re-validation after a correction item belongs to this round and its mode decision.
+   Re-validation after a correction item belongs to this round and its mode decision; under
+   `full` it is targeted over the correction's paths and the failed checks by identity, with a
+   second full run only under the rerun rule of `full-suite-limits`, the first run's tree and the
+   `secondFullUsed` flag kept in the run's wisdom file.
 3. **Environment preflight.** When the validator, or the project-wide gate step 1 started
    directly, reports the suite stopped at the project's own environment preflight, both fragments
    below apply; step 1's gate is then a test-executing role, and no environment result becomes a
    correction item. In PR mode the round continues to Phase 5 with the redacted limitation in its
    report or summary comment. In local mode the run ends reporting the blocked prerequisite; the
    Phase 3 commits stay and nothing is pushed. A rule handed under step 5 of
-   `iterate-review-fix-validation` governs the signature classes it names instead.
+   `iterate-review-fix-validation` governs the signature classes it names instead. A suite
+   `not executed (time)` takes this same path, never rerun.
 
 ```lazy-include
 validation-environment-unsupported
@@ -1073,7 +1083,7 @@ when: Phase 4's validator or project-wide gate reports the suite stopped at the 
 
 ```lazy-include
 validation-environment-continuation
-when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` and step 3 decides whether the round continues
+when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or `not executed (time)` and step 3 decides whether the round continues
 ```
 
 ### Phase 5: Delivery back (PR mode only)

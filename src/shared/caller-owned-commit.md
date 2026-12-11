@@ -39,7 +39,8 @@ no full-suite `{{AGENT:code-validator}}` and no `{{AGENT:test-writer}}` run of a
 
 - Each such run covers the **targeted scope** instead: `{{AGENT:code-validator}}` receives the
   changed paths (before the change, the paths the approved scope will change) as an explicit
-  targeted scope, and `{{AGENT:test-writer}}` runs only the tests affected by those paths.
+  targeted scope, and `{{AGENT:test-writer}}` runs only the tests affected by those paths,
+  selected through the project-declared targeted selector when one exists (`full-suite-limits`).
 - Reproduction and diagnostic runs stay, limited to that scope.
 - Its `DONE` result lists the affected tests it ran. With no identifiable affected test, the
   workflow runs the established non-test checks only and states in its `DONE` result that test

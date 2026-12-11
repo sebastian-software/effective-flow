@@ -147,6 +147,10 @@ Mechanics that follow from these decisions:
   ([architecture](../developer-guide/architecture.md#delegation-mandate)). The shipped
   fragments name the host's background command and its maximum background timeout, and the build's
   harness leak guard keeps the Claude parameter out of Codex and portable output.
+- The lower bound of a full-suite timeout lives once, in
+  [`full-suite-limits`](../../src/shared/full-suite-limits.md). It binds background and top-level
+  full-suite launches only; a leaf without a qualified top-level wait keeps its ordinary foreground
+  limits, and the Claude parameter still lives only in the developer guide.
 - Deviation: the autopilot delivery-conflict site is not eligible and sends no `Deferred gate:` line
   until autopilot holds a session id with a liveness marker; it keeps no wisdom file, so its record
   would carry no session id and the orphan proof would be vacuous.

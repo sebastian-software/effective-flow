@@ -281,6 +281,11 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+```lazy-include
+full-suite-limits
+when: this phase starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
+```
+
 1. Have the active `effective-delivery` owner verify the changed documentation against its owning
    implementation and examples, and return the exact evidence and remaining gaps. The owner
    designs the verification and judges the evidence; `{{AGENT:code-validator}}` executes the
@@ -308,7 +313,7 @@ when: this site is about to start a gate-running worker in any validation mode, 
      follow-up-section invariant
 4. Start `{{AGENT:code-validator}}` when doc changes affect technical artifacts or the project build can plausibly check the change; under `Validation: targeted` (`caller-owned-commit`) with the changed paths as its targeted scope.
    <!-- spawn-site:docs/validation -->
-5. If errors are found: fix them or delegate again to the appropriate doc agent – per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if validation still reports errors afterwards, instead of repeating indefinitely.
+5. If errors are found: fix them or delegate again to the appropriate doc agent – per "Goal-driven completion control": bound the internal correction rounds and escalate to the user if validation still reports errors afterwards, instead of repeating indefinitely. Step 4's first run is the full-suite point; re-validation after a fix runs targeted over its paths, with a second full run only under the rerun rule of `full-suite-limits`, the first run's tree and the `secondFullUsed` flag kept in the wisdom file.
 
 ### Phase 4: Completion
 

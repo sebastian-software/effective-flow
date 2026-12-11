@@ -1,6 +1,6 @@
 ---
 description: "Takes one or more issues of the resolved tracker target — GitHub/Forgejo or an external tool — (individually, as a list or as a container issue with sub-issues), analyzes and classifies the content and routes sufficiently specified issues to {{SKILL:build}}, {{SKILL:fix}}, {{SKILL:refactor}} or {{SKILL:docs}} (one PR per issue). Insufficiently specified issues are skipped and marked for {{SKILL:plan-issue}}. Status updates run as issue comments."
-contextBudget: 1042
+contextBudget: 1047
 ---
 
 # Effective Flow Apply Issues
@@ -378,6 +378,14 @@ Issues with the same target PR run sequentially so that new commits are created 
 top-level-gate-run
 when: the top-level Bugfix dispatch evaluates deferral eligibility or returns a deferred gate suspension
 ```
+
+```lazy-include
+full-suite-limits
+when: the top-level Bugfix dispatch starts a deferred full suite or reads a check `not executed (time)`
+```
+
+A deferred full suite started here is the routed fix run's full-suite point; its other rounds run
+targeted.
 
 ```lazy-include
 deferred-gate-continuation
