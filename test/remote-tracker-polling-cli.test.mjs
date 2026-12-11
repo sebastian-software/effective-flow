@@ -370,6 +370,7 @@ function checksWaitFixture(repository, { wall = WALL_START, complete = false } =
   };
   return {
     calls,
+    runner,
     elapsed: () => monotonic,
     run: (payload, override = {}, options = {}) =>
       executeOperation(
@@ -587,7 +588,7 @@ test('GitHub cursor replay accepts repository aliases with different casing', as
   assert.equal(replay.data.result.complete, true);
 });
 
-test('a GitHub watch cutoff that reserves time for JSON does not expire the overall wait', async () => {
+test('a completed GitHub JSON read before the deadline wins over the reserved watch cutoff', async () => {
   const fixture = checksWaitFixture(CHECKS_WAIT_REPOSITORIES[0]);
   let now = 0;
   const envelope = await fixture.run(
@@ -603,14 +604,15 @@ test('a GitHub watch cutoff that reserves time for JSON does not expire the over
         }
         assert.ok(call.args.includes('--json'));
         assert.equal(call.timeoutMs, 5000);
+        now += 2000;
         return { status: 0, stdout: '[{"name":"unit","bucket":"pass"}]' };
       },
     },
   );
   assert.equal(envelope.ok, true);
-  assert.equal(envelope.data.result.resume, true);
+  assert.equal(envelope.data.result.resume, undefined);
   assert.equal(envelope.data.result.timedOut, false);
-  assert.equal(envelope.data.result.complete, false);
+  assert.equal(envelope.data.result.complete, true);
   assert.equal(envelope.data.result.forcedKill, true);
   assert.deepEqual(envelope.data.result.checks, [{ name: 'unit', status: 'COMPLETED' }]);
 });
@@ -679,6 +681,38 @@ test('GitHub discovery, probe, watch and JSON read spend one monotonic budget', 
 
 for (const repository of CHECKS_WAIT_REPOSITORIES) {
   const { provider } = repository;
+  test(`${provider} confirms repository identity on an expired cursor replay from cwd`, async () => {
+    const override = { repository: undefined, provider, cwd: process.cwd() };
+    const repositoryRunner =
+      (fixture, resolvingOnly = false) =>
+      async (call) => {
+        if (call.executable === 'git') {
+          assert.equal(call.cwd, override.cwd);
+          assert.equal(call.processGroup, true);
+          if (resolvingOnly) assert.equal(call.timeoutMs, 5000);
+          if (call.args[0] === 'rev-parse') return { status: 0, stdout: 'true' };
+          assert.deepEqual(call.args, ['remote', 'get-url', 'origin']);
+          return { status: 0, stdout: `https://${repository.host}/team/flow.git` };
+        }
+        assert.equal(resolvingOnly, false, 'no provider read after overall expiration');
+        return fixture.runner(call);
+      };
+    const first = checksWaitFixture(repository);
+    const sliced = await first.run({ sliceMinutes: 1, timeoutMs: 2 * MINUTE }, override, {
+      runner: repositoryRunner(first),
+    });
+    assert.equal(sliced.ok, true);
+    assert.equal(sliced.data.result.resume, true);
+    const { cursor } = sliced.data.result;
+    const expired = checksWaitFixture(repository, { wall: cursor.deadlineMs });
+    const replay = await expired.run({ sliceMinutes: 1, cursor }, override, {
+      runner: repositoryRunner(expired, true),
+    });
+    assert.equal(replay.ok, true);
+    assert.equal(replay.data.result.timedOut, true);
+    assert.deepEqual(expired.calls, []);
+  });
+
   test(`${provider} sliced discovery timeout fails before repository identity is known`, async () => {
     const fixture = checksWaitFixture(repository);
     const envelope = await fixture.run(

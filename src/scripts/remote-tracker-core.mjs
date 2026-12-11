@@ -5894,7 +5894,6 @@ async function executeSlicedGithubChecksWait(input, repository, runner, options)
   // the slice or the overall wait.
   const readReserve = Math.min(5000, Math.ceil(Math.max(0, deadline - started) / 5));
   const watchDeadline = deadline - readReserve;
-  let watch;
   if (now() < watchDeadline) {
     const watchPlan = buildGithubCommandPlan(
       'pr-checks-wait',
@@ -5903,7 +5902,7 @@ async function executeSlicedGithubChecksWait(input, repository, runner, options)
       Math.ceil(watchDeadline - started),
     );
     try {
-      watch = await runChecked(
+      await runChecked(
         boundedWaitRunner(runner, watchDeadline, now, state),
         watchPlan,
         'pr-checks-watch',
@@ -5937,14 +5936,7 @@ async function executeSlicedGithubChecksWait(input, repository, runner, options)
     requiredChecksDefined: read?.requiredChecksDefined,
   };
   const result = normalizeRemoteData('pr-checks-wait', raw, repository, input, metadata);
-  if (
-    watch !== undefined &&
-    watch.status !== CHECKS_PENDING_EXIT_CODE &&
-    readCompleted &&
-    read.pending !== true &&
-    result.complete &&
-    now() < deadline
-  ) {
+  if (readCompleted && read.pending !== true && result.complete && now() < deadline) {
     return { result, commands: state.commands };
   }
 
@@ -10270,7 +10262,13 @@ export async function executeOperation(operation, input = {}, options = {}) {
     const sliceRunner = slicedWait
       ? boundedWaitRunner(runner, sliceDeadline, sliceNow, waitState)
       : undefined;
-    const repository = await resolveRepositoryInput(input, sliceRunner ?? wakeRunner);
+    // An expired cursor still needs a verified repository before it can return a final timeout.
+    // Give that lookup a short independent bound, without allowing a probe or check wait.
+    const repositoryRunner =
+      window?.remainingMs === 0
+        ? boundedWaitRunner(runner, sliceStarted + 5000, sliceNow, waitState)
+        : (sliceRunner ?? wakeRunner);
+    const repository = await resolveRepositoryInput(input, repositoryRunner);
     if (operation === 'repository-resolve') {
       return {
         ok: true,
