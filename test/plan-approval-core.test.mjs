@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1365,6 +1374,55 @@ test('receipt: deleting it revokes the approval', async (t) => {
   assert.equal(revoked.source, null);
 });
 
+test('receipt: a tracked receipt or one behind a symlinked directory is never trusted', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  assert.equal((await world.verify()).state, 'approved');
+  const content = readFileSync(world.receiptFile, 'utf8');
+
+  world.git('add', '-f', '--', world.receiptFile);
+  const tracked = await world.verify();
+  assert.notEqual(tracked.state, 'approved', 'a committed receipt is no local confirmation');
+  world.git('rm', '--cached', '-q', '--', world.receiptFile);
+  assert.equal((await world.verify()).state, 'approved');
+
+  const directory = join(world.receiptFile, '..');
+  const elsewhere = `${directory}-moved`;
+  renameSync(directory, elsewhere);
+  symlinkSync(elsewhere, directory);
+  const redirected = await world.verify();
+  assert.notEqual(redirected.state, 'approved', 'a symlinked state directory is refused');
+  assert.equal(content.length > 0, true);
+});
+
+test('verify: a withdrawal edited in after the receipt revokes it, and an edit that may have removed one blocks it', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  const body = `withdraw-intent ${DIGEST}`;
+  world.forge.comments = [
+    ghComment(7, 'alice', body, {
+      createdAt: '2026-12-10T08:00:00Z',
+      updatedAt: '2026-12-10T13:00:00Z',
+      lastEditedAt: '2026-12-10T13:00:00Z',
+    }),
+  ];
+  const revoked = await world.verify({ pullRequest: 9 });
+  assert.equal(revoked.state, 'absent');
+  assert.equal(revoked.blocker, 'approval-withdrawn');
+
+  // The withdrawal was edited into an ordinary comment after the receipt: it cannot be shown absent.
+  world.forge.comments = [
+    ghComment(7, 'alice', 'never mind', {
+      createdAt: '2026-12-10T12:30:00Z',
+      updatedAt: '2026-12-10T13:00:00Z',
+      lastEditedAt: '2026-12-10T13:00:00Z',
+    }),
+  ];
+  const unverifiable = await world.verify({ pullRequest: 9 });
+  assert.notEqual(unverifiable.state, 'approved');
+  assert.equal(unverifiable.blocker, 'approval-withdrawal-unverifiable');
+});
+
 test('receipt: a malformed receipt is invalid and one from another repository is refused', async (t) => {
   const world = createWorld(t);
   await world.confirm();
@@ -1692,7 +1750,7 @@ test('meaning the formatter keeps stays in the digest: hard breaks, start number
 // Edited comments after an approval, account classes
 
 test('forge: an edited comment by the approval author after the approval blocks it, since the edit may have removed a withdrawal', async () => {
-  const later = { id: 5, author: human('alice'), createdAt: T2, edited: true };
+  const later = { id: 5, author: human('alice'), createdAt: T2, edited: true, editedAt: T2 };
   const blocked = await decide(
     evidenceOf({ comments: [approvalComment()], editedComments: [later] }),
   );
@@ -1709,9 +1767,60 @@ test('forge: an edited comment by the approval author after the approval blocks 
   );
 
   const earlier = await decide(
-    evidenceOf({ comments: [approvalComment()], editedComments: [{ ...later, createdAt: T0 }] }),
+    evidenceOf({
+      comments: [approvalComment()],
+      editedComments: [{ ...later, createdAt: T0, editedAt: T0 }],
+    }),
   );
-  assert.equal(earlier.state, 'approved', 'an edit of an older comment cannot hide a withdrawal');
+  assert.equal(earlier.state, 'approved', 'an edit before the approval cannot hide a withdrawal');
+
+  const rewritten = await decide(
+    evidenceOf({
+      comments: [approvalComment()],
+      editedComments: [{ ...later, createdAt: T0, editedAt: T2 }],
+    }),
+  );
+  assert.equal(
+    rewritten.blocker,
+    'approval-withdrawal-unverifiable',
+    'a comment written before the approval but edited after it may be a withdrawal now',
+  );
+
+  const noEditTime = await decide(
+    evidenceOf({
+      comments: [approvalComment()],
+      editedComments: [{ ...later, createdAt: T0, editedAt: null }],
+    }),
+  );
+  assert.equal(
+    noEditTime.blocker,
+    'approval-withdrawal-unverifiable',
+    'an unknown edit time fails closed',
+  );
+
+  const editedWithdrawal = await decide(
+    evidenceOf({
+      comments: [
+        approvalComment(),
+        {
+          id: 6,
+          author: human('alice'),
+          command: { action: 'withdraw', digest: DIGEST },
+          createdAt: T0,
+          updatedAt: T2,
+          edited: true,
+          editedAt: T2,
+          authorWriteAccess: true,
+        },
+      ],
+    }),
+  );
+  assert.equal(
+    editedWithdrawal.state,
+    'absent',
+    'a comment edited into a withdrawal counts from its edit',
+  );
+  assert.equal(editedWithdrawal.blocker, 'approval-withdrawn');
 
   const other = await decide(
     evidenceOf({

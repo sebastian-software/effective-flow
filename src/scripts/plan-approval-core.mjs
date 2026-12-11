@@ -38,10 +38,12 @@ import {
 import {
   RUNTIME_STATE_DIR,
   RuntimeStateError,
+  assertDirectoryChain,
   atomicWrite,
   ensureGuardedDirectory,
   gitBaseEnv,
   gitText,
+  guardTarget,
   resolveRuntimeRoot,
   runGit,
 } from './runtime-state-guard.mjs';
@@ -659,11 +661,20 @@ export function decideReceipt(receipt, { kind, repository, artifactId, digest })
 }
 
 async function readReceipt(context, kind, artifactId, fs) {
-  const result = await readBoundedFile(
-    fs,
-    receiptPath(context, kind, artifactId),
-    MAX_RECEIPT_BYTES,
-  );
+  const target = receiptPath(context, kind, artifactId);
+  // A receipt is trusted only from guarded, ignored and untracked runtime state reached through a
+  // symlink-free directory chain: a committed or redirected file is no local confirmation. A state
+  // directory that does not exist yet holds no receipt.
+  try {
+    if (!(await assertDirectoryChain(context.cwd, path.dirname(target), { allowMissing: true }))) {
+      return null;
+    }
+    await guardTarget(context, target);
+  } catch (error) {
+    if (error instanceof RuntimeStateError) return undefined;
+    throw error;
+  }
+  const result = await readBoundedFile(fs, target, MAX_RECEIPT_BYTES);
   if (result.state === 'missing') return null;
   if (result.state !== 'ok') return undefined;
   try {
@@ -695,14 +706,25 @@ function notOlder(createdAt, since) {
   return Number.isNaN(at) || Number.isNaN(from) || at >= from;
 }
 
+// When a comment last took its present content: its creation, or its edit when the provider states
+// one later. A comment that states an edit without a usable edit time (or no edit evidence at all)
+// has no known time, which every comparison reads as not older.
+function contentTime(entry) {
+  if (entry.edited === false || entry.edited === undefined) return entry.createdAt;
+  const edited = Date.parse(entry.editedAt ?? '');
+  const created = Date.parse(entry.createdAt ?? '');
+  if (Number.isNaN(edited) || Number.isNaN(created)) return null;
+  return edited >= created ? entry.editedAt : entry.createdAt;
+}
+
 // Whether a withdrawal by the approval's own author names the same digest and is not older than the
-// approval.
+// approval; a comment edited into a withdrawal counts from its edit.
 function withdrawn(withdrawals, login, digest, createdAt) {
   return withdrawals.some(
     (entry) =>
       sameLogin(entry.author?.login, login) &&
       entry.command.digest === digest &&
-      notOlder(entry.createdAt, createdAt),
+      notOlder(contentTime(entry), createdAt),
   );
 }
 
@@ -714,7 +736,7 @@ function editedAfter(editedComments, candidate, login) {
     (entry) =>
       entry.id !== candidate.summary.id &&
       sameLogin(entry.author?.login, login) &&
-      notOlder(entry.createdAt, candidate.createdAt),
+      notOlder(contentTime(entry), candidate.createdAt),
   );
 }
 
@@ -1009,7 +1031,7 @@ function receiptWithdrawal(evidence, digest, receiptTime) {
     (entry) =>
       entry.command.action === 'withdraw' &&
       entry.command.digest === digest &&
-      notOlder(entry.createdAt, receiptTime),
+      notOlder(contentTime(entry), receiptTime),
   );
   let blocker = null;
   for (const entry of relevant) {
@@ -1026,7 +1048,18 @@ function receiptWithdrawal(evidence, digest, receiptTime) {
       if (entry.authorWriteAccess === null) blocker ??= 'approver-permission-unavailable';
     }
   }
-  return blocker;
+  if (blocker !== null) return blocker;
+  // A comment that may have been edited away from a withdrawal since the receipt: one by a possible
+  // withdrawer (any account not stated as a non-human on GitHub, the runner's login on Forgejo)
+  // whose content is not older than the receipt cannot be shown to be no withdrawal.
+  const unverifiable = (evidence.editedComments ?? []).some((entry) => {
+    if (!notOlder(contentTime(entry), receiptTime)) return false;
+    if (evidence.provider === 'forgejo') {
+      return evidence.viewer === null || sameLogin(entry.author?.login, evidence.viewer.login);
+    }
+    return entry.author?.authorType !== 'not-human';
+  });
+  return unverifiable ? 'approval-withdrawal-unverifiable' : null;
 }
 
 // Forge decisions that show the pull request is not this artifact's trusted plan pull request, or

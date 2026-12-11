@@ -10189,8 +10189,8 @@ function githubApprovalAuthor(author) {
 
 // The comments whose edit may have removed a withdrawal: every comment that states an edit or no
 // edit evidence at all. Their bodies are never returned.
-function editedCommentRecord(id, author, createdAt, edited) {
-  return edited === false ? [] : [{ id, author, createdAt, edited }];
+function editedCommentRecord(id, author, createdAt, edited, editedAt = null) {
+  return edited === false ? [] : [{ id, author, createdAt, edited, editedAt }];
 }
 
 // GitHub's edit evidence: `edited` is true when either field states an edit, false when both state
@@ -10221,6 +10221,7 @@ async function githubApprovalEvidence(context, number) {
           command,
           createdAt: approvalProviderTimestamp(node.createdAt),
           updatedAt: approvalProviderTimestamp(node.updatedAt),
+          editedAt: approvalProviderTimestamp(node.lastEditedAt),
           edited: githubEditEvidence(node),
         },
       ];
@@ -10231,6 +10232,7 @@ async function githubApprovalEvidence(context, number) {
         githubApprovalAuthor(node?.author ?? null),
         approvalProviderTimestamp(node?.createdAt),
         githubEditEvidence(node),
+        approvalProviderTimestamp(node?.lastEditedAt),
       ),
     ),
     reviews: reviews.map((node) => ({
@@ -10300,6 +10302,8 @@ async function forgejoApprovalEvidence(context, number) {
           command,
           createdAt,
           updatedAt,
+          editedAt:
+            createdAt === null || updatedAt === null || createdAt === updatedAt ? null : updatedAt,
           // The raw strings are compared, never parsed instants: an edit that kept the second is
           // still a different record only when the forge restates it, and an absent value is no
           // evidence at all.
@@ -10313,6 +10317,7 @@ async function forgejoApprovalEvidence(context, number) {
         normalizeAuthor(item?.user ?? item?.poster),
         approvalProviderTimestamp(item?.created_at),
         editedOf(item),
+        approvalProviderTimestamp(item?.updated_at),
       ),
     ),
     reviews: reviews.map((item) => ({
