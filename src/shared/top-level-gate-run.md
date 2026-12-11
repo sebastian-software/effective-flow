@@ -126,11 +126,17 @@ Select the top-level long-command form in `waiting`. If it hands back as not run
 nothing, and apply "Result". Otherwise start the entry as one host background command
 `( cd -- '<cwd>' && <command 1> && <command 2> ) > '<logPath>' 2>&1`, with `<cwd>` the recorded
 execution root as `cd`'s own argument, the commands in order and `<logPath>` the absolute path
-`register` returned, using the host's maximum background timeout.
+`register` returned, using the host's maximum background timeout within the bound and sizing of
+`full-suite-limits`.
 
 ```lazy-include
 waiting
 when: a top-level gate entry is ready to start and needs its host's long-command form
+```
+
+```lazy-include
+full-suite-limits
+when: a top-level gate entry is ready to start, or its result is `TIMEOUT` or an unconfirmed termination
 ```
 
 **Wake disambiguation.** A wake that is not the record's task completion, such as a T3 pull-request
@@ -141,7 +147,9 @@ wait, and leave the workflow suspended. A user message asking to stop triggers "
 
 Exit `0` with an accepted completion snapshot is `passed` with provenance `executed`. A nonzero exit
 goes to "Classify". A gate not run (mismatch, release, `TIMEOUT`, unconfirmed termination) is
-`skipped`/`not-run`, and the site's existing environment and timeout handling applies.
+`skipped`/`not-run`, and the site's existing environment and timeout handling applies; `TIMEOUT`
+and unconfirmed termination are reported `not executed (time)`. Record each entry's admission wait
+and run time per `full-suite-limits`.
 `effective-delivery` owns terminal states, concurrency and process cleanup; a host-killed run is
 `TIMEOUT` when the host confirms the stop, else unconfirmed termination. Without the skill, run each
 entry once, never install missing tooling, preserve generated changes, and report `PASSED`,

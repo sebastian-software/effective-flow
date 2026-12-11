@@ -12,6 +12,9 @@ workflow then continues or stops belongs to its caller.
 - a check fails with the environment signature "version control unavailable for a check that needs
   it"; its prerequisite id is then `version-control`.
 
+**Not a trigger:** a suite that ended by time; it is `not executed (time)` under
+`full-suite-limits`.
+
 **Not a trigger, but a product failure:** an ordinary early exit without such a report, such as a
 missing install or a broken script, and any preflight failure when the change under validation
 touches the test entrypoint, the preflight, or their configuration.

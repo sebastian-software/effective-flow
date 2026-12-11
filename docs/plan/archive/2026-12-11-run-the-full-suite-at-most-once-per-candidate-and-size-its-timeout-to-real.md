@@ -1,6 +1,6 @@
 # Run the full suite at most once per candidate and size its timeout to real runtime
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #979
@@ -214,3 +214,87 @@ Gap analysis, internal review, deep interactive review and two scoped re-checks 
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Issue #979. Each candidate gets at most one full-suite run, at its designated full-suite point. Every other round validates targeted. A full-suite timeout is sized to real runtime: the host's maximum background timeout, never below 4500 s.
+
+**Architecture decisions:**
+
+- `src/shared/full-suite-limits.md` is the single owner of:
+  - the full-suite-point definition;
+  - the targeted-selector rule;
+  - the orchestrator-only rerun rule with conditions (a)/(b) and the closed list;
+  - the timeout bound and its background/top-level scope;
+  - the `not executed (time)` label, mapped to `wall-clock` / `host-timeout`, where existing rules win;
+  - admission-wait measurement.
+- Workers that execute suites (`code-validator`, `test-writer`) include the fragment eagerly. Workflows and `top-level-gate-run` reach it through lazy pointers at their full-suite step.
+- `maintain` exception: a dependency group touching a closed-list manifest or lockfile keeps its per-group run. That run is the group's full-suite point and uses no rerun slot. Other groups validate targeted.
+- Workflows that can grant a second full run keep the first-run tree and `secondFullUsed` in the wisdom file: `fix`, `build`, `iterate`, `apply-review`, `refactor` and `docs`.
+- `scripts/workflow-contract-tests.mjs` maps grouped keys for scripts, shared fragments, tools and documentation:
+  - Every mapped test file must exist.
+  - Fragments that worker bodies include also select the native baseline and rendering tests.
+  - Facade-only provider cores select the tests that reach them through the facade.
+  - Input with no mapped path exits 3 with the marker `workflow-contract-tests: no mapped tests; unsupported paths are left to the full-suite point`.
+
+**Affected files:**
+
+- New:
+  - `src/shared/full-suite-limits.md`
+  - `test/full-suite-limits-contract.test.mjs`
+- Agents: `code-validator`, `test-writer`, `merge-conflict-resolver`.
+- Shared fragments: `top-level-gate-run`, `build-delegated-run`, `merge-gate-conflict-resolution`, `merge-gate-delegation-contract`, `caller-owned-commit`, `verification-evidence`, `environment-signature-classes`, `validation-environment-continuation`, `validation-environment-unsupported`, `iterate-review-fix-validation`, `autopilot-delivery-conflict`.
+- Tools: `fix`, `refactor`, `iterate`, `apply-review`, `maintain`, `docs`, `review`, `apply-issues`, `merge-gate`.
+- Scripts:
+  - `scripts/workflow-contract-tests.mjs`
+  - `scripts/compare-native-agent-baseline.mjs`
+- Tests:
+  - `workflow-contract-tests`
+  - `full-suite-limits-contract`
+  - `build-validation-budget-contract`
+  - `fix-validation-budget-contract`
+  - `iterate-quick-validation-contract`
+  - `compare-native-agent-baseline`
+  - `execution-profile-rendering`
+- Docs:
+  - `AGENTS.md`
+  - `docs/adr/top-level-gate-runs.md`
+  - `docs/developer-guide/build-system.md`
+  - `docs/developer-guide/skill-ownership.{json,md}`
+  - `docs/user-guide/configuration.md`
+
+**Implementation details:**
+
+- Deviations from the plan's file list:
+  - `compare-native-agent-baseline` changed, because native worker bodies changed.
+  - `merge-gate.md` gained a pointer.
+  - `iterate`, `maintain` and `refactor` run their non-final rounds targeted.
+- `contextBudget` raised for: `refactor` 1034, `apply-review` 1084, `apply-issues` 1047, `maintain` 747.
+
+**Test results:**
+
+- Phase 5 full-suite point, the CI order run once as a top-level background gate:
+  - `pnpm agent:check`: passed.
+  - `pnpm test`: 8542 tests, 8444 pass, 0 fail, 98 skipped.
+  - `node build.mjs`: passed.
+  - `pnpm test:distribution`: passed.
+- Review corrections after Phase 5 were verified targeted, with no second full run. Targeted results:
+  - `pnpm test:workflow-contracts` over the delta: 2330 pass, 0 fail.
+  - Changed test files: 159/159.
+  - `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution`: passed.
+
+**Pending post-merge criteria:** none declared. The T3 Code Codex-driver maximum background timeout is still unverified (plan assumption). If it is below 4500 s, that host's top-level gate falls back to CI evidence.
+
+## Review findings
+
+**Date:** 2026-12-11
+**Reviewer:** effective-flow-nodejs-reviewer (one review pass and one re-check)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    10 |
+| Open / Not implemented |     1 |
+
+The one finding not implemented is F7, the literal copy of the fragment in `scripts/compare-native-agent-baseline.mjs`. It was accepted as is: it follows the script's existing delta pattern, and F1's fix now tests its coupling in targeted rounds. No residual findings were admitted.

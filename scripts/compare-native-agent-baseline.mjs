@@ -212,6 +212,77 @@ export function reconcileAddedBaseWorkers(
   return [...added];
 }
 
+// The rendered full-suite limits fragment that the code validator and the test writer include
+// eagerly (issue #979); the two `full-suite-limits` body deltas insert it.
+const FULL_SUITE_LIMITS =
+  '**Full-suite limits.** This fragment owns the constraints Effective Flow adds around a run of the\n' +
+  "project's full test suite: where it may start, its timeout bound, the `not executed (time)` label\n" +
+  'and its evidence. `effective-delivery` owns command discovery, safe execution and terminal result\n' +
+  'states; nothing here is a second timeout protocol.\n' +
+  '\n' +
+  "**Full-suite point.** A workflow's full-suite point is its one designated full validation of the\n" +
+  'complete candidate, usually the first; later repairs re-check targeted. The one rerun below is a\n' +
+  'full-suite point too. Every other round is not final: it validates targeted and never starts, defers\n' +
+  'or queues for the full suite. Where the project instructions declare a targeted selector, a targeted\n' +
+  'run uses it, by its declared invocation, over the changed paths, and records each path it reports\n' +
+  'unsupported as `not covered (targeted)`, left to the full-suite point; with none declared, select\n' +
+  "the affected tests yourself. Neither falls back to a whole-suite command. A dependency workflow's\n" +
+  "per-group run over a closed-list manifest or lockfile change is that group's full-suite point and\n" +
+  'uses no rerun slot.\n' +
+  '\n' +
+  '**Rerun rule (orchestrator only).** A candidate gets at most one second full run. Only the owning\n' +
+  'orchestrator decides it, never a validator, and only while its second slot is unused, with no\n' +
+  'environment signature or host-tool timeout on the first full run, under:\n' +
+  '\n' +
+  "- (a) the first full run is invalid because its validator was never reached or the workflow's\n" +
+  '  persisted first-run record is missing. A missing record cannot itself prove the slot free, and an\n' +
+  '  unknown launch does not prove the validator was never reached.\n' +
+  "- (b) a path changed since the first full run's tree is on this closed list, and on nothing else:\n" +
+  '  `.github/workflows/`, `.forgejo/workflows/`, `.gitea/workflows/`; `action.yml` or `action.yaml`\n' +
+  '  anywhere; the root files of `MANIFEST_FILES` in `conflict-validation-core.mjs` (`package.json`,\n' +
+  '  `Cargo.toml`, `go.mod`, `pyproject.toml`, `pytest.ini`, `setup.cfg`, `setup.py`, `tox.ini`,\n' +
+  '  `GNUmakefile`, `makefile`, `Makefile`) plus `pnpm-workspace.yaml`; the root lockfiles\n' +
+  '  `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `uv.lock`;\n' +
+  '  `conftest.py` anywhere; `*.config.{js,mjs,cjs,ts}`, `tsconfig*.json`, `build.mjs`.\n' +
+  '\n' +
+  'Each workflow keeps its own slot record, reservation and resume mechanics.\n' +
+  '\n' +
+  '**Timeout bound.** A full suite started as a host background command or through the top-level gate\n' +
+  "uses the host's maximum background timeout, never below 4500 s. Where that maximum is lower, leave\n" +
+  'such a launch unstarted, report it `not executed (time)` and leave the suite to CI evidence. A leaf\n' +
+  'without a qualified top-level wait keeps its ordinary foreground limits; a focused selection may use\n' +
+  "a shorter limit. The timeout counts from the call's start: it covers the execution environment's\n" +
+  "admission-wait limit, that limit's documented overrun and the run time, summed over every link of a\n" +
+  'chained command. Size the admission-wait limits to fit, never the timeout, and spend the rest of the\n' +
+  'capacity-wait budget on `capacity-refusal-retry`. Set no environment-imposed run-time limit on a full\n' +
+  'suite below the timeout minus that admission sizing.\n' +
+  '\n' +
+  '**`not executed (time)`.** The label for a full suite or check that ended before a result existed:\n' +
+  'an environment-reported termination reason `deadline`, a timeout of your own host tool, a harness\n' +
+  'interruption before a confirmed result, started or not, or a launch left unstarted under the bound.\n' +
+  'An environment-reported hang keeps its own handling, a confirmed project exit code, 124 included, is\n' +
+  'a test result, and an expired admission wait is a capacity refusal; none of them is time. The label\n' +
+  'only reports: it neither passes nor fails a check, goes to no implementer and changes no rule. The\n' +
+  'cause keeps its handling: an environment deadline is the `wall-clock` signature, every other case a\n' +
+  'host-tool timeout (`host-timeout` in a build-run receipt). Never rerun it with the same limit, extend\n' +
+  "a timeout or replay a command whose start is unproven; the environment's own recovery instructions\n" +
+  'decide inspection first. A full run it ended is invalid and blocks the second slot. The suite goes to\n' +
+  "the workflow's existing environment continuation and CI evidence.\n" +
+  '\n' +
+  "**Evidence.** Record a full suite's durations as `admission wait <duration>; run time <duration>`,\n" +
+  'the admission wait measured from the caller-recorded call start to the run start the execution\n' +
+  'environment reports. Without a reported run start, record `run time <call duration>; admission wait\n' +
+  'unknown`, never an estimate. Forge-bound text carries durations only, never the names of other runs\n' +
+  "from the environment's wait messages.\n";
+// The pointer the environment-signature classes fragment gained to the time label (issue #979).
+const ENVIRONMENT_SIGNATURE_TIME_LABEL_FROM =
+  'counts as not executed. A timeout of your own host tool, or one you cannot attribute, is none of\n' +
+  'these.\n';
+const ENVIRONMENT_SIGNATURE_TIME_LABEL_TO =
+  'counts as not executed. A timeout of your own host tool, or one you cannot attribute, is none of\n' +
+  'these. A `wall-clock` signature and such a timeout are both labeled `not executed (time)` per\n' +
+  "`full-suite-limits`, which changes neither's handling.\n";
+
 export const EXPECTED_NATIVE_DELTAS = Object.freeze({
   // Per-spawn model tiers move the five reviewer and resolver workers to the `deep` tier: Claude
   // effort xhigh to high, and the Codex model gpt-5.6-sol to gpt-6.2-sol (reasoning effort stays
@@ -993,6 +1064,73 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
             '  no supported selector can run them, report the coverage gap. Never start or defer a whole-suite\n' +
             '  command or a combined gate containing one under that scope.\n' +
             '- Return changed tests, the protected claim, exact commands and results, and remaining evidence\n',
+        }),
+      ]),
+    }),
+    // The code validator includes the full-suite limits, selects targeted tests through them, reads
+    // the time label in the embedded signature classes and reports it with the two evidence values
+    // (issue #979).
+    Object.freeze({
+      id: 'code-validator-full-suite-limits',
+      edits: Object.freeze([
+        Object.freeze({
+          from: 'subcommands merely to fill a report.\n',
+          to:
+            'subcommands merely to fill a report. Every targeted scope below selects its tests through the\n' +
+            'targeted selector of the full-suite limits further down.\n',
+        }),
+        Object.freeze({
+          from: ENVIRONMENT_SIGNATURE_TIME_LABEL_FROM,
+          to: ENVIRONMENT_SIGNATURE_TIME_LABEL_TO,
+        }),
+        Object.freeze({
+          from: `${VALIDATION_CASE_ORDER_POINTER}\n\n## Minimal fallback`,
+          to: `${VALIDATION_CASE_ORDER_POINTER}\n\n${FULL_SUITE_LIMITS}\n## Minimal fallback`,
+        }),
+        Object.freeze({
+          from: '  `Capacity wait:` line;\n- one honest overall result',
+          to:
+            '  `Capacity wait:` line;\n' +
+            "- each `not executed (time)` check with its cause, and each full suite's admission wait and run\n" +
+            '  time;\n' +
+            '- one honest overall result',
+        }),
+      ]),
+    }),
+    // The test writer includes the full-suite limits and selects targeted tests through them
+    // (issue #979).
+    Object.freeze({
+      id: 'test-writer-full-suite-limits',
+      edits: Object.freeze([
+        Object.freeze({
+          from:
+            '- Under `Validation: targeted`, run only the assigned tests, by identity when one is named. If\n' +
+            '  no supported selector can run them, report the coverage gap. Never start or defer a whole-suite\n',
+          to:
+            '- Under `Validation: targeted`, run only the assigned tests, by identity when one is named,\n' +
+            '  otherwise through the targeted selector of the full-suite limits below. If no supported\n' +
+            '  selector can run them, report the coverage gap. Never start or defer a whole-suite\n',
+        }),
+        Object.freeze({
+          from: TEST_WRITER_ENVIRONMENT_POINTER,
+          to: `${FULL_SUITE_LIMITS}\n${TEST_WRITER_ENVIRONMENT_POINTER}`,
+        }),
+      ]),
+    }),
+    // The merge-conflict resolver reads the time label in its embedded signature classes and
+    // reports it (issue #979).
+    Object.freeze({
+      id: 'merge-conflict-resolver-time-label',
+      edits: Object.freeze([
+        Object.freeze({
+          from: ENVIRONMENT_SIGNATURE_TIME_LABEL_FROM,
+          to: ENVIRONMENT_SIGNATURE_TIME_LABEL_TO,
+        }),
+        Object.freeze({
+          from: '  diagnostic, and every `not executed (capacity)` check with its `Capacity refusal:` line;\n',
+          to:
+            '  diagnostic, every `not executed (capacity)` check with its `Capacity refusal:` line, and every\n' +
+            '  check `not executed (time)` (`full-suite-limits`) with its cause;\n',
         }),
       ]),
     }),

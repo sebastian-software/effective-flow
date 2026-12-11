@@ -43,7 +43,9 @@ follow its content.
    CI, none of which runs locally, so any other environment check stops the run the same way. A
    timeout of the validator's own host tool, and any timeout it cannot attribute, is no environment
    signature and keeps Phase 4's path. A check `not executed (capacity)` is read before this rule,
-   is no signature and follows Phase 4's capacity step, under either mode.
+   is no signature and follows Phase 4's capacity step, under either mode. A check
+   `not executed (time)` keeps its cause's path per `full-suite-limits`: an environment deadline is
+   the `wall-clock` signature, anything else such a timeout.
 
 ```lazy-include
 top-level-gate-run

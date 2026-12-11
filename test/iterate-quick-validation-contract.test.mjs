@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { parseReviewFixValidation } from '../src/scripts/delegation-envelope-core.mjs';
 
 // Contract tests for proportionate review-fix validation (issue #673): `iterate` Phase 4 is the
-// round's only full-suite run, the item workflows run targeted checks beside it, and a review-fix
+// round's full-suite point, the item workflows run targeted checks beside it, and a review-fix
 // round that `merge-gate` delegated validates `quick` only on complete CI evidence, which the gate
 // then enforces again before it merges. Each test reads the source prose that ships to every
 // target and names the invariant it protects.
@@ -67,14 +67,14 @@ const condition11 = prose(
 );
 
 // Invariant: under `full`, which is every run that does not honor the candidate line, Phase 4 holds
-// the round's only full-suite run, with an explicit validator mode. The item workflows are told in
+// the round's full-suite point, with an explicit validator mode. The item workflows are told in
 // Phase 3 to run no full suite, so a round never pays the full suite once per item and again in
 // Phase 4.
 test("under full, Phase 4 is the round's one full-suite run and the items run none", () => {
   includesAll(
     phase4,
     [
-      "This phase is the round's only full-suite run.",
+      "This phase is the round's full-suite point.",
       'Its mode is `full` unless Phase 0 honored a `Review-fix validation:` line',
       'Under `full`, hand it `full`, or start the project-wide quality gate instead, as before.',
     ],
@@ -84,16 +84,17 @@ test("under full, Phase 4 is the round's one full-suite run and the items run no
     phase3Handoff,
     [
       'the literal line `Validation: targeted`',
-      "Phase 4 is the round's only full-suite run.",
+      "Phase 4 is the round's full-suite point.",
       'Its `DONE` also lists the affected tests it ran, or states that none was identifiable.',
     ],
     'Phase 3 handoff',
   );
   // Re-validation after a correction commit belongs to the same round and mode decision, so a
-  // correction does not open a second full run under a different mode.
+  // correction does not open a second full run under a different mode; under `full` it is targeted
+  // and a second full run follows only the rerun rule of `full-suite-limits`.
   assert.match(
     phase4,
-    /Re-validation after a correction item belongs to this round and its mode decision\./,
+    /Re-validation after a correction item belongs to this round and its mode decision; under `full` it is targeted over the correction's paths and the failed checks by identity, with a second full run only under the rerun rule of `full-suite-limits`, the first run's tree and the `secondFullUsed` flag kept in the run's wisdom file\./,
   );
 });
 
@@ -331,7 +332,7 @@ test('under Validation: targeted no role runs a full suite and each runs its tar
     [
       'Under the switch the workflow starts no full-suite run of any role, a pre-change baseline included:',
       'no full-suite `{{AGENT:code-validator}}` and no `{{AGENT:test-writer}}` run of all existing tests.',
-      '`{{AGENT:code-validator}}` receives the changed paths (before the change, the paths the approved scope will change) as an explicit targeted scope, and `{{AGENT:test-writer}}` runs only the tests affected by those paths.',
+      '`{{AGENT:code-validator}}` receives the changed paths (before the change, the paths the approved scope will change) as an explicit targeted scope, and `{{AGENT:test-writer}}` runs only the tests affected by those paths, selected through the project-declared targeted selector when one exists (`full-suite-limits`).',
       'Reproduction and diagnostic runs stay, limited to that scope.',
       'Its `DONE` result lists the affected tests it ran.',
       'the workflow runs the established non-test checks only and states in its `DONE` result that test coverage comes from the round validator.',
@@ -377,8 +378,8 @@ test('each item workflow honors Validation: targeted and keeps its default witho
   );
   assert.match(
     refactor,
-    /runs all existing tests again, or the targeted scope under `Validation: targeted`/,
-    'the post-change test run keeps "all existing tests" as its default',
+    /runs all existing tests again on the first Phase 5, the candidate's full-suite point;.*under `Validation: targeted`, the targeted scope/,
+    'the first post-change test run keeps "all existing tests" as its default',
   );
 
   const docs = prose(readSource('tools', 'docs.md'));

@@ -313,6 +313,11 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+```lazy-include
+full-suite-limits
+when: this run starts a round's deferred full suite or reads a check `not executed (time)`
+```
+
 **What `build` refuses, and what each refusal costs.** A refusal is an outcome of the round, never a
 fault of the channel:
 

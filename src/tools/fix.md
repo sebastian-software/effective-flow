@@ -303,7 +303,8 @@ summary. `fastAttemptConsumed` survives every later entry, and eligibility is ne
    - affected files
    - desired behavior after the fix
    - note: minimal change, no refactoring
-   - validation: only affected tests by file or identity. Never start or defer a whole-suite
+   - validation: only affected tests by file or identity, through the project-declared targeted
+     selector when one exists. Never start or defer a whole-suite
      command or a combined gate containing one. Report any unsupported test selection.
    - anchors: the root-cause locations from the investigation and diagnosis
 
@@ -349,9 +350,14 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+```lazy-include
+full-suite-limits
+when: this phase reserves, starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
+```
+
 **Validation budget.** Phase 4 step 2 is the run's one full-suite point. Incorporation and
-Phase 4 correction re-checks run targeted. At most one second full run is allowed under (a) or (b),
-so the run never exceeds two full runs. Under `Validation: targeted` (`caller-owned-commit`),
+Phase 4 correction re-checks run targeted. At most one second full run is allowed, under the rerun
+rule of `full-suite-limits`, so the run never exceeds two full runs. Under `Validation: targeted` (`caller-owned-commit`),
 use the cumulative changed paths. No full run or fallback to full is allowed, and none of this
 budget or its signature handling applies.
 
@@ -391,19 +397,9 @@ is invalid or its tree unavailable, use the cumulative path list for targeted te
 validator `Validation scope: fix-targeted` with the exact paths and test identities, and keep
 repository-native breadth for the non-test checks.
 
-A later verification may use the second full slot only while `secondFullUsed` is durably `false`,
-with no environment signature or host-tool timeout, and only under one of these conditions:
-
-- (a) the first full run is invalid because the validator was never reached or the persisted
-  verification result is missing. A missing record cannot itself prove the slot free, and an
-  unknown launch does not prove the validator was never reached.
-- (b) a Delta path since `verificationTree` is on this closed list: `.github/workflows/`,
-  `.forgejo/workflows/`, `.gitea/workflows/`; `action.yml` or `action.yaml` anywhere; root files in
-  `MANIFEST_FILES` in `conflict-validation-core.mjs` (`package.json`, `Cargo.toml`, `go.mod`,
-  `pyproject.toml`, `pytest.ini`, `setup.cfg`, `setup.py`, `tox.ini`, `GNUmakefile`, `makefile`,
-  `Makefile`) plus `pnpm-workspace.yaml`; the root lockfiles `pnpm-lock.yaml`, `package-lock.json`,
-  `yarn.lock`, `Cargo.lock`, `poetry.lock`, `uv.lock`; `conftest.py` anywhere;
-  `*.config.{js,mjs,cjs,ts}`, `tsconfig*.json`, `build.mjs`.
+A later verification may use the second full slot only while `secondFullUsed` is durably `false`
+and the rerun rule of `full-suite-limits` admits it, its (a) reading the persisted verification
+result as the first-run record and its (b) the Delta since `verificationTree`.
 
 Persist `secondFullUsed` as `true` before that handoff, retaining `verificationTree` as the first-run
 anchor. With no supported targeted test selection, the validator returns the limitation without

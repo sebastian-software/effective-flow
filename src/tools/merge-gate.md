@@ -414,6 +414,11 @@ when: this site is about to start a gate-running worker in any validation mode, 
 ```
 
 ```lazy-include
+full-suite-limits
+when: this caller starts a deferred full suite or reads a check `not executed (time)`
+```
+
+```lazy-include
 deferred-gate-continuation
 when: this caller is about to send `Deferred gate: eligible`, or a dispatch returned `SUSPENDED deferred-gate`
 ```

@@ -495,12 +495,18 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+```lazy-include
+full-suite-limits
+when: this phase starts or defers a full suite, or reads a check `not executed (time)`
+```
+
 1. Observe `review.validation`:
    <!-- spawn-site:review/technical-validation -->
    - `full`: Start `{{AGENT:code-validator}}` in check mode `full` (all safely discovered repository-native checks, no fixes).
    - `quick`: Start `{{AGENT:code-validator}}` in check mode `quick` (prefer a fast combined repository-native check; otherwise run the safely discoverable fast checks and skip the rest with reasons).
    - `off`: Do not start a validator. Document in the wisdom file and in the report that technical validation was disabled by the profile.
-2. Collect technical problems in the wisdom file under `## Technical findings`.
+2. Collect technical problems in the wisdom file under `## Technical findings`. Step 1 is the
+   review's only full-suite point: review fixes nothing, so no later round runs the suite.
 3. Use valid `validatorScripts` cache entries only for script detection and profile selection. Do not use cached error lists as the current validation result.
 
 #### Phase 2c: Quality review

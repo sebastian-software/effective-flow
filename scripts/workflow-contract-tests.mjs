@@ -10,7 +10,12 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const USAGE = `Usage: pnpm test:workflow-contracts [--list] <repository-relative-path> ...
 Pass explicit changed paths, including both sides of renames.
-Unmapped paths need additional verification; use pnpm test for the full suite.`;
+Unmapped paths are reported as unsupported and left to the full-suite point.
+Exit status 3 with the no-mapped-tests marker line means no coverage, not a test failure.`;
+// Authoritative over the exit status: a passed-through child status can be any value, 3 included.
+export const NO_MAPPED_TESTS_MARKER =
+  'workflow-contract-tests: no mapped tests; unsupported paths are left to the full-suite point';
+export const NO_MAPPED_TESTS_STATUS = 3;
 
 // These files assert on every tool source (including rendered output and closure scans).
 // Inventory and per-workflow rationale: docs/developer-guide/build-system.md.
@@ -40,7 +45,53 @@ const COMMON = [
   'workflow-contracts',
   'worktree-lifecycle-contract',
 ];
+// Grouped mapping: each key lists its files explicitly; these sets are spelled into the keys of
+// their group, never added by path prefix. Rationale: docs/developer-guide/build-system.md.
+// These files scan every src/shared fragment and assert on each one.
+const SHARED_SCANS = [
+  'automation-emission-guard',
+  'delegation-mandate-contract',
+  'execution-profile-contract',
+  'full-suite-limits-contract',
+  'generated-memory-state-contract',
+  'helper-call-shape-contract',
+  'issue-assessment-contract',
+  'issue-buddy-contract',
+  'memory-state-contract',
+  'model-tiers-contract',
+  'plan-review-result-line-contract',
+  'planning-batch-contract',
+  'retro-contracts',
+  'review-depth-contract',
+  'runtime-dir-migration-contract',
+  'runtime-state-safety-contract',
+  'same-worker-correction-contract',
+  'subagent-progress-contract',
+  'top-level-gate-run-contract',
+  'unattended-planning-contract',
+  'validation-case-order-contract',
+  'worker-edit-path-contract',
+  'workflow-contracts',
+  'worktree-lifecycle-contract',
+];
+// These files guard RUNTIME_SCRIPT_FILES shipping or scan every src/scripts module.
+const SCRIPT_SCANS = ['effective-flow-mechanics', 'execution-profile-contract', 'plan-publication'];
 const MAPPING = {
+  'AGENTS.md': ['build-lib', 'structure-gate', 'workflow-contracts'],
+  'README.md.src': ['build-lib'],
+  'docs/adr/top-level-gate-runs.md': ['build-lib'],
+  'docs/developer-guide/build-system.md': [
+    'build-lib',
+    'focus-contracts',
+    'session-contracts',
+    'workflow-contracts',
+  ],
+  'docs/developer-guide/skill-ownership.json': [
+    'build-lib',
+    'retro-contracts',
+    'setup-status-core',
+    'workflow-contracts',
+  ],
   'scripts/compare-native-agent-baseline.mjs': [
     'compare-native-agent-baseline',
     'execution-profile-rendering',
@@ -67,58 +118,290 @@ const MAPPING = {
     'top-level-gate-run-contract',
     'validation-environment-fallback-contract',
   ],
-  'src/shared/deferred-gate-continuation.md': [
-    'merge-gate-eval',
-    'top-level-gate-run-contract',
+  'src/scripts/claude-settings-core.mjs': [
+    ...SCRIPT_SCANS,
+    'effective-flow-state-git',
+    'effective-flow-state-harness',
+    'merge-gate-run-record',
+    'overview-contracts',
+    'remote-tracker',
+    'setup-allowlist-contract',
+    'setup-status-core',
+    'structure-gate',
+  ],
+  'src/scripts/config-resolve-core.mjs': [
+    ...SCRIPT_SCANS,
+    'backlog-audit-core',
+    'capacity-wait',
+    'config-resolve',
+    'conflict-validation',
+    'effective-flow-mechanics-git',
+    'effective-flow-state-harness',
+    'runtime-state-safety-contract',
+    'setup-status-core',
+    'structure-gate',
+    'tool-name-suggest',
     'workflow-contracts',
   ],
+  'src/scripts/delivery-selection-core.mjs': [
+    ...SCRIPT_SCANS,
+    'delivery-selection',
+    'delivery-selection-git',
+    'effective-flow-state-ledger',
+    'effective-flow-state-resume',
+    'plan-publication-git',
+    'workflow-contracts',
+  ],
+  'src/scripts/effective-flow-state.mjs': [
+    ...SCRIPT_SCANS,
+    'command-run-state',
+    'effective-flow-state',
+    'effective-flow-state-commit',
+    'effective-flow-state-git',
+    'effective-flow-state-ledger',
+    'effective-flow-state-memory',
+    'effective-flow-state-presence',
+    'effective-flow-state-review',
+    'effective-flow-state-worktree',
+    'merge-gate-eval',
+    'merge-gate-run-record',
+    'planning-claim',
+  ],
+  'src/scripts/effective-flow-state-core.mjs': [
+    ...SCRIPT_SCANS,
+    'build-run-handback-ownership',
+    'command-run-state',
+    'effective-flow-state',
+    'effective-flow-state-commit',
+    'effective-flow-state-git',
+    'effective-flow-state-harness',
+    'effective-flow-state-ledger',
+    'effective-flow-state-memory',
+    'effective-flow-state-pr-wake',
+    'effective-flow-state-presence',
+    'effective-flow-state-resume',
+    'effective-flow-state-review',
+    'effective-flow-state-worktree',
+    'memory-state-contract',
+    'merge-gate-report',
+    'merge-gate-run-record',
+    'overview-core',
+    'planning-claim',
+    'setup-allowlist-contract',
+    'top-level-gate-run-contract',
+    'worktree-lifecycle-contract',
+  ],
+  'src/scripts/effective-flow-state-worktree-core.mjs': [
+    ...SCRIPT_SCANS,
+    'build-run-handback-ownership',
+    'delivery-selection',
+    'effective-flow-state-git',
+    'effective-flow-state-resume',
+    'effective-flow-state-worktree',
+    'worktree-lifecycle-contract',
+  ],
+  'src/scripts/issue-buddy-core.mjs': [
+    ...SCRIPT_SCANS,
+    'backlog-audit-contract',
+    'issue-buddy',
+    'issue-buddy-contract',
+    'issue-buddy-git',
+    'issue-buddy-pass',
+  ],
+  'src/scripts/pilot-measurement-core.mjs': [
+    ...SCRIPT_SCANS,
+    'cleanup-pilot-reservations',
+    'execution-profile-workflow-contract',
+    'pilot-measurement',
+    'pilot-measurement-adoption',
+    'pilot-measurement-contract',
+    'pilot-measurement-git',
+    'pilot-measurement-orphans',
+    'pilot-measurement-timing',
+  ],
+  'src/scripts/plan-lint-core.mjs': [
+    ...SCRIPT_SCANS,
+    'build-context-evidence-contract',
+    'build-lib',
+    'new-required-dependency-contract',
+    'plan-lint',
+    'planning-batch-contract',
+    'standard-workflow-fit-contract',
+  ],
+  'src/scripts/plan-publication-core.mjs': [
+    ...SCRIPT_SCANS,
+    'issue-buddy-pass',
+    'plan-publication-git',
+  ],
+  'src/scripts/remote-tracker-core.mjs': [
+    ...SCRIPT_SCANS,
+    'backlog-audit-core',
+    'capture-core',
+    'effective-flow-state-harness',
+    'eval-fixture-fidelity',
+    'iterate-eval',
+    'merge-gate-eval',
+    'merge-gate-helper-calls-contract',
+    'outcome-continuation-exercise',
+    'overview-contracts',
+    'plan-publication-git',
+    'remote-tracker',
+    'remote-tracker-argv',
+    'remote-tracker-draft-classify',
+    'remote-tracker-foreign-reads',
+    'remote-tracker-operations-reference',
+    'remote-tracker-polling-cli',
+    'remote-tracker-snapshots',
+    'triage-core',
+    'workflow-contracts',
+  ],
+  'src/scripts/remote-tracker-forgejo-core.mjs': [
+    ...SCRIPT_SCANS,
+    'remote-tracker',
+    'remote-tracker-draft-classify',
+    'remote-tracker-foreign-reads',
+    'remote-tracker-operations-reference',
+    'remote-tracker-polling-cli',
+    'remote-tracker-snapshots',
+  ],
+  'src/scripts/remote-tracker-github-core.mjs': [
+    ...SCRIPT_SCANS,
+    'plan-publication-git',
+    'remote-tracker',
+    'remote-tracker-draft-classify',
+    'remote-tracker-foreign-reads',
+    'remote-tracker-operations-reference',
+    'remote-tracker-polling-cli',
+    'remote-tracker-snapshots',
+  ],
+  'src/scripts/remote-tracker-shared-core.mjs': [
+    ...SCRIPT_SCANS,
+    'autopilot-appendix-core',
+    'next-steps-eval',
+    'plan-publication-git',
+    'remote-tracker',
+  ],
+  'src/scripts/setup-status-core.mjs': [...SCRIPT_SCANS, 'build-lib', 'setup-status-core'],
+  'src/shared/build-delegated-run.md': [
+    ...SHARED_SCANS,
+    'build-lib',
+    'build-report-path-contract',
+    'build-validation-budget-contract',
+    'capacity-refusal-retry-contract',
+    'check-exit-status-contract',
+    'codex-native-profiles',
+    'diff-baseline',
+    'effective-flow-mechanics',
+    'execution-location-contract',
+    'execution-profile-rendering',
+    'execution-profile-workflow-contract',
+    'iterate-quick-validation-contract',
+    'model-selection',
+    'scored-decisions-contract',
+    'session-contracts',
+    'validation-environment-fallback-contract',
+  ],
+  'src/shared/caller-owned-commit.md': [...SHARED_SCANS, 'iterate-quick-validation-contract'],
+  'src/shared/config-migration.md': [...SHARED_SCANS, 'execution-location-contract'],
+  'src/shared/deferred-gate-continuation.md': [...SHARED_SCANS, 'merge-gate-eval'],
   'src/shared/delegation-mandate.md': [
+    ...SHARED_SCANS,
     'compare-native-agent-baseline',
-    'delegation-mandate-contract',
     'execution-profile-rendering',
     'focus-digest-guard',
     'merge-gate-eval',
-    'model-tiers-contract',
-    'subagent-progress-contract',
-    'top-level-gate-run-contract',
   ],
-  'src/shared/merge-gate-delegated-run.md': [
+  'src/shared/environment-signature-classes.md': [
+    ...SHARED_SCANS,
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
-    'helper-call-shape-contract',
+    'compare-native-agent-baseline',
+    'execution-profile-rendering',
+    'merge-gate-conflict-validation-contract',
+  ],
+  'src/shared/full-suite-limits.md': [
+    ...SHARED_SCANS,
+    'build-validation-budget-contract',
+    'compare-native-agent-baseline',
+    'execution-profile-rendering',
+  ],
+  'src/shared/host-pr-watch.md': [...SHARED_SCANS, 'capture-contract'],
+  'src/shared/issue-tracker.md': [...SHARED_SCANS],
+  'src/shared/merge-gate-configured-reviewer.md': [...SHARED_SCANS, 'repair-attempt-contract'],
+  'src/shared/merge-gate-delegated-run.md': [
+    ...SHARED_SCANS,
+    'build-validation-budget-contract',
+    'capacity-refusal-retry-contract',
     'iterate-quick-validation-contract',
     'merge-gate-conflict-validation-contract',
     'merge-gate-eval',
     'merge-gate-helper-calls-contract',
     'merge-gate-report',
-    'model-tiers-contract',
     'repair-attempt-contract',
     'session-contracts',
-    'top-level-gate-run-contract',
-    'workflow-contracts',
-    'worktree-lifecycle-contract',
   ],
+  'src/shared/model-tiers.md': [
+    ...SHARED_SCANS,
+    'backlog-audit-contract',
+    'build-validation-budget-contract',
+    'capture-contract',
+    'codex-native-profiles',
+    'execution-profile-rendering',
+    'scored-decisions-contract',
+    'setup-status-core',
+    'triage-contract',
+  ],
+  'src/shared/next-steps.md': [...SHARED_SCANS, 'build-lib', 'capture-contract', 'triage-contract'],
   'src/shared/pr-review-comments.md': [
+    ...SHARED_SCANS,
     'merge-gate-eval',
     'scored-decisions-contract',
-    'unattended-planning-contract',
-    'workflow-contracts',
   ],
-  'src/shared/scored-decisions.md': ['scored-decisions-contract', 'workflow-contracts'],
+  'src/shared/pr-review-integration.md': [...SHARED_SCANS, 'scored-decisions-contract'],
+  'src/shared/scored-decisions.md': [
+    ...SHARED_SCANS,
+    'new-required-dependency-contract',
+    'scored-decisions-contract',
+  ],
+  'src/shared/setup-allowlist.md': [...SHARED_SCANS, 'setup-allowlist-contract'],
   'src/shared/top-level-gate-run.md': [
+    ...SHARED_SCANS,
     'fix-validation-budget-contract',
-    'helper-call-shape-contract',
     'merge-gate-eval',
-    'top-level-gate-run-contract',
   ],
-  'src/shared/waiting.md': [
+  'src/shared/unattended-planning.md': [
+    ...SHARED_SCANS,
+    'new-required-dependency-contract',
+    'plan-formatting-contract',
+    'scored-decisions-contract',
+    'session-contracts',
+    'standard-workflow-fit-contract',
+  ],
+  'src/shared/unresolved-review-report.md': [
+    ...SHARED_SCANS,
+    'build-lib',
+    'execution-location-contract',
+  ],
+  'src/shared/verification-evidence.md': [...SHARED_SCANS, 'build-validation-budget-contract'],
+  'src/shared/waiting.md': [...SHARED_SCANS, 'merge-gate-eval', 'no-improvised-polling-contract'],
+  'src/shared/worktree-integration.md': [
+    ...SHARED_SCANS,
+    'execution-location-contract',
+    'iterate-quick-validation-contract',
     'merge-gate-eval',
-    'model-tiers-contract',
-    'no-improvised-polling-contract',
+    'scored-decisions-contract',
+    'validation-environment-fallback-contract',
   ],
   'src/tools/apply.md': ['capacity-refusal-retry-contract', 'execution-location-contract'],
   'src/tools/apply-issues.md': ['backlog-audit-contract', 'capacity-refusal-retry-contract'],
   'src/tools/apply-review.md': ['capacity-refusal-retry-contract', 'execution-location-contract'],
+  'src/tools/build.md': [
+    'build-validation-budget-contract',
+    'capacity-refusal-retry-contract',
+    'execution-profile-rendering',
+    'scored-decisions-contract',
+    'structure-gate',
+  ],
   'src/tools/fix.md': [
     'build-validation-budget-contract',
     'codex-native-profiles',
@@ -149,6 +432,14 @@ const MAPPING = {
     'merge-gate-helper-calls-contract',
     'merge-gate-report',
   ],
+  'src/tools/plan.md': [
+    'build-validation-budget-contract',
+    'merge-gate-eval',
+    'new-required-dependency-contract',
+    'plan-formatting-contract',
+    'scored-decisions-contract',
+    'standard-workflow-fit-contract',
+  ],
   'src/tools/refactor.md': [
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
@@ -160,6 +451,18 @@ const MAPPING = {
     'iterate-quick-validation-contract',
     'refactor-review-lifecycle-contract',
     'scored-decisions-contract',
+  ],
+  'src/tools/review.md': [
+    'build-validation-budget-contract',
+    'execution-location-contract',
+    'execution-profile-rendering',
+    'full-suite-limits-contract',
+    'helper-step-contract',
+  ],
+  'src/tools/setup.md': [
+    'capacity-refusal-retry-contract',
+    'setup-allowlist-contract',
+    'structure-gate',
   ],
 };
 
@@ -207,14 +510,18 @@ export function runWorkflowContractTests(
     const paths = argv.filter((arg) => arg !== '--list');
     if (paths.some((arg) => arg.startsWith('-')))
       throw new Error('Unknown option; only --list and --help are supported.');
+    if (!paths.length) throw new Error('No repository-relative paths given.');
     const { files, unsupported } = selectTests(paths);
     if (unsupported.length) {
       stderr.write(
-        `Unsupported paths (partial coverage; use pnpm test for full verification):\n${unsupported.join('\n')}\n`,
+        `Unsupported paths (${files.length ? 'partial coverage' : 'not covered'}; left to the full-suite point):\n${unsupported.join('\n')}\n`,
       );
     }
-    if (!files.length)
-      throw new Error('No mapped test files selected; run pnpm test for the full suite.');
+    // No coverage is a result, not a failure: launch nothing and report the fixed marker line.
+    if (!files.length) {
+      stderr.write(`${NO_MAPPED_TESTS_MARKER}\n`);
+      return NO_MAPPED_TESTS_STATUS;
+    }
     // Check the entire selection before launching anything, also in list-only mode.
     for (const file of files) {
       try {
