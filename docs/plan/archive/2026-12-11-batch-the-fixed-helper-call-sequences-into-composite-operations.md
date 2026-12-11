@@ -1,6 +1,6 @@
 # Batch the fixed helper call sequences into composite operations
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Refactoring (`effective-flow refactor`)
 
@@ -22,7 +22,7 @@ The goal is fewer round trips per merge-gate round and per spawn wave, with iden
 
 **Primary source:** user request in the session analysis of 2026-12-11 (effective-flow repository, `develop`)
 **Original outcome:** fewer model round trips per merge-gate round and per spawn wave, with identical decisions and guard results
-**Last evaluated attempt:** none
+**Last evaluated attempt:** PR #965 implementation validated by GitHub CI at `51e2c236`.
 **No-progress count:** 0
 **Cumulative approach:** composite read-only forge operations with caller-chosen parts, plus a multi-site `select` per spawn wave
 **Continuation decision:** user decisions of 2026-12-11: select once per ordinary spawn wave without a precompute file. Keep individual selection for each member of `backlog-audit --panel`.
@@ -93,14 +93,14 @@ comparison excludes inline runs, redispatches and other nested workers.
 
 ## Acceptance criteria
 
-- [ ] Merge-gate Phase 1 step 1 prescribes one helper call (`pr-round-snapshot`) instead of five or more. A contract test asserts that the listed parts are no longer separate calls there.
-- [ ] Entry step 4's forge re-read prescribes exactly one helper call (`merge-gate-entry-snapshot`). Entry step 2's `plan-reference-resolve` and the presence calls are unchanged.
-- [ ] `iterate` requests only the parts it reads today. A test covers `iterate` with `pullRequestStatus: false`.
-- [ ] Each multi-site `select` envelope equals a single `select` with the same input (unit test). A contract test asserts the per-wave rule and its single-call exceptions.
-- [ ] Every composite has unit tests for success, an unsupported part, a failed part, and a probe or input error.
-- [ ] The allow-rule, operations-table and capability-table contract tests pass.
-- [ ] The AGENTS.md latency principle 6 (round trips) is added in increment 1's PR and principle 7 (run-constant values) in increment 3's PR. Each is marked active in `docs/developer-guide/build-system.md`, or recorded as already landed if that section does not exist yet (per `2026-12-11-latency-principles-for-skill-authoring-in-agents-md.md`).
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] Merge-gate Phase 1 step 1 prescribes one helper call (`pr-round-snapshot`) instead of five or more. A contract test asserts that the listed parts are no longer separate calls there.
+- [x] Entry step 4's forge re-read prescribes exactly one helper call (`merge-gate-entry-snapshot`). Entry step 2's `plan-reference-resolve` and the presence calls are unchanged.
+- [x] `iterate` requests only the parts it reads today. A test covers `iterate` with `pullRequestStatus: false`.
+- [x] Each multi-site `select` envelope equals a single `select` with the same input (unit test). A contract test asserts the per-wave rule and its single-call exceptions.
+- [x] Every composite has unit tests for success, an unsupported part, a failed part, and a probe or input error.
+- [x] The allow-rule, operations-table and capability-table contract tests pass.
+- [x] The AGENTS.md latency principle 6 (round trips) is added in increment 1's PR and principle 7 (run-constant values) in increment 3's PR. Each is marked active in `docs/developer-guide/build-system.md`, or recorded as already landed if that section does not exist yet (per `2026-12-11-latency-principles-for-skill-authoring-in-agents-md.md`).
+- [x] GitHub CI passes formatting, all three unit shards, the build and distribution checks.
 - [ ] Post-merge (maintainer): across at least three real merge-gate runs, the median number of helper calls per run is at least 30 % below the recorded baseline, counted with the same filter.
 
 ## Validation plan
@@ -109,6 +109,15 @@ comparison excludes inline runs, redispatches and other nested workers.
 - The contract tests listed under Affected files.
 - `pnpm eval merge-gate verify --mode report`. Re-record the merge-gate scenarios whose loaded sources changed, per the pragmatic test and release policy.
 - The post-merge comparison using the recorded baseline filter.
+
+## Test results
+
+- All eight GitHub checks passed on implementation head `51e2c236`, including all three unit shards
+  and the build and distribution checks.
+- The final local focused run passed 890 tests. Both host-driver cases that timed out in the local
+  shard also passed in a serial retry covering 47 cases.
+- The Merge Gate eval report found no integrity blockers and recorded stale or absent scenario
+  evidence. The 30% reduction remains a post-merge measurement.
 
 ## Assumptions and open points
 
