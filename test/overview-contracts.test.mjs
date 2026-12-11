@@ -414,7 +414,7 @@ test('overview card: line budgets and list caps are pinned', () => {
   const html = flat(section(CARD, '### HTML card'));
   assert.match(
     html,
-    /`mode`, `subject`, `stage`, `progress`, `counts`, `activity`, `blockers`, `next` \(the `next-step` result unchanged\) and `sources`/,
+    /`stage` \(the `next-step` result's `stage`, a top-level field\), `progress`, `counts`, `activity`, `blockers`, `next` \(only the result's `primary` and `alternative`; its `stage` and `stages` stay out\) and `sources`/,
   );
   assert.match(html, /The helper's closed schema owns every nested field and cap/);
   assert.doesNotMatch(html, /at most \d/);
