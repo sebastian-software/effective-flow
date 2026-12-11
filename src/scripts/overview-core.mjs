@@ -994,8 +994,16 @@ export function conceptFacts(text) {
 
 // Words that make a sentence a dependency or follow-up mention rather than a statement of what the
 // plan itself covers: "Work package 4 keeps only ...", "after work package 2", "depends on ...".
-const PACKAGE_DEPENDENCY_WORDS =
-  /\b(?:keeps?|kept|later|earlier|after|before|follow(?:s|ed|-up|ups)?|depend(?:s|ing|ent|encies)?|prerequisites?|builds? on|blocked|blocks?|remaining|requires?|until|unless|without|not|never|defers?|deferred|separate|gates?|nach|vor|später|abhängig|voraussetzung|ohne|nicht)\b/i;
+const PACKAGE_DEPENDENCY_WORDS = new RegExp(
+  String.raw`\b(?:keeps?|kept|later|earlier|after|before|follow(?:s|ed|-up|ups)?|depend(?:s|ing|ent|encies)?|prerequisites?|builds? on|blocked|blocks?|remaining|requires?|until|unless|without|not|never|defers?|deferred|separate|gates?|nach|vor|später|abhängig|voraussetzung|ohne|nicht)\b`,
+  'i',
+);
+// Words that exclude or postpone a package: an ownership declaration is rejected by them in its
+// description too, unlike by the softer dependency words above.
+const PACKAGE_EXCLUSION_WORDS =
+  /\bout of scope\b|\b(?:excluded?|excludes|excluding|exclusions?|omit(?:s|ted)?|defers?|deferred|postponed)\b|\bnot (?:part|in scope|covered|included)\b|\b(?:außerhalb|ausgeschlossen|ausgenommen)\b/i;
+const isDependent = (text) =>
+  PACKAGE_DEPENDENCY_WORDS.test(text) || PACKAGE_EXCLUSION_WORDS.test(text);
 // Verbs that state the plan's own coverage of a work package.
 const PACKAGE_COVERAGE_WORDS =
   /\b(?:implements?|delivers?|covers?|realizes?|realises?|addresses|executes|scope[sd]?|setzt|liefert|deckt|behandelt|realisiert|umsetzt)\b/i;
@@ -1009,6 +1017,41 @@ const PACKAGE_MENTION = new RegExp(
 // The plan states what it is: "This is work package 0 of ...", "This plan is work package 2 of ...".
 const PACKAGE_SELF_STATEMENT =
   /\b(?:(?:this|the|our)\s+(?:(?:plan|change|pr|pull request)\s+)?is|(?:dies|dieser plan|dieser plan\s+hier)\s+ist)(?:\s+the\s+implementation\s+of)?\s*$/i;
+// "All three work packages", "every work package": the plan covers each package of the concept. A
+// count must equal the concept's own package count.
+const PACKAGE_ALL = new RegExp(
+  '\\b(?:all|every|each|alle)\\s+(?:(\\d+|two|three|four|five|six|seven|eight|nine|ten|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\\s+)?(?:work packages?|Arbeitspakete?)\\b',
+  'gi',
+);
+const PACKAGE_COUNT_WORDS = {
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  zwei: 2,
+  drei: 3,
+  vier: 4,
+  fünf: 5,
+  sechs: 6,
+  sieben: 7,
+  acht: 8,
+  neun: 9,
+  zehn: 10,
+};
+// Marks the concept's own path in a sentence, so the words after it can be told apart from the
+// words that state a dependency.
+const CONCEPT_MARK = '\u0001';
+// An ownership declaration: "Work package 1 (title) of <concept>: what the plan records ...". The
+// description after the colon or dash is the plan's own wording and states no dependency.
+const PACKAGE_DECLARATION = new RegExp(
+  `^\\s*(?:of|von|aus)\\s+[\\[\`(]*${CONCEPT_MARK}[\\]\`)]*(?:\\([^()]*\\))?\\s*(?::|[–—]|\\s-\\s|$)`,
+  'i',
+);
 // A source label that opens the line: "- **Source concept:** `docs/concept/x.md`, work package 5".
 const PACKAGE_SOURCE_LABEL =
   /^[\s\->*_|#]*(?:source concept|source|quellkonzept|quelle)\b[\s*_:`,()–—-]*$/i;
@@ -1050,7 +1093,7 @@ function withoutAsides(text) {
 // opening the sentence, or a source label opening the line). Dependency and follow-up wording
 // rejects only its own clause: it never discards a coverage statement beside it. Matching ignores
 // case.
-function plannedPackages(conceptName, planFiles, fs) {
+function plannedPackages(conceptName, planFiles, fs, packageNumbers = []) {
   const planned = new Set();
   const conceptPath = new RegExp(`(?:[^\\s"'()<>\\[\\]]*/)?${escapeRegExp(conceptName)}`, 'g');
   for (const file of planFiles) {
@@ -1058,21 +1101,45 @@ function plannedPackages(conceptName, planFiles, fs) {
     if (text === null || !text.includes(conceptName)) continue;
     for (const paragraph of text.split(/\r?\n\s*\r?\n/)) {
       if (!paragraph.includes(conceptName)) continue;
+      let previous = '';
       for (const sentence of paragraph.split(/(?<=[.!?:;])\s+(?=[A-ZÄÖÜ"(`])/)) {
+        const label = previous;
+        previous = sentence;
         if (!sentence.includes(conceptName)) continue;
+        // A sentence under an exclusion label ("Out of scope: ...") states no coverage.
+        if (/:\s*$/.test(label) && isDependent(label)) continue;
         // The concept's own file name, with its directory, carries no dependency wording.
-        const wording = withoutAsides(sentence.replace(conceptPath, ' '));
+        const wording = withoutAsides(sentence.replace(conceptPath, CONCEPT_MARK));
         for (const clause of wording.split(PACKAGE_CLAUSE_BREAK)) {
-          if (PACKAGE_DEPENDENCY_WORDS.test(clause)) continue;
+          const dependent = isDependent(clause);
           for (const match of clause.matchAll(PACKAGE_MENTION)) {
-            const before = clause.slice(0, match.index).trim();
-            if (
+            const before = clause.slice(0, match.index).replaceAll(CONCEPT_MARK, ' ').trim();
+            const after = clause.slice(match.index + match[0].length);
+            const declared = PACKAGE_DECLARATION.test(after);
+            const covers =
               before === '' ||
               PACKAGE_COVERAGE_WORDS.test(before) ||
               PACKAGE_SELF_STATEMENT.test(before) ||
-              PACKAGE_SOURCE_LABEL.test(before)
+              PACKAGE_SOURCE_LABEL.test(before);
+            // A declaration is judged by what precedes it; any other mention by its whole clause.
+            if (
+              covers &&
+              !(declared ? isDependent(before) || PACKAGE_EXCLUSION_WORDS.test(after) : dependent)
             ) {
               for (const number of mentionedPackages(match[1])) planned.add(number);
+            }
+          }
+          if (dependent) continue;
+          for (const match of clause.matchAll(PACKAGE_ALL)) {
+            const before = clause.slice(0, match.index).replaceAll(CONCEPT_MARK, ' ').trim();
+            const count = match[1]
+              ? (PACKAGE_COUNT_WORDS[match[1].toLowerCase()] ?? Number(match[1]))
+              : null;
+            if (
+              PACKAGE_COVERAGE_WORDS.test(before) &&
+              (count === null || count === packageNumbers.length)
+            ) {
+              for (const number of packageNumbers) planned.add(number);
             }
           }
         }
@@ -1527,6 +1594,7 @@ export async function collectOverview(input, deps = {}) {
           resolved.file.name,
           listPlanFiles(planRoots, fs, { archive: true }),
           fs,
+          facts.packages.map((pkg) => pkg.number),
         );
         const unplanned = facts.packages.find((pkg) => !planned.has(pkg.number));
         subject.kind = 'concept';

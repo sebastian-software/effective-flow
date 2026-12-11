@@ -2087,6 +2087,42 @@ test('collect recognizes explicit source relationships and enumerated package li
   assert.equal(data.subject.concept.unplannedPackage, 7, 'a dependency mention stays unplanned');
 });
 
+// Invariant: an ownership declaration ("Work package N (title) of <concept>: ...") counts although
+// its description holds dependency words, "all <n> work packages" covers every package of the
+// concept, and an exclusion ("Out of scope", under a label or in the clause) never counts.
+test('collect reads ownership declarations and exclusions of concept packages', async () => {
+  const files = {
+    'docs/concept/big-idea.md': conceptText({ packages: 6 }),
+    'docs/plan/archive/2026-12-01-spike.md': `${planText({ title: 'Spike' })}\nWork package 1 (Codex exec spike) of \`docs/concept/big-idea.md\`: record whether the build ends without a question.\n`,
+    'docs/plan/2026-12-02-rest.md': `${planText({ title: 'Rest' })}\nOut of scope: work package 2 of docs/concept/big-idea.md.\n\nOut of scope: Work package 3 of docs/concept/big-idea.md.\n\nWork package 4 of docs/concept/big-idea.md is deferred.\n\nWork package 5 of docs/concept/big-idea.md: out of scope.\n\n- Work package 6 of docs/concept/big-idea.md — not part of this plan\n`,
+  };
+  const partial = await collectOk(repository({ files }), {
+    kind: 'concept',
+    reference: 'big-idea',
+  });
+  assert.equal(partial.subject.concept.plannedPackages, 1);
+  assert.equal(partial.subject.concept.unplannedPackage, 2);
+  const all = {
+    'docs/concept/big-idea.md': conceptText({ packages: 3 }),
+    'docs/plan/archive/2026-12-01-all.md': `${planText({ title: 'All' })}\nImplement all three work packages of the elaborated concept [\`docs/concept/big-idea.md\`](../../concept/big-idea.md) in one change.\n`,
+  };
+  const covered = await collectOk(repository({ files: all }), {
+    kind: 'concept',
+    reference: 'big-idea',
+  });
+  assert.equal(covered.subject.concept.plannedPackages, 3);
+  assert.equal(covered.subject.concept.unplannedPackage, null);
+  all['docs/plan/archive/2026-12-01-all.md'] = all['docs/plan/archive/2026-12-01-all.md'].replace(
+    'three',
+    'two',
+  );
+  const mismatch = await collectOk(repository({ files: all }), {
+    kind: 'concept',
+    reference: 'big-idea',
+  });
+  assert.equal(mismatch.subject.concept.plannedPackages, 0);
+});
+
 // Invariant: an apostrophe is a valid path character; the rendered invocation quotes it as `'\''`
 // so the path stays one shell argument, and `collect` accepts the directory and the file.
 test('paths with apostrophes are accepted and quoted at the shell boundary', async () => {
