@@ -300,7 +300,7 @@ documentation-sync
 1. First `{{AGENT:test-writer}}`
    <!-- spawn-site:fix/regression-test -->
    - confirms that the Phase 3 failing test now passes, or writes a regression test
-2. Then render the diff baseline, retain its `currentTree` as `reviewTree`, and hand the path list per "Diff baseline" to, in parallel if possible:
+2. Then render the diff baseline, retain its `currentTree` as `reviewTree`, and hand the path list per "Diff baseline" to the following workers. When they can run in parallel, batch `select` per "Executable model selection":
    <!-- spawn-site:fix/verification -->
    - `{{AGENT:code-validator}}`: repository-native lint, type, build and documentation checks that
      can be discovered safely

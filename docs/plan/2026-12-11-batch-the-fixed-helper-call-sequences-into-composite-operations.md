@@ -25,7 +25,7 @@ The goal is fewer round trips per merge-gate round and per spawn wave, with iden
 **Last evaluated attempt:** none
 **No-progress count:** 0
 **Cumulative approach:** composite read-only forge operations with caller-chosen parts, plus a multi-site `select` per spawn wave
-**Continuation decision:** user decision of 2026-12-11 (deep review): model selection is batched per spawn wave, with no run-level precompute file
+**Continuation decision:** user decisions of 2026-12-11: select once per ordinary spawn wave without a precompute file. Keep individual selection for each member of `backlog-audit --panel`.
 
 ## Architecture decisions
 
@@ -49,7 +49,7 @@ The goal is fewer round trips per merge-gate round and per spawn wave, with iden
 | `src/shared/model-selection.md`                                                                                                                                                                                                                               | "Before dispatch": the per-wave multi-site rule and its exceptions                                                                                            |
 | `src/shared/merge-gate-delegated-run.md`                                                                                                                                                                                                                      | Phase 1 step 1 (`:712`) uses `pr-round-snapshot`; Entry step 4's forge re-read (`:101-108`) uses `merge-gate-entry-snapshot`                                  |
 | `src/tools/iterate.md`                                                                                                                                                                                                                                        | the "one instant" re-reads (`:595`, `:717`) use `pr-round-snapshot` with its parts                                                                            |
-| tools with parallel spawn waves (for example `backlog-audit` panel, `src/tools/backlog-audit.md:225`)                                                                                                                                                         | use the multi-site `select` before the wave                                                                                                                   |
+| tools with ordinary parallel spawn waves (for example the `refactor` baseline and post-validation)                                                                                                                                                            | use the multi-site `select` before the wave                                                                                                                   |
 | `src/shared/remote-tracker-operations.md`, `docs/user-guide/remote-tracker.md`                                                                                                                                                                                | operation rows for the composites                                                                                                                             |
 | `AGENTS.md`, `docs/developer-guide/build-system.md`                                                                                                                                                                                                           | latency principle handover (see acceptance criteria)                                                                                                          |
 | `test/remote-tracker*.test.mjs`, `test/model-selection.test.mjs`, `test/setup-allowlist-contract.test.mjs`, `test/merge-gate-helper-calls-contract.test.mjs`, `test/helper-call-shape-contract.test.mjs`, `test/remote-tracker-operations-reference.test.mjs` | cover the composites, parts, allow rules, the multi-site `select` and the changed call sites                                                                  |
@@ -66,6 +66,22 @@ The work ships in three increments. Each can be reviewed and released on its own
 4. **Increment 3: multi-site `select`.** Extend `select` to take a list of inputs, then rewrite `model-selection.md` "Before dispatch" with the per-wave rule. Repoint the wave sites.
 5. **Each increment** also updates the operations table, the allow rules and the contract tests, and runs the CI order. Lower `contextBudget` only.
 6. **Upgrade note.** `setup-status` already reports a partial allow-rule set as `stale` and lists the gaps in `missing[]`, with the remedy `allowlist` (`src/scripts/setup-status-core.mjs:123-141`, `:527-535`). The release notes of increments 1 and 2 must say to run `effective-flow setup allowlist`.
+
+### Measured baseline
+
+The December 11 Claude Bash sample gave a median of **17 helper calls** over **six** completed
+delegated merge-gate runs that reached the Phase 1 reads. The observed counts were 15, 16, 17, 17,
+18 and 27. The expected saving is about four to five calls per round. The post-merge target is a
+median of at most 11.9 calls for a comparable sample.
+
+The baseline uses the original sample's self-development-session exclusion and cuts off at
+09:35 CET on December 11. Start at an explicit merge-gate
+invocation and stop at its terminal parent response. Use only a single gate dispatch linked by
+its tool-use ID and child transcript with a `DONE` result. In the child trace, require
+`pr-status-read`, `review-threads-read` and `viewer-read` before the change, or the corresponding
+snapshot parts after it, as evidence of entering Phase 1. Count each Bash call whose first command line
+invokes a bundled `scripts/*.mjs` helper once in the parent and the linked gate child. This
+comparison excludes inline runs, redispatches and other nested workers.
 
 ### Edge cases
 
