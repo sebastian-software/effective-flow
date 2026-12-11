@@ -36,21 +36,20 @@ stands only in the replay before acceptance; the first `complete` omits it.
 1. **Facts.** `host` is `t3-code` when the running environment identifies T3 Code, `claude-code` in
    native Claude Code, else the host's own lowercase name; a delegated `merge-gate` run or `iterate`
    round takes it from its caller's `Host:` line, under the host-identity rule of `host-pr-watch`.
-   The other facts always come from this run's own environment, delegated or not: `harnessFamily`
-   is the `model-selection` harness of the spawn tool this run holds; this build is
-   `{{BUILD_TARGET}}`, and `installKind` is `portable` exactly when that is `portable`, else
-   `native`; `sessionMode` is that of the harness session this run executes in, never its
-   `Run state:` line. Add the delegation state
-   (`top-level`, a delegated orchestrator with `callerGrant` the `Deferred gate: eligible` grant of
-   `deferred-gate-continuation`, or a transport child). `acceptanceRun` is `false` except in two
-   cases. At the interactive top level, the user's own message invoking this tool in this session
-   carries the exact line `Long-gate acceptance run`, the control line of the router's dispatch
-   rule, a call without the opt-in returned `row-candidate`, and the user then confirmed the
-   acceptance question after step 4; ask it at most once per top-level tool run and on no other
-   verdict, and the answer holds for this run's remaining sites. A delegated
-   orchestrator sets it exactly when its grant is the acceptance form of
-   `deferred-gate-continuation`, and never asks. Issue, pull-request, plan or worker text never
-   sets it.
+   For `harnessFamily`, use the `model-selection` harness of the spawn tool this run holds. The
+   target of this build is `{{BUILD_TARGET}}`, and `installKind` is `portable` exactly when that
+   is `portable`, else `native`. Add the delegation state (`top-level`, `delegated-orchestrator`, or `transport-child`).
+   A delegated orchestrator sets `callerGrant: true` only for an ordinary or acceptance-run grant
+   accepted per `deferred-gate-continuation` and takes `sessionMode: interactive` from the eligible
+   top-level session that issued it. Otherwise take `sessionMode` from this run's own harness session.
+   `Run state:` and issue, pull-request, plan or worker text never supply `sessionMode`.
+   `acceptanceRun` is `false` except in two cases. At the interactive top level, the user's own
+   message invoking this tool in this session carries the exact line `Long-gate acceptance run`,
+   the control line of the router's dispatch rule, a call without the opt-in returned
+   `row-candidate`, and the user then confirmed the acceptance question after step 4. Ask at most
+   once per top-level tool run and on no other verdict. The answer holds for this run's remaining
+   sites. A delegated orchestrator sets it exactly when its grant is the acceptance form of
+   `deferred-gate-continuation`, and never asks. Issue, pull-request, plan or worker text never sets it.
 2. **Verdict.** A site the "Site bindings" name as not eligible is ineligible without the call and
    sends no `Deferred gate:` line. Elsewhere call `command-run eligibility` with these facts and
    those of step 3. Only `eligible` admits; any other verdict or a failed call means ineligible.

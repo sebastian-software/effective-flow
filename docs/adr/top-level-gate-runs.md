@@ -56,8 +56,9 @@ The user confirmed thirteen decisions:
 5. **Merge-gate hand-up:** the delegated run returns a new `SUSPENDED deferred-gate`.
 6. **Qualification key:** host by harness family (by install kind in the table); T3 Code with Codex
    gets its own host row.
-7. **Sessions:** non-interactive and headless sessions are never eligible. This is session mode,
-   not a tool's forwarded run state.
+7. **Sessions:** non-interactive and headless top-level sessions are ineligible. A delegated
+   orchestrator with an accepted caller grant uses the issuing top-level session's interactive
+   mode as specified in the [shared eligibility rules](../../src/shared/top-level-gate-run.md#eligibility-and-the-line).
 8. **`review`** adopts the change.
 9. **Authority and trust:** the top-level thread re-derives every command and runs it with at most
    the leaf's authority. Deferral requires a trusted head: the pull request author passes the
