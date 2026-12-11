@@ -75,6 +75,8 @@ The `fixed` rows answer questions that weigh no alternatives under the autopilot
 
 - Plan and implementation approval: approved, because invoking the Automation tool is the
   approval.
+- Intent approval (S-PAP): `Not now`. Invoking the Automation tool is never a person's intent
+  approval, and a scored run writes no receipt.
 - Completion: the caller's explicit current-run directive, `pr` with `Draft: requested`. A
   configured `delivery.completion` of `merge` or `branch` never applies.
 - PR-review publication: off for the run, even under `delivery.prReview: always`.
@@ -250,6 +252,7 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-IMPL | src/shared/plan-reference-routing.md     | ask the user whether the plan should be implemented again              | `blocker` | An implemented plan stops the run.                                                                                               |
 | S-SPLT | src/shared/apply-source-detection.md     | Ask the user to split the list by target type                          | `blocker` | A mixed source list stops the run.                                                                                               |
 | S-PUB  | src/shared/plan-publication.md           | header: Publish plan                                                   | `fixed`   | Keep local; publication belongs to issue-buddy or the plan-only draft path; hidden mode closes locally instead.                  |
+| S-PAP  | src/shared/plan-approval.md              | header: Approval                                                       | `fixed`   | Not now; no receipt is written.                                                                                                  |
 | S-CMP  | src/shared/worktree-integration.md       | header: Completion                                                     | `fixed`   | Pull request, from the explicit `pr` + `Draft: requested` directive.                                                             |
 | S-STSH | src/shared/worktree-integration.md       | do not silently stage, stash or overwrite them                         | `blocker` | Foreign uncommitted state, except the run's own plan, stops the run.                                                             |
 | S-LOC  | src/shared/worktree-integration.md       | the current HEAD has relevant uncommitted changes                      | `fixed`   | Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker. |

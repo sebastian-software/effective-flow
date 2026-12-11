@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   ACCEPTANCE_SNAPSHOT_BOUNDS,
+  APPROVAL_EVIDENCE_BOUNDS,
   ACCEPTANCE_CRITERION_TRUNCATION_MARKER,
   ACCEPTANCE_SOURCE_BOUNDS,
   DEFAULT_ACCEPTANCE_PLAN_DIR,
@@ -93,7 +94,12 @@ import {
 } from '../src/scripts/remote-tracker-ledger-core.mjs';
 import { sanitizeField } from '../src/scripts/autopilot-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
-import { WAKE_WAIT_MAX_MINUTES } from '../src/scripts/remote-tracker-shared-core.mjs';
+import {
+  WAKE_WAIT_MAX_MINUTES,
+  assertPublishable,
+  carriesApprovalSyntax,
+  parseApprovalCommand,
+} from '../src/scripts/remote-tracker-shared-core.mjs';
 
 const githubRepository = {
   host: 'github.com',
@@ -22078,4 +22084,753 @@ test('pr-wake-wait reports UNSUPPORTED_CAPABILITY on Forgejo without tea api', a
   );
   assert.equal(envelope.ok, false);
   assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Intent approval syntax and pr-approval-evidence-read (shared/plan-approval.md)
+//
+// Invariants protected: an approval or withdrawal command is exactly one line and nothing looser
+// is evidence; every remote-tracker write that carries outgoing text refuses any line that starts
+// with either keyword, so no comment Effective Flow writes can be read back as a person's
+// approval; the evidence read returns only command comments, with the provider's own author
+// class, edit evidence and timestamps, reports an absent statement as `null`, and fails closed on
+// GraphQL errors, exceeded page bounds and too many approval authors.
+// ---------------------------------------------------------------------------------------------
+
+const AE_DIGEST = 'a'.repeat(64);
+const AE_COMMIT = 'b'.repeat(40);
+const AE_HEAD = 'c'.repeat(40);
+const AE_PLAN = 'docs/plan/2026-12-08-demo-plan.md';
+const AE_APPROVE = `approve-intent ${AE_DIGEST} ${AE_COMMIT}`;
+const AE_WITHDRAW = `withdraw-intent ${AE_DIGEST}`;
+
+test('parseApprovalCommand accepts exactly one approve or withdraw line and nothing looser', () => {
+  assert.deepEqual(parseApprovalCommand(AE_APPROVE), {
+    action: 'approve',
+    digest: AE_DIGEST,
+    commit: AE_COMMIT,
+  });
+  assert.deepEqual(parseApprovalCommand(AE_WITHDRAW), { action: 'withdraw', digest: AE_DIGEST });
+  // Surrounding whitespace and line-ending style are normalized; a SHA-256 commit is a commit.
+  assert.equal(parseApprovalCommand(`\r\n  ${AE_APPROVE}  \r\n`).action, 'approve');
+  assert.equal(
+    parseApprovalCommand(`approve-intent ${AE_DIGEST} ${'d'.repeat(64)}`).commit,
+    'd'.repeat(64),
+  );
+  for (const body of [
+    undefined,
+    null,
+    42,
+    '',
+    'LGTM',
+    `${AE_APPROVE}\nthanks`,
+    `thanks\n${AE_APPROVE}`,
+    `> ${AE_APPROVE}`,
+    `please ${AE_APPROVE}`,
+    `${AE_APPROVE} extra`,
+    `approve-intent ${AE_DIGEST.slice(0, 12)} ${AE_COMMIT}`,
+    `approve-intent ${AE_DIGEST.toUpperCase()} ${AE_COMMIT}`,
+    `approve-intent ${AE_DIGEST} ${AE_COMMIT.slice(0, 7)}`,
+    `approve-intent  ${AE_DIGEST} ${AE_COMMIT}`,
+    `Approve-Intent ${AE_DIGEST} ${AE_COMMIT}`,
+    `withdraw-intent ${AE_DIGEST} ${AE_COMMIT}`,
+    `withdraw-intent ${AE_DIGEST.slice(0, 12)}`,
+    `approve-intent ${AE_DIGEST}`,
+  ]) {
+    assert.equal(parseApprovalCommand(body), null, JSON.stringify(body));
+  }
+});
+
+test('carriesApprovalSyntax refuses any line that starts with either keyword, quoted or indented, case-insensitively', () => {
+  for (const text of [
+    AE_APPROVE,
+    AE_WITHDRAW,
+    `Plan looks fine.\n\n${AE_APPROVE}`,
+    `> ${AE_APPROVE}`,
+    `  \t${AE_WITHDRAW}`,
+    `>> withdraw-intent`,
+    'APPROVE-INTENT x',
+    'approve-intent',
+    'Intro\r\nwithdraw-intent oops\r\nOutro',
+    // Every prefix the parser's own trimming strips is refused too, so the outbound check is
+    // strictly broader than the parser: NBSP, en quad, ideographic space, BOM, VT and FF.
+    `\u00A0${AE_APPROVE}`,
+    `\u2000${AE_APPROVE}`,
+    `\u3000${AE_WITHDRAW}`,
+    `\uFEFF${AE_APPROVE}`,
+    `\v${AE_APPROVE}`,
+    `\f${AE_WITHDRAW}`,
+    `Intro\v${AE_APPROVE}`,
+    `Intro\u2028${AE_WITHDRAW}`,
+    `\u200B${AE_APPROVE}`,
+    `\u00A0> \u3000${AE_APPROVE}`,
+  ]) {
+    assert.equal(carriesApprovalSyntax(text), true, JSON.stringify(text));
+  }
+  // Whatever the parser accepts as a command, as a whole or on one line, the check refuses.
+  for (const prefix of ['\u00A0', '\u2000', '\u3000', '\uFEFF', '\v', '\f', '\r\n', ' \t']) {
+    for (const command of [AE_APPROVE, AE_WITHDRAW]) {
+      const text = `${prefix}${command}${prefix}`;
+      if (parseApprovalCommand(text) !== null) {
+        assert.equal(carriesApprovalSyntax(text), true, JSON.stringify(text));
+      }
+    }
+  }
+  for (const text of [
+    '',
+    undefined,
+    null,
+    7,
+    'The approve-intent keyword is documented elsewhere.',
+    'approve-intents are not a command',
+    'approve-intent_v2',
+    'non-approve-intent',
+    'intent approval: approved',
+  ]) {
+    assert.equal(carriesApprovalSyntax(text), false, JSON.stringify(text));
+  }
+});
+
+test('assertPublishable rejects approval syntax with the approval-syntax reason and keeps other texts', () => {
+  assert.throws(
+    () => assertPublishable(`Done.\n${AE_APPROVE}`, 'payload.body'),
+    (error) =>
+      error.code === 'INVALID_PAYLOAD' &&
+      error.details.field === 'payload.body' &&
+      error.details.reason === 'approval-syntax',
+  );
+  assert.equal(assertPublishable('A normal comment', 'payload.body'), 'A normal comment');
+});
+
+const AE_WRITES = [
+  ['issue-comment', { number: 4 }],
+  ['pr-comment', { number: 4 }],
+  ['issue-comment-update', { number: 4, commentId: 5, expectedBodyHash: bodyHash('previous') }],
+  ['issue-update-body', { number: 4, expectedBodyHash: bodyHash('previous body') }],
+  ['pr-update-body', { number: 4, expectedBodyHash: bodyHash('previous body') }],
+  ['issue-create', {}],
+  ['pr-create', { payload: { head: 'feature', base: 'develop' } }],
+  ['review-thread-reply', { number: 4, commentId: 5 }],
+  [
+    'review-create',
+    { number: 4, payload: { comments: [{ path: 'a', line: 1, body: 'ok', side: 'RIGHT' }] } },
+  ],
+];
+const AE_REFUSED_BODIES = [
+  AE_APPROVE,
+  AE_WITHDRAW,
+  `Summary\n\n> ${AE_APPROVE}`,
+  `\u00A0${AE_APPROVE}`,
+  `\u2000${AE_WITHDRAW}`,
+  `\u3000${AE_APPROVE}`,
+  `\uFEFF${AE_APPROVE}`,
+  `Summary\v${AE_APPROVE}`,
+  `\f${AE_WITHDRAW}`,
+];
+
+for (const [provider, repository] of [
+  ['GitHub', githubRepository],
+  ['Forgejo', forgejoRepository],
+]) {
+  // Forgejo has no review-thread reply and no review creation; its refusal there is a capability
+  // refusal, not this check.
+  for (const [operation, base] of AE_WRITES.filter(
+    ([operation]) =>
+      provider === 'GitHub' || !['review-thread-reply', 'review-create'].includes(operation),
+  )) {
+    test(`${provider} ${operation}: a body carrying approval or withdrawal syntax is refused before any process runs`, async () => {
+      for (const body of AE_REFUSED_BODIES) {
+        const runner = fakeRunner([]);
+        const { payload: extra = {}, ...rest } = base;
+        const envelope = await executeOperation(
+          operation,
+          { repository, ...rest, payload: { title: 'T', ...extra, body } },
+          { runner, skipProbe: true, apply: true },
+        );
+        assert.equal(envelope.ok, false, `${operation}: ${body}`);
+        assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+        assert.equal(envelope.error.details.reason, 'approval-syntax');
+        assert.equal(runner.calls.length, 0, 'the forge is never reached');
+      }
+    });
+  }
+
+  for (const [operation, base] of [
+    ['issue-create', {}],
+    ['pr-create', { head: 'feature', base: 'develop' }],
+    ['pr-update-title', {}],
+  ]) {
+    test(`${provider} ${operation}: a title carrying approval syntax is refused as well`, async () => {
+      for (const title of [AE_APPROVE, `\u00A0${AE_WITHDRAW}`]) {
+        const runner = fakeRunner([]);
+        const envelope = await executeOperation(
+          operation,
+          {
+            repository,
+            ...(operation === 'pr-update-title' ? { number: 4 } : {}),
+            payload: { title, body: 'Body', ...base },
+          },
+          { runner, skipProbe: true, apply: true },
+        );
+        assert.equal(envelope.ok, false, `${operation}: ${JSON.stringify(title)}`);
+        assert.equal(envelope.error.details.field, 'payload.title');
+        assert.equal(envelope.error.details.reason, 'approval-syntax');
+        assert.equal(runner.calls.length, 0);
+      }
+    });
+  }
+}
+
+test('GitHub review-create: an inline comment carrying approval or withdrawal syntax is refused before any process runs', async () => {
+  for (const body of AE_REFUSED_BODIES) {
+    const runner = fakeRunner([]);
+    const envelope = await executeOperation(
+      'review-create',
+      {
+        repository: githubRepository,
+        number: 4,
+        payload: { body: 'Summary', comments: [{ path: 'a', line: 1, body, side: 'RIGHT' }] },
+      },
+      { runner, skipProbe: true, apply: true },
+    );
+    assert.equal(envelope.ok, false, JSON.stringify(body));
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
+test('issue-comment-update refuses to rewrite a comment that carries approval or withdrawal syntax, on both forges', async () => {
+  for (const current of [AE_WITHDRAW, AE_APPROVE, `\u00A0${AE_WITHDRAW}`]) {
+    const github = fakeRunner([
+      { status: 0, stdout: JSON.stringify([[{ id: 23, body: current }]]), stderr: '' },
+    ]);
+    const forgejo = fakeRunner([
+      {
+        status: 0,
+        stdout: JSON.stringify({ comments: [{ id: 23, body: current }] }),
+        stderr: '',
+      },
+    ]);
+    for (const [repository, runner] of [
+      [githubRepository, github],
+      [forgejoRepository, forgejo],
+    ]) {
+      const envelope = await executeOperation(
+        'issue-comment-update',
+        {
+          repository,
+          number: 17,
+          commentId: 23,
+          expectedBodyHash: bodyHash(current),
+          payload: { body: 'Neutralised' },
+        },
+        { runner, skipProbe: true, apply: true },
+      );
+      assert.equal(envelope.ok, false, `${repository.provider}: ${JSON.stringify(current)}`);
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+      assert.equal(envelope.error.details.reason, 'approval-comment-update');
+      assert.equal(runner.calls.length, 1, 'only the precondition read runs; nothing is written');
+    }
+  }
+});
+
+test("pr-approval-evidence-read (Forgejo) reads only the runner login's permission", async () => {
+  const raw = (id, login) => ({
+    id,
+    body: AE_APPROVE,
+    user: { login },
+    created_at: '2026-12-10T10:00:00Z',
+    updated_at: '2026-12-10T10:00:00Z',
+  });
+  const { envelope, runner, result } = await aeRun({
+    provider: 'forgejo',
+    comments: [raw(1, 'bob'), raw(2, 'alice')],
+    commits: [AE_HEAD, AE_COMMIT],
+    permissions: { alice: 'write', bob: 'write' },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  const reads = runner.keys().filter((key) => /collaborators\/[^/]+\/permission/.test(key));
+  assert.ok(!reads.some((key) => key.includes('/bob/')), 'another author is never read');
+  const byId = Object.fromEntries(result.comments.map((entry) => [entry.id, entry]));
+  assert.equal(byId[1].authorWriteAccess, null);
+  assert.equal(byId[2].authorWriteAccess, true);
+});
+
+test('a comment built by an Effective Flow builder can never carry approval syntax, so the verifier never sees one it wrote', () => {
+  for (const kind of ['planning', 'apply', 'pr', 'pr-review']) {
+    assert.throws(
+      () => buildCommentPayload(kind, { body: AE_APPROVE }),
+      (error) => error.code === 'INVALID_PAYLOAD' && error.details.reason === 'approval-syntax',
+      kind,
+    );
+  }
+  assert.throws(
+    () =>
+      buildReviewPayload({
+        body: AE_WITHDRAW,
+        comments: [{ path: 'src/app.js', line: 3, body: 'Comment text' }],
+      }),
+    (error) => error.code === 'INVALID_PAYLOAD',
+  );
+  assert.throws(
+    () =>
+      buildReviewPayload({
+        body: 'Summary',
+        comments: [{ path: 'src/app.js', line: 3, body: AE_APPROVE }],
+      }),
+    (error) => error.code === 'INVALID_PAYLOAD',
+  );
+});
+
+// A runner for pr-approval-evidence-read over both providers. GitHub answers GraphQL per
+// connection; Forgejo answers raw lists. `world.pages` splits a GitHub connection over cursors.
+function aeRunner(world = {}) {
+  const w = {
+    provider: 'github',
+    comments: [],
+    reviews: [],
+    commits: [AE_HEAD],
+    commitTotal: undefined,
+    viewer: 'alice',
+    permissions: { alice: 'write' },
+    sameRepository: true,
+    marker: AE_PLAN,
+    graphqlErrors: undefined,
+    hasNext: false,
+    ...world,
+  };
+  const calls = [];
+  const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+  const pull = () => ({
+    number: 9,
+    title: 't',
+    body:
+      w.marker === null
+        ? ''
+        : `<!-- effective-flow-plan-pr:v1 ${JSON.stringify({ plan: w.marker })} -->`,
+    state: 'open',
+    merged: false,
+    user: { login: 'alice' },
+    head: { ref: 'plan', sha: AE_HEAD, repo: { id: 1 } },
+    base: { ref: 'main', repo: { id: w.sameRepository ? 1 : 2 } },
+    changed_files: 1,
+  });
+  const common = (key) => {
+    if (/\/pulls\/9(?:\s|$)/.test(key)) return JSON.stringify(pull());
+    const permission = key.match(/collaborators\/([^/\s]+)\/permission/);
+    if (permission) {
+      const value = w.permissions[permission[1].toLowerCase()];
+      return value === undefined ? null : JSON.stringify({ permission: value });
+    }
+    return undefined;
+  };
+  const runner = async (call) => {
+    calls.push(call);
+    const key = `${call.executable} ${call.args.join(' ')}`;
+    if (call.executable === 'gh') {
+      if (call.args.includes('graphql')) {
+        const { query, variables } = JSON.parse(call.stdin);
+        const connection = ['comments', 'reviews', 'commits'].find((name) =>
+          query.includes(`${name}(first:100`),
+        );
+        if (w.graphqlErrors) return ok(JSON.stringify({ errors: w.graphqlErrors }));
+        const all = w[connection];
+        const nodes = connection === 'commits' ? all.map((oid) => ({ commit: { oid } })) : all;
+        const paged = w.hasNext && connection === 'comments';
+        const slice = paged
+          ? variables.cursor === undefined
+            ? nodes.slice(0, 1)
+            : nodes.slice(1)
+          : nodes;
+        return ok(
+          JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  [connection]: {
+                    ...(connection === 'commits'
+                      ? { totalCount: w.commitTotal ?? nodes.length }
+                      : {}),
+                    nodes: slice,
+                    pageInfo: {
+                      hasNextPage: paged && variables.cursor === undefined,
+                      endCursor: paged && variables.cursor === undefined ? 'cursor-1' : null,
+                    },
+                  },
+                },
+              },
+            },
+          }),
+        );
+      }
+      if (call.args.at(-1) === 'user') return ok(JSON.stringify({ login: w.viewer }));
+      const body = common(key);
+      if (body === undefined) return { status: 1, stdout: '', stderr: `unhandled gh ${key}` };
+      if (body === null) return { status: 1, stdout: '', stderr: 'HTTP 404' };
+      return ok(/\/pulls\/9(?:\s|$)/.test(key) ? `HTTP/2 200\r\n\r\n${body}` : body);
+    }
+    // tea
+    const endpoint = call.args[1];
+    if (endpoint === 'user')
+      return { status: 0, stdout: JSON.stringify({ login: w.viewer }), stderr: TEA_OK };
+    const list = endpoint?.match(
+      /^repos\/team\/flow\/(issues\/9\/comments|pulls\/9\/reviews|pulls\/9\/commits)\?.*page=(\d+)/,
+    );
+    if (list) {
+      const source = {
+        'issues/9/comments': w.comments,
+        'pulls/9/reviews': w.reviews,
+        'pulls/9/commits': w.commits.map((sha) => ({ sha })),
+      }[list[1]];
+      const items = Number(list[2]) === 1 ? source : [];
+      return { status: 0, stdout: JSON.stringify(items), stderr: TEA_OK };
+    }
+    const body = common(key);
+    if (body === undefined || body === null) {
+      return { status: 0, stdout: '{"message":"not found"}', stderr: 'HTTP/1.1 404 Not Found\r\n' };
+    }
+    return { status: 0, stdout: body, stderr: TEA_OK };
+  };
+  runner.calls = calls;
+  runner.keys = () => calls.map((call) => `${call.executable} ${call.args.join(' ')}`);
+  return runner;
+}
+
+async function aeRun(world = {}, options = {}) {
+  const runner = aeRunner(world);
+  const repository = world.provider === 'forgejo' ? forgejoRepository : githubRepository;
+  const envelope = await executeOperation(
+    'pr-approval-evidence-read',
+    { repository, number: 9, cwd: tmpdir() },
+    { runner, skipProbe: true, ...options },
+  );
+  return { envelope, runner, result: envelope.data?.result };
+}
+
+const aeUser = (login, typename = 'User') => ({ __typename: typename, login });
+const aeComment = (id, login, body, extra = {}) => ({
+  databaseId: id,
+  body,
+  createdAt: '2026-12-10T10:00:00Z',
+  updatedAt: '2026-12-10T10:00:00Z',
+  lastEditedAt: null,
+  includesCreatedEdit: false,
+  author: aeUser(login),
+  ...extra,
+});
+
+test('pr-approval-evidence-read (GitHub) returns only command comments with provider author class, edit evidence and timestamps', async () => {
+  const { envelope, runner, result } = await aeRun({
+    comments: [
+      aeComment(1, 'alice', 'LGTM, thanks'),
+      aeComment(2, 'alice', AE_APPROVE),
+      aeComment(3, 'bob', AE_WITHDRAW, { lastEditedAt: '2026-12-10T11:00:00Z' }),
+      aeComment(4, 'mallory', `> ${AE_APPROVE}`),
+      aeComment(5, 'carol', AE_APPROVE, { includesCreatedEdit: true }),
+      aeComment(6, 'ci', AE_APPROVE, { author: aeUser('ci[bot]', 'Bot') }),
+      aeComment(7, 'alice', AE_APPROVE, { lastEditedAt: undefined }),
+    ],
+    reviews: [
+      {
+        databaseId: 31,
+        state: 'APPROVED',
+        submittedAt: '2026-12-10T10:30:00Z',
+        lastEditedAt: null,
+        includesCreatedEdit: false,
+        commit: { oid: AE_COMMIT.toUpperCase() },
+        author: aeUser('alice'),
+      },
+      {
+        databaseId: 32,
+        state: 'COMMENTED',
+        submittedAt: '2026-12-10T10:31:00Z',
+        commit: null,
+        author: aeUser('bob'),
+      },
+    ],
+    commits: [AE_HEAD, AE_COMMIT],
+    permissions: { alice: 'write', bob: 'read', carol: 'admin', 'ci[bot]': 'admin' },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.provider, 'github');
+  assert.equal(result.evidenceModel, 'provider-edit-history');
+  assert.deepEqual(result.repository, { host: 'github.com', owner: 'example', repository: 'flow' });
+  assert.equal(result.pullRequest.planPrMarker, AE_PLAN);
+  assert.equal(result.trusted, true);
+  assert.deepEqual(result.viewer, { login: 'alice' });
+  assert.deepEqual(result.commits, [AE_HEAD, AE_COMMIT]);
+  assert.equal(result.commitsComplete, true);
+
+  // Ordinary and quoted comments never reach the decision.
+  assert.deepEqual(
+    result.comments.map((entry) => entry.id),
+    [2, 3, 5, 6, 7],
+  );
+  const byId = Object.fromEntries(result.comments.map((entry) => [entry.id, entry]));
+  assert.deepEqual(byId[2].command, { action: 'approve', digest: AE_DIGEST, commit: AE_COMMIT });
+  assert.equal(byId[2].author.authorType, 'human');
+  assert.equal(byId[2].edited, false);
+  assert.equal(byId[2].createdAt, '2026-12-10T10:00:00Z');
+  assert.equal(byId[2].authorWriteAccess, true);
+  assert.deepEqual(byId[3].command, { action: 'withdraw', digest: AE_DIGEST });
+  assert.equal(byId[3].edited, true, 'lastEditedAt states an edit');
+  assert.equal(byId[3].authorWriteAccess, false, 'a withdrawal author is read: it can revoke');
+  assert.equal(byId[5].edited, true, 'includesCreatedEdit states an edit');
+  assert.equal(byId[5].authorPermission, 'admin');
+  assert.equal(byId[6].author.authorType, 'bot');
+  assert.equal(
+    byId[7].edited,
+    null,
+    'a provider that states no edit evidence yields null, never false',
+  );
+
+  assert.equal(result.reviews.length, 2);
+  assert.equal(result.reviews[0].state, 'APPROVED');
+  assert.equal(result.reviews[0].commitSha, AE_COMMIT, 'commit IDs are lower-cased');
+  assert.equal(result.reviews[0].authorWriteAccess, true);
+  assert.equal(result.reviews[1].commitSha, null);
+
+  // Every comment that states an edit or no edit evidence is listed, without its body, because the
+  // edit may have removed a withdrawal.
+  assert.deepEqual(
+    result.editedComments.map((entry) => [entry.id, entry.edited]),
+    [
+      [3, true],
+      [5, true],
+      [7, null],
+    ],
+  );
+  assert.ok(result.editedComments.every((entry) => !('body' in entry)));
+
+  // Permissions are read for decisive command authors only, once each: approval authors naming a
+  // commit of the pull request and withdrawal authors; the non-approving reviewer is never read.
+  const permissionReads = runner
+    .keys()
+    .filter((key) => /collaborators\/[^/]+\/permission/.test(key));
+  const logins = permissionReads.map((key) => key.match(/collaborators\/([^/]+)\//)[1]).sort();
+  assert.deepEqual(logins, [...new Set(logins)], 'each login is read once');
+  assert.ok(logins.includes('bob'), 'the withdrawal author');
+  const graphql = runner.calls.filter((call) => call.args.includes('graphql'));
+  const queries = graphql.map((call) => JSON.parse(call.stdin).query).join('\n');
+  assert.match(queries, /lastEditedAt includesCreatedEdit author\{__typename login\}/);
+  assert.equal(envelope.data.commands.length, runner.calls.length);
+});
+
+test('pr-approval-evidence-read (GitHub) pages each connection to its end', async () => {
+  const { envelope, runner, result } = await aeRun({
+    hasNext: true,
+    comments: [aeComment(1, 'alice', AE_APPROVE), aeComment(2, 'alice', AE_WITHDRAW)],
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual(
+    result.comments.map((entry) => entry.id),
+    [1, 2],
+  );
+  const commentPages = runner.calls
+    .filter((call) => call.args.includes('graphql'))
+    .map((call) => JSON.parse(call.stdin))
+    .filter((body) => body.query.includes('comments(first:100'));
+  assert.equal(commentPages.length, 2);
+  assert.equal(commentPages[1].variables.cursor, 'cursor-1');
+});
+
+test('pr-approval-evidence-read fails closed: GraphQL errors, a truncated commit list, too many authors, a missing pull request', async () => {
+  const errors = await aeRun({ graphqlErrors: [{ message: 'rate limited' }] });
+  assert.equal(errors.envelope.ok, false);
+  assert.equal(errors.envelope.error.code, 'INVALID_PAYLOAD');
+
+  const truncated = await aeRun({ commits: [AE_HEAD], commitTotal: 250 });
+  assert.equal(truncated.envelope.ok, true);
+  assert.equal(truncated.result.commitsComplete, false);
+
+  const many = Array.from({ length: 21 }, (_, index) => `user${index}`);
+  const tooMany = await aeRun({
+    comments: many.map((login, index) => aeComment(index + 1, login, AE_APPROVE)),
+    commits: [AE_HEAD, AE_COMMIT],
+    permissions: Object.fromEntries(many.map((login) => [login, 'write'])),
+  });
+  assert.equal(tooMany.envelope.ok, false);
+  assert.equal(tooMany.envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(tooMany.envelope.error.details.limit, 20);
+  assert.equal(tooMany.envelope.error.details.reason, 'evidence-bound-exceeded');
+  assert.equal(APPROVAL_EVIDENCE_BOUNDS.authors, 20);
+});
+
+test('pr-approval-evidence-read counts toward the author bound only commands naming a commit of the pull request', async () => {
+  const many = Array.from({ length: 21 }, (_, index) => `user${index}`);
+  const outside = await aeRun({
+    comments: many.map((login, index) => aeComment(index + 1, login, AE_APPROVE)),
+    permissions: Object.fromEntries(many.map((login) => [login, 'write'])),
+  });
+  assert.equal(outside.envelope.ok, true, JSON.stringify(outside.envelope.error));
+  assert.ok(outside.result.comments.every((entry) => entry.authorWriteAccess === null));
+  // Only the pull request author's trust read remains; no command author is read.
+  assert.equal(
+    outside.runner.keys().filter((key) => /collaborators\/user\d+\/permission/.test(key)).length,
+    0,
+  );
+});
+
+test('pr-approval-evidence-read (GitHub): a stated non-user class or a deleted author is not-human, a missing class unknown', async () => {
+  const { envelope, result } = await aeRun({
+    comments: [
+      aeComment(1, 'old', AE_APPROVE, { author: aeUser('old', 'Mannequin') }),
+      aeComment(2, 'ghost', AE_APPROVE, { author: null }),
+      aeComment(3, 'anon', AE_APPROVE, { author: { login: 'anon' } }),
+      aeComment(4, 'alice', AE_APPROVE),
+    ],
+    commits: [AE_HEAD, AE_COMMIT],
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual(
+    result.comments.map((entry) => [entry.id, entry.author.authorType]),
+    [
+      [1, 'not-human'],
+      [2, 'not-human'],
+      [3, 'unknown'],
+      [4, 'human'],
+    ],
+  );
+});
+
+test('pr-approval-evidence-read: an unreadable permission is null, an untrusted pull request is reported, a missing marker is null', async () => {
+  const unreadable = await aeRun({
+    comments: [aeComment(1, 'ghost', AE_APPROVE)],
+    permissions: {},
+  });
+  assert.equal(unreadable.result.comments[0].authorPermission, null);
+  assert.equal(unreadable.result.comments[0].authorWriteAccess, null);
+
+  const fork = await aeRun({ sameRepository: false });
+  assert.equal(fork.result.trusted, false);
+  assert.equal(fork.result.reason, 'not-same-repository');
+
+  const noMarker = await aeRun({ marker: null });
+  assert.equal(noMarker.result.pullRequest.planPrMarker, null);
+});
+
+test('pr-approval-evidence-read (Forgejo) states edit evidence only from raw timestamps and admits no review edit evidence', async () => {
+  const raw = (id, login, body, createdAt, updatedAt) => ({
+    id,
+    body,
+    user: { login },
+    created_at: createdAt,
+    updated_at: updatedAt,
+  });
+  const { envelope, result } = await aeRun({
+    provider: 'forgejo',
+    comments: [
+      raw(1, 'alice', AE_APPROVE, '2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z'),
+      raw(2, 'alice', AE_APPROVE, '2026-12-10T10:00:00Z', '2026-12-10T10:05:00Z'),
+      raw(3, 'alice', 'ordinary', '2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z'),
+      raw(4, 'alice', AE_WITHDRAW, '2026-12-10T10:00:00Z', undefined),
+    ],
+    reviews: [
+      {
+        id: 7,
+        state: 'APPROVED',
+        user: { login: 'alice' },
+        commit_id: AE_COMMIT.toUpperCase(),
+        submitted_at: '2026-12-10T10:00:00Z',
+      },
+    ],
+    commits: [AE_HEAD],
+    permissions: { alice: 'write' },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.provider, 'forgejo');
+  assert.equal(result.evidenceModel, 'raw-timestamps');
+  assert.deepEqual(result.viewer, { login: 'alice' });
+  assert.deepEqual(
+    result.comments.map((entry) => [entry.id, entry.edited]),
+    [
+      [1, false],
+      [2, true],
+      [4, null],
+    ],
+  );
+  assert.equal(result.comments[0].author.authorType, 'unknown', 'Forgejo states no account class');
+  assert.equal(result.reviews[0].edited, null);
+  assert.equal(result.reviews[0].commitSha, AE_COMMIT);
+  assert.deepEqual(result.commits, [AE_HEAD]);
+  assert.equal(result.commitsComplete, true);
+  // The edited approval, the comment without edit evidence: either may have removed a withdrawal.
+  assert.deepEqual(
+    result.editedComments.map((entry) => entry.id),
+    [2, 4],
+  );
+});
+
+test('pr-approval-evidence-read (Forgejo) fails on a command comment without a numeric id or listed twice', async () => {
+  const raw = (id, body) => ({
+    ...(id === undefined ? {} : { id }),
+    body,
+    user: { login: 'alice' },
+    created_at: '2026-12-10T10:00:00Z',
+    updated_at: '2026-12-10T10:00:00Z',
+  });
+  for (const comments of [
+    [raw(undefined, AE_APPROVE)],
+    [raw('7', AE_APPROVE)],
+    [raw(1, AE_APPROVE), raw(1, AE_WITHDRAW)],
+  ]) {
+    const { envelope } = await aeRun({ provider: 'forgejo', comments });
+    assert.equal(envelope.ok, false, JSON.stringify(comments));
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  }
+  // An ordinary comment without an id is no command and needs none.
+  const ordinary = await aeRun({ provider: 'forgejo', comments: [raw(undefined, 'thanks')] });
+  assert.equal(ordinary.envelope.ok, true, JSON.stringify(ordinary.envelope.error));
+});
+
+test('pr-approval-evidence-read is a read, capability-gated, and validates its input first', async () => {
+  const { REMOTE_TRACKER_READ_OPERATIONS } =
+    await import('../src/scripts/claude-settings-core.mjs');
+  assert.ok(REMOTE_TRACKER_READ_OPERATIONS.includes('pr-approval-evidence-read'));
+  const github = await probeProvider(
+    githubRepository,
+    fakeRunner([
+      { status: 0, stdout: 'gh version 2.70.0\n', stderr: '' },
+      { status: 0, stdout: '', stderr: '' },
+    ]),
+  );
+  assert.equal(github.capabilities.prApprovalEvidenceRead, true);
+  const forgejo = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  assert.equal(forgejo.capabilities.prApprovalEvidenceRead, true);
+  const withoutInclude = await probeProvider(
+    forgejoRepository,
+    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+  );
+  assert.equal(withoutInclude.capabilities.prApprovalEvidenceRead, false);
+
+  const refused = await executeOperation(
+    'pr-approval-evidence-read',
+    { repository: forgejoRepository, number: 9, probe: withoutInclude },
+    { skipProbe: true },
+  );
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(refused.error.details.capability, 'prApprovalEvidenceRead');
+
+  for (const number of [undefined, 0, -3, 'x']) {
+    const runner = fakeRunner([]);
+    const invalid = await executeOperation(
+      'pr-approval-evidence-read',
+      { repository: githubRepository, ...(number === undefined ? {} : { number }) },
+      { runner, skipProbe: true },
+    );
+    assert.equal(invalid.ok, false, String(number));
+    assert.equal(invalid.error.code, 'INVALID_REFERENCE', String(number));
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
+test('pr-approval-evidence-read previews as one GraphQL query on GitHub and one raw comment page on Forgejo', () => {
+  const github = buildCommandPlan('pr-approval-evidence-read', { number: 9 }, githubRepository);
+  assert.equal(github.executable, 'gh');
+  assert.ok(github.args.includes('graphql'));
+  assert.match(JSON.parse(github.stdin).query, /comments\(first:100/);
+  const forgejo = buildCommandPlan('pr-approval-evidence-read', { number: 9 }, forgejoRepository);
+  assert.equal(forgejo.executable, 'tea');
+  assert.match(forgejo.args[1], /^repos\/team\/flow\/issues\/9\/comments\?limit=100&page=1$/);
 });

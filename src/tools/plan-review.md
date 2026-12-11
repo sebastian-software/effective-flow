@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep interactive review of one planning artifact: checks a local plan file or a delegated canonical issue-planning comment and maintains decisions directly in that same artifact."
-contextBudget: 540
+contextBudget: 547
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -199,6 +199,12 @@ when: the loaded artifact adopts a tool or service that prescribes its own workf
 ```
 
 Under that trigger, report the fragment's three Scope findings at their default severities.
+
+In file mode, also check the approval view (`plan-contract`, "Approval view") against the body: it
+must agree with it and cover every material step. A body step that adds an external interface, a
+data transfer or a behavioral change the view does not name, a missing view, and a view over its
+budget are each an Important finding, resolved by correcting the view or by narrowing or splitting
+the plan.
 
 ```lazy-include
 new-required-dependency

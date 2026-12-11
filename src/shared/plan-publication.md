@@ -384,6 +384,11 @@ after a controlled stop, or to `failed` after an error, and retains the worktree
 - **Unattended Issue Buddy plans** get the same title and body shape, plus the recommended workflow
   and review status, rendered inside the `plan-publication.mjs` helper from the plan bytes.
 
+### Approval binding
+
+Publication approves nothing; the unattended `publish` reports the committed plan's approval
+digest as `approvalDigest` beside `commitOid` for the confirmation `shared/plan-approval.md` owns.
+
 ### Prohibited on every path
 
 Nothing here rewrites history or bypasses hooks. Never use `--force`, `--force-with-lease`,

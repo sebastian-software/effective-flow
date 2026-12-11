@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 895
+contextBudget: 900
 ---
 
 # Effective Flow Review
@@ -341,8 +341,18 @@ For an unambiguous plan match:
 2. Read the internal instruction `{{SKILL:plan-review}}`.
 3. Run it with the resolved plan file and the literal line `Next steps: suppressed`; it returns its
    result here.
-4. Emit the next-step block per `next-steps` for the returned state, then end this `review`
+4. **Intent approval.** Only in an interactive run of the top-level session, and only when the
+   plan review returned its file-mode `ready` result, run the offer of the `plan-approval` pointer
+   below on the reviewed plan file; `open points remain`, an abort or a persistence failure means
+   the plan is not settled and suppresses it. The offer writes only the state that fragment names.
+   Report its `Intent approval:` line.
+5. Emit the next-step block per `next-steps` for the returned state, then end this `review`
    workflow; do not start a code review.
+
+```lazy-include
+plan-approval
+when: step 4 of the plan-file special case is reached in an interactive top-level run
+```
 
 If it returns `outside-plan-dir`, `not-found` or `ambiguous` and the user clearly wanted a plan
 review, do not continue with Phase 1: report the missing plan or ask for the specific

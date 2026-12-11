@@ -185,6 +185,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'pilot-measurement-core.mjs',
   'pilot-measurement-protocol.mjs',
   'pilot-measurement.mjs',
+  'plan-approval-core.mjs',
+  'plan-approval.mjs',
   'plan-lint-core.mjs',
   'plan-lint.mjs',
   'plan-publication-core.mjs',

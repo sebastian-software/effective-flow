@@ -1479,6 +1479,24 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   has two additive options, both off by default, so remote-tracker behavior is unchanged: `stdoutBuffer`
   returns Git blob bytes unchanged, and `processGroup` bounds a call's whole process group (hooks,
   transport helpers, forge CLI calls).
+- **Plan-approval.** Invoke it as `node <skill-root>/scripts/plan-approval.mjs <operation>` with one
+  closed-schema JSON object on standard input; the operations are `view`, `receipt-write` and
+  `verify`. The pair `plan-approval.mjs` and `plan-approval-core.mjs` follows the ordinary CLI/core
+  pattern, and both files are in `RUNTIME_SCRIPT_FILES`. `view` extracts the single
+  `## Approval view` (`approval-view-missing`, `approval-view-ambiguous` for more than one,
+  `approval-view-over-budget` past 40 lines), normalizes it and returns the canonical text and
+  digest. `receipt-write` stores the interactive receipt below `RUNTIME_STATE_ROOT`; it fails with
+  `RECEIPT_WRITE_FORBIDDEN` (`reason: receipt-write-forbidden`) unless the call states an
+  interactive top-level run, with `APPROVAL_NOT_OFFERABLE` for a blocked view and with
+  `DIGEST_MISMATCH` for a digest that is not the current one. `verify` returns the shared decision
+  from the receipt and, with a pull request, from the forge evidence of the remote-tracker's
+  `pr-approval-evidence-read`, which the core reads through `remote-tracker-core.mjs`; it never
+  queries the forge itself and reuses the trusted path checks of `plan-lint-core.mjs`. The
+  remote-tracker write path rejects the approval syntax with `INVALID_PAYLOAD`
+  (`reason: approval-syntax`). The decision contract and the evidence model are in the
+  [human intent approval ADR](../adr/human-intent-approval.md); the caller contract is
+  `src/shared/plan-approval.md`, loaded lazily by `plan` Phase 7 and the plan-file branch of
+  `review`. `publish` of `plan-publication.mjs` reports the plan's `approvalDigest`.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an
   unknown one is rejected before stdin is read. The operations are `evidence-build`,

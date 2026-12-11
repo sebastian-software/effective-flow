@@ -545,6 +545,38 @@ export function buildGithubReviewThreadCommentsPlan(repository, threadId, cursor
 export const PR_CLOSING_REFERENCES_LIMIT = 50;
 const PR_CLOSING_ISSUES_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name} pullRequest(number:$number){baseRefName closingIssuesReferences(first:${PR_CLOSING_REFERENCES_LIMIT}){totalCount nodes{number repository{nameWithOwner}}}}}}`;
 
+// The approval evidence of `pr-approval-evidence-read`: one page of one pull-request connection per
+// query, addressed by its own cursor, so each connection pages to its own end. REST states no edit
+// history, so the comment and review reads are GraphQL: `lastEditedAt` and `includesCreatedEdit`
+// are the provider's own edit evidence, and `author{__typename}` states the account class.
+export const APPROVAL_EVIDENCE_CONNECTIONS = Object.freeze(['comments', 'reviews', 'commits']);
+const APPROVAL_EVIDENCE_SELECTIONS = Object.freeze({
+  comments: `comments(first:100,after:$cursor){nodes{databaseId body createdAt updatedAt lastEditedAt includesCreatedEdit author{__typename login}}${PAGE_INFO}}`,
+  reviews: `reviews(first:100,after:$cursor){nodes{databaseId state submittedAt lastEditedAt includesCreatedEdit commit{oid} author{__typename login}}${PAGE_INFO}}`,
+  commits: `commits(first:100,after:$cursor){totalCount nodes{commit{oid}}${PAGE_INFO}}`,
+});
+
+export function buildGithubApprovalEvidencePagePlan(repository, number, connection, cursor) {
+  const selection = APPROVAL_EVIDENCE_SELECTIONS[connection];
+  if (selection === undefined) {
+    fail('INVALID_PAYLOAD', `unknown approval evidence connection: ${connection}`);
+  }
+  const query = `query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){${selection}}}}`;
+  return mutationPlan(
+    'gh',
+    ['api', ...ghHostArgs(repository), 'graphql', '--input', '-'],
+    jsonStdin({
+      query,
+      variables: {
+        owner: repository.owner,
+        repo: repository.repository,
+        number,
+        ...(cursor === undefined ? {} : { cursor }),
+      },
+    }),
+  );
+}
+
 export function buildGithubCommandPlan(operation, input, repository) {
   const { owner, repository: repo } = repository;
   // Both provider CLIs address the same REST path shape, so this builder and the one in
@@ -835,6 +867,10 @@ export function buildGithubCommandPlan(operation, input, repository) {
         `${ghEndpoint(`pulls/${prNumber(input)}/reviews`)}?${query}`,
       ]);
     }
+    // The preview of the composite approval read: its first comment page. `executePrApprovalEvidence`
+    // in `remote-tracker-core.mjs` pages every connection and lists each request it ran.
+    case 'pr-approval-evidence-read':
+      return buildGithubApprovalEvidencePagePlan(repository, prNumber(input), 'comments');
     case 'pr-list': {
       const query = new URLSearchParams({ state: input.state ?? 'open', per_page: '100' });
       if (input.head) query.set('head', input.head);

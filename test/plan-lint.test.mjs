@@ -1835,3 +1835,84 @@ test('the Build completion mapping row classifies and reads both language spelli
     ['## Build completion', '## Workflow-Abschluss'],
   );
 });
+
+// --- Approval view -----------------------------------------------------------------------------
+// Invariants protected: the leading approval view is a contract section with one English and one
+// German heading that `plan-approval-core.mjs` reads through `planSectionsByMeaning`; it is
+// optional, so a plan with or without it lints identically; and its unfilled template placeholder
+// is reported like every other placeholder.
+
+test('the Approval view row maps one English and one German heading', () => {
+  const row = PLAN_CONTRACT_MAPPING.find((entry) => entry.meaning === 'Approval view');
+  assert.deepEqual(row.en, ['## Approval view']);
+  assert.deepEqual(row.de, ['## Freigabeansicht']);
+  const placeholder = PLAN_PLACEHOLDERS.find((entry) => entry.placeholder === 'Approval view');
+  assert.equal(
+    placeholder.en,
+    '[Intent, affected requirement IDs, non-goals, decisions, and risks]',
+  );
+  assert.equal(
+    placeholder.de,
+    '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+  );
+});
+
+test('an unfilled Approval view placeholder is reported with its line in both languages', () => {
+  const english = classifyPlanText(
+    '# T\n\n## Approval view\n\n[Intent, affected requirement IDs, non-goals, decisions, and risks]\n\n## Requirement\n\nReal.\n',
+  );
+  assert.deepEqual(english.placeholders, [
+    { token: '[Intent, affected requirement IDs, non-goals, decisions, and risks]', line: 5 },
+  ]);
+  const german = classifyPlanText(
+    '# T\n\n## Freigabeansicht\n\n[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]\n',
+  );
+  assert.deepEqual(german.placeholders, [
+    {
+      token: '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+      line: 5,
+    },
+  ]);
+  const filled = classifyPlanText(
+    '# T\n\n## Approval view\n\n**Intent:** Approve it.\n\n## Requirement\n\nReal.\n',
+  );
+  assert.deepEqual(filled.placeholders, []);
+});
+
+test('a plan with an Approval view section lints like the same plan without it', () => {
+  const view = '## Approval view\n\n**Intent:** Ship the widget.\n\n- Risk: none.\n\n';
+  const withView = ENGLISH_PLAN.replace('## Requirement', `${view}## Requirement`);
+  assert.notEqual(withView, ENGLISH_PLAN);
+  const keys = ['status', 'openPoints', 'acceptanceCriteria', 'placeholders', 'language', 'title'];
+  const without = classifyPlanText(ENGLISH_PLAN);
+  const having = classifyPlanText(withView);
+  for (const key of keys) assert.deepEqual(having[key], without[key], key);
+});
+
+test('planSectionsByMeaning reads the Approval view: both headings, subheadings inside, fences ignored, ends at the next level-2 heading', () => {
+  const text = [
+    '# T',
+    '',
+    '## Approval view',
+    '',
+    '**Intent:** One.',
+    '### Detail',
+    'inside',
+    '```',
+    '## Approval view',
+    '```',
+    '## Requirement',
+    'after',
+    '## Freigabeansicht',
+    'zwei',
+  ].join('\n');
+  assert.deepEqual(planSectionsByMeaning(text, 'Approval view'), [
+    {
+      heading: '## Approval view',
+      line: 3,
+      body: ['', '**Intent:** One.', '### Detail', 'inside', '```', '## Approval view', '```'],
+    },
+    { heading: '## Freigabeansicht', line: 13, body: ['zwei'] },
+  ]);
+  assert.deepEqual(planSectionsByMeaning('# T\n\n## Requirement\n\nBody\n', 'Approval view'), []);
+});

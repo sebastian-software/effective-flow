@@ -51,6 +51,9 @@ import {
   resolveVisibility,
   stampMarker,
   teaApiReadPlan,
+  isWritePermission,
+  carriesApprovalSyntax,
+  parseApprovalCommand,
 } from './remote-tracker-shared-core.mjs';
 import {
   ACTIVE_DECOMPOSITION_STATUSES,
@@ -84,6 +87,7 @@ import {
   normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
 import {
+  buildGithubApprovalEvidencePagePlan,
   buildGithubCommandPlan,
   buildGithubRepositoryReadPlan,
   readGithubRequiredPolicy,
@@ -227,6 +231,7 @@ const REMOTE_OPERATIONS = new Set([
   'pr-issue-references',
   'pr-comments-read',
   'pr-reviews-read',
+  'pr-approval-evidence-read',
   'pr-list',
   'pr-status-read',
   'pr-required-policy-read',
@@ -384,6 +389,9 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   // read the merge gate treats as a merge precondition would report "no reviewer requested changes"
   // on a forge that never answered the question.
   'pr-reviews-read': 'prReviewsRead',
+  // A capability of its own: the edit evidence it rests on is a GraphQL read on GitHub and the raw
+  // comment records on Forgejo, neither of which `prCommentsRead` attests.
+  'pr-approval-evidence-read': 'prApprovalEvidenceRead',
   'pr-list': 'pullRequestList',
   'pr-status-read': 'pullRequestStatus',
   'pr-checks-wait': 'pullRequestChecksWait',
@@ -799,6 +807,22 @@ function teaLoginHosts(logins = []) {
 }
 
 export function parseRemote(remote, options = {}) {
+  const normalized = parseRemoteLocation(remote);
+  const override = normalizeProvider(options.provider ?? options.remoteToolOverride);
+  if (override) return { ...normalized, provider: override };
+  if (normalized.host === 'github.com') return { ...normalized, provider: 'github' };
+  const login = matchingTeaLogin(options.teaLogins, normalized.host);
+  if (login) {
+    return { ...normalized, provider: 'forgejo', login: login.name };
+  }
+  fail('AMBIGUOUS_HOST', 'remote host cannot be classified without an explicit provider', {
+    host: normalized.host,
+    supportedOverrides: ['github', 'forgejo'],
+  });
+}
+
+// A Git remote URL's normalized host, owner and repository, without classifying its provider.
+export function parseRemoteLocation(remote) {
   requireString(remote, 'remote');
   let host;
   let path;
@@ -833,24 +857,12 @@ export function parseRemote(remote, options = {}) {
   }
   const repository = segments.at(-1);
   const owner = segments.slice(0, -1).join('/');
-  const normalized = {
+  return {
     host: normalizeHost(host),
     owner,
     repository,
     slug: `${owner}/${repository}`,
   };
-
-  const override = normalizeProvider(options.provider ?? options.remoteToolOverride);
-  if (override) return { ...normalized, provider: override };
-  if (normalized.host === 'github.com') return { ...normalized, provider: 'github' };
-  const login = matchingTeaLogin(options.teaLogins, normalized.host);
-  if (login) {
-    return { ...normalized, provider: 'forgejo', login: login.name };
-  }
-  fail('AMBIGUOUS_HOST', 'remote host cannot be classified without an explicit provider', {
-    host: normalized.host,
-    supportedOverrides: ['github', 'forgejo'],
-  });
 }
 
 export function parseReferences(references, options = {}) {
@@ -2833,6 +2845,8 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
         pullRequestRead: true,
         prCommentsRead: true,
         prReviewsRead: true,
+        // `gh api graphql`, available on every gh this adapter accepts.
+        prApprovalEvidenceRead: true,
         pullRequestList: true,
         // Tied to the gate's own version floor: an older gh parses none of the flags these three
         // operations depend on, and an unsupported capability is the honest answer there — not a
@@ -3018,6 +3032,8 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       // whose `--help` could attest anything here, and the renderer that comes closest states no
       // login and no timestamp — the same reason the thread walk left it.
       prReviewsRead: teaApiTransport,
+      // Raw comment, commit and permission records on the same `tea api` transport.
+      prApprovalEvidenceRead: teaApiTransport,
       pullRequestList: pulls && apiInclude,
       // The status read, bounded helper polling, and merge all ride the same `tea api` transport.
       // The helper owns the wait because `tea` has no native checks watch; the capability means
@@ -4877,6 +4893,13 @@ async function staleWriteGuard(operation, input, repository, runner, conditional
       });
     }
     const current = matches[0];
+    // A person's approval or withdrawal is never rewritten: an edit could neutralise a withdrawal.
+    if (carriesApprovalSyntax(current.body)) {
+      fail('INVALID_PAYLOAD', 'the comment carries intent approval or withdrawal syntax', {
+        commentId,
+        reason: 'approval-comment-update',
+      });
+    }
     if (current.body === desired) return { unchanged: true, current };
     const actual = bodyHash(current.body);
     if (actual !== expected) {
@@ -10079,6 +10102,337 @@ async function executePrIssueReferences(input, repository, runner, probe) {
   return { result, commands: context.commands };
 }
 
+// ---------------------------------------------------------------------------------------------
+// pr-approval-evidence-read: the attributed intent-approval evidence of one pull request
+//
+// Read-only. The neutral evidence `plan-approval-core.mjs` decides on (`shared/plan-approval.md`):
+// the pull request's trust and plan marker, the viewer, the complete commit list, every submitted
+// review with its commit, and every comment whose whole body is an approval or withdrawal command
+// (`parseApprovalCommand`), each with its author's account class, its provider timestamps and its
+// edit evidence, plus the current permission of every author whose command can decide anything.
+// Ordinary comments are returned only as `editedComments` (id, author, creation time, no body) when
+// they carry an edit or no edit evidence, because an edit may have removed a withdrawal. The read
+// decides nothing itself: it reports what the provider stated and leaves a field `null` where the
+// provider stated nothing, which the decision treats as missing evidence. A bound overrun fails with
+// `details.reason: 'evidence-bound-exceeded'`.
+//
+// - GitHub: one GraphQL connection per query (`buildGithubApprovalEvidencePagePlan`).
+//   `lastEditedAt` and `includesCreatedEdit` are the edit evidence, `author.__typename` the class.
+// - Forgejo: the raw comment and commit records over `tea api`. A comment's edit evidence is its
+//   raw `updated_at` against its raw `created_at`, which is weaker; reviews are listed for the
+//   record only, because the decision admits no Forgejo review.
+
+export const APPROVAL_EVIDENCE_BOUNDS = Object.freeze({ pagesPerConnection: 10, authors: 20 });
+
+function validatePrApprovalEvidenceInput(input) {
+  prNumber(input);
+}
+
+function approvalProviderTimestamp(value) {
+  return typeof value === 'string' && validProviderTimestamp(value.trim()) ? value.trim() : null;
+}
+
+// One GitHub connection paged to its end. A GraphQL error, a missing pull request, a malformed page
+// or a walk past its page bound fails the read, so a truncated list is never reported as complete.
+async function readGithubApprovalConnection(context, number, connection) {
+  const label = `pr-approval-evidence-read ${connection}`;
+  const nodes = [];
+  let cursor;
+  let totalCount;
+  for (let page = 1; page <= APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection; page += 1) {
+    const plan = buildGithubApprovalEvidencePagePlan(
+      context.repository,
+      number,
+      connection,
+      cursor,
+    );
+    context.commands.push(redact(plan));
+    const raw = parseCommandOutput(await runChecked(context.runner, plan, label), plan, label).raw;
+    if (Array.isArray(raw?.errors) && raw.errors.length > 0) {
+      fail('INVALID_PAYLOAD', `provider returned GraphQL errors for the ${connection}`);
+    }
+    const pull = raw?.data?.repository?.pullRequest;
+    if (pull === null || typeof pull !== 'object') {
+      fail('TARGET_NOT_FOUND', 'provider returned no pull request for the approval evidence', {
+        number,
+      });
+    }
+    const slice = pull[connection];
+    if (!Array.isArray(slice?.nodes) || typeof slice?.pageInfo?.hasNextPage !== 'boolean') {
+      fail('INVALID_PAYLOAD', `provider returned a malformed ${connection} page`);
+    }
+    if (Number.isSafeInteger(slice.totalCount)) totalCount = slice.totalCount;
+    nodes.push(...slice.nodes);
+    if (!slice.pageInfo.hasNextPage) return { nodes, totalCount };
+    if (typeof slice.pageInfo.endCursor !== 'string' || slice.pageInfo.endCursor === '') {
+      fail('INVALID_PAYLOAD', `provider returned no cursor for the next ${connection} page`);
+    }
+    cursor = slice.pageInfo.endCursor;
+  }
+  fail('UNSUPPORTED_CAPABILITY', `${label} exceeded the bounded pagination limit`, {
+    maxPages: APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection,
+    reason: 'evidence-bound-exceeded',
+  });
+}
+
+// GitHub's account class of an approval author: `human` for a stated `User`, `bot` for a stated
+// `Bot`, `not-human` for any other stated class (a mannequin) or for a deleted account, which
+// GitHub reports as a null author, and `unknown` only when the class is not stated.
+function githubApprovalAuthor(author) {
+  if (author === null) return { isBot: null, authorType: 'not-human' };
+  const normalized = normalizeAuthor(author);
+  const typename = typeof author?.__typename === 'string' ? author.__typename : undefined;
+  if (typename === undefined) return { ...normalized, authorType: 'unknown' };
+  if (typename === 'User' || typename === 'Bot') return normalized;
+  return { ...normalized, isBot: null, authorType: 'not-human' };
+}
+
+// The comments whose edit may have removed a withdrawal: every comment that states an edit or no
+// edit evidence at all. Their bodies are never returned.
+function editedCommentRecord(id, author, createdAt, edited, editedAt = null) {
+  return edited === false ? [] : [{ id, author, createdAt, edited, editedAt }];
+}
+
+// GitHub's edit evidence: `edited` is true when either field states an edit, false when both state
+// none, and null when either is missing or of the wrong type.
+function githubEditEvidence(node) {
+  const { lastEditedAt, includesCreatedEdit } = node ?? {};
+  const stated =
+    (lastEditedAt === null || typeof lastEditedAt === 'string') &&
+    typeof includesCreatedEdit === 'boolean';
+  if (!stated) return null;
+  return lastEditedAt !== null || includesCreatedEdit === true;
+}
+
+async function githubApprovalEvidence(context, number) {
+  const comments = (await readGithubApprovalConnection(context, number, 'comments')).nodes;
+  const reviews = (await readGithubApprovalConnection(context, number, 'reviews')).nodes;
+  const commitPages = await readGithubApprovalConnection(context, number, 'commits');
+  const commits = commitPages.nodes.map((node) => node?.commit?.oid);
+  return {
+    evidenceModel: 'provider-edit-history',
+    comments: comments.flatMap((node) => {
+      const command = parseApprovalCommand(node?.body);
+      if (command === null) return [];
+      return [
+        {
+          id: node.databaseId ?? null,
+          author: githubApprovalAuthor(node.author),
+          command,
+          createdAt: approvalProviderTimestamp(node.createdAt),
+          updatedAt: approvalProviderTimestamp(node.updatedAt),
+          editedAt: approvalProviderTimestamp(node.lastEditedAt),
+          edited: githubEditEvidence(node),
+        },
+      ];
+    }),
+    editedComments: comments.flatMap((node) =>
+      editedCommentRecord(
+        node?.databaseId ?? null,
+        githubApprovalAuthor(node?.author ?? null),
+        approvalProviderTimestamp(node?.createdAt),
+        githubEditEvidence(node),
+        approvalProviderTimestamp(node?.lastEditedAt),
+      ),
+    ),
+    reviews: reviews.map((node) => ({
+      id: node?.databaseId ?? null,
+      author: githubApprovalAuthor(node?.author ?? null),
+      state: normalizeReviewState(node?.state),
+      commitSha: typeof node?.commit?.oid === 'string' ? node.commit.oid.toLowerCase() : null,
+      submittedAt: approvalProviderTimestamp(node?.submittedAt),
+      edited: githubEditEvidence(node),
+    })),
+    commits,
+    commitsComplete:
+      commitPages.totalCount === undefined ? null : commitPages.totalCount === commits.length,
+  };
+}
+
+async function forgejoApprovalEvidence(context, number) {
+  const { owner, repository: repo } = context.repository;
+  const read = async (suffix, label, options = {}) => {
+    let paged;
+    try {
+      paged = await readForgejoPaginated(
+        context.repository,
+        `repos/${owner}/${repo}/${suffix}`,
+        context.runner,
+        `pr-approval-evidence-read ${label}`,
+        { maxPages: APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection, ...options },
+      );
+    } catch (error) {
+      if (error instanceof RemoteTrackerError && error.details?.maxPages !== undefined) {
+        fail(error.code, error.message, { ...error.details, reason: 'evidence-bound-exceeded' });
+      }
+      throw error;
+    }
+    context.commands.push(...paged.commands);
+    return paged.items;
+  };
+  const comments = await read(`issues/${number}/comments`, 'comments');
+  const reviews = await read(`pulls/${number}/reviews`, 'reviews', { totalIsExact: false });
+  const commits = await read(`pulls/${number}/commits`, 'commits');
+  const seen = new Set();
+  const editedOf = (item) => {
+    const createdAt = approvalProviderTimestamp(item?.created_at);
+    const updatedAt = approvalProviderTimestamp(item?.updated_at);
+    return createdAt === null || updatedAt === null ? null : createdAt !== updatedAt;
+  };
+  return {
+    evidenceModel: 'raw-timestamps',
+    comments: comments.flatMap((item) => {
+      const command = parseApprovalCommand(item?.body);
+      if (command === null) return [];
+      // A command comment is attributed by its ID: one without a numeric ID, or one listed twice,
+      // fails the read instead of being merged or dropped.
+      if (!Number.isSafeInteger(item.id) || item.id <= 0) {
+        fail('INVALID_PAYLOAD', 'provider returned an approval comment without a numeric id');
+      }
+      if (seen.has(item.id)) {
+        fail('INVALID_PAYLOAD', 'provider listed an approval comment twice', { id: item.id });
+      }
+      seen.add(item.id);
+      const createdAt = approvalProviderTimestamp(item.created_at);
+      const updatedAt = approvalProviderTimestamp(item.updated_at);
+      return [
+        {
+          id: item.id ?? null,
+          author: normalizeAuthor(item.user ?? item.poster),
+          command,
+          createdAt,
+          updatedAt,
+          editedAt:
+            createdAt === null || updatedAt === null || createdAt === updatedAt ? null : updatedAt,
+          // The raw strings are compared, never parsed instants: an edit that kept the second is
+          // still a different record only when the forge restates it, and an absent value is no
+          // evidence at all.
+          edited: createdAt === null || updatedAt === null ? null : createdAt !== updatedAt,
+        },
+      ];
+    }),
+    editedComments: comments.flatMap((item) =>
+      editedCommentRecord(
+        item?.id ?? null,
+        normalizeAuthor(item?.user ?? item?.poster),
+        approvalProviderTimestamp(item?.created_at),
+        editedOf(item),
+        approvalProviderTimestamp(item?.updated_at),
+      ),
+    ),
+    reviews: reviews.map((item) => ({
+      id: item?.id ?? null,
+      author: normalizeAuthor(item?.user ?? item?.reviewer ?? item?.team),
+      state: normalizeReviewState(item?.state, item?.dismissed),
+      commitSha: typeof item?.commit_id === 'string' ? item.commit_id.toLowerCase() : null,
+      submittedAt: approvalProviderTimestamp(item?.submitted_at),
+      edited: null,
+    })),
+    commits: commits.map((item) => item?.sha),
+    commitsComplete: true,
+  };
+}
+
+async function executePrApprovalEvidence(input, repository, runner, probe) {
+  const number = prNumber(input);
+  const context = { repository, runner, probe, commands: [], permissions: new Map() };
+  const { record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
+  const authorLogin = typeof record.author?.login === 'string' ? record.author.login : null;
+  const authorPermission =
+    sameRepository === true ? await acceptanceAuthorPermission(context, authorLogin) : null;
+  const trust = pullRequestSourceTrust({ sameRepository, authorPermission });
+  let viewer = null;
+  if (probe.capabilities?.viewerRead !== false) {
+    try {
+      viewer = (await acceptanceForgeRead(context, 'viewer-read', {})).record;
+    } catch (error) {
+      if (!(error instanceof RemoteTrackerError)) throw error;
+      viewer = null;
+    }
+  }
+  const evidence =
+    repository.provider === 'github'
+      ? await githubApprovalEvidence(context, number)
+      : await forgejoApprovalEvidence(context, number);
+  const commits = evidence.commits.map((oid) =>
+    typeof oid === 'string' && GIT_OBJECT_NAME.test(oid.trim().toLowerCase())
+      ? oid.trim().toLowerCase()
+      : null,
+  );
+  // Only the authors whose permission can decide anything are read: authors of approval commands
+  // and approving reviews naming a commit of this pull request, and withdrawal authors, whose
+  // withdrawal can revoke a receipt. More distinct authors than the bound fail closed instead of
+  // silently leaving some unread.
+  const inPullRequest = new Set(commits.filter((oid) => oid !== null));
+  const logins = new Set();
+  for (const comment of evidence.comments) {
+    const decisive =
+      comment.command.action === 'withdraw' || inPullRequest.has(comment.command.commit);
+    if (decisive && comment.author.login) logins.add(comment.author.login.toLowerCase());
+  }
+  for (const review of evidence.reviews) {
+    if (review.state === 'APPROVED' && inPullRequest.has(review.commitSha) && review.author.login) {
+      logins.add(review.author.login.toLowerCase());
+    }
+  }
+  // On Forgejo only the runner's own login can decide anything, so only its permission is read.
+  if (repository.provider === 'forgejo') {
+    const own = viewer?.login?.toLowerCase();
+    for (const login of [...logins]) if (login !== own) logins.delete(login);
+  }
+  if (logins.size > APPROVAL_EVIDENCE_BOUNDS.authors) {
+    fail('UNSUPPORTED_CAPABILITY', 'too many approval authors to read their permissions', {
+      limit: APPROVAL_EVIDENCE_BOUNDS.authors,
+      authors: logins.size,
+      reason: 'evidence-bound-exceeded',
+    });
+  }
+  const permissions = {};
+  for (const login of [...logins].sort()) {
+    const permission = await acceptanceAuthorPermission(context, login);
+    permissions[login] = permission;
+  }
+  const withPermission = (entry) => {
+    const login = entry.author.login?.toLowerCase();
+    const permission = login === undefined ? undefined : permissions[login];
+    return {
+      ...entry,
+      authorPermission: permission ?? null,
+      authorWriteAccess:
+        permission === undefined || permission === null ? null : isWritePermission(permission),
+    };
+  };
+  return {
+    result: {
+      provider: repository.provider,
+      evidenceModel: evidence.evidenceModel,
+      repository: {
+        host: repository.host,
+        owner: repository.owner,
+        repository: repository.repository,
+      },
+      pullRequest: {
+        number,
+        state: record.state ?? null,
+        sameRepository,
+        author: authorLogin,
+        planPrMarker: record.planPrMarker ?? null,
+        planPrMarkerError: record.planPrMarkerError ?? null,
+      },
+      trusted: trust.trusted,
+      reason: trust.reason,
+      viewer: viewer?.login ? { login: viewer.login } : null,
+      commits,
+      commitsComplete: commits.includes(null) ? false : evidence.commitsComplete,
+      reviews: evidence.reviews.map(withPermission),
+      comments: evidence.comments.map(withPermission),
+      editedComments: evidence.editedComments,
+    },
+    commands: context.commands,
+  };
+}
+
 export async function executeOperation(operation, input = {}, options = {}) {
   requireString(operation, 'operation');
   requireObject(input);
@@ -10125,6 +10479,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
     if (operation === 'issue-acceptance-criteria') validateIssueAcceptanceCriteriaInput(input);
     if (operation === 'pr-acceptance-verdicts') validatePrAcceptanceVerdictsInput(input);
     if (operation === 'pr-issue-references') validatePrIssueReferencesInput(input);
+    if (operation === 'pr-approval-evidence-read') validatePrApprovalEvidenceInput(input);
     // Hidden mode and an empty issue list admit nothing, so they return before any forge or Git
     // read, repository resolution and probe included.
     if (operation === 'pr-merged-plan-evidence') {
@@ -10362,6 +10717,18 @@ export async function executeOperation(operation, input = {}, options = {}) {
     }
     // A pull-request read, its author's permission, GitHub's closing references, and the paged file
     // list and plan blobs of the archived-plan source, listed as above.
+    // A pull-request read, the viewer, the paged comments, reviews and commits, and the permission
+    // of every approval author, listed as above.
+    if (operation === 'pr-approval-evidence-read') {
+      const collected = await executePrApprovalEvidence(input, activeRepository, runner, probe);
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: collected.result, commands: collected.commands },
+        dryRun: false,
+      };
+    }
     if (operation === 'pr-issue-references') {
       const collected = await executePrIssueReferences(input, activeRepository, runner, probe);
       return {

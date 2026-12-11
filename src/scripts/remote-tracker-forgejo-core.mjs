@@ -584,6 +584,15 @@ export function buildForgejoCommandPlan(operation, input, repository) {
         repository,
         forgejoPagedEndpoint(apiEndpoint(`pulls/${prNumber(input)}/reviews`), 1),
       );
+    // Class A: raw API JSON (`modules/structs.Comment`), whose `created_at` and `updated_at` are the
+    // only edit evidence Forgejo states for a comment. The preview is the first comment page;
+    // `executePrApprovalEvidence` in `remote-tracker-core.mjs` also pages the commits and lists
+    // every request it ran.
+    case 'pr-approval-evidence-read':
+      return teaApiReadPlan(
+        repository,
+        forgejoPagedEndpoint(apiEndpoint(`issues/${prNumber(input)}/comments`), 1),
+      );
     // Class A: raw API JSON (`modules/structs.User`).
     // The identity read is credential-scoped, not repository-scoped: `--login` selects the
     // credential and `tea api user` answers for exactly that one, so no `--repo` is passed at all.

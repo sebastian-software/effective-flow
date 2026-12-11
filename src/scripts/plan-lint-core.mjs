@@ -51,6 +51,9 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
   { meaning: 'Target path', de: ['**Ziel-Pfad:**'], en: ['**Target path:**'] },
   { meaning: 'Base branch', de: ['**Basisbranch:**'], en: ['**Base branch:**'] },
   { meaning: 'Issue', de: ['**Issue:**'], en: ['**Issue:**'] },
+  // The leading section a person approves (`shared/plan-approval.md`); `plan-approval-core.mjs`
+  // reads it through `planSectionsByMeaning`. Optional: a plan without it lints as before.
+  { meaning: 'Approval view', de: ['## Freigabeansicht'], en: ['## Approval view'] },
   { meaning: 'Requirement', de: ['## Anforderung'], en: ['## Requirement'] },
   { meaning: 'Outcome checkpoint', de: ['## Ergebnis-Checkpoint'], en: ['## Outcome checkpoint'] },
   {
@@ -120,6 +123,11 @@ export const LEGACY_ACCEPTANCE_CRITERIA_HEADING = '## Acceptance Criteria';
 // bracketed and is flagged only as the complete value of a review-result line.
 export const PLAN_PLACEHOLDERS = deepFreeze([
   { placeholder: 'Title', de: '[Titel]', en: '[Title]' },
+  {
+    placeholder: 'Approval view',
+    de: '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+    en: '[Intent, affected requirement IDs, non-goals, decisions, and risks]',
+  },
   {
     placeholder: 'Requirement',
     de: '[Anforderung, Ziel und Begründung der Workflow-Empfehlung]',

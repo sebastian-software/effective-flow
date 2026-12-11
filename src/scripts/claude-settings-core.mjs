@@ -216,6 +216,7 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-issue-references',
   'pr-comments-read',
   'pr-reviews-read',
+  'pr-approval-evidence-read',
   'pr-list',
   'pr-status-read',
   'pr-required-policy-read',

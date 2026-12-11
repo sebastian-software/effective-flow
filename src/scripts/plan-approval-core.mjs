@@ -1,0 +1,1284 @@
+// Human intent approval of a plan or concept: the core behind `plan-approval.mjs`.
+//
+// The prose contract is `shared/plan-approval.md`; this module makes its mechanical half
+// deterministic. Three operations, each with a closed input schema and one JSON envelope:
+// - `view` (read-only): reads the artifact through plan-lint's trusted path, extracts its leading
+//   approval view, applies the 40-line budget and returns the canonical digest.
+// - `receipt-write` (local write): records an interactive confirmation of that digest in trusted
+//   runtime state. Only a top-level interactive call that names the current digest may write; every
+//   other call fails with `RECEIPT_WRITE_FORBIDDEN` (`details.reason: 'receipt-write-forbidden'`).
+//   The guard is cooperative: the caller states its run state and invocation.
+// - `verify` (read-only apart from a fetch of the pull request's head objects): returns the one
+//   shared decision `{ state, kind, repository, artifactId, digest, source, sourceDetail?, blocker? }`
+//   from the local receipt and, for a published plan, the forge evidence of
+//   `pr-approval-evidence-read`; `source` is null when no single evidence item decides.
+//
+// The approval is never written into the artifact. Callers verify through `verify`, never through a
+// displayed `Intent approval:` line. This module spawns nothing itself; every process goes through
+// the injected runner, which only the CLI entry creates (`process-runner.mjs`).
+
+import { createHash } from 'node:crypto';
+import nodeFs from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
+import path from 'node:path';
+import process from 'node:process';
+import {
+  MAX_PLAN_BYTES,
+  PlanLintError,
+  normalizePlanText,
+  planSectionsByMeaning,
+  readPlanFile,
+  resolveFileEntry,
+  resolveRoots,
+} from './plan-lint-core.mjs';
+import {
+  executeOperation as executeTrackerOperation,
+  parseRemoteLocation,
+} from './remote-tracker-core.mjs';
+import {
+  RUNTIME_STATE_DIR,
+  RuntimeStateError,
+  assertDirectoryChain,
+  atomicWrite,
+  ensureGuardedDirectory,
+  gitBaseEnv,
+  gitText,
+  guardTarget,
+  resolveRuntimeRoot,
+  runGit,
+} from './runtime-state-guard.mjs';
+import { readBoundedFile } from './runtime-file-primitives.mjs';
+
+export const PLAN_APPROVAL_OPERATIONS = Object.freeze(['view', 'receipt-write', 'verify']);
+export const APPROVAL_KINDS = Object.freeze(['plan', 'concept']);
+export const DECISION_STATES = Object.freeze(['approved', 'absent', 'stale', 'invalid', 'blocked']);
+export const DECISION_SOURCES = Object.freeze(['receipt', 'native-review', 'approval-comment']);
+
+// The canonical serialization of the approval view. A change to `canonicalViewText`,
+// `canonicalJson` or the digest envelope is a new version, never an edit of this one.
+export const SERIALIZATION_VERSION = 'plan-approval-view/v1';
+// The opaque normative payload a plan digest covers beside its view. Until requirement deltas exist
+// the payload is this explicit empty one; a later package extends it through `approvalDigest`.
+export const EMPTY_NORMATIVE_PAYLOAD = Object.freeze({
+  version: 'normative-payload/v0',
+  members: Object.freeze({}),
+});
+export const VIEW_LINE_BUDGET = 40;
+export const DIGEST_PREFIX_LENGTH = 12;
+// The checks that must pass before approval is offered. Empty in this package; a later package adds
+// its delta precondition here so every caller of `view` applies it.
+export const PRE_OFFER_CHECKS = Object.freeze([]);
+
+const RECEIPT_DIR = 'plan-approvals';
+const RECEIPT_KEYS = Object.freeze([
+  'kind',
+  'repository',
+  'artifactId',
+  'digest',
+  'serializationVersion',
+  'time',
+  'source',
+]);
+const RECEIPT_SOURCE = 'interactive';
+const MAX_RECEIPT_BYTES = 4096;
+const FETCH_TIMEOUT_MS = 120_000;
+const GIT_TIMEOUT_MS = 30_000;
+const DIGEST = /^[0-9a-f]{64}$/;
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const ARTIFACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
+const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+const EXIT_CODES = Object.freeze({ INVALID_INPUT: 2, RECEIPT_WRITE_FORBIDDEN: 3 });
+
+export class PlanApprovalError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'PlanApprovalError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function fail(code, message, details = {}) {
+  throw new PlanApprovalError(code, message, details);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input validation
+
+const SCHEMAS = Object.freeze({
+  view: { required: ['cwd', 'kind', 'artifactDir', 'file'], optional: ['hiddenMode', 'remote'] },
+  'receipt-write': {
+    required: ['cwd', 'kind', 'artifactDir', 'file', 'runState', 'invocation', 'confirmedDigest'],
+    optional: ['runtimeRoot', 'hiddenMode', 'remote'],
+  },
+  verify: {
+    required: ['cwd', 'kind', 'artifactDir', 'file'],
+    optional: ['runtimeRoot', 'hiddenMode', 'pullRequest', 'remote'],
+  },
+});
+
+function closedSchema(operation, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    fail('INVALID_INPUT', 'input must be a JSON object');
+  }
+  const schema = SCHEMAS[operation];
+  const allowed = [...schema.required, ...schema.optional];
+  const unknown = Object.keys(input).filter((key) => !allowed.includes(key));
+  if (unknown.length > 0) {
+    fail('INVALID_INPUT', `unknown input keys: ${unknown.join(', ')}`, { fields: unknown });
+  }
+  const missing = schema.required.filter((key) => input[key] === undefined);
+  if (missing.length > 0) {
+    fail('INVALID_INPUT', `missing input keys: ${missing.join(', ')}`, { fields: missing });
+  }
+}
+
+function requireKind(value) {
+  if (!APPROVAL_KINDS.includes(value)) {
+    fail('INVALID_INPUT', 'kind must be plan or concept', { field: 'kind' });
+  }
+  return value;
+}
+
+function optionalBoolean(value, field) {
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') fail('INVALID_INPUT', `${field} must be a boolean`, { field });
+  return value;
+}
+
+function requireRemote(value) {
+  if (value === undefined) return 'origin';
+  if (typeof value !== 'string' || !REMOTE_NAME.test(value)) {
+    fail('INVALID_INPUT', 'remote must be a plain remote name', { field: 'remote' });
+  }
+  return value;
+}
+
+function requirePullRequest(value) {
+  const number =
+    typeof value === 'string' && /^#?\d+$/.test(value) ? Number(value.replace('#', '')) : value;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    fail('INVALID_INPUT', 'pullRequest must be a positive integer', { field: 'pullRequest' });
+  }
+  return number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Canonical serialization
+
+// Canonical JSON: object keys in code-unit order at every depth, no insignificant whitespace, and
+// only the values JSON represents exactly. `undefined`, functions, symbols and non-finite numbers
+// are refused rather than dropped, so two payloads that differ never serialize alike.
+export function canonicalJson(value) {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) fail('INVALID_INPUT', 'payload holds a non-finite number');
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const keys = Object.keys(value).sort((left, right) =>
+      left < right ? -1 : left > right ? 1 : 0,
+    );
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  }
+  fail('INVALID_INPUT', 'payload holds a value JSON cannot represent exactly');
+}
+
+// The opaque, versioned normative payload: a non-empty `version` string and a plain `members`
+// object whose content this package does not interpret.
+export function canonicalPayload(payload = EMPTY_NORMATIVE_PAYLOAD) {
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    Object.keys(payload).length !== 2 ||
+    typeof payload.version !== 'string' ||
+    payload.version.trim() === '' ||
+    !payload.members ||
+    typeof payload.members !== 'object' ||
+    Array.isArray(payload.members)
+  ) {
+    fail('INVALID_INPUT', 'payload must be { version, members }');
+  }
+  return canonicalJson(payload);
+}
+
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const LIST_ITEM = /^([ \t]*)([-*+]|(\d{1,9})([.)]))(?:[ \t]+(.*))?$/;
+const TASK_BOX = /^\[([ xX])\](?:[ \t]+|$)/;
+const TABLE_ROW = /^[ \t]*\|/;
+const DELIMITER_CELL = /^:?-+:?$/;
+const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const SETEXT_DASHES = /^ {0,3}-+[ \t]*$/;
+const SETEXT_EQUALS = /^ {0,3}=+[ \t]*$/;
+// The two private-use characters the placeholders below are built from; a view never carries them.
+const PLACEHOLDER_CHARACTERS = /[\uE000\uE001]/;
+const HARD_BREAK_SPACES = /\S {2,}$/;
+const CODE_SPAN = /(`+)(?:(?!\1)[\s\S])*?\1(?!`)/g;
+const LINK_DESTINATION =
+  /\]\( ?(<[^<>\n]*>|[^()\s]+)(?: +(?:"([^"]*)"|'([^']*)'|\(([^()]*)\)))? ?\)/g;
+const AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>/g;
+const BARE_URL = /\b(?:(?:https?|ftp):\/\/|www\.)[^\s<>]+/g;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+// Code spans and URLs are set aside behind private-use placeholders while the rest is normalized.
+const PLACEHOLDER = /(\d+)/g;
+const HARD_BREAK = '\\\n\t';
+
+function collapse(text) {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+// An underscore emphasis run becomes the same-length asterisk run (`_x_` and `*x*`, `__x__` and
+// `**x**`, `___x___` and `_**x**_` meet); an escaped, intraword or lone underscore stays literal.
+function asteriskEmphasis(text) {
+  return text.replace(/_+/g, (run, offset, whole) => {
+    let slashes = 0;
+    for (let at = offset - 1; at >= 0 && whole[at] === '\\'; at -= 1) slashes += 1;
+    if (slashes % 2 === 1) return run;
+    const before = whole[offset - 1] ?? '';
+    const after = whole[offset + run.length] ?? '';
+    if (WORD_CHAR.test(before) && WORD_CHAR.test(after)) return run;
+    if (/^\s?$/.test(before) && /^\s?$/.test(after)) return run;
+    return '*'.repeat(run.length);
+  });
+}
+
+// The canonical inline text of one line run: code spans stay verbatim, whitespace collapses
+// outside them, a link destination loses its edge padding and its title one quote style, and
+// emphasis meets as `asteriskEmphasis` says everywhere except in code spans, link destinations,
+// autolinks and bare URLs.
+function inline(text) {
+  const kept = [];
+  const keep = (value) => `${kept.push(value) - 1}`;
+  let working = text.trim().replace(CODE_SPAN, keep);
+  working = collapse(working)
+    .replace(LINK_DESTINATION, (match, destination, double, single, paren) => {
+      const title = double ?? single ?? paren;
+      return keep(`](${destination}${title === undefined ? '' : ` '${title}'`})`);
+    })
+    .replace(AUTOLINK, keep)
+    .replace(BARE_URL, keep);
+  return asteriskEmphasis(working).replace(PLACEHOLDER, (match, index) => {
+    if (!Object.hasOwn(kept, index))
+      fail('INVALID_CONTENT', 'unknown canonicalization placeholder');
+    return kept[Number(index)];
+  });
+}
+
+// A paragraph or list item body: soft line breaks are one space, a hard break (two trailing spaces
+// or a trailing backslash, both kept by the formatter) is one `HARD_BREAK`.
+function renderLines(parts) {
+  const segments = [[]];
+  parts.forEach((part, index) => {
+    const last = index === parts.length - 1;
+    const backslash = /(?<!\\)(?:\\\\)*\\$/.test(part.text);
+    if (!last && (part.hard || backslash)) {
+      segments.at(-1).push(backslash ? part.text.slice(0, -1) : part.text);
+      segments.push([]);
+    } else {
+      segments.at(-1).push(part.text);
+    }
+  });
+  return segments
+    .map((segment) => inline(segment.map((line) => line.trim()).join(' ')))
+    .join(HARD_BREAK);
+}
+
+// Table cells split at unescaped pipes, the outer pipes dropped.
+function tableCells(line) {
+  const inner = line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '');
+  return inner.split(/(?<!\\)\|/).map(inline);
+}
+
+function isDelimiterRow(line) {
+  if (line === undefined || !line.includes('|')) return false;
+  const cells = tableCells(line);
+  return cells.length > 0 && cells.every((cell) => DELIMITER_CELL.test(cell));
+}
+
+function canonicalTableRow(line) {
+  const cells = tableCells(line);
+  if (cells.length > 0 && cells.every((cell) => DELIMITER_CELL.test(cell))) {
+    return `| ${cells
+      .map((cell) => `${cell.startsWith(':') ? ':' : ''}---${cell.endsWith(':') ? ':' : ''}`)
+      .join(' | ')} |`;
+  }
+  return `| ${cells.join(' | ')} |`;
+}
+
+function indentWidth(indent) {
+  return [...indent].reduce((width, char) => width + (char === '\t' ? 4 - (width % 4) : 1), 0);
+}
+
+// The canonical text of an approval view body. Formatting a view without changing its content keeps
+// this text: line endings become LF, trailing whitespace goes except as a hard break, blank lines
+// carry no meaning beyond separating blocks, a paragraph or list item rewrapped over several lines
+// is one line, whitespace runs outside code spans collapse to one space, table padding, outer
+// pipes and delimiter widths drop (alignment colons stay), bullet markers become `-`, an ordered
+// list keeps its start number and every later item is `1.`, task boxes lower-case, and list
+// nesting is its level rather than its indentation width. Every thematic break is `---`, inline
+// spellings meet as `inline` says, and a fence's delimiters are three backticks; fenced code keeps
+// its lines verbatim apart from trailing whitespace.
+export function canonicalViewText(text) {
+  if (PLACEHOLDER_CHARACTERS.test(text)) {
+    fail('INVALID_CONTENT', 'the approval view carries a reserved private-use character', {
+      reason: 'approval-view-invalid-character',
+    });
+  }
+  const lines = normalizePlanText(text)
+    .split('\n')
+    .map((raw) => ({ text: raw.replace(/[ \t]+$/, ''), hard: HARD_BREAK_SPACES.test(raw) }));
+  const units = [];
+  let open = null;
+  let listStack = [];
+  let fence = null;
+  let table = false;
+  const close = () => {
+    if (open !== null) units.push(open.render());
+    open = null;
+  };
+  for (let index = 0; index < lines.length; index += 1) {
+    const { text: line } = lines[index];
+    if (fence !== null) {
+      units.push(line);
+      const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (closing && closing[1][0] === fence[0] && closing[1].length >= fence.length) {
+        fence = null;
+        units[units.length - 1] = '```';
+      }
+      continue;
+    }
+    const fenceOpen = line.match(FENCE_OPEN);
+    if (fenceOpen) {
+      close();
+      listStack = [];
+      table = false;
+      fence = fenceOpen[1];
+      units.push(`\`\`\`${collapse(line.trimStart().slice(fence.length))}`);
+      continue;
+    }
+    if (line.trim() === '') {
+      close();
+      table = false;
+      continue;
+    }
+    // A table with or without outer pipes: a header line over a delimiter row of as many cells,
+    // then every following line up to a blank one or the start of another block.
+    const next = lines[index + 1]?.text;
+    const header = isDelimiterRow(next) && tableCells(line).length === tableCells(next).length;
+    if (
+      table &&
+      !TABLE_ROW.test(line) &&
+      [HEADING, QUOTE, THEMATIC_BREAK, LIST_ITEM].some((pattern) => pattern.test(line))
+    ) {
+      table = false;
+    }
+    if (table || header || TABLE_ROW.test(line)) {
+      close();
+      listStack = [];
+      if (header) table = true;
+      units.push(canonicalTableRow(line));
+      continue;
+    }
+    const heading = line.match(HEADING);
+    if (heading) {
+      close();
+      listStack = [];
+      units.push(`${heading[1]} ${inline(heading[2] ?? '')}`.trimEnd());
+      continue;
+    }
+    const quote = line.match(QUOTE);
+    if (quote) {
+      close();
+      units.push(`> ${inline(quote[1])}`.trimEnd());
+      continue;
+    }
+    // A dash or equals line under an open paragraph is its setext underline, which the formatter
+    // keeps; the heading takes the ATX form of its level, so it never reads as paragraph text.
+    // Every other thematic break, whatever its character and spacing, is one `---`.
+    const paragraphOpen = open !== null && open.paragraph === true;
+    if (paragraphOpen && (SETEXT_DASHES.test(line) || SETEXT_EQUALS.test(line))) {
+      const { parts } = open;
+      open = null;
+      listStack = [];
+      units.push(`${line.trim()[0] === '=' ? '#' : '##'} ${renderLines(parts)}`.trimEnd());
+      continue;
+    }
+    if (THEMATIC_BREAK.test(line)) {
+      close();
+      listStack = [];
+      units.push('---');
+      continue;
+    }
+    const item = line.match(LIST_ITEM);
+    // Only a bullet or an ordered item starting at 1, either with content, interrupts a paragraph;
+    // any other such line continues it, as the formatter reads it.
+    const interrupts =
+      item &&
+      (!paragraphOpen ||
+        ((item[3] === undefined || Number(item[3]) === 1) && item[5] !== undefined));
+    if (item && interrupts) {
+      close();
+      const indent = indentWidth(item[1]);
+      while (listStack.length > 0 && listStack.at(-1).indent > indent) listStack.pop();
+      if (listStack.length === 0 || listStack.at(-1).indent < indent) {
+        listStack.push({ indent, kind: null });
+      }
+      const level = listStack.length - 1;
+      const kind = item[3] === undefined ? item[2] : item[4];
+      const startsList = listStack.at(-1).kind !== kind;
+      listStack.at(-1).kind = kind;
+      const marker = item[3] === undefined ? '-' : startsList ? `${Number(item[3])}.` : '1.';
+      let body = item[5] ?? '';
+      const box = body.match(TASK_BOX);
+      const prefix = box ? `[${box[1].toLowerCase() === 'x' ? 'x' : ' '}] ` : '';
+      if (box) body = body.slice(box[0].length);
+      const parts = [{ text: body, hard: lines[index].hard }];
+      open = {
+        parts,
+        render: () => `${'  '.repeat(level)}${marker} ${prefix}${renderLines(parts)}`.trimEnd(),
+      };
+      continue;
+    }
+    if (open !== null) {
+      open.parts.push(lines[index]);
+      continue;
+    }
+    if (!/^[ \t]/.test(line)) listStack = [];
+    const parts = [lines[index]];
+    open = { parts, paragraph: true, render: () => renderLines(parts) };
+  }
+  close();
+  return units.join('\n');
+}
+
+// The approval digest: SHA-256 over the canonical JSON of the serialization version, the kind, the
+// canonical view and, for a plan, the canonical normative payload. A concept's digest covers only
+// its view. Repository and artifact identity are bound in the evidence record, not in the digest.
+export function approvalDigest({ kind, view, payload } = {}) {
+  requireKind(kind);
+  if (typeof view !== 'string') fail('INVALID_INPUT', 'view must be a string');
+  const envelope = { serialization: SERIALIZATION_VERSION, kind, view: canonicalViewText(view) };
+  if (kind === 'plan') envelope.payload = JSON.parse(canonicalPayload(payload));
+  return createHash('sha256').update(canonicalJson(envelope), 'utf8').digest('hex');
+}
+
+// The approval view of one artifact text: the body of its single `## Approval view` /
+// `## Freigabeansicht` section without leading and trailing blank lines, its line count against the
+// budget, the digest, and whether approval may be offered. The view is counted as written, every
+// line of the trimmed body included.
+export function approvalViewFromText(text, { kind, payload } = {}) {
+  requireKind(kind);
+  const sections = planSectionsByMeaning(text, 'Approval view');
+  if (sections.length !== 1) {
+    return {
+      viewText: null,
+      viewLines: 0,
+      viewBudget: VIEW_LINE_BUDGET,
+      digest: null,
+      offer: 'blocked',
+      blocker: sections.length === 0 ? 'approval-view-missing' : 'approval-view-ambiguous',
+      preOffer: [],
+    };
+  }
+  const bodyLines = sections[0].body;
+  let start = 0;
+  let end = bodyLines.length;
+  while (start < end && bodyLines[start].trim() === '') start += 1;
+  while (end > start && bodyLines[end - 1].trim() === '') end -= 1;
+  const viewLines = bodyLines.slice(start, end);
+  if (viewLines.length === 0) {
+    return {
+      viewText: null,
+      viewLines: 0,
+      viewBudget: VIEW_LINE_BUDGET,
+      digest: null,
+      offer: 'blocked',
+      blocker: 'approval-view-missing',
+      preOffer: [],
+    };
+  }
+  const viewText = viewLines.join('\n');
+  if (PLACEHOLDER_CHARACTERS.test(viewText)) {
+    return {
+      viewText: null,
+      viewLines: viewLines.length,
+      viewBudget: VIEW_LINE_BUDGET,
+      digest: null,
+      offer: 'blocked',
+      blocker: 'approval-view-invalid-character',
+      preOffer: [],
+    };
+  }
+  const digest = approvalDigest({ kind, view: viewText, payload });
+  const preOffer = PRE_OFFER_CHECKS.map((check) => check({ kind, viewText, digest }));
+  const failedCheck = preOffer.find((result) => result?.passed !== true);
+  const overBudget = viewLines.length > VIEW_LINE_BUDGET;
+  return {
+    viewText,
+    viewLines: viewLines.length,
+    viewBudget: VIEW_LINE_BUDGET,
+    digest,
+    offer: overBudget || failedCheck ? 'blocked' : 'ready',
+    blocker: overBudget ? 'approval-view-over-budget' : (failedCheck?.blocker ?? null),
+    preOffer,
+  };
+}
+
+export function digestPrefix(digest) {
+  return typeof digest === 'string' ? digest.slice(0, DIGEST_PREFIX_LENGTH) : '-';
+}
+
+// The one informational line the tools print. It is never evidence.
+export function intentApprovalLine(decision) {
+  const source = decision.source ?? 'none';
+  const detail = decision.sourceDetail ? `${source}: ${decision.sourceDetail}` : source;
+  return `Intent approval: ${decision.state} (${detail}, ${digestPrefix(decision.digest)})`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Artifact and repository identity
+
+function artifactIdOf(file) {
+  const stem = path.posix.basename(file.path, '.md');
+  if (!ARTIFACT_ID.test(stem)) {
+    fail('INVALID_INPUT', 'the artifact file name is not a stable artifact ID', { field: 'file' });
+  }
+  return stem;
+}
+
+function readArtifact(input, fs) {
+  let roots;
+  let file;
+  let bytes;
+  try {
+    roots = resolveRoots({ cwd: input.cwd, planDir: input.artifactDir }, fs);
+    if (typeof input.file !== 'string' || input.file === '' || input.file.includes('\0')) {
+      fail('INVALID_INPUT', 'file must be a non-empty string', { field: 'file' });
+    }
+    file = resolveFileEntry(input.file, roots, fs);
+    bytes = readPlanFile(file, fs, { publication: true });
+  } catch (error) {
+    if (error instanceof PlanLintError) fail(error.code, error.message);
+    throw error;
+  }
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    fail('INVALID_CONTENT', 'the artifact is not valid UTF-8');
+  }
+  return {
+    cwdReal: roots.cwdReal,
+    artifactDir: roots.planDirPosix,
+    file,
+    artifactId: artifactIdOf(file),
+    text,
+  };
+}
+
+function gitContext(runner) {
+  return { runner, env: { ...gitBaseEnv(process.env), GIT_TERMINAL_PROMPT: '0' } };
+}
+
+// The repository identity a decision is bound to: the normalized `host/owner/name` of the remote,
+// or in hidden mode the local repository root ID, a digest of the Git common directory.
+async function repositoryIdentity(context, cwdReal, { hiddenMode, remote }) {
+  try {
+    if (hiddenMode) {
+      const common = await gitText(context, cwdReal, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ]);
+      const real = await fsPromises.realpath(common);
+      return `local:${createHash('sha256').update(real, 'utf8').digest('hex').slice(0, 32)}`;
+    }
+    const url = await gitText(context, cwdReal, ['remote', 'get-url', remote]);
+    const parsed = parseRemoteLocation(url);
+    return `${parsed.host}/${parsed.owner}/${parsed.repository}`.toLowerCase();
+  } catch (error) {
+    if (error instanceof PlanApprovalError) throw error;
+    fail('REPOSITORY_UNRESOLVED', 'the repository identity cannot be resolved');
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Receipt
+
+async function runtimeContext(input, runner) {
+  const context = gitContext(runner);
+  try {
+    await resolveRuntimeRoot(context, input.runtimeRoot ?? input.cwd);
+  } catch (error) {
+    if (error instanceof RuntimeStateError) fail('UNSAFE_TARGET', error.message);
+    throw error;
+  }
+  return context;
+}
+
+function receiptPath(context, kind, artifactId) {
+  return path.join(context.cwd, RUNTIME_STATE_DIR, RECEIPT_DIR, `${kind}-${artifactId}.json`);
+}
+
+// The receipt's decision against the current identity and digest. A missing receipt is `absent`; an
+// unreadable, malformed or foreign one is `invalid`; a valid one for another digest is `stale`.
+export function decideReceipt(receipt, { kind, repository, artifactId, digest }) {
+  const base = { kind, repository, artifactId, digest, source: 'receipt' };
+  if (receipt === null) return { ...base, state: 'absent', source: null };
+  if (
+    !receipt ||
+    typeof receipt !== 'object' ||
+    Array.isArray(receipt) ||
+    Object.keys(receipt).length !== RECEIPT_KEYS.length ||
+    RECEIPT_KEYS.some((key) => typeof receipt[key] !== 'string') ||
+    !DIGEST.test(receipt.digest) ||
+    receipt.source !== RECEIPT_SOURCE
+  ) {
+    return { ...base, state: 'invalid', blocker: 'receipt-malformed' };
+  }
+  if (
+    receipt.kind !== kind ||
+    receipt.repository !== repository ||
+    receipt.artifactId !== artifactId
+  ) {
+    return { ...base, state: 'invalid', blocker: 'receipt-identity-mismatch' };
+  }
+  if (receipt.serializationVersion !== SERIALIZATION_VERSION) {
+    return { ...base, state: 'invalid', blocker: 'receipt-serialization-unsupported' };
+  }
+  if (digest === null) return { ...base, state: 'blocked', blocker: 'approval-view-missing' };
+  return receipt.digest === digest ? { ...base, state: 'approved' } : { ...base, state: 'stale' };
+}
+
+async function readReceipt(context, kind, artifactId, fs) {
+  const target = receiptPath(context, kind, artifactId);
+  // A receipt is trusted only from guarded, ignored and untracked runtime state reached through a
+  // symlink-free directory chain: a committed or redirected file is no local confirmation. A state
+  // directory that does not exist yet holds no receipt.
+  try {
+    if (!(await assertDirectoryChain(context.cwd, path.dirname(target), { allowMissing: true }))) {
+      return null;
+    }
+    await guardTarget(context, target);
+  } catch (error) {
+    if (error instanceof RuntimeStateError) return undefined;
+    throw error;
+  }
+  const result = await readBoundedFile(fs, target, MAX_RECEIPT_BYTES);
+  if (result.state === 'missing') return null;
+  if (result.state !== 'ok') return undefined;
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(result.content));
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Forge evidence decision
+
+const OUTCOME_ORDER = Object.freeze(['approved', 'stale', 'blocked', 'invalid']);
+
+function sameLogin(left, right) {
+  return (
+    typeof left === 'string' &&
+    typeof right === 'string' &&
+    left.trim() !== '' &&
+    left.toLowerCase() === right.toLowerCase()
+  );
+}
+
+// Whether `createdAt` is not older than `since`. Unusable timestamps count as not older: anything
+// that could revoke an approval fails safe.
+function notOlder(createdAt, since) {
+  const at = Date.parse(createdAt ?? '');
+  const from = Date.parse(since ?? '');
+  return Number.isNaN(at) || Number.isNaN(from) || at >= from;
+}
+
+// When a comment last took its present content: its creation, or its edit when the provider states
+// one later. A comment that states an edit without a usable edit time (or no edit evidence at all)
+// has no known time, which every comparison reads as not older.
+function contentTime(entry) {
+  if (entry.edited === false || entry.edited === undefined) return entry.createdAt;
+  const edited = Date.parse(entry.editedAt ?? '');
+  const created = Date.parse(entry.createdAt ?? '');
+  if (Number.isNaN(edited) || Number.isNaN(created)) return null;
+  return edited >= created ? entry.editedAt : entry.createdAt;
+}
+
+// Whether a withdrawal by the approval's own author names the same digest and is not older than the
+// approval; a comment edited into a withdrawal counts from its edit.
+function withdrawn(withdrawals, login, digest, createdAt) {
+  return withdrawals.some(
+    (entry) =>
+      sameLogin(entry.author?.login, login) &&
+      entry.command.digest === digest &&
+      notOlder(contentTime(entry), createdAt),
+  );
+}
+
+// Whether the approval's author has a comment, other than the approval itself, that carries an edit
+// or no edit evidence and is not older than the approval: the edit may have removed a withdrawal,
+// so the approval cannot be verified.
+function editedAfter(editedComments, candidate, login) {
+  return (editedComments ?? []).some(
+    (entry) =>
+      entry.id !== candidate.summary.id &&
+      sameLogin(entry.author?.login, login) &&
+      notOlder(contentTime(entry), candidate.createdAt),
+  );
+}
+
+// One candidate's outcome. `planDigestAt(commit)` returns the view digest of the plan at a commit
+// of this pull request, or null when the plan or its view is absent there.
+async function judgeCandidate(candidate, evidence, context) {
+  const { provider } = evidence;
+  const reject = (state, blocker) => ({ ...candidate.summary, state, blocker });
+  const author = candidate.author ?? {};
+  if (provider === 'forgejo') {
+    if (candidate.source === 'native-review')
+      return reject('invalid', 'forge-approval-unsupported');
+    if (evidence.viewer === null) return reject('blocked', 'forge-evidence-missing');
+    if (!sameLogin(author.login, evidence.viewer.login)) {
+      return reject('invalid', 'forge-approval-unsupported');
+    }
+    if (author.isBot === true) return reject('invalid', 'approver-not-human');
+  } else {
+    if (author.authorType === 'not-human') return reject('invalid', 'approver-not-human');
+    if (typeof author.login !== 'string' || author.authorType === 'unknown') {
+      return reject('blocked', 'forge-evidence-missing');
+    }
+    if (author.authorType !== 'human') return reject('invalid', 'approver-not-human');
+  }
+  if (candidate.source === 'approval-comment') {
+    if (candidate.edited === null || candidate.createdAt === null) {
+      return reject('blocked', 'forge-evidence-missing');
+    }
+    if (candidate.edited === true) return reject('invalid', 'approval-edited');
+  }
+  // Checked before the permission: the read leaves the permission of an author whose command names
+  // no commit of the pull request unread.
+  if (!COMMIT.test(candidate.commit ?? '') || !evidence.commits.includes(candidate.commit)) {
+    return reject('invalid', 'commit-not-in-pull-request');
+  }
+  if (candidate.authorWriteAccess === null)
+    return reject('blocked', 'approver-permission-unavailable');
+  if (candidate.authorWriteAccess !== true) {
+    return reject('invalid', 'approver-without-write-permission');
+  }
+  let atCommit;
+  try {
+    atCommit = await context.planDigestAt(candidate.commit);
+  } catch (error) {
+    if (error instanceof PlanApprovalError && error.code === 'FORGE_READ_FAILED') {
+      return reject('blocked', 'forge-read-failed');
+    }
+    throw error;
+  }
+  if (atCommit === null) return reject('invalid', 'digest-commit-mismatch');
+  if (candidate.digest !== undefined && candidate.digest !== atCommit) {
+    return reject('invalid', 'digest-commit-mismatch');
+  }
+  const digest = atCommit;
+  if (withdrawn(context.withdrawals, author.login, digest, candidate.createdAt)) {
+    return { ...candidate.summary, state: 'revoked', blocker: 'approval-withdrawn', digest };
+  }
+  if (editedAfter(evidence.editedComments, candidate, author.login)) {
+    return reject('blocked', 'approval-withdrawal-unverifiable');
+  }
+  // Forgejo proves an unedited comment only through its raw timestamps: weaker evidence, named.
+  const sourceDetail = provider === 'forgejo' ? evidence.evidenceModel : undefined;
+  return {
+    ...candidate.summary,
+    state: digest === context.digest ? 'approved' : 'stale',
+    digest,
+    ...(sourceDetail ? { sourceDetail } : {}),
+  };
+}
+
+// The forge decision of one published plan. `evidence` is the `pr-approval-evidence-read` result.
+// The candidates are approval comments and approving reviews; ordinary comments never reach here.
+// Precedence: a candidate approving the current digest wins, then a valid one for another digest
+// (`stale`), then a blocked one, then an invalid one, then a revoked one (`absent` with
+// `approval-withdrawn`), and with none at all the state is `absent`.
+export async function decideForgeEvidence(evidence, context) {
+  const base = {
+    kind: context.kind,
+    repository: context.repository,
+    artifactId: context.artifactId,
+    digest: context.digest,
+  };
+  const diagnostics = [];
+  const result = (state, source, blocker, sourceDetail) => ({
+    decision: {
+      ...base,
+      state,
+      source,
+      ...(sourceDetail ? { sourceDetail } : {}),
+      ...(blocker ? { blocker } : {}),
+    },
+    diagnostics,
+  });
+  const forgeRepository =
+    `${evidence.repository?.host}/${evidence.repository?.owner}/${evidence.repository?.repository}`.toLowerCase();
+  if (forgeRepository !== context.repository) return result('invalid', null, 'repository-mismatch');
+  if (evidence.trusted !== true) {
+    // An unreadable author permission is no verdict on the pull request, so it blocks.
+    return evidence.reason === 'author-permission-unavailable'
+      ? result('blocked', null, 'pull-request-trust-unavailable')
+      : result('invalid', null, 'pull-request-untrusted');
+  }
+  const marker = evidence.pullRequest?.planPrMarker;
+  if (
+    typeof marker !== 'string' ||
+    path.posix.basename(marker, '.md') !== context.artifactId ||
+    path.posix.dirname(marker) !== context.artifactDir
+  ) {
+    return result('invalid', null, 'pull-request-not-plan');
+  }
+  if (evidence.commitsComplete !== true)
+    return result('blocked', null, 'forge-evidence-incomplete');
+  if (context.digest === null) return result('blocked', null, 'approval-view-missing');
+
+  const withdrawals = evidence.comments.filter((entry) => entry.command.action === 'withdraw');
+  const candidates = [
+    ...evidence.comments
+      .filter((entry) => entry.command.action === 'approve')
+      .map((entry) => ({
+        source: 'approval-comment',
+        author: entry.author,
+        commit: entry.command.commit,
+        digest: entry.command.digest,
+        createdAt: entry.createdAt,
+        edited: entry.edited,
+        authorWriteAccess: entry.authorWriteAccess,
+        summary: { source: 'approval-comment', id: entry.id },
+      })),
+    ...evidence.reviews
+      .filter((entry) => entry.state === 'APPROVED')
+      .map((entry) => ({
+        source: 'native-review',
+        author: entry.author,
+        commit: entry.commitSha,
+        createdAt: entry.submittedAt,
+        edited: entry.edited,
+        authorWriteAccess: entry.authorWriteAccess,
+        summary: { source: 'native-review', id: entry.id },
+      })),
+  ];
+  const judged = [];
+  for (const candidate of candidates) {
+    judged.push(await judgeCandidate(candidate, evidence, { ...context, withdrawals }));
+  }
+  diagnostics.push(...judged);
+  for (const state of OUTCOME_ORDER) {
+    const match = judged.find((entry) => entry.state === state);
+    if (match === undefined) continue;
+    if (state === 'approved') return result('approved', match.source, null, match.sourceDetail);
+    if (state === 'stale') return result('stale', match.source, null, match.sourceDetail);
+    return result(state, match.source, match.blocker);
+  }
+  if (judged.some((entry) => entry.state === 'revoked')) {
+    return result('absent', null, 'approval-withdrawn');
+  }
+  return result('absent', null);
+}
+
+// The plan's view digest at one commit of the pull request: the commit must be present after the
+// fetch, and the plan path the marker names must be a blob there. Absence is null; a Git failure is
+// `FORGE_READ_FAILED`, which the decision maps to `blocked`.
+// The pull request's head objects are fetched lazily, once, when the first candidate that passed
+// every other check needs a commit's digest.
+function planDigestReader(gitCtx, cwdReal, planPath, kind, fetchHead) {
+  const cache = new Map();
+  let fetched;
+  return async (commit) => {
+    if (cache.has(commit)) return cache.get(commit);
+    fetched ??= fetchHead();
+    await fetched;
+    const present = await runGit(gitCtx, cwdReal, ['cat-file', '-e', `${commit}^{commit}`], {
+      timeoutMs: GIT_TIMEOUT_MS,
+    });
+    if (present?.error) fail('FORGE_READ_FAILED', 'git cat-file failed');
+    let digest = null;
+    if (present?.status === 0) {
+      const blob = await runGit(gitCtx, cwdReal, ['cat-file', 'blob', `${commit}:${planPath}`], {
+        timeoutMs: GIT_TIMEOUT_MS,
+      });
+      if (blob?.error) fail('FORGE_READ_FAILED', 'git cat-file failed');
+      if (blob?.status === 0) {
+        const bytes = Buffer.isBuffer(blob.stdout)
+          ? blob.stdout
+          : Buffer.from(String(blob.stdout ?? ''));
+        if (bytes.length <= MAX_PLAN_BYTES) {
+          try {
+            const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            digest = approvalViewFromText(text, { kind }).digest;
+          } catch (error) {
+            if (error instanceof PlanApprovalError) throw error;
+            digest = null;
+          }
+        }
+      }
+    }
+    cache.set(commit, digest);
+    return digest;
+  };
+}
+
+// The receipt and forge decisions combined in the candidate precedence of `decideForgeEvidence`:
+// approved, then stale, then blocked, then invalid; of two absent decisions the one naming a reason,
+// the forge's first.
+export function mergeDecisions(receiptDecision, forgeDecision) {
+  for (const state of OUTCOME_ORDER) {
+    if (receiptDecision.state === state) return receiptDecision;
+    if (forgeDecision.state === state) return forgeDecision;
+  }
+  // Both absent: a named reason (a withdrawal, an unavailable receipt) is kept.
+  return forgeDecision.blocker === undefined && receiptDecision.blocker !== undefined
+    ? receiptDecision
+    : forgeDecision;
+}
+
+async function forgeDecision(input, artifact, identity, view, runner) {
+  const base = {
+    kind: input.kind,
+    repository: identity,
+    artifactId: artifact.artifactId,
+    digest: view.digest,
+  };
+  const blocked = (blocker) => ({
+    decision: { ...base, state: 'blocked', source: null, blocker },
+    diagnostics: [],
+  });
+  const number = requirePullRequest(input.pullRequest);
+  const gitCtx = gitContext(runner);
+  const remote = requireRemote(input.remote);
+  // The tracker reads the same remote the identity came from, not whatever `origin` is.
+  let remoteUrl;
+  try {
+    remoteUrl = await gitText(gitCtx, artifact.cwdReal, ['remote', 'get-url', remote]);
+  } catch {
+    return blocked('forge-read-failed');
+  }
+  const envelope = await executeTrackerOperation(
+    'pr-approval-evidence-read',
+    { cwd: artifact.cwdReal, number, remote: remoteUrl },
+    { runner },
+  );
+  if (envelope?.ok !== true) {
+    // The provider's refusal of the evidence read itself is unsupported, an exceeded page or author
+    // bound is its own blocker, and every other failure, a rate limit included, is a read failure.
+    const error = envelope?.error;
+    if (error?.details?.reason === 'evidence-bound-exceeded') {
+      return blocked('forge-evidence-bound-exceeded');
+    }
+    const unsupported =
+      error?.code === 'UNSUPPORTED_CAPABILITY' &&
+      error?.details?.capability === 'prApprovalEvidenceRead';
+    return blocked(unsupported ? 'forge-approval-unsupported' : 'forge-read-failed');
+  }
+  const evidence = envelope.data.result;
+  const fetchHead = async () => {
+    const fetched = await runGit(
+      gitCtx,
+      artifact.cwdReal,
+      [
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-recurse-submodules',
+        remote,
+        `refs/pull/${number}/head`,
+      ],
+      { timeoutMs: FETCH_TIMEOUT_MS, processGroup: true },
+    );
+    if (fetched?.error || fetched?.status !== 0) fail('FORGE_READ_FAILED', 'git fetch failed');
+  };
+  const marker = evidence.pullRequest?.planPrMarker;
+  const outcome = await decideForgeEvidence(evidence, {
+    kind: input.kind,
+    repository: identity,
+    artifactId: artifact.artifactId,
+    artifactDir: artifact.artifactDir,
+    digest: view.digest,
+    planDigestAt:
+      typeof marker === 'string'
+        ? planDigestReader(gitCtx, artifact.cwdReal, marker, input.kind, fetchHead)
+        : async () => null,
+  });
+  return { ...outcome, evidence };
+}
+
+// What the withdrawals on the pull request do to an approved receipt: `withdrawn` for one naming the
+// current digest, not older than the receipt, by a human with current write permission on GitHub
+// or by the runner's own login on Forgejo; a blocker when such a withdrawal's author class,
+// permission or the runner's login cannot be established; otherwise null.
+function receiptWithdrawal(evidence, digest, receiptTime) {
+  const relevant = evidence.comments.filter(
+    (entry) =>
+      entry.command.action === 'withdraw' &&
+      entry.command.digest === digest &&
+      notOlder(contentTime(entry), receiptTime),
+  );
+  let blocker = null;
+  for (const entry of relevant) {
+    if (evidence.provider === 'forgejo') {
+      if (evidence.viewer === null) blocker ??= 'forge-evidence-missing';
+      else if (sameLogin(entry.author?.login, evidence.viewer.login)) return 'withdrawn';
+      continue;
+    }
+    const author = entry.author ?? {};
+    if (typeof author.login !== 'string' || author.authorType === 'unknown') {
+      blocker ??= 'forge-evidence-missing';
+    } else if (author.authorType === 'human') {
+      if (entry.authorWriteAccess === true) return 'withdrawn';
+      if (entry.authorWriteAccess === null) blocker ??= 'approver-permission-unavailable';
+    }
+  }
+  if (blocker !== null) return blocker;
+  // A comment that may have been edited away from a withdrawal since the receipt: one by a possible
+  // withdrawer (any account not stated as a bot or other non-human on GitHub, the runner's login
+  // on Forgejo; a stated non-human never withdraws, as the check above ignores its commands)
+  // whose content is not older than the receipt cannot be shown to be no withdrawal.
+  const unverifiable = (evidence.editedComments ?? []).some((entry) => {
+    if (!notOlder(contentTime(entry), receiptTime)) return false;
+    if (evidence.provider === 'forgejo') {
+      return evidence.viewer === null || sameLogin(entry.author?.login, evidence.viewer.login);
+    }
+    const authorType = entry.author?.authorType;
+    return authorType !== 'not-human' && authorType !== 'bot';
+  });
+  return unverifiable ? 'approval-withdrawal-unverifiable' : null;
+}
+
+// Forge decisions that show the pull request is not this artifact's trusted plan pull request, or
+// cannot show that it is: a receipt never approves beside them.
+const FOREIGN_PULL_REQUEST = Object.freeze([
+  'pull-request-not-plan',
+  'repository-mismatch',
+  'pull-request-untrusted',
+  'pull-request-trust-unavailable',
+]);
+
+// ---------------------------------------------------------------------------------------------
+// Operations
+
+async function viewOperation(input, deps) {
+  closedSchema('view', input);
+  const kind = requireKind(input.kind);
+  const hiddenMode = optionalBoolean(input.hiddenMode, 'hiddenMode');
+  const artifact = readArtifact(input, deps.fs);
+  const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
+    hiddenMode,
+    remote: requireRemote(input.remote),
+  });
+  const view = approvalViewFromText(artifact.text, { kind });
+  return {
+    kind,
+    repository,
+    artifactId: artifact.artifactId,
+    serializationVersion: SERIALIZATION_VERSION,
+    digestPrefix: view.digest === null ? null : digestPrefix(view.digest),
+    ...view,
+  };
+}
+
+async function receiptWriteOperation(input, deps) {
+  closedSchema('receipt-write', input);
+  const kind = requireKind(input.kind);
+  // Checked before anything is read: an unattended or delegated call never reaches the artifact,
+  // the repository or runtime state, whatever else it supplies.
+  if (input.runState !== 'interactive' || input.invocation !== 'top-level') {
+    fail('RECEIPT_WRITE_FORBIDDEN', 'only a top-level interactive confirmation writes a receipt', {
+      reason: 'receipt-write-forbidden',
+      runState: typeof input.runState === 'string' ? input.runState : null,
+      invocation: typeof input.invocation === 'string' ? input.invocation : null,
+    });
+  }
+  if (typeof input.confirmedDigest !== 'string' || !DIGEST.test(input.confirmedDigest)) {
+    fail('INVALID_INPUT', 'confirmedDigest must be a full lower-case SHA-256 digest', {
+      field: 'confirmedDigest',
+    });
+  }
+  const hiddenMode = optionalBoolean(input.hiddenMode, 'hiddenMode');
+  const artifact = readArtifact(input, deps.fs);
+  const view = approvalViewFromText(artifact.text, { kind });
+  if (view.offer !== 'ready') {
+    fail('APPROVAL_NOT_OFFERABLE', 'approval cannot be offered for this view', {
+      blocker: view.blocker,
+    });
+  }
+  if (view.digest !== input.confirmedDigest) {
+    fail('DIGEST_MISMATCH', 'the confirmed digest is not the current view digest', {
+      digestPrefix: digestPrefix(view.digest),
+    });
+  }
+  const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
+    hiddenMode,
+    remote: requireRemote(input.remote),
+  });
+  const context = await runtimeContext(input, deps.runner);
+  const receipt = {
+    kind,
+    repository,
+    artifactId: artifact.artifactId,
+    digest: view.digest,
+    serializationVersion: SERIALIZATION_VERSION,
+    time: new Date(deps.now()).toISOString(),
+    source: RECEIPT_SOURCE,
+  };
+  const target = receiptPath(context, kind, artifact.artifactId);
+  try {
+    await ensureGuardedDirectory(context, path.join(context.cwd, RUNTIME_STATE_DIR));
+    await ensureGuardedDirectory(context, path.dirname(target));
+    await atomicWrite(context, target, `${JSON.stringify(receipt, null, 2)}\n`);
+  } catch (error) {
+    if (error instanceof RuntimeStateError) fail(error.code, error.message);
+    throw error;
+  }
+  return {
+    written: true,
+    receipt: path.posix.join(RUNTIME_STATE_DIR, RECEIPT_DIR, path.basename(target)),
+    ...receipt,
+    digestPrefix: digestPrefix(view.digest),
+  };
+}
+
+async function verifyOperation(input, deps) {
+  closedSchema('verify', input);
+  const kind = requireKind(input.kind);
+  const hiddenMode = optionalBoolean(input.hiddenMode, 'hiddenMode');
+  if (hiddenMode && input.pullRequest !== undefined) {
+    fail('INVALID_INPUT', 'hidden mode admits only the interactive receipt', {
+      field: 'pullRequest',
+    });
+  }
+  if (input.pullRequest !== undefined) requirePullRequest(input.pullRequest);
+  const artifact = readArtifact(input, deps.fs);
+  const view = approvalViewFromText(artifact.text, { kind });
+  const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
+    hiddenMode,
+    remote: requireRemote(input.remote),
+  });
+  const identity = { kind, repository, artifactId: artifact.artifactId, digest: view.digest };
+  // A view that cannot be approved cannot be verified either: no evidence is read for it.
+  if (view.digest === null || view.blocker === 'approval-view-over-budget') {
+    const decision = { ...identity, state: 'blocked', source: null, blocker: view.blocker };
+    return {
+      ...decision,
+      line: intentApprovalLine(decision),
+      serializationVersion: SERIALIZATION_VERSION,
+      diagnostics: [],
+    };
+  }
+  // A runtime root that cannot be resolved (a linked worktree without `runtimeRoot`) leaves the
+  // receipt unavailable; the forge evidence is still read.
+  let stored;
+  try {
+    const context = await runtimeContext(input, deps.runner);
+    stored = await readReceipt(context, kind, artifact.artifactId, deps.fsPromises);
+  } catch (error) {
+    if (!(error instanceof PlanApprovalError) || error.code !== 'UNSAFE_TARGET') throw error;
+    stored = 'unavailable';
+  }
+  let receiptDecision =
+    stored === 'unavailable'
+      ? { ...identity, state: 'absent', source: null, blocker: 'receipt-unavailable' }
+      : stored === undefined
+        ? { ...identity, state: 'invalid', source: 'receipt', blocker: 'receipt-malformed' }
+        : decideReceipt(stored, identity);
+  let decision = receiptDecision;
+  let diagnostics = [{ source: 'receipt', state: receiptDecision.state }];
+  if (input.pullRequest !== undefined) {
+    // The receipt is this machine's own evidence and never stands in for an unread forge: with a
+    // pull request the forge is always read, a withdrawal there revokes an approved receipt, and a
+    // forge failure never yields approval. Hidden mode never reaches here.
+    const forge = await forgeDecision(input, artifact, repository, view, deps.runner);
+    diagnostics = [...diagnostics, ...forge.diagnostics];
+    if (receiptDecision.state === 'approved') {
+      const withdrawal =
+        forge.evidence === undefined
+          ? null
+          : receiptWithdrawal(forge.evidence, view.digest, stored.time);
+      if (forge.evidence === undefined || FOREIGN_PULL_REQUEST.includes(forge.decision.blocker)) {
+        receiptDecision = forge.decision;
+      } else if (withdrawal === 'withdrawn') {
+        receiptDecision = {
+          ...identity,
+          state: 'absent',
+          source: null,
+          blocker: 'approval-withdrawn',
+        };
+      } else if (withdrawal !== null) {
+        receiptDecision = { ...identity, state: 'blocked', source: null, blocker: withdrawal };
+      }
+    }
+    decision = mergeDecisions(receiptDecision, forge.decision);
+  }
+  return {
+    ...decision,
+    line: intentApprovalLine(decision),
+    serializationVersion: SERIALIZATION_VERSION,
+    diagnostics,
+  };
+}
+
+const HANDLERS = Object.freeze({
+  view: viewOperation,
+  'receipt-write': receiptWriteOperation,
+  verify: verifyOperation,
+});
+
+export async function executeOperation(operation, input = {}, deps = {}) {
+  try {
+    if (!PLAN_APPROVAL_OPERATIONS.includes(operation)) {
+      fail('INVALID_INPUT', `unknown operation: ${operation}`);
+    }
+    if (typeof deps.runner !== 'function') {
+      fail('INVALID_INPUT', 'plan-approval requires a process runner');
+    }
+    const data = await HANDLERS[operation](input, {
+      runner: deps.runner,
+      fs: deps.fs ?? nodeFs,
+      fsPromises: deps.fsPromises ?? fsPromises,
+      now: deps.now ?? (() => Date.now()),
+    });
+    return { ok: true, operation, data };
+  } catch (error) {
+    return errorEnvelope(operation, error);
+  }
+}
+
+export function errorEnvelope(operation, error) {
+  const normalized =
+    error instanceof PlanApprovalError
+      ? error
+      : new PlanApprovalError('INTERNAL', error?.message ?? 'unexpected plan-approval failure');
+  return {
+    ok: false,
+    operation: PLAN_APPROVAL_OPERATIONS.includes(operation) ? operation : null,
+    error: {
+      code: normalized.code,
+      message: normalized.message,
+      ...(Object.keys(normalized.details ?? {}).length > 0 ? { details: normalized.details } : {}),
+    },
+  };
+}
+
+export function exitCodeFor(envelope) {
+  if (envelope.ok) return 0;
+  return EXIT_CODES[envelope.error.code] ?? 1;
+}

@@ -216,6 +216,62 @@ const QUESTION_INVENTORY = Object.freeze(
         'fall back to evaluating these rules by hand. The clarification gate treats the plan as **not',
       ],
     ],
+    'shared/plan-approval.md': [
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        "- **Forgejo:** only a self-confirmation comment by the runner's own proven login whose raw record",
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '### Forge confirmation',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '```ask',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '`approval-view-missing` asks for the leading view to be added, `approval-view-ambiguous` for',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'plan must be narrowed or split, and `approval-view-invalid-character` asks for the reserved',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '1. Run `view`. When `offer` is `blocked`, print its `blocker` and skip the confirmation:',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '2. Ask once per view digest whether the person approves this view, naming the digest prefix; a',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'delegated or non-interactive run never asks, never writes a receipt and treats no answer as',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'digest already asked in this run is not asked again.',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'header: Approval',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'plan carries this view. `withdraw-intent <digest>` withdraws it. A runner verifies the confirmation',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'refused (`reason: approval-comment-update`), and a run never asks an agent to post it or offers to',
+      ],
+    ],
+    'shared/plan-contract.md': [
+      [
+        'not-a-site: a pointer to the approval contract, which asks nothing in an unattended run',
+        'it is added. Offer, receipt, forge confirmation and the decision: `shared/plan-approval.md`.',
+      ],
+    ],
     'shared/plan-publication.md': [
       ['P-PUB', 'plan stays local as today. Ask nothing and report no publication line.'],
       ['P-PUB', 'no separate completion question is asked.'],
@@ -234,6 +290,10 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'P-PUB',
         'Then confirm the draft, because Forgejo can ignore the work-in-progress prefix a draft request',
+      ],
+      [
+        'not-a-site: names the approval digest publication reports; it asks nothing',
+        'digest as `approvalDigest` beside `commitOid` for the confirmation `shared/plan-approval.md` owns.',
       ],
     ],
     'shared/plan-reference-routing.md': [
