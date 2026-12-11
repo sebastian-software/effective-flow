@@ -1,6 +1,6 @@
 # Split the merge-gate delegated run and render its report with a helper
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Refactoring (`effective-flow refactor`)
 
@@ -116,15 +116,15 @@ Not relevant: no external tool prescribing its own workflow is adopted.
 
 ## Acceptance criteria
 
-- [ ] The PR description records the section audit and before-and-after sizes in bytes and lines. The built `merge-gate-delegated-run.md` uses at least 6% fewer bytes on each of the Claude, Codex and portable targets. Compute the net reduction as `(baseline bytes - candidate bytes) / baseline bytes` against the recorded per-target baseline from the plan-only head `db92540a`. Include the load pointers and report handling in the candidate size.
-- [ ] The rendered per-consumer diff contains only moved text, pointers, repointed references, append points, the Phase 6 reorder and the owned-item replacement.
-- [ ] Run-record tests cover the closed schema, `schemaVersion` mismatch, unknown events, the byte bound, the three field kinds, and writes only below `<RUNTIME_STATE_ROOT>/.effective-flow/`.
-- [ ] Renderer tests pin the format contract and cover the `BLOCKED-USER` (no output) and `SUSPENDED` modes and renderer failure.
-- [ ] The run record is deleted exactly where the wisdom file is deleted, with the same exceptions, and Phase 6 renders before step 1.
-- [ ] Every new lazy pointer names its decision point.
-- [ ] Gate-thread size is documented as a context-cost note under the existing AGENTS.md point 1 mechanics in `docs/developer-guide/build-system.md`. It is not added as an AGENTS.md principle (per `2026-12-11-latency-principles-for-skill-authoring-in-agents-md.md`).
-- [ ] Full CI is green for the final candidate, including all unit-test shards and the run-record, renderer and workflow contracts. `pnpm agent:check`, the complete unit suite, `node build.mjs` and `pnpm test:distribution` pass.
-- [ ] The CI behavioural-evidence report has no integrity blockers. Report any stale or missing recordings as evidence debt under the pragmatic test and release policy.
+- [x] The PR description records the section audit and before-and-after sizes in bytes and lines. The built `merge-gate-delegated-run.md` uses at least 6% fewer bytes on each of the Claude, Codex and portable targets. Compute the net reduction as `(baseline bytes - candidate bytes) / baseline bytes` against the recorded per-target baseline from the plan-only head `db92540a`. Include the load pointers and report handling in the candidate size.
+- [x] The rendered per-consumer diff contains only moved text, pointers, repointed references, append points, the Phase 6 reorder and the owned-item replacement.
+- [x] Run-record tests cover the closed schema, `schemaVersion` mismatch, unknown events, the byte bound, the three field kinds, and writes only below `<RUNTIME_STATE_ROOT>/.effective-flow/`.
+- [x] Renderer tests pin the format contract and cover the `BLOCKED-USER` (no output) and `SUSPENDED` modes and renderer failure.
+- [x] The run record is deleted exactly where the wisdom file is deleted, with the same exceptions, and Phase 6 renders before step 1.
+- [x] Every new lazy pointer names its decision point.
+- [x] Gate-thread size is documented as a context-cost note under the existing AGENTS.md point 1 mechanics in `docs/developer-guide/build-system.md`. It is not added as an AGENTS.md principle (per `2026-12-11-latency-principles-for-skill-authoring-in-agents-md.md`).
+- [x] Full CI is green for the final candidate, including all unit-test shards and the run-record, renderer and workflow contracts. `pnpm agent:check`, the complete unit suite, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] The CI behavioural-evidence report has no integrity blockers. Report any stale or missing recordings as evidence debt under the pragmatic test and release policy.
 - [ ] Post-merge (maintainer): re-record affected merge-gate scenarios on the qualified recording host with Codex CLI 0.163.0. Follow the repository's recording policy and record the candidate, cases and results.
 - [ ] Post-merge (maintainer): the skill-doc tokens read per merge-gate run fall measurably against the 2026-12-11 baseline.
 
@@ -134,6 +134,12 @@ Not relevant: no external tool prescribing its own workflow is adopted.
 - Run-record, renderer and contract tests.
 - Review the merge-gate evidence report before merge. Re-record affected scenarios after merge.
 - Post-merge session-log comparison.
+
+## Test results
+
+- PR #968 candidate `2de51e9` passed all three unit-test shards, Build checks, Shellcheck, Generated README, Manager compatibility and the aggregate Format, test and build check. The Build checks job includes the behavioural evidence report. The remaining stale or missing recordings are tracked by the post-merge criterion.
+- Against `db92540a`, the built fragment measured 171,433 → 160,761 bytes for Claude (6.22%), 171,286 → 160,771 for Codex (6.14%), and 172,634 → 162,122 for portable (6.09%). The PR description records the audit and baseline sizes.
+- Local format, build, offline distribution and 794 focused contracts passed after integrating `develop` at `9b63ea97`. The follow-up lifecycle check passed 52 tests.
 
 ## Assumptions and open points
 
