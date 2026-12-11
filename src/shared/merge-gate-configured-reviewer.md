@@ -349,22 +349,22 @@ entries that denote the same reviewer – two spellings of one account are one r
      apply step 4's single wait as if it had been posted.
    - If no trigger text is configured for that login, post nothing and apply the same single wait for
      the bot's own schedule; report that no trigger is configured.
-4. **The wait is one blocking wait, not a poll.** Both states above end in the same wait. There is no
-   helper operation for a bot the way `pr-checks-wait` exists for the checks, so block once for
-   `mergeGate.botWaitMinutes` – a single `sleep` of that span in the shell, or the harness's
-   equivalent single blocking wait – then re-read exactly once and observe the state again. Never
-   substitute a sequence of status reads: that is the per-interval model turn the design rejects.
+4. **The wait is one blocking wait.** Both states above use the capped bot form in `waiting`,
+   then re-read exactly once and observe the state again.
    Apply "Unconfigured automatic-reviewer advisory" to the review surfaces of that same re-read,
    merge its candidates into the wisdom record, and only then decide whether the reviewer has run.
    On the T3 path of `host-pr-watch`, suspend and resume per that fragment instead of this wait.
-   - If the harness cannot block that long (a tool timeout below the configured span), block for the
-     longest single span it allows, re-read once, and, if the bot still has not run, end with a
-     report naming it. Do not chain further waits to make up the difference.
    - If the bot is still not **has run** after the wait, the run ends with a report naming that bot
      and its observed state as the blocking condition. A timeout here is always a report, never a
      merge – and that holds for **running** exactly as it does for **not started**: a reviewer this
      run watched working is still a reviewer whose notes nobody has answered. This report also
      covers an unconfirmed trigger of step 3 that never landed.
+
+```lazy-include
+waiting
+when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
+```
+
 5. **When the bot has run:** first apply "Repair stop" in
    `merge-gate-delegated-run`, then the stale-verdict re-trigger below, never on the path of "Early
    entry", then "Repair evaluation per configured reviewer" – a stop from either ends the run

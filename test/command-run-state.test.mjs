@@ -204,7 +204,7 @@ test('the command-run operations have closed key sets', () => {
         'current',
       ],
       release: ['cwd', 'sessionId', 'runId', 'token'],
-      show: ['cwd', 'sessionId', 'runId', 'token'],
+      show: ['cwd', 'sessionId', 'runId', 'token', 'expectedState'],
       list: ['cwd', 'sessionId'],
       prune: ['cwd', 'items'],
     },
@@ -1328,6 +1328,23 @@ test('show returns a completed record to its owner only', async (t) => {
   const active = await register(root);
   const notCompleted = expectOutcome(await call('show', root, own(active)), 'COMMAND_RUN_STATE');
   assert.equal(notCompleted.expected, 'completed');
+});
+
+test('show can bind an unattached fix record before the caller starts its gate', async (t) => {
+  const root = fakeRoot(t);
+  const run = await register(root, { workflow: 'fix' });
+  const input = { ...own(run), expectedState: 'active' };
+  const shown = expectOk(await call('show', root, input));
+  assert.equal(shown.state, 'active');
+  assert.equal(shown.workflow, 'fix');
+  assert.equal(shown.hostTaskId, null);
+  assert.deepEqual(shown.snapshots.deferral, snap());
+  assert.ok(!JSON.stringify(shown).includes(run.token));
+  const foreign = expectOutcome(
+    await call('show', root, { ...input, token: 'f'.repeat(32) }),
+    'NOT_OWNER',
+  );
+  assert.equal(foreign.reason, 'token-mismatch');
 });
 
 // Invariant: the log path `register` and `show` return is anchored at the runtime root (`cwd`),

@@ -6725,7 +6725,7 @@ test('every returning delegation announces the next-step suppression', () => {
   // What the window proves and what it does not: `near` searches the whole flattened file, so it
   // shows that the literal and the delegation reference exist together in one region — not that
   // this particular reference is the one the sentence addresses. Where several delegations share
-  // one announcement (`apply.md`: "Every one of those three delegations …"), a single literal
+  // one announcement (`apply.md`: "Every route …"), a single literal
   // legitimately satisfies all of them, which is why the assertion is not sliced per delegation:
   // a per-delegate slice would demand a per-delegate sentence the sources deliberately do not
   // have. The stronger per-run guarantee is the build-time contract in build.mjs, not this test.
@@ -18985,7 +18985,7 @@ test('Phase 2 carries the Forgejo single pr-status-read path and the unreported-
 
   // Forgejo single status read: replaces the wait only on `checksReported: false` with zero checks.
   const forgejo = prose(
-    boundedSlice(phase2, 'On **Forgejo**, where the policy read', 'On a **timeout result**'),
+    boundedSlice(phase2, 'On **Forgejo**, where the policy read', 'On **`timedOut: true`**'),
   );
   assert.match(
     forgejo,
@@ -19003,7 +19003,10 @@ test('Phase 2 carries the Forgejo single pr-status-read path and the unreported-
     /A wait or read whose `checksReported` is `false` is the unreported list, never pending checks/,
   );
   // The wait itself is still `pr-checks-wait`: the single read does not replace it elsewhere.
-  assert.match(phase2, /call `pr-checks-wait` with `mergeGate\.checkWaitMinutes` as its timeout/);
+  assert.match(
+    prose(phase2),
+    /for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes`/,
+  );
 
   // The loop exit skips the question in the core, authorizing and recording nothing.
   const skip = prose(
@@ -23876,11 +23879,7 @@ test('every fresh review read accumulates advisory candidates before evaluation'
   const phase1 = flat(section(gate, '### Phase 1', '\n### Phase 2'));
   const phase3 = configuredReviewerSection('## Phase 3: Automatic reviewer round');
   const postWait = flat(
-    section(
-      phase3,
-      '4. **The wait is one blocking wait, not a poll.**',
-      '\n5. **When the bot has run:**',
-    ),
+    section(phase3, '4. **The wait is one blocking wait.**', '\n5. **When the bot has run:**'),
   );
   const phase4 = flat(section(gate, '### Phase 4', '\n### Phase 5'));
 
@@ -30794,17 +30793,22 @@ test('a delegated pr run is linked by its caller, with the link step placed afte
   assert.match(reviewPhase78, /one line/i, 'Phase 7/8 remote names it as one line');
 });
 
-// Invariant: the non-T3 path is unchanged: Phase 2 step 2 still calls pr-checks-wait with the
-// configured timeout whenever the run is not on the host-pr-watch T3 path.
-test('merge-gate Phase 2 step 2 still calls pr-checks-wait on the path without Host', () => {
+// Invariant: the non-T3 path uses a bounded slice under the configured overall deadline and
+// continues only with the helper's cursor for the same PR and check criterion.
+test('merge-gate Phase 2 step 2 slices pr-checks-wait outside the T3 host-watch path', () => {
   const run = mergeGateDelegatedRun(repositoryRoot);
   const start = run.indexOf('2. **Pending checks.**');
   assert.notEqual(start, -1, 'Phase 2 step 2 "**Pending checks.**" must exist');
   const step = prose(run.slice(start, run.indexOf('\n3. ', start)));
   assert.match(
     step,
-    /Otherwise call `pr-checks-wait` with `mergeGate\.checkWaitMinutes` as its timeout/,
-    'the non-T3 branch of step 2 calls pr-checks-wait with mergeGate.checkWaitMinutes',
+    /Otherwise use the checks form in `waiting` for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes` and `payload\.sliceMinutes: 8`/,
+    'the configured overall timeout and bounded slice are separate',
+  );
+  assert.match(
+    step,
+    /Resume only with the returned cursor and original identity/,
+    'a resume preserves the helper-returned deadline and original check criterion',
   );
 });
 
@@ -34424,7 +34428,7 @@ test('build, fix and refactor derive their completion condition without declared
     'build: the Build completion content list carries the pending item',
   );
   assert.match(
-    prose(boundedSlice(fix, '### Phase 5: Completion', '9. Emit the next-step block')),
+    prose(boundedSlice(fix, '### Phase 5: Completion', 'Emit the next-step block')),
     /pending declared post-merge criteria, each with its verifier/,
   );
   assert.match(
@@ -34777,7 +34781,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   assert.match(background, /never parse the command's output/);
   assert.match(
     background,
-    /Claude, `t3_background_wait` on the task; Codex, end the turn, and T3's notification run resumes the thread/,
+    /Only the owning thread starts or awaits the command, using its T3 long-command form in `waiting`/,
   );
   assert.match(
     background,

@@ -2183,12 +2183,12 @@ runs measured, in aggregates:
 **Principle slots.** `AGENTS.md` points 6–9 are reserved in this order. The bold name is the
 stable ID across plans. Each is pending until the plan named here lands it.
 
-| Point | Principle               | Owning plan (file name)                                                         | Lands with     | Status  |
-| ----- | ----------------------- | ------------------------------------------------------------------------------- | -------------- | ------- |
-| 6     | **Round trips**         | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 1    | active  |
-| 7     | **Run-constant values** | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 3    | active  |
-| 8     | **Waiting**             | `2026-12-11-replace-improvised-polling-with-prescribed-blocking-waits.md`       | increment 2    | pending |
-| 9     | **Check runs**          | `2026-12-11-proportionate-check-runs-and-long-command-handling-for-workers.md`  | that plan's PR | active  |
+| Point | Principle               | Owning plan (file name)                                                         | Lands with     | Status |
+| ----- | ----------------------- | ------------------------------------------------------------------------------- | -------------- | ------ |
+| 6     | **Round trips**         | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 1    | active |
+| 7     | **Run-constant values** | `2026-12-11-batch-the-fixed-helper-call-sequences-into-composite-operations.md` | increment 3    | active |
+| 8     | **Waiting**             | `2026-12-11-replace-improvised-polling-with-prescribed-blocking-waits.md`       | increment 2    | active |
+| 9     | **Check runs**          | `2026-12-11-proportionate-check-runs-and-long-command-handling-for-workers.md`  | that plan's PR | active |
 
 Point 9 is owned by `src/tools/fix.md` and `src/shared/top-level-gate-run.md`; its budget is guarded
 by `test/fix-validation-budget-contract.test.mjs` and the existing build validation budget contract.
@@ -2199,6 +2199,9 @@ memory (**Run-constant values**); every wait uses a prescribed form, foreground 
 the foreground limit, and delegated orchestrators start no background commands (**Waiting**);
 whole-suite checks follow their full-suite budget, and one expected to outlast the foreground
 limit defers to the top-level orchestrator (**Check runs**).
+
+**Waiting** is owned by [`waiting.md`](../../src/shared/waiting.md) and guarded by
+[`no-improvised-polling-contract.test.mjs`](../../test/no-improvised-polling-contract.test.mjs).
 
 - **Landing rule.** The PR that lands a principle inserts it into `AGENTS.md` at its fixed slot,
   whatever order the plans land in, and switches its entry here from pending to active, naming
