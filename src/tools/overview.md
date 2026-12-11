@@ -1,7 +1,7 @@
 ---
 description: "Shows one short, read-only status card for a plan, a concept, an issue or pull request, or a free-text goal, or without an argument for the whole project, with the single most likely best next step and the fact behind it. Reads the repository, the checkout, the forge and, on a qualified host, the same project's sessions; writes nothing and never runs the step it recommends."
 catalogHint: "Shows where a plan, concept or goal stands and the best next step."
-contextBudget: 212
+contextBudget: 214
 ---
 
 # Effective Flow Overview
@@ -100,9 +100,11 @@ and `review` at `unread`; `unknown` means a read was made and failed. From `pr-s
 `checks` is `unknown` when checks are unreported, `none` when `checksReported` holds with
 `checkCount: 0`, otherwise `failing` when any check failed, else `pending` when any still runs,
 else `passing`. `mergeable` is `conflicting` for `CONFLICTING` (or `mergeState` `DIRTY`),
-`mergeable` for `MERGEABLE`, else `unknown`; a missing `draft` counts as a draft. From the newest
-`pr-reviews-read` review per reviewer: `review` is `changes-requested` when any requests changes,
-else `approved` when any approves, else `none`. In project mode attach a pull request to the item of its
+`mergeable` for `MERGEABLE`, else `unknown`; a missing `draft` counts as a draft. From
+`pr-reviews-read`, a reviewer's standing verdict is the newest review that states one (approved,
+changes requested or dismissed); a later `COMMENTED`, `UNKNOWN` or pending review replaces nothing.
+`review` is `changes-requested` when any reviewer's standing verdict requests changes, else
+`approved` when any is an approval, else `none`. In project mode attach a pull request to the item of its
 `planPrMarker` plan, and add one item per other listed pull request; the seed leaves room for all
 10, so never drop a seed item.
 

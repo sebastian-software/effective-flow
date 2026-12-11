@@ -368,6 +368,14 @@ test('the overview tool states its read-only and no-free-text boundaries', () =>
   );
 });
 
+// Invariant: a later review that states no verdict never hides a standing change request; the
+// overview derives each reviewer's verdict from the newest review that states one.
+test('the overview tool keeps a standing change request through a later comment review', () => {
+  assert.match(TOOL, /standing verdict is the newest review that states one/);
+  assert.match(TOOL, /later `COMMENTED`, `UNKNOWN` or pending review replaces nothing/);
+  assert.doesNotMatch(TOOL, /newest\s+`pr-reviews-read` review per reviewer/);
+});
+
 // Invariant: the tool source links its ADR, the ADR exists with status Active, and the user guide
 // documents the tool, so the session exception is never undocumented.
 test('the overview tool links its Active ADR and the user guide names it', () => {
