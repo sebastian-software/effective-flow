@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
@@ -4928,6 +4939,132 @@ test('the release waits for the CI gate of the same commit instead of running th
   assert.match(source('scripts/await-ci-gate-core.mjs'), /'Format, test and build'/);
   const ciJobs = parseWorkflowYaml(source('.github/workflows/ci.yml')).get('jobs');
   assert.equal(ciJobs.get('build').get('name'), GATE_JOB_NAME);
+});
+
+test('a stale release run cannot create a release tag or deliver a mismatched build', () => {
+  // Invariant: a run for an older develop commit that waited on its CI gate while the release PR
+  // merged must not let Release Please (which acts on develop HEAD) tag a release whose dist was
+  // built from the older checkout. The scope step turns the release off for a commit whose
+  // manifest version is already tagged, and the verify step refuses to package a dist whose stamp
+  // differs from the created tag. Both `run:` bodies are executed under `bash -e` like Actions.
+  const releaseSteps = parseWorkflowYaml(source('.github/workflows/release.yml'))
+    .get('jobs')
+    .get('release')
+    .get('steps');
+  const names = releaseSteps.map((step) => step.get('name'));
+  const SCOPE = 'Check whether this commit may create the release';
+  const VERIFY = 'Verify the built version against the release';
+  ordered(names.join('\n'), SCOPE, 'Release Please', VERIFY, 'Package distribution');
+  const scope = releaseSteps.find((step) => step.get('name') === SCOPE);
+  const releasePlease = releaseSteps.find((step) => step.get('name') === 'Release Please');
+  const verify = releaseSteps.find((step) => step.get('name') === VERIFY);
+  assert.equal(scope.get('id'), 'release-scope');
+  for (const key of ['if', 'continue-on-error']) {
+    assert.equal(scope.has(key), false, `the scope step must not declare ${key}`);
+  }
+  assert.equal(
+    releasePlease.get('with').get('skip-github-release'),
+    '${{ steps.release-scope.outputs.skip_github_release }}',
+  );
+  assert.equal(verify.get('if'), "${{ steps.release.outputs.release_created == 'true' }}");
+  assert.equal(verify.get('env').get('TAG'), '${{ steps.release.outputs.tag_name }}');
+
+  const bash = (script, cwd, env) =>
+    spawnSync('bash', ['-e', '-c', script], {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', ...env },
+    });
+  const git = (cwd, ...args) => {
+    const done = spawnSync(
+      'git',
+      [
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1' },
+      },
+    );
+    assert.equal(done.status, 0, done.stderr);
+  };
+  const dirs = [];
+  const scratch = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-scope-'));
+    dirs.push(dir);
+    return dir;
+  };
+  // Runs the scope step in a throwaway repository whose manifest holds `manifest` and whose tags
+  // are `tags`; `extraCommit` adds a later commit that leaves the manifest alone.
+  const scopeRun = (manifest, tags, extraCommit = false) => {
+    const dir = scratch();
+    git(dir, 'init', '-q');
+    writeFileSync(join(dir, '.release-please-manifest.json'), manifest);
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'release');
+    for (const tag of tags) git(dir, 'tag', tag);
+    if (extraCommit) {
+      writeFileSync(join(dir, 'fix.txt'), 'fix');
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-q', '-m', 'fix');
+    }
+    const output = join(dir, 'github-output');
+    writeFileSync(output, '');
+    const done = bash(scope.get('run'), dir, { GITHUB_OUTPUT: output });
+    return { done, output: readFileSync(output, 'utf8') };
+  };
+  const manifest = (version) => JSON.stringify({ '.': version });
+  const tagged = ['effective-flow-v1.89.0', 'effective-flow-v1.90.0'];
+  try {
+    // The stale commit (manifest 1.89.0) predates the already tagged release.
+    let run = scopeRun(manifest('1.89.0'), tagged);
+    assert.equal(run.done.status, 0, run.done.stderr);
+    assert.match(run.output, /^skip_github_release=true$/m);
+    // The release commit carries a version no tag names yet; a fix commit on top keeps that.
+    for (const extra of [false, true]) {
+      run = scopeRun(manifest('1.90.0'), ['effective-flow-v1.89.0'], extra);
+      assert.equal(run.done.status, 0, run.done.stderr);
+      assert.match(run.output, /^skip_github_release=false$/m);
+      assert.doesNotMatch(run.output, /=true/);
+    }
+    // An unreadable manifest or a missing version fails the step and never writes `false`.
+    for (const broken of ['{not json', JSON.stringify({ other: '1.0.0' })]) {
+      run = scopeRun(broken, tagged);
+      assert.notEqual(run.done.status, 0, 'a broken manifest must fail the scope step');
+      assert.doesNotMatch(run.output, /skip_github_release=false/);
+    }
+
+    // The verify step compares the dist stamp with the tag, dots literal, 1.9.0 not 1.90.0.
+    const verifyRun = (stamped, tag) => {
+      const dir = scratch();
+      mkdirSync(join(dir, 'dist/portable/effective-flow'), { recursive: true });
+      writeFileSync(
+        join(dir, 'dist/portable/effective-flow/SKILL.md'),
+        `invoked via tools (version ${stamped} (abc1234)).\n`,
+      );
+      return bash(verify.get('run'), dir, { TAG: tag });
+    };
+    const ok = verifyRun('1.90.0', 'effective-flow-v1.90.0');
+    assert.equal(ok.status, 0, ok.stderr);
+    for (const [stamped, tag] of [
+      ['1.89.0', 'effective-flow-v1.90.0'],
+      ['1.9.0', 'effective-flow-v1.90.0'],
+      ['1.90.0', 'effective-flow-v1.9.0'],
+      ['1x90x0', 'effective-flow-v1.90.0'],
+    ]) {
+      const bad = verifyRun(stamped, tag);
+      assert.notEqual(bad.status, 0, `stamp ${stamped} must not verify against ${tag}`);
+    }
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('delivery stages the canonical Renovate config from the repository root', () => {

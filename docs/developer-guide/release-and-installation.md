@@ -56,8 +56,16 @@ The release workflow (`.github/workflows/release.yml`) runs on every push to the
    the staged delivery tree, and the release archive layout.
 5. `release-please-action` creates or updates the release PR and, once merged, the Git tag and
    a **draft** GitHub release. `release-please-config.json` sets `draft: true` together with
-   `force-tag-creation: true`, so the tag exists while the release is still a draft.
-6. On an actually created release, all three targets in `dist/` are packed as
+   `force-tag-creation: true`, so the tag exists while the release is still a draft. Release
+   Please acts on the head of `develop`, not on the checkout, so the `release-scope` step first
+   passes `skip-github-release` when the checkout's own manifest version is already tagged: a run
+   from before the release commit, such as one that waited on its CI gate while the release PR
+   merged, then only maintains the release PR and cannot publish its older `dist/` under the new
+   tag.
+6. On an actually created release, the `Verify the built version against the release` step
+   compares the version stamped into `dist/portable/effective-flow/SKILL.md` with the tag; on a
+   mismatch the release stays an unpublished draft and the `Report a failed delivery` alarm fires.
+   Otherwise all three targets in `dist/` are packed as
    `effective-flow-<tag>.tar.gz`, uploaded to the draft, downloaded again, and verified. Only then
    does `Publish the verified release` publish it with `gh release edit <tag> --draft=false`, and
    publication comes before delivery in step 7. Immutable releases are enabled on the repository,
@@ -87,18 +95,19 @@ turns green.
 - **A flake or an external cause.** Re-run the failed CI jobs. Once CI's `Format, test and
 build` is green, re-run that release run ("Re-run failed jobs" repeats `ci-gate` and the
   skipped `release`); the new wait reads the current attempt. Do this before anything else is
-  merged into `develop`, and only for the newest `develop` release run: `release` builds `dist/`
-  from its own commit while release-please acts on `develop` HEAD, so re-running an older run
-  after HEAD moved can pack and deliver another commit's content under the new tag, and nothing
-  compares the archive with the tag.
+  merged into `develop`. A run from before the release commit can no longer create the release
+  (step 5), so re-running it only maintains the release PR. A run whose manifest version is still
+  untagged, the release commit or a later commit on top of it, creates the release and packs its
+  own commit's content. The guards compare versions, not commits.
 - **A real code failure.** Merge the fix; the fix commit's own release run waits for its CI and
   proceeds. When the red commit was a release pull request merge, that run creates the pending
   release, and `dist/` is built from the fix commit's content rather than the tagged merge commit.
   This is accepted: the fix is the content that should ship.
-- **Waiting for the next push** carries the content risk above only while a _merged_ release pull
-  request still waits for its tag (labelled `autorelease: pending`). An open release pull request
-  is the normal state and harmless: a red run on an ordinary commit creates no release, so nothing
-  is lost.
+- **Waiting for the next push** matters only while a _merged_ release pull request still waits for
+  its tag (labelled `autorelease: pending`): the next run on top has an untagged manifest version,
+  creates the release and packs its own content, as after a real code failure. An open release
+  pull request is the normal state and harmless: a red run on an ordinary commit creates no
+  release, so nothing is lost.
 - **The 10 min no-run deadline** means no push CI run of `ci.yml` was listed for the commit: a
   delayed listing, or a disabled or renamed CI workflow. Check that CI ran for the commit, then
   re-run the release run once it did.
@@ -597,7 +606,9 @@ Since `release-please-config.json` carries the single package `.` under the name
 ## Version stamp and drift guard
 
 The build stamps `<manifest version> (<git short hash>)` into all three routers. A drift guard
-makes the build fail unless native Claude, native Codex, and portable output agree.
+makes the build fail unless native Claude, native Codex, and portable output agree with the
+manifest of the built commit. At release time, step 6 of the release workflow checks the stamp
+against the tag.
 
 Because the stamp sits in `SKILL.md`, a release changes a file every behavioural eval suite
 binds its archived runs to. The package gate reports the resulting evidence debt on both ordinary and
