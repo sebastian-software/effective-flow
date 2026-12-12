@@ -1,6 +1,6 @@
 # Suspend delegated merge-gate PR waits on T3 Code
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #971
