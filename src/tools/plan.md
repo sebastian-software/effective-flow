@@ -480,7 +480,7 @@ Rules:
 - If a code example is necessary, limit it to the smallest meaningful fragment and document that it is an example or an interface sketch.
 - Add the matching `## Plan-Review` or `## Plan review` section. It contains exclusively
   plan-level findings, no code-review findings.
-- Add a section for open points at the end of the plan. For German-language plans it is called `## Offene Punkte` with the empty state `- Keine offenen Punkte.`; for English-language plans it is called `## Open points` with the empty state `- No open points.`. Continue to recognize the former English spelling `## Open Points` when reading existing plans. If the user wants to make a decision later, document the point there concretely with a re-entry note.
+- End the plan with `## Offene Punkte` and its empty state `- Keine offenen Punkte.` in German, or `## Open points` and `- No open points.` in English. Recognize legacy `## Open Points` when reading. Keep unresolved implementation prerequisites here; put explicitly deferred post-implementation or post-live-test decisions with a re-entry note in the matching assumptions section only if implementation and acceptance criteria are already determinate.
 - Do not write `## Testergebnisse` / `## Test results` or `## Review-Befunde` /
   `## Review findings`, because nothing has been implemented yet.
 - Set the canonical open status and every header/section label from the resolved complete plan
@@ -553,7 +553,7 @@ plan-lint
 when: the plan file is written and its mechanical check runs in Phase 5 or reruns in Phase 7
 ```
 
-**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch and points the user deliberately deferred; the Phase 7 rerun accepts every open point without the pending marker (deferred by the user, left open by the batch round, or written blocking by an unattended site), and an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. A failed lint stops the run before the completion report.
+**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch. At completion an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. Lint the resulting file for the final count. A failed lint stops the run before publication and the completion report.
 
 ### Phase 6: Plan review
 
@@ -633,10 +633,10 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
 ### Phase 7: Completion
 
 1. Write the plan file.
-2. Format only the new plan file if a formatter for Markdown is clearly configured (an unattended run formats per `unattended-planning` "Completion" step 1 instead); then rerun the Phase 5 mechanical check on the final file, now including the review placeholders. An interactive run formats per `interactive-plan-formatting` and retains its result; the rerun runs for every result, and a `stopped` result then aborts the run as that fragment states.
+2. Format only the new plan file if a formatter for Markdown is clearly configured (an unattended run formats per `unattended-planning` "Completion" step 1 instead); then rerun the Phase 5 mechanical check on the final file, now including the review placeholders. An interactive run formats per `interactive-plan-formatting` and retains its result; the rerun runs for every result, and a `stopped` result then aborts the run as that fragment states. Retain the successful final `openPoints` count and the file's review result for steps 3–5, including when deep review was declined.
 3. **Publication.** When the `plan-publication` pointer below applies, run that contract, handing
    it the plan file's absolute and repository-relative paths, this run's state (`interactive` or
-   `non-interactive`), and the calling workflow `plan`. Run the worktree-record exit self-check.
+   `non-interactive`), the calling workflow `plan`, and the retained count and review result. Run the worktree-record exit self-check.
    Unattended planning passes `non-interactive` without `consent: given-by-caller`, preserving the publication gate before any Git/forge operations or questions.
    With an `outstanding` formatting result, first report its blocker in a visible line, then also
    hand the contract `formatting: outstanding <blocker>`.
@@ -649,8 +649,8 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
 4. Report to the user:
    - the path of the created plan file
    - a brief summary of the planned approach
-   - the recommended workflow with rationale
-   - the scorecard result
+   - the recommended workflow with rationale, the scorecard result, and the final open-point count
+   - required clarification when step 5 selects the open-points row, omitting readiness and execution offers
    - a note that no code changes were made
    - on a revision run: that the existing file was revised in place, plus every confirmed header change
    - on a revision run that brought a plan back from `<plan.dir>/archive/`: the unstaged move and
@@ -659,9 +659,8 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
    - the publication line, when the publication contract was loaded
    - the `Intent approval:` line from `verify`, when the approval offer ran
 5. Emit the next-step block per `next-steps` as the last element of the report. Any
-   `Revision required` result or nonzero blocking open-point count, whether from Phase 6, the batch
-   or the deep review, takes the open-points row, not the ready one — implementation comes after
-   those points are closed.
+   `Revision required` result or a positive final `plan-lint` `openPoints` count takes the open-points row,
+   ahead of plan-aware execution selection.
 
 ```lazy-include
 interactive-plan-formatting

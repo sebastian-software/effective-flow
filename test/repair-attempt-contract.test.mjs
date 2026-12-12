@@ -63,6 +63,8 @@ const reviewer = source('src/shared/merge-gate-configured-reviewer.md');
 const iterate = source('src/tools/iterate.md');
 const scopeReturn = source('src/shared/delegated-scope-return.md');
 const repairReport = source('src/shared/merge-gate-repair-report.md');
+const repairCheckpoints = source('src/shared/merge-gate-repair-checkpoints.md');
+const reportFormat = source('src/shared/merge-gate-report-format.md');
 
 // Invariant: repair attempts are accounted beside `mergeGate.maxRounds`, never instead of it, and a
 // wait or a gate base merge consumes no attempt. Folding the two counters together is the defect
@@ -224,10 +226,10 @@ test('iterate declares the authorized scope before edit and before commit', () =
 
 // Invariant: the post-check of every commit actually made – returned or foreign, so a run that
 // leaves a commit out of `Returned commits:` still fails closed (plan decision 3) – and the stop it
-// can raise are eager in the delegated run and run before the next delegation, base merge or merge.
-// Behind a lazy pointer a run that skipped the load would merge past a committed expansion.
-test('merge-gate post-checks every delegated round eagerly and stops before the next write', () => {
-  const checkpoints = flat(section(delegatedRun, '#### Repair checkpoints'));
+// can raise run before the next delegation, base merge or merge. The return loads the
+// checkpoints and the sticky stop remains inline on the gate's hot path.
+test('merge-gate post-checks every delegated round and stops before the next write', () => {
+  const checkpoints = flat(repairCheckpoints);
   assert.match(
     checkpoints,
     /After every return of a dispatched round, `ABORT` included/,
@@ -238,7 +240,7 @@ test('merge-gate post-checks every delegated round eagerly and stops before the 
     /[Rr]un `record`\s+with `scope`, `dispatch` and `before` from step 2, `round` the current round, `after`/,
     'record carries the dispatch it is keyed by, and the round as data',
   );
-  const steps = section(delegatedRun, '#### Repair checkpoints');
+  const steps = repairCheckpoints;
   assert.match(
     flat(step(steps, 3)),
     /post-checks the paths of every commit actually made, returned or foreign, against the scope – a foreign commit that passes only leaves the round `uncertain`; `decision: stop` or a failed call ends the run per step 4/,
@@ -256,9 +258,9 @@ test('merge-gate post-checks every delegated round eagerly and stops before the 
     'the repair report names the foreign-commit stop',
   );
   assert.match(
-    flat(step(steps, 4)),
+    flat(section(delegatedRun, '#### Repair stop')),
     /Ending the run at any repair checkpoint means no further delegation, base merge or merge, no revert and no force push/,
-    'step 4 alone must define the run end: before any further delegation, base merge or merge',
+    'the inline stop defines the run end before any further delegation, base merge or merge',
   );
   assert.match(
     flat(step(steps, 5)),
@@ -286,14 +288,15 @@ test('merge-gate post-checks every delegated round eagerly and stops before the 
     /blocks delegation only: record the code once, and every later delegation site then delegates nothing[^.]*while the run otherwise proceeds/,
     'an undetermined scope read must skip every later delegation and let the run proceed, never end it at the site',
   );
-  // Eager: neither the checkpoints nor the post-check sit behind a lazy pointer of the delegated run.
   assert.ok(
     !repairReport.includes('`record`'),
     'the lazy report fragment must not own the record call',
   );
-  assert.ok(
-    !lazyPointers(delegatedRun).has('merge-gate-repair-checkpoints'),
-    'the checkpoints must stay eager',
+  assert.match(flat(step(steps, 4)), /Apply “Repair stop” in the delegated run/);
+  assert.match(
+    lazyPointers(delegatedRun).get('merge-gate-repair-checkpoints') ?? '',
+    /delegation is about to be built or resumed, a dispatched round returns/,
+    'every dispatched return loads its mandatory post-check',
   );
 });
 
@@ -303,18 +306,13 @@ test('merge-gate post-checks every delegated round eagerly and stops before the 
 test('merge-gate places the stop check before step 1 triggers, step 3 and Phase 3 step 5', () => {
   const phase2 = section(delegatedRun, '### Phase 2: Check gate (bounded)');
   const step1 = flat(step(phase2, 1));
-  ordered(
-    step1,
-    'First apply the stop check of "Repair checkpoints"',
-    '**Trigger (a):**',
-    '**Trigger (b):**',
-  );
+  ordered(step1, 'First apply "Repair stop"', '**Trigger (a):**', '**Trigger (b):**');
   const step3 = flat(step(phase2, 3));
-  ordered(step3, 'First apply the stop check of "Repair checkpoints"', 'Otherwise delegate to');
+  ordered(step3, 'First apply "Repair stop"', 'Otherwise delegate to');
   const phase3 = section(reviewer, '## Phase 3: Automatic reviewer round');
   ordered(
     flat(step(phase3, 5)),
-    'first apply the stop check of "Repair checkpoints"',
+    'first apply "Repair stop"',
     '"Repair evaluation per configured reviewer"',
     'only then hand its unresolved threads',
   );
@@ -431,8 +429,8 @@ test('the repair-progress report loads in Phase 6 before the wisdom file is dele
     assert.ok(flat(repairReport).includes(item), `the report must name ${item}`);
   }
   assert.match(
-    flat(delegatedRun),
-    /the repair attempts per reviewer cause and the CI attempts per check/,
+    flat(reportFormat),
+    /`repairs`: latest reviewer and CI attempt counts/,
     'every run reports the attempt counts beside the delegated rounds',
   );
 });
@@ -441,7 +439,7 @@ test('the repair-progress report loads in Phase 6 before the wisdom file is dele
 // counts Phase 6 reports are the latest call's, stored beside the state. A key written one way in
 // the `build` map and another way in an observation would make every re-report `new`.
 test('record and evaluate join on one stated reviewer and durable-key encoding', () => {
-  const checkpoints = flat(section(delegatedRun, '#### Repair checkpoints'));
+  const checkpoints = flat(repairCheckpoints);
   assert.match(checkpoints, /store `data\.state` with that call's `data\.counts`/, 'counts stored');
   assert.match(
     checkpoints,
@@ -461,7 +459,11 @@ test('record and evaluate join on one stated reviewer and durable-key encoding',
   for (const type of ['ci-wait', 'bot-wait', 'review-wait', 'review-resubmission', 'base-merge']) {
     assert.ok(checkpoints.includes(`\`${type}\``), `event type ${type}`);
   }
-  assert.match(flat(delegatedRun), /from the latest call's `data\.counts`/, 'Phase 6 counts');
+  assert.match(
+    flat(delegatedRun),
+    /after each completed `record` or `evaluate`\. Use the latest counts/,
+    'Phase 6 counts',
+  );
 });
 
 // Invariant: a scoped return whose `Scope expansion:` line is missing or unparseable ends the run
@@ -492,7 +494,7 @@ test('the gate states its side of a missing or unparseable return line', () => {
     'the repair report names the missing-line stop as one that survived the line request',
   );
   assert.match(
-    flat(step(section(delegatedRun, '#### Repair checkpoints'), 3)),
+    flat(step(repairCheckpoints, 3)),
     /with `scopeLineMissing` per the delegation contract's receiver rule/,
     'record carries the missing-line fact',
   );
@@ -519,7 +521,7 @@ test('a BLOCKED-USER return is never recorded and a Phase-0 refusal counts nothi
   // make that round's own record a same-round call with other heads, which the helper refuses.
   assert.match(
     receiver,
-    /A `BLOCKED-USER` return gets no `record` call: the delegation consuming its answer re-enters the same round, which "Repair checkpoints" records once, on that delegation's return/,
+    /A `BLOCKED-USER` return gets no `record` call: the delegation consuming its answer re-enters the same round, which the loaded `merge-gate-repair-checkpoints` records once, on that delegation's return/,
     'a BLOCKED-USER return is never recorded',
   );
   assert.match(
@@ -527,7 +529,7 @@ test('a BLOCKED-USER return is never recorded and a Phase-0 refusal counts nothi
     /A Phase-0 refusal gets `record` with `returned: \[\]` and `scopeExpansion: \[\]`, which counts nothing/,
     'a Phase-0 refusal is recorded with empty lists',
   );
-  const checkpoints = flat(section(delegatedRun, '#### Repair checkpoints'));
+  const checkpoints = flat(repairCheckpoints);
   assert.match(
     checkpoints,
     /`ABORT` included and `BLOCKED-USER` excepted – its dispatch is recorded once, on the return of the dispatch consuming its answer/,
@@ -559,7 +561,7 @@ test('a BLOCKED-USER return is never recorded and a Phase-0 refusal counts nothi
 // detected from the helper's own `record` result and corrected by recording the same round again,
 // which the helper accepts only for that one uncertainty reason.
 test('a lagging forge head is re-read from the record result, never from returned SHAs', () => {
-  const recordStep = flat(step(section(delegatedRun, '#### Repair checkpoints'), 3));
+  const recordStep = flat(step(repairCheckpoints, 3));
   assert.ok(
     !/git merge-base --is-ancestor <sha>/.test(flat(delegatedRun)),
     'no ancestry command may be built from a returned SHA',
@@ -575,7 +577,7 @@ test('a lagging forge head is re-read from the record result, never from returne
 // repair and the Phase 3 reviewer delegations of one round share the round counter; keyed by round,
 // a moved head would be refused and an unmoved one replayed past the later dispatch's own checks.
 test('every dispatch mints its own record identity immediately before it is sent', () => {
-  const headStep = flat(step(section(delegatedRun, '#### Repair checkpoints'), 2));
+  const headStep = flat(step(repairCheckpoints, 2));
   assert.match(
     headStep,
     /Immediately before each dispatch, mint its `dispatch` number – one more than the last this run minted, `1` for the first – and record it with the `headSha` of one fresh `pr-status-read` as `before`/,
@@ -844,7 +846,7 @@ test('merge-gate sends one bounded line request before a missing return line sto
     'the order of resume and line request is stated once, in the line request',
   );
   assert.match(
-    flat(step(section(delegatedRun, '#### Repair checkpoints'), 3)),
+    flat(step(repairCheckpoints, 3)),
     /only after any line request of the delegation contract's receiver rule was answered or could not be sent, never on the return that prompted it/,
     'the round is recorded once, after the line request',
   );

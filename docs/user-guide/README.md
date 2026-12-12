@@ -14,7 +14,7 @@ New to Effective Flow? Read in this order:
 2. Tool reference, grouped by intent:
    - [Record work](tools-record.md) – `capture`, from a description to approved tracker issues.
    - [Understand what needs doing](tools-understand.md) – `concept`, `investigate`,
-     `plan`, `open-plans`, `plan-issue`, `issue-buddy`, `backlog-audit`.
+     `plan`, `open-plans`, `overview`, `plan-issue`, `issue-buddy`, `backlog-audit`.
    - [Implement a change](tools-implement.md) – `apply`, `build`, `fix`,
      `refactor`, `docs`, `maintain`, `iterate`.
    - [Ensure quality](tools-quality.md) – `review`, `retro`, `focus`.

@@ -143,6 +143,11 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+```lazy-include
+full-suite-limits
+when: step 4's verification starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
+```
+
 1. **Resolve the mode before any further write.** Read `mergeGate.conflictResolution` and record the
    resolved value with its source; "Configuration" states what each value means and why.
    - **`off`:** end the merge with `git merge --abort`, report the conflict with the conflicted paths
@@ -275,7 +280,8 @@ effective `full` that holds with or without CI. Under effective `quick` only the
 command is deferred to CI – each excluded one, none of which runs locally – so any other
 environment check stops the round the same way; the resolution still needs one executed, passing
 check, and the merge needs Phase 4's CI evidence. A timeout of a role's own host tool, and any timeout it cannot attribute, is
-no environment signature and keeps today's path. **Preflight mapping:** the one of
+no environment signature and keeps today's path. A check `not executed (time)` keeps its cause's
+path per `full-suite-limits`. **Preflight mapping:** the one of
 `environment-signature-classes`, which both handoffs name; a preflight check it reports `FAILED`
 stops the round as any failing verdict does.
 

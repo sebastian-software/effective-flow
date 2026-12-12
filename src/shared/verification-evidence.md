@@ -27,7 +27,9 @@ below, no other key:
 - a check this run executed and whose outcome it observed: `passed` or `failed`, provenance
   `executed`;
 - a check deliberately not run or not runnable here: `skipped` or `unavailable`, provenance
-  `not-run`, with the reason as `limitation`;
+  `not-run`, with the reason as `limitation`; a full suite `not executed (time)` under
+  `full-suite-limits` is `unavailable`, with `not executed (time)` and its prerequisite id
+  (`wall-clock` or `host-timeout`) as `limitation`;
 - a failure proven unchanged by a comparison this run executed against the diff-baseline
   `baselineTree` (refactor's Phase 2 baseline): `baseline-failure`, provenance `baseline-compared`,
   with `comparison` `{"base": "<diff-baseline baselineTree>", "unchanged": true}`; without such a
@@ -39,7 +41,8 @@ thread ran and awaited itself under `top-level-gate-run`, mapped with `source` `
 observed run `passed` or `failed`, provenance `executed`; a gate not run `skipped`, provenance
 `not-run`; qualitative reviewer output and review findings are never mapped. A plan, a command named only in prose, CI that has
 not run, and a zero exit of an evidence-reporting tool without an observed outcome are never
-`executed`. Keep text fields to short single-line command and scope names, never log output, a
+`executed`. A full suite's `scope` may end with its `admission wait <duration>; run time <duration>`
+values from `full-suite-limits`, never an estimate. Keep text fields to short single-line command and scope names, never log output, a
 record id or a token. The
 helper rejects, never redacts, a field carrying among others an absolute, home-relative or `file:`
 path, a URL with credentials, a mention, an issue-closing keyword, HTML, a backtick, `|`, a secret-

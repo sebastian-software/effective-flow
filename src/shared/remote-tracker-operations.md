@@ -62,6 +62,8 @@ and workflow prose names keys only for its own step.
 | `pr-acceptance-verdicts`             | forge read     | `number`, `issues`                                                                       | `headSha`                                                                                           | `pullRequest`, `reviewEvidence`, `issues`, `excludedReviews`, `truncated`                       | read-only; see list                                                                  |
 | `pr-merged-plan-evidence`            | forge read     | `number`, `issues`                                                                       | `planDir`, `hiddenMode`                                                                             | `outcome`, `issues`, `rejected`, `truncated`                                                    | read-only; see list                                                                  |
 | `pr-issue-references`                | forge read     | `number`                                                                                 | `planDir`, `hiddenMode`                                                                             | `trusted`, `reason`, `closingSource`, `items`, `truncated`, `ignored`, `digest`                 | read-only; see list                                                                  |
+| `pr-round-snapshot`                  | forge read     | `number`, `parts`                                                                        | —                                                                                                   | `data.parts` per-part envelopes                                                                 | read-only; see list                                                                  |
+| `merge-gate-entry-snapshot`          | forge read     | `number`                                                                                 | `planDir`, `hiddenMode`                                                                             | `data.probe`, `data.pullRequest`, optional `data.issueReferences`                               | read-only; see list                                                                  |
 | `pr-comments-read`                   | forge read     | `number`                                                                                 | —                                                                                                   | comment list                                                                                    | —                                                                                    |
 | `pr-reviews-read`                    | forge read     | `number`                                                                                 | `limit`, `maxPages`                                                                                 | review list                                                                                     | —                                                                                    |
 | `pr-approval-evidence-read`          | forge read     | `number`                                                                                 | —                                                                                                   | `pullRequest`, `trusted`, `viewer`, `commits`, `reviews`, `comments`                            | read-only; see list                                                                  |
@@ -186,6 +188,16 @@ Notes that need more than a phrase:
   `ignored` with their `reason`, a bare number is none, and items beyond five are named in
   `truncated`. `digest` hashes only the ordered items' issue, relationship and source; it is `null`
   for an untrusted pull request.
+- `pr-round-snapshot`: `parts` is a non-empty ordered array of distinct operation names from
+  `pr-read`, `pr-status-read`, `review-threads-read`, `pr-comments-read`, `pr-reviews-read` and
+  `viewer-read`. The helper resolves and probes the repository once, then runs the named reads
+  sequentially. `data.parts` maps each name to `{ok:true,data}` with the primitive's normalized
+  data or `{ok:false,error:{code,message}}`. The caller decides which part failures stop its run.
+- `merge-gate-entry-snapshot`: `data.probe` is the public `probe` data, and `data.pullRequest` is
+  the per-part envelope for `pr-read` with `receiptContext: {}`. Only an open or merged pull
+  request with an absent receipt gets a `data.issueReferences` envelope, for `pr-issue-references`
+  with the supplied `planDir` and `hiddenMode`. It reuses the same repository and probe.
+  Both snapshots require `pullRequestRead` and preserve each part's capability gate.
 - `review-create`: each `line` is a positive integer, and `side` is `LEFT` or `RIGHT` (default
   `RIGHT`).
 - `plan-closeout-check`: reads only the local refs the caller fetched: the merge-base diff of
@@ -200,6 +212,13 @@ Notes that need more than a phrase:
   `text` and `verifier` are null unless `textTrusted` is `true`. A Git failure fails the call
   with `COMMAND_FAILED`, `details.step` and `details.gitCode` (`SHALLOW_REPOSITORY` for a shallow
   clone).
+
+### Sliced check waits
+
+`pr-checks-wait` accepts optional `payload.sliceMinutes` and `payload.cursor`. A slice can
+return `resume: true` and `cursor` before the overall deadline; pass that cursor with the
+original PR number, repository and required-only criterion to continue. Only an overall
+deadline returns `timedOut: true`. Without a slice, use the existing single wait.
 
 ### Required policy evidence for a T3 checks wait
 

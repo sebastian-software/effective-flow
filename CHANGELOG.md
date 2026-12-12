@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.90.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.89.0...effective-flow-v1.90.0) (2026-12-11)
+
+
+### Features
+
+* **fix:** bound full-suite validation and qualify deferred hosts ([#966](https://github.com/sebastian-software/effective-flow/issues/966)) ([0ae70d7](https://github.com/sebastian-software/effective-flow/commit/0ae70d7511afc2a27277fb357d79bbfba28cdcc3))
+* **overview:** add a dashboard of current state and best next step ([#964](https://github.com/sebastian-software/effective-flow/issues/964)) ([37f5541](https://github.com/sebastian-software/effective-flow/commit/37f5541c9888a8d0b4b6ca6258fca1d63a6784f8))
+
+
+### Bug Fixes
+
+* align plan readiness with apply ([#978](https://github.com/sebastian-software/effective-flow/issues/978)) ([6d02663](https://github.com/sebastian-software/effective-flow/commit/6d02663349e663fcf0053c9eaa3e2f7336b6e20e))
+* **flow:** honor deferred gate grants in delegated runs ([#976](https://github.com/sebastian-software/effective-flow/issues/976)) ([3b833f8](https://github.com/sebastian-software/effective-flow/commit/3b833f8edc3ded331ee8f2921c6b3afee46e1663)), closes [#970](https://github.com/sebastian-software/effective-flow/issues/970)
+* **flow:** replace improvised polling with prescribed blocking waits ([#967](https://github.com/sebastian-software/effective-flow/issues/967)) ([6602fea](https://github.com/sebastian-software/effective-flow/commit/6602fea338a165d9d6497f78740cebb8f7d7d931))
+
+
+### Performance Improvements
+
+* batch fixed Effective Flow helper calls ([#965](https://github.com/sebastian-software/effective-flow/issues/965)) ([9b63ea9](https://github.com/sebastian-software/effective-flow/commit/9b63ea97af617dd247e3214829e8e829780d5754))
+
 ## [1.89.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.88.0...effective-flow-v1.89.0) (2026-12-10)
 
 

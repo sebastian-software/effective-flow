@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 900
+contextBudget: 905
 ---
 
 # Effective Flow Review
@@ -466,7 +466,7 @@ First review the available skills and include `effective-delivery` per skill dis
 skill-discovery
 ```
 
-This phase consists of up to four independent streams (2a-2c, plus 2d in explicit pull-request mode) that must all be started simultaneously — no stream waits for another. Write each stream's outputs to the wisdom file.
+Start up to four independent streams (2a-2c, plus 2d in explicit pull-request mode) simultaneously. Batch `select` for their ready parallel spawns per "Executable model selection". Write each stream's outputs to the wisdom file.
 
 #### Phase 2a: Design-decision collection (parallel per source)
 
@@ -505,12 +505,18 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+```lazy-include
+full-suite-limits
+when: this phase starts or defers a full suite, or reads a check `not executed (time)`
+```
+
 1. Observe `review.validation`:
    <!-- spawn-site:review/technical-validation -->
    - `full`: Start `{{AGENT:code-validator}}` in check mode `full` (all safely discovered repository-native checks, no fixes).
    - `quick`: Start `{{AGENT:code-validator}}` in check mode `quick` (prefer a fast combined repository-native check; otherwise run the safely discoverable fast checks and skip the rest with reasons).
    - `off`: Do not start a validator. Document in the wisdom file and in the report that technical validation was disabled by the profile.
-2. Collect technical problems in the wisdom file under `## Technical findings`.
+2. Collect technical problems in the wisdom file under `## Technical findings`. Step 1 is the
+   review's only full-suite point: review fixes nothing, so no later round runs the suite.
 3. Use valid `validatorScripts` cache entries only for script detection and profile selection. Do not use cached error lists as the current validation result.
 
 #### Phase 2c: Quality review

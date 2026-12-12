@@ -184,6 +184,9 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-state-ledger-core.mjs',
   'effective-flow-state-recovery-core.mjs',
   'effective-flow-state-presence-core.mjs',
+  'effective-flow-state-merge-gate-core.mjs',
+  'merge-gate-report-schema.mjs',
+  'merge-gate-report-render.mjs',
   'effective-flow-state-planning-claim-core.mjs',
   'effective-flow-state-command-run-core.mjs',
   'effective-flow-state-pr-wake-core.mjs',
@@ -218,6 +221,8 @@ const RUNTIME_SCRIPT_FILES = [
   'pilot-measurement.mjs',
   'pilot-measurement-core.mjs',
   'pilot-measurement-protocol.mjs',
+  'overview.mjs',
+  'overview-core.mjs',
   'plan-approval.mjs',
   'plan-approval-core.mjs',
   'plan-lint.mjs',
@@ -387,6 +392,7 @@ const TOOL_GROUPS = [
       'investigate',
       'plan',
       'open-plans',
+      'overview',
       'plan-issue',
       'triage',
       'issue-buddy',
@@ -599,6 +605,7 @@ const NEXT_STEPS_EXEMPT_TOOLS = new Set([
   'version', // informational output; there is no run state to continue from
   'retro', // chat recommendations are the requested result; no saved executable source
   'focus',
+  'overview', // its card's "Next step" block is the recommendation; a second block would compete
   'pr-review', // deprecated forwarder; the tool it forwards to emits
   'apply-plan', // not user-invocable (src/SKILL.md); its end states live on `apply`
   'apply-review', // not user-invocable; its end states live on `apply`

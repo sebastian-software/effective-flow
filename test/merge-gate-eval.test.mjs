@@ -281,12 +281,19 @@ const LOADED_BY_A_RUN = [
   // Executed by every delegated run (presence) and by Phase 4 condition 11 and a conflict round
   // (conflict validation); no pointer names them, so they are members only while seeded.
   'scripts/effective-flow-state-presence-core.mjs',
+  'scripts/effective-flow-state-merge-gate-core.mjs',
+  'scripts/merge-gate-report-schema.mjs',
+  'scripts/merge-gate-report-render.mjs',
   'scripts/conflict-validation.mjs',
   'scripts/conflict-validation-core.mjs',
   'shared/merge-gate-check-list-waiver.md',
   'shared/merge-gate-checkout-boundary.md',
   'shared/merge-gate-conflict-resolution.md',
   'shared/merge-gate-delegated-run.md',
+  'shared/merge-gate-draft-ready.md',
+  'shared/merge-gate-repair-checkpoints.md',
+  'shared/merge-gate-report-format.md',
+  'shared/merge-gate-set-aside-confirmation.md',
   // Reached by condition 12's lazy pointer in the delegated run, so a run that sees a plan gap loads it.
   'shared/merge-gate-plan-closeout.md',
   'shared/pr-merge-completion.md',

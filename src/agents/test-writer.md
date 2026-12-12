@@ -84,11 +84,19 @@ dependency-version-policy
   was requested. Only a direct invocation resolves the shared language rule itself.
 - Stay inside the assigned file/domain bucket and return any required scope expansion before
   editing it.
+- Under `Validation: targeted`, run only the assigned tests, by identity when one is named,
+  otherwise through the targeted selector of the full-suite limits below. If no supported
+  selector can run them, report the coverage gap. Never start or defer a whole-suite
+  command or a combined gate containing one under that scope.
 - Return changed tests, the protected claim, exact commands and results, and remaining evidence
   gaps to the caller.
 
 ```include
 check-exit-status
+```
+
+```include
+full-suite-limits
 ```
 
 ```lazy-include

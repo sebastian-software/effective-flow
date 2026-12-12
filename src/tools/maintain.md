@@ -1,7 +1,7 @@
 ---
 description: "Thin adapter for recurring Node project maintenance: delegates the dependency-update mechanics (ecosystem detection, risk grouping, changelog research, compatibility adaptation, validation strategy, update reporting) to the dependency path of the central effective-delivery skill and owns only the orchestration itself: scope gate, green baseline, one commit per group, review-report backlinks, and delivery/worktree handback. Not a feature, bugfix, or refactoring workflow, and not a scheduler."
 catalogHint: "Runs recurring maintenance: dependency updates and security fixes."
-contextBudget: 743
+contextBudget: 747
 ---
 
 # Effective Flow Maintain
@@ -167,7 +167,7 @@ worktree-record-obligation
 
 ### Phase 2: Baseline
 
-Start in parallel with the verified execution-location receipt:
+Start in parallel with the verified execution-location receipt and a batched `select` per "Executable model selection":
 
 1. `{{AGENT:code-validator}}` – type checking, lint, build status.
    <!-- spawn-site:maintain/baseline-checks -->
@@ -223,6 +223,11 @@ options:
    - red and not sensibly repairable → roll the group back (manifest and lockfile to the state before the group) and mark it as "manual".
 4. Record the result and rationale per group in the wisdom file.
 
+A group whose change touches a manifest or lockfile of the closed list in `full-suite-limits`
+keeps its per-group baseline comparison with the repository-native suite, the dependency path's
+own rollback signal; any other group validates targeted. Phase 5 step 1 is the complete candidate's
+full-suite point.
+
 ### Phase 3.5: Documentation sync
 
 Run the mandatory documentation sync gate once for all implemented groups, after the group loop and
@@ -262,6 +267,11 @@ Pure dependency bumps without code adaptation need no reviewer pass; note that b
 ```lazy-include
 top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
+```lazy-include
+full-suite-limits
+when: this phase starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
 ```
 
 1. Run `{{AGENT:code-validator}}` one last time as a final check.

@@ -131,6 +131,14 @@ direction. The file name follows the pattern `YYYY-MM-DD-<slug>.md`. Its status 
 hands work packages over to `/effective-flow plan`, and concepts are neither archived nor marked as
 implemented.
 
+## Overview card
+
+The one status card of [`/effective-flow overview`](./tools-understand.md#effective-flow-overview)
+for a plan, concept, issue, pull request, goal or the whole project: progress, activity (pull
+requests, associated sessions, worktrees), blockers and the best next step with the fact behind it.
+A session counts as associated when it shares a branch, a linked pull request number or an exact
+title token with the subject; the card labels the last case `via title`.
+
 ## Plan (file)
 
 A Markdown file created by [`/effective-flow plan`](./tools-understand.md) under `<plan.dir>`

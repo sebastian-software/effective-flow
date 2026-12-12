@@ -390,6 +390,11 @@ Controls [`/effective-flow apply`](./tools-implement.md) when it processes revie
 | `worktree.baseDir`      | String                                       | `.effective-flow/.worktrees` | Base directory for findings-internal isolation worktrees; a set `EFFECTIVE_FLOW_WORKTREE_BASE_DIR` wins |
 | `worktree.setup`        | `auto` / `none` / free-text command          | `auto`                       | Setup command for each findings-internal worktree                                                       |
 
+With `finalValidation: full`, the final validation runs the project-wide quality gate once on the
+complete set of changes. Errors it finds are fixed and re-checked with targeted checks over the
+repaired paths; a second full run happens at most once, and only when the first one could not be
+used or a repair touched a workflow, manifest, lockfile or build-configuration file.
+
 `applyReview.worktree.*` is independent of the top-level `worktree.*` block: the former isolates
 parallel review findings and cherry-picks their commits, while the latter selects the execution
 location of the overall workflow. See [Worktree and delivery](./worktree-and-delivery.md).

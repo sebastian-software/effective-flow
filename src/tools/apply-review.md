@@ -1,6 +1,6 @@
 ---
 description: "Reads a review report file, evaluates developer notes, hands rejected findings as decision candidates to the central effective-product skill (ADR only for a permanent decision) and delegates implementable findings in parallel to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}} or {{SKILL:docs}}."
-contextBudget: 1080
+contextBudget: 1084
 ---
 
 # Effective Flow Apply Review
@@ -381,7 +381,7 @@ This phase consists of three sub-steps. Goal: maximize parallelism without break
 
 #### Phase 4.1: Pre-analysis (in parallel per finding)
 
-Start a pre-analysis sub-agent in parallel for **each implementable finding**. These sub-agents implement nothing and change no files — they only analyze.
+Start a read-only pre-analysis sub-agent in parallel for **each implementable finding**, with a batched `select` per "Executable model selection".
 <!-- spawn-site:apply-review/finding-pre-analysis -->
 
 Each pre-analysis sub-agent receives:
@@ -431,7 +431,7 @@ Example (across actions) with five findings over multiple actions:
 
 #### Phase 4.3: Parallel delegation
 
-1. Start a delegation sub-agent for each **overlap component** from Phase 4.2. All components run in parallel (by construction they share no file); within a sub-agent its findings are worked through **sequentially** in component order — even if the component contains findings of multiple action groups.
+1. Start a delegation sub-agent for each **overlap component** from Phase 4.2 in parallel with a batched `select` per "Executable model selection". Each sub-agent works through its findings **sequentially** in component order, including across action groups.
    <!-- spawn-site:apply-review/component-delegation -->
    - With commit strategy `Individually with worktrees`: create the worktree and its separate
      execution-location receipt per component beforehand. Pass the sub-agent the canonical
@@ -603,8 +603,16 @@ options:
 
 ### Phase 7: Final validation
 
+```lazy-include
+full-suite-limits
+when: this phase starts a full suite, decides a second full run, or reads a check `not executed (time)`
+```
+
 1. Observe `applyReview.finalValidation`:
-   - `full`: the current project-wide quality gate.
+   - `full`: the current project-wide quality gate, run once on the complete candidate as its
+     full-suite point; later repairs re-check targeted over their paths, with a second full run
+     only under the rerun rule of `full-suite-limits`, that run's tree and the `secondFullUsed`
+     flag kept in the wisdom file.
    - `changedScope`: use only existing fast or scope-aware checks if the project offers them; do not invent your own tool arguments. If no such check exists, run a one-time standard check and do not start a global fix loop.
    - `off`: explicitly skip final validation, create no validation-fix commit and name the residual risk in the summary.
 2. If `off` is active: after a short message go to Phase 8.
@@ -614,7 +622,7 @@ options:
    - fix all errors and warnings, even if they do not stem directly from the findings of this run. The final validation is a project-wide quality gate, not merely a finding-scope check.
    - With `changedScope`: fix only errors that clearly arose from this run in the changed scope or the one-time standard check; if the assignment is unclear, inform the user instead of broadly implementing unrelated fixes.
    - log in the wisdom file which files were changed by final validation fixes and whether they belong directly to findings or are unrelated validation fixes.
-   - run the checks again
+   - run the checks again, under `full` targeted per step 1
    - with `full`: fix and re-check per "Goal-driven completion control"; limit the internal correction rounds and escalate to the user if the checks still fail afterwards, instead of repeating without limit
    - with `changedScope`: repeat only if the affected check is scope-aware or fast enough; otherwise document the result and ask the user on unclear residual errors
 6. If the commit strategy "Individually" was chosen in Phase 2 and fixes were necessary:
