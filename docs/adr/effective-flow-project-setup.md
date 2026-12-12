@@ -77,7 +77,11 @@ work packages until one final pull request brings it to `develop`. A package pla
   changelog shape are decided by the final pull request into `develop`.
 - **Synchronizing with `develop`.** After each `develop` release, and at least weekly, the
   maintainer merges `develop` into the integration branch through a merge pull request with CI —
-  a merge, never a rebase.
+  a merge, never a rebase and never a squash: a squash drops `develop` as a parent, so later syncs
+  meet the same changes and conflicts again. The repository normally allows squash merges only, so
+  the maintainer enables "Allow merge commits" in the forge settings before merging a sync pull
+  request, picks the merge-commit method, and disables the setting again afterwards. Package pull
+  requests are squash-merged as usual.
 - **Release boundary.** Only `develop` releases. The integration branch never triggers the release
   workflow, so no 2.0 change reaches a 1.x release before the final pull request.
 - **Structure version.** This configuration carries no `structure.version` row: the repository stays

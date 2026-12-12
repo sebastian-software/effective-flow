@@ -263,6 +263,25 @@ The `delegate_task` behaviour that the delegation transport depends on (wake, ne
 surface, settings and questions) is recorded in
 [T3 delegation transport acceptance](t3-delegation-transport-acceptance.md).
 
+### Private fixtures and link lifetime
+
+This repository is public, so its issues and PRs are too. When a run used a private repository,
+write a neutral name such as "private GitHub test repository" instead of its owner, name, URL or PR
+number. A thread title from "Before launching" contains `<owner/repo>#<number>`, so replace that part
+in the link text as well. Where a private fixture has to stay identifiable, keep the mapping outside
+the public record.
+
+Thread links are not durable evidence: deleting a T3 project can also delete the histories of its
+threads. Write the evidence so that it stands without the links, with the results, commits,
+timestamps and deviations in the text itself.
+
+### Removing the test environment
+
+Post the evidence before removing anything. Before deleting a T3 project that held the run threads,
+tell the maintainer that the linked threads may be lost and get a confirmation that covers this.
+Repositories, fixture PRs, branches and local clones are listed in the same question. Afterwards,
+add to the evidence what was removed and that its links may no longer open.
+
 ## Known host gap
 
 `t3_thread_launch` has no origin field, so the link lines in the prompt and in the parent thread are
