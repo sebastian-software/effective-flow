@@ -323,7 +323,10 @@ Internal plan review checked scope, dependencies, reuse, failure paths and accep
   - **After the review corrections, targeted:** 28 affected test files, 2949 tests, 2948 pass, 0 fail, 1 conditional skip; `node build.mjs`, `pnpm agent:check` and `pnpm test:distribution` passing.
   - All runs went through the repository's T3 project runtime.
 - **Pending post-merge criteria:**
-  - Manual T3 acceptance run on GitHub and on Forgejo for the first acceptance criterion, per `docs/developer-guide/t3-acceptance-runs.md` (verifier: maintainer, recorded run) — pending.
+  - Manual T3 acceptance run on GitHub and on Forgejo for the first acceptance criterion, per `docs/developer-guide/t3-acceptance-runs.md` (verifier: maintainer, recorded run) — run on 2026-12-12, partly covered ([evidence](https://github.com/sebastian-software/effective-flow/pull/973#issuecomment-7647676922)).
+    - The same-login continuation passed on both forges with the fix from #984. The build merged with #973 had stopped before the entry gate on both, because `base-move-carry` rejected a plan PR without an appendix.
+    - The different-login stop on Forgejo (`forge-approval-unsupported`) was skipped by maintainer decision and has no live evidence.
+    - The run also showed that a PR body could enter an autopilot run through the open-PR lookup. #985 fixed this; the acceptance run was not repeated with it.
   - Recorded material-change scenarios in `evals/build-context`, plus `pnpm eval <tool> verify` for all five suites with freshness debt reported (verifier: maintainer, fresh agent sessions) — pending.
 - **Review result:**
   - Two Node.js reviewer passes, one on the runtime and tests and one on the shipped prompt sources, then a full re-review and two floor-hit passes on the corrections.
