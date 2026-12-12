@@ -292,7 +292,8 @@ every executed check passed, and the index holds exactly the paths you name belo
   verbatim pre-change failure output, and the change that fixed it;
 - the validation mode you applied and the exact validation commands with their terminal results,
   including every check skipped with its reason, every environment signature with its
-  diagnostic, and every `not executed (capacity)` check with its `Capacity refusal:` line;
+  diagnostic, every `not executed (capacity)` check with its `Capacity refusal:` line, and every
+  check `not executed (time)` (`full-suite-limits`) with its cause;
 - the complete list of paths staged, so the gate can reconcile it against the working tree;
 - on `ABORT`: the file and the concrete contradiction or missing evidence, plus the state the
   checkout was left in.

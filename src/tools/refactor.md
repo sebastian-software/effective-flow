@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 1027
+contextBudget: 1036
 ---
 
 # Effective Flow Refactor
@@ -120,7 +120,8 @@ Before Phase 2, load `capacity-refusal-retry`. Pass the trusted caller's `Capaci
 unchanged to both baseline and post-validation workers, including targeted validation; without
 one, resolve the run's budget once per that fragment. Until its deadline is anchored, dispatch
 capacity-aware checks serially, overriding the parallel instructions below. Adopt every returned
-line before the next check, even after a retry passes or fails.
+line before the next check, even after a retry passes or fails. A check `not executed (time)`
+keeps its cause's handling per `full-suite-limits` and is never a regression.
 
 ```lazy-include
 capacity-refusal-retry
@@ -243,7 +244,7 @@ delivery/worktree mode and its verified execution-location receipt, then run any
 baseline is collected. Pass that receipt into phases 2–5 (baseline, refactoring and
 post-validation); each write-capable boundary revalidates it and roots every operation there.
 
-Start in parallel:
+Start the parallel wave with a batched `select` per "Executable model selection":
 
 1. `{{AGENT:code-validator}}`
    <!-- spawn-site:refactor/baseline-checks -->
@@ -378,14 +379,26 @@ when: Phase 4 aggregates review findings for the incorporation pass
 
 ### Phase 5: Post-validation
 
-Render the diff baseline, then start in parallel:
+Render the diff baseline, then start the parallel wave with a batched `select` per "Executable model selection":
 
-1. `{{AGENT:code-validator}}` with the path list per "Diff baseline"
+1. `{{AGENT:code-validator}}` with the path list per "Diff baseline", for the non-test checks
+   only: the test-writer owns the tests, so no combined gate containing the suite runs here
    <!-- spawn-site:refactor/post-validation-checks -->
 2. `{{AGENT:test-writer}}`
    <!-- spawn-site:refactor/post-validation-tests -->
-   - runs all existing tests again, or the targeted scope under `Validation: targeted`
+   - runs all existing tests again on the first Phase 5, the candidate's full-suite point; a
+     later Phase 5 of the regression loop runs the regressing tests by identity plus the tests
+     the Delta since that first render affects
+   - gets a second full run only under the rerun rule of `full-suite-limits`; the first render's
+     tree, its result and the `secondFullUsed` flag stay in the wisdom file
+   - Phase 6 compares each test's latest result; under `Validation: targeted`, the targeted scope
+     applies
    - writes no new tests
+
+```lazy-include
+full-suite-limits
+when: this phase starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
+```
 
 ```lazy-include
 top-level-gate-run

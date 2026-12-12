@@ -208,7 +208,7 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
    - Rust: `Use the {{AGENT:rust-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:rust-implementer:fast}}.
    - Other clearly identified product code: emit the contract’s reduced-depth notice, then use `Use the {{AGENT:generic-product-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-product-implementer:fast}}.
    - Tooling/CI/configuration/repository metadata: `Use the {{AGENT:generic-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-implementer:fast}}.
-   - Fullstack: both in parallel or in clearly separated subphases
+   - Fullstack: both in parallel with a batched Quality `select` per "Executable model selection", or in clearly separated subphases
    - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found
 
 2. Check for the done protocol when delegating internally, and check the result against the
@@ -227,7 +227,7 @@ documentation-sync
 
 ### Phase 4: Tests
 
-Start in parallel if possible, and assign each writer only new tests and the existing tests the
+Start in parallel if possible with a batched `select` per "Executable model selection", and assign each writer only new tests and the existing tests the
 change affects, never a whole-suite run; outside `Validation: targeted`, Phase 5 step 1 is the
 run's one full-suite point:
 
@@ -255,6 +255,8 @@ run's one full-suite point:
    id; Phase 7 step 1 decides whether the run continues. A check reported with an environment
    signature, and a validator host-tool timeout, is such a result too: not executed, with its class
    (`wall-clock`, `no-space`, `version-control`, `process-termination`) or `host-timeout` as the id.
+   A suite `not executed (time)` under `full-suite-limits` takes `wall-clock` for an environment
+   deadline and `host-timeout` otherwise.
 
    **Capacity.** Every validator this workflow starts, under `Validation: targeted` too, gets the
    run's `Capacity wait:` line: the one the caller handed beside the plan argument, else one from
@@ -267,7 +269,7 @@ run's one full-suite point:
 
    **Validation budget.** This step is the run's one full-suite point. Phase 4's tests, every
    correction round and Phase 7 run targeted; a second full run happens at most once, only in
-   Phase 7 under its condition (a) or (b), so the run never exceeds two full runs. Beside the path
+   Phase 7 under the rerun rule of `full-suite-limits`, so the run never exceeds two full runs. Beside the path
    list, hand the validator the line `Failure attribution: base-ci-then-local`, `baselineHead` and
    `baselineTree`, the approved expected-failure lines of the plan's `## Validation plan`
    (`## Validierungsplan`) verbatim,
@@ -309,6 +311,11 @@ when: this site is about to start a gate-running worker in any validation mode, 
 ```
 
 ```lazy-include
+full-suite-limits
+when: this phase reserves, starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
+```
+
+```lazy-include
 worktree-conflict-stop
 when: the `base-validation` worktree's `worktree path-resolve` returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run
 ```
@@ -325,7 +332,7 @@ when: the validator reports the suite stopped at the project's own environment p
 
 ```lazy-include
 validation-environment-continuation
-when: the validator reports the suite as `SKIPPED (environment: <prerequisite id>)`
+when: the validator reports the suite as `SKIPPED (environment: <prerequisite id>)` or `not executed (time)`
 ```
 
 ```lazy-include
@@ -418,6 +425,11 @@ top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
 ```
 
+```lazy-include
+full-suite-limits
+when: this phase reserves, starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
+```
+
 1. Render the diff baseline and hand the path list to `{{AGENT:code-validator}}` per "Diff baseline" one last time as a final check; repair a failure through the routed Quality implementer.
    <!-- spawn-site:build-delegated-run/final-validation -->
 
@@ -432,16 +444,9 @@ when: this site is about to start a gate-running worker in any validation mode, 
    signature or host-tool timeout, stay targeted over the cumulative path list: the affected tests
    of the whole change plus the non-test checks, no Delta and no full run; any other Phase 5 run
    without a valid full run takes that cumulative scope too unless `full` applies. You, never the
-   validator, classify `full`, and only while the second-full slot is unused:
-   - (a) Phase 5 has no valid full run because its validator was never reached or the persisted
-     budget state is missing;
-   - (b) a Delta path is on this closed list, and on nothing else: `.github/workflows/`,
-     `.forgejo/workflows/`, `.gitea/workflows/`; `action.yml` or `action.yaml` anywhere; the root
-     files of `MANIFEST_FILES` in `conflict-validation-core.mjs` (`package.json`, `Cargo.toml`,
-     `go.mod`, `pyproject.toml`, `pytest.ini`, `setup.cfg`, `setup.py`, `tox.ini`, `GNUmakefile`,
-     `makefile`, `Makefile`) plus `pnpm-workspace.yaml`; the root lockfiles `pnpm-lock.yaml`,
-     `package-lock.json`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `uv.lock`; `conftest.py`
-     anywhere; `*.config.{js,mjs,cjs,ts}`, `tsconfig*.json`, `build.mjs`.
+   validator, classify `full`, and only while the second-full slot is unused and the rerun rule of
+   `full-suite-limits` admits it, its (a) reading the persisted budget state as the first-run record
+   and its (b) the Delta since `phase5Tree`.
 
    Before that second full run, record `secondFullUsed: true` in the wisdom file and, for delegated
    execution, retain the updated state with `retain-evidence` as `validation-budget-second-full`;

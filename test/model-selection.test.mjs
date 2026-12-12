@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -164,6 +165,104 @@ test('selects the standard Codex tier and emits provider-native spawn parameters
     harness: 'codex',
     site: 'apply-issues/issue-analysis',
   });
+});
+
+test('a select wave returns ordered standalone envelopes, including errors between successes', async (t) => {
+  const analysis = { harness: 'codex', site: 'apply-issues/issue-analysis' };
+  const wave = [
+    { ...analysis, site: 'unknown/site' },
+    analysis,
+    null,
+    { harness: 'codex', role: 'code-documenter', native: true },
+    { harness: 'claude', role: 'nodejs-reviewer', tier: 'standard', reason: 'Rejected move' },
+    { harness: 'claude', fallback: true, reason: 'Unnamed handoff' },
+    analysis,
+  ];
+  const expected = await Promise.all(
+    wave.map(async (entry) => (await cli(['select'], JSON.stringify(entry))).envelope),
+  );
+  assert.deepEqual(
+    expected.map((entry) => entry.ok),
+    [false, true, false, true, false, true, true],
+  );
+
+  const result = await cli(['select'], JSON.stringify({ wave }));
+  assert.deepEqual(result.envelope, {
+    ok: true,
+    operation: 'select',
+    data: { selections: expected },
+  });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, `${JSON.stringify(result.envelope)}\n`);
+  assert.equal(result.stderr, '');
+
+  const evidence = await syntheticRollout(t, [rolloutIdentity(SIMPLE_IDS), rolloutTurn()]);
+  const verification = await executeOperation(
+    'verify',
+    { ...SIMPLE_IDS, selection: result.envelope.data.selections[1].data, evidence },
+    CONTRACT_OPTIONS,
+  );
+  assert.equal(verification.data.status, 'verified');
+  assert.deepEqual(verification.data.observedTurnIds, ['turn-1']);
+});
+
+test('a select wave accepts only the wave field and bounds its entry count and stdin', async () => {
+  const input = { harness: 'codex', site: 'apply-issues/issue-analysis' };
+  const wave = [input, input];
+  for (const payload of [
+    { wave: null },
+    { wave: {} },
+    { wave: [] },
+    { wave: [input] },
+    { wave: Array(33).fill(input) },
+    { wave, harness: 'codex' },
+    { wave, operation: 'verify' },
+  ]) {
+    const result = await cli(['select'], JSON.stringify(payload));
+    assert.equal(result.exitCode, 2);
+    assert.equal(result.envelope.error.code, 'INVALID_INPUT');
+    assert.equal(result.envelope.data, undefined);
+  }
+  const result = await cli(['select'], JSON.stringify({ wave: Array(32).fill(input) }));
+  assert.equal(result.envelope.data.selections.length, 32);
+  assert.ok(result.envelope.data.selections.every((entry) => entry.ok));
+
+  const nested = await cli(['select'], JSON.stringify({ wave: [{ wave }, input] }));
+  assert.equal(nested.envelope.data.selections[0].error.code, 'INVALID_INPUT');
+  assert.equal(nested.envelope.data.selections[1].ok, true);
+
+  const tooLarge = await cli(
+    ['select'],
+    JSON.stringify({ wave: [input, { ...input, reason: 'x'.repeat(MAX_STDIN_BYTES) }] }),
+  );
+  assert.equal(tooLarge.exitCode, 2);
+  assert.match(tooLarge.envelope.error.message, /stdin exceeds/);
+});
+
+test('the wave contract batches ordinary spawns and preserves individual special selections', () => {
+  const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+  const contract = source('shared/model-selection.md').replace(/\s+/g, ' ');
+  assert.match(contract, /For an ordinary parallel wave, call `select` once/);
+  assert.match(
+    contract,
+    /A single spawn, a retry, a tier move, or a panel model uses an individual `select` call/,
+  );
+  assert.match(
+    contract,
+    /Use each verbatim for dispatch in the same turn, retain its selection for verification, and write no wave file/,
+  );
+  assert.match(source('tools/backlog-audit.md'), /For each member, call `model-selection select`/);
+
+  for (const [path, phase] of [
+    ['tools/refactor.md', 'Phase 2: Baseline'],
+    ['tools/refactor.md', 'Phase 5: Post-validation'],
+    ['tools/maintain.md', 'Phase 2: Baseline'],
+    ['shared/build-delegated-run.md', 'Phase 4: Tests'],
+    ['tools/fix.md', 'Phase 4: Verification'],
+  ]) {
+    const section = source(path).split(`### ${phase}\n`)[1]?.split('\n### ')[0];
+    assert.match(section ?? '', /batch(?:ed)? `select`/, `${path}, ${phase}`);
+  }
 });
 
 test('unmarked unnamed handoffs require an explicit reasoned standard fallback', async () => {
@@ -1180,6 +1279,30 @@ async function assertUnavailable(input, reason, extra = {}, options = T3_OPTIONS
   assert.deepEqual(envelope.data, { reason, ...extra });
   return envelope;
 }
+
+test('a portable select wave preserves native-spawn and T3 transport decisions independently', async () => {
+  const settings = { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' };
+  const wave = [
+    { harness: 'claude', ...settings },
+    transportRequest(settings),
+    transportRequest(settings, claudeProjection([])),
+    transportRequest(settings, codexProjection()),
+  ];
+  const singles = await Promise.all(
+    wave.map((input) => cli(['select'], JSON.stringify(input), T3_OPTIONS)),
+  );
+  assert.deepEqual(
+    singles.map((single) => single.exitCode),
+    [0, 0, 3, 0],
+  );
+
+  const { envelope, exitCode } = await cli(['select'], JSON.stringify({ wave }), T3_OPTIONS);
+  assert.equal(exitCode, 0);
+  assert.deepEqual(
+    envelope.data.selections,
+    singles.map((single) => single.envelope),
+  );
+});
 
 test('a transport selection targets the inherited instance with the pinned catalog ID and the tier effort', async () => {
   const input = transportRequest({

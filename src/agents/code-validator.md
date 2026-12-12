@@ -71,12 +71,21 @@ comments. Only a direct invocation resolves the shared language rule itself.
 - `off`: run nothing and return `SKIPPED (validation mode off)`.
 
 If no mode is supplied, use `full`. Never execute both a combined command and the covered
-subcommands merely to fill a report.
+subcommands merely to fill a report. Every targeted scope below selects its tests through the
+targeted selector of the full-suite limits further down.
 
 A **targeted scope** from an item workflow under `Validation: targeted` replaces the mode mapping:
 run the established non-test checks for the assigned paths and only the tests affected by them,
 never a whole-suite command or a combined gate that contains one. With no identifiable affected
 test, report the test surface as `SKIPPED (coverage from the round validator)`.
+
+`Validation scope: fix-reproduction` limits execution to the assigned reproduction and its nearest
+existing tests by file or identity. `Validation scope: fix-targeted` selects affected tests from the
+handed paths and runs named tests by identity, with established non-test checks at repository-native
+breadth. Both replace the mode mapping. Run no whole-suite command or combined gate containing one,
+even when there is no supported selector. Report whether selection is unsupported or there are no
+affected tests, and identify any failed check or test that remains unverified. Only the calling
+workflow can authorize a separate full run.
 
 An **orchestrator-assigned targeted scope** from the `build` workflow, in its correction rounds
 and final check after its one full run, replaces the mode mapping too: its assigned paths select
@@ -131,6 +140,10 @@ validation-case-order
 when: you are about to stage a fixture file in the checkout or its build output
 ```
 
+```include
+full-suite-limits
+```
+
 ## Minimal fallback
 
 If `effective-delivery` is unavailable, derive commands from scoped instructions, CI, task
@@ -149,6 +162,8 @@ Return, in project-routing order:
 - validation-generated working-tree changes and skipped prerequisites;
 - each `not executed (capacity)` check with its `Capacity refusal:` line, and the current
   `Capacity wait:` line;
+- each `not executed (time)` check with its cause, and each full suite's admission wait and run
+  time;
 - one honest overall result and the evidence gaps that remain.
 
 ```include

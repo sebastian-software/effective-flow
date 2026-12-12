@@ -38,7 +38,7 @@ Expose actionable overlap during approval while preserving the privacy of unpubl
 1. Read admitted open plans on the delivery target and verified open plan PR heads. Include local drafts only when already visible in the current planning checkout. Deduplicate by verified plan identity and prefer the confirmed source when copies agree. Distinguish conflicting copies and incomplete scans.
 2. Compute same-ID and same-capability intersections from validated deltas. Report identities, visible locations and affected IDs. Provide a bounded scan with a local-only or incomplete reason. Decline to claim global absence if sources are unavailable.
 3. Keep the overlap note outside the approval digest. Recheck a newly discovered overlap and route substantive intent or precondition changes through renewed approval. Keep package 8 checks authoritative even when the report cannot access the forge.
-4. Remove the tool from catalog, build, router, next-step recommendations and live guides. Replace any scripts or eval fixtures relying on it with the relevant local discovery or plan review expectation. Historical artifacts retain their references.
+4. Remove the tool from catalog, build, router, next-step recommendations and live guides. `overview` (PR #964, synchronized from `develop` with 1.90.0) stays in 2.0: recommendations and guides that named `open-plans` name `overview` instead, whose project mode shows the open-plan count and the best next step. Replace any scripts or eval fixtures relying on it with the relevant local discovery or plan review expectation. Historical artifacts retain their references.
 
 ### Dependencies and handoff
 
@@ -51,6 +51,7 @@ Expose actionable overlap during approval while preserving the privacy of unpubl
 - [ ] Published plans on two branches with a shared requirement are named alongside the approval view.
 - [ ] An unpublished plan in another checkout is invisible; an unavailable forge yields a stated limited scan. An advisory-only update keeps approval.
 - [ ] No shipped catalog, invocation, next-step recommendation or guide advertises open-plans.
+- [ ] `overview` remains exposed in every target and takes over the next-step slots that named open-plans.
 
 ## Validation plan
 

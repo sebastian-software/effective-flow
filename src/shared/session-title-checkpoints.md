@@ -1,6 +1,6 @@
 Only the main-session orchestrator titles the session. `version`, `setup`, `cleanup`, `open-plans`,
-`retro` and `focus` stay silent. Workers, sub-agent-delegated workflows, phase runners and runs
-under an unattended envelope never rename, the envelope being `Run state: non-interactive`.
+`overview`, `retro` and `focus` stay silent. Workers, sub-agent-delegated workflows, phase runners
+and runs under an unattended envelope never rename, the envelope being `Run state: non-interactive`.
 
 - **Subject:** what the run works on (plan, issue, PR, finding, review scope, change set); a queue
   tool's subject line names its current element. No subject, no call yet.

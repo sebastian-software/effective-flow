@@ -319,7 +319,7 @@ test('Phase 4 requires CI evidence for a quick-validated conflict commit', () =>
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );
@@ -344,7 +344,7 @@ test('Phase 4 pins detection and integrity to every marked commit', () => {
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );
@@ -432,9 +432,9 @@ test('Phase 4 scans for quick markers regardless of the ceiling, and a failed sc
   );
 });
 
-// Invariant: CI that has not reported on the pushed head yet is a wait, not a stop, for exactly the
-// helper's not-yet reasons: `missing` waits once inside the round and then stops naming that
-// reason, while `pending` starts a new Phase-2 round bounded by the check wait and
+// Invariant: condition 11 can wait only for the helper's not-yet reasons. At most one `missing`
+// wait and fresh Phase-4 evaluation belong to the same round. A still-missing result stops naming
+// that reason. A reported `pending` result starts a Phase-2 round bounded by the check wait and
 // `mergeGate.maxRounds`. Condition 11 never performs a Phase-3 return, so a returning condition
 // takes precedence and the round count stays bounded.
 test('a missing CI evidence reason waits in the round and a pending one starts a bounded Phase-2 round', () => {
@@ -443,7 +443,7 @@ test('a missing CI evidence reason waits in the round and a pending one starts a
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );
@@ -453,11 +453,15 @@ test('a missing CI evidence reason waits in the round and a pending one starts a
   );
   assert.match(
     condition,
-    /`missing` – the expected instances have not registered on this head yet, as right after the push – waits inside this round: run Phase 2 step 2's check wait once, counting the missing instances as pending on its `host-pr-watch` path, then evaluate Phase 4 again on a new batch\. Still `missing` then, the run stops naming that reason, not exhausted rounds\./,
+    /With any missing instance, spend at most one wait in this round and continue at Phase 4 per "Resume"\. A spent wait with any instance still missing stops with that reason\./,
   );
   assert.match(
     condition,
-    /`pending` is a still-pending check: it ends this evaluation and starts a new Phase-2 round, so step 2's check wait and `mergeGate\.maxRounds` bound it\./,
+    /On other hosts, a `missing` result waits inside this round: run Phase 2 step 2's check wait once, then evaluate Phase 4 again on a fresh batch\. Still `missing` then, stop naming that reason\./,
+  );
+  assert.match(
+    condition,
+    /when the result is `pending` with no missing instance to handle under the path above, end this evaluation and start a counted Phase 2 round\./,
   );
   const accounting = prose(
     slice(
@@ -469,11 +473,11 @@ test('a missing CI evidence reason waits in the round and a pending one starts a
   );
   assert.match(
     accounting,
-    /\*\*Condition 11 performs no return\.\*\* An unmet returning condition takes precedence over it: the return carries no condition-11 item, and the next Phase-4 evaluation decides condition 11 afresh\./,
+    /\*\*Condition 11 performs no Phase-3 return\.\*\* An unmet returning condition takes precedence over it: the return carries no condition-11 item, and the next Phase-4 evaluation decides condition 11 afresh\./,
   );
   assert.match(
     accounting,
-    /Its `missing` wait and the evaluation after it happen once per round and open no round; its `pending` result starts a Phase-2 round, counted like any other\./,
+    /Its `missing` wait and the evaluation after it happen once per round and open no round; the `pending` route below starts a counted Phase-2 round\./,
   );
 });
 
@@ -488,16 +492,11 @@ test('Phase 6 releases the presence marker before deleting the wisdom file', () 
     /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
   );
   const step1 = prose(
-    slice(
-      delegatedRun,
-      '1. Delete the wisdom file',
-      '2. Run the worktree-record exit self-check.',
-      'delegated run',
-    ),
+    slice(delegatedRun, '1. Delete the wisdom file', '2. Relay the slots', 'delegated run'),
   );
   assert.match(
     step1,
-    /Before that deletion, `release` the presence marker with the token the wisdom file holds, under the same exception\./,
+    /Before deleting wisdom, run `merge-gate run-record delete`.{0,125}and `release` the presence marker with its own token\./,
   );
 });
 
@@ -584,7 +583,7 @@ test('condition 11 covers a recorded conflict commit and a recorded review-fix h
     slice(
       delegatedRun,
       '11. where the wisdom file records a quick-validated',
-      '#### The set-aside confirmation',
+      '```lazy-include\nmerge-gate-set-aside-confirmation',
       'delegated run',
     ),
   );

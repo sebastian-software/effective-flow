@@ -18,7 +18,9 @@ import {
   assertNoIssueCloseStateOverride,
   assertPublishable,
   buildThreadReplyBody,
+  checksWaitCursor,
   checksWaitSettings,
+  checksWaitWindow,
   commentMarker,
   encodeRepositoryPath,
   expectedHeadSha,
@@ -577,7 +579,7 @@ export function buildGithubApprovalEvidencePagePlan(repository, number, connecti
   );
 }
 
-export function buildGithubCommandPlan(operation, input, repository) {
+export function buildGithubCommandPlan(operation, input, repository, checksWatchTimeoutMs) {
   const { owner, repository: repo } = repository;
   // Both provider CLIs address the same REST path shape, so this builder and the one in
   // `remote-tracker-forgejo-core.mjs` shape their endpoint identically.
@@ -913,6 +915,12 @@ export function buildGithubCommandPlan(operation, input, repository) {
       return buildGithubCommandPlan('pr-status-read', { number: prNumber(input) }, repository);
     case 'pr-checks-wait': {
       const wait = checksWaitSettings(payload);
+      let timeoutMs = checksWatchTimeoutMs ?? wait.timeoutMs;
+      if (checksWatchTimeoutMs === undefined && wait.sliceMs !== undefined) {
+        const window = checksWaitWindow(wait, Date.now());
+        checksWaitCursor(input, repository, wait, window.deadlineMs);
+        timeoutMs = window.timeoutMs;
+      }
       return mutationPlan(
         'gh',
         [
@@ -925,7 +933,7 @@ export function buildGithubCommandPlan(operation, input, repository) {
           String(wait.intervalSeconds),
         ],
         undefined,
-        { timeoutMs: wait.timeoutMs },
+        { timeoutMs },
       );
     }
     case 'pr-create':

@@ -175,6 +175,16 @@ const QUESTION_INVENTORY = Object.freeze(
         'obtain explicit user confirmation for that observation, and run `lock break` with the observed',
       ],
     ],
+    'shared/next-steps.md': [
+      [
+        'not-a-site: selects the terminal open-points recommendation without asking a question',
+        'If `plan` Phase 7 or a returned file-mode plan review requires clarification, select its',
+      ],
+      [
+        'not-a-site: describes when the terminal open-points recommendation applies',
+        'The `plan` open-points row applies whenever Phase 7 requires clarification, including after a',
+      ],
+    ],
     'shared/outcome-continuation.md': [
       [
         'not-a-site: continuing inside existing authority explicitly needs no redundant confirmation',
@@ -273,6 +283,10 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
     ],
     'shared/plan-publication.md': [
+      [
+        'not-a-site: the end-state gate reports why it withholds the publication offer',
+        'the count or review result that requires clarification.',
+      ],
       ['P-PUB', 'plan stays local as today. Ask nothing and report no publication line.'],
       ['P-PUB', 'no separate completion question is asked.'],
       ['P-PUB', 'reason: ask nothing, write nothing, and report it.'],
@@ -466,7 +480,10 @@ const QUESTION_INVENTORY = Object.freeze(
         'R-STA',
         'implemented, ask whether it should be reviewed retrospectively, reopened for a follow-up',
       ],
-      ['R-DEC', 'risk, or later implementation. Clarify the point in Phase 3.'],
+      [
+        'R-DEC',
+        'risk, or later implementation. Clarify it in Phase 3. In file mode, reopen a qualifying deferral',
+      ],
       ['R-DEC', '### Phase 3: Clarify decisions'],
       ['R-DEC', '5. If a harness ask format supports only three choice options, the'],
       ['R-RUL', '- Ask instead of guessing when a decision significantly affects the later'],
@@ -533,6 +550,10 @@ const QUESTION_INVENTORY = Object.freeze(
       ['P-DPR', 'ask the user whether the deep interactive plan review should be started now.'],
       ['P-DPR', '```ask'],
       ['P-DPR', 'header: Plan review'],
+      [
+        'not-a-site: reports the terminal open-points result without asking a question',
+        '- required clarification when step 5 selects the open-points row, omitting readiness and execution offers',
+      ],
       [
         'P-RUL',
         '- If the plan would not be reliable due to missing information, ask instead of guessing.',

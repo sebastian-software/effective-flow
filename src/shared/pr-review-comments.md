@@ -236,13 +236,12 @@ what supersedes a standing verdict, so neither tool restates that rule.
 
 ### Wait for pending checks
 
-Use the helper's `pr-checks-wait` operation (capability key `pullRequestChecksWait`). It blocks
-inside the provider watch or deterministic helper poller until the checks are complete or the supplied timeout elapses and returns
-the normalized check list, not deduplicated and without timestamps; a timeout is a normalized timeout result, not an error. It is a read
-operation and needs an explicit timeout so it cannot hang a run indefinitely.
+Use the checks form in `shared/waiting.md` with `pr-checks-wait` (capability `pullRequestChecksWait`)
+and an explicit overall timeout. The helper blocks inside the provider watch or bounded poller and
+returns the normalized check list, not deduplicated and without timestamps. A returned `resume: true`
+with its cursor is the only repetition within one wait. Never loop around the status read.
 
-Never rebuild this wait as a prompt-driven poll loop around the status read: that spends a model
-turn per interval for no additional information. On a timeout, or on `UNSUPPORTED_CAPABILITY`,
+On `timedOut: true`, an unconfirmed wait, or `UNSUPPORTED_CAPABILITY`,
 report the still-pending checks and ask the user instead – **once per run**, not once per repeated
 wait, so a consumer that waits again later reports the pending checks and asks nothing.
 

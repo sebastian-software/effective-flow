@@ -218,7 +218,7 @@ async function readMarker(context, target, sessionId, now) {
 
 // Whether the run's wisdom file exists: `present` for any entry at its name, `absent` only for
 // ENOENT, `unreadable` for every other failure.
-async function wisdomState(context, wisdom) {
+export async function wisdomState(context, wisdom) {
   try {
     await context.fs.lstat(wisdom);
     return 'present';

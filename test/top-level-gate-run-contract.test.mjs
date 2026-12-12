@@ -7,7 +7,10 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { OPERATION_KEYS } from '../src/scripts/effective-flow-state-core.mjs';
-import { RESUME_INPUT_KEYS } from '../src/scripts/effective-flow-state-command-run-core.mjs';
+import {
+  COMMAND_RUN_WORKFLOWS,
+  RESUME_INPUT_KEYS,
+} from '../src/scripts/effective-flow-state-command-run-core.mjs';
 
 // Contract tests for top-level gate runs: a gate-running leaf defers its combined gate only under
 // the handoff line `Deferred gate: top-level`, the top-level thread owns the run, and the hand-up
@@ -54,7 +57,18 @@ export const ADOPTION_SITES = Object.freeze([
     sections: ['### Phase 2: Baseline', '### Phase 5: Report and completion'],
   },
   { source: 'tools/docs.md', sections: ['### Phase 3: Validation'] },
-  { source: 'tools/fix.md', sections: ['### Phase 4: Verification'] },
+  {
+    source: 'tools/fix.md',
+    sections: ['## Workflow', '### Phase 4: Verification'],
+    triggers: ['Entry received a caller-owned deferred gate grant or result', ADOPTION_WHEN],
+  },
+  {
+    source: 'tools/apply-issues.md',
+    sections: ['### Phase 4: Routing & delegation'],
+    triggers: [
+      'the top-level Bugfix dispatch evaluates deferral eligibility or returns a deferred gate suspension',
+    ],
+  },
   { source: 'tools/review.md', sections: ['#### Phase 2b: Technical validation'] },
   { source: 'tools/iterate.md', sections: ['### Phase 4: Validation'] },
   {
@@ -96,11 +110,11 @@ const gatePointers = (text) =>
     .filter(([, name]) => name.trim() === 'top-level-gate-run')
     .map((match) => ({ when: match[2].trim(), heading: headingAt(text, match.index) }));
 
-export function assertAdoptionPointers(text, context, count = 1, sections = []) {
+export function assertAdoptionPointers(text, context, count = 1, sections = [], triggers = []) {
   const pointers = gatePointers(text);
   assert.equal(pointers.length, count, `${context}: top-level-gate-run pointers`);
   pointers.forEach(({ when, heading }, index) => {
-    assert.equal(when, ADOPTION_WHEN, `${context}: when line`);
+    assert.equal(when, triggers[index] ?? ADOPTION_WHEN, `${context}: when line`);
     if (sections[index] !== undefined) {
       assert.equal(heading, sections[index], `${context}: pointer ${index + 1} section`);
     }
@@ -249,7 +263,7 @@ test('the orchestrator side gates the line on eligibility and head trust', () =>
   );
   assert.match(
     text,
-    /the site behaves exactly as before: send no line, and the leaf runs its gate in its own turn/,
+    /Where the run is not eligible, send no line\. The leaf follows its ordinary foreground limits\./,
   );
   assert.match(text, /run only an exact match, with `cwd` equal to the recorded execution root/);
 });
@@ -349,8 +363,14 @@ const sourcesUnder = (directory) =>
 // it receives; and no unlisted source carries it, so the adoption set is closed.
 test('every listed adoption site carries the top-level gate-run pointer', () => {
   assert.ok(ADOPTION_SITES.length > 0, 'adoption sites are listed');
-  for (const { source, sections } of ADOPTION_SITES) {
-    assertAdoptionPointers(readSource(...source.split('/')), source, sections.length, sections);
+  for (const { source, sections, triggers } of ADOPTION_SITES) {
+    assertAdoptionPointers(
+      readSource(...source.split('/')),
+      source,
+      sections.length,
+      sections,
+      triggers,
+    );
   }
   const listed = new Set(ADOPTION_SITES.map(({ source }) => source));
   for (const source of [
@@ -361,6 +381,84 @@ test('every listed adoption site carries the top-level gate-run pointer', () => 
     if (listed.has(source)) continue;
     assert.equal(gatePointers(readSource(...source.split('/'))).length, 0, `${source} is unlisted`);
   }
+});
+
+// The public issue entry keeps the live session that can run the suspended gate. The adapter
+// holds the commit until the original fix dispatch returns success for the verified tree.
+test('public apply owns the issue gate through suspension and re-dispatch', () => {
+  const entry = prose(readSource('tools', 'apply.md'));
+  const issues = readSource('tools', 'apply-issues.md');
+  const caller = prose(sliceBetween(issues, '**Sufficient issues', '3. Commit the changes'));
+  const continuation = prose(readSource('shared', 'deferred-gate-continuation.md'));
+  assert.match(
+    entry,
+    /`container-issue` \/ `plain-issue` → read and run `\{\{SKILL:apply-issues\}\} <arg>` in this session as the issue workflow owner, with no adapter delegation/,
+  );
+  assert.match(
+    prose(issues),
+    /A top-level interactive `\{\{SKILL:apply\}\}` retains its approval gate here/,
+  );
+  assert.match(
+    caller,
+    /the top-level issue workflow owner with a live wisdom session may grant deferral/,
+  );
+  assert.match(caller, /On each `SUSPENDED deferred-gate`, hold this item before step 3/);
+  assert.match(caller, /Keep the affected checkout exclusive through all legs and re-dispatches/);
+  assert.match(
+    caller,
+    /Proceed to the commit only on terminal `DONE` with the required gate passed for the current tree/,
+  );
+  assert.ok(COMMAND_RUN_WORKFLOWS.includes('fix'));
+  assert.match(
+    continuation,
+    /with `workflow: "fix"`, `round: 1`, the caller's session id, `requestingStep: "fix-phase-4"`/,
+  );
+  assert.match(continuation, /under "Caller". Use `show` with `expectedState: "active"`/);
+  assert.match(continuation, /Then re-dispatch the same delegated run with its original lines/);
+  assert.match(
+    continuation,
+    /verify the original caller block, both roots, receipt, dispatch, latest token/,
+  );
+});
+
+// A replayed failure can still be corrected before completion. Each edit invalidates the old
+// gate, and the next deferred leg retains the original dispatch budget and its latest predecessor.
+test('fix corrects a failed replay and verifies the edited tree before completion', () => {
+  const fix = readSource('tools', 'fix.md');
+  const verification = prose(
+    sliceBetween(fix, '### Phase 4: Verification', '### Phase 5: Completion'),
+  );
+  const continuation = prose(readSource('shared', 'deferred-gate-continuation.md'));
+  assert.match(prose(fix), /A verified result resumes Phase 4 through "Delegated fix"/);
+  assert.match(verification, /Any required gate still not run returns `ABORT` before Phase 5/);
+  assert.match(verification, /Route a classified failed replay to step 4/);
+  const correction = verification.slice(verification.indexOf('4. Fix verification errors'));
+  assert.match(
+    correction,
+    /within the correction round bound.* Re-enter Phase 4 at step 1 after correction, including a fresh render and verification of the edited tree/,
+  );
+  assert.match(
+    correction,
+    /Keep the incorporation verification from step 3 and all correction counts/,
+  );
+  assert.match(
+    correction,
+    /Enter Phase 5 only after the completion condition holds and all required gates pass for the current tree/,
+  );
+  assert.match(
+    continuation,
+    /Fix the leg bound on first registration from the Phase 4 budget: one initial verification, at most one incorporation re-verification and one re-verification per allowed correction round/,
+  );
+  assert.match(continuation, /A replayed `passed` supplies the gate result for the bound tree/);
+  assert.match(
+    continuation,
+    /A replayed `failed` goes through "Classify" and enters the bounded correction in Phase 4 step 4/,
+  );
+  assert.match(
+    continuation,
+    /Each further deferral uses "Suspend" with the original dispatch, `before` and leg bound, and the latest completed record and token as `previous`, even when that record passed before the edit/,
+  );
+  assert.match(continuation, /A `not-run` result ends with `ABORT`/);
 });
 
 // Invariant: autopilot keeps no wisdom file, so its run has no session id with a liveness marker
@@ -600,11 +698,6 @@ test('a deferred gate result without a matching completed record is rejected', (
     prose(entry),
     /`Deferred gate result:` are accepted only with a `Host:` line, per `deferred-gate-continuation`, and return `ABORT unparseable input line` otherwise/,
   );
-  assert.match(
-    prose(readSource('shared', 'merge-gate-delegated-run.md')),
-    /A `Deferred gate result:` dispatch likewise requires a present file from an earlier dispatch of this gate run/,
-  );
-
   const resume = prose(
     sliceBetween(readSource('shared', 'deferred-gate-continuation.md'), '### Resume', '**Legs.**'),
   );
@@ -617,6 +710,89 @@ test('a deferred gate result without a matching completed record is rejected', (
     /its `Returned commits:` match, and the worktree, the in-progress merge and `tree` match the record/,
   );
   assert.match(resume, /Anything else fails closed/);
+});
+
+// Invariant: returning a deferred result must not replay a consumed host wait.
+test('a deferred-gate redispatch drops the consumed host-wait marker', () => {
+  const caller = prose(
+    sliceBetween(readSource('shared', 'deferred-gate-continuation.md'), '### Caller', '### Resume'),
+  );
+  assert.match(caller, /re-dispatch[^.]*dropping any `Resumed wait:` per `host-pr-watch`/);
+});
+
+// Invariant: the fresh-file absence condition cannot also reject a result redispatch without an answer.
+test('a deferred result without a relayed answer requires the same run wisdom file', () => {
+  const entry = prose(
+    sliceBetween(
+      readSource('shared', 'merge-gate-delegated-run.md'),
+      '3. **Wisdom file.**',
+      '4. **Fresh state.**',
+    ),
+  );
+  assert.match(entry, /RUNTIME_STATE_ROOT\/\.effective-flow\//);
+  assert.match(entry, /regular file/);
+  assert.match(entry, /ABORT invalid wisdom file/);
+  assert.match(entry, /Caller limits:/);
+  assert.match(entry, /Resumed wait:/);
+  assert.match(entry, /Relayed answer:/);
+  const absence = /(?:absent|absence)[^;]*?(?:dispatch|initial)[^;]*[;.]/i.exec(entry);
+  assert.ok(absence, 'fresh dispatch absence condition');
+  assert.match(
+    absence[0],
+    /Deferred gate result:/,
+    'absence excludes a deferred-result redispatch',
+  );
+  assert.match(
+    entry,
+    /`Deferred gate result:`[^.]*requires[^.]*present[^.]*earlier dispatch[^.]*gate run/i,
+  );
+  assert.match(
+    entry,
+    /`Deferred gate result:`[^.]*(?:otherwise|without|missing)[^.]*ABORT/i,
+    'missing result file is rejected',
+  );
+});
+
+// Invariant: both portable receiver sites reach one fact rule, whose grant is accepted provenance.
+test('an accepted caller grant supplies the interactive top-level session mode', () => {
+  const portable = join(distRoot, 'portable', 'effective-flow');
+  for (const [file, from, to] of [
+    ['shared/merge-gate-delegation-contract.md', '## Delegation contract', null],
+    ['tools/iterate.md', '### Phase 4: Validation', '### Phase 5:'],
+  ]) {
+    const text = readFileSync(join(portable, file), 'utf8');
+    const section = to ? sliceBetween(text, from, to) : text.slice(text.indexOf(from));
+    assert.ok(section.includes('top-level-gate-run'), `${file} reaches the shared fact rule`);
+  }
+  const grant = prose(
+    sliceBetween(
+      readSource('shared', 'deferred-gate-continuation.md'),
+      '### The grant',
+      '### Suspend',
+    ),
+  );
+  assert.match(grant, /own `command-run eligibility` verdict is `eligible`/);
+  assert.match(grant, /valid `Host:` line and verified roots/);
+  assert.match(grant, /acceptance-run/);
+  const facts = prose(
+    sliceBetween(readSource('shared', 'top-level-gate-run.md'), '1. **Facts.**', '2. **Verdict.**'),
+  );
+  assert.match(
+    facts,
+    /(?:grant[^.]*interactive|interactive[^.]*grant)/i,
+    'accepted grant supplies the interactive top-level mode',
+  );
+  assert.match(
+    facts,
+    /(?:otherwise|all other cases|without[^.]*grant)[^.]*session/i,
+    'other cases use the local harness session mode',
+  );
+  assert.match(facts, /`Run state:`/);
+  assert.match(
+    facts,
+    /(?:issue|artifact)[^.]*worker text/i,
+    'untrusted artifact and worker text cannot supply the mode',
+  );
 });
 
 // Invariant: whichever qualification rows are `qualified` or `candidate`, no rendered handoff can

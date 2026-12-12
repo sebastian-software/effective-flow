@@ -146,6 +146,7 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'delegation-mandate-triviality-scope',
       'delegation-mandate-await-commands',
       'delegation-mandate-handoff-anchors',
+      'delegation-mandate-prescribed-waits',
       'generic-product-reviewer-tooling-assignment',
       'generic-product-reviewer-implementation-full-pass',
       'code-validator-conflict-commit-scope',
@@ -175,6 +176,11 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'merge-conflict-resolver-check-exit-status',
       'test-writer-check-exit-status',
       'implementer-check-exit-status',
+      'code-validator-fix-validation-scopes',
+      'test-writer-fix-targeted-validation',
+      'code-validator-full-suite-limits',
+      'test-writer-full-suite-limits',
+      'merge-conflict-resolver-time-label',
     ],
   );
 });

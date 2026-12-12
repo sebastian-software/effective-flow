@@ -547,7 +547,15 @@ test('the record obligation survives every harness render of every host tool', (
       const where = `${name} (${harness})`;
       assert.ok(rendered.includes('.effective-flow/worktree-runs/'), `record path in ${where}`);
       assert.ok(rendered.includes(OBLIGATION_SENTENCE), `fixed sentence in ${where}`);
-      assert.ok(rendered.includes(OBLIGATION_TRIGGER), `self-check trigger in ${where}`);
+      if (name === 'merge-gate') {
+        assert.match(
+          rendered,
+          /On a final exit, run the worktree-record exit self-check before step 1\. On a retaining return, skip that self-check/,
+          `final-only self-check trigger in ${where}`,
+        );
+      } else {
+        assert.ok(rendered.includes(OBLIGATION_TRIGGER), `self-check trigger in ${where}`);
+      }
       sentences.add(
         rendered.match(/Every worktree this run created must end with [^;]+;[^.]+\./)[0],
       );

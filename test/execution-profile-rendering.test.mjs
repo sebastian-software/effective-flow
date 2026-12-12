@@ -538,7 +538,9 @@ test('the pilot fragments render their own build target and measure portable run
 // and the check-exit-status paragraph in the code validator, docs writer, e2e tester,
 // merge-conflict resolver, test writer and the five implementers (Fast sidecars included),
 // and the handoff-anchor clause of the mandate in every worker, and the worker-edit-path paragraph
-// in every worker with `Edit` or `Write` (in the merge-conflict resolver at its own position);
+// in every worker with `Edit` or `Write` (in the merge-conflict resolver at its own position),
+// and the full-suite limits in the code validator and test writer with the time label in the
+// code validator and merge-conflict resolver;
 // any other configuration change or body change fails; the one declared added worker has no
 // base sidecar and any other base-worker membership change fails.
 // The pinned stdout names each delta and exactly the workers showing it.
@@ -574,6 +576,7 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta delegation-mandate-triviality-scope: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
       'Expected delta delegation-mandate-await-commands: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
       'Expected delta delegation-mandate-handoff-anchors: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
+      'Expected delta delegation-mandate-prescribed-waits: effective-flow-code-documenter, effective-flow-code-validator, effective-flow-docs-writer, effective-flow-e2e-tester, effective-flow-frontend-reviewer, effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-generic-product-reviewer, effective-flow-marketing-writer, effective-flow-merge-conflict-resolver, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-nodejs-reviewer, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-rust-reviewer, effective-flow-test-writer, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
       'Expected delta generic-product-reviewer-tooling-assignment: effective-flow-generic-product-reviewer\n' +
       'Expected delta generic-product-reviewer-implementation-full-pass: effective-flow-generic-product-reviewer\n' +
       'Expected delta code-validator-conflict-commit-scope: effective-flow-code-validator\n' +
@@ -602,7 +605,12 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta e2e-tester-check-exit-status: effective-flow-e2e-tester\n' +
       'Expected delta merge-conflict-resolver-check-exit-status: effective-flow-merge-conflict-resolver\n' +
       'Expected delta test-writer-check-exit-status: effective-flow-test-writer\n' +
-      'Expected delta implementer-check-exit-status: effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n',
+      'Expected delta implementer-check-exit-status: effective-flow-generic-implementer, effective-flow-generic-implementer-fast, effective-flow-generic-product-implementer, effective-flow-generic-product-implementer-fast, effective-flow-nodejs-implementer, effective-flow-nodejs-implementer-fast, effective-flow-rust-implementer, effective-flow-rust-implementer-fast, effective-flow-ui-implementer, effective-flow-ui-implementer-fast\n' +
+      'Expected delta code-validator-fix-validation-scopes: effective-flow-code-validator\n' +
+      'Expected delta test-writer-fix-targeted-validation: effective-flow-test-writer\n' +
+      'Expected delta code-validator-full-suite-limits: effective-flow-code-validator\n' +
+      'Expected delta test-writer-full-suite-limits: effective-flow-test-writer\n' +
+      'Expected delta merge-conflict-resolver-time-label: effective-flow-merge-conflict-resolver\n',
   );
 });
 

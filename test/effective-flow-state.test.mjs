@@ -219,6 +219,11 @@ test('operations, locks and codes are frozen closed sets', () => {
       'presence list',
       'presence release',
       'presence prune',
+      'merge-gate run-record append',
+      'merge-gate run-record read',
+      'merge-gate run-record delete',
+      'merge-gate run-record prune',
+      'merge-gate render-report',
       'planning-claim key',
       'planning-claim acquire',
       'planning-claim release',
@@ -455,7 +460,7 @@ test('executeOperation returns an envelope for every malformed call', async () =
 // ---------------------------------------------------------------------------------------------
 // CLI argv and stdin
 
-// Invariant: an allowlisted two-token prefix can never be widened by an extra argument, and
+// Invariant: an allowlisted operation prefix can never be widened by an extra argument, and
 // `--help` never blocks on stdin: every other argv is rejected before stdin is read.
 test('CLI: every argv except the listed operations is rejected before stdin', async () => {
   for (const argv of [

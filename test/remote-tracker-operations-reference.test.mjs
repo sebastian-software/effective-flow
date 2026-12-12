@@ -212,6 +212,8 @@ const FIXTURES = {
   'pr-acceptance-verdicts': { number: 1, issues: [1] },
   'pr-merged-plan-evidence': { number: 1, issues: [1] },
   'pr-issue-references': { number: 1 },
+  'pr-round-snapshot': { number: 1, parts: ['pr-read'] },
+  'merge-gate-entry-snapshot': { number: 1, planDir: 'docs/plan', hiddenMode: true },
   'pr-comments-read': { number: 1 },
   'pr-reviews-read': { number: 1 },
   'pr-approval-evidence-read': { number: 1 },
@@ -501,9 +503,16 @@ async function positiveProblem(row, input, options) {
         ? null
         : `expected ok without runner, got ${failure}`;
     }
-    return envelope.ok === false &&
-      envelope.error?.code === 'COMMAND_FAILED' &&
-      /SENTINEL/.test(envelope.error.message) &&
+    // Both snapshot fixtures attempt a PR read and retain its failure in a part envelope.
+    const read =
+      row.operation === 'pr-round-snapshot'
+        ? envelope.data?.parts?.['pr-read']
+        : row.operation === 'merge-gate-entry-snapshot'
+          ? envelope.data?.pullRequest
+          : envelope;
+    return read?.ok === false &&
+      read.error?.code === 'COMMAND_FAILED' &&
+      /SENTINEL/.test(read.error.message) &&
       runnerCalls >= 1
       ? null
       : `expected the sentinel runner failure, got ${failure}`;
