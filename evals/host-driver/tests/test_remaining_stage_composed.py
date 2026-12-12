@@ -116,12 +116,15 @@ class ComposedRemainingStageContracts(unittest.TestCase):
             # A temporary capped diagnostic completed in W = 174.961 s from inner deadline start
             # (summary 174.409 s; load1 mean 18.64, peak 21.70). W + max(30, .5W), rounded up
             # to 10 s, gives a 270 s effective wait deadline; +30 s teardown gives 300 s inner.
-            # Unknown-start keeps 120 s: its further capped probe failed, so it needs separate evidence.
-            deadline = time.monotonic() + (120 if unknown else 300)
+            # Unknown-start calibration on base 124b104c (2026-12-12), parallel pnpm test, no busy loops:
+            # 11/11 diagnostics completed under a 600 s cap, worst W = 184.64 s from inner start
+            # (load1 mean 29.81, peak 40.47). The same rule gives 280 s effective wait, 310 s inner.
+            # Control run with these values: 5/5 passed, worst 216.97 s (load1 mean 30.10, peak 33.68).
+            deadline = time.monotonic() + (310 if unknown else 300)
             try:
                 result = LOCAL_RUN([str(python), '-B', '-c', script, str(Path(__file__).resolve().parent),
                                     str(root), str(int(unknown)), repr(deadline)], capture_output=True,
-                                   text=True, timeout=120 if unknown else 300)
+                                   text=True, timeout=310 if unknown else 300)
             except subprocess.TimeoutExpired as error:
                 for output, stream in ((error.stdout, sys.stdout), (error.stderr, sys.stderr)):
                     if isinstance(output, bytes):

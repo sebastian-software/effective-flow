@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
@@ -4928,6 +4939,132 @@ test('the release waits for the CI gate of the same commit instead of running th
   assert.match(source('scripts/await-ci-gate-core.mjs'), /'Format, test and build'/);
   const ciJobs = parseWorkflowYaml(source('.github/workflows/ci.yml')).get('jobs');
   assert.equal(ciJobs.get('build').get('name'), GATE_JOB_NAME);
+});
+
+test('a stale release run cannot create a release tag or deliver a mismatched build', () => {
+  // Invariant: a run for an older develop commit that waited on its CI gate while the release PR
+  // merged must not let Release Please (which acts on develop HEAD) tag a release whose dist was
+  // built from the older checkout. The scope step turns the release off for a commit whose
+  // manifest version is already tagged, and the verify step refuses to package a dist whose stamp
+  // differs from the created tag. Both `run:` bodies are executed under `bash -e` like Actions.
+  const releaseSteps = parseWorkflowYaml(source('.github/workflows/release.yml'))
+    .get('jobs')
+    .get('release')
+    .get('steps');
+  const names = releaseSteps.map((step) => step.get('name'));
+  const SCOPE = 'Check whether this commit may create the release';
+  const VERIFY = 'Verify the built version against the release';
+  ordered(names.join('\n'), SCOPE, 'Release Please', VERIFY, 'Package distribution');
+  const scope = releaseSteps.find((step) => step.get('name') === SCOPE);
+  const releasePlease = releaseSteps.find((step) => step.get('name') === 'Release Please');
+  const verify = releaseSteps.find((step) => step.get('name') === VERIFY);
+  assert.equal(scope.get('id'), 'release-scope');
+  for (const key of ['if', 'continue-on-error']) {
+    assert.equal(scope.has(key), false, `the scope step must not declare ${key}`);
+  }
+  assert.equal(
+    releasePlease.get('with').get('skip-github-release'),
+    '${{ steps.release-scope.outputs.skip_github_release }}',
+  );
+  assert.equal(verify.get('if'), "${{ steps.release.outputs.release_created == 'true' }}");
+  assert.equal(verify.get('env').get('TAG'), '${{ steps.release.outputs.tag_name }}');
+
+  const bash = (script, cwd, env) =>
+    spawnSync('bash', ['-e', '-c', script], {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', ...env },
+    });
+  const git = (cwd, ...args) => {
+    const done = spawnSync(
+      'git',
+      [
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1' },
+      },
+    );
+    assert.equal(done.status, 0, done.stderr);
+  };
+  const dirs = [];
+  const scratch = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-scope-'));
+    dirs.push(dir);
+    return dir;
+  };
+  // Runs the scope step in a throwaway repository whose manifest holds `manifest` and whose tags
+  // are `tags`; `extraCommit` adds a later commit that leaves the manifest alone.
+  const scopeRun = (manifest, tags, extraCommit = false) => {
+    const dir = scratch();
+    git(dir, 'init', '-q');
+    writeFileSync(join(dir, '.release-please-manifest.json'), manifest);
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'release');
+    for (const tag of tags) git(dir, 'tag', tag);
+    if (extraCommit) {
+      writeFileSync(join(dir, 'fix.txt'), 'fix');
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-q', '-m', 'fix');
+    }
+    const output = join(dir, 'github-output');
+    writeFileSync(output, '');
+    const done = bash(scope.get('run'), dir, { GITHUB_OUTPUT: output });
+    return { done, output: readFileSync(output, 'utf8') };
+  };
+  const manifest = (version) => JSON.stringify({ '.': version });
+  const tagged = ['effective-flow-v1.89.0', 'effective-flow-v1.90.0'];
+  try {
+    // The stale commit (manifest 1.89.0) predates the already tagged release.
+    let run = scopeRun(manifest('1.89.0'), tagged);
+    assert.equal(run.done.status, 0, run.done.stderr);
+    assert.match(run.output, /^skip_github_release=true$/m);
+    // The release commit carries a version no tag names yet; a fix commit on top keeps that.
+    for (const extra of [false, true]) {
+      run = scopeRun(manifest('1.90.0'), ['effective-flow-v1.89.0'], extra);
+      assert.equal(run.done.status, 0, run.done.stderr);
+      assert.match(run.output, /^skip_github_release=false$/m);
+      assert.doesNotMatch(run.output, /=true/);
+    }
+    // An unreadable manifest or a missing version fails the step and never writes `false`.
+    for (const broken of ['{not json', JSON.stringify({ other: '1.0.0' })]) {
+      run = scopeRun(broken, tagged);
+      assert.notEqual(run.done.status, 0, 'a broken manifest must fail the scope step');
+      assert.doesNotMatch(run.output, /skip_github_release=false/);
+    }
+
+    // The verify step compares the dist stamp with the tag, dots literal, 1.9.0 not 1.90.0.
+    const verifyRun = (stamped, tag) => {
+      const dir = scratch();
+      mkdirSync(join(dir, 'dist/portable/effective-flow'), { recursive: true });
+      writeFileSync(
+        join(dir, 'dist/portable/effective-flow/SKILL.md'),
+        `invoked via tools (version ${stamped} (abc1234)).\n`,
+      );
+      return bash(verify.get('run'), dir, { TAG: tag });
+    };
+    const ok = verifyRun('1.90.0', 'effective-flow-v1.90.0');
+    assert.equal(ok.status, 0, ok.stderr);
+    for (const [stamped, tag] of [
+      ['1.89.0', 'effective-flow-v1.90.0'],
+      ['1.9.0', 'effective-flow-v1.90.0'],
+      ['1.90.0', 'effective-flow-v1.9.0'],
+      ['1x90x0', 'effective-flow-v1.90.0'],
+    ]) {
+      const bad = verifyRun(stamped, tag);
+      assert.notEqual(bad.status, 0, `stamp ${stamped} must not verify against ${tag}`);
+    }
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('delivery stages the canonical Renovate config from the repository root', () => {
@@ -17250,8 +17387,13 @@ test('pr stops on a retired worktree.baseBranch row in step 1, not in the shared
   assert.match(step1, near('before any fetch or push', '\\{\\{SKILL:setup\\}\\}', 80));
   assert.match(
     step1,
-    near('`report` reports the retired row once', '`delivery\\.baseBranch` wins', 40),
-    'with both rows present the successor must win',
+    near('`report` reports the retired row once', 'the recorded value wins', 80),
+    'with both rows present the recorded value, never the retired row, must win',
+  );
+  assert.match(
+    step1,
+    /the recorded value wins: the Base branch argument when there is one, else `delivery\.baseBranch`\./,
+    'the successor wins over the retired row, and a Base branch argument wins over both',
   );
   assert.match(
     step1,
@@ -22792,8 +22934,8 @@ test('deliver selects the local merge from configuration alone and makes no forg
   );
   assert.equal(
     triggers.get('base-branch-resolution'),
-    '`delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, or a resume recomputes the completion path',
-    'the resolution rule loads only for the early merge-completion resolution and its resume recomputation',
+    '`delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, a Base branch argument is resolved, or a resume recomputes the completion path',
+    'the resolution rule loads only for the early merge-completion resolution, a Base branch argument resolution and its resume recomputation',
   );
   assert.doesNotMatch(
     deliver,
@@ -30601,7 +30743,7 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
   assert.notEqual(stopAt, -1, 'the T3 section must carry the "No-wake stop" paragraph');
   assert.ok(raw.indexOf('**Bot order**') < stopAt, 'the "No-wake stop" follows "Bot order"');
   assert.ok(stopAt < raw.indexOf('**Suspend.**'), 'the "No-wake stop" precedes "Suspend"');
-  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Suspend.**'));
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**No-wake switch.**'));
   assert.match(stop, /Before any suspension, first or resumed/, 'applies to every suspension');
   assert.match(
     stop,
@@ -30716,7 +30858,7 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
 // that aggregate is absent; without that policy evidence, the conservative fallback remains.
 test('host-pr-watch T3 permits a checks suspension for a missing required aggregate behind optional pending shards', () => {
   const raw = hostPrWatchT3Section();
-  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Suspend.**'));
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**No-wake switch.**'));
 
   assert.match(stop, /For case \(a\) only, read `pr-required-policy-read`/);
   for (const field of ['number', 'headSha', 'baseRef']) assert.ok(stop.includes('`' + field + '`'));
@@ -34945,7 +35087,7 @@ test('host-pr-watch probe placement fixes the wait transport once, and delegated
 // under `host-watch`, while Bounds and the round rules hold under both transports.
 test('host-pr-watch scopes the No-wake stop, the requiredness rules and the iterate wake gate to host-watch, and Bounds to both transports', () => {
   const text = hostPrWatchSource();
-  const stop = prose(boundedSlice(text, '**No-wake stop.**', '**Suspend.**'));
+  const stop = prose(boundedSlice(text, '**No-wake stop.**', '**No-wake switch.**'));
   assert.match(stop, /^No-wake stop\. It applies under `host-watch` only\./);
   assert.ok(
     stop.indexOf('`host-watch` only') < stop.indexOf('`pr-required-policy-read`'),
@@ -34981,15 +35123,120 @@ test('host-pr-watch scopes the No-wake stop, the requiredness rules and the iter
   assert.match(iterateWait, /Under `background-wake`, always re-suspend/);
 });
 
-// Invariant: a background wake is race-free and fail-closed: the suspending run snapshots after
-// its own fresh read and returns `Wake baseline:`, which Accept requires exactly under
-// `Wait transport: background-wake`; the timeout follows the wait kind; an untracked-check-only
+// Invariant: where the "No-wake stop" would end a host-watch run, an owning caller's dispatch
+// (`Wait transport: host-watch`) or a top-level inline run suspends instead on a background wake:
+// the wait record names `background-wake` while the run's transport stays `host-watch`, the
+// return carries `Wait reason: no-wake-switch` and `Wake baseline:`, the caller accepts that
+// reason only from a host-watch dispatch and starts the wake with the watch left on, a host-watch
+// wake during the unconsumed switched wait re-dispatches nothing, and a dispatch without the line
+// or a failed snapshot keeps the unchanged stop. Bounds hold under both transports.
+test('host-pr-watch No-wake switch suspends on a background wake for an owning host-watch caller and keeps the stop otherwise', () => {
+  const text = hostPrWatchSource();
+  const t3 = prose(hostPrWatchT3Section());
+  assert.match(
+    t3,
+    /Its sole `pr-wake-wait` call is the nonblocking `snapshotOnly: true` read, under `background-wake` and, where the "No-wake switch" can apply, wherever a no-wake case is possible/,
+  );
+  assert.match(t3, /Like every snapshot it never follows the deciding read/);
+
+  const raw = hostPrWatchT3Section();
+  const stopAt = raw.indexOf('**No-wake stop.**');
+  const overrideAt = raw.indexOf('For case (a) only, read `pr-required-policy-read`');
+  const switchAt = raw.indexOf('**No-wake switch.**');
+  const suspendAt = raw.indexOf('**Suspend.**');
+  assert.ok(
+    stopAt < overrideAt && overrideAt < switchAt && switchAt < suspendAt,
+    'the "No-wake switch" follows the case (a) policy override and precedes "Suspend"',
+  );
+  const sw = prose(boundedSlice(raw, '**No-wake switch.**', '**Suspend.**'));
+  assert.match(sw, /Where the "No-wake stop" would still apply after that policy read/);
+  assert.match(
+    sw,
+    /a dispatch with `Wait transport: host-watch`, or a top-level inline run, suspends instead per "Suspend" with transport `background-wake` in that wait's record/,
+  );
+  assert.match(
+    sw,
+    /returns, for either kind, `Wait reason: no-wake-switch` and `Wake baseline: <fingerprint>`/,
+  );
+  assert.match(
+    sw,
+    /The run's transport, its watch and its `Wait transport:` line stay `host-watch`/,
+  );
+  assert.match(sw, /A dispatch without that line, or a failed snapshot, keeps the "No-wake stop"/);
+
+  const background = prose(boundedSlice(text, '**Background wake.**', '**Unwatch.**'));
+  assert.match(background, /Under `background-wake`, and for a switched wait/);
+  const unwatch = prose(boundedSlice(text, '**Unwatch.**', '\n\n'));
+  assert.match(
+    unwatch,
+    /A switched wait's wake task stops the same way, while the watch stays on until the run's own unwatch/,
+  );
+  const suspend = prose(boundedSlice(raw, '**Suspend.**', '\n\n'));
+  assert.match(
+    suspend,
+    /`background-wake` for a switched wait, which every "under `background-wake`" rule of this paragraph and "Resume" reads/,
+  );
+  assert.match(background, /a failed snapshot call suspends nothing/);
+
+  const accept = prose(boundedSlice(text, '**Accept**', '**Watch.**'));
+  assert.match(
+    accept,
+    /exactly when the dispatch carried `Wait transport: background-wake`, or carried `host-watch` and the return names `Wait reason: no-wake-switch`/,
+  );
+  assert.match(
+    accept,
+    /for either kind, `no-wake-switch` only from a dispatch with `Wait transport: host-watch`/,
+  );
+  assert.match(
+    accept,
+    /the "No-wake stop" ends the run before one where no "No-wake switch" applies/,
+  );
+
+  const watch = prose(boundedSlice(text, '**Watch.**', '**Wakes and requests.**'));
+  assert.match(
+    watch,
+    /Under `host-watch`, except for an accepted `no-wake-switch`, a suspension calls nothing, because the probe's watch stays on/,
+  );
+  assert.match(
+    watch,
+    /for an accepted `no-wake-switch` with the watch left on, start the wake per "Background wake" from the returned `Wake baseline:`/,
+  );
+
+  const wakes = prose(boundedSlice(text, '**Wakes and requests.**', '**Re-dispatch**'));
+  assert.match(
+    wakes,
+    /While a switched wait is unconsumed, a host-watch wake re-dispatches nothing and counts toward no cap/,
+  );
+  const inline = prose(boundedSlice(text, '**Inline run.**', '### iterate: top-level wait'));
+  assert.match(inline, /where the "No-wake switch" can apply/);
+
+  const bounds = prose(boundedSlice(text, '**Bounds.**', '**Report-and-stop, run side.**'));
+  assert.match(bounds, /These bounds and the round rules hold under both transports/);
+
+  const mergeGate = prose(source(MERGE_GATE_PATH));
+  assert.match(
+    mergeGate,
+    /`SUSPENDED host-pr-watch`, only under `Host: t3-code`[^.]*under `Wait transport: background-wake` or with `Wait reason: no-wake-switch` a `Wake baseline:` line/,
+  );
+  const delegated = prose(
+    boundedSlice(mergeGateDelegatedRun(repositoryRoot), '1. **Input lines.**', '\n2. **Roots.**'),
+  );
+  assert.match(
+    delegated,
+    /`Wait transport: host-watch` marks an owning caller and alone permits the "No-wake switch" of `host-pr-watch`/,
+  );
+});
+
+// Invariant: a background wake is race-free and fail-closed: the snapshot precedes the deciding fresh read and the run returns `Wake baseline:`, which Accept
+// requires exactly under `Wait transport: background-wake` or with a `no-wake-switch` return from a
+// `host-watch` dispatch; the timeout follows the wait kind; an untracked-check-only
 // wake is neutral while tracked progress still resets the count; a non-matching completion is
 // ignored; the result file is consumed only through `pr-wake-result`, never read or deleted in
 // prose, and a missing or unparseable one takes report-and-stop; and every ending other
 // than a suspension stops the running wake task. The wait id and result path enter the wait record
 // before the command starts, so cleanup never prunes a live result; the command runs under the
-// host's maximum background timeout, above the helper's; a failed snapshot stops naming its code;
+// host's maximum background timeout, above the helper's; under `background-wake` a failed snapshot
+// stops naming its code, under `host-watch` it only rules out the "No-wake switch";
 // the merge-gate record keeps every check's status and conclusion, the evidence the neutral rule
 // compares; and a timeout wake is never neutral, so the unchanged-wake cap still ends the wait.
 test('host-pr-watch background-wake requires a Wake baseline, times out per kind, stays neutral only for untracked checks and fails closed', () => {
@@ -35015,7 +35262,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   );
   assert.match(
     background,
-    /A failed snapshot call suspends nothing: it takes the tool's report-and-stop path, for `merge-gate` "Report-and-stop, run side", naming the error code/,
+    /Under the `background-wake` transport, a failed snapshot call suspends nothing: it takes the tool's report-and-stop path, for `merge-gate` "Report-and-stop, run side", naming the error code; under `host-watch` it only rules out the switch/,
   );
   assert.match(background, /never parse the command's output/);
   assert.match(
@@ -35053,7 +35300,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   const accept = prose(boundedSlice(text, '**Accept**', '**Watch.**'));
   assert.match(
     accept,
-    /exactly when the dispatch carried `Wait transport: background-wake`, a well-formed `Wake baseline:` line/,
+    /a well-formed `Wake baseline:` line exactly when the dispatch carried `Wait transport: background-wake`/,
   );
   const watch = prose(boundedSlice(text, '**Watch.**', '**Wakes and requests.**'));
   assert.match(
@@ -35133,14 +35380,17 @@ test('a run on a plan file passes planBaseBranch to base-branch resolution', () 
   const integration = prose(source('src/shared/worktree-integration.md'));
   assert.match(
     integration,
-    /Resolve `delivery\.baseBranch` under "Base-branch resolution", with the run's plan file when it has one\./,
+    /Resolve `delivery\.baseBranch` under "Base-branch resolution", with the run's plan file when it has one and its accepted Base branch argument when it has one\./,
   );
   const resolution = prose(source('src/shared/base-branch-resolution.md'));
   assert.match(
     resolution,
     /A run on a plan file also passes `planBaseBranch`: plan-lint's `baseBranch` for that plan \(the Base branch header of `plan-contract`\), or `null`; a non-null `baseBranchError` stops the run\./,
   );
-  assert.match(resolution, /The helper prefers `planBaseBranch` over `configured`/);
+  assert.match(
+    resolution,
+    /The helper orders `argumentBaseBranch`, `planBaseBranch`, `configured` and the derived default/,
+  );
 });
 
 // Invariant: issue buddy never resolves a plan's Base branch header; it refuses to publish a plan
@@ -35150,5 +35400,289 @@ test('issue buddy refuses a plan whose Base branch header names another base', (
   assert.match(
     buddy,
     /A plan's Base branch header \(`plan-contract`\) must name this base: `publish` refuses another one with `BASE_BRANCH_MISMATCH`\./,
+  );
+});
+
+// Invariant: fix, deliver and pr each load the Base branch argument fragment only for a top-level
+// run's own invocation message, never from issue, plan, comment, pull-request or artifact text.
+test('base branch argument is loaded only from a top-level invocation message', () => {
+  for (const tool of ['fix', 'deliver', 'pr']) {
+    const text = source(`src/tools/${tool}.md`);
+    const block = /```lazy-include\nbase-branch-argument\nwhen: ([^\n]*)\n```/.exec(text);
+    assert.ok(block, `${tool} carries the base-branch-argument lazy-include`);
+    assert.match(block[1], /this is a top-level run and the user's own message invoking this tool/);
+    assert.match(block[1], /never in a delegated run/);
+    assert.match(block[1], /never from issue, plan, comment, pull-request/);
+    assert.match(block[1], /or artifact text/);
+  }
+});
+
+// Invariant: a delegated run ignores the Base branch line and no workflow forwards it; the line
+// has one exact shape, identical lines count once and differing lines stop the run.
+test('base branch argument line shape, delegation and duplicate rules', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(fragment, /A delegated run \(`delegated-orchestrator` or `transport-child`/);
+  assert.match(fragment, /ignores it, and no workflow forwards it/);
+  assert.match(fragment, /never sets the base/);
+  assert.match(
+    fragment,
+    /starts at column 0 outside a fenced block, carries no quote marker or bold markup/,
+  );
+  assert.match(
+    fragment,
+    /label `Base branch:` \(matched case-insensitively\), one space and the value up to the end of the line/,
+  );
+  assert.match(
+    fragment,
+    /Identical lines count once; differing lines stop the run, naming both values/,
+  );
+  assert.match(fragment, /Remove the counted line before parsing the rest of the invocation/);
+});
+
+// Invariant: a Base branch argument stops before any write on a local-arm outcome, an invalid
+// value or an unresolvable base, and never falls back to the configured base.
+test('base branch argument stops before any write and never falls back', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /Each of these stops before any branch, worktree, commit, push or forge write, naming the values, and never falls back to the configured base/,
+  );
+  assert.match(fragment, /the outcome `resolved` or `resolved-substituted`: the local arm/);
+  assert.match(fragment, /`unresolvable`, or any stop of `base-branch-fetch`/);
+  assert.match(
+    fragment,
+    /never takes the local merge: the argument resolves `fetch-required`, the pull-request path/,
+  );
+});
+
+// Invariant: only a full resolution passes argumentBaseBranch; a refresh of a recorded ref passes none.
+test('base-branch resolution passes argumentBaseBranch on full resolutions only', () => {
+  const resolution = prose(source('src/shared/base-branch-resolution.md'));
+  assert.match(
+    resolution,
+    /A full resolution in a run with a Base branch argument \(`base-branch-argument`\) also passes it as `argumentBaseBranch`, where a local-arm outcome stops the run; a refresh of an already recorded ref passes none/,
+  );
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /Every full resolution of the run's base passes the value as `argumentBaseBranch`; a refresh of an already recorded ref passes none/,
+  );
+});
+
+// Invariant: with the argument, fix treats it as pr intent, an explicit merge/branch directive
+// beside it is two simultaneous actions, and an `existing` harness branch takes the partial-diff path.
+test('fix treats a base branch argument as pr intent and routes existing branches to partial-diff', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /affirmative current-run `pr` intent in `worktree-integration`'s completion-intent classification/,
+  );
+  assert.match(
+    fragment,
+    /explicit affirmative `merge` or `branch` directive in the same invocation makes two simultaneous actions: that classification's ambiguity rule applies, and an unresolved answer stops before any write/,
+  );
+  assert.match(
+    fragment,
+    /An `existing` result of `harness-branch-reuse` follows that fragment's Base branch argument rule\./,
+  );
+  assert.doesNotMatch(fragment, /take "Partial-diff PR via worktree"/, 'the rule has one owner');
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(integration, /It is `pr` intent under `base-branch-argument`\./);
+  assert.match(integration, /abort before any\s+mutation if unresolved/);
+  const reuse = prose(source('src/shared/harness-branch-reuse.md'));
+  assert.match(
+    reuse,
+    /always take "Partial-diff PR via worktree" with a fresh delivery branch from the named base; never deliver the existing harness branch against it\./,
+  );
+});
+
+// Invariant: every route that hands over to pr after using the argument passes the typed pair
+// (resolved base ref and resolved local base branch); resume uses the recorded pair.
+test('base branch argument hands pr both recorded results on every route', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.doesNotMatch(fragment, /Handback hands `pr`/, 'worktree-integration handback owns it');
+  assert.match(
+    fragment,
+    /Step 6 and the committed-range route hand `pr` a complete committed handoff with both recorded results/,
+  );
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(
+    integration,
+    /pass both recorded results, the resolved base ref and the resolved local base branch/,
+  );
+  const deliver = prose(source('src/tools/deliver.md'));
+  assert.match(
+    deliver,
+    /With a Base branch argument, pass both recorded results in place of the base branch: the resolved base ref and the resolved local base branch, each named as such/,
+  );
+  const range = prose(source('src/shared/deliver-committed-range.md'));
+  assert.match(
+    range,
+    /With a Base branch argument, the call carries a committed handoff instead: head branch `branch`, verified head OID `headOid`, both recorded results named as such/,
+  );
+  const resume = prose(source('src/shared/deliver-partial-diff-resume.md'));
+  assert.match(
+    resume,
+    /with `resume\.baseRef`, `pr` gets the recorded pair, `resume\.baseRef` as the resolved base ref and `resume\.base\.branch` as the resolved local base branch/,
+  );
+});
+
+// Invariant: a resume stops when its Base branch line differs from the recorded one, or when a
+// line appears although none was recorded, naming both values; a recorded argument carries on.
+test('resume compares the Base branch argument with the recorded one', () => {
+  const resume = prose(source('src/shared/deliver-partial-diff-resume.md'));
+  assert.match(
+    resume,
+    /compare the chosen record's `resume-check` `baseArgument` with this invocation's Base branch argument: a different value, or a line when the result carries no `baseArgument`, stops the run before the adoption, naming both values/,
+  );
+  assert.match(
+    resume,
+    /A recorded `baseArgument` counts as the run's Base branch argument from here on, also when the invocation carries no line/,
+  );
+});
+
+// Invariant: shared fragments that tools outside fix, deliver and pr also load qualify the Base
+// branch argument, so a `Base branch:` line in PR, comment or issue text never becomes one there.
+test('shared fragments qualify the Base branch argument to the tools that accept it', () => {
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(
+    integration,
+    /A Base branch argument exists only when a `base-branch-argument` trigger of `fix`, `deliver` or `pr` accepted it; every other run has none, whatever its input text says\./,
+  );
+  assert.match(integration, /with the run's accepted Base branch argument when it has one\./);
+  assert.doesNotMatch(
+    integration,
+    /(?<!accepted )Base branch argument when it has one/,
+    'every resolution mention in worktree-integration names the accepted argument',
+  );
+  const resolution = prose(source('src/shared/base-branch-resolution.md'));
+  assert.match(
+    resolution,
+    /Only `fix`, `deliver` and `pr` accept that argument, through their `base-branch-argument` trigger; every other run has none, whatever its input text says\./,
+  );
+  const reuse = prose(source('src/shared/harness-branch-reuse.md'));
+  assert.match(
+    reuse,
+    /With a Base branch argument a `fix` trigger accepted \(`base-branch-argument`; no other run has one\)/,
+  );
+});
+
+// Invariant: with `worktree.enabled: false` an accepted Base branch argument still activates
+// delivery as an explicit PR request, so the argument is never silently dropped.
+test('a Base branch argument activates delivery when the worktree is disabled', () => {
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(
+    integration,
+    /off via config\. An accepted Base branch argument is an explicit PR request here, so it activates delivery and is never dropped\./,
+  );
+});
+
+// Invariant: a resumed deliver run whose record carries `baseArgument` loads the argument fragment
+// even without a line, because the recorded argument counts as the run's argument.
+test('deliver loads the Base branch argument fragment for a resume with a recorded argument', () => {
+  const deliver = source('src/tools/deliver.md');
+  const block = /```lazy-include\nbase-branch-argument\nwhen: ([^\n]*)\n```/.exec(deliver);
+  assert.ok(block, 'deliver carries the base-branch-argument lazy-include');
+  assert.match(block[1], /or a resumed record's `resume-check` carries `baseArgument`/);
+});
+
+// Invariant: the committed-range handoff with a Base branch argument keeps the explicit provider
+// and the literal no-evidence line, and its commit-only evidence is the range's OIDs plus the
+// clean-source re-check, never verification of commits deliver did not make.
+test('committed-range handoff with a Base branch argument claims no verification', () => {
+  const range = prose(source('src/shared/deliver-committed-range.md'));
+  assert.match(
+    range,
+    /as its commit-only evidence the range's OIDs plus the clean-source re-check above, never a claim that it verified session commits `deliver` did not make/,
+  );
+  assert.match(
+    range,
+    /It keeps the explicit provider and the literal `Verification evidence: none` line and still carries no `Next steps: suppressed`/,
+  );
+});
+
+// Invariant: every full base resolution of deliver passes the Base branch argument: step 1.1
+// always resolves with it, step 3.1 refreshes the base it resolves, and the committed-range route
+// derives its range base with it.
+test('deliver passes the Base branch argument at every full resolution site', () => {
+  assert.match(
+    prose(section(source('src/tools/deliver.md'), '### 1. Establish immutable source evidence')),
+    /No other completion value resolves the base here, except that a Base branch argument always resolves here, with its stops\./,
+  );
+  assert.match(
+    prose(section(source('src/tools/deliver.md'), '### 3. Create the isolated delivery branch')),
+    /Refresh the configured remote base, resolved with the Base branch argument when the run has one, and resolve its exact OID/,
+  );
+  const range = source('src/shared/deliver-committed-range.md');
+  assert.match(
+    prose(section(range, '### Range base')),
+    /apply the base-branch rule to the `delivery\.baseBranch` value step 1\.2 read, with the Base branch argument when the run has one/,
+  );
+});
+
+// Invariant: the partial-diff path resolves its fresh branch's base with the accepted argument.
+test('partial-diff step 1 resolves with the accepted Base branch argument', () => {
+  const integration = source('src/shared/worktree-integration.md');
+  assert.match(
+    prose(section(integration, '### Partial-diff PR via worktree')),
+    /1\. Resolve `delivery\.baseBranch` by that same rule, with the run's accepted Base branch argument when it has one\./,
+  );
+});
+
+// Invariant: a direct pr invocation records the argument in place of the configured value at step
+// 1, a retired row's report never claims the configured value wins over it, and step 4 passes it as
+// `argumentBaseBranch`.
+test('pr records the Base branch argument at step 1 and resolves with it at step 4', () => {
+  const pr = source('src/tools/pr.md');
+  const step1 = prose(
+    section(pr, '1. **Determine the execution root', '\n2. **Check preconditions'),
+  );
+  assert.match(
+    step1,
+    /A direct invocation with a Base branch argument records the argument instead, the same way\./,
+  );
+  assert.match(
+    step1,
+    /while the recorded value wins: the Base branch argument when there is one, else `delivery\.baseBranch`\./,
+  );
+  assert.doesNotMatch(step1, /while `delivery\.baseBranch` wins/);
+  const step4 = prose(section(pr, '4. **Resolve the base', '\n5. **Resolve the provider'));
+  assert.match(
+    step4,
+    /applies "Base-branch resolution" to what step 1 recorded, passing a recorded Base branch argument as `argumentBaseBranch`\./,
+  );
+});
+
+// Invariant: deliver step 4.6 records the argument and its resolved ref in the ledger, so a resume
+// can compare and hand over the recorded pair.
+test('deliver step 4.6 records baseArgument and baseRef', () => {
+  const step4 = prose(
+    section(source('src/tools/deliver.md'), '### 4. Transfer and validate the confirmed selection'),
+  );
+  assert.match(
+    step4,
+    /with a Base branch argument also `baseArgument`, its value, and `baseRef`, the resolved base ref\./,
+  );
+});
+
+// Invariant: the tool the user started reports the base the argument selected, with one fixed
+// line shape, in fix, deliver and pr (pr only on a direct invocation).
+test('fix, deliver and pr report the Base line of the Base branch argument', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /`Base: <resolved local base branch> \(from the Base branch argument\)`\. `pr` adds it only on a direct invocation\./,
+  );
+  assert.match(
+    prose(source('src/tools/fix.md')),
+    /and with a Base branch argument the `Base:` line of `base-branch-argument`/,
+  );
+  assert.match(
+    prose(section(source('src/tools/deliver.md'), '### 7. Report')),
+    /the `Base:` line of `base-branch-argument` with a Base branch argument/,
+  );
+  assert.match(
+    prose(source('src/tools/pr.md')),
+    /A direct invocation with a Base branch argument adds the `Base:` line of `base-branch-argument`\./,
   );
 });

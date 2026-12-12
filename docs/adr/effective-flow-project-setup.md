@@ -65,8 +65,10 @@ and the repository default is deliberate and permanent.
 `effective-flow/2.0-integration` branches from `origin/develop` and collects the Effective Flow 2.0
 work packages until one final pull request brings it to `develop`. A package plan names it in its
 `**Base branch:** origin/effective-flow/2.0-integration` header, which takes precedence over the
-`delivery.baseBranch` row above for that plan only; every other run still starts from and targets
-`develop`.
+`delivery.baseBranch` row above for that plan only. A `fix`, `deliver` or `pr` run without a plan
+names it with a `Base branch: origin/effective-flow/2.0-integration` line in the user's own
+invocation, which precedes the plan header; every other run without a Base branch argument still
+starts from and targets `develop`.
 
 - **Merge method.** Every change reaches the integration branch through a pull request with CI,
   merged by the maintainer; nothing is pushed to it directly, and it is never rebased or

@@ -48,6 +48,16 @@ export function pythonCaseBudgets(identity) {
     // Effective wait 270 s +30 s teardown = 300 s inner; Python +30 s, Node +30 s.
     case 'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_six_worker_recovery_preserves_original_closures_and_next_batch_gate':
       return { pythonTimeout: 330_000, nodeTimeout: 360_000 };
+    // Unknown-start calibration (base, load, W): same place. Effective wait 280 s
+    // +30 s teardown = 310 s inner; Python +30 s, Node +30 s.
+    case 'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_unknown_start_blocks_next_batch_without_refunding_admission':
+      return { pythonTimeout: 340_000, nodeTimeout: 370_000 };
+    case 'test_remaining_stage_worker.RemainingStageWorkerContracts.test_changed_prior_seal_or_future_batch_artifact_stops_next_batch':
+      // Calibration on base 124b104c (2026-12-12): parallel pnpm test, no busy loops;
+      // load1 mean 29.96, peak 32.21. 5/5 runs completed under a 900 s cap, worst
+      // W = 216.776 s. W + max(30 s, .5 * W), rounded up to 10 s: 330 s effective
+      // case deadline; +30 s teardown = Python 360 s; Node +30 s.
+      return { pythonTimeout: 360_000, nodeTimeout: 390_000 };
     case 'test_first_stage.FirstStageAuthentication.test_seal_native_findings_and_unknown_cleanup_block_the_next_submit':
       // Calibration on base cc3ea4d1 (2026-11-29): parallel pnpm test + 8 busy loops;
       // load1 mean 46.6, peak 51.0. The 150 s Python owner killed the baseline
@@ -136,6 +146,8 @@ function runPython(
       env: {
         ...process.env,
         PYTHONDONTWRITEBYTECODE: '1',
+        // Read only by case_budget_seconds() in evals/host-driver/tests/liveness_wait.py.
+        EFFECTIVE_FLOW_HOST_DRIVER_CASE_BUDGET_SECONDS: String(timeout / 1000),
         PYTHONPATH: [testsDirectory, driverDirectory, process.env.PYTHONPATH]
           .filter(Boolean)
           .join(delimiter),

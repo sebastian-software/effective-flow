@@ -302,7 +302,7 @@ to check that a stall is reported with the producers' liveness, not as a pass cr
 
 The composed child prints one stderr line prefixed `composed-phase-timing: ` with the cumulative
 elapsed seconds at the end of each phase (setup, starts, recovery, ready, context, closures,
-batchTwo, summary, teardown) and `headroomSeconds` to the 120 s (unknown start) or 300 s
+batchTwo, summary, teardown) and `headroomSeconds` to the 310 s (unknown start) or 300 s
 (recovery) inner timeout. The parent
 forwards that line on success; on failure it is part of the child's captured output. Use it to read
 phase timings and the remaining headroom under load.
@@ -361,7 +361,8 @@ case passed. The concurrent suite on the base revision also recorded unrelated t
   Python / Node ceilings. The test-only nested backstops rise with the inner limit.
 - Unknown start reached its 90 s shared wait cap before all six workers were ready. A
   temporary 330 s inner cap still hit the shared deadline waiting for overlapping startup
-  recovery claims. This result is censored and does not establish a new budget.
+  recovery claims. This result is censored and does not establish a new budget. The 2026-12-12
+  calibration for #904 replaced it with an uncensored measurement.
 - The lifecycle case completed a later single-case probe in 380.107 s at lower load. The
   timeout at 594 s remains censored.
 
@@ -382,9 +383,9 @@ and preserves the 360 s floor and overlay weighting.
 The longest publication marker was `paused-old-renamed` at 109.161 s; all publication markers
 remained below 80% of the existing 180 s budget. Markers using the default 60 s
 budget peaked at 0.705 s. Keep both marker budgets unchanged. This instrumented calibration
-probe does not count toward acceptance. Unknown-start calibration still needs an uncensored
-completion before a replacement budget can be derived; the composed case and acceptance remain
-outstanding.
+probe does not count toward acceptance. Unknown-start calibration was completed later, see
+[Host-Driver calibration for #904](#host-driver-calibration-for-904-2026-12-12); the 20-run
+acceptance remains outstanding.
 
 The bounded repeat ran from 23:29:06 to 23:51:12 MEZ on 2026-11-29. All 172 tests passed.
 The lifecycle case took 408.252 s. The 258 host samples had a `load1` mean of 15.60 and a
@@ -403,3 +404,107 @@ The required 20-run acceptance measurement remains outstanding. Record it in bat
    the log with the reason. Do not replace a discarded or censored run with an inferred pass.
 4. Continue until 20 qualifying runs have complete results, then report the batch totals and all
    failures. Until then, state acceptance as outstanding.
+
+## Host-Driver calibration for #904 (2026-12-12)
+
+Issue [#904](https://github.com/sebastian-software/effective-flow/issues/904) follows up #747.
+It records new limits for two cases that failed under the load of a parallel `pnpm test`:
+
+- **Unknown start:**
+  `test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_unknown_start_blocks_next_batch_without_refunding_admission`
+- **Prior seal:**
+  `test_remaining_stage_worker.RemainingStageWorkerContracts.test_changed_prior_seal_or_future_batch_artifact_stops_next_batch`
+
+### Setup
+
+Base revision 124b104c, in the project container (Node 24.22.2, Python 3.11.2, 12 logical
+CPUs). Each case ran by identity in a loop beside an unchanged `pnpm test` in the same container.
+No busy loops were used; other jobs on the host added load. `load1` was sampled every 5 s. The
+limits were raised only in a throwaway copy. All times are UTC.
+
+### Baseline
+
+The unchanged suite failed in both measurements with exactly two cases (8554 tests, 2 failures
+each):
+
+- Unknown start after 107.5 s and 91.6 s (inner limit 120 s, effective wait 90 s).
+- Prior seal after 146.4 s and 151.0 s (150 s Python budget, 120 s effective deadline).
+
+### Unknown start, first measurement
+
+Diagnostic 600 s cap with a 400 s progress window. 11 of 11 runs passed, 17:11:55 to 17:31. Run
+11 started after the parallel suite had ended.
+
+| Run | Start (UTC) | Wall (s) | load1 mean | load1 peak |
+| --- | ----------- | -------- | ---------- | ---------- |
+| 1   | 17:11:55    | 128.3    | 19.16      | 22.89      |
+| 2   | 17:14:03    | 128.7    | 22.83      | 25.50      |
+| 3   | 17:16:12    | 125.5    | 20.68      | 23.89      |
+| 4   | 17:18:18    | 132.2    | 22.50      | 26.51      |
+| 5   | 17:20:30    | 155.1    | 25.57      | 28.64      |
+| 6   | 17:23:05    | 139.8    | 25.68      | 30.22      |
+| 7   | 17:25:25    | 185.2    | 29.81      | 40.47      |
+| 8   | 17:28:30    | 81.0     | 25.77      | 34.99      |
+| 9   | 17:29:51    | 46.2     | 15.72      | 18.53      |
+| 10  | 17:30:37    | 38.4     | 10.41      | 12.37      |
+| 11  | 17:31:16    | 33.7     | 7.60       | 8.90       |
+
+The worst completion time W was 184.64 s from the inner start (run 7, load1 mean 29.81, peak
+40.47).
+
+### Alternating measurement
+
+Prior seal (a) and unknown start (b) alternated, 17:52:58 to 18:16:53. Case a ran with a 900 s
+diagnostic cap and passed 5 of 5. Case b ran with the final limits (310 / 330 / 340 / 250 s) and
+the unchanged 60 s progress window and passed 5 of 5. The parallel suite had ended by the end of
+run 10.
+
+| Run | Case | Start (UTC) | Test time (s) | load1 mean | load1 peak |
+| --- | ---- | ----------- | ------------- | ---------- | ---------- |
+| 1   | a    | 17:52:58    | 212.395       | 26.75      | 28.72      |
+| 2   | b    | 17:56:31    | 218.464       | 30.10      | 33.68      |
+| 3   | a    | 18:00:10    | 216.776       | 29.96      | 32.21      |
+| 4   | b    | 18:03:47    | 198.666       | 29.31      | 31.19      |
+| 5   | a    | 18:07:07    | 147.938       | 24.87      | 29.41      |
+| 6   | b    | 18:09:36    | 134.245       | 21.58      | 22.40      |
+| 7   | a    | 18:11:50    | 116.023       | 18.18      | 20.94      |
+| 8   | b    | 18:13:47    | 95.655        | 17.36      | 18.77      |
+| 9   | a    | 18:15:23    | 48.543        | 13.87      | 16.42      |
+| 10  | b    | 18:16:12    | 43.629        | 9.56       | 10.91      |
+
+The worst prior-seal time W was 216.776 s (load1 mean 29.96, peak 32.21).
+
+### Derived limits
+
+Rule: W + max(30 s, 0.5 W), rounded up to 10 s.
+
+| Case          | Effective limit               | Inner | Python | Node  |
+| ------------- | ----------------------------- | ----- | ------ | ----- |
+| Unknown start | 280 s effective wait          | 310 s | 340 s  | 370 s |
+| Prior seal    | 330 s effective case deadline | n/a   | 360 s  | 390 s |
+
+The nested backstops moved by 10 s. The runner now passes the Python budget as
+`EFFECTIVE_FLOW_HOST_DRIVER_CASE_BUDGET_SECONDS`, and the remaining-stage fixture deadline
+derives from it. A direct `unittest` call without the variable keeps the 150 s default.
+
+### Margin
+
+The worst control run of unknown start took 216.97 s from the inner start (load1 mean 30.10,
+peak 33.68), which is 77.5 % of the 280 s effective wait. That is below the 80 % near-budget
+threshold but close to it, and longer than the W the limit was derived from; applying the rule
+to it would give a 330 s effective wait. A heavier load than measured can still reach the limit.
+The prior-seal W is 65.7 % of its deadline.
+
+### Check on the changed tree
+
+On base 7d9f16f8 with the final limits, `pnpm test` passed (8584 tests, 0 failures, 811 s). Beside
+it, both cases ran alternately from 18:29:56 to 18:42:42, five runs each, and all passed. The nine
+runs during the suite had `load1` means between 10.00 and 14.93 (peak 15.61); the last run ended
+after the suite. The longest unknown-start run took 96.9 s and the longest prior-seal run 95.2 s.
+This load is about half that of the calibration, so it does not retest the margin above.
+
+### Status
+
+These runs are calibration, not acceptance. The 20-run acceptance is still outstanding with 0
+qualifying runs on this revision and is tracked in #904. The recording procedure at the end of
+the #747 section still applies.

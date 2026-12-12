@@ -1212,10 +1212,12 @@ not the model, finds the references: GitHub's own closing links when the pull re
 default branch, and otherwise the body's `Closes`, `Fixes` or `Resolves` keywords, because GitHub
 links nothing for another base. A keyword directly preceded by `not`, `don't`, `never` and similar is
 dropped. `Refs #N` and the `**Issue:**` header of a plan the pull request archived add non-closing
-references. Other repositories and bare numbers never count, at most five issues are observed, and a
-pull request from a fork or from an author without write permission yields none ("untrusted
-source"). A reference that turns out to be a pull request is reported as "pull request, not an
-issue" and not observed further, rather than as unobservable. An already-merged pull request with such a result can be re-entered in observer-only mode
+references. A same-line list such as `Refs #1, #2 and #3` counts entry by entry; in `Closes #1, #2`
+only `#1`, which the keyword precedes, is a closing reference, and `#2` is a non-closing one. Other
+repositories and bare numbers never count, at most five issues are observed, and a pull request
+from a fork or from an author without write permission yields none ("untrusted source"). A reference
+that turns out to be a pull request is reported as "pull request, not an issue" and not observed
+further, rather than as unobservable. An already-merged pull request with such a result can be re-entered in observer-only mode
 like a receipted one. The gate repeats the read after the merge; if the set of references changed in
 the meantime, the summary reports `changed` and nothing is observed. Every issue found this way is
 treated as non-closing for the closing guidance, and the offer names where it came from: "linked

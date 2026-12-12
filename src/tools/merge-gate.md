@@ -142,7 +142,8 @@ The delegated run returns exactly one of:
 - `BLOCKED-USER <question-id>`, followed by `Round: <n>`, `State digest: <hex>`, the gate's evidence
   and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED host-pr-watch`, only under `Host: t3-code`, followed by `Kind: <checks|bot>`,
-  `Round: <n>`, under `Wait transport: background-wake` a `Wake baseline:` line, the pending checks
+  `Round: <n>`, under `Wait transport: background-wake` or with `Wait reason: no-wake-switch` a
+  `Wake baseline:` line, the pending checks
   or bots and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
   `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
