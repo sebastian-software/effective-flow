@@ -354,7 +354,7 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'label-list': 'labelList',
   'label-create': 'labelCreate',
   'issue-read': 'issueRead',
-  'issue-state-wait': 'issueRead',
+  'issue-state-wait': 'issueStateWait',
   'issue-comments-read': 'issueCommentsRead',
   'issue-list': 'issueList',
   'issue-create': 'issueCreate',
@@ -2830,6 +2830,7 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
         repositoryForgeLanguageRead: true,
         issues: true,
         issueRead: true,
+        issueStateWait: true,
         issueCommentsRead: true,
         issueList: true,
         issueCreate: true,
@@ -3000,6 +3001,8 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       repositoryForgeLanguageRead: teaApiTransport,
       issues,
       issueRead: issues,
+      // A raw-API issue read on the same transport, so the wait sees `pull_request`.
+      issueStateWait: teaApiTransport,
       issueCommentsRead: issues && issueComments,
       issueList: issues,
       issueCreate,
@@ -3156,7 +3159,9 @@ function normalizeIssue(item, repository, metadata = {}) {
   // the entire result set rather than the pull requests in it. The sibling filters that drop pull
   // requests out of an issue listing are truthiness-based for the same reason.
   if (item.pull_request) {
-    fail('INVALID_PAYLOAD', 'provider returned a pull request where an issue was required');
+    fail('INVALID_PAYLOAD', 'provider returned a pull request where an issue was required', {
+      reason: 'pull-request',
+    });
   }
   return {
     number: requireNumber(item.number ?? item.index, 'provider issue number'),
@@ -9848,6 +9853,9 @@ async function executePrMergedPlanEvidence(input, repository, runner, probe) {
 // rest, and every other cut, are named in `truncated`. `digest` is the SHA-256 of the returned
 // items' `[issue, relationship, source]` triples, so a body edit that keeps the reference set keeps
 // the digest; it is `null` for an untrusted pull request.
+//
+// A body-derived item is a number, not a verified issue: it may turn out to be a pull request,
+// which the merge gate's `issue-state-wait` read rejects with `details.reason: 'pull-request'`.
 
 export const PR_ISSUE_REFERENCE_BOUNDS = Object.freeze({ items: 5 });
 export const PR_ISSUE_REFERENCE_SOURCES = Object.freeze([

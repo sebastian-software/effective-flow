@@ -745,7 +745,8 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    confirmed merge, validates the pull request's lifecycle receipt, read through the tracker
    helper's `pr-read` rather than from a copied body, and gives tracker automation one fixed
    30-second grace period. It reports each linked issue as terminal, open, timed out, or
-   unobservable. For every issue still open or timed out it then assesses – without asking –
+   unobservable; a referenced item that is actually a pull request is reported as "pull request,
+   not an issue" and skipped. For every issue still open or timed out it then assesses – without asking –
    whether the merged pull request completes it, recording `complete`, `incomplete`, or
    `undetermined`. Only a `complete` verdict, and only in an interactive run, produces an **offer**:
    one question covering every eligible issue, which on your confirmation

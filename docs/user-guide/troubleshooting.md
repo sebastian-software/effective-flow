@@ -32,8 +32,8 @@ run, so you find out before implementation instead of at the delivery point.
 
 The Forgejo merge-gate operations do **not** raise that floor. They ride on `tea api`, which landed
 in v0.12.0, and the flag they need on top of it (`--include`) is probed rather than versioned: a
-`tea` without it reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read` and
-`issue-close` as
+`tea` without it reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read`,
+`issue-close` and `issue-state-wait` as
 `UNSUPPORTED_CAPABILITY` instead of failing the version check, so `tea` 0.14.2 stays the minimum for
 every run. Comment creation (`issue-comment` and `pr-comment`) uses the same status-aware API
 transport and requires all three flags: `--method`, `--data`, and `--include`. If any is missing,

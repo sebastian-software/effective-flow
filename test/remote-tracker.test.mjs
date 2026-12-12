@@ -1221,6 +1221,7 @@ test('normalizeIssue rejects a pull request by truthiness, not by key presence',
   });
   assert.equal(pull.ok, false);
   assert.equal(pull.error.code, 'INVALID_PAYLOAD');
+  assert.equal(pull.error.details.reason, 'pull-request');
 });
 
 test('a truncated Forgejo issue listing fails closed instead of reporting a prefix', async () => {
@@ -12361,9 +12362,46 @@ test('issue-state-wait rejects a GitHub pull request before sleeping or reconcil
   );
   assert.equal(envelope.ok, false);
   assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
-  assert.match(envelope.error.message, /pull request where an issue was required/);
+  assert.equal(envelope.error.details.reason, 'pull-request');
   assert.equal(runner.calls.length, 1);
   assert.equal(sleeps, 0);
+});
+
+test('issue-state-wait rejects a Forgejo pull request before sleeping or reconciling', async () => {
+  let sleeps = 0;
+  const runner = fakeRunner([
+    teaApiResult(200, forgejoRawIssue('open', { pull_request: { merged: false } })),
+  ]);
+  const envelope = await executeOperation(
+    'issue-state-wait',
+    { repository: forgejoRepository, number: 17 },
+    {
+      runner,
+      skipProbe: true,
+      sleeper: async () => {
+        sleeps += 1;
+      },
+    },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  assert.equal(envelope.error.details.reason, 'pull-request');
+  assert.equal(runner.calls.length, 1);
+  assert.equal(sleeps, 0);
+});
+
+test('issue-state-wait reads a Forgejo issue whose pull_request is null as an issue', async () => {
+  const runner = fakeRunner([teaApiResult(200, forgejoRawIssue('closed'))]);
+  const envelope = await executeOperation(
+    'issue-state-wait',
+    { repository: forgejoRepository, number: 17 },
+    { runner, skipProbe: true, sleeper: async () => {} },
+  );
+  assert.equal(envelope.ok, true);
+  assert.equal(envelope.data.result.issue.number, 17);
+  assert.equal(envelope.data.result.issue.state, 'closed');
+  assert.equal(envelope.data.result.outcome, 'terminal');
+  assert.equal(runner.calls.length, 1);
 });
 
 test('receipt append preserves body bytes and adds only the required line separator', () => {
@@ -12430,19 +12468,21 @@ function githubIssueResult(state) {
   };
 }
 
-function forgejoIssueResult(state) {
+function forgejoRawIssue(state, overrides = {}) {
   return {
-    status: 0,
-    stdout: JSON.stringify({
-      index: 17,
-      title: 'Lifecycle',
-      description: '',
-      state,
-      labels: [],
-      url: 'https://code.example.test/team/flow/issues/17',
-    }),
-    stderr: '',
+    number: 17,
+    title: 'Lifecycle',
+    body: '',
+    state,
+    labels: [],
+    html_url: 'https://code.example.test/team/flow/issues/17',
+    pull_request: null,
+    ...overrides,
   };
+}
+
+function forgejoIssueResult(state) {
+  return teaApiResult(200, forgejoRawIssue(state));
 }
 
 test('issue-state-wait builds provider-specific single-issue read plans', () => {
@@ -12454,11 +12494,12 @@ test('issue-state-wait builds provider-specific single-issue read plans', () => 
 
   const forgejo = buildCommandPlan('issue-state-wait', { number: 17 }, forgejoRepository);
   assert.equal(forgejo.executable, 'tea');
-  assert.deepEqual(forgejo.args.slice(0, 2), ['issues', '17']);
-  assert.equal(
-    forgejo.args.at(forgejo.args.indexOf('--fields') + 1),
-    'index,title,state,body,labels,url',
-  );
+  assert.equal(forgejo.args[0], 'api');
+  assert.match(forgejo.args[1], /(^|\/)issues\/17$/);
+  assert.ok(forgejo.args.includes('--include'));
+  assert.equal(forgejo.args.at(forgejo.args.indexOf('--login') + 1), 'work');
+  assert.equal(forgejo.args.at(forgejo.args.indexOf('--repo') + 1), 'team/flow');
+  assert.equal(forgejo.args.includes('--fields'), false);
   assert.equal(forgejo.timeoutMs, ISSUE_STATE_READ_TIMEOUT_MS);
 
   assert.equal(
@@ -12566,7 +12607,39 @@ test('issue-state-wait rejects timing overrides and malformed or unknown provide
     assert.equal(envelope.ok, false);
     assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
     assert.match(envelope.error.message, /unsupported issue lifecycle state/);
+    assert.notEqual(envelope.error.details?.reason, 'pull-request');
   }
+});
+
+test('issue-state-wait gates on the issueStateWait capability', async () => {
+  const unsupported = await probeProvider(
+    forgejoRepository,
+    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+  );
+  assert.equal(unsupported.capabilities.issueStateWait, false);
+
+  const runner = fakeRunner([]);
+  const envelope = await executeOperation(
+    'issue-state-wait',
+    { repository: forgejoRepository, number: 17, probe: unsupported },
+    { runner, skipProbe: true, sleeper: async () => {} },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(envelope.error.details.capability, 'issueStateWait');
+  assert.equal(runner.calls.length, 0);
+
+  const supported = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  assert.equal(supported.capabilities.issueStateWait, true);
+
+  const github = await probeProvider(
+    githubRepository,
+    fakeRunner([
+      { status: 0, stdout: 'gh version 2.70.0\n', stderr: '' },
+      { status: 0, stdout: '', stderr: '' },
+    ]),
+  );
+  assert.equal(github.capabilities.issueStateWait, true);
 });
 
 // --- issue-close ------------------------------------------------------------
