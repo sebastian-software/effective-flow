@@ -269,3 +269,5 @@ surface, settings and questions) is recorded in
 the only relationship between the threads. A T3 thread type that is linked to its parent yet may
 watch, or an origin field on `t3_thread_launch`, would be a host feature request and is out of scope
 here.
+
+<!-- base-argument smoke: deliver -->
