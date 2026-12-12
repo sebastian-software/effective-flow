@@ -10,9 +10,9 @@
 // listing, `cleanup`, and the lifecycle-record scan of `build-run-core.mjs`). Only the state helper
 // reads or writes it, through the runtime-state guard; no operation takes ledger content as input.
 //
-// Schema version 1, exact keys at every level (one optional top-level key), compact JSON of at
-// most LEDGER_MAX_BYTES. `ledger init` checks that bound against the worst case
-// (`worstCaseLedgerBytes`: every group committed with a 64-hex OID), so no `ledger append` can grow a ledger past what `readLedger` reads:
+// Schema version 1, exact keys at every level (optional top-level keys only from
+// LEDGER_OPTIONAL_KEYS), compact JSON of at most LEDGER_MAX_BYTES. `ledger init` checks that bound
+// against the worst case (`worstCaseLedgerBytes`: every group committed with a 64-hex OID), so no `ledger append` can grow a ledger past what `readLedger` reads:
 //
 //   schemaVersion  1
 //   recordId, creationOid, worktreePath, branch   copied from the lifecycle record
@@ -29,10 +29,16 @@
 //                  `oid` Git stores for them at that path (`hash-object --path`, no `-w`), or
 //                  `kind` `tombstone` with `mode`, `digest` and `oid` null
 //   commits        [{group, oid}]: one entry per committed group, in group order
-//   completion     optional, the single optional key: `pr` | `local-merge`, how `deliver`
-//                  completes the delivery; a ledger without it counts as `pr`
-//                  (`ledgerCompletion`). A helper that predates the key refuses a ledger that
-//                  carries it (`keys`), so its resume and ledger route fail closed there.
+//   completion     optional: `pr` | `local-merge`, how `deliver` completes the delivery; a ledger
+//                  without it counts as `pr` (`ledgerCompletion`). A helper that predates the key
+//                  refuses a ledger that carries it (`keys`), so its resume and ledger route fail
+//                  closed there.
+//   baseArgument   optional, only together with `baseRef`: the user's `Base branch:` argument
+//                  (`origin/<branch>`, `baseBranchValueValid`), recorded when the run used it, so
+//                  a resumed invocation can be compared with it
+//   baseRef        optional, only together with `baseArgument`: the resolved base ref
+//                  `origin/<base.branch>`, so a resume derives nothing. A helper that predates
+//                  either key refuses a ledger that carries it (`keys`), which fails closed.
 //
 // Everything but `commits` is immutable after `ledger init`; `ledger append` only adds one entry
 // to `commits`. The ledger holds no file content, credential or session token.
@@ -70,6 +76,7 @@ import {
 import { LEDGER_MAX_BYTES, StateError, fail } from './effective-flow-state-core.mjs';
 import { isObject, readBoundedFile } from './runtime-file-primitives.mjs';
 import { VISIBILITY_VALUES } from './remote-tracker-shared-core.mjs';
+import { baseBranchValueValid } from './plan-lint-core.mjs';
 
 export { LEDGER_MAX_BYTES };
 export const LEDGER_SCHEMA_VERSION = 1;
@@ -90,14 +97,15 @@ export const LEDGER_KEYS = Object.freeze([
   'groups',
   'commits',
 ]);
-// The single optional top-level key, written after `commits` when `ledger init` received it.
-export const LEDGER_OPTIONAL_KEYS = Object.freeze(['completion']);
+// The optional top-level keys, written after `commits` in this order when `ledger init` received
+// them; `baseArgument` and `baseRef` only together (`baseArgumentProblem`).
+export const LEDGER_OPTIONAL_KEYS = Object.freeze(['completion', 'baseArgument', 'baseRef']);
 // The completion paths a ledger records, and the one a ledger without `completion` counts as.
 export const LEDGER_COMPLETIONS = Object.freeze(['pr', 'local-merge']);
 export const DEFAULT_LEDGER_COMPLETION = 'pr';
-// The keys `ledger append` never changes: everything but `commits`, the optional `completion`
-// included. The resume adoption compares them (`sameImmutablePart`) to prove the ledger's immutable
-// part unchanged since its proof before it appends a recovered commit.
+// The keys `ledger append` never changes: everything but `commits`, the optional keys included.
+// The resume adoption compares them (`sameImmutablePart`) to prove the ledger's immutable part
+// unchanged since its proof before it appends a recovered commit.
 export const LEDGER_IMMUTABLE_KEYS = Object.freeze([
   ...LEDGER_KEYS.filter((key) => key !== 'commits'),
   ...LEDGER_OPTIONAL_KEYS,
@@ -237,20 +245,45 @@ function endpointProblem(endpoint) {
   return null;
 }
 
+// Why the pair of a used `Base branch:` argument is not recordable for the local base branch
+// `baseBranch`; null when it is. Both values are absent (undefined) or both present: `baseArgument`
+// an `origin/<branch>` value (`baseBranchValueValid`), `baseRef` exactly `origin/<baseBranch>`, the
+// base ref `base-branch-fetch` resolves for that branch, and equal to `baseArgument`: an argument
+// only ever resolves on the fetch arm, whose ref is the argument itself, so a differing pair is a
+// caller error. Returns `base-argument` for a missing or invalid argument and `base-ref` for a
+// missing, invalid or inconsistent ref.
+export function baseArgumentProblem(baseArgument, baseRef, baseBranch) {
+  if (baseArgument === undefined && baseRef === undefined) return null;
+  if (baseArgument === undefined || !baseBranchValueValid(baseArgument)) return 'base-argument';
+  if (
+    baseRef === undefined ||
+    !baseBranchValueValid(baseRef) ||
+    baseRef !== `origin/${baseBranch}` ||
+    baseRef !== baseArgument
+  ) {
+    return 'base-ref';
+  }
+  return null;
+}
+
 // Why `value` is not a version 1 ledger bound to `binding` ({recordId, creationOid, worktreePath,
 // branch, receiptDigest} of the lifecycle record); null when it is. A ledger is never repaired.
 export function ledgerProblem(value, binding) {
-  const hasCompletion = isObject(value) && Object.hasOwn(value, 'completion');
-  if (!exactKeys(value, hasCompletion ? [...LEDGER_KEYS, ...LEDGER_OPTIONAL_KEYS] : LEDGER_KEYS)) {
-    return 'keys';
-  }
+  const optional = isObject(value)
+    ? LEDGER_OPTIONAL_KEYS.filter((key) => Object.hasOwn(value, key))
+    : [];
+  if (!exactKeys(value, [...LEDGER_KEYS, ...optional])) return 'keys';
   if (value.schemaVersion !== LEDGER_SCHEMA_VERSION) return 'schema-version';
-  if (hasCompletion && !LEDGER_COMPLETIONS.includes(value.completion)) return 'completion';
+  if (optional.includes('completion') && !LEDGER_COMPLETIONS.includes(value.completion)) {
+    return 'completion';
+  }
   for (const key of ['recordId', 'creationOid', 'worktreePath', 'branch', 'receiptDigest']) {
     if (value[key] !== binding[key]) return `binding-${key}`;
   }
   if (!exactKeys(value.base, LEDGER_BASE_KEYS)) return 'base';
   if (!isPlainText(value.base.branch, 255) || value.base.oid !== value.creationOid) return 'base';
+  const argumentProblem = baseArgumentProblem(value.baseArgument, value.baseRef, value.base.branch);
+  if (argumentProblem) return argumentProblem;
   if (!VISIBILITY_VALUES.includes(value.visibility)) return 'visibility';
   if (
     !exactKeys(value.language, LEDGER_LANGUAGE_KEYS) ||
@@ -307,7 +340,7 @@ export function ledgerCompletion(ledger) {
   return ledger?.completion ?? DEFAULT_LEDGER_COMPLETION;
 }
 
-// The ledger with its keys in the written order, from its parts; `completion` only when given.
+// The ledger with its keys in the written order, from its parts; each optional key only when given.
 export function makeLedger({
   binding,
   base,
@@ -317,6 +350,8 @@ export function makeLedger({
   groups,
   commits = [],
   completion,
+  baseArgument,
+  baseRef,
 }) {
   const ledger = {
     schemaVersion: LEDGER_SCHEMA_VERSION,
@@ -333,6 +368,8 @@ export function makeLedger({
     commits: commits.map((commit) => ({ group: commit.group, oid: commit.oid })),
   };
   if (completion !== undefined) ledger.completion = completion;
+  if (baseArgument !== undefined) ledger.baseArgument = baseArgument;
+  if (baseRef !== undefined) ledger.baseRef = baseRef;
   return ledger;
 }
 

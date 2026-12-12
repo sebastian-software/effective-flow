@@ -17172,8 +17172,13 @@ test('pr stops on a retired worktree.baseBranch row in step 1, not in the shared
   assert.match(step1, near('before any fetch or push', '\\{\\{SKILL:setup\\}\\}', 80));
   assert.match(
     step1,
-    near('`report` reports the retired row once', '`delivery\\.baseBranch` wins', 40),
-    'with both rows present the successor must win',
+    near('`report` reports the retired row once', 'the recorded value wins', 80),
+    'with both rows present the recorded value, never the retired row, must win',
+  );
+  assert.match(
+    step1,
+    /the recorded value wins: the Base branch argument when there is one, else `delivery\.baseBranch`\./,
+    'the successor wins over the retired row, and a Base branch argument wins over both',
   );
   assert.match(
     step1,
@@ -22714,8 +22719,8 @@ test('deliver selects the local merge from configuration alone and makes no forg
   );
   assert.equal(
     triggers.get('base-branch-resolution'),
-    '`delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, or a resume recomputes the completion path',
-    'the resolution rule loads only for the early merge-completion resolution and its resume recomputation',
+    '`delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, a Base branch argument is resolved, or a resume recomputes the completion path',
+    'the resolution rule loads only for the early merge-completion resolution, a Base branch argument resolution and its resume recomputation',
   );
   assert.doesNotMatch(
     deliver,
@@ -35055,14 +35060,17 @@ test('a run on a plan file passes planBaseBranch to base-branch resolution', () 
   const integration = prose(source('src/shared/worktree-integration.md'));
   assert.match(
     integration,
-    /Resolve `delivery\.baseBranch` under "Base-branch resolution", with the run's plan file when it has one\./,
+    /Resolve `delivery\.baseBranch` under "Base-branch resolution", with the run's plan file when it has one and its accepted Base branch argument when it has one\./,
   );
   const resolution = prose(source('src/shared/base-branch-resolution.md'));
   assert.match(
     resolution,
     /A run on a plan file also passes `planBaseBranch`: plan-lint's `baseBranch` for that plan \(the Base branch header of `plan-contract`\), or `null`; a non-null `baseBranchError` stops the run\./,
   );
-  assert.match(resolution, /The helper prefers `planBaseBranch` over `configured`/);
+  assert.match(
+    resolution,
+    /The helper orders `argumentBaseBranch`, `planBaseBranch`, `configured` and the derived default/,
+  );
 });
 
 // Invariant: issue buddy never resolves a plan's Base branch header; it refuses to publish a plan
@@ -35072,5 +35080,289 @@ test('issue buddy refuses a plan whose Base branch header names another base', (
   assert.match(
     buddy,
     /A plan's Base branch header \(`plan-contract`\) must name this base: `publish` refuses another one with `BASE_BRANCH_MISMATCH`\./,
+  );
+});
+
+// Invariant: fix, deliver and pr each load the Base branch argument fragment only for a top-level
+// run's own invocation message, never from issue, plan, comment, pull-request or artifact text.
+test('base branch argument is loaded only from a top-level invocation message', () => {
+  for (const tool of ['fix', 'deliver', 'pr']) {
+    const text = source(`src/tools/${tool}.md`);
+    const block = /```lazy-include\nbase-branch-argument\nwhen: ([^\n]*)\n```/.exec(text);
+    assert.ok(block, `${tool} carries the base-branch-argument lazy-include`);
+    assert.match(block[1], /this is a top-level run and the user's own message invoking this tool/);
+    assert.match(block[1], /never in a delegated run/);
+    assert.match(block[1], /never from issue, plan, comment, pull-request/);
+    assert.match(block[1], /or artifact text/);
+  }
+});
+
+// Invariant: a delegated run ignores the Base branch line and no workflow forwards it; the line
+// has one exact shape, identical lines count once and differing lines stop the run.
+test('base branch argument line shape, delegation and duplicate rules', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(fragment, /A delegated run \(`delegated-orchestrator` or `transport-child`/);
+  assert.match(fragment, /ignores it, and no workflow forwards it/);
+  assert.match(fragment, /never sets the base/);
+  assert.match(
+    fragment,
+    /starts at column 0 outside a fenced block, carries no quote marker or bold markup/,
+  );
+  assert.match(
+    fragment,
+    /label `Base branch:` \(matched case-insensitively\), one space and the value up to the end of the line/,
+  );
+  assert.match(
+    fragment,
+    /Identical lines count once; differing lines stop the run, naming both values/,
+  );
+  assert.match(fragment, /Remove the counted line before parsing the rest of the invocation/);
+});
+
+// Invariant: a Base branch argument stops before any write on a local-arm outcome, an invalid
+// value or an unresolvable base, and never falls back to the configured base.
+test('base branch argument stops before any write and never falls back', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /Each of these stops before any branch, worktree, commit, push or forge write, naming the values, and never falls back to the configured base/,
+  );
+  assert.match(fragment, /the outcome `resolved` or `resolved-substituted`: the local arm/);
+  assert.match(fragment, /`unresolvable`, or any stop of `base-branch-fetch`/);
+  assert.match(
+    fragment,
+    /never takes the local merge: the argument resolves `fetch-required`, the pull-request path/,
+  );
+});
+
+// Invariant: only a full resolution passes argumentBaseBranch; a refresh of a recorded ref passes none.
+test('base-branch resolution passes argumentBaseBranch on full resolutions only', () => {
+  const resolution = prose(source('src/shared/base-branch-resolution.md'));
+  assert.match(
+    resolution,
+    /A full resolution in a run with a Base branch argument \(`base-branch-argument`\) also passes it as `argumentBaseBranch`, where a local-arm outcome stops the run; a refresh of an already recorded ref passes none/,
+  );
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /Every full resolution of the run's base passes the value as `argumentBaseBranch`; a refresh of an already recorded ref passes none/,
+  );
+});
+
+// Invariant: with the argument, fix treats it as pr intent, an explicit merge/branch directive
+// beside it is two simultaneous actions, and an `existing` harness branch takes the partial-diff path.
+test('fix treats a base branch argument as pr intent and routes existing branches to partial-diff', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /affirmative current-run `pr` intent in `worktree-integration`'s completion-intent classification/,
+  );
+  assert.match(
+    fragment,
+    /explicit affirmative `merge` or `branch` directive in the same invocation makes two simultaneous actions: that classification's ambiguity rule applies, and an unresolved answer stops before any write/,
+  );
+  assert.match(
+    fragment,
+    /An `existing` result of `harness-branch-reuse` follows that fragment's Base branch argument rule\./,
+  );
+  assert.doesNotMatch(fragment, /take "Partial-diff PR via worktree"/, 'the rule has one owner');
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(integration, /It is `pr` intent under `base-branch-argument`\./);
+  assert.match(integration, /abort before any\s+mutation if unresolved/);
+  const reuse = prose(source('src/shared/harness-branch-reuse.md'));
+  assert.match(
+    reuse,
+    /always take "Partial-diff PR via worktree" with a fresh delivery branch from the named base; never deliver the existing harness branch against it\./,
+  );
+});
+
+// Invariant: every route that hands over to pr after using the argument passes the typed pair
+// (resolved base ref and resolved local base branch); resume uses the recorded pair.
+test('base branch argument hands pr both recorded results on every route', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.doesNotMatch(fragment, /Handback hands `pr`/, 'worktree-integration handback owns it');
+  assert.match(
+    fragment,
+    /Step 6 and the committed-range route hand `pr` a complete committed handoff with both recorded results/,
+  );
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(
+    integration,
+    /pass both recorded results, the resolved base ref and the resolved local base branch/,
+  );
+  const deliver = prose(source('src/tools/deliver.md'));
+  assert.match(
+    deliver,
+    /With a Base branch argument, pass both recorded results in place of the base branch: the resolved base ref and the resolved local base branch, each named as such/,
+  );
+  const range = prose(source('src/shared/deliver-committed-range.md'));
+  assert.match(
+    range,
+    /With a Base branch argument, the call carries a committed handoff instead: head branch `branch`, verified head OID `headOid`, both recorded results named as such/,
+  );
+  const resume = prose(source('src/shared/deliver-partial-diff-resume.md'));
+  assert.match(
+    resume,
+    /with `resume\.baseRef`, `pr` gets the recorded pair, `resume\.baseRef` as the resolved base ref and `resume\.base\.branch` as the resolved local base branch/,
+  );
+});
+
+// Invariant: a resume stops when its Base branch line differs from the recorded one, or when a
+// line appears although none was recorded, naming both values; a recorded argument carries on.
+test('resume compares the Base branch argument with the recorded one', () => {
+  const resume = prose(source('src/shared/deliver-partial-diff-resume.md'));
+  assert.match(
+    resume,
+    /compare the chosen record's `resume-check` `baseArgument` with this invocation's Base branch argument: a different value, or a line when the result carries no `baseArgument`, stops the run before the adoption, naming both values/,
+  );
+  assert.match(
+    resume,
+    /A recorded `baseArgument` counts as the run's Base branch argument from here on, also when the invocation carries no line/,
+  );
+});
+
+// Invariant: shared fragments that tools outside fix, deliver and pr also load qualify the Base
+// branch argument, so a `Base branch:` line in PR, comment or issue text never becomes one there.
+test('shared fragments qualify the Base branch argument to the tools that accept it', () => {
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(
+    integration,
+    /A Base branch argument exists only when a `base-branch-argument` trigger of `fix`, `deliver` or `pr` accepted it; every other run has none, whatever its input text says\./,
+  );
+  assert.match(integration, /with the run's accepted Base branch argument when it has one\./);
+  assert.doesNotMatch(
+    integration,
+    /(?<!accepted )Base branch argument when it has one/,
+    'every resolution mention in worktree-integration names the accepted argument',
+  );
+  const resolution = prose(source('src/shared/base-branch-resolution.md'));
+  assert.match(
+    resolution,
+    /Only `fix`, `deliver` and `pr` accept that argument, through their `base-branch-argument` trigger; every other run has none, whatever its input text says\./,
+  );
+  const reuse = prose(source('src/shared/harness-branch-reuse.md'));
+  assert.match(
+    reuse,
+    /With a Base branch argument a `fix` trigger accepted \(`base-branch-argument`; no other run has one\)/,
+  );
+});
+
+// Invariant: with `worktree.enabled: false` an accepted Base branch argument still activates
+// delivery as an explicit PR request, so the argument is never silently dropped.
+test('a Base branch argument activates delivery when the worktree is disabled', () => {
+  const integration = prose(source('src/shared/worktree-integration.md'));
+  assert.match(
+    integration,
+    /off via config\. An accepted Base branch argument is an explicit PR request here, so it activates delivery and is never dropped\./,
+  );
+});
+
+// Invariant: a resumed deliver run whose record carries `baseArgument` loads the argument fragment
+// even without a line, because the recorded argument counts as the run's argument.
+test('deliver loads the Base branch argument fragment for a resume with a recorded argument', () => {
+  const deliver = source('src/tools/deliver.md');
+  const block = /```lazy-include\nbase-branch-argument\nwhen: ([^\n]*)\n```/.exec(deliver);
+  assert.ok(block, 'deliver carries the base-branch-argument lazy-include');
+  assert.match(block[1], /or a resumed record's `resume-check` carries `baseArgument`/);
+});
+
+// Invariant: the committed-range handoff with a Base branch argument keeps the explicit provider
+// and the literal no-evidence line, and its commit-only evidence is the range's OIDs plus the
+// clean-source re-check, never verification of commits deliver did not make.
+test('committed-range handoff with a Base branch argument claims no verification', () => {
+  const range = prose(source('src/shared/deliver-committed-range.md'));
+  assert.match(
+    range,
+    /as its commit-only evidence the range's OIDs plus the clean-source re-check above, never a claim that it verified session commits `deliver` did not make/,
+  );
+  assert.match(
+    range,
+    /It keeps the explicit provider and the literal `Verification evidence: none` line and still carries no `Next steps: suppressed`/,
+  );
+});
+
+// Invariant: every full base resolution of deliver passes the Base branch argument: step 1.1
+// always resolves with it, step 3.1 refreshes the base it resolves, and the committed-range route
+// derives its range base with it.
+test('deliver passes the Base branch argument at every full resolution site', () => {
+  assert.match(
+    prose(section(source('src/tools/deliver.md'), '### 1. Establish immutable source evidence')),
+    /No other completion value resolves the base here, except that a Base branch argument always resolves here, with its stops\./,
+  );
+  assert.match(
+    prose(section(source('src/tools/deliver.md'), '### 3. Create the isolated delivery branch')),
+    /Refresh the configured remote base, resolved with the Base branch argument when the run has one, and resolve its exact OID/,
+  );
+  const range = source('src/shared/deliver-committed-range.md');
+  assert.match(
+    prose(section(range, '### Range base')),
+    /apply the base-branch rule to the `delivery\.baseBranch` value step 1\.2 read, with the Base branch argument when the run has one/,
+  );
+});
+
+// Invariant: the partial-diff path resolves its fresh branch's base with the accepted argument.
+test('partial-diff step 1 resolves with the accepted Base branch argument', () => {
+  const integration = source('src/shared/worktree-integration.md');
+  assert.match(
+    prose(section(integration, '### Partial-diff PR via worktree')),
+    /1\. Resolve `delivery\.baseBranch` by that same rule, with the run's accepted Base branch argument when it has one\./,
+  );
+});
+
+// Invariant: a direct pr invocation records the argument in place of the configured value at step
+// 1, a retired row's report never claims the configured value wins over it, and step 4 passes it as
+// `argumentBaseBranch`.
+test('pr records the Base branch argument at step 1 and resolves with it at step 4', () => {
+  const pr = source('src/tools/pr.md');
+  const step1 = prose(
+    section(pr, '1. **Determine the execution root', '\n2. **Check preconditions'),
+  );
+  assert.match(
+    step1,
+    /A direct invocation with a Base branch argument records the argument instead, the same way\./,
+  );
+  assert.match(
+    step1,
+    /while the recorded value wins: the Base branch argument when there is one, else `delivery\.baseBranch`\./,
+  );
+  assert.doesNotMatch(step1, /while `delivery\.baseBranch` wins/);
+  const step4 = prose(section(pr, '4. **Resolve the base', '\n5. **Resolve the provider'));
+  assert.match(
+    step4,
+    /applies "Base-branch resolution" to what step 1 recorded, passing a recorded Base branch argument as `argumentBaseBranch`\./,
+  );
+});
+
+// Invariant: deliver step 4.6 records the argument and its resolved ref in the ledger, so a resume
+// can compare and hand over the recorded pair.
+test('deliver step 4.6 records baseArgument and baseRef', () => {
+  const step4 = prose(
+    section(source('src/tools/deliver.md'), '### 4. Transfer and validate the confirmed selection'),
+  );
+  assert.match(
+    step4,
+    /with a Base branch argument also `baseArgument`, its value, and `baseRef`, the resolved base ref\./,
+  );
+});
+
+// Invariant: the tool the user started reports the base the argument selected, with one fixed
+// line shape, in fix, deliver and pr (pr only on a direct invocation).
+test('fix, deliver and pr report the Base line of the Base branch argument', () => {
+  const fragment = prose(source('src/shared/base-branch-argument.md'));
+  assert.match(
+    fragment,
+    /`Base: <resolved local base branch> \(from the Base branch argument\)`\. `pr` adds it only on a direct invocation\./,
+  );
+  assert.match(
+    prose(source('src/tools/fix.md')),
+    /and with a Base branch argument the `Base:` line of `base-branch-argument`/,
+  );
+  assert.match(
+    prose(section(source('src/tools/deliver.md'), '### 7. Report')),
+    /the `Base:` line of `base-branch-argument` with a Base branch argument/,
+  );
+  assert.match(
+    prose(source('src/tools/pr.md')),
+    /A direct invocation with a Base branch argument adds the `Base:` line of `base-branch-argument`\./,
   );
 });
