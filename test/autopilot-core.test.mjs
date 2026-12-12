@@ -4274,8 +4274,18 @@ function verifiedAt(commit, { digest = APPROVED_DIGEST, ...extra } = {}) {
   };
 }
 
-function gate(root, runId, gateName, decision, extra = {}) {
-  return op('intent-gate', { cwd: root, runId, gate: gateName, decision, ...extra });
+// One gate call whose own `plan-approval verify` read returns `decision`. `calls` collects the
+// payloads the helper built for that read.
+function gate(root, runId, gateName, decision, extra = {}, calls = []) {
+  const verifyApproval = async (payload) => {
+    calls.push(payload);
+    return { ok: true, operation: 'verify', data: decision };
+  };
+  return executeOperation(
+    'intent-gate',
+    { cwd: root, runId, gate: gateName, planDir: 'docs/plan', file: PR_PLAN_PATH, ...extra },
+    deps({ verifyApproval }),
+  );
 }
 
 // A plan pull request run past an approved entry gate; returns its run id.
@@ -4474,7 +4484,12 @@ test('an approved entry gate records the digest that run-check returns and the a
       headOid: creationOid,
     },
   );
-  assert.deepEqual(entry.data, { result: 'continue', gate: 'entry', digest: APPROVED_DIGEST });
+  assert.deepEqual(entry.data, {
+    result: 'continue',
+    gate: 'entry',
+    digest: APPROVED_DIGEST,
+    sourceDetail: 'raw-timestamps',
+  });
   assert.deepEqual((await op('run-check', { cwd: root, runId })).data.intentApproval, {
     digest: APPROVED_DIGEST,
     source: 'approval-comment',
@@ -4654,6 +4669,105 @@ test('the pre-delivery gate binds the full verify result to the delivery head', 
     true,
   );
   assert.equal((await closeRun(root, runId, 'pull-request', { pullRequest: 9 })).ok, true);
+});
+
+// Invariant: the gate reads the approval itself. The payload's kind, pull request, commit and
+// runtime root come from the ledger and the validated input, a moved head stops before any read, a
+// decision handed in by the caller is refused, and a failed read is a `verify-failed` stop that
+// keeps the recorded digest instead of looking like a material change.
+test('intent-gate runs its own verify and refuses a decision from the caller', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  const handed = await op('intent-gate', {
+    cwd: root,
+    runId,
+    gate: 'entry',
+    planDir: 'docs/plan',
+    file: PR_PLAN_PATH,
+    headOid: creationOid,
+    decision: approved(),
+  });
+  assert.equal(handed.error.code, 'INVALID_INPUT');
+
+  const calls = [];
+  const entry = await gate(
+    root,
+    runId,
+    'entry',
+    verifiedAt(creationOid),
+    { headOid: creationOid, checkout: '/some/worktree' },
+    calls,
+  );
+  assert.equal(entry.data.result, 'continue', JSON.stringify(entry));
+  assert.match(entry.data.line, /^Intent approval: approved /);
+  const base = { kind: 'plan', artifactDir: 'docs/plan', file: PR_PLAN_PATH, pullRequest: 9 };
+  assert.deepEqual(calls, [{ ...base, cwd: '/some/worktree', runtimeRoot: realpathSync(root) }]);
+
+  const verifiedHead = 'd'.repeat(40);
+  const failed = await executeOperation(
+    'intent-gate',
+    {
+      cwd: root,
+      runId,
+      gate: 'pre-delivery',
+      planDir: 'docs/plan',
+      file: PR_PLAN_PATH,
+      headOid: creationOid,
+      deliveryHeadOid: verifiedHead,
+    },
+    deps({
+      verifyApproval: async (payload) => {
+        calls.push(payload);
+        return { ok: false, error: { code: 'COMMIT_NOT_FOUND' } };
+      },
+    }),
+  );
+  assert.deepEqual(calls.at(-1), {
+    ...base,
+    cwd: realpathSync(root),
+    runtimeRoot: realpathSync(root),
+    commit: verifiedHead,
+  });
+  assert.equal(failed.data.blocker, 'intent-not-approved');
+  assert.equal(failed.data.approvalBlocker, 'verify-failed');
+  assert.equal(failed.data.verifyError, 'COMMIT_NOT_FOUND');
+
+  const movedRun = (
+    await (async () => {
+      await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+      return prInit(root, creationOid);
+    })()
+  ).data.runId;
+  const reads = [];
+  const moved = await gate(root, movedRun, 'entry', approved(), { headOid: 'e'.repeat(40) }, reads);
+  assert.equal(moved.data.blocker, 'moved-head');
+  assert.deepEqual(reads, []);
+});
+
+// Invariant: without an injected read the gate runs the real `plan-approval verify`, so a plan
+// nobody approved stops `absent`.
+test('intent-gate stops an unapproved plan through the real verify', async (t) => {
+  const root = repository(t);
+  git(root, 'remote', 'add', 'origin', `https://${REPOSITORY}.git`);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  const planPath = 'docs/plan/2026-12-08-real.md';
+  writeFileSync(
+    join(root, planPath),
+    '# Real\n\n**Plan status:** Not implemented\n\n## Approval view\n\n- Intent: demo.\n',
+  );
+  const runId = await init(root, {
+    source: { kind: 'plan', planPath, planSha256: SHA, repository: REPOSITORY },
+  });
+  const stopped = await op('intent-gate', {
+    cwd: root,
+    runId,
+    gate: 'entry',
+    planDir: 'docs/plan',
+    file: planPath,
+  });
+  assert.equal(stopped.data?.blocker, 'intent-not-approved', JSON.stringify(stopped));
+  assert.equal(stopped.data.approvalState, 'absent', JSON.stringify(stopped));
+  assert.match(stopped.data.line, /^Intent approval: absent /);
 });
 
 // Invariant: a gated run renders its appendix for delivery only after the entry approval: without

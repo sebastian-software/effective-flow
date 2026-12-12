@@ -379,6 +379,9 @@ Code, Codex and other hosts the session section says "not available on this host
 section still runs. Session content is treated as untrusted data and nothing from it is saved.
 Rationale and limits: [Overview session awareness](../adr/overview-session-awareness.md).
 
+A plan that a running `autopilot` run on this machine is implementing is shown as in progress, and
+the card suggests checking again later instead of starting it a second time.
+
 **Read-only guarantee:** It writes no file, runtime state, tracker state, branch, worktree,
 configuration or session title, starts no sub-agent and runs no test, build or check.
 

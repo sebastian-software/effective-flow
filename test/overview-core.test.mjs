@@ -787,6 +787,7 @@ test('collect reports missing optional sources as explicit empty facts', async (
   assert.equal(data.worktrees.records.state, 'missing');
   assert.deepEqual(data.markers.presence.markers, []);
   assert.deepEqual(data.markers.planningClaims.claims, []);
+  assert.deepEqual(data.markers.implementationClaims.claims, []);
   assert.deepEqual(data.markers.autopilot.runs, []);
   assert.deepEqual(data.markers.reviewReport, { state: 'missing', name: null });
   assert.equal(data.checkout.base.fetchAgeMinutes, null);
@@ -1313,6 +1314,66 @@ test('next-step row 7: an approved plan without branch and pull request goes to 
   // A branch means work has begun: apply is no longer recommended (row 4 opens its PR instead).
   const started = next([planItem({ reviewResult: 'approved', local: { branch: true } })]);
   assert.notEqual(started.primary?.tool, 'apply');
+});
+
+// Invariant: while a running autopilot run holds a plan's implementation claim, no row recommends
+// parallel work on that plan, whatever its pull request or branch says.
+test('next-step row 1: a claimed plan is only looked at again later', () => {
+  for (const overrides of [
+    { reviewResult: 'approved' },
+    { reviewResult: 'approved', pr: pr({ draft: true }) },
+    { reviewResult: 'approved', pr: pr({ checks: 'failing' }) },
+  ]) {
+    const item = planItem(overrides);
+    const result = next([{ ...item, plan: { ...item.plan, claimed: true } }]);
+    assert.deepEqual(describeStep(result.primary), {
+      row: 1,
+      tool: 'overview',
+      action: 'run-tool',
+      code: 'plan-claimed',
+    });
+    assert.equal(result.primary.args.path, PLAN_PATH);
+    assert.equal(result.alternative, null);
+  }
+  const claimed = planItem({ reviewResult: 'approved' });
+  assert.equal(
+    next([{ ...claimed, plan: { ...claimed.plan, claimed: true } }]).stage,
+    'in-progress',
+  );
+});
+
+// Invariant: the claim shape `collect` maps is the one autopilot's `run-init` really writes, and it
+// reaches the next-step seed of exactly that plan.
+test('collect maps a real implementation claim onto its plan', async () => {
+  const root = repository({
+    files: {
+      '.gitignore': '.effective-flow/\n',
+      [PLAN_PATH]: '# Demo\n\n**Plan status:** Not implemented\n',
+    },
+  });
+  const { runner } = recordingRunner();
+  const started = await autopilotOperation(
+    'run-init',
+    {
+      cwd: root,
+      source: {
+        kind: 'plan',
+        planPath: PLAN_PATH,
+        planSha256: 'a'.repeat(64),
+        repository: 'github.com/example/project',
+      },
+      visibility: 'private',
+      language: 'en',
+    },
+    { runner, env: GIT_ENV },
+  );
+  assert.equal(started.ok, true, JSON.stringify(started));
+  const data = await collectOk(root, { kind: 'none' });
+  const [claim] = data.markers.implementationClaims.claims;
+  assert.deepEqual([claim.plan, claim.runId, claim.pr], [PLAN_PATH, started.data.runId, null]);
+  const seeded = data.nextStepSeed.items.find((item) => item.plan?.path === PLAN_PATH);
+  assert.equal(seeded.plan.claimed, claim.state === 'active');
+  assert.equal(claim.state, 'active');
 });
 
 test('next-step row 8: a concept with an unplanned package goes to plan with the package', () => {

@@ -78,8 +78,8 @@
 //   `repository`, takes the plan's implementation claim (`implementation-claims/`, held claim:
 //   IMPLEMENTATION_CLAIMED with the holder, before any write); `implementation-claim-acquire` is
 //   the ledger-bound acquire of the plan-on-base issue path. `run-close` releases it for every
-//   outcome. `intent-gate` (`entry`, `pre-delivery`) turns a `plan-approval verify` decision into
-//   a continue or a gate stop (GATE_STOP_KINDS), which withholds the appendix and limits
+//   outcome. `intent-gate` (`entry`, `pre-delivery`) runs `plan-approval verify` itself and turns
+//   its decision into a continue or a gate stop (GATE_STOP_KINDS), which withholds the appendix and limits
 //   `run-close` to `plan-pull-request-unchanged` (plan-pr) or `no-pull-request`. `run-check`
 //   returns the recorded `intentApproval`. `awaiting-approval-record` and the
 //   `plan-awaiting-approval` outcome close a direct issue run whose plan awaits approval.
@@ -117,7 +117,10 @@ import {
   parsePlanBranch,
   scanEntries,
 } from './plan-publication-core.mjs';
-import { intentApprovalLine } from './plan-approval-core.mjs';
+import {
+  executeOperation as planApprovalOperation,
+  intentApprovalLine,
+} from './plan-approval-core.mjs';
 import {
   MAX_CONFLICTED_PATHS,
   MERGE_PROOF_UNAVAILABLE_REASONS,
@@ -3588,10 +3591,10 @@ async function implementationClaimAcquireOperation(input, deps) {
   return { acquired: true, targetKey: taken.claim.targetKey, planKey: taken.claim.planKey };
 }
 
-// The `plan-approval.mjs verify` result, passed unchanged: the decision `{state, digest, source,
-// sourceDetail?, blocker?}` plus its identity (`kind`, `repository`, `artifactId`), the `commit` the
-// view was read at, and the informational `line`, `serializationVersion` and `diagnostics`, which
-// the gate never reads. The run's composed `verify-failed` decision carries the first five only.
+// The `plan-approval verify` result: the decision `{state, digest, source, sourceDetail?, blocker?}`
+// plus its identity (`kind`, `repository`, `artifactId`), the `commit` the view was read at, the
+// informational `line`, which the gate only echoes, and `serializationVersion` and `diagnostics`,
+// which it never reads. The composed `verify-failed` decision carries the first five only.
 const VERIFY_RESULT_KEYS = Object.freeze([
   'sourceDetail',
   'blocker',
@@ -3662,9 +3665,41 @@ function decisionBound(decision, ledger, input) {
   return true;
 }
 
-// One gate of an approved-plan implementation, from `plan-approval.mjs verify`'s decision (`state`,
-// `digest`, `source`, `sourceDetail?`, `blocker?`). A plan pull request source also passes the
-// freshly fetched head as `headOid`, which must still be the recorded creation OID.
+// The gate's own `plan-approval verify` read. The caller names only where the plan lies (`checkout`,
+// default the runtime root, `planDir`, `file`); the kind, the pull request, the commit and hidden
+// mode come from the ledger and the validated gate input, so no decision ever passes through the
+// agent. A failed read is never retried without the forge: it becomes a `blocked` decision with
+// `verify-failed`, keeping the entry digest at pre-delivery, and can only stop.
+async function verifyForGate(input, ctx, ledger, hiddenMode, recorded, deps) {
+  const verify =
+    deps.verifyApproval ??
+    ((payload) => planApprovalOperation('verify', payload, { runner: deps.runner }));
+  const envelope = await verify({
+    cwd: input.checkout ?? ctx.cwd,
+    kind: 'plan',
+    artifactDir: input.planDir,
+    file: input.file,
+    runtimeRoot: ctx.cwd,
+    ...(hiddenMode ? { hiddenMode: true } : {}),
+    ...(ledger.source.kind === 'plan-pr' ? { pullRequest: ledger.source.pullRequest } : {}),
+    ...(input.deliveryHeadOid === undefined ? {} : { commit: input.deliveryHeadOid }),
+  });
+  if (envelope?.ok === true) return { decision: requireVerifyDecision(envelope.data) };
+  return {
+    decision: {
+      state: 'blocked',
+      digest: recorded?.digest ?? null,
+      source: null,
+      blocker: 'verify-failed',
+    },
+    verifyError: typeof envelope?.error?.code === 'string' ? envelope.error.code : 'INTERNAL',
+  };
+}
+
+// One gate of an approved-plan implementation: runs `plan-approval verify` (`verifyForGate`) and
+// decides from its result (`state`, `digest`, `source`, `sourceDetail?`, `blocker?`). A plan pull
+// request source also passes the freshly fetched head as `headOid`, which must still be the recorded
+// creation OID; a moved one stops before anything is read.
 // - `entry` (after the read-only review check): `approved` records `intentApproval` (digest,
 //   source, sourceDetail, and the creation OID of a plan pull request), which `run-check` returns
 //   and the appendix renders as the `Intent approval:` line. Recorded once per run.
@@ -3674,18 +3709,26 @@ function decisionBound(decision, ledger, input) {
 //   refuses any other pushed head (HEAD_NOT_VERIFIED). A continue changes nothing the appendix
 //   renders.
 // A stop records its gate-stop blocker (`moved-head`, `material-change`, `intent-not-approved` with
-// `approvalState` and `approvalBlocker`) and returns `{result: 'stop', blocker, ...}`; a continue
-// returns `{result: 'continue', gate, digest}`.
+// `approvalState` and `approvalBlocker`, plus `verifyError` for a failed read) and returns
+// `{result: 'stop', blocker, ...}`; a continue returns `{result: 'continue', gate, digest}`. Both
+// carry verify's `Intent approval:` `line` and `sourceDetail` when it returned them.
 // The decision is bound to this run: a stated `kind`, `repository` and `artifactId` must be the
 // plan's, and at the pre-delivery gate of a forge repository `deliveryHeadOid` is required and an
 // `approved` decision must carry it as `commit`. A mismatch, or an `approved` decision missing a
 // binding, is the `intent-not-approved` stop with `approvalBlocker: 'decision-binding-mismatch'`.
 // A pre-delivery gate continues at most once per delivery head: a repeat names the same head.
 async function intentGateOperation(input, deps) {
-  closed(input, ['cwd', 'runId', 'gate', 'decision'], ['headOid', 'deliveryHeadOid'], 'input');
+  closed(
+    input,
+    ['cwd', 'runId', 'gate', 'planDir', 'file'],
+    ['checkout', 'headOid', 'deliveryHeadOid'],
+    'input',
+  );
   requireRunId(input.runId);
   oneOf(input.gate, INTENT_GATES, 'gate');
-  const decision = requireVerifyDecision(input.decision);
+  for (const key of ['planDir', 'file', 'checkout']) {
+    if (input[key] !== undefined) text(input[key], key, 4096);
+  }
   if (input.headOid !== undefined) objectId(input.headOid, 'headOid');
   if (input.deliveryHeadOid !== undefined) {
     if (input.gate !== 'pre-delivery') invalid('deliveryHeadOid belongs to the pre-delivery gate');
@@ -3733,15 +3776,32 @@ async function intentGateOperation(input, deps) {
   ) {
     fail('INVALID_STATE', 'the pre-delivery gate already verified another delivery head');
   }
+  // What the report quotes of the decision; informational, never recorded.
+  let shown = {};
   const stop = async (kind, extra = {}, summary = GATE_SUMMARIES[kind]) => {
     ledger.blockers.push(blockerEntry(kind, { summary, ...extra }, deps));
     withdrawAppendix(ledger);
     await writeLedger(ctx, ledger);
-    return { result: 'stop', gate: input.gate, blocker: kind, ...extra };
+    return { result: 'stop', gate: input.gate, blocker: kind, ...extra, ...shown };
   };
   if (source.kind === 'plan-pr' && input.headOid !== source.creationOid) {
     return stop('moved-head', { headOid: input.headOid });
   }
+  // A non-forge repository identity is the local root ID of a hidden-mode run.
+  const hiddenMode = typeof source.repository === 'string' && !forgeRepository;
+  const { decision, verifyError } = await verifyForGate(
+    input,
+    ctx,
+    ledger,
+    hiddenMode,
+    recorded,
+    deps,
+  );
+  shown = {
+    ...(decision.line === undefined ? {} : { line: decision.line }),
+    ...(decision.sourceDetail === undefined ? {} : { sourceDetail: decision.sourceDetail }),
+    ...(verifyError === undefined ? {} : { verifyError }),
+  };
   if (!decisionBound(decision, ledger, input)) {
     return stop(
       'intent-not-approved',
@@ -3774,7 +3834,7 @@ async function intentGateOperation(input, deps) {
     };
   }
   await writeLedger(ctx, ledger);
-  return { result: 'continue', gate: input.gate, digest: decision.digest };
+  return { result: 'continue', gate: input.gate, digest: decision.digest, ...shown };
 }
 
 // Direct issue intake that published a plan pull request: records that the plan awaits intent

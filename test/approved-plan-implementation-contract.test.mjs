@@ -240,28 +240,29 @@ test('fix and refactor stop on a new third-party data transfer', () => {
 
 // Invariant: autopilot implements only on `approved`, never writes a receipt or prints an approval
 // line, verifies at entry and on the delivery head before `pr`, and binds `pr` to that head: the
-// full verify result reaches the helper, which checks its commit against the delivery head, and a
-// failed gate call is itself a recorded stop, so nothing reaches the forge.
+// helper runs verify itself and checks its commit against the delivery head, so no decision passes
+// through the agent, and a failed gate call is itself a recorded stop, so nothing reaches the forge.
 test('autopilot gates implementation on verified intent approval at entry and before delivery', () => {
   assert.match(
     AUTOPILOT,
     /Implement only after the intent gates continue: `autopilot-intent-gates` owns the approval rules/,
   );
   assert.match(GATES, /never calls `receipt-write`/);
-  assert.match(GATES, /Pass the returned `data` object unchanged as `decision`/);
+  assert.match(GATES, /The helper runs `plan-approval verify` itself/);
+  assert.match(GATES, /it accepts no decision, so never call `verify` beside it/);
   assert.match(
     GATES,
     /A failed `intent-gate` call \(nonzero exit or `ok: false`\) is a stop as well/,
   );
   assert.match(GATES, /binds to the decision's `commit`/);
   assert.match(GATES, /this run never fills them in/);
-  assert.match(GATES, /`commit` the delivery head OID/);
+  assert.match(GATES, /`deliveryHeadOid: <delivery head OID>`/);
   assert.match(GATES, /Never verify the handback commit alone/);
   assert.match(GATES, /a changed digest stops as `material-change` whatever the state/);
   assert.match(GATES, /`delivery-confirm` refuses any other pushed head with `HEAD_NOT_VERIFIED`/);
   assert.match(
     GATES,
-    /In hidden mode add `hiddenMode: true` and pass neither `commit` nor `pullRequest`/,
+    /In hidden mode the deferred archival leaves the plan in the main checkout, and both gates read it there without `checkout` or `deliveryHeadOid`/,
   );
   const order = [
     '**Review check.**',

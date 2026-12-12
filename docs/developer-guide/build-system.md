@@ -1976,8 +1976,8 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   group). `run-init` of a plan pull-request source, or of a plan source naming a `repository`,
   takes it; `implementation-claim-acquire` takes it for the plan-on-base path of an issue run; a
   held claim is `IMPLEMENTATION_CLAIMED` with its holder, before any write, and `run-close`
-  releases it for every outcome. `intent-gate` (`entry`, `pre-delivery`) turns a `plan-approval
-verify` decision into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-approved`,
+  releases it for every outcome. `intent-gate` (`entry`, `pre-delivery`) runs `plan-approval
+verify` itself, so no decision passes through the agent, and turns its result into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-approved`,
   `moved-head`, `material-change`, `implementation-claimed`); a gate stop withholds the appendix,
   writes nothing to the forge and limits `run-close` to `no-pull-request` or, on a plan
   pull-request source, `plan-pull-request-unchanged`. `awaiting-approval-record` plus the
@@ -1986,7 +1986,7 @@ verify` decision into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-
   count from the verified classification appendix onto a `plan-pr` ledger (`comments-dropped-record`
   takes an issue source's count only). On a gated run (a `plan-pr` source or a held implementation
   claim) `pr-appendix` withholds a blocker-free appendix before the entry approval and records a
-  moved head as the `moved-head` gate stop, `intent-gate` binds the full `verify` result to the
+  moved head as the `moved-head` gate stop, `intent-gate` binds its `verify` result to the
   plan and, at pre-delivery on a forge repository, to `deliveryHeadOid`, and `delivery-confirm` and
   a `pull-request` close need the pre-delivery continue. `run-close` of a `plan-pr` source also
   writes the per-repository attempt record `.effective-flow/autopilot-attempts/<hash>.json` under
@@ -2010,7 +2010,7 @@ verify` decision into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-
   contract, with the spawn sites `autopilot-delivery-conflict/resolver`, `/verification` and
   `/review`), `autopilot-hidden-mode` (plan-source-only hidden runs with a local-only decision
   record, a local blocker close and a deferred plan archival), `autopilot-intent-gates` (the entry
-  and pre-delivery calls of `plan-approval verify` and `intent-gate`) and `autopilot-blockers`,
+  and pre-delivery calls of `intent-gate`) and `autopilot-blockers`,
   which may emit the scored control lines because only an Automation tool
   reaches them. Two fragments sit outside autopilot: `material-change-gate`, lazily included by
   `build-delegated-run`, which has every implementer report one `Material change:` line and stops
