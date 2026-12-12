@@ -35527,6 +35527,64 @@ test('base branch argument hands pr both recorded results on every route', () =>
   );
 });
 
+// Invariant: a record resumable here whose recorded `baseArgument` conflicts with the accepted
+// Base branch line is reported once with both values and offered in neither the Resume nor the
+// Release question, while a run without a line keeps it offerable (no line, no conflict).
+test("resume candidates exclude a record whose recorded Base branch argument conflicts with this run's", () => {
+  const raw = source('src/shared/deliver-partial-diff-resume.md');
+  const text = prose(raw);
+  const candidates = boundedSlice(
+    text,
+    'A record without a ledger is a candidate for release only, whatever its source.',
+    '3. Report every candidate',
+  );
+  for (const [pattern, why] of [
+    [/Base branch conflict/, 'names the Base branch conflict'],
+    [/resumable here/, 'scopes itself to records resumable here'],
+    [/differs? from|different (?:value|from)|differing/, 'covers a differing recorded value'],
+    [/`baseArgument`/, 'names the recorded baseArgument'],
+    [/no `baseArgument`/, 'covers a line when the result carries no baseArgument'],
+    [/Resume (?:and|or) (?:the )?Release question/, 'excludes it from both questions'],
+    [
+      /without an accepted Base branch argument,? no record conflicts/i,
+      'no accepted line means no conflict',
+    ],
+  ]) {
+    assert.match(candidates, pattern, `Candidates step 2 conflict rule ${why}`);
+  }
+
+  const report = boundedSlice(text, '3. Report every candidate', 'When at least one candidate');
+  assert.match(report, /Base branch conflict/, 'step 3 reports the conflict');
+  assert.match(report, /`baseArgument`/, 'step 3 names the recorded value');
+  assert.match(report, /both values/, 'step 3 reports both values');
+
+  const lead = boundedSlice(text, 'When at least one candidate is `resumable`', 'Resume one of');
+  assert.match(lead, /Base branch conflict/, 'the Resume lead-in names the exclusion');
+  const release = boundedSlice(
+    text,
+    'The Release question comes only after',
+    'Release the retained',
+  );
+  assert.match(release, /Base branch conflict/, 'the Release paragraph names the exclusion');
+
+  const asks = askContracts(raw, 'src/shared/deliver-partial-diff-resume.md');
+  assert.deepEqual(
+    asks.map(({ header }) => header),
+    ['Resume', 'Release'],
+  );
+  assert.deepEqual(
+    asks[0].options.map(({ label }) => label),
+    ['Resume', 'New delivery'],
+  );
+  for (const ask of asks) {
+    assert.match(
+      String(ask.when),
+      /Base branch conflict/,
+      `${ask.header} when names the exclusion`,
+    );
+  }
+});
+
 // Invariant: a resume stops when its Base branch line differs from the recorded one, or when a
 // line appears although none was recorded, naming both values; a recorded argument carries on.
 test('resume compares the Base branch argument with the recorded one', () => {
