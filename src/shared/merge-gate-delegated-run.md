@@ -53,7 +53,8 @@ In this order, before any other write:
    together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,
    whose answer the digest rule of "Answers and returns" consumes or discards; it never sets
    `report` mode itself. `Wait transport:` accepts `host-watch` or `background-wake`, only together
-   with `Host: t3-code`; without the line the run uses `host-watch`.
+   with `Host: t3-code`; without the line the run uses `host-watch`. `Wait transport: host-watch`
+   marks an owning caller and alone permits the "No-wake switch" of `host-pr-watch`.
    Optional `Progress context:` is the sole additional line: read `shared/subagent-progress.md`
    on demand and validate it before any authority-bearing work; missing context is valid legacy
    input with progress disabled. Unknown/malformed/duplicate/injected context returns
