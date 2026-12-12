@@ -3637,14 +3637,19 @@ function requireVerifyDecision(value) {
   return value;
 }
 
+// The plan a gated run implements: its implementation claim's, else its source's.
+function gatedPlanPath(ledger) {
+  return isObject(ledger.implementationClaim)
+    ? ledger.implementationClaim.planPath
+    : ledger.source.planPath;
+}
+
 // Whether a verify decision belongs to this run's plan and, at the pre-delivery gate of a forge
 // repository, to its delivery head. Stated identity fields must match; an `approved` decision at that
 // gate must state all of them and `commit`.
 function decisionBound(decision, ledger, input) {
   const { source } = ledger;
-  const planPath = isObject(ledger.implementationClaim)
-    ? ledger.implementationClaim.planPath
-    : source.planPath;
+  const planPath = gatedPlanPath(ledger);
   const expected = {
     kind: 'plan',
     artifactId: path.posix.basename(planPath, '.md'),
@@ -3665,24 +3670,29 @@ function decisionBound(decision, ledger, input) {
   return true;
 }
 
-// The gate's own `plan-approval verify` read. The caller names only where the plan lies (`checkout`,
-// default the runtime root, `planDir`, `file`); the kind, the pull request, the commit and hidden
-// mode come from the ledger and the validated gate input, so no decision ever passes through the
-// agent. A failed read is never retried without the forge: it becomes a `blocked` decision with
+// The gate's own `plan-approval verify` read. Everything but the location comes from the ledger and
+// the validated gate input, so no decision ever passes through the agent: entry reads the recorded
+// plan path, of a plan pull request at its creation OID and else in the given `checkout` (hidden
+// mode: the runtime root); pre-delivery reads `file`, the plan path or its archive path, at the
+// delivery head. A failed read is never retried without the forge: it becomes a `blocked` decision with
 // `verify-failed`, keeping the entry digest at pre-delivery, and can only stop.
-async function verifyForGate(input, ctx, ledger, hiddenMode, recorded, deps) {
+async function verifyForGate(input, ctx, ledger, planPath, hiddenMode, recorded, deps) {
   const verify =
     deps.verifyApproval ??
     ((payload) => planApprovalOperation('verify', payload, { runner: deps.runner }));
+  const commit =
+    input.gate === 'entry' && ledger.source.kind === 'plan-pr'
+      ? ledger.source.creationOid
+      : input.deliveryHeadOid;
   const envelope = await verify({
     cwd: input.checkout ?? ctx.cwd,
     kind: 'plan',
-    artifactDir: input.planDir,
-    file: input.file,
+    artifactDir: path.posix.dirname(planPath),
+    file: input.file ?? planPath,
     runtimeRoot: ctx.cwd,
     ...(hiddenMode ? { hiddenMode: true } : {}),
     ...(ledger.source.kind === 'plan-pr' ? { pullRequest: ledger.source.pullRequest } : {}),
-    ...(input.deliveryHeadOid === undefined ? {} : { commit: input.deliveryHeadOid }),
+    ...(commit === undefined ? {} : { commit }),
   });
   if (envelope?.ok === true) return { decision: requireVerifyDecision(envelope.data) };
   return {
@@ -3720,13 +3730,13 @@ async function verifyForGate(input, ctx, ledger, hiddenMode, recorded, deps) {
 async function intentGateOperation(input, deps) {
   closed(
     input,
-    ['cwd', 'runId', 'gate', 'planDir', 'file'],
-    ['checkout', 'headOid', 'deliveryHeadOid'],
+    ['cwd', 'runId', 'gate'],
+    ['checkout', 'file', 'headOid', 'deliveryHeadOid'],
     'input',
   );
   requireRunId(input.runId);
   oneOf(input.gate, INTENT_GATES, 'gate');
-  for (const key of ['planDir', 'file', 'checkout']) {
+  for (const key of ['file', 'checkout']) {
     if (input[key] !== undefined) text(input[key], key, 4096);
   }
   if (input.headOid !== undefined) objectId(input.headOid, 'headOid');
@@ -3758,6 +3768,30 @@ async function intentGateOperation(input, deps) {
   if (source.kind !== 'plan-pr' && input.headOid !== undefined) {
     invalid('headOid is allowed only for a plan pull request source');
   }
+  // A non-forge repository identity is the local root ID of a hidden-mode run.
+  const hiddenMode = typeof source.repository === 'string' && !forgeRepository;
+  const planPath = gatedPlanPath(ledger);
+  if (input.gate === 'entry') {
+    if (input.file !== undefined) invalid('file belongs to the pre-delivery gate');
+    const needsCheckout = source.kind !== 'plan-pr' && !hiddenMode;
+    if (needsCheckout !== (input.checkout !== undefined)) {
+      invalid(
+        needsCheckout
+          ? 'checkout is required at the entry gate: the checkout that holds the plan'
+          : 'checkout is not allowed for a plan pull request source or in hidden mode',
+      );
+    }
+  } else {
+    if (input.checkout !== undefined) invalid('checkout belongs to the entry gate');
+    const archived = path.posix.join(
+      path.posix.dirname(planPath),
+      'archive',
+      path.posix.basename(planPath),
+    );
+    if (input.file !== planPath && input.file !== archived) {
+      invalid("file must be this plan's path or its archive path");
+    }
+  }
   if (gateStop(ledger) !== undefined) {
     fail('INVALID_STATE', `the run already stopped at ${gateStop(ledger).kind}`);
   }
@@ -3787,12 +3821,11 @@ async function intentGateOperation(input, deps) {
   if (source.kind === 'plan-pr' && input.headOid !== source.creationOid) {
     return stop('moved-head', { headOid: input.headOid });
   }
-  // A non-forge repository identity is the local root ID of a hidden-mode run.
-  const hiddenMode = typeof source.repository === 'string' && !forgeRepository;
   const { decision, verifyError } = await verifyForGate(
     input,
     ctx,
     ledger,
+    planPath,
     hiddenMode,
     recorded,
     deps,

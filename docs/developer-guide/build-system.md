@@ -1977,7 +1977,7 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   takes it; `implementation-claim-acquire` takes it for the plan-on-base path of an issue run; a
   held claim is `IMPLEMENTATION_CLAIMED` with its holder, before any write, and `run-close`
   releases it for every outcome. `intent-gate` (`entry`, `pre-delivery`) runs `plan-approval
-verify` itself, so no decision passes through the agent, and turns its result into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-approved`,
+verify` itself on the plan the ledger records (entry: a plan pull request at its creation OID, else the required `checkout`; pre-delivery: `file`, the plan path or its archive path), so no decision passes through the agent, and turns its result into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-approved`,
   `moved-head`, `material-change`, `implementation-claimed`); a gate stop withholds the appendix,
   writes nothing to the forge and limits `run-close` to `no-pull-request` or, on a plan
   pull-request source, `plan-pull-request-unchanged`. `awaiting-approval-record` plus the

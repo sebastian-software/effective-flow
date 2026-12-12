@@ -991,8 +991,8 @@ function pr(overrides = {}) {
   return { number: 959, state: 'open', checks: 'passing', review: 'none', ...overrides };
 }
 
-function next(items, { mode = 'subject', subjectKind = 'plan' } = {}) {
-  return selectNextStep({ mode, subjectKind, items });
+function next(items, { mode = 'subject', subjectKind = 'plan', claimedPrs = [] } = {}) {
+  return selectNextStep({ mode, subjectKind, items, claimedPrs });
 }
 
 function describeStep(step) {
@@ -1325,7 +1325,7 @@ test('next-step row 1: a claimed plan is only looked at again later', () => {
     { reviewResult: 'approved', pr: pr({ checks: 'failing' }) },
   ]) {
     const item = planItem(overrides);
-    const result = next([{ ...item, plan: { ...item.plan, claimed: true } }]);
+    const result = next([{ ...item, claimed: true }]);
     assert.deepEqual(describeStep(result.primary), {
       row: 1,
       tool: 'overview',
@@ -1336,10 +1336,17 @@ test('next-step row 1: a claimed plan is only looked at again later', () => {
     assert.equal(result.alternative, null);
   }
   const claimed = planItem({ reviewResult: 'approved' });
-  assert.equal(
-    next([{ ...claimed, plan: { ...claimed.plan, claimed: true } }]).stage,
-    'in-progress',
-  );
+  assert.equal(next([{ ...claimed, claimed: true }]).stage, 'in-progress');
+  // A `--plan-pr` run's plan exists only on the pull request branch: the item has no plan and is
+  // matched by its number, and only that one.
+  for (const status of [{ draft: true }, { checks: 'failing' }]) {
+    const only = { pr: pr(status) };
+    const held = next([only], { claimedPrs: [only.pr.number] });
+    assert.equal(held.primary.fact.code, 'plan-claimed');
+    assert.equal(held.primary.args.pr, only.pr.number);
+    assert.equal(held.alternative, null);
+    assert.notEqual(next([only], { claimedPrs: [only.pr.number + 1] }).primary.row, 1);
+  }
 });
 
 // Invariant: the claim shape `collect` maps is the one autopilot's `run-init` really writes, and it
@@ -1372,7 +1379,8 @@ test('collect maps a real implementation claim onto its plan', async () => {
   const [claim] = data.markers.implementationClaims.claims;
   assert.deepEqual([claim.plan, claim.runId, claim.pr], [PLAN_PATH, started.data.runId, null]);
   const seeded = data.nextStepSeed.items.find((item) => item.plan?.path === PLAN_PATH);
-  assert.equal(seeded.plan.claimed, claim.state === 'active');
+  assert.equal(seeded.claimed, claim.state === 'active');
+  assert.deepEqual(data.nextStepSeed.claimedPrs, []);
   assert.equal(claim.state, 'active');
 });
 

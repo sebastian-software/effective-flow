@@ -4277,13 +4277,21 @@ function verifiedAt(commit, { digest = APPROVED_DIGEST, ...extra } = {}) {
 // One gate call whose own `plan-approval verify` read returns `decision`. `calls` collects the
 // payloads the helper built for that read.
 function gate(root, runId, gateName, decision, extra = {}, calls = []) {
+  const { source, implementationClaim } = ledger(root, runId);
+  const forge = source.repository === undefined || !source.repository.startsWith('local:');
+  const location =
+    gateName === 'pre-delivery'
+      ? { file: implementationClaim?.planPath ?? source.planPath }
+      : source.kind !== 'plan-pr' && forge
+        ? { checkout: root }
+        : {};
   const verifyApproval = async (payload) => {
     calls.push(payload);
     return { ok: true, operation: 'verify', data: decision };
   };
   return executeOperation(
     'intent-gate',
-    { cwd: root, runId, gate: gateName, planDir: 'docs/plan', file: PR_PLAN_PATH, ...extra },
+    { cwd: root, runId, gate: gateName, ...location, ...extra },
     deps({ verifyApproval }),
   );
 }
@@ -4682,12 +4690,15 @@ test('intent-gate runs its own verify and refuses a decision from the caller', a
     cwd: root,
     runId,
     gate: 'entry',
-    planDir: 'docs/plan',
-    file: PR_PLAN_PATH,
     headOid: creationOid,
     decision: approved(),
   });
   assert.equal(handed.error.code, 'INVALID_INPUT');
+  const located = await gate(root, runId, 'entry', approved(), {
+    headOid: creationOid,
+    checkout: '/some/worktree',
+  });
+  assert.equal(located.error.code, 'INVALID_INPUT', 'a plan pull request is read at its OID');
 
   const calls = [];
   const entry = await gate(
@@ -4695,25 +4706,38 @@ test('intent-gate runs its own verify and refuses a decision from the caller', a
     runId,
     'entry',
     verifiedAt(creationOid),
-    { headOid: creationOid, checkout: '/some/worktree' },
+    { headOid: creationOid },
     calls,
   );
   assert.equal(entry.data.result, 'continue', JSON.stringify(entry));
   assert.match(entry.data.line, /^Intent approval: approved /);
-  const base = { kind: 'plan', artifactDir: 'docs/plan', file: PR_PLAN_PATH, pullRequest: 9 };
-  assert.deepEqual(calls, [{ ...base, cwd: '/some/worktree', runtimeRoot: realpathSync(root) }]);
+  const base = {
+    kind: 'plan',
+    artifactDir: 'docs/plan',
+    pullRequest: 9,
+    cwd: realpathSync(root),
+    runtimeRoot: realpathSync(root),
+  };
+  assert.deepEqual(calls, [{ ...base, file: PR_PLAN_PATH, commit: creationOid }]);
 
   const verifiedHead = 'd'.repeat(40);
+  const at = { headOid: creationOid, deliveryHeadOid: verifiedHead };
+  for (const bad of [{ file: 'docs/plan/2026-12-08-other.md' }, { checkout: root }]) {
+    const refused = await gate(root, runId, 'pre-delivery', verifiedAt(verifiedHead), {
+      ...at,
+      ...bad,
+    });
+    assert.equal(refused.error.code, 'INVALID_INPUT', JSON.stringify(bad));
+  }
+  const archived = 'docs/plan/archive/2026-12-08-approved.md';
   const failed = await executeOperation(
     'intent-gate',
     {
       cwd: root,
       runId,
       gate: 'pre-delivery',
-      planDir: 'docs/plan',
-      file: PR_PLAN_PATH,
-      headOid: creationOid,
-      deliveryHeadOid: verifiedHead,
+      file: archived,
+      ...at,
     },
     deps({
       verifyApproval: async (payload) => {
@@ -4724,8 +4748,7 @@ test('intent-gate runs its own verify and refuses a decision from the caller', a
   );
   assert.deepEqual(calls.at(-1), {
     ...base,
-    cwd: realpathSync(root),
-    runtimeRoot: realpathSync(root),
+    file: archived,
     commit: verifiedHead,
   });
   assert.equal(failed.data.blocker, 'intent-not-approved');
@@ -4762,8 +4785,7 @@ test('intent-gate stops an unapproved plan through the real verify', async (t) =
     cwd: root,
     runId,
     gate: 'entry',
-    planDir: 'docs/plan',
-    file: planPath,
+    checkout: root,
   });
   assert.equal(stopped.data?.blocker, 'intent-not-approved', JSON.stringify(stopped));
   assert.equal(stopped.data.approvalState, 'absent', JSON.stringify(stopped));

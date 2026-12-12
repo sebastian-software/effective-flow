@@ -8,15 +8,16 @@ Only the helper decides; never compute a digest or a state by hand.
 
 ### Gate call
 
-Each gate is one literal `autopilot.mjs intent-gate` call with `{cwd, runId, gate, planDir: <plan.dir>, file}`
+Each gate is one literal `autopilot.mjs intent-gate` call with `{cwd, runId, gate}`
 plus the fields its section names. The helper runs `plan-approval verify` itself and takes the kind,
 the plan pull request, the commit and hidden mode from the ledger and this input; it accepts no
 decision, so never call `verify` beside it. It checks that the decision's `kind`, `repository`,
 `artifactId` and, at pre-delivery, `commit` belong to this plan and delivery head. Where the plan is
 read:
 
-- **Entry:** `checkout` the checkout that holds the plan (Phase 3 step 1), `file` the plan path.
-- **Pre-delivery:** no `checkout`, `file` the archive path the handback reported, else the plan
+- **Entry:** the recorded plan path, on a plan pull-request source at its creation OID without
+  `checkout`; otherwise `checkout` is the checkout that holds the plan (Phase 3 step 1).
+- **Pre-delivery:** no `checkout`; `file` is the archive path the handback reported, else the plan
   path. With `deliveryHeadOid` the helper reads the view from that commit, never a working tree, so
   a withdrawn delivery worktree does not matter. In hidden mode the deferred archival leaves the
   plan in the main checkout, and both gates read it there without `checkout` or `deliveryHeadOid`.
