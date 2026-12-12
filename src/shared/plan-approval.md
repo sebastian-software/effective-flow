@@ -46,7 +46,8 @@ fetch into the object store; a calling tool's scope boundary admits exactly this
 ### Offer
 
 The offer runs only in an interactive run of the top-level session: in `plan` Phase 7 and in the
-plan-file branch of `review <plan>`, after the final write. `plan-review` never offers it. A
+plan-file branch of `review <plan>`, after the final write, and there only for a settled plan: zero
+final `plan-lint` `openPoints` and no `Revision required` result. `plan-review` never offers it. A
 delegated or non-interactive run never asks, never writes a receipt and treats no answer as
 approval.
 

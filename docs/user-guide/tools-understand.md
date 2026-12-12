@@ -216,7 +216,8 @@ for explicit confirmation before rewriting the field — never a silent flip, si
 
 A plan leads with a short `## Approval view` (German `## Freigabeansicht`) of at most 40 lines: the
 intent, the affected requirement IDs when the plan has any, non-goals, decisions and risks. At the end of an interactive
-`plan` or `review <plan>` run you can approve exactly that view. The approval is separate from the
+`plan` or `review <plan>` run you can approve exactly that view. Both offer it only once the plan has no open
+points and no `Revision required` result. The approval is separate from the
 agent review result, is never written into the plan, and is shown as one line,
 `Intent approval: <state> (<source>, <digest prefix>)`, with the state `approved`, `absent`,
 `stale`, `invalid` or `blocked`. A view over its budget cannot be offered

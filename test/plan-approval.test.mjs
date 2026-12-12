@@ -180,3 +180,19 @@ test('cli: the shipped script runs as a process, reads stdin and records a confi
   assert.equal(after.envelope.data.source, 'receipt');
   assert.match(after.envelope.data.line, /^Intent approval: approved \(receipt, [0-9a-f]{12}\)$/);
 });
+
+// Invariant: a person is asked to approve only a settled plan. `apply` rejects a plan with open
+// points, so neither caller may collect an approval that the next step cannot use.
+test('plan and review offer the intent approval only without open points or a required revision', () => {
+  const prose = (file) =>
+    readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  assert.match(
+    prose('shared/plan-approval.md'),
+    /only for a settled plan: zero final `plan-lint` `openPoints` and no `Revision required` result/,
+  );
+  assert.match(
+    prose('tools/plan.md'),
+    /A positive retained `openPoints` count or `Revision required` skips the offer/,
+  );
+  assert.match(prose('tools/review.md'), /`open points remain`[^.]* suppresses it/);
+});

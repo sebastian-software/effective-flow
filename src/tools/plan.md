@@ -644,7 +644,8 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
    **Intent approval** is its own sub-step, independent of publication: in an interactive run of
    the top-level session, whether publication ran, was declined or failed, run the offer of the
    `plan-approval` pointer below on the final file, handing it the plan pull request and its commit
-   when publication reported them.
+   when publication reported them. A positive retained `openPoints` count or `Revision required`
+   skips the offer: the plan is not settled, and its open-points row comes first.
 
 4. Report to the user:
    - the path of the created plan file
@@ -669,7 +670,7 @@ when: Phase 7 step 2 is reached in an interactive run
 
 ```lazy-include
 plan-approval
-when: the Phase 7 intent-approval sub-step is reached in an interactive top-level run
+when: the Phase 7 intent-approval sub-step is reached in an interactive top-level run with zero final open points and no `Revision required` result
 ```
 
 ```lazy-include
