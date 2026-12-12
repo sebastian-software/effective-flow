@@ -300,8 +300,8 @@ when: a new PR or plan draft finish needs a body too long or quote-heavy for a l
      `git -C <execution-root> diff --name-only -z --no-renames <merge-base> <head OID>`, from the
      merge base of step 4's diff base and the head, lists a path other than `P` and `A`. Then run
      step 9 for it, run `pr-read` fresh with `omitBody: true`, and apply, each
-     dry run first: `pr-update-title` with the derived title and `omitBody: true`; `pr-update-body` guarded by
-     the read's `bodySha256`, with the derived body plus its `planPrMarkerLine` verbatim as its own line; then `pr-mark-ready`, skipped
+     dry run first: `pr-update-title` with the derived title and `omitBody: true`; the hash-guarded
+     `pr-update-body` with the read's `bodySha256` as hash and the derived body plus its `planPrMarkerLine` verbatim as its own line; then `pr-mark-ready`, skipped
      when it is no longer a draft. On Forgejo, only while it is a draft, the body update runs first and
      `pr-mark-ready` with `payload.title` replaces `pr-update-title` as the final, combined edit; otherwise
      `pr-update-title` runs on its own. Under `Keep draft: requested` there is no ready edit: on
