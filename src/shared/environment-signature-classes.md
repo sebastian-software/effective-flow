@@ -9,7 +9,8 @@ its prerequisite id:
 
 They apply only where the handoff switches the environment-signature rule on. A check with one
 counts as not executed. A timeout of your own host tool, or one you cannot attribute, is none of
-these.
+these. A `wall-clock` signature and such a timeout are both labeled `not executed (time)` per
+`full-suite-limits`, which changes neither's handling.
 
 **Preflight mapping, only where the handoff names it:** a test entrypoint stopped at its own
 environment preflight carries a signature only where its failed check is `git-checkout`, which is

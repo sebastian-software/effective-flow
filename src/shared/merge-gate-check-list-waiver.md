@@ -1,17 +1,9 @@
 ## No-check-list waiver
 
-This fragment carries the body of Phase 4's `#### The no-check-list waiver` in
-`{{SKILL:merge-gate}}`: the rules that decide whether the waiver question is posed, how each of
-its answers ends or continues the run, and the `ask` fence itself. It loads when a Phase-4
-evaluation's fresh read states `checksReported: false`, and what decides that moment stays in the
-always-loaded core – the section heading with its entry gate, condition 2's clause naming the
-waiver, Phase 2's unreported-list rule, the wisdom record of each round's waiver, and the Phase-6
-report of a merge on a waived check list. The pointer fires more broadly than the question is posed,
-on purpose: every branch that poses nothing – report mode, a non-interactive run, another unmet
-condition, a verified head that is not a full object name, and an evaluation the waiver record
-already covers – is decided below as well, so a trigger naming only the posed case would leave those
-runs deciding from text they have not loaded. `{{SKILL:merge-gate}}` is this fragment's only
-consumer, and "this section" below means that Phase-4 section.
+Condition 2 blocks on `checksReported: false`, so on a repository that runs no CI it is,
+absent the declared no-CI policy, unsatisfiable **by construction** and a hand merge forfeits this tool's whole post-merge tail. The
+question can arise only in a Phase-4 evaluation whose fresh read states `checksReported: false`,
+and one operator answer then satisfies exactly one clause of one condition.
 
 ### Waiver rules
 

@@ -592,32 +592,22 @@ when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` 
 
 ### Phase 1: Gather context
 
-- **PR mode:** Detect the host and CLI and check availability (see
-  "PR review comment integration"). Resolve the PR and read the review threads **fresh**. Read the
-  pull-request status through `pr-status-read` (capability key `pullRequestStatus`) at the **same
-  instant** as those threads, and carry its head SHA, `headCommittedAt`, `checksReported`, and
-  normalized `checks` array into Phase 1.5 — that phase observes every reviewer against exactly this
-  one read, so a status read taken at another instant would describe a state the pull request never
-  had. Both providers support it; on Forgejo it composes three `tea api` reads — the pull request,
-  its head commit's combined status, and that commit's committer date — which is one read for the
-  caller and reports every command it issued. It states no `mergeState` there and no `required` flag
-  per check, because Forgejo exposes neither. On `UNSUPPORTED_CAPABILITY` or a failed read, record
-  that the status is unavailable and
-  continue; Phase 1.5 states what that costs.
+- **PR mode:** Detect the host and CLI and identify the PR number per "PR review comment
+  integration". Read the PR and its review surfaces **fresh**:
+  `node <skill-root>/scripts/remote-tracker.mjs pr-round-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<resolved provider>","number":<PR number>,"parts":["pr-read","review-threads-read","pr-status-read","pr-reviews-read"]}'`
+  Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`.
+  This supplies the resolution's `pr-read`; omit that part when `pr-list` already resolved the PR.
+  Use the individual envelopes in `data.parts`. A snapshot outer error, or a failed PR or thread
+  read, ends PR mode under the loaded resolution and thread-read rules.
 
-  Read the **submitted reviews** at that same instant through `pr-reviews-read` (capability key
-  `prReviewsRead`), alongside the threads and the status. This is not optional detail: the shared
-  "Automatic reviewer state" is loaded by this workflow **and** by {{SKILL:merge-gate}}, each
-  evaluates it against its own fresh read, and its fallback signal now weighs a reviewer's submitted
-  reviews beside its comments, threads and thread replies. A run that read one surface fewer than the
-  gate would resolve a different state for the same reviewer on the same pull request — exactly the
-  drift that shared contract exists to prevent. It also closes the standalone case: an
-  `{{SKILL:iterate}} <PR>` invoked directly would otherwise be blind to a finding a reviewer stated
-  only in a review body. On `UNSUPPORTED_CAPABILITY` or a failed review read, record that the reviews
-  are unavailable, **report that this run sees no review bodies and no verdicts, and why**, and
-  continue with the surfaces that did read. Phase 1.5 then resolves every reviewer without that
-  surface, exactly as it does for any other absent evidence — never silently, because what is lost is
-  a finding nobody in this run can see.
+  Carry the status head SHA, `headCommittedAt`, `checksReported`, and normalized `checks` into
+  Phase 1.5. If the `pr-status-read` part (`pullRequestStatus`) is unsupported or failed, record
+  that status is unavailable and continue; Phase 1.5 states what that costs. The
+  `pr-reviews-read` part (`prReviewsRead`) supplies **submitted reviews** from the same instant,
+  alongside the threads and status, for "Automatic reviewer state" and review-body findings. On
+  `UNSUPPORTED_CAPABILITY` or a failed review read, record that the reviews are unavailable,
+  **report that this run sees no review bodies and no verdicts, and why**, and continue with the
+  surfaces that did read.
 
   Take the free-text instructions in as additional items.
   Fetch the PR head branch (update via fetch/pull without rebase or force). When the invocation
@@ -693,7 +683,7 @@ header: In flight
 question: An automatic reviewer is still working on the current head. Wait for it, work with the notes that are already there, or stop?
 options:
   - label: Wait
-    description: Block once for mergeGate.botWaitMinutes and re-read; continue with the reviewer's notes if it finished by then, otherwise end the run with a report
+    description: Wait once for up to nine minutes and re-read; continue with the reviewer's notes if it finished by then, otherwise end with a report
   - label: Proceed
     description: Classify the threads that are there now; notes arriving afterwards stay for a later run
   - label: Abort
@@ -713,15 +703,18 @@ options:
     description: End the run without classifying, implementing, replying, or pushing
 ```
 
-5. **"Wait" is one bounded blocking wait, never a poll loop.** Block once for
-   `mergeGate.botWaitMinutes` — a single `sleep` of that span in the shell, or the harness's
-   equivalent single blocking wait — the same single-wait shape {{SKILL:merge-gate}} Phase 3 uses.
-   Then re-read the pull request, its review threads, and `pr-status-read` once per Phase 1, at one
-   instant as before, and observe the state again. If every reviewer has finished, continue into
+5. **"Wait" is one bounded blocking wait.** Use the capped bot form in `waiting`.
+   Then read the same instant again with Phase 1's per-part rules:
+   `node <skill-root>/scripts/remote-tracker.mjs pr-round-snapshot <<< '{"cwd":"<RUNTIME_STATE_ROOT>","provider":"<resolved provider>","number":<PR number>,"parts":["pr-read","review-threads-read","pr-status-read","pr-reviews-read"]}'`
+   Observe the state again. If every reviewer has finished, continue into
    Phase 2 with what they produced. If one is still running, end the run with a report naming it
-   instead of chaining a second wait or asking again. If the harness cannot block that long, block
-   for the longest single span it allows and re-read once; do not make up the difference with further
-   waits.
+   instead of chaining a second wait or asking again.
+
+```lazy-include
+waiting
+when: Phase 1.5 step 5 needs the capped foreground bot wait outside the host-pr-watch path
+```
+
 6. **Fail closed when the question cannot be asked.** A run whose run state per Phase 0 step 10 is
    non-interactive — a `Run state: non-interactive` line, or a delimiter-invoked run that announced
    none; any other run without the line is gated — and that did not receive `Review guard: established` returns `ABORT: review still in flight`, naming the reviewers and the
@@ -883,7 +876,7 @@ set-aside confirmation clears. Paths alone decide, never a line count.
    message, leaving the changes in the working tree for step 3 and the orchestrator's commit in
    step 4. Beside `Commit: caller-owned` it carries the literal line `Validation: targeted`
    (`caller-owned-commit`), so the item runs targeted checks for its changed paths and no
-   full-suite run of any role: Phase 4 is the round's only full-suite run. Its `DONE` also lists
+   full-suite run of any role: Phase 4 is the round's full-suite point. Its `DONE` also lists
    the affected tests it ran, or states that none was identifiable. Its `delegation` value `<runId>/<n>` numbers this run's item delegations, an inline item
    included.
    Each delegation receives its analyzed owned paths and reports its actual
@@ -1023,7 +1016,7 @@ commit-lock-contract
 
 ### Phase 4: Validation
 
-This phase is the round's only full-suite run. Its mode is `full` unless Phase 0 honored a
+This phase is the round's full-suite point. Its mode is `full` unless Phase 0 honored a
 `Review-fix validation:` line, which {{SKILL:merge-gate}} never sends for a CI repair: a standalone
 run in local or PR mode and a CI repair therefore always validate `full`, reported with one reason
 line.
@@ -1036,6 +1029,11 @@ when: Phase 0 honored a `Review-fix validation:` line and Phase 4 is about to de
 ```lazy-include
 top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
+```lazy-include
+full-suite-limits
+when: this phase starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
 ```
 
 1. Start {{AGENT:code-validator}} with an explicit mode, its scope excluding every rejected item's
@@ -1054,7 +1052,8 @@ when: Phase 4 is about to dispatch validation or run a project-wide gate, or Pha
 
 **Capacity first.** Adopt a returned `Capacity wait:` line before interpreting any verdict,
 even if the retry ran and passed or failed. Before steps 2 and 3, a check left `not executed (capacity)` follows that
-fragment and becomes no correction item. A round that ends waiting for capacity keeps its Phase 3
+fragment and becomes no correction item; so does a check `not executed (time)`, which keeps its
+cause's handling per `full-suite-limits`. A round that ends waiting for capacity keeps its Phase 3
 commits and pushes, replies, resolves and comments nothing. A resume on drift validates `full`.
 Before proceeding to Phase 5 on resume, re-establish the retained PR head, input and write
 authority. If any changed or cannot be verified, finish with a local report, not publication.
@@ -1064,14 +1063,18 @@ authority. If any changed or cannot be verified, finish with a local report, not
    never inline, and verify again per "Goal-driven completion control":
    limit the internal correction rounds and escalate to the user if the checks still fail
    afterwards. A correction item that cannot run or stays blocked leaves the failure reported.
-   Re-validation after a correction item belongs to this round and its mode decision.
+   Re-validation after a correction item belongs to this round and its mode decision; under
+   `full` it is targeted over the correction's paths and the failed checks by identity, with a
+   second full run only under the rerun rule of `full-suite-limits`, the first run's tree and the
+   `secondFullUsed` flag kept in the run's wisdom file.
 3. **Environment preflight.** When the validator, or the project-wide gate step 1 started
    directly, reports the suite stopped at the project's own environment preflight, both fragments
    below apply; step 1's gate is then a test-executing role, and no environment result becomes a
    correction item. In PR mode the round continues to Phase 5 with the redacted limitation in its
    report or summary comment. In local mode the run ends reporting the blocked prerequisite; the
    Phase 3 commits stay and nothing is pushed. A rule handed under step 5 of
-   `iterate-review-fix-validation` governs the signature classes it names instead.
+   `iterate-review-fix-validation` governs the signature classes it names instead. A suite
+   `not executed (time)` takes this same path, never rerun.
 
 ```lazy-include
 validation-environment-unsupported
@@ -1080,7 +1083,7 @@ when: Phase 4's validator or project-wide gate reports the suite stopped at the 
 
 ```lazy-include
 validation-environment-continuation
-when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` and step 3 decides whether the round continues
+when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or `not executed (time)` and step 3 decides whether the round continues
 ```
 
 ### Phase 5: Delivery back (PR mode only)

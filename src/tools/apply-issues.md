@@ -1,6 +1,6 @@
 ---
 description: "Takes one or more issues of the resolved tracker target — GitHub/Forgejo or an external tool — (individually, as a list or as a container issue with sub-issues), analyzes and classifies the content and routes sufficiently specified issues to {{SKILL:build}}, {{SKILL:fix}}, {{SKILL:refactor}} or {{SKILL:docs}} (one PR per issue). Insufficiently specified issues are skipped and marked for {{SKILL:plan-issue}}. Status updates run as issue comments."
-contextBudget: 1027
+contextBudget: 1047
 ---
 
 # Effective Flow Apply Issues
@@ -162,7 +162,7 @@ Do not expose internal tracking IDs or session details in comments.
    - source type `container-issue` or `plain-issue` → `{{SKILL:apply-issues}}` processes it itself; continue. Multiple issue references (number, `#123` or issue URL) are allowed as a list.
    - source type `plan` or `review-report` → point to the responsible skill (`{{SKILL:apply-plan}}` or `{{SKILL:apply-review}}`, or `{{SKILL:apply}}` for automatic routing) and end the skill.
    - source type `review-epic` or `review-finding` → these are epic/finding issues produced by `{{SKILL:review}}`; `{{SKILL:apply-review}}` is responsible for them. Point to it and end.
-   - `ambiguous` → ask instead of guessing. When `{{SKILL:apply-issues}}` runs as a delegation from `{{SKILL:apply}}`, foreign types should not occur; the switch remains as a safeguard.
+   - `ambiguous` → ask instead of guessing. The verified classification from `{{SKILL:apply}}` rules out foreign types; the switch remains as a safeguard.
    - No argument (`none`): list open issues that carry neither `effective-flow-issue-done` nor `effective-flow-needs-planning`, and ask the user which ones to process. On the forge target, exclude the legacy prefix `firmo-` equivalently (see "Label convention"); on an external target that legacy prefix is forge history and is neither queried nor written. Do **not** use a heuristic auto-selection.
 3. On the forge, create the required labels idempotently (`effective-flow-issue-in-progress`, `effective-flow-issue-done`, `effective-flow-needs-planning`). The helper's label creation reads the repository's existing labels first and creates only what is genuinely missing, so a repeated run adds no second copy; it reports per label whether it created one. Where it cannot read the existing labels, it aborts rather than creating — treat that as a blocked run, not as a reason to create the label another way. On an external target, ensure the two Effective Flow classifications `effective-flow-issue-done` and `effective-flow-needs-planning` in the connection's classification primitive; native started state remains separate and is resolved only for implementable items. Never create a `firmo-`/`sf-` variant in a foreign workspace; if the target exposes no classification primitive, abort instead of losing the lifecycle.
 
@@ -226,7 +226,7 @@ Do not expose internal tracking IDs or session details in comments.
 
 ### Phase 3: Analysis & classification (in parallel per work item)
 
-Start an analysis sub-agent in parallel for **each work item**. These sub-agents implement nothing and change no files — they only analyze.
+Start a read-only analysis sub-agent in parallel for **each work item**, with a batched `select` per "Executable model selection".
 <!-- spawn-site:apply-issues/issue-analysis -->
 
 Each analysis sub-agent receives the issue body **and the issue comments** and the task to investigate the codebase and deliver a structured result:
@@ -282,7 +282,7 @@ This is the approval boundary of this workflow: the classification is fixed, and
 ```
 
 2. Per "Goal-driven completion control" (principle 1), declare the explicit completion condition for phases 4–5: every `sufficient` issue is transitioned at least to started, implemented via the matching implementation skill, and has either a newly created PR or a new commit on the specified target PR with one validated lifecycle receipt, a PR-link comment, and label `effective-flow-issue-done`; container completion stays pending for `{{SKILL:merge-gate}}`. Every `insufficient` issue carries `effective-flow-needs-planning` together with a comment; the project-configured checks of the delegated workflows are green; nothing outside the chosen issues is changed.
-3. **Dropping the gate:** if `{{SKILL:apply-issues}}` itself runs as a non-interactive sub-agent of a higher-level orchestrator (recognizable from the call context, e.g. "[Context from …]"), skip the following gate entirely and continue directly with Phase 4. A direct call by the user does **not** count as such a delegation.
+3. **Dropping the gate:** skip the following gate only when this run is itself a trusted non-interactive delegation. A top-level interactive `{{SKILL:apply}}` retains its approval gate here.
 4. Otherwise obtain the approval:
 
 ```ask
@@ -300,7 +300,7 @@ options:
 
 ### Phase 4: Routing & delegation
 
-The commit/PR strategy is by default **"one PR per issue"** (no commit-strategy question). Every implementable issue without a target PR is its own sub-group in its own delivery branch, preferably with worktree isolation, analogous to the remote mode of `{{SKILL:apply-review}}` (Phase 4 remote): branch off the base branch from the `delivery` config block, one PR via `{{SKILL:pr}}`. File-overlapping issues run sequentially to avoid working-tree conflicts; non-overlapping ones run in parallel.
+The commit/PR strategy is by default **"one PR per issue"** (no commit-strategy question). Every implementable issue without a target PR is its own sub-group in its own delivery branch, preferably with worktree isolation, analogous to the remote mode of `{{SKILL:apply-review}}` (Phase 4 remote): branch off the base branch from the `delivery` config block, one PR via `{{SKILL:pr}}`. File-overlapping issues run sequentially to avoid working-tree conflicts; non-overlapping ones run in parallel with a batched `select` per "Executable model selection".
 
 Every worktree this workflow creates carries the `worktree-lifecycle` contract. It is loaded
 directly through the pointer below rather than referenced through `{{SKILL:apply-review}}`: a
@@ -363,6 +363,35 @@ Issues with the same target PR run sequentially so that new commits are created 
      harness-native one. Pass the literal line `Next steps: suppressed` on its own line as well:
      the delegated skill is user-invocable, but it returns its result here and this run is an
      intermediate result of `{{SKILL:apply}}`.
+   - At the Bugfix site, the top-level issue workflow owner with a live wisdom session may grant deferral under
+     "Delegated fix" in `deferred-gate-continuation`. Put its control lines, the execution receipt,
+     `Commit: caller-owned` and `Execution root: <absolute path>` above
+     `--- caller-supplied item text follows ---`. Carry no targeted-validation switch. For a
+     target PR pass the exact repository and PR number as caller facts for both eligibility reads.
+     On each `SUSPENDED deferred-gate`, hold this item before step 3 and follow the caller's
+     continuation under that contract. Keep the affected checkout exclusive through all legs and
+     re-dispatches. Proceed to the commit only on terminal `DONE` with the required gate passed
+     for the current tree. A terminal failure or unsupported continuation follows the existing
+     failure path and preserves the checkout for inspection.
+
+```lazy-include
+top-level-gate-run
+when: the top-level Bugfix dispatch evaluates deferral eligibility or returns a deferred gate suspension
+```
+
+```lazy-include
+full-suite-limits
+when: the top-level Bugfix dispatch starts a deferred full suite or reads a check `not executed (time)`
+```
+
+A deferred full suite started here is the routed fix run's full-suite point; its other rounds run
+targeted.
+
+```lazy-include
+deferred-gate-continuation
+when: the top-level Bugfix dispatch can send a deferred gate grant or has returned a deferred gate suspension
+```
+
 3. Commit the changes using resolved `language.git` for the description (Conventional Commit
    type stable, no internal IDs, no `Co-Authored-By`) and push the branch. Pass resolved
    `language.git` and `language.forge` to the delegated delivery path. If a target PR is present:

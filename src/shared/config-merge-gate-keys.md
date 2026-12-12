@@ -30,6 +30,8 @@ review-in-flight guard; {{SKILL:autopilot}} reads the conflict keys for its deli
 | `mergeGate.noCiPolicy.bases`      | comma list of exact base branch names | unset     |
 | `mergeGate.noCiPolicy.unattended` | `true`, `false`                       | `false`   |
 
+A foreground bot wait uses the nine-minute cap in `waiting`. The T3 PR wait uses its host transport.
+
 A login containing brackets (`greptileai[bot]`) is a valid middle segment, because the encoding
 splits on `.` only.
 

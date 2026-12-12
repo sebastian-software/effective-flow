@@ -108,6 +108,9 @@ an associated plan; they read no optional planning context:
 - **`/effective-flow commit`** with nothing staged, a commit a hook blocked, or a commit on the base
   branch itself.
 
+`/effective-flow overview` emits no separate block: its status card already ends in a "Next step"
+section, selected by the same priority order, and that card is the requested result.
+
 A delivery that merged its branch in `apply`, `build`, `fix`, `refactor`, `docs`, `maintain`, or
 `iterate` has no pull-request row: there is no remaining branch from which to open a pull request.
 It can still recommend an unfinished package from its verified associated plan. When a merged
@@ -163,6 +166,10 @@ After checking the associated plan, use a row for the tool you ran only when its
 actual unfinished work. This table is a validated fallback map; it does not list every possible
 plan-driven continuation. `Then` is the first option; `Or` is the second, and an em dash means the
 row carries only one. Fill every `<...>` placeholder with the run's actual state.
+
+For `plan`, a positive final `plan-lint` open-point count or a `Revision required` review result
+leads to the open-points row before any plan-aware execution recommendation, including when you
+decline the deep review.
 
 The merged-but-linked-issues-open row applies only when observer-only `merge-gate` re-entry can
 address actual unfinished reconciliation. A parent intentionally kept open for later packages does

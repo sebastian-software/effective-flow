@@ -64,34 +64,40 @@ const finalScope = prose(
 const secondFull = prose(
   slice(delegatedRunRaw, 'Before that second full run', '\n2.', 'Phase 7 second full'),
 );
-const closedList = prose(slice(delegatedRunRaw, '(b) a Delta path is on', '\n\n', 'closed list'));
+const fullSuiteLimits = readSource('shared', 'full-suite-limits.md');
+const closedList = prose(slice(fullSuiteLimits, '(b) a path changed since', '\n\n', 'closed list'));
 
 // Invariant: the run has one full-suite point (Phase 5 step 1); a second full run happens at most
-// once, only in Phase 7 under (a) or (b), so the total never exceeds two.
+// once, only in Phase 7, decided by the orchestrator under the rerun rule `full-suite-limits` owns,
+// with build's own first-run tree and record, so the total never exceeds two.
 test('the run has one full-suite point and at most one second full run, so never more than two', () => {
   includesAll(
     budget,
     [
       "This step is the run's one full-suite point.",
       "Phase 4's tests, every correction round and Phase 7 run targeted",
-      'a second full run happens at most once, only in Phase 7 under its condition (a) or (b), so the run never exceeds two full runs',
+      'a second full run happens at most once, only in Phase 7 under the rerun rule of `full-suite-limits`, so the run never exceeds two full runs',
     ],
     'budget',
   );
   assert.match(
     finalScope,
-    /You, never the validator, classify `full`, and only while the second-full slot is unused:/,
+    /You, never the validator, classify `full`, and only while the second-full slot is unused and the rerun rule of `full-suite-limits` admits it, its \(a\) reading the persisted budget state as the first-run record and its \(b\) the Delta since `phase5Tree`\./,
   );
-  assert.match(
-    finalScope,
-    /\(a\) Phase 5 has no valid full run because its validator was never reached or the persisted budget state is missing;/,
+  assert.ok(
+    !delegatedRun.includes('`conftest.py` anywhere'),
+    'build keeps no copy of the closed list',
   );
 });
 
-// Invariant: condition (b) is a closed list, and its manifest names are exactly the root files of
-// `MANIFEST_FILES` in conflict-validation-core.mjs plus the workspace manifest.
+// Invariant: condition (b), now owned by `full-suite-limits`, is a closed list, and its manifest
+// names are exactly the root files of `MANIFEST_FILES` in conflict-validation-core.mjs plus the
+// workspace manifest.
 test('condition (b) is a closed list whose manifest names match MANIFEST_FILES', () => {
-  assert.match(closedList, /^\(b\) a Delta path is on this closed list, and on nothing else:/);
+  assert.match(
+    closedList,
+    /^\(b\) a path changed since the first full run's tree is on this closed list, and on nothing else:/,
+  );
   includesAll(
     closedList,
     [

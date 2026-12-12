@@ -4070,8 +4070,11 @@ test('the configured-reviewer route stays reachable through exact retained workf
     );
     // The run-wide receiver section moved with the delegation contract, so the pointer to the
     // configured-reviewer receiver travels with it and is checked where it now lives.
-    const pointerHost =
-      heading === '## Returned outcome record' ? mergeGateDelegationContract() : gate;
+    const pointerHosts = {
+      '## Returned outcome record': mergeGateDelegationContract(),
+      '## The set-aside confirmation': source('src/shared/merge-gate-set-aside-confirmation.md'),
+    };
+    const pointerHost = pointerHosts[heading] ?? gate;
     assert.ok(
       pointerHost.includes(`\`${heading}\``),
       `the retained gate must point to the exact configured-reviewer heading ${heading}`,
@@ -4124,16 +4127,19 @@ test('the configured-reviewer route stays reachable through exact retained workf
     ['## Wisdom accumulation', headings[2]],
     ['#### The set-aside confirmation', headings[7]],
   ]) {
-    const shellHost =
-      sectionHeading === '## Returned outcome record' ? mergeGateDelegationContract() : gate;
+    const shellHosts = {
+      '## Returned outcome record': mergeGateDelegationContract(),
+      '#### The set-aside confirmation': source('src/shared/merge-gate-set-aside-confirmation.md'),
+    };
+    const shellHost = shellHosts[sectionHeading] ?? gate;
     assert.ok(
       section(shellHost, sectionHeading).includes(`\`${routeHeading}\``),
       `${sectionHeading} must point locally to its exact configured-reviewer owner`,
     );
   }
   assert.match(
-    section(gate, '#### The set-aside confirmation', '\n#### '),
-    /When the loaded bodies of condition 7 or 10 yield a set-aside item/,
+    section(gate, '### Phase 4: Merge preconditions', '\n### Phase 5'),
+    /```lazy-include\nmerge-gate-set-aside-confirmation\nwhen: the loaded body of condition 7 or 10 yields a set-aside item/,
     'the set-aside shell must stay dormant when the configured route did not produce an item',
   );
   assert.match(
@@ -6019,12 +6025,11 @@ test('the delegated merge-gate run drops a failing Associated plan line at Entry
   assert.match(run, /every dropped `Associated plan:` line[\s\S]{0,120}path and reason/);
   // Phase 6 carries the drop records into step 2 before deleting the wisdom file, and reports each.
   const phase6 = run.slice(run.indexOf('### Phase 6: Summary'));
-  const phase6Step1 = boundedSlice(
-    phase6,
-    '1. Delete the wisdom file',
-    '2. Run the worktree-record',
+  const phase6Step1 = boundedSlice(phase6, '1. Delete the wisdom file', '2. Relay the slots');
+  assert.match(
+    phase6Step1,
+    /Capture the count of consumed exceptional relayed answers, drop records and condition-12 records for step 2/,
   );
-  assert.match(phase6Step1, /carry the drop records into step 2/);
   assert.match(
     phase6,
     /every carried dropped `Associated plan:` line[\s\S]{0,200}path and reason[\s\S]{0,200}continued without an associated plan/,
@@ -6193,7 +6198,10 @@ test('the delegated merge-gate run counts T3, reports the T-facts and closes the
     run,
     /every consumed `Relayed answer:` by question id and round, appended when it is consumed, so the count of consumed exceptional answers survives re-dispatch for Phase 6/,
   );
-  assert.match(run, /carry the count of consumed exceptional relayed answers into step 2/);
+  assert.match(
+    run,
+    /Capture the count of consumed exceptional relayed answers, drop records and condition-12 records for step 2/,
+  );
   assert.match(
     run,
     /one line per retrospective-slot fact of `next-steps` this run observed, by signal class, on `ABORT` too; T3 counts the consumed exceptional relayed answers the wisdom file records/,
@@ -6445,6 +6453,7 @@ const NEXT_STEPS_EXEMPT = new Set([
   'concept-review', // not user-invocable; its end states live on `review` and `concept`
   'retro', // chat-only analysis result; there is no saved executable source to continue
   'focus', // chat-only snapshot verdict; there is no saved executable source to continue
+  'overview', // chat-only read-only status card; it writes no source and recommends the next step itself
   'apply-review-remote', // internal sub-file of apply-review with no completion phase
   'apply-review-commit-mechanics', // internal sub-file of apply-review with no completion phase
 ]);
@@ -6717,7 +6726,7 @@ test('every returning delegation announces the next-step suppression', () => {
   // What the window proves and what it does not: `near` searches the whole flattened file, so it
   // shows that the literal and the delegation reference exist together in one region — not that
   // this particular reference is the one the sentence addresses. Where several delegations share
-  // one announcement (`apply.md`: "Every one of those three delegations …"), a single literal
+  // one announcement (`apply.md`: "Every route …"), a single literal
   // legitimately satisfies all of them, which is why the assertion is not sliced per delegation:
   // a per-delegate slice would demand a per-delegate sentence the sources deliberately do not
   // have. The stronger per-run guarantee is the build-time contract in build.mjs, not this test.
@@ -8344,55 +8353,16 @@ test('the merge gate excludes its own top-level summary comment by author alone'
 });
 
 test('Phase 6 reports every item the identity rule excluded that would otherwise have counted', () => {
-  // The compensating control for the loosening, and the only one there is. Rule 2 withdraws a
-  // protection — an objection the operator types themselves no longer holds the guard — and the
-  // source accepts that withdrawal on the ground that it is not silent: Phase 6 names every item
-  // the rule excluded that would otherwise have counted. Delete that bullet and the loosening
-  // becomes invisible, with nothing else in the suite noticing. The disclosure is the condition
-  // the change was accepted under, so it is guarded like one.
-  //
-  // Sliced to Phase 6 rather than to the rest of the file: "Edge cases" below it discusses the same
-  // exclusions in the same words, so a deleted summary item would otherwise be satisfied by an edge
-  // case that reports nothing to anyone.
-  const phase6 = flat(section(mergeGateSource(), '### Phase 6', '\n## '));
-  const item = phase6
-    .split(/(?=\s-\s)/)
-    .find((bullet) => /\bexcluded\b/i.test(bullet) && /\bcounted\b/i.test(bullet));
-  assert.ok(
-    item,
-    'Phase 6 must report every item an exclusion rule removed that would otherwise have counted',
-  );
-
-  // Attributed to the rule that does the excluding. A report phrased over "own comments" in general
-  // would also cover items rule 1 excluded, which were never in front of the guard and whose report
-  // would say nothing about the loosening.
+  const run = mergeGateSource();
+  const recording = prose(boundedSlice(run, 'After the initial guard', '#### Human-comment guard'));
   assert.match(
-    item,
-    near('identity rule', '\\bexcluded\\b', 200),
-    'the reported items must be attributed to the identity rule that excluded them',
+    recording,
+    /Record each identity exclusion once, reading no body, under `review-thread`, `top-level-comment` or `changes-requested-review`/,
   );
-
-  // Both surfaces, named together in what the bullet reports. The top-level comment is the case
-  // with no other report anywhere — Phase 4's unmatched-thread report reaches no top-level comment
-  // and fires only for a non-empty `mergeGate.bots` — so a report narrowed to threads leaves the
-  // loudest case silent. The window is short on purpose: the bullet mentions the top-level comment
-  // again a sentence later, to say that this is the only place it is reported at all, and a window
-  // wide enough to reach that mention is satisfied by a bullet whose enumeration no longer covers
-  // it.
-  assert.match(
-    item,
-    near('review threads?', 'top-level', 80),
-    'the report must enumerate both surfaces, not only the review threads',
-  );
-
-  // And it reads no body, like the rule it reports on. A report that started reading bodies to
-  // spare the reader this gate's own trigger comment would reintroduce the body read the guard
-  // removed, one phase further on.
-  assert.match(
-    item,
-    near('reads?', 'no body', 120),
-    'the report must state that it reads no body, exactly as the rule it reports on does not',
-  );
+  assert.match(recording, /no body/);
+  assert.match(recording, /The configured-reviewer report omits those own-account records/);
+  const phase6 = prose(section(run, '### Phase 6', '\n## '));
+  assert.match(phase6, /the rendered `guard` slot/);
 });
 
 test('a deferred bot finding is named in chat instead of answered in its thread', () => {
@@ -9655,7 +9625,7 @@ test('the Phase 6 report is keyed on the record and hands to iterate only for a 
     boundedSlice(
       boundedSlice(mergeGateSource(), '### Phase 6: Summary', '\n## Rules'),
       '- wherever the base-merge-unavailable record exists',
-      '- the delegated `{{SKILL:iterate}}` rounds',
+      '- the rendered `delegations` and `repairs` slots',
     ),
   );
   assert.match(summary, near('base-merge-unavailable record', '(?:exists|holds)', 120));
@@ -16311,37 +16281,22 @@ test('the advisory records nothing for a login a mergeGate.botAccounts entry mat
 // Invariant: Phase 6 reports every botAccounts exclusion and overlap, and hands the operator a
 // targeted setup invocation that is suppressed wherever the key would not help.
 test('Phase 6 carries the botAccounts exclusion line, overlap line and guarded targeted invocation', () => {
-  const gate = prose(section(mergeGateSource(), '### Phase 6: Summary', '\n## '));
-  assert.match(gate, /every item rule 1's `mergeGate\.botAccounts` case alone excluded/);
-  assert.match(gate, /one line per login with a count per surface/);
-  assert.match(gate, /never again in the configured-reviewer unmatched-thread report/);
-  assert.match(gate, /every overlap between `mergeGate\.bots` and `mergeGate\.botAccounts`/);
-  assert.match(gate, /with the per-record outcome/);
-  // Identical entries (`bots: foo`, `botAccounts: foo`) leave a user-typed `foo` a reviewer, because
-  // rule 1's bots case matches first; only a record no bots entry matches is excluded.
+  const run = mergeGateSource();
+  const recording = prose(boundedSlice(run, 'After the initial guard', '#### Human-comment guard'));
   assert.match(
-    gate,
-    /a record any `mergeGate\.bots` entry matches is handled as the reviewer; only a user-typed record that matches no `mergeGate\.bots` entry and exactly matches the `mergeGate\.botAccounts` entry is excluded/,
+    recording,
+    /Count only items excluded solely by the bot account case \(no identifiers\)/,
   );
-  // The targeted invocation, and the three suppressions that keep it from being offered in vain.
+  assert.match(recording, /botAccounts:\[\{login,topLevel,threadItems\}\]/);
+  assert.match(recording, /overlaps:\[\{reviewer,botAccount\}\]/);
   assert.match(
-    gate,
-    /\{\{SKILL:setup\}\} add <login> to mergeGate\.botAccounts|`[^`]*setup[^`]* add <login> to mergeGate\.botAccounts`/,
+    recording,
+    /List the known counting logins even where their only item was a changes-requested review; eligibility requires a different counting surface and excludes the gate's account/,
   );
-  assert.match(
-    gate,
-    /Leave out the login `viewer-read` returned, an absent login, and a login whose only counting item is a changes-requested review/,
-  );
-  assert.match(
-    gate,
-    /when the identity is unknown, give no `mergeGate\.botAccounts` invocation at all/,
-  );
-  // The operator-only clause: neither this run nor a caller executes the invocation.
-  assert.match(
-    gate,
-    /Neither this run nor a calling workflow executes the invocation, and nothing writes configuration/,
-  );
-  assert.match(gate, /a person's comment must be answered or resolved instead/);
+  assert.match(recording, /Omit absent logins/);
+  const phase6 = prose(section(run, '### Phase 6: Summary', '\n## '));
+  assert.match(phase6, /the rendered `guard` slot/);
+  assert.match(phase6, /Use `result\.slots` as report data only/);
 });
 
 // Invariant: an item of this run's own login that rule 1's botAccounts case excluded first is still
@@ -16354,10 +16309,12 @@ test('an own-login item excluded by the botAccounts case still reaches the ident
     /plus every item rule 1's `mergeGate\.botAccounts` case excluded whose login equals the one `viewer-read` returned/,
   );
   assert.match(wisdom, /not written by the login `viewer-read` returned/);
-  const summary = prose(section(mergeGateSource(), '### Phase 6: Summary', '\n## '));
+  const recording = prose(
+    boundedSlice(mergeGateSource(), 'After the initial guard', '#### Human-comment guard'),
+  );
   assert.match(
-    summary,
-    /including an item of that login the `mergeGate\.botAccounts` case excluded first, which the line above leaves out/,
+    recording,
+    /Record each identity exclusion once,.{0,145}even where the bot account case excluded it first/,
   );
 });
 
@@ -16431,6 +16388,8 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
     '`issue-comments-read`',
     '`pr-merged-plan-evidence`',
     '`pr-issue-references`',
+    '`pr-round-snapshot`',
+    '`merge-gate-entry-snapshot`',
     '`pr-acceptance-sources`',
     '`issue-close`',
   ]);
@@ -16441,10 +16400,10 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
   const flatOps = prose(gateOps);
   assert.match(
     flatOps,
-    /through twelve additional forge operations of the same remote-tracker helper/,
+    /through fourteen additional forge operations of the same remote-tracker helper/,
   );
   assert.equal(
-    flatOps.includes('eleven additional forge operations'),
+    flatOps.includes('twelve additional forge operations'),
     false,
     'the lead-in count must follow the table it introduces',
   );
@@ -19027,7 +18986,7 @@ test('Phase 2 carries the Forgejo single pr-status-read path and the unreported-
 
   // Forgejo single status read: replaces the wait only on `checksReported: false` with zero checks.
   const forgejo = prose(
-    boundedSlice(phase2, 'On **Forgejo**, where the policy read', 'On a **timeout result**'),
+    boundedSlice(phase2, 'On **Forgejo**, where the policy read', 'On **`timedOut: true`**'),
   );
   assert.match(
     forgejo,
@@ -19045,7 +19004,10 @@ test('Phase 2 carries the Forgejo single pr-status-read path and the unreported-
     /A wait or read whose `checksReported` is `false` is the unreported list, never pending checks/,
   );
   // The wait itself is still `pr-checks-wait`: the single read does not replace it elsewhere.
-  assert.match(phase2, /call `pr-checks-wait` with `mergeGate\.checkWaitMinutes` as its timeout/);
+  assert.match(
+    prose(phase2),
+    /for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes`/,
+  );
 
   // The loop exit skips the question in the core, authorizing and recording nothing.
   const skip = prose(
@@ -19100,7 +19062,10 @@ test('condition 2 pre-answers an unreported list only on the exact base, zero ch
     wisdom,
     /the line `no-ci-policy used: <base> @ <VERIFIED_HEAD_SHA>` and no waiver record/,
   );
-  assert.match(wisdom, /Phase 6 reads it and no evaluation consumes it/);
+  assert.match(
+    wisdom,
+    /no evaluation consumes it; its report projection is appended with that decision/,
+  );
   // Like the head it names, the line goes wherever `VERIFIED_HEAD_SHA` goes, and an evaluation the
   // policy did not pre-answer removes it, so Phase 6 never reports a stale policy use.
   assert.match(wisdom, /discarded wherever `VERIFIED_HEAD_SHA` is/);
@@ -19109,7 +19074,7 @@ test('condition 2 pre-answers an unreported list only on the exact base, zero ch
 
   // The waiver heading's "unsatisfiable by construction" holds only absent the policy.
   assert.match(
-    prose(section(run, '#### The no-check-list waiver', '\n#')),
+    prose(source('src/shared/merge-gate-check-list-waiver.md')),
     near('absent the declared no-CI policy', 'unsatisfiable by construction', 40),
   );
 
@@ -19131,52 +19096,36 @@ test('condition 2 pre-answers an unreported list only on the exact base, zero ch
 
 test('Phase 6 reports a used no-CI policy with its base and residual risk, and names why a configured one did not apply', () => {
   const run = source('src/shared/merge-gate-delegated-run.md');
-  const phase6 = section(run, '### Phase 6', '\n## ');
-  const report = prose(
-    boundedSlice(
-      phase6,
-      '**the declared no-CI policy**, where the wisdom file holds',
-      '- when the configured-reviewer route is loaded, finish',
-    ),
+  const phase6 = prose(section(run, '### Phase 6', '\n## '));
+  assert.match(phase6, /the rendered `waiver` and `noCi` slots/);
+  const recording = prose(
+    boundedSlice(run, 'When the configured no-CI policy decision', '### Phase 5: Merge'),
   );
-  assert.match(report, /where the wisdom file holds a `no-ci-policy used:` line/);
-  assert.match(report, /naming `mergeGate\.noCiPolicy`, the matched base and the residual risk/);
-  assert.match(report, /no check was verified/);
-  assert.match(report, /CI this pull request introduces, looks exactly like none/);
-  // The not-applied reasons: each is a distinct cause the operator can act on.
-  assert.match(report, /the policy was not used, one line naming why/);
+  assert.match(recording, /`used` with the matched base for a pre-answer/);
   for (const reason of [
-    'the base is not listed',
-    'a check was reported',
-    'a read error',
-    'no `baseRef`',
-    'a base blob missing, unreadable or different',
-    'a non-interactive run without `mergeGate.noCiPolicy.unattended: true`',
-    'a completion mode that is not `merge`',
+    'base-not-listed',
+    'check-reported',
+    'read-error',
+    'policy-read-failed',
+    'no-base-ref',
+    'base-blob-missing',
+    'base-blob-unreadable',
+    'base-blob-mismatch',
+    'invalid-value',
+    'unattended-disabled',
+    'report-mode',
   ]) {
-    assert.ok(report.includes(reason), `Phase 6 must name the not-applied reason: ${reason}`);
+    assert.ok(recording.includes('`' + reason + '`'), reason);
   }
-  // The GitHub-only hint, and the refusal wording that needs the helper's own statement.
   assert.match(
-    report,
-    near(
-      '`COMMAND_FAILED` in Phase 2 under `mergeGate\\.requireAllChecks: true`',
-      'name `mergeGate\\.requireAllChecks: false`',
-      80,
-    ),
+    recording,
+    /`githubAllChecks: true` only for GitHub's `COMMAND_FAILED` under `mergeGate\.requireAllChecks: true`/,
   );
-  assert.match(report, /merge not performed under the no-CI policy/);
+  assert.match(recording, /If Phase 5's policy merge fails and a fresh read finds it unmerged/);
   assert.match(
-    report,
-    near(
-      'refused by the forge',
-      'only where the helper stated `mutationMayHaveSucceeded: false`',
-      60,
-    ),
+    recording,
+    /the helper code and supplied mutation flag and HTTP status, and the actual observed state from the read/,
   );
-  assert.match(report, /otherwise name the state Phase 5's re-read showed/);
-  assert.match(report, /claim no refusal/);
-  assert.match(report, /No question follows/);
 });
 
 // Invariant: the policy is an explicit operator choice everywhere setup can write it. Profile and
@@ -19387,7 +19336,7 @@ test('the no-check-list waiver ends the run three ways and expires with the head
   // whose checks all passed.
   assert.match(
     phase6,
-    near('merge performed on a waived check list', 'no check was verified', 400),
+    /the rendered `waiver` and `noCi` slots/,
     'Phase 6 must report a merge performed on a waived check list as one',
   );
 });
@@ -23931,11 +23880,7 @@ test('every fresh review read accumulates advisory candidates before evaluation'
   const phase1 = flat(section(gate, '### Phase 1', '\n### Phase 2'));
   const phase3 = configuredReviewerSection('## Phase 3: Automatic reviewer round');
   const postWait = flat(
-    section(
-      phase3,
-      '4. **The wait is one blocking wait, not a poll.**',
-      '\n5. **When the bot has run:**',
-    ),
+    section(phase3, '4. **Pending reviewer wait.**', '\n5. **When the bot has run:**'),
   );
   const phase4 = flat(section(gate, '### Phase 4', '\n### Phase 5'));
 
@@ -26952,7 +26897,7 @@ test('fix specifies the reproduction test in Phase 2 and writes it after capture
   );
   assert.match(
     phase3,
-    /if it does not, start no implementer and return to Phase 2/,
+    /if the test does not fail as expected, start no implementer and return to Phase 2/i,
     'a reproduction test that does not fail as expected must stop the fix before any implementer',
   );
   assert.match(
@@ -28796,7 +28741,7 @@ test('the relayed question table carries the option labels of each owning ask fe
     ['conflict-resolution', source('src/shared/merge-gate-conflict-resolution.md'), 'Conflict'],
     ['set-aside', configuredReviewerRoute(), 'Findings'],
     ['plan-closeout', source('src/shared/merge-gate-plan-closeout.md'), 'Close-out'],
-    ['ready-for-review', mergeGateDelegatedRun(repositoryRoot), 'Ready'],
+    ['ready-for-review', source('src/shared/merge-gate-draft-ready.md'), 'Ready'],
     ['issue-tick-done', source('src/shared/merge-gate-issue-tick-offer.md'), 'Tick & close'],
     ['issue-done', source('src/shared/merge-gate-issue-observation.md'), 'Issue done'],
     ['iterate-in-flight', source('src/tools/iterate.md'), 'In flight'],
@@ -28826,7 +28771,7 @@ test('every relayed gate returns its own question id, and no source names an id 
     [source('src/shared/merge-gate-conflict-resolution.md'), 'conflict-resolution'],
     [configuredReviewerRoute(), 'set-aside'],
     [source('src/shared/merge-gate-plan-closeout.md'), 'plan-closeout'],
-    [mergeGateDelegatedRun(repositoryRoot), 'ready-for-review'],
+    [source('src/shared/merge-gate-draft-ready.md'), 'ready-for-review'],
     [source('src/shared/merge-gate-issue-tick-offer.md'), 'issue-tick-done'],
     [source('src/shared/merge-gate-issue-observation.md'), 'issue-done'],
     [source('src/tools/iterate.md'), 'iterate-in-flight'],
@@ -28857,13 +28802,7 @@ test('every relayed gate returns its own question id, and no source names an id 
 // the question for an excluded class, a blocker, an unanswerable run or a missing capability, so
 // the exclusion rule is in the contract even where no eval can reach it.
 test('Draft ready for review excludes every unsafe draft before it asks', () => {
-  const phase4 = prose(
-    boundedSlice(
-      mergeGateDelegatedRun(repositoryRoot),
-      '#### Draft ready for review',
-      '### Phase 5: Merge',
-    ),
-  );
+  const phase4 = prose(source('src/shared/merge-gate-draft-ready.md'));
   assert.match(
     phase4,
     /1\. Draft trigger\. The fresh read states `draft: true`, condition 3's mergeable half holds .{0,140}and every condition other than 3, 9 and 12 holds\. Pending checks or bots therefore never reach a question\./,
@@ -28925,7 +28864,7 @@ test('Draft ready for review excludes every unsafe draft before it asks', () => 
 // fresh read of all four surfaces, reclassification and digest check, dry run, apply, re-evaluation.
 test('Draft ready for review runs capability, question, read, dry run, apply and re-evaluation in order', () => {
   const run = mergeGateDelegatedRun(repositoryRoot);
-  const phase4 = prose(boundedSlice(run, '#### Draft ready for review', '### Phase 5: Merge'));
+  const phase4 = prose(source('src/shared/merge-gate-draft-ready.md'));
   ordered(
     phase4,
     '2. No offer.',
@@ -28972,7 +28911,7 @@ test('Draft ready for review runs capability, question, read, dry run, apply and
 // read still stating a draft after the ready step ends the run instead of asking or marking again.
 test('the ready-step return is a closed Phase-2 return with three triggers and a counted round', () => {
   const run = mergeGateDelegatedRun(repositoryRoot);
-  const phase4 = prose(boundedSlice(run, '#### Draft ready for review', '### Phase 5: Merge'));
+  const phase4 = prose(source('src/shared/merge-gate-draft-ready.md'));
   assert.match(
     phase4,
     /In this evaluation only, checks or a configured bot pending again, condition 3 unmet solely because mergeability is absent or `UNKNOWN`, or a merge state `BEHIND` is the ready-step return: it starts a new Phase-2 round per "Round accounting" instead of ending the run, and that round's trigger \(a\) brings a `BEHIND` branch forward\. A merge state `BEHIND` in this read starts that return even where every Phase-4 condition holds, before Phase 5\. Every other unmet condition ends the run\./,
@@ -29052,7 +28991,11 @@ test('the Forgejo WIP-draft exit needs a clean local merge proof and Phase 4 rep
     /The proof meets only the mergeable half of condition 3; Phase 4 decides the draft\./,
   );
   const phase4 = prose(
-    boundedSlice(run, '### Phase 4: Merge preconditions', '#### Draft ready for review'),
+    boundedSlice(
+      run,
+      '### Phase 4: Merge preconditions',
+      '```lazy-include\nmerge-gate-draft-ready',
+    ),
   );
   assert.match(
     phase4,
@@ -29064,7 +29007,7 @@ test('the Forgejo WIP-draft exit needs a clean local merge proof and Phase 4 rep
   );
   // Condition 3 owns the MERGEABLE rule; the draft subsection keeps no second copy of it.
   assert.doesNotMatch(
-    prose(boundedSlice(run, '#### Draft ready for review', '### Phase 5: Merge')),
+    prose(source('src/shared/merge-gate-draft-ready.md')),
     /forge-reported `MERGEABLE`/,
   );
   assert.match(
@@ -29091,9 +29034,10 @@ test('the ready-for-review digest binds the class, the raw appendix block and it
     ({ id }) => id === 'ready-for-review',
   );
   assert.deepEqual(row.options, ['Mark ready and continue', 'Keep draft']);
-  const fences = askContracts(mergeGateDelegatedRun(repositoryRoot), 'ready-for-review').filter(
-    (ask) => ask.header === 'Ready',
-  );
+  const fences = askContracts(
+    source('src/shared/merge-gate-draft-ready.md'),
+    'ready-for-review',
+  ).filter((ask) => ask.header === 'Ready');
   assert.equal(fences.length, 1);
   assert.deepEqual(
     fences[0].options.map(({ label }) => label),
@@ -29297,7 +29241,10 @@ test('the delegated-run entry validates its input before any write', () => {
     /must resolve under the verified `RUNTIME_STATE_ROOT\/\.effective-flow\/`, its name must match `\.wisdom-accumulation-\*?\.tmp\.md`/,
   );
   assert.match(entry, /touch nothing at that path, never cleaning up a file this check rejected/);
-  assert.match(entry, /Re-read all pull-request state: re-run Phase 0 steps 1 and 2 read-only/);
+  assert.match(
+    entry,
+    /Apply Phase 0 steps 1 and 2 to the returned `data.pullRequest`, `data.probe`/,
+  );
   assert.match(
     entry,
     /A mismatch with the passed PR, provider or observer-only flag returns `ABORT`/,
@@ -29346,7 +29293,7 @@ test('the delegated-run entry validates its input before any write', () => {
 
 // Invariant: a BLOCKED-USER return leaves the wisdom file for the re-dispatch, DONE and ABORT clean
 // up exactly once, and the reservation rule is referenced, never restated.
-test('only BLOCKED-USER keeps the wisdom file, and the reservation rule stays in pilot-measurement', () => {
+test('only retaining returns keep wisdom and run records, and pilot-measurement owns reservation', () => {
   const fragment = mergeGateDelegatedRun(repositoryRoot);
   const returns = prose(
     boundedSlice(
@@ -29370,7 +29317,10 @@ test('only BLOCKED-USER keeps the wisdom file, and the reservation rule stays in
     /consumes a `Relayed answer:` of its id whose digest equals the one recomputed from this run's fresh read/,
   );
   const phase6 = prose(boundedSlice(fragment, '### Phase 6: Summary', '\n## Rules'));
-  assert.match(phase6, /Delete the wisdom file – except on a `BLOCKED-USER` return –/);
+  assert.match(
+    phase6,
+    /Delete the wisdom file and its run record, except on the three retaining returns above/,
+  );
   assert.match(prose(fragment), /a `BLOCKED-USER` return uses that fragment's rule for it/);
   for (const text of [mergeGateCore(repositoryRoot), fragment]) {
     assert.ok(
@@ -29528,7 +29478,12 @@ test('the merge-gate dispatch carries caller limits as a closed token set', () =
   );
   // The token set is closed across caller and fragment: no third limit token appears anywhere.
   for (const text of [core, mergeGateDelegatedRun(repositoryRoot)]) {
-    const tokens = new Set([...text.matchAll(/`(no-[a-z-]+)`/g)].map((match) => match[1]));
+    const reportIdentifiers = new Set(['no-ci', 'no-base-ref']);
+    const tokens = new Set(
+      [...text.matchAll(/`(no-[a-z-]+)`/g)]
+        .map((match) => match[1])
+        .filter((token) => !reportIdentifiers.has(token)),
+    );
     assert.deepEqual([...tokens].sort(), ['no-branch-writes', 'no-merge']);
   }
   const inputLines = mergeGateEntryStep('1. **Input lines.**', '2. **Roots.**');
@@ -29918,10 +29873,12 @@ test('the nested-spawn probe runs whenever its passed record is missing', () => 
   );
   assert.match(probe, /returns `DONE`, then write that record to the wisdom file\./);
   assert.doesNotMatch(probe, /first dispatch|wisdom file absent/, 'no presence-keyed condition');
+  assert.match(entry, /an existing file must be a regular file\./);
   assert.match(
     entry,
-    /it must be absent or a regular file, absent on a dispatch without a `Relayed answer:` line; otherwise return `ABORT invalid wisdom file`/,
+    /must be absent on a fresh dispatch without `Relayed answer:`, `Resumed wait:` or `Deferred gate result:`/,
   );
+  assert.match(entry, /return `ABORT invalid wisdom file`/);
   assert.match(entry, /A present file is this gate run's record from an earlier dispatch\./);
 });
 
@@ -30839,17 +30796,22 @@ test('a delegated pr run is linked by its caller, with the link step placed afte
   assert.match(reviewPhase78, /one line/i, 'Phase 7/8 remote names it as one line');
 });
 
-// Invariant: the non-T3 path is unchanged: Phase 2 step 2 still calls pr-checks-wait with the
-// configured timeout whenever the run is not on the host-pr-watch T3 path.
-test('merge-gate Phase 2 step 2 still calls pr-checks-wait on the path without Host', () => {
+// Invariant: the non-T3 path uses a bounded slice under the configured overall deadline and
+// continues only with the helper's cursor for the same PR and check criterion.
+test('merge-gate Phase 2 step 2 slices pr-checks-wait outside the T3 host-watch path', () => {
   const run = mergeGateDelegatedRun(repositoryRoot);
   const start = run.indexOf('2. **Pending checks.**');
   assert.notEqual(start, -1, 'Phase 2 step 2 "**Pending checks.**" must exist');
   const step = prose(run.slice(start, run.indexOf('\n3. ', start)));
   assert.match(
     step,
-    /Otherwise call `pr-checks-wait` with `mergeGate\.checkWaitMinutes` as its timeout/,
-    'the non-T3 branch of step 2 calls pr-checks-wait with mergeGate.checkWaitMinutes',
+    /Otherwise use the checks form in `waiting` for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes` and `payload\.sliceMinutes: 8`/,
+    'the configured overall timeout and bounded slice are separate',
+  );
+  assert.match(
+    step,
+    /Resume only with the returned cursor and original identity/,
+    'a resume preserves the helper-returned deadline and original check criterion',
   );
 });
 
@@ -31062,7 +31024,10 @@ test('pilot-measurement keeps one observation across deferred-gate suspensions',
     phase6,
     /a `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return writes or replaces its handle per "Suspended observation" instead, and a finalizing return after a restore removes it\./,
   );
-  assert.match(phase6, /Keep the wisdom file on a `SUSPENDED deferred-gate` return/);
+  assert.match(
+    phase6,
+    /Keep the wisdom file and run record on `BLOCKED-USER`, `SUSPENDED host-pr-watch` and `SUSPENDED deferred-gate`/,
+  );
   // The restore load point: the deferred-gate re-dispatch passes the pilot-measurement load.
   assert.match(
     fragment,
@@ -34466,7 +34431,7 @@ test('build, fix and refactor derive their completion condition without declared
     'build: the Build completion content list carries the pending item',
   );
   assert.match(
-    prose(boundedSlice(fix, '### Phase 5: Completion', '9. Emit the next-step block')),
+    prose(boundedSlice(fix, '### Phase 5: Completion', 'Emit the next-step block')),
     /pending declared post-merge criteria, each with its verifier/,
   );
   assert.match(
@@ -34568,7 +34533,8 @@ test('plan-closeout answers, wisdom record and hidden-mode holding are pinned', 
 // evaluation that authorized it.
 test('the plan close-out question keeps its draft order, no-offer, failure, trust and post-merge rules', () => {
   const run = mergeGateDelegatedRun(repositoryRoot);
-  const stepFour = prose(boundedSlice(run, '4. **Condition 9** is decided now', '5. **Ask.**'));
+  const draft = source('src/shared/merge-gate-draft-ready.md');
+  const stepFour = prose(boundedSlice(draft, '4. **Condition 9** is decided now', '5. **Ask.**'));
   assert.match(
     stepFour,
     /unmet, it ends the run\. Condition 12 follows: unmet through gaps, it poses `plan-closeout` per the loaded `merge-gate-plan-closeout` here, before step 5\./,
@@ -34655,6 +34621,164 @@ test('the T3 host-pr-watch fragment probes watch_pull_request once and falls bac
   const reportAndStop = boundedSlice(text, '**Report-and-stop, caller side.**', '**Inline run.**');
   assert.doesNotMatch(reportAndStop, /Forgejo included/);
   assert.match(reportAndStop, /delegated sub-agent/i);
+});
+
+// Invariant: each PR wait selects the T3 handback before reaching the other-host waiter.
+const T3_WAIT_ROUTE = 'T3 path of `host-pr-watch`';
+const PR_WAIT =
+  /`(?:sleep|pr-checks-wait|pr-wake-wait|t3_background_wait)`|(?:capped bot|checks) form in `waiting`|single wait of step 4|blocking wait|block once/i;
+
+function assertT3BeforePrWait(step) {
+  const t3At = step.indexOf(T3_WAIT_ROUTE);
+  const waitAt = step.search(PR_WAIT);
+  assert.ok(t3At >= 0 && waitAt > t3At, 'select T3 before the first blocking PR waiter');
+  assert.match(step.slice(t3At, waitAt), /\botherwise\b/i, 'only the other-host branch may block');
+}
+
+test('configured reviewer step 4 selects the T3 suspension before the blocking bot wait', () => {
+  const phase = configuredReviewerSection('## Phase 3: Automatic reviewer round');
+  const step = prose(boundedSlice(phase, '4. **Pending reviewer wait.**', '\n5. **'));
+  assertT3BeforePrWait(step);
+  assert.match(
+    step,
+    /T3 path of `host-pr-watch`, apply its "Bot order" and suspend or report-and-stop per that fragment\. Otherwise use the capped bot form in `waiting`/,
+  );
+  assert.throws(() =>
+    assertT3BeforePrWait(step.replace(T3_WAIT_ROUTE, '`sleep`. ' + T3_WAIT_ROUTE)),
+  );
+  assert.throws(() =>
+    assertT3BeforePrWait(
+      step.replace(T3_WAIT_ROUTE, 'use the capped bot form in `waiting`. ' + T3_WAIT_ROUTE),
+    ),
+  );
+});
+
+test('configured reviewer stale-verdict re-trigger selects the T3 suspension before its wait', () => {
+  const phase = configuredReviewerSection('## Phase 3: Automatic reviewer round');
+  const step = prose(boundedSlice(phase, '5. **', '\n6. **'));
+  const retrigger = step.slice(step.indexOf('Post only the literal trigger text'));
+  assert.ok(retrigger.startsWith('Post only the literal trigger text'));
+  assertT3BeforePrWait(retrigger);
+  assert.match(retrigger.slice(0, retrigger.search(PR_WAIT)), /suspend|suspension/i);
+  assert.throws(() =>
+    assertT3BeforePrWait(
+      retrigger.replace(T3_WAIT_ROUTE, 'single wait of step 4. ' + T3_WAIT_ROUTE),
+    ),
+  );
+});
+
+// Invariant: checks preserve Early Entry and route through the canonical identity and wait contract.
+test('delegated checks choose the T3 pending read before the other-host waiter', () => {
+  const run = source('src/shared/merge-gate-delegated-run.md');
+  const checks = prose(boundedSlice(run, '2. **Pending checks.**', '\n3. **Failed checks.**'));
+  ordered(checks, '## Early entry', T3_WAIT_ROUTE, 'checks form in `waiting`', '`pr-checks-wait`');
+  assertT3BeforePrWait(checks);
+  assert.throws(() =>
+    assertT3BeforePrWait(checks.replace(T3_WAIT_ROUTE, '`pr-checks-wait`. ' + T3_WAIT_ROUTE)),
+  );
+  assert.throws(() =>
+    assertT3BeforePrWait(
+      checks.replace(T3_WAIT_ROUTE, 'use the checks form in `waiting`. ' + T3_WAIT_ROUTE),
+    ),
+  );
+  assert.match(
+    checks,
+    /apply its pending read, also used by `## Early entry`, and its suspension rules, returning control to the caller if a delegated run suspends\./,
+  );
+  const watch = prose(source('src/shared/host-pr-watch.md'));
+  assert.match(
+    watch,
+    /T3 path is a delegated run that received `Host: t3-code`, and an inline gate run whose running environment identifies T3 Code/,
+  );
+  assert.match(watch, /A delegated sub-agent never watches and starts no wake/);
+  assert.match(watch, /`pr-wake-wait` call with `payload\.snapshotOnly: true`/);
+  assert.match(watch, /Only the owning thread starts or awaits the command/);
+});
+
+// Invariant: each continuation proves its prior run at Entry, before a fresh forge read.
+test('a resumed PR wait validates its record and a deferred gate result requires prior wisdom', () => {
+  const step = prose(mergeGateEntryStep('3. **Wisdom file.**', '4. **Fresh state.**'));
+  assert.match(
+    step,
+    /A `Resumed wait:` dispatch instead requires a present file holding an unconsumed wait record whose kind and round equal the line's and that passes the resume validation of `host-pr-watch`; otherwise it returns `ABORT unparseable input line`\./,
+  );
+  assert.match(
+    step,
+    /A `Deferred gate result:` redispatch requires a present file from an earlier dispatch of this same gate run, even without `Relayed answer:`, and if the file is missing returns `ABORT unparseable input line`\./,
+  );
+});
+
+test('condition 11 marks a once-only missing-CI continuation with verified wake evidence', () => {
+  const run = source('src/shared/merge-gate-delegated-run.md');
+  const condition = prose(boundedSlice(run, '\n11. where the wisdom file', '\n12. every plan'));
+  const otherHostWait = "run Phase 2 step 2's check wait";
+  const assertConditionWaitOrder = (text) => {
+    const t3 = text.indexOf(T3_WAIT_ROUTE);
+    const otherHost = text.indexOf('On other hosts,');
+    assert.ok(t3 >= 0 && t3 < otherHost && otherHost < text.indexOf(otherHostWait));
+  };
+  assertConditionWaitOrder(condition);
+  assert.throws(() =>
+    assertConditionWaitOrder(
+      condition.replace(T3_WAIT_ROUTE, otherHostWait + '. ' + T3_WAIT_ROUTE),
+    ),
+  );
+
+  const t3 = boundedSlice(condition, 'On the ' + T3_WAIT_ROUTE, 'On other hosts,');
+  ordered(
+    t3,
+    'missing',
+    'at most one wait',
+    'Phase 4',
+    'Before the first suspension decision',
+    'fresh Phase 4 batch',
+    '"Suspend"',
+  );
+  assert.match(t3, /spent wait with any instance still missing stops/i);
+  assert.match(
+    t3,
+    /every `missing` and reported `pending` instance from `data\.jobs\[\]\.instances` for all marked commits/,
+  );
+  assert.match(t3, /even if the top-level reason is `pending`/);
+  assert.match(
+    t3,
+    /reported pending instance whose unique check matches the expected name, detected workflow, app identity, `pull_request` event and current head, and states `required: true`/,
+  );
+  assert.match(
+    t3,
+    /missing instance with an unambiguous `missing` context in `pr-required-policy-read`/,
+  );
+  assert.match(
+    t3,
+    /`availability: verified` and the same repository, PR number, head and base as the fresh batch/,
+  );
+  assert.match(t3, /app ID positively bound to its expected provider app/);
+  assert.match(t3, /sole producer of this context for the expected PR event and head/);
+  assert.match(
+    t3,
+    /Reject ambiguous matches and missing identity\. If neither qualifies, take "Report-and-stop, run side"/,
+  );
+  assert.match(
+    condition.slice(condition.indexOf('On other hosts,')),
+    /waits inside this round[\s\S]*?once[\s\S]*?Phase 4/i,
+  );
+
+  const watch = source('src/shared/host-pr-watch.md');
+  const accept = prose(boundedSlice(watch, '**Accept**', '**Watch.**'));
+  assert.match(
+    accept,
+    /condition 11 reason and the matching valid private wait record together, for the returned kind and round/,
+  );
+  assert.match(accept, /only in the typed return/);
+  const resume = prose(boundedSlice(watch, '- **Condition 11** spends', '- **Checks** re-enter'));
+  assert.match(resume, /(?:first|one) (?:accepted )?wake/i);
+  assert.match(resume, /(?:same|unchanged) head[\s\S]*?Phase 4/i);
+  assert.match(resume, /Phase 4[\s\S]*?ahead of ordinary checks[\s\S]*?re-suspension/i);
+  assert.match(resume, /(?:still.missing|still `missing`)[\s\S]*?stop/i);
+  assert.match(resume, /pending[\s\S]*?Phase 2/i);
+  assert.match(resume, /changed head[\s\S]*?Phase 2/i);
+  const caller = prose(boundedSlice(watch, '**Watch.**', '**Wakes and requests.**'));
+  assert.match(caller, /condition 11[\s\S]*?(?:once|one wait|first wake)/i);
 });
 
 // --- Background wake for a pull request the T3 watch rejects (host-pr-watch transports) ---
@@ -34818,7 +34942,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   assert.match(background, /never parse the command's output/);
   assert.match(
     background,
-    /Claude, `t3_background_wait` on the task; Codex, end the turn, and T3's notification run resumes the thread/,
+    /Only the owning thread starts or awaits the command, using its T3 long-command form in `waiting`/,
   );
   assert.match(
     background,

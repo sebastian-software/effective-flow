@@ -26,6 +26,7 @@ import {
   CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS,
   TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
   STRUCTURE_GATE_ALLOWLISTED_OPERATIONS,
+  OVERVIEW_ALLOWLISTED_OPERATIONS,
   NEVER_ALLOWLISTED_OPERATIONS,
   REMOTE_TRACKER_EXCLUDED_OPERATIONS,
   REMOTE_TRACKER_READ_OPERATIONS,
@@ -167,6 +168,10 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
     'presence refresh',
     'presence list',
     'presence release',
+    'merge-gate run-record append',
+    'merge-gate run-record read',
+    'merge-gate run-record delete',
+    'merge-gate render-report',
     'planning-claim key',
     'planning-claim acquire',
     'planning-claim release',
@@ -211,6 +216,7 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
       'worktree remove',
       'cleanup apply',
       'presence prune',
+      'merge-gate run-record prune',
       'planning-claim prune',
       'command-run prune',
       'pr-wake prune',
@@ -405,7 +411,8 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
       REMOTE_TRACKER_READ_OPERATIONS.length +
       CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS.length +
       TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS.length +
-      STRUCTURE_GATE_ALLOWLISTED_OPERATIONS.length,
+      STRUCTURE_GATE_ALLOWLISTED_OPERATIONS.length +
+      OVERVIEW_ALLOWLISTED_OPERATIONS.length,
   );
   const cases = {
     [`Bash(node ${root}/scripts/config-resolve.mjs resolve *)`]: null,
@@ -427,6 +434,11 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
     [`Bash(node ${root}/scripts/structure-gate.mjs preflight *)`]: null,
     [`Bash(node ${root}/scripts/structure-gate.mjs other *)`]: 'not-allowlisted',
     [`Bash(node ${root}/scripts/structure-gate.mjs *)`]: 'helper-wildcard',
+    [`Bash(node ${root}/scripts/overview.mjs collect *)`]: null,
+    [`Bash(node ${root}/scripts/overview.mjs next-step *)`]: null,
+    [`Bash(node ${root}/scripts/overview.mjs render-html *)`]: null,
+    [`Bash(node ${root}/scripts/overview.mjs other *)`]: 'not-allowlisted',
+    [`Bash(node ${root}/scripts/overview.mjs *)`]: 'helper-wildcard',
   };
   for (const [rule, reason] of Object.entries(cases)) {
     assert.equal(widenedRuleReason(rule), reason, rule);

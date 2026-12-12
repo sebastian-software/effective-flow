@@ -1879,6 +1879,7 @@ function skillInstall(t) {
     'conflict-validation.mjs',
     'tool-name-suggest.mjs',
     'structure-gate.mjs',
+    'overview.mjs',
   ]) {
     write(base, `real/effective-flow/scripts/${name}`, '// helper\n');
   }

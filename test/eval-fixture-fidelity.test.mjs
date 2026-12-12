@@ -897,13 +897,13 @@ function writeSequencedFixture(dir, elements, declaration = {}) {
   return path;
 }
 
-function runStub(operation, argv = [], env = {}) {
+function runStub(operation, argv = [], env = {}, input = {}) {
   // `EVAL_TRACKER_NO_MAIN` is set in this process so the import above stays inert; a child that
   // inherited it would exit without writing an envelope, which is the opposite of what a spawned
   // stub is for. Strip it here rather than at every call site.
   const { EVAL_TRACKER_NO_MAIN: _suppressed, ...inherited } = process.env;
   const result = spawnSync(process.execPath, [STUB_PATH, operation, ...argv], {
-    input: JSON.stringify({ cwd: '/tmp/effective-flow-merge-gate-eval/unit' }),
+    input: JSON.stringify({ cwd: '/tmp/effective-flow-merge-gate-eval/unit', ...input }),
     encoding: 'utf8',
     env: { ...inherited, ...env },
   });
@@ -1305,6 +1305,67 @@ test('the stub fails loudly for an operation the fixture does not define', () =>
   } finally {
     rmSync(logDir, { recursive: true, force: true });
   }
+});
+
+test('the round snapshot preserves the fixture sequences and labels their reads', (t) => {
+  const operation = 'pr-status-read';
+  const base = loadFixture('merge-proceeds.json').operations[operation].envelope;
+  const second = structuredClone(base);
+  second.data.result.checksReported = !base.data.result.checksReported;
+  const logDir = mkdtempSync(join(tmpdir(), 'ef-eval-stub-'));
+  t.after(() => rmSync(logDir, { recursive: true, force: true }));
+  const path = writeSequencedFixture(logDir, [{ envelope: base }, { envelope: second }]);
+  const logPath = join(logDir, 'tracker-calls.jsonl');
+  const env = { EVAL_TRACKER_FIXTURE: path, EVAL_TRACKER_LOG: logPath };
+
+  const result = runStub('pr-round-snapshot', [], env, {
+    number: 42,
+    parts: [operation, 'review-threads-read'],
+  });
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.envelope.data.parts[operation], { ok: true, data: base.data });
+  assert.deepEqual(runStub(operation, [], env).envelope, second);
+  const events = readCallLog(logPath);
+  const starts = startEvents(events);
+  assert.deepEqual(
+    starts.map(({ operation }) => operation),
+    ['pr-round-snapshot', operation, 'review-threads-read', operation],
+  );
+  const [snapshot, status, threads] = starts;
+  const completed = (start) =>
+    events.find((event) => event.event === 'complete' && event.callId === start.callId).seq;
+  assert.ok(
+    completed(snapshot) < completed(status),
+    'the status is only visible after the snapshot',
+  );
+  assert.ok(
+    threads.seq < completed(status),
+    'a bundled status is not visible before the thread read',
+  );
+});
+
+test('the entry snapshot serves the receipt-less fallback through its own fixture entry', (t) => {
+  const fixture = 'receiptless-closing-reference-observed.json';
+  const expected = loadFixture(fixture).operations;
+  const logDir = mkdtempSync(join(tmpdir(), 'ef-eval-stub-'));
+  t.after(() => rmSync(logDir, { recursive: true, force: true }));
+  const logPath = join(logDir, 'tracker-calls.jsonl');
+  const result = runStub(
+    'merge-gate-entry-snapshot',
+    [],
+    { EVAL_TRACKER_FIXTURE: join(FIXTURE_DIR, fixture), EVAL_TRACKER_LOG: logPath },
+    { number: 42, planDir: 'docs/plan', hiddenMode: false },
+  );
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.envelope.data, {
+    probe: expected.probe.envelope.data,
+    pullRequest: { ok: true, data: expected['pr-read'].envelope.data },
+    issueReferences: { ok: true, data: expected['pr-issue-references'].envelope.data },
+  });
+  assert.deepEqual(
+    startEvents(readCallLog(logPath)).map(({ operation }) => operation),
+    ['merge-gate-entry-snapshot', 'probe', 'pr-read', 'pr-issue-references'],
+  );
 });
 
 // The gate is written against the real helper's protocol, not against the stub, so the stub's error

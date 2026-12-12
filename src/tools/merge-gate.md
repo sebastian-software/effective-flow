@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1047
+contextBudget: 1055
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -399,6 +399,10 @@ basis only from that report's retrospective-slot fact line.
 
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.
+Whenever the caller deletes the wisdom file, including on an inline host-pr-watch ending, first
+call `merge-gate run-record delete` through `effective-flow-state.mjs` with
+`{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<run-record token from wisdom>"}`
+if it holds that token. Report a failed deletion and continue; cleanup can prune the orphan.
 
 A non-interactive caller dispatches `Run state: non-interactive` with no completion answer and never
 receives `BLOCKED-USER`; one it receives is invalid. A caller without a spawn mechanism, or whose
@@ -407,6 +411,11 @@ dispatch is declined, runs the gate inline the same way, with its own caller lim
 ```lazy-include
 top-level-gate-run
 when: this site is about to start a gate-running worker in any validation mode, or to dispatch a delegated `merge-gate` run or an `iterate` round, or a worker result carries a `Deferred commands:` line
+```
+
+```lazy-include
+full-suite-limits
+when: this caller starts a deferred full suite or reads a check `not executed (time)`
 ```
 
 ```lazy-include
