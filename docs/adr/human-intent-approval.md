@@ -98,7 +98,10 @@ never asks an agent to post the syntax or offers to post it for the person.
   commands naming its commits; past twenty distinct such authors the evidence read stops at its
   permission bound and the decision is `blocked` (`forge-evidence-bound-exceeded`). This denies
   verification, never grants it, and the local receipt and a later run remain.
-- **Interface for later packages.** Packages 2, 3, 4 and 8 build on the decision shape. `stale`
+- **Interface for later packages.** Packages 2, 3, 4 and 8 build on the decision shape. Package 2
+  calls `verify` at autopilot's entry and before delivery and continues only on `approved`; its
+  pre-delivery call passes the optional `commit` input, which reads the view from
+  `<commit>:<file>` and is refused in hidden mode. No unattended run writes a receipt. `stale`
   maps to a voided approval in package 4, and the empty `preOffer` check list is where package 8
   adds its delta-precondition check. Package 8 extends the canonical payload through the same
   serializer and updates the golden vectors before it ships.

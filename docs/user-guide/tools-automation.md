@@ -12,7 +12,7 @@ unchanged. The decision behind the category is
 ## `/effective-flow autopilot`
 
 **Purpose:** Takes one trusted GitHub, Forgejo or Gitea issue or one local plan to a draft pull request without
-asking you a single question. Every question a downstream workflow would ask is resolved by 1–10
+asking you a single question, and implements a plan only after a person approved its intent. Every question a downstream workflow would ask is resolved by 1–10
 option scores, and the pull request documents the close decisions, any blockers and how well the
 change fits the existing architecture.
 
@@ -23,12 +23,20 @@ questions yourself.
 
 **Typical calls:**
 
-- `/effective-flow autopilot #123` – plan the issue with Issue Buddy, then implement it.
-- `/effective-flow autopilot docs/plan/2026-11-16-my-feature.md` – review and implement an
-  existing plan.
+- `/effective-flow autopilot #123` – plan the issue with Issue Buddy, publish the plan pull
+  request and stop until a maintainer approves it.
+- `/effective-flow autopilot --plan-pr 456` (or the pull request's URL) – implement an approved
+  plan pull request on its own draft branch.
+- `/effective-flow autopilot docs/plan/2026-11-16-my-feature.md` – implement an approved local
+  plan that has no plan pull request.
 
-Exactly one argument is accepted. An issue that is an epic, a container or a review finding is a
-usage error that points to `apply`.
+Exactly one argument is accepted. A bare number always means an issue; a plan pull request is
+accepted only through `--plan-pr <N>` or its URL. An issue that is an epic, a container or a review
+finding is a usage error that points to `apply`. A plan file that already has a plan pull request
+stops and names `--plan-pr <N>`. A plan pull request is refused in hidden mode, from another
+repository, when it is closed, merged or not a draft, carries no plan marker or more than one plan,
+or already carries an implementation; the last names a direct `pr` run on its branch as the
+recovery.
 
 ### Trust model
 
@@ -87,28 +95,52 @@ residual risk of this consent. A repository whose visibility cannot be read is t
 Every run gets a run id (`ap-<UTC time>-<8 hex digits>`) and a private ledger under
 `.effective-flow/autopilot/<run-id>/` that records its decisions, blockers and architecture fit.
 
+### Intent approval
+
+The deep plan review is never your approval. Autopilot implements only when
+`plan-approval verify` reports `approved` for the plan's current approval view
+([human intent approval](../adr/human-intent-approval.md)): a local receipt from an interactive
+`plan` or `review` run on the same machine, or a maintainer's `approve-intent <digest> <commit>`
+comment on the plan pull request (on Forgejo only from the runner's own login). Autopilot checks it
+when the run starts and again on the exact head it is about to deliver. Every other state –
+`absent`, `stale`, `invalid` or `blocked` – stops the run before any implementation, writes nothing
+to the forge and names the state and its blocker. A withdrawn approval, a changed approval view or
+a plan pull request that moved after the run started stops before the push. Autopilot never writes
+a receipt and never posts or prints an approval line for you. The draft pull request shows the
+`Intent approval:` line that admitted the implementation.
+
+Each plan has a local implementation claim, so two runs on one machine never implement it at
+once; a held claim stops and names the run holding it, and `cleanup` removes the claim of a run
+that is gone. A retried run on a plan pull request continues a clean leftover worktree of an
+interrupted run, and stops on a dirty one, naming it.
+
 ### What it does
 
 1. **Plan.** For an issue, Issue Buddy plans it, runs the deep plan review and publishes a
    plan-only draft pull request. Issue Buddy formats the plan with the project's installed
    formatter before it publishes, and publishes it as written when the project names no Markdown
-   formatter. Autopilot then checks out the plan branch in a worktree of its own,
-   runs the configured `worktree.setup` there, and works with the plan exactly as published. For a plan file, the deep plan review always runs on the file itself. When
-   the issue's plan is already on the base branch, autopilot continues with that one open plan as
-   a plan source; no matching plan, several matches, or a match only in the plan archive stop the
-   run without a pull request.
-2. **Approve.** Only a plan whose review ended `Approved` with no open points continues. An issue
+   formatter. The run then notes "awaiting intent approval" on that pull request, with the dropped
+   comment count and any unresolved base move, and ends as `plan-awaiting-approval`, naming
+   `autopilot --plan-pr <N>`. That later run checks out the plan branch in a worktree of its own,
+   runs the configured `worktree.setup` there, and works with the plan exactly as published.
+   Autopilot never reviews or edits a plan itself. When the issue's plan is already on the base
+   branch, autopilot continues with that one open plan; no matching plan, several matches, or a
+   match only in the plan archive stop the run without a pull request.
+2. **Approve.** Only a plan whose review ended `Approved` with no open points, and whose intent a
+   person approved, continues. An issue
    that already has an open pull request that covers it – a plan pull request from an earlier Issue
    Buddy pass or autopilot run included – stops the run with that reason and no pull request. A pull
    request covers an issue when its branch is the issue's plan branch, or its title or body links the
    issue with a keyword such as `Refs` or `Closes`. A bare mention does not count. Implement such a
-   plan by hand from its plan, for example with `apply`. Autopilot never recovers an earlier
+   plan through `autopilot --plan-pr <N>` once it is approved. Autopilot never recovers an earlier
    unfinished plan publication either.
 3. **Implement.** The plan's recommended workflow implements it: Feature → `build`, Bugfix →
    `fix`, Refactoring → `refactor`, Documentation → `docs`. Autopilot always asks for a draft pull
-   request, so a configured `delivery.completion` of `merge` or `branch` never applies. On an issue,
-   the work continues on the plan pull request's branch, so plan, code and the archived plan arrive
-   in one pull request.
+   request, so a configured `delivery.completion` of `merge` or `branch` never applies. On a plan
+   pull request, the work continues on its branch, so plan, code and the archived plan arrive in
+   one pull request. `build` stops before a change the plan does not name – a new external
+   interface, a new transfer of data to a third party, or user-visible behavior beyond the stated
+   outcome – and `fix` and `refactor` stop before a new third-party data transfer.
 4. **Fit.** After the implementation is committed and the
    [delivery base](#end-states) is checked, a read-only reviewer scores from 1 to 10 how
    well the change fits your ADRs in `docs/adr/` except superseded, rejected or deprecated ones,
@@ -124,16 +156,10 @@ Every run gets a run id (`ap-<UTC time>-<8 hex digits>`) and a private ledger un
    the run's ledger, so [`merge-gate`](./tools-deliver.md) can observe the issue after the merge.
    The receipt adds no in-progress label and no pull-request link comment, and nothing closes the
    issue automatically. A receipt that cannot be built is skipped and recorded, and the run goes
-   on, with no second attempt later in the delivery. A plan file gets no receipt, even when it
-   continues a plan pull request whose plan names an issue.
-6. **Tidy up.** For a plan file, the reviewed plan travels on the delivery branch, archived with
-   the review edits and the completion notes. Once the pull request's head is confirmed to carry
-   it, autopilot replaces your checkout's copy of a committed plan with its committed state. The
-   reviewed copy is kept in `.effective-flow/autopilot/<run-id>/plan-copy-<hex>.md` (it may also
-   hold a save you made late); the index is never touched and a file you re-created is never
-   overwritten. The ledger must be on the checkout's filesystem, otherwise the copy stays in place.
-   Autopilot leaves the plan as it is, and says why, when you edited or staged it meanwhile or the
-   delivery is unconfirmed.
+   on, with no second attempt later in the delivery. A plan pull request of an issue's plan branch
+   (`plan/issue-<N>`) whose plan names the same issue gets the receipt too; a plan file gets none.
+6. **Tidy up.** For a plan file, the plan travels on the delivery branch, archived with the
+   completion notes. Autopilot never edits your checkout's copy, so it reports nothing to restore.
    Other local changes outside the plan's affected files stay untouched and are listed in the
    report; a change to one of those files, or a local commit not on the base branch, is a
    blocker.
@@ -158,8 +184,8 @@ finish:
 | Tie          | Several options share the top score; only those are scored again.    | Always listed, with both rounds. |
 | Blocker      | The winner scores 2 or lower, or the winner is an option that stops. | Listed under blockers.           |
 
-Questions that weigh no alternatives have fixed answers: plan and implementation approval is
-"yes", because starting autopilot is the approval; delivery is a draft pull request; review
+Questions that weigh no alternatives have fixed answers: the workflow's own approval question is
+"yes", because a person's verified intent approval admitted the plan; delivery is a draft pull request; review
 publication is off; a security finding stays local. "Decide later" and "Abort" are never chosen.
 At most 20 decisions are scored per run; the 21st becomes a blocker.
 
@@ -170,9 +196,13 @@ still red after the workflow's own repair rounds, a failed plan review, a decisi
 security finding and the like – that is a **blocker**: implementation stops, nothing unvalidated
 is pushed, and the retained worktree is named in the report.
 
-- **Issue source with a blocker:** the plan pull request stays a draft and its description gains
-  the blockers; no implementation is pushed. The run's worktree with the plan is kept for the
-  repair step and named in the report.
+- **Plan pull request with a blocker:** the plan pull request stays a draft and its description
+  gains the blockers, but only while its head is still the one the run started from; no
+  implementation is pushed. The run's worktree with the plan is kept for the repair step and named
+  in the report.
+- **Gate stop:** no intent approval, a changed approval view, a moved plan pull request head or a
+  held implementation claim writes nothing to the forge. The run's worktree is withdrawn when
+  nothing was implemented yet, so a rerun after approval starts cleanly.
 - **Plan source with a blocker (not in hidden mode):** autopilot opens a plan-only draft pull
   request with the reviewed plan. The committed plan carries the blockers in an "Autopilot
   blockers" section under its assumptions and open points, so the draft exists even when the plan
@@ -183,7 +213,9 @@ These cases produce **no** pull request:
 - a security finding on a public repository – nothing is pushed and no pull request is opened or
   updated; the report names the local review report and finding;
 - an issue that already has an open pull request covering it (a bare mention does not count);
-- an issue another run is planning (`ISSUE_CLAIMED`, with the run that holds it);
+- an issue another run is planning (`ISSUE_CLAIMED`, with the run that holds it), or a plan
+  another run is implementing (`IMPLEMENTATION_CLAIMED`);
+- a plan without a verified intent approval, or whose approval view changed during the run;
 - an issue that Issue Buddy skips (for example an untrusted author, an author whose permission the
   forge refused to state, or an existing plan branch),
   judges not ready, or cannot finish (a branch or forge failure);
@@ -202,8 +234,9 @@ These cases produce **no** pull request:
 
 A base branch that moves during planning does not stop a run by itself: Issue Buddy publishes the
 plan once on the new tip. When the move overlaps the plan or cannot be decided, the plan pull
-request carries an "Unresolved base move" paragraph, autopilot continues to its draft pull
-request, and that pull request's appendix "Base move" section says so. When the base moves again
+request carries an "Unresolved base move" paragraph, and its awaiting-approval note's "Base move"
+section says so; the later implementation draft pull request repeats that section and names the
+plan pull request it came from. When the base moves again
 while Issue Buddy publishes, the plan is still published on the tip it assessed, and the same
 paragraph says the further move was not assessed. Reconciling the plan with the new base is left
 to review.

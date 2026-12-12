@@ -11,7 +11,8 @@ write**; a violation is a usage error that stops the pass before `pass-open`:
 - **`Private publication: autopilot`:** accepted only together with `--issue <N>`, `--publish` and
   a valid `Autopilot run:` line. Without `--issue`, or without either of the others, it is
   rejected; it never covers a pass over several issues.
-- Any other caller line is rejected.
+- Any other caller line is rejected, the two scheduled-implementation lines included: an
+  autopilot-originated pass never starts an implementation.
 
 With the scored lines, the run check of `scored-decisions` "Recognition" also runs here, before
 `pass-open`: one literal

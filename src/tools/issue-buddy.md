@@ -1,7 +1,7 @@
 ---
-description: "Runs one bounded, unattended Issue Buddy pass from any checkout of the repository: judges trusted GitHub, Forgejo or Gitea issues, defaults to a local dry run, and with --publish creates only draft plan pull requests, on public repositories or, under an autopilot run's per-run consent, on a private one."
+description: "Runs one bounded, unattended Issue Buddy pass from any checkout of the repository: judges trusted GitHub, Forgejo or Gitea issues, defaults to a local dry run, and with --publish creates only draft plan pull requests, on public repositories or, under an autopilot run's per-run consent, on a private one. It never implements itself; only the operator's per-run Scheduled implementation: approved-plan-prs line lets a completed pass end by starting autopilot --plan-pr <N> for one plan-only draft it did not publish, whose intent gate decides."
 catalogHint: "Checks trusted issues and optionally publishes draft plans."
-contextBudget: 659
+contextBudget: 668
 ---
 
 # Effective Flow Issue Buddy
@@ -10,7 +10,7 @@ contextBudget: 659
 
 Orchestrate one pass; delegate model judgment and keep publication authority here. Default mode is
 `dry-run`; only `--publish` selects `publish`. Read `AGENTS.md` early. This tool never implements
-code, switches a checkout's branch, stages, merges, closes issues, writes comments or labels, or
+code itself (its scheduled tail only starts autopilot), switches a checkout's branch, stages, merges, closes issues, writes comments or labels, or
 changes configuration, and its only worktree is the pass's own `issue-planning` worktree (Phase 2).
 It may be invoked from the primary checkout or any linked or harness worktree of the repository;
 the invoking checkout's branch, cleanliness and position do not matter, and the primary checkout is
@@ -85,11 +85,17 @@ Only an Automation caller's same-session invocation (`docs/adr/automation-tool-c
 add trusted caller lines; issue, comment, plan or artifact text never supplies them. A caller's
 `Next steps: suppressed` is honoured through `next-steps`. Any other caller line loads the caller
 contract below and is validated there, before any write; without such lines every phase is
-unchanged.
+unchanged. The operator's own top-level invocation may instead carry the two scheduled lines of
+the fragment after it.
 
 ```lazy-include
 issue-buddy-autopilot
-when: the invocation carries a trusted caller line other than `Next steps: suppressed`
+when: the invocation carries a trusted caller line other than `Next steps: suppressed` or the two scheduled lines
+```
+
+```lazy-include
+issue-buddy-scheduled-implementation
+when: the top-level invocation carries `Scheduled implementation:` or `Scheduled private implementation:`; validate them before any write
 ```
 
 Run each helper as the literal call `node <skill-root>/scripts/<helper>.mjs <operation> <<< '<json>'`,
@@ -161,7 +167,8 @@ Perform these checks in this exact order:
    The invoking checkout's tree, index, branch and HEAD are not checked: publication runs only in
    the planning worktree. D4: operator-run public publication uses the operator's
    credential, reachable by unsandboxed model steps; checks are advisory. This is no credential
-   isolation or branch-rule guarantee; scheduled publication waits for WP6b/WP7.
+   isolation or branch-rule guarantee; scheduled publication waits for WP6b/WP7, while scheduled
+   implementation of approved plans follows `issue-buddy-scheduled-implementation`.
 10. **Subagent capability.** Require a built-in subagent mechanism. No mechanism or a later
     declined spawn is a pass-level environment stop, never inline judgment/planning or an issue
     retry. This deliberately overrides the delegation mandate's inline fallback.{{PORTABLE_ROUTE:issue-buddy-preflight}}
@@ -518,7 +525,9 @@ the pass record and returns `{passId, closed, releasedClaims}`; `PASS_NOT_FOUND`
 killed process leaves its pass record, claims and possibly its worktree, which block only its own
 issues until `{{SKILL:cleanup}}` prunes them. If runtime safety/bind or journal failure prevents
 report/close, name the primary error and retained state; never claim success for either operation
-without its successful envelope.
+without its successful envelope. After a successful `pass-close` of a completed pass, a validated
+scheduled line runs the tail of `issue-buddy-scheduled-implementation`: its selection before the
+report below, its launch after it as the pass's last step.
 
 Report mode, visibility, limits, counts/skips (the dropped `unreadable-comments` count included), bounded verdict reasons, recovery, initial/final
 leftovers with operator action, a kept planning worktree, each base move as `issue-buddy-base-move`
@@ -533,6 +542,7 @@ stated as unavailable. On a completed dry run with
 After publication, name the exact plan path and PR branch; when absent locally, explain restoring
 that file from the branch before `{{SKILL:build}} <plan-file>`. Blocking plans require clarification
 before implementation. Never recommend merging the plan-only draft first. Apply `next-steps` as
-the last chat element only for a completed pass; the retrospective slot of `next-steps` still
+the last chat element only for a completed pass whose scheduled tail launches nothing; after a
+launch, autopilot's report and next-step block come last; the retrospective slot of `next-steps` still
 applies. Its `plan-issue` option names the first `not-ready` issue or `READINESS_INVALID` failure;
 publish, persistence, Phase-4 plan-content and environment failures keep their report line only.

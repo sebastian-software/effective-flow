@@ -6,11 +6,13 @@
 //                                                   invocation, confirmedDigest, runtimeRoot?,
 //                                                   hiddenMode?, remote? })
 //   node plan-approval.mjs verify         (stdin: { cwd, kind, artifactDir, file, runtimeRoot?,
-//                                                   hiddenMode?, pullRequest?, remote? })
+//                                                   hiddenMode?, pullRequest?, remote?, commit? })
 // `view` returns the approval view, its line count against the budget, the canonical digest and
 // whether approval may be offered. `receipt-write` records an interactive confirmation and fails
 // with `RECEIPT_WRITE_FORBIDDEN` (exit 3) unless `runState` is `interactive` and `invocation` is
-// `top-level`. `verify` returns the shared decision and its informational `Intent approval:` line.
+// `top-level`. `verify` returns the shared decision and its informational `Intent approval:` line;
+// with `commit` (refused in hidden mode) it reads the view from `<commit>:<file>`, never the working
+// tree, refuses a commit absent from the repository (`COMMIT_NOT_FOUND`) and echoes `commit`.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
 

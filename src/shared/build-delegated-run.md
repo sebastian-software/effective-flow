@@ -190,6 +190,11 @@ pilot-measurement-workflow
 when: step 0 is complete and packets are about to be classified, and at every exit once a pilot record is reserved
 ```
 
+```lazy-include
+material-change-gate
+when: step 0 is complete and the first implementer is about to start
+```
+
 **Profile seam.** After step 0, every initial packet follows "Initial implementation phase" of the
 loaded `execution-profiles` fragment: its per-packet state, preflight, delegation, requirements
 check, and Fast→Quality transition, with `build` as the record's `workflow`.
@@ -207,7 +212,7 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
    - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found
 
 2. Check for the done protocol when delegating internally, and check the result against the
-   requirements.
+   requirements and its `Material change:` line under `material-change-gate`.
 
 ### Phase 3: Documentation
 
@@ -561,9 +566,15 @@ same-worker-correction
 when: a Quality correction pass is about to be dispatched
 ```
 
+```lazy-include
+material-change-gate
+when: a later implementing phase or Quality correction is about to be dispatched or its result accepted
+```
+
 - Skip optional steps only with a short justification; the documentation sync gate is not one of them
 - Give internal sub-agents the instruction:
   - first summarize the task in 2-3 sentences
+  - an implementer reports its `Material change:` line (`material-change-gate`) before `DONE`
   - end with `DONE` or `ABORT: [reason]`
 - Write a wisdom summary after each completed phase
 - Pass the accumulated insights from the wisdom file to each delegated phase

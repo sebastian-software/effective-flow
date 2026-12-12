@@ -18,9 +18,9 @@ and publishes draft, plan-only pull requests with `--publish` only for public re
 and unknown repositories remain dry-run-only, except that an `autopilot` run you start may publish
 the plan of its one issue on a private repository. See the [Issue Buddy guide](docs/user-guide/tools-understand.md#effective-flow-issue-buddy).
 `autopilot`, the first tool of the Automation group, takes one trusted issue or plan unattended to a
-draft pull request: it resolves every question by recorded option scores, always runs the deep plan
-review, and documents close decisions, blockers and architecture fit in the draft for a person to
-review. See the [Automation guide](docs/user-guide/tools-automation.md).
+draft pull request: it resolves every question by recorded option scores, implements only a plan
+whose intent a person approved, and documents close decisions, blockers and architecture fit in
+the draft for a person to review. See the [Automation guide](docs/user-guide/tools-automation.md).
 `capture` turns a described problem or a list of findings into self-contained GitHub or Forgejo
 issues, with checked references, existing labels, duplicate comparison and approval per issue.
 See [Record work](docs/user-guide/tools-record.md).

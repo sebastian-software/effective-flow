@@ -11,7 +11,8 @@
 // - `verify` (read-only apart from a fetch of the pull request's head objects): returns the one
 //   shared decision `{ state, kind, repository, artifactId, digest, source, sourceDetail?, blocker? }`
 //   from the local receipt and, for a published plan, the forge evidence of
-//   `pr-approval-evidence-read`; `source` is null when no single evidence item decides.
+//   `pr-approval-evidence-read`; `source` is null when no single evidence item decides. An optional
+//   `commit` reads the artifact from `<commit>:<file>` instead of the working tree.
 //
 // The approval is never written into the artifact. Callers verify through `verify`, never through a
 // displayed `Intent approval:` line. This module spawns nothing itself; every process goes through
@@ -114,7 +115,7 @@ const SCHEMAS = Object.freeze({
   },
   verify: {
     required: ['cwd', 'kind', 'artifactDir', 'file'],
-    optional: ['runtimeRoot', 'hiddenMode', 'pullRequest', 'remote'],
+    optional: ['runtimeRoot', 'hiddenMode', 'pullRequest', 'remote', 'commit'],
   },
 });
 
@@ -907,33 +908,105 @@ function planDigestReader(gitCtx, cwdReal, planPath, kind, fetchHead) {
     if (cache.has(commit)) return cache.get(commit);
     fetched ??= fetchHead();
     await fetched;
-    const present = await runGit(gitCtx, cwdReal, ['cat-file', '-e', `${commit}^{commit}`], {
-      timeoutMs: GIT_TIMEOUT_MS,
-    });
-    if (present?.error) fail('FORGE_READ_FAILED', 'git cat-file failed');
+    const blob = await artifactBlobAt(gitCtx, cwdReal, commit, planPath, 'FORGE_READ_FAILED');
     let digest = null;
-    if (present?.status === 0) {
-      const blob = await runGit(gitCtx, cwdReal, ['cat-file', 'blob', `${commit}:${planPath}`], {
-        timeoutMs: GIT_TIMEOUT_MS,
-      });
-      if (blob?.error) fail('FORGE_READ_FAILED', 'git cat-file failed');
-      if (blob?.status === 0) {
-        const bytes = Buffer.isBuffer(blob.stdout)
-          ? blob.stdout
-          : Buffer.from(String(blob.stdout ?? ''));
-        if (bytes.length <= MAX_PLAN_BYTES) {
-          try {
-            const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-            digest = approvalViewFromText(text, { kind }).digest;
-          } catch (error) {
-            if (error instanceof PlanApprovalError) throw error;
-            digest = null;
-          }
-        }
+    if (blob.state === 'present' && blob.bytes.length <= MAX_PLAN_BYTES) {
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(blob.bytes);
+        digest = approvalViewFromText(text, { kind }).digest;
+      } catch (error) {
+        if (error instanceof PlanApprovalError) throw error;
+        digest = null;
       }
     }
     cache.set(commit, digest);
     return digest;
+  };
+}
+
+// One artifact blob at one commit: `commit-absent` when the commit object is not in the repository,
+// `file-absent` when the path is no blob there, otherwise its bytes. A Git failure is `failCode`.
+async function artifactBlobAt(gitCtx, cwdReal, commit, file, failCode) {
+  const present = await runGit(gitCtx, cwdReal, ['cat-file', '-e', `${commit}^{commit}`], {
+    timeoutMs: GIT_TIMEOUT_MS,
+  });
+  if (present?.error) fail(failCode, 'git cat-file failed');
+  if (present?.status !== 0) return { state: 'commit-absent' };
+  const blob = await runGit(gitCtx, cwdReal, ['cat-file', 'blob', `${commit}:${file}`], {
+    timeoutMs: GIT_TIMEOUT_MS,
+  });
+  if (blob?.error) fail(failCode, 'git cat-file failed');
+  if (blob?.status !== 0) return { state: 'file-absent' };
+  const bytes = Buffer.isBuffer(blob.stdout) ? blob.stdout : Buffer.from(String(blob.stdout ?? ''));
+  return { state: 'present', bytes };
+}
+
+// `verify` with `commit`: the artifact as committed at that commit of the repository at `cwd`, never
+// the working tree, so a gate can verify a delivery head after its worktree was withdrawn. The path
+// is checked lexically like plan-lint's `files` entry (directly in `artifactDir` or its archive);
+// a commit absent from the repository and a path that is no blob at the commit are refused.
+async function readArtifactAtCommit(input, commit, deps) {
+  let roots;
+  try {
+    roots = resolveRoots({ cwd: input.cwd, planDir: input.artifactDir }, deps.fs);
+  } catch (error) {
+    if (error instanceof PlanLintError) fail(error.code, error.message);
+    throw error;
+  }
+  const entry = input.file;
+  if (typeof entry !== 'string' || entry === '' || entry.includes('\0')) {
+    fail('INVALID_INPUT', 'file must be a non-empty string', { field: 'file' });
+  }
+  const posix = path.posix.normalize(entry.replace(/\\/g, '/'));
+  if (
+    path.isAbsolute(entry) ||
+    path.win32.isAbsolute(entry) ||
+    entry.replace(/\\/g, '/').split('/').includes('..') ||
+    !posix.endsWith('.md')
+  ) {
+    fail('UNSAFE_PATH', `file is not a Markdown path relative to cwd: ${entry}`, { field: 'file' });
+  }
+  const directory = path.posix.dirname(posix);
+  const top = path.posix.normalize(roots.planDirPosix);
+  if (directory !== top && directory !== path.posix.join(top, 'archive')) {
+    fail('UNSAFE_PATH', `file is not directly in artifactDir or its archive: ${entry}`, {
+      field: 'file',
+    });
+  }
+  const blob = await artifactBlobAt(
+    gitContext(deps.runner),
+    roots.cwdReal,
+    commit,
+    posix,
+    'GIT_FAILED',
+  );
+  if (blob.state === 'commit-absent') {
+    fail('COMMIT_NOT_FOUND', 'the commit is not present in the repository', {
+      field: 'commit',
+      reason: 'commit-absent',
+    });
+  }
+  if (blob.state === 'file-absent') {
+    fail('NOT_FOUND', `file is not a blob at the commit: ${posix}`, {
+      field: 'file',
+      reason: 'file-absent-at-commit',
+    });
+  }
+  if (blob.bytes.length > MAX_PLAN_BYTES) {
+    fail('PUBLICATION_METADATA_INVALID', 'plan exceeds 512 KiB');
+  }
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(blob.bytes);
+  } catch {
+    fail('INVALID_CONTENT', 'the artifact is not valid UTF-8');
+  }
+  return {
+    cwdReal: roots.cwdReal,
+    artifactDir: roots.planDirPosix,
+    file: { path: posix },
+    artifactId: artifactIdOf({ path: posix }),
+    text,
   };
 }
 
@@ -1166,14 +1239,30 @@ async function verifyOperation(input, deps) {
       field: 'pullRequest',
     });
   }
+  if (input.commit !== undefined) {
+    // Hidden mode defers archival and keeps the plan in the main checkout, so it never reads one.
+    if (hiddenMode) {
+      fail('INVALID_INPUT', 'hidden mode reads the working tree, never a commit', {
+        field: 'commit',
+      });
+    }
+    if (typeof input.commit !== 'string' || !COMMIT.test(input.commit)) {
+      fail('INVALID_INPUT', 'commit must be a full lower-case object ID', { field: 'commit' });
+    }
+  }
   if (input.pullRequest !== undefined) requirePullRequest(input.pullRequest);
-  const artifact = readArtifact(input, deps.fs);
+  const artifact =
+    input.commit === undefined
+      ? readArtifact(input, deps.fs)
+      : await readArtifactAtCommit(input, input.commit, deps);
   const view = approvalViewFromText(artifact.text, { kind });
   const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
     hiddenMode,
     remote: requireRemote(input.remote),
   });
   const identity = { kind, repository, artifactId: artifact.artifactId, digest: view.digest };
+  // The commit the view digest was read at, echoed so a gate binds its push to the verified head.
+  const viewSource = input.commit === undefined ? {} : { commit: input.commit };
   // A view that cannot be approved cannot be verified either: no evidence is read for it.
   if (view.digest === null || view.blocker === 'approval-view-over-budget') {
     const decision = { ...identity, state: 'blocked', source: null, blocker: view.blocker };
@@ -1181,6 +1270,7 @@ async function verifyOperation(input, deps) {
       ...decision,
       line: intentApprovalLine(decision),
       serializationVersion: SERIALIZATION_VERSION,
+      ...viewSource,
       diagnostics: [],
     };
   }
@@ -1232,6 +1322,7 @@ async function verifyOperation(input, deps) {
     ...decision,
     line: intentApprovalLine(decision),
     serializationVersion: SERIALIZATION_VERSION,
+    ...viewSource,
     diagnostics,
   };
 }

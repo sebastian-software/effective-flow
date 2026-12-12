@@ -137,7 +137,7 @@ const SPAWN_MENTION_ALLOWLIST = [
   ],
   [
     'tools/autopilot.md',
-    'Autopilot runs Issue Buddy, `{{SKILL:plan-review}}`, the implementing workflow',
+    'Autopilot runs Issue Buddy, the implementing workflow, `{{SKILL:commit}}`',
     'same-session workflow chain; each workflow owns its own marked spawns',
   ],
   [

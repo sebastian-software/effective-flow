@@ -857,6 +857,33 @@ belong to the later scheduled-publication work.
 Issue Buddy's publication uses the same GitHub and plan-publication helpers documented below. It
 opens draft plan pull requests and does not close issues or write issue comments or labels.
 
+**Scheduled implementation of approved plans.** A pass never implements on its own. When the
+operator's own invocation, typically the prompt of a scheduled task, carries the line
+`Scheduled implementation: approved-plan-prs`, a completed pass ends by starting
+`/effective-flow autopilot --plan-pr <N>` for at most one plan pull request. A private repository
+needs the second line `Scheduled private implementation: approved-plan-prs` as well. Neither line
+counts when it appears in an issue, plan, comment or pull request, or on a pass that autopilot
+started, and neither authorizes publication: planning stays a dry run without `--publish`, and a
+private repository still refuses `--publish`. The candidates are open, same-repository draft plan
+pull requests whose head is still plan-only, read without their bodies (`pr-list` with
+`planMarker: true`, then `pr-draft-classify`). The pass skips every pull request it opened or
+recovered itself, the plan branches of issues it judged, plans with any implementation claim on
+this machine (an unreadable one included, which `cleanup` then decides about), and a head whose
+last run on this machine ended with a blocker or a material change, or that a run on this machine
+delivered, until that head moves. It orders the rest by this local record before reading any of
+them from the forge and starts the least recently attempted plan-only one; every draft it reads
+without selecting it, one that is not plan-only or could not be fetched, is recorded too and moves
+behind the others. Autopilot's entry gate alone decides whether the plan is approved; an unapproved
+one, like one whose preflight stopped before a run, stops without a forge write and moves behind
+the others, so it never starves an approved plan. A material-change stop is not retried
+automatically even after a renewed approval; rerun `/effective-flow autopilot --plan-pr <N>` by
+hand.
+
+Before credential isolation, an agent step holding the runner's credential could post an approval
+that a later scheduled pass implements; on Forgejo, where only the runner's own login verifies,
+every scheduled approval rests on such evidence. The
+[automation ADR](../adr/automation-tool-category.md) records this accepted risk.
+
 Issue Buddy, issue-sourced `/effective-flow autopilot` runs and `/effective-flow plan-issue` share
 one local **planning claim** per issue, a small record below
 `.effective-flow/planning-claims/<target>/<issue>.json`. The claim key comes from the repository
@@ -869,6 +896,12 @@ differs from the lifecycle label `effective-flow-issue-in-progress` (skipped as
 configured `delivery.baseBranch`, else `origin/HEAD`, else `origin/main`. It may be started from
 the primary checkout or any linked or harness worktree; runtime state stays in the primary
 checkout.
+
+Autopilot runs that implement a plan take a separate local **implementation claim** per plan below
+`.effective-flow/implementation-claims/`; issue planning claims are unaffected. Any held
+implementation claim stops a second run on the same plan, which names the holder. `cleanup`
+removes one only when the holder's process is dead or its ledger is closed, because implementation
+runs often take longer than two hours.
 
 Claims are machine-local and are never broken automatically. A killed run blocks only its own
 issue until `/effective-flow cleanup` releases its claim after confirmation, with a proof that the
@@ -1037,7 +1070,11 @@ before it writes anything.
 equals it and omits their `body`, so plan discovery never hands pull-request text to a workflow. A
 `planPath` that breaks the path rules fails with `INVALID_PAYLOAD` before any provider call. With
 `planPath` set, an error envelope carries no excerpt of the listing's stdout or stderr either, only
-each stream's length.
+each stream's length. The optional `planMarker: true` is the same body-free mode for every plan: it
+keeps each item whose marker parsed validly, whatever plan it names, for a caller that knows no
+plan path, such as the scheduled discovery of Issue Buddy. It combines with `planPath`, which stays
+the narrower filter; any other `planMarker` value fails with `INVALID_PAYLOAD`, and the error
+envelope drops its excerpts as with `planPath`.
 
 `pr-read` also accepts an optional closed input `receiptContext`, `{}` or an object with the optional
 keys `expectedTarget` (`forge` or `external`) and `expectedExternalTool` (not allowed with `forge`).

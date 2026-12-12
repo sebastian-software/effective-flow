@@ -787,6 +787,7 @@ test('collect reports missing optional sources as explicit empty facts', async (
   assert.equal(data.worktrees.records.state, 'missing');
   assert.deepEqual(data.markers.presence.markers, []);
   assert.deepEqual(data.markers.planningClaims.claims, []);
+  assert.deepEqual(data.markers.implementationClaims.claims, []);
   assert.deepEqual(data.markers.autopilot.runs, []);
   assert.deepEqual(data.markers.reviewReport, { state: 'missing', name: null });
   assert.equal(data.checkout.base.fetchAgeMinutes, null);
@@ -990,8 +991,8 @@ function pr(overrides = {}) {
   return { number: 959, state: 'open', checks: 'passing', review: 'none', ...overrides };
 }
 
-function next(items, { mode = 'subject', subjectKind = 'plan' } = {}) {
-  return selectNextStep({ mode, subjectKind, items });
+function next(items, { mode = 'subject', subjectKind = 'plan', claimedPrs = [] } = {}) {
+  return selectNextStep({ mode, subjectKind, items, claimedPrs });
 }
 
 function describeStep(step) {
@@ -1313,6 +1314,74 @@ test('next-step row 7: an approved plan without branch and pull request goes to 
   // A branch means work has begun: apply is no longer recommended (row 4 opens its PR instead).
   const started = next([planItem({ reviewResult: 'approved', local: { branch: true } })]);
   assert.notEqual(started.primary?.tool, 'apply');
+});
+
+// Invariant: while a running autopilot run holds a plan's implementation claim, no row recommends
+// parallel work on that plan, whatever its pull request or branch says.
+test('next-step row 1: a claimed plan is only looked at again later', () => {
+  for (const overrides of [
+    { reviewResult: 'approved' },
+    { reviewResult: 'approved', pr: pr({ draft: true }) },
+    { reviewResult: 'approved', pr: pr({ checks: 'failing' }) },
+  ]) {
+    const item = planItem(overrides);
+    const result = next([{ ...item, claimed: true }]);
+    assert.deepEqual(describeStep(result.primary), {
+      row: 1,
+      tool: 'overview',
+      action: 'run-tool',
+      code: 'plan-claimed',
+    });
+    assert.equal(result.primary.args.path, PLAN_PATH);
+    assert.equal(result.alternative, null);
+  }
+  const claimed = planItem({ reviewResult: 'approved' });
+  assert.equal(next([{ ...claimed, claimed: true }]).stage, 'in-progress');
+  // A `--plan-pr` run's plan exists only on the pull request branch: the item has no plan and is
+  // matched by its number, and only that one.
+  for (const status of [{ draft: true }, { checks: 'failing' }]) {
+    const only = { pr: pr(status) };
+    const held = next([only], { claimedPrs: [only.pr.number] });
+    assert.equal(held.primary.fact.code, 'plan-claimed');
+    assert.equal(held.primary.args.pr, only.pr.number);
+    assert.equal(held.alternative, null);
+    assert.notEqual(next([only], { claimedPrs: [only.pr.number + 1] }).primary.row, 1);
+  }
+});
+
+// Invariant: the claim shape `collect` maps is the one autopilot's `run-init` really writes, and it
+// reaches the next-step seed of exactly that plan.
+test('collect maps a real implementation claim onto its plan', async () => {
+  const root = repository({
+    files: {
+      '.gitignore': '.effective-flow/\n',
+      [PLAN_PATH]: '# Demo\n\n**Plan status:** Not implemented\n',
+    },
+  });
+  const { runner } = recordingRunner();
+  const started = await autopilotOperation(
+    'run-init',
+    {
+      cwd: root,
+      source: {
+        kind: 'plan',
+        planPath: PLAN_PATH,
+        planSha256: 'a'.repeat(64),
+        repository: 'github.com/example/project',
+      },
+      visibility: 'private',
+      language: 'en',
+    },
+    { runner, env: GIT_ENV },
+  );
+  assert.equal(started.ok, true, JSON.stringify(started));
+  const data = await collectOk(root, { kind: 'none' });
+  const [claim] = data.markers.implementationClaims.claims;
+  assert.deepEqual([claim.plan, claim.runId, claim.pr], [PLAN_PATH, started.data.runId, null]);
+  const seeded = data.nextStepSeed.items.find((item) => item.plan?.path === PLAN_PATH);
+  assert.equal(seeded.claimed, claim.state === 'active');
+  assert.deepEqual(data.nextStepSeed.claimedPrs, []);
+  assert.equal(claim.state, 'active');
 });
 
 test('next-step row 8: a concept with an unplanned package goes to plan with the package', () => {

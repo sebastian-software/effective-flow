@@ -159,6 +159,34 @@ That is a further end state without one, beside those listed under "Blockers and
 delivery base conflict validation is always `full`, and the plan is archived only after a verified
 push. The mechanics are in [`autopilot-hidden-mode`](../../src/shared/autopilot-hidden-mode.md).
 
+### Amendment 2026-12-11: approved-plan implementation
+
+Autopilot implements a plan only while a person's intent approval verifies
+([human intent approval](human-intent-approval.md)). It checks at entry and again immediately
+before `pr`, on the delivery head, and a changed approval view, a moved plan pull-request head or a
+held implementation claim stops the run. These gate stops write nothing to the forge, so the
+guardrail "the pull request lists every blocker" yields to them: the report and the local ledger
+carry the stop. A direct issue run plans, publishes and stops with `plan-awaiting-approval`; the
+approved plan pull request continues through `autopilot --plan-pr <N>` on its own branch.
+Runners coordinate through a local implementation claim per plan and non-forced pushes, with no
+forge state.
+
+**Scheduled implementation lines.** `Scheduled implementation: approved-plan-prs`, and on a private
+repository also `Scheduled private implementation: approved-plan-prs`, let a completed Issue
+Buddy pass end by starting `autopilot --plan-pr <N>` for one plan-only draft pull request it did
+not publish or recover in that pass. Their trust class is narrower than the control lines above:
+they count only as the operator's own top-level invocation text, are never forwarded, never read
+from issue, plan, comment or pull-request text, and are refused on an Issue Buddy pass that an
+Automation caller started. They authorize implementation, never publication. The mechanics are in
+[`issue-buddy-scheduled-implementation`](../../src/shared/issue-buddy-scheduled-implementation.md).
+
+**Accepted risk.** Until credential isolation (WP6b, WP7), an agent step that holds the runner's
+forge credential could post an approval comment that a later scheduled pass implements. On
+Forgejo only the runner's own login verifies, so every scheduled approval there rests on such
+evidence. A pass never launches a pull request it published itself, and the draft pull request's
+human review stays the backstop. Outside `build`, a material change other than a new third-party
+data transfer relies on the scope contracts of `fix`, `refactor` and `docs`.
+
 ## Consequences
 
 - The earlier decisions keep their rules for every tool outside the category. Each one carries

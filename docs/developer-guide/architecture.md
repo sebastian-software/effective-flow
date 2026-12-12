@@ -907,6 +907,12 @@ also share the per-issue claims of the state helper's `planning-claim` group
 `prune` item run under a per-issue guard directory (`.<ISSUE_KEY>.guard` beside the record, the
 pattern of the `lock` guard), so a removal can never unlink the claim a new run acquired between its
 verification and its unlink; a guard held for more than 10 s is reported and never broken by age.
+The same group's `implementation` family keeps one claim per plan an approved-plan `autopilot` run
+implements, below `.effective-flow/implementation-claims/<TARGET_KEY>/<PLAN_KEY>.json`; its prune
+proofs are `run-ledger-closed` and `process-dead`, never age, because implementation runs outlast
+the two-hour staleness mark. Plan pull-request runs also keep a per-repository ordering hint below
+`.effective-flow/autopilot-attempts/`, which scheduled Issue Buddy discovery reads and which
+decides nothing.
 
 `merge-gate`'s own checkout carries the `merge-gate` purpose: path
 `BASE_DIR/REPO_NAME/SESSION_ID-merge-gate`, `retain`, on the pull request's existing head branch.

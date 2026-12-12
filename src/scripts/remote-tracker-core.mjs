@@ -4413,7 +4413,9 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
     // `planPath` narrows the list to the plan pull requests of one plan, and in that mode every item
     // leaves its `body` behind: discovery hands the caller the helper-parsed marker, never the text
     // a fork or a third party wrote. The filter compares the parsed marker only, so an item whose
-    // marker was rejected can never match.
+    // marker was rejected can never match. `planMarker: true` is the same body-free mode for every
+    // plan: it keeps each item with a valid parsed marker, whatever plan it names, for a caller that
+    // knows only a pull-request number or scans all plan pull requests.
     case 'pr-list': {
       const planPath = input.planPath === undefined ? undefined : requirePlanPath(input.planPath);
       const items = (Array.isArray(flattened) ? flattened : (flattened?.pulls ?? []))
@@ -4430,9 +4432,13 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
             pullRequest.headRepository.split('/')[0].toLowerCase() === owner.toLowerCase()
           );
         });
-      if (planPath === undefined) return items;
+      if (planPath === undefined && input.planMarker !== true) return items;
       return items
-        .filter((pullRequest) => pullRequest.planPrMarker === planPath)
+        .filter((pullRequest) =>
+          planPath === undefined
+            ? typeof pullRequest.planPrMarker === 'string'
+            : pullRequest.planPrMarker === planPath,
+        )
         .map(({ body: _body, ...pullRequest }) => pullRequest);
     }
     // Both providers report the transition as prose, so the record states what was asked and what
@@ -10603,7 +10609,7 @@ async function executeGateSnapshot(operation, input, context) {
 function operationErrorEnvelope(operation, input, error, dryRun) {
   return errorEnvelope(
     operation,
-    (operation === 'pr-list' && input?.planPath !== undefined) ||
+    (operation === 'pr-list' && (input?.planPath !== undefined || input?.planMarker === true)) ||
       operation === 'pr-draft-classify' ||
       REPOSITORY_CONTENT_READS.has(operation)
       ? withoutOutputExcerpts(error)
@@ -10652,6 +10658,9 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // Validated before the first provider call, so a malformed filter never costs a probe or a read
     // and never reaches the list with the filter silently dropped.
     if (operation === 'pr-list' && input.planPath !== undefined) requirePlanPath(input.planPath);
+    if (operation === 'pr-list' && input.planMarker !== undefined && input.planMarker !== true) {
+      fail('INVALID_PAYLOAD', 'planMarker may only be true', { field: 'planMarker' });
+    }
     if (operation === 'pr-read' && input.receiptContext !== undefined) {
       validatePrReadReceiptContext(input.receiptContext);
     }

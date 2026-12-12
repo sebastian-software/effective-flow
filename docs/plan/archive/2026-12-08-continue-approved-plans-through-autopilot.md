@@ -1,6 +1,6 @@
 # Continue approved plans through autopilot
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/2.0-integration
@@ -35,7 +35,7 @@
 
 ## Requirement
 
-Carry an intent-approved plan into its draft PR once, and keep the approved intent through implementation and delivery. This is work package 2 of [Living system state and lightweight approval](../concept/2026-12-08-living-system-state-and-lightweight-approval.md), Aspects 3 and 6. The planning source is concept PR #949 at `28eafcd0`. Package 1 is merged into the integration target as `2e5ce10e` (PR #962). This revision binds the plan to the intent-approval interface that package 1 actually delivered. Use the feature workflow because this changes public workflow behavior.
+Carry an intent-approved plan into its draft PR once, and keep the approved intent through implementation and delivery. This is work package 2 of [Living system state and lightweight approval](../../concept/2026-12-08-living-system-state-and-lightweight-approval.md), Aspects 3 and 6. The planning source is concept PR #949 at `28eafcd0`. Package 1 is merged into the integration target as `2e5ce10e` (PR #962). This revision binds the plan to the intent-approval interface that package 1 actually delivered. Use the feature workflow because this changes public workflow behavior.
 
 ## Outcome checkpoint
 
@@ -43,7 +43,7 @@ Carry an intent-approved plan into its draft PR once, and keep the approved inte
 **Original outcome:** Carry an approved plan into its draft PR once and enforce the approved intent through implementation and delivery.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
-**Cumulative approach:** Planning baseline, revised on 2026-12-11 against the merged package 1 interface. Prerequisite packages: [1](archive/2026-12-08-record-attributable-plan-intent-approval.md), merged as `2e5ce10e`.
+**Cumulative approach:** Planning baseline, revised on 2026-12-11 against the merged package 1 interface. Prerequisite packages: [1](2026-12-08-record-attributable-plan-intent-approval.md), merged as `2e5ce10e`.
 **Continuation decision:** None.
 
 ## Architecture decisions
@@ -158,7 +158,7 @@ Carry an intent-approved plan into its draft PR once, and keep the approved inte
 
 ### Dependencies and handoff
 
-- Prerequisite packages: [1](archive/2026-12-08-record-attributable-plan-intent-approval.md), merged. Its decision shape (`state`, `kind`, `repository`, `artifactId`, `digest`, `source`, `sourceDetail`, `blocker`) is the interface here.
+- Prerequisite packages: [1](2026-12-08-record-attributable-plan-intent-approval.md), merged. Its decision shape (`state`, `kind`, `repository`, `artifactId`, `digest`, `source`, `sourceDetail`, `blocker`) is the interface here.
 - The cited concept revision fixes the planning scope. Before implementation, compare it with the accepted concept if that revision changed.
 - Packages 4 and 8 and the release package depend on this one. Preserve the stop kinds, the implementation-claim family, the ledger digest and the scheduled lines for them. Package 8 fills `PRE_OFFER_CHECKS`; this package does not touch it.
 
@@ -297,3 +297,48 @@ Internal plan review checked scope, dependencies, reuse, failure paths and accep
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-11
+**Workflow:** effective-flow build (inline Quality execution, delivery on the integration branch)
+
+- **Requirement:** as approved above; implemented in full except the manual and hand-recorded items under "Pending post-merge criteria".
+- **Architecture decisions:** implemented as planned. Implementation choices: `pr-list` gained a body-free `planMarker` mode; implementation claims live under `.effective-flow/implementation-claims/` as their own family of the planning-claim helper; the attempt record is a locked runtime file keyed by repository, pull request and head.
+- **Affected files:**
+  - Runtime: `src/scripts/autopilot-core.mjs`, `autopilot.mjs`, `plan-approval-core.mjs`, `plan-approval.mjs`, `effective-flow-state-core.mjs`, `effective-flow-state-planning-claim-core.mjs`, `remote-tracker-core.mjs`.
+  - New fragments: `src/shared/autopilot-intent-gates.md`, `material-change-gate.md`, `issue-buddy-scheduled-implementation.md`.
+  - Edited fragments: `autopilot-blockers.md`, `autopilot-hidden-mode.md`, `autopilot-issue-source.md`, `build-delegated-run.md`, `issue-buddy-autopilot.md`, `plan-pr-continuation.md`, `pr-automation-lines.md`, `remote-tracker-operations.md`, `scored-decisions.md`.
+  - Tools: `src/tools/autopilot.md`, `build.md`, `cleanup.md`, `fix.md`, `issue-buddy.md`, `refactor.md`.
+  - Docs: three ADRs, five user guides, `docs/developer-guide/build-system.md` and `architecture.md`, `README.md.src` and `README.md`.
+  - Tests: new `test/approved-plan-implementation-contract.test.mjs`; extended autopilot-core, plan-approval-core, planning-claim, remote-tracker, scored-decisions-contract, workflow-contracts and model-tiers-contract.
+- **Implementation details:**
+  - **Autopilot:** `--plan-pr <N>` source with entry and pre-delivery intent gates bound to the verified head; the implementation claim is taken at `run-init`; the `plan-awaiting-approval` outcome; `base-move-carry` carries the base move and the dropped-comment count from a verified appendix.
+  - **Delivery:** core-enforced gate requirements before delivery on a gated run; a moved head and a failed re-fetch are recorded gate stops.
+  - **Scheduled Issue Buddy:** implementation behind `Scheduled implementation: approved-plan-prs`, at most one per pass, with an attempt record that rotates walked drafts and skips delivered, material-change and non-gate-blocker heads until they move.
+  - **Material change:** the `Material change:` gate in `build`; `fix` and `refactor` stop on a new third-party data transfer.
+  - **Cleanup:** prunes implementation claims.
+- **Test results:**
+  - **Full CI-order run** before the review corrections: `pnpm test:preflight`, `pnpm agent:check`, `pnpm test` (8488 tests, 8390 pass, 0 fail, 98 skipped), `node build.mjs` and `pnpm test:distribution`, all passing.
+  - **After the review corrections, targeted:** 28 affected test files, 2949 tests, 2948 pass, 0 fail, 1 conditional skip; `node build.mjs`, `pnpm agent:check` and `pnpm test:distribution` passing.
+  - All runs went through the repository's T3 project runtime.
+- **Pending post-merge criteria:**
+  - Manual T3 acceptance run on GitHub and on Forgejo for the first acceptance criterion, per `docs/developer-guide/t3-acceptance-runs.md` (verifier: maintainer, recorded run) — pending.
+  - Recorded material-change scenarios in `evals/build-context`, plus `pnpm eval <tool> verify` for all five suites with freshness debt reported (verifier: maintainer, fresh agent sessions) — pending.
+- **Review result:**
+  - Two Node.js reviewer passes, one on the runtime and tests and one on the shipped prompt sources, then a full re-review and two floor-hit passes on the corrections.
+  - All Critical and Important findings were fixed. Three Notes remain; they are offloaded to the external review report.
+
+## Review findings
+
+**Date:** 2026-12-11
+**Reviewer:** effective-flow-nodejs-reviewer (runtime and tests; prompt sources; re-review and floor passes)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    46 |
+| Open / Not implemented |     3 |
+
+**External review report:** `.effective-flow/review/review-report-2026-12-11-continue-approved-plans-through-autopilot.md`

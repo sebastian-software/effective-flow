@@ -56,6 +56,7 @@ export const MAX_STDIN_BYTES = 256 * 1024;
 
 // List caps; every capped list reports its full count beside it.
 export const MAX_PLAN_ITEMS = 20;
+export const MAX_CLAIMED_PRS = 50;
 export const MAX_CONCEPT_ITEMS = 10;
 export const MAX_WORKTREE_ITEMS = 20;
 export const MAX_INSPECTED_WORKTREES = 5;
@@ -168,6 +169,7 @@ export const STEP_TOOLS = Object.freeze([
 ]);
 export const FACT_CODES = Object.freeze([
   'session-active',
+  'plan-claimed',
   'checks-failing',
   'changes-requested',
   'pr-conflicting',
@@ -381,6 +383,8 @@ const ITEM_SCHEMA = S.object(
       { branch: false, changes: false, checkout: false, checkoutChanges: false },
     ),
     sessions: S.array(SESSION_SCHEMA, MAX_SESSIONS_PER_ITEM),
+    // A running autopilot run holds the implementation claim of this item's plan.
+    claimed: S.bool,
   },
   {
     association: 'subject',
@@ -391,6 +395,7 @@ const ITEM_SCHEMA = S.object(
     goal: null,
     local: { branch: false, changes: false, checkout: false, checkoutChanges: false },
     sessions: [],
+    claimed: false,
   },
 );
 
@@ -399,8 +404,11 @@ export const NEXT_STEP_SCHEMA = S.object(
     mode: S.enumOf(['project', 'subject']),
     subjectKind: S.enumOf(SUBJECT_KINDS),
     items: S.array(ITEM_SCHEMA, MAX_NEXT_STEP_ITEMS),
+    // The plan pull requests running autopilot runs implement. Their plan often exists only on the
+    // pull request's branch, so an item the orchestrator adds is matched by its number.
+    claimedPrs: S.array(NUMBER, MAX_CLAIMED_PRS),
   },
-  { items: [] },
+  { items: [], claimedPrs: [] },
 );
 
 const STEP_SCHEMA = S.object(
@@ -1303,6 +1311,11 @@ async function listedState(runtimeRoot, deps) {
   const stateDeps = { runner: deps.runner, env: deps.env, ...(deps.stateDeps ?? {}) };
   const presence = await stateOperation('presence list', { cwd: runtimeRoot }, stateDeps);
   const claims = await stateOperation('planning-claim list', { cwd: runtimeRoot }, stateDeps);
+  const implementations = await stateOperation(
+    'planning-claim list',
+    { cwd: runtimeRoot, family: 'implementation' },
+    stateDeps,
+  );
   const ledgers = await autopilotOperation('ledger-list', { cwd: runtimeRoot }, stateDeps);
   return {
     presence: presence.ok
@@ -1336,6 +1349,25 @@ async function listedState(runtimeRoot, deps) {
           ),
         }
       : { state: 'error', code: failureCode(claims), claims: [] },
+    // The plans autopilot runs implement. `stale` is the owning core's `confirmStale`: the holder is
+    // proven gone, so the claim no longer speaks for a running implementation.
+    implementationClaims: implementations.ok
+      ? {
+          state: 'ok',
+          truncated: implementations.result.truncated,
+          claims: implementations.result.claims.map((claim) =>
+            claim.state === 'valid'
+              ? {
+                  state: claim.confirmStale ? 'stale' : 'active',
+                  plan: claim.planPath,
+                  pr: claim.pullRequest,
+                  runId: claim.runId,
+                  liveness: claim.liveness,
+                }
+              : { state: 'invalid', plan: null, pr: null, runId: null, liveness: null },
+          ),
+        }
+      : { state: 'error', code: failureCode(implementations), claims: [] },
     autopilot: ledgers.ok
       ? {
           state: 'ok',
@@ -1746,6 +1778,7 @@ export async function collectOverview(input, deps = {}) {
     : {
         presence: { state: 'missing', markers: [] },
         planningClaims: { state: 'missing', claims: [] },
+        implementationClaims: { state: 'missing', claims: [] },
         autopilot: { state: 'missing', runs: [] },
         reviewReport: { state: 'missing', name: null },
       };
@@ -1811,6 +1844,14 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
       checkoutChanges: Boolean(checkoutHere && checkoutChanges),
     };
   };
+  const activeClaims = data.markers.implementationClaims.claims.filter(
+    (claim) => claim.state === 'active',
+  );
+  const claimedPlans = new Set(activeClaims.map((claim) => claim.plan));
+  const claimedPrs = [...new Set(activeClaims.flatMap((claim) => claim.pr ?? []))].slice(
+    0,
+    MAX_CLAIMED_PRS,
+  );
   const planItem = (plan, associationKind) => ({
     association: associationKind,
     plan: {
@@ -1820,10 +1861,11 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
       reviewResult: plan.reviewResult,
       openPoints: plan.openPoints,
     },
+    claimed: claimedPlans.has(plan.path),
     local: local({ slug: plan.slug, issue: plan.issue }),
     sessions: [],
   });
-  const base = { mode: data.mode, subjectKind: subject.kind };
+  const base = { mode: data.mode, subjectKind: subject.kind, claimedPrs };
   if (data.mode === 'project') {
     const items = openPlans.slice(0, MAX_PLAN_ITEMS).map((plan) => planItem(plan, 'project'));
     const onBase = checkout.available && checkout.branch === baseBranch;
@@ -1933,7 +1975,7 @@ export function deriveStage(item) {
   if (item.concept) candidates.push('concept');
   if (item.plan) candidates.push(planStage(item.plan));
   if (item.issue?.state === 'closed') candidates.push('implemented');
-  if (item.local?.branch) candidates.push('in-progress');
+  if (item.local?.branch || item.claimed) candidates.push('in-progress');
   if (item.pr?.state === 'open') candidates.push('in-review');
   if (item.pr?.state === 'merged') candidates.push('implemented');
   return candidates.reduce((best, stage) => (STAGE_RANK[stage] > STAGE_RANK[best] ? stage : best));
@@ -1980,10 +2022,21 @@ function activeSession(item) {
 // trigger and is the only description of that row.
 const ROWS = Object.freeze([
   // 1. An associated session (verified key) is running or waiting and was active within the window;
-  //    metadata alone fires it. Continue or watch that thread instead of parallel work.
+  //    metadata alone fires it. Continue or watch that thread instead of parallel work. Without such
+  //    a session, a plan whose implementation claim a running autopilot run holds only gets looked at
+  //    again later, and `selectNextStep` offers no other row for it.
   (item, index) => {
     const session = activeSession(item);
-    if (!session) return [];
+    if (!session) {
+      if (!item.claimed) return [];
+      return [
+        step(1, item, index, {
+          tool: 'overview',
+          args: item.plan ? { path: item.plan.path } : { pr: item.pr?.number ?? null },
+          fact: { code: 'plan-claimed' },
+        }),
+      ];
+    }
     return [
       step(1, item, index, {
         action: 'watch-session',
@@ -2177,8 +2230,14 @@ export function selectNextStep(input) {
             pr: null,
             local: { branch: false, changes: false, checkout: false, checkoutChanges: false },
             sessions: [],
+            claimed: false,
           }
-        : item,
+        : {
+            ...item,
+            claimed:
+              item.claimed ||
+              (item.pr?.state === 'open' && checked.claimedPrs.includes(item.pr.number)),
+          },
     ),
   };
   if (facts.mode === 'subject' && facts.items.length > 1) {
@@ -2190,6 +2249,7 @@ export function selectNextStep(input) {
   const matches = [];
   for (const row of ROWS) {
     facts.items.forEach((item, index) => {
+      if (row !== ROWS[0] && item.claimed) return;
       for (const candidate of row(item, index, stages[index])) {
         if (!matches.some((existing) => sameStep(existing, candidate))) matches.push(candidate);
       }
@@ -2389,6 +2449,7 @@ const FACT_TEXT = Object.freeze({
           ? 'an associated session is active right now'
           : `an associated session was active ${relativeMinutes(f.minutes) ?? ''} ago`
       }${f.via === 'title' ? ' (via title)' : ''}`,
+    'plan-claimed': () => 'an autopilot run is implementing this plan right now',
     'checks-failing': () => 'checks are failing',
     'changes-requested': () => 'a reviewer requested changes',
     'pr-conflicting': () => 'the pull request has a merge conflict',
@@ -2418,6 +2479,7 @@ const FACT_TEXT = Object.freeze({
           ? 'eine zugehörige Sitzung ist gerade aktiv'
           : `eine zugehörige Sitzung war vor ${relativeMinutes(f.minutes) ?? ''} aktiv`
       }${f.via === 'title' ? ' (über den Titel)' : ''}`,
+    'plan-claimed': () => 'ein Autopilot-Lauf setzt diesen Plan gerade um',
     'checks-failing': () => 'Checks schlagen fehl',
     'changes-requested': () => 'ein Review verlangt Änderungen',
     'pr-conflicting': () => 'der Pull-Request hat einen Merge-Konflikt',
@@ -2520,7 +2582,7 @@ function invocation(model, stepValue, labels, fs) {
     }
   }
   const parts = [prefix, stepValue.tool];
-  if (args.pr !== null) parts.push(String(args.pr));
+  if (args.pr !== null) parts.push(stepValue.tool === 'overview' ? `#${args.pr}` : String(args.pr));
   else if (args.path !== null) parts.push(shellArgument(args.path));
   else if (args.goal) parts.push(`"${labels.goalPlaceholder}"`);
   // Row 9 with several candidates: the rerun names the chosen candidate's path.

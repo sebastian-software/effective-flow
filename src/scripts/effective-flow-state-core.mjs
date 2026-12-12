@@ -517,8 +517,8 @@ export const OPERATION_KEYS = Object.freeze({
     'passId',
   ]),
   'planning-claim release': Object.freeze(['cwd', 'target', 'issue', 'claimId']),
-  'planning-claim list': Object.freeze(['cwd', 'target']),
-  'planning-claim prune': Object.freeze(['cwd', 'claims']),
+  'planning-claim list': Object.freeze(['cwd', 'target', 'family']),
+  'planning-claim prune': Object.freeze(['cwd', 'claims', 'family']),
   'command-run eligibility': Object.freeze([
     'host',
     'harnessFamily',

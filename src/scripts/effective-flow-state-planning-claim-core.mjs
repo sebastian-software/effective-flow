@@ -5,8 +5,14 @@
 //   planning-claim key      {target, issue}
 //   planning-claim acquire  {cwd, target, issue, workflow, runId | passId}
 //   planning-claim release  {cwd, target, issue, claimId}
-//   planning-claim list     {cwd, target?}
-//   planning-claim prune    {cwd, claims: [{targetKey, issueKey, acquiredAt, proof | confirmStale}]}
+//   planning-claim list     {cwd, target?, family?}
+//   planning-claim prune    {cwd, claims: [{targetKey, issueKey, acquiredAt, proof | confirmStale}],
+//                            family?}
+//
+// `family` defaults to `issue`, these planning claims. `family: "implementation"` selects the
+// per-plan implementation claims of autopilot runs (`implementation-claims/`, see "Implementation
+// claims" at the end of this module): `list` takes the same `target` filter, `prune` claims
+// `[{targetKey, planKey, acquiredAt, proof | confirmStale}]`.
 //
 // `target` is `{kind: "forge", host, owner, repository}` (the `remote-tracker.mjs
 // repository-resolve` identity) or `{kind: "external", id}` (the resolved tracker-target id).
@@ -151,7 +157,7 @@ export const LEGACY_PASS_LOCK = 'issue-buddy/pass.lock';
 const PASS_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 export const AUTOPILOT_RUN_ID_PATTERN = /^ap-\d{8}T\d{6}Z-[0-9a-f]{8}$/;
 const RUN_ID_PATTERN = PASS_ID_PATTERN;
-const KIND_PREFIX = Object.freeze({ forge: 'forge', external: 'external' });
+const KIND_PREFIX = Object.freeze({ forge: 'forge', external: 'external', local: 'local' });
 const SLUG_MAX = 48;
 const DIGEST_HEX = 16;
 export const TARGET_KEY_PATTERN = /^(?:forge|external)-[a-z0-9][a-z0-9._-]{0,47}-[0-9a-f]{16}$/;
@@ -515,7 +521,14 @@ async function unlinkClaim(context, target) {
 // Runs `fn` while holding the guard directory of one issue's record. `targetDirectory` must exist.
 // `fn`'s own result or error is returned; a guard that cannot be removed afterwards is left in place
 // and reported by the next call that waits for it.
-async function withClaimGuard(context, targetDirectory, issueKey, deps, fn) {
+async function withClaimGuard(
+  context,
+  targetDirectory,
+  issueKey,
+  deps,
+  fn,
+  label = 'planning-claim',
+) {
   const guard = path.join(targetDirectory, `.${issueKey}.guard`);
   await guardTarget(context, guard);
   const now = deps.monotonicNow ?? (() => performance.now());
@@ -535,7 +548,7 @@ async function withClaimGuard(context, targetDirectory, issueKey, deps, fn) {
     if (!(remaining > 0)) {
       fail(
         'RUNTIME_STATE_UNSAFE',
-        `${guard} is still held after ${GUARD_WAIT_MS / 1000} seconds: another planning-claim call is changing this claim, or an interrupted one left the guard; nothing was changed. Remove it by hand only after confirming that no planning-claim call is running`,
+        `${guard} is still held after ${GUARD_WAIT_MS / 1000} seconds: another ${label} call is changing this claim, or an interrupted one left the guard; nothing was changed. Remove it by hand only after confirming that no ${label} call is running`,
       );
     }
     await sleep(Math.min(GUARD_RETRY_MS, remaining));
@@ -631,6 +644,16 @@ function prepare(operation, input, deps) {
 async function resolve(context, cwd) {
   await requireRootSyntax(cwd);
   await resolveRoot(context, cwd);
+}
+
+// The record family `list` and `prune` act on: `issue` (the default, the planning claims) or
+// `implementation` (the implementation claims below).
+function claimFamily(input) {
+  if (input.family === undefined) return 'issue';
+  if (!CLAIM_FAMILIES.includes(input.family)) {
+    fail('INVALID_INPUT', `family must be one of ${CLAIM_FAMILIES.join(', ')}`);
+  }
+  return input.family;
 }
 
 function requireClaimId(value) {
@@ -767,6 +790,9 @@ export async function planningClaimRelease(input, deps = {}) {
 
 export async function planningClaimList(input, deps = {}) {
   const context = prepare('planning-claim list', input, deps);
+  if (claimFamily(input) === 'implementation') {
+    return implementationClaimList(context, input, deps);
+  }
   const only = input.target === undefined ? undefined : canonicalTarget(input.target);
   await resolve(context, input.cwd);
   const paths = claimPaths(context.cwd);
@@ -873,6 +899,9 @@ function requirePruneItem(item, index) {
 
 export async function planningClaimPrune(input, deps = {}) {
   const context = prepare('planning-claim prune', input, deps);
+  if (claimFamily(input) === 'implementation') {
+    return implementationClaimPrune(context, input, deps);
+  }
   const items = input.claims;
   if (!Array.isArray(items) || items.length === 0 || items.length > MAX_PRUNE_CLAIMS) {
     fail('INVALID_INPUT', `claims must hold 1 to ${MAX_PRUNE_CLAIMS} claims`);
@@ -961,6 +990,585 @@ export async function readPlanningClaim(input, deps = {}) {
     return { ...names, state: 'missing' };
   }
   const loaded = await readClaim(context, paths.record, key.targetKey, key.issueKey);
+  if (loaded.state === 'valid') return { ...names, state: 'valid', claim: loaded.claim };
+  if (loaded.state === 'invalid') return { ...names, state: 'invalid', reason: loaded.reason };
+  return { ...names, state: 'missing' };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Implementation claims
+//
+// One local claim per plan that an autopilot run implements, beside the planning claims at
+// `<RUNTIME_STATE_ROOT>/.effective-flow/implementation-claims/<TARGET_KEY>/<PLAN_KEY>.json`. It
+// coordinates runners on one machine without forge state; delivery pushes stay non-forced from the
+// expected head. The family reuses this module's acquire, release, liveness and guard primitives;
+// the planning claims above, their keys and their prune proofs are unchanged by it.
+//
+// `target` is the forge identity `{kind: "forge", host, owner, repository}` (normalized like a
+// planning-claim target) or, in hidden mode, `{kind: "local", id: "local:<32 hex>"}`, the local
+// repository root ID that `plan-approval` binds a hidden receipt to. `planPath` is the
+// repository-relative plan path (normalized POSIX, `.md`). `<PLAN_KEY>` is
+// `plan-<slug of the file name>-<16 hex of the SHA-256 of "<canonical target>\n<planPath>">`.
+//
+// A record is exactly IMPLEMENTATION_CLAIM_KEYS plus the optional `pidStartTime`: the holder is
+// always an autopilot run (`workflow: "autopilot"`, `runId`), and `pullRequest` is the plan pull
+// request's number or null. Only the autopilot core acquires and releases one (its ledger keeps the
+// token); `planning-claim list` and `planning-claim prune` with `family: "implementation"` are
+// `cleanup`'s inventory and removal. Every holder, whatever its liveness, blocks `acquire`.
+//
+// `prune` needs per claim the observed `acquiredAt` and either an orphan proof
+// (IMPLEMENTATION_PRUNE_PROOFS: `run-ledger-closed`, `process-dead`, verified as for planning
+// claims) or `confirmStale: true`. Implementation runs often outlast STALE_AFTER_MS, so age never
+// proves anything here: `confirmStale` is accepted only while the holder's liveness is `dead` or
+// its ledger is closed (or absent past LEDGER_GRACE_MS), and refused as `not-stale` otherwise.
+
+export const IMPLEMENTATION_CLAIM_DIRECTORY = 'implementation-claims';
+export const IMPLEMENTATION_CLAIM_SCHEMA_VERSION = 1;
+export const CLAIM_FAMILIES = Object.freeze(['issue', 'implementation']);
+export const IMPLEMENTATION_CLAIM_KEYS = Object.freeze([
+  'schemaVersion',
+  'claimId',
+  'workflow',
+  'runId',
+  'target',
+  'planPath',
+  'pullRequest',
+  'targetKey',
+  'planKey',
+  'acquiredAt',
+  'pid',
+  'hostname',
+]);
+export const IMPLEMENTATION_PRUNE_PROOFS = Object.freeze(['run-ledger-closed', 'process-dead']);
+export const IMPLEMENTATION_TARGET_KEY_PATTERN =
+  /^(?:forge|local)-[a-z0-9][a-z0-9._-]{0,47}-[0-9a-f]{16}$/;
+export const PLAN_KEY_PATTERN = /^plan-[a-z0-9][a-z0-9._-]{0,47}-[0-9a-f]{16}$/;
+export const LOCAL_REPOSITORY_ID_PATTERN = /^local:[0-9a-f]{32}$/;
+const MAX_PLAN_PATH = 512;
+const IMPLEMENTATION_FILE_PATTERN = /^(plan-[a-z0-9._-]+)\.json$/;
+const IMPLEMENTATION_NO_CLOBBER_PREFIX = '.implementation-claim-';
+const IMPLEMENTATION_TEMPORARY_PATTERN = /^\.implementation-claim-[0-9a-f]{16}\.tmp$/;
+const IMPLEMENTATION_GUARD_PATTERN = /^\.plan-[a-z0-9._-]+\.guard$/;
+const IMPLEMENTATION_LABEL = 'implementation-claim';
+
+function implementationTarget(target) {
+  if (isObject(target) && target.kind === 'local') {
+    requireClosedKeys(target, ['kind', 'id'], 'target');
+    if (typeof target.id !== 'string' || !LOCAL_REPOSITORY_ID_PATTERN.test(target.id)) {
+      fail('INVALID_INPUT', 'target.id must be the local repository root ID local:<32 hex>');
+    }
+    return { kind: 'local', canonical: target.id };
+  }
+  const forge = canonicalTarget(target);
+  if (forge.kind !== 'forge') fail('INVALID_INPUT', 'target.kind must be forge or local');
+  return forge;
+}
+
+function requirePlanPath(value) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > MAX_PLAN_PATH ||
+    /[^\S ]|[\p{Cc}\\]/u.test(value) ||
+    value.startsWith('/') ||
+    !value.endsWith('.md') ||
+    path.posix.normalize(value) !== value ||
+    value.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+  ) {
+    fail('INVALID_INPUT', 'planPath must be a normalized repository-relative Markdown path');
+  }
+  return value;
+}
+
+function implementationKeysFor(kind, canonical, planPath) {
+  const name = path.posix.basename(planPath, '.md');
+  return {
+    targetKey: targetKeyFor(kind, canonical),
+    planKey: `plan-${slug(name)}-${digest(`${canonical}\n${planPath}`)}`,
+  };
+}
+
+// The implementation-claim key derivation: `{targetKey, planKey, target, planPath, path}`. Pure;
+// throws INVALID_INPUT for an unusable target or plan path.
+export function implementationClaimKey({ target, planPath } = {}) {
+  const { kind, canonical } = implementationTarget(target);
+  const normalized = requirePlanPath(planPath);
+  const keys = implementationKeysFor(kind, canonical, normalized);
+  return {
+    ...keys,
+    target: canonical,
+    planPath: normalized,
+    path: `${RUNTIME_STATE_DIR}/${IMPLEMENTATION_CLAIM_DIRECTORY}/${keys.targetKey}/${keys.planKey}.json`,
+  };
+}
+
+function implementationKeysOfStored(target, planPath) {
+  if (typeof target !== 'string' || typeof planPath !== 'string') return null;
+  let kind = null;
+  if (target.startsWith('forge:')) kind = 'forge';
+  else if (LOCAL_REPOSITORY_ID_PATTERN.test(target)) kind = 'local';
+  if (kind === null) return null;
+  try {
+    requirePlanPath(planPath);
+  } catch {
+    return null;
+  }
+  return implementationKeysFor(kind, target, planPath);
+}
+
+function implementationPaths(cwd, targetKey, planKey) {
+  const stateDir = path.join(cwd, RUNTIME_STATE_DIR);
+  const directory = path.join(stateDir, IMPLEMENTATION_CLAIM_DIRECTORY);
+  const targetDirectory = targetKey === undefined ? null : path.join(directory, targetKey);
+  return {
+    stateDir,
+    directory,
+    targetDirectory,
+    record:
+      targetDirectory === null || planKey === undefined
+        ? null
+        : path.join(targetDirectory, `${planKey}.json`),
+  };
+}
+
+function implementationProblem(value, targetKey, planKey) {
+  if (!isObject(value)) return 'not-an-object';
+  const keys = Object.keys(value).filter((key) => !OPTIONAL_CLAIM_KEYS.includes(key));
+  if (
+    keys.length !== IMPLEMENTATION_CLAIM_KEYS.length ||
+    !IMPLEMENTATION_CLAIM_KEYS.every((key) => keys.includes(key))
+  ) {
+    return 'keys';
+  }
+  if (value.schemaVersion !== IMPLEMENTATION_CLAIM_SCHEMA_VERSION) return 'schema-version';
+  if (typeof value.claimId !== 'string' || !TOKEN_PATTERN.test(value.claimId)) return 'claim-id';
+  if (value.workflow !== 'autopilot') return 'workflow';
+  if (typeof value.runId !== 'string' || !AUTOPILOT_RUN_ID_PATTERN.test(value.runId)) {
+    return 'run-id';
+  }
+  if (
+    value.pullRequest !== null &&
+    (!Number.isSafeInteger(value.pullRequest) || value.pullRequest <= 0)
+  ) {
+    return 'pull-request';
+  }
+  if (value.targetKey !== targetKey) return 'target-key';
+  if (value.planKey !== planKey) return 'plan-key';
+  const derived = implementationKeysOfStored(value.target, value.planPath);
+  if (derived === null) return 'target';
+  if (derived.targetKey !== targetKey || derived.planKey !== planKey) return 'identity';
+  if (!isoTime(value.acquiredAt)) return 'acquired-at';
+  if (value.pid !== null && !validPid(value.pid)) return 'pid';
+  if (
+    value.pidStartTime !== undefined &&
+    value.pidStartTime !== null &&
+    (value.pid === null || !validStartTime(value.pidStartTime))
+  ) {
+    return 'pid-start-time';
+  }
+  if (typeof value.hostname !== 'string' || !HOST_PATTERN.test(value.hostname)) return 'hostname';
+  return null;
+}
+
+function serializeImplementation(claim) {
+  const keys = [...IMPLEMENTATION_CLAIM_KEYS.slice(0, -1), ...OPTIONAL_CLAIM_KEYS, 'hostname'];
+  const text = `${JSON.stringify(Object.fromEntries(keys.map((key) => [key, claim[key]])))}\n`;
+  if (Buffer.byteLength(text, 'utf8') > MAX_CLAIM_BYTES) {
+    fail('INVALID_INPUT', `the claim would exceed ${MAX_CLAIM_BYTES} bytes`);
+  }
+  return text;
+}
+
+async function readImplementationClaim(context, target, targetKey, planKey) {
+  const read = await readBoundedFile(context.fs, target, MAX_CLAIM_BYTES);
+  if (read.state === 'missing') return { state: 'missing' };
+  if (read.state !== 'ok') return { state: 'invalid', reason: read.state };
+  let parsed;
+  try {
+    parsed = JSON.parse(read.content.toString('utf8'));
+  } catch {
+    return { state: 'invalid', reason: 'invalid-json', read };
+  }
+  const reason = implementationProblem(parsed, targetKey, planKey);
+  return reason ? { state: 'invalid', reason, read } : { state: 'valid', read, claim: parsed };
+}
+
+// Whether the holder is proven gone: liveness `dead`, or a closed ledger (or one absent past the
+// grace period). The one condition `confirmStale` accepts.
+function holderGone(claim, liveness, ledger, now) {
+  if (liveness === 'dead' || ledger === 'closed') return true;
+  return ledger === 'absent' && now - Date.parse(claim.acquiredAt) > LEDGER_GRACE_MS;
+}
+
+// The holder as `list` and an acquire refusal report it: never the `claimId`.
+async function publicImplementationClaim(context, claim, now, host, deps) {
+  const ageMs = Math.max(0, now - Date.parse(claim.acquiredAt));
+  const liveness = claimLiveness(claim, host, deps);
+  const holderLedger = await runLedgerState(context, claim.runId);
+  return {
+    targetKey: claim.targetKey,
+    planKey: claim.planKey,
+    state: 'valid',
+    target: claim.target,
+    planPath: claim.planPath,
+    pullRequest: claim.pullRequest,
+    workflow: claim.workflow,
+    runId: claim.runId,
+    acquiredAt: claim.acquiredAt,
+    ageMs,
+    pid: claim.pid,
+    hostname: claim.hostname,
+    liveness,
+    holderLedger,
+    confirmStale: holderGone(claim, liveness, holderLedger, now),
+  };
+}
+
+// Takes the implementation claim of one plan for an autopilot run. `input` is `{cwd, target,
+// planPath, runId, pullRequest?}`. Returns `{targetKey, planKey, claimId, runId, pullRequest,
+// acquiredAt}` (the token only to this caller) or the `CLAIMED` outcome naming the holder, with
+// `state: 'invalid'` and a reason for an unreadable record. Never waits for or replaces a holder.
+export async function implementationClaimAcquire(input, deps = {}) {
+  requireObject(input, 'input');
+  requireClosedKeys(input, ['cwd', 'target', 'planPath', 'runId', 'pullRequest'], 'input');
+  const context = makeContext(deps);
+  const key = implementationClaimKey(input);
+  if (typeof input.runId !== 'string' || !AUTOPILOT_RUN_ID_PATTERN.test(input.runId)) {
+    fail('INVALID_INPUT', 'runId is not an autopilot run id');
+  }
+  const pullRequest = input.pullRequest ?? null;
+  if (pullRequest !== null && (!Number.isSafeInteger(pullRequest) || pullRequest <= 0)) {
+    fail('INVALID_INPUT', 'pullRequest must be a positive integer');
+  }
+  await resolve(context, input.cwd);
+  const paths = implementationPaths(context.cwd, key.targetKey, key.planKey);
+  const host = localHost(deps);
+  const { pid, pidStartTime } = await sessionOwner(context, deps);
+  await ensureGuardedDirectory(context, paths.stateDir);
+  await ensureGuardedDirectory(context, paths.directory);
+  await ensureGuardedDirectory(context, paths.targetDirectory);
+  return withClaimGuard(
+    context,
+    paths.targetDirectory,
+    key.planKey,
+    deps,
+    async () => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const acquiredAt = new Date(nowMs(deps)).toISOString();
+        const claimId = (deps.randomToken ?? (() => randomBytes(16).toString('hex')))();
+        const claim = {
+          schemaVersion: IMPLEMENTATION_CLAIM_SCHEMA_VERSION,
+          claimId,
+          workflow: 'autopilot',
+          runId: input.runId,
+          target: key.target,
+          planPath: key.planPath,
+          pullRequest,
+          targetKey: key.targetKey,
+          planKey: key.planKey,
+          acquiredAt,
+          pid,
+          pidStartTime,
+          hostname: host,
+        };
+        const created = await createNoClobber(
+          context,
+          paths.record,
+          serializeImplementation(claim),
+          { tempPrefix: IMPLEMENTATION_NO_CLOBBER_PREFIX, fs: deps.fs, now: deps.now },
+        );
+        if (created.created) {
+          return {
+            targetKey: key.targetKey,
+            planKey: key.planKey,
+            claimId,
+            runId: input.runId,
+            pullRequest,
+            acquiredAt,
+          };
+        }
+        const existing = await readImplementationClaim(
+          context,
+          paths.record,
+          key.targetKey,
+          key.planKey,
+        );
+        if (existing.state === 'missing') continue;
+        if (existing.state === 'invalid') {
+          return new StateOutcome('CLAIMED', {
+            targetKey: key.targetKey,
+            planKey: key.planKey,
+            state: 'invalid',
+            reason: existing.reason,
+          });
+        }
+        return new StateOutcome(
+          'CLAIMED',
+          await publicImplementationClaim(context, existing.claim, nowMs(deps), host, deps),
+        );
+      }
+      fail('WRITE_FAILED', `the claim ${key.path} changed during acquisition; retry`);
+    },
+    IMPLEMENTATION_LABEL,
+  );
+}
+
+// Releases the implementation claim whose `claimId` matches. `input` is `{cwd, target, planPath,
+// claimId}`. Returns `{targetKey, planKey, released: true}`, `{..., released: false, reason:
+// 'missing'}` or the `NOT_OWNER` outcome (`invalid`, `token-mismatch`, `changed`).
+export async function implementationClaimRelease(input, deps = {}) {
+  requireObject(input, 'input');
+  requireClosedKeys(input, ['cwd', 'target', 'planPath', 'claimId'], 'input');
+  const context = makeContext(deps);
+  const key = implementationClaimKey(input);
+  const claimId = requireClaimId(input.claimId);
+  await resolve(context, input.cwd);
+  const paths = implementationPaths(context.cwd, key.targetKey, key.planKey);
+  const names = { targetKey: key.targetKey, planKey: key.planKey };
+  if (!(await assertDirectoryChain(context.cwd, paths.targetDirectory, { allowMissing: true }))) {
+    return { ...names, released: false, reason: 'missing' };
+  }
+  return withClaimGuard(
+    context,
+    paths.targetDirectory,
+    key.planKey,
+    deps,
+    async () => {
+      const loaded = await readImplementationClaim(
+        context,
+        paths.record,
+        key.targetKey,
+        key.planKey,
+      );
+      if (loaded.state === 'missing') return { ...names, released: false, reason: 'missing' };
+      if (loaded.state === 'invalid') {
+        return new StateOutcome('NOT_OWNER', { ...names, reason: 'invalid' });
+      }
+      if (loaded.claim.claimId !== claimId) {
+        return new StateOutcome('NOT_OWNER', { ...names, reason: 'token-mismatch' });
+      }
+      await guardTarget(context, paths.record);
+      await assertDirectoryChain(context.cwd, paths.targetDirectory);
+      if (!(await unchanged(context, paths.record, loaded.read))) {
+        return new StateOutcome('NOT_OWNER', { ...names, reason: 'changed' });
+      }
+      await unlinkClaim(context, paths.record);
+      return { ...names, released: true };
+    },
+    IMPLEMENTATION_LABEL,
+  );
+}
+
+// `planning-claim list` with `family: "implementation"`: reads only and never returns a `claimId`.
+async function implementationClaimList(context, input, deps) {
+  const only = input.target === undefined ? undefined : implementationTarget(input.target);
+  await resolve(context, input.cwd);
+  const paths = implementationPaths(context.cwd);
+  const now = nowMs(deps);
+  const host = localHost(deps);
+  const result = {
+    family: 'implementation',
+    directory: `${RUNTIME_STATE_DIR}/${IMPLEMENTATION_CLAIM_DIRECTORY}`,
+    hostname: host,
+    claims: [],
+    unexpected: [],
+    truncated: false,
+  };
+  if (!(await assertDirectoryChain(context.cwd, paths.directory, { allowMissing: true }))) {
+    return result;
+  }
+  const onlyKey = only === undefined ? undefined : targetKeyFor(only.kind, only.canonical);
+  const full = () => result.claims.length + result.unexpected.length >= MAX_REPORTED_ENTRIES;
+  const unexpected = (name) =>
+    result.unexpected.push({ fileNameSha256: createHash('sha256').update(name).digest('hex') });
+  for (const targetKey of await listDirectory(context, paths.directory)) {
+    if (onlyKey !== undefined && targetKey !== onlyKey) continue;
+    if (full()) {
+      result.truncated = true;
+      break;
+    }
+    const targetDirectory = path.join(paths.directory, targetKey);
+    let isDirectory = false;
+    try {
+      const info = await context.fs.lstat(targetDirectory);
+      isDirectory = info.isDirectory() && !info.isSymbolicLink();
+    } catch {
+      continue;
+    }
+    if (!IMPLEMENTATION_TARGET_KEY_PATTERN.test(targetKey) || !isDirectory) {
+      unexpected(targetKey);
+      continue;
+    }
+    for (const name of await listDirectory(context, targetDirectory)) {
+      if (IMPLEMENTATION_TEMPORARY_PATTERN.test(name) || IMPLEMENTATION_GUARD_PATTERN.test(name)) {
+        continue;
+      }
+      if (full()) {
+        result.truncated = true;
+        break;
+      }
+      const match = IMPLEMENTATION_FILE_PATTERN.exec(name);
+      if (!match || !PLAN_KEY_PATTERN.test(match[1])) {
+        unexpected(`${targetKey}/${name}`);
+        continue;
+      }
+      const planKey = match[1];
+      const loaded = await readImplementationClaim(
+        context,
+        path.join(targetDirectory, name),
+        targetKey,
+        planKey,
+      );
+      if (loaded.state === 'missing') continue;
+      result.claims.push(
+        loaded.state === 'valid'
+          ? await publicImplementationClaim(context, loaded.claim, now, host, deps)
+          : { targetKey, planKey, state: 'invalid', reason: loaded.reason },
+      );
+    }
+    if (result.truncated) break;
+  }
+  return result;
+}
+
+function requireImplementationPruneItem(item, index) {
+  const label = `claims[${index}]`;
+  requireObject(item, label);
+  requireClosedKeys(item, ['targetKey', 'planKey', 'acquiredAt', 'proof', 'confirmStale'], label);
+  if (
+    typeof item.targetKey !== 'string' ||
+    !IMPLEMENTATION_TARGET_KEY_PATTERN.test(item.targetKey)
+  ) {
+    fail(
+      'INVALID_INPUT',
+      `${label}.targetKey must match ${IMPLEMENTATION_TARGET_KEY_PATTERN.source}`,
+    );
+  }
+  if (typeof item.planKey !== 'string' || !PLAN_KEY_PATTERN.test(item.planKey)) {
+    fail('INVALID_INPUT', `${label}.planKey must match ${PLAN_KEY_PATTERN.source}`);
+  }
+  if (!isoTime(item.acquiredAt)) {
+    fail('INVALID_INPUT', `${label}.acquiredAt must be the acquiredAt that list reported`);
+  }
+  if (item.confirmStale !== undefined && item.confirmStale !== true) {
+    fail('INVALID_INPUT', `${label}.confirmStale may only be true`);
+  }
+  const hasProof = item.proof !== undefined;
+  if (hasProof === (item.confirmStale === true)) {
+    fail('INVALID_INPUT', `${label} needs exactly one of proof and confirmStale`);
+  }
+  if (hasProof && !IMPLEMENTATION_PRUNE_PROOFS.includes(item.proof)) {
+    fail(
+      'INVALID_INPUT',
+      `${label}.proof must be one of ${IMPLEMENTATION_PRUNE_PROOFS.join(', ')}`,
+    );
+  }
+  return item;
+}
+
+// `planning-claim prune` with `family: "implementation"`: removes a claim only under its verified
+// proof, or `confirmStale` while the holder is proven gone, and only while it is still the record
+// the caller observed.
+async function implementationClaimPrune(context, input, deps) {
+  const items = input.claims;
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_PRUNE_CLAIMS) {
+    fail('INVALID_INPUT', `claims must hold 1 to ${MAX_PRUNE_CLAIMS} claims`);
+  }
+  items.forEach(requireImplementationPruneItem);
+  const ids = items.map((item) => `${item.targetKey}/${item.planKey}`);
+  if (new Set(ids).size !== ids.length) fail('INVALID_INPUT', 'claims must be unique');
+  await resolve(context, input.cwd);
+  const host = localHost(deps);
+  const names = (item) => ({ targetKey: item.targetKey, planKey: item.planKey });
+  if (
+    !(await assertDirectoryChain(context.cwd, implementationPaths(context.cwd).directory, {
+      allowMissing: true,
+    }))
+  ) {
+    return {
+      family: 'implementation',
+      items: items.map((item) => ({ ...names(item), result: 'missing' })),
+    };
+  }
+  const present = [];
+  for (const item of items) {
+    const paths = implementationPaths(context.cwd, item.targetKey, item.planKey);
+    if (await assertDirectoryChain(context.cwd, paths.targetDirectory, { allowMissing: true })) {
+      present.push(paths.record);
+    }
+  }
+  await guardTargets(context, present);
+  const results = [];
+  for (const item of items) {
+    results.push({ ...names(item), ...(await pruneImplementationOne(context, item, host, deps)) });
+  }
+  return { family: 'implementation', items: results };
+}
+
+async function pruneImplementationOne(context, item, host, deps) {
+  const paths = implementationPaths(context.cwd, item.targetKey, item.planKey);
+  if (!(await assertDirectoryChain(context.cwd, paths.targetDirectory, { allowMissing: true }))) {
+    return { result: 'missing' };
+  }
+  return withClaimGuard(
+    context,
+    paths.targetDirectory,
+    item.planKey,
+    deps,
+    async () => {
+      const loaded = await readImplementationClaim(
+        context,
+        paths.record,
+        item.targetKey,
+        item.planKey,
+      );
+      if (loaded.state === 'missing') return { result: 'missing' };
+      if (loaded.state === 'invalid') {
+        return {
+          result: ['not-regular', 'oversized'].includes(loaded.reason) ? 'not-regular' : 'invalid',
+          reason: loaded.reason,
+        };
+      }
+      const { claim, read } = loaded;
+      if (claim.acquiredAt !== item.acquiredAt) return { result: 'changed' };
+      if (item.confirmStale === true) {
+        const liveness = claimLiveness(claim, host, deps);
+        const ledger = await runLedgerState(context, claim.runId);
+        if (!holderGone(claim, liveness, ledger, nowMs(deps))) {
+          return { result: 'not-stale', reason: `process-${liveness}-ledger-${ledger}` };
+        }
+      } else {
+        const refusal = await proofRefusal(context, claim, item.proof, host, deps);
+        if (refusal !== null) return { result: 'proof-refused', reason: refusal };
+      }
+      await assertDirectoryChain(context.cwd, paths.targetDirectory);
+      if (!(await unchanged(context, paths.record, read))) return { result: 'changed' };
+      await unlinkClaim(context, paths.record);
+      return {
+        result: 'removed',
+        ...(item.proof === undefined ? { confirmStale: true } : { proof: item.proof }),
+      };
+    },
+    IMPLEMENTATION_LABEL,
+  );
+}
+
+// Reads the implementation claim of one plan, `claimId` included, for helper-internal callers (the
+// autopilot core); never expose its result through CLI output. `input` is `{cwd, target,
+// planPath}`. Returns `{targetKey, planKey, state: 'missing' | 'invalid' | 'valid', reason?,
+// claim?}`.
+export async function readImplementationClaimRecord(input, deps = {}) {
+  requireObject(input, 'input');
+  requireClosedKeys(input, ['cwd', 'target', 'planPath'], 'input');
+  const context = makeContext(deps);
+  const key = implementationClaimKey(input);
+  await resolve(context, input.cwd);
+  const paths = implementationPaths(context.cwd, key.targetKey, key.planKey);
+  const names = { targetKey: key.targetKey, planKey: key.planKey };
+  if (!(await assertDirectoryChain(context.cwd, paths.targetDirectory, { allowMissing: true }))) {
+    return { ...names, state: 'missing' };
+  }
+  const loaded = await readImplementationClaim(context, paths.record, key.targetKey, key.planKey);
   if (loaded.state === 'valid') return { ...names, state: 'valid', claim: loaded.claim };
   if (loaded.state === 'invalid') return { ...names, state: 'invalid', reason: loaded.reason };
   return { ...names, state: 'missing' };

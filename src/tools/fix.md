@@ -505,6 +505,7 @@ when: a commit message or Conventional Commit title is written
 - give the user a short status update after each phase
 - fix errors before continuing
 - keep changes minimal
+- a new transfer of data to a third party is never part of a fix: stop before it, under scored decision mode with a `material-change` blocker
 - every implementation pass after a packet's initial Phase 3 attempt – Phase 4 incorporation and correction, retry – is Quality-only through the routed Quality implementer
 
 ```lazy-include

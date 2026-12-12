@@ -1,7 +1,7 @@
 ---
-description: "Migrates and cleans up legacy runtime remnants and inventories every linked Git worktree in the current project. After dry-run and explicit confirmation, it may remove only clean, registered, unlocked Effective Flow-created worktrees whose receipt and persisted lifecycle prove cleanup readiness, plus stopped merge-gate worktrees proven to hold no unpushed commits, the files of schema-invalid lifecycle records whose worktree is already gone, merge-gate presence markers whose run's wisdom file is gone, and merge-gate report records under the same proof, closed autopilot run ledgers whose pull request is merged, closed or absent, planning claims or Issue Buddy pass records proven orphaned or confirmed stale with trusted issue text no pass record lists, open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed, orphaned pilot gate observations it removes through the pilot helper once stale and named by no wisdom file, finished triage reports, pull-request wake results named by no wisdom file, and kept issue-planning worktrees once their preserved plan has been moved or discarded or, under a helper proof, is superseded by its Implemented archive copy on the base branch, which cleanup then discards; it never forces removal or prunes worktrees, and deletes a branch only by Git's own rules or a compare-and-delete under a helper proof: a base-validation or issue-planning branch still at its creation commit, or a local delivery branch whose content, squash merges included, is proven to be in the base branch. Every run ends with an individual reason and safe next step for each remaining linked worktree. Migration cleanup remains git-aware, confirmation-gated, idempotent, and without backup or auto-commit."
+description: "Migrates and cleans up legacy runtime remnants and inventories every linked Git worktree in the current project. After dry-run and explicit confirmation, it may remove only clean, registered, unlocked Effective Flow-created worktrees whose receipt and persisted lifecycle prove cleanup readiness, plus stopped merge-gate worktrees proven to hold no unpushed commits, the files of schema-invalid lifecycle records whose worktree is already gone, merge-gate presence markers whose run's wisdom file is gone, and merge-gate report records under the same proof, closed autopilot run ledgers whose pull request is merged, closed or absent, planning claims, autopilot implementation claims or Issue Buddy pass records proven orphaned or confirmed stale with trusted issue text no pass record lists, open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed, orphaned pilot gate observations it removes through the pilot helper once stale and named by no wisdom file, finished triage reports, pull-request wake results named by no wisdom file, and kept issue-planning worktrees once their preserved plan has been moved or discarded or, under a helper proof, is superseded by its Implemented archive copy on the base branch, which cleanup then discards; it never forces removal or prunes worktrees, and deletes a branch only by Git's own rules or a compare-and-delete under a helper proof: a base-validation or issue-planning branch still at its creation commit, or a local delivery branch whose content, squash merges included, is proven to be in the base branch. Every run ends with an individual reason and safe next step for each remaining linked worktree. Migration cleanup remains git-aware, confirmation-gated, idempotent, and without backup or auto-commit."
 catalogHint: "Cleans migration remnants and safely reports or removes verified Effective Flow worktrees, stopped merge-gate ones and schema-invalid records included, plus finished merge-gate presence markers and report records, autopilot ledgers, orphaned planning claims, pilot reservations and pilot gate observations."
-contextBudget: 1123
+contextBudget: 1140
 ---
 
 # Effective Flow Cleanup
@@ -177,7 +177,10 @@ record lists are a fifth class. A killed run leaves them behind and blocks only 
 Cleanup never judges orphanhood itself: a claim or pass record is released only under an orphan
 proof its helper verifies again, or after its staleness (older than 2 h) is explicitly confirmed;
 age alone never decides, so a long live run that is stale but `alive` keeps its claim unless
-confirmed. A legacy `.effective-flow/issue-buddy/pass.lock` is reported for operator inspection,
+confirmed. Implementation claims (`.effective-flow/implementation-claims/<TARGET_KEY>/<PLAN_KEY>.json`),
+one per plan an autopilot run implements, belong to this class too; implementation runs often
+outlast two hours, so age proves nothing there and staleness is confirmable only for a holder whose
+process is dead or whose ledger is closed. A legacy `.effective-flow/issue-buddy/pass.lock` is reported for operator inspection,
 never removed. A kept `issue-planning` worktree (`aborted`, reason `plan-preserved`) holds a plan
 Issue Buddy preserved: it is retained, dirty, while that plan is present, and becomes an ordinary
 `worktree:` candidate once the user has moved or discarded the plan. While the plan is there, the
@@ -286,6 +289,10 @@ when: `cleanup plan` returns a `worktree:` item with `proof: "preserved-plan-sup
    (an `autopilot` holder whose ledger is closed or gone) or `process-dead` (`liveness: dead`, by
    pid and start time, on this host). A `stale: true` claim without a proof is a candidate only for
    explicit stale confirmation. Every other claim, and a `state: "invalid"` one, is kept with its reason.
+   Repeat the call with `"family":"implementation"` for implementation claims (`planKey`, `planPath`,
+   `pullRequest`): `run-ledger-closed` (`holderLedger: closed`) and `process-dead` are proofs, and
+   a claim with `confirmStale: true` but no proof is a candidate only for explicit stale
+   confirmation; a live holder with an open ledger is kept.
    **Pass records:** call
    `node <skill-root>/scripts/issue-buddy.mjs pass-list <<< '{"cwd":"<RUNTIME_STATE_ROOT>"}'`.
    A valid pass with `liveness: dead` is a candidate with proof `process-dead`; one with
@@ -336,7 +343,8 @@ when: `cleanup plan` returns a `worktree:` item with `proof: "preserved-plan-sup
    worktree counts (removal candidate, retained, recordless or not reliably checkable), stale
    diff baselines by run ID, presence markers by session ID and PR, autopilot ledgers by run
    ID, outcome and pull request, planning claims and pass records by issue, holder, age, `stale`
-   and `liveness`, unclaimed trusted text by issue, pilot reservations by workflow, age,
+   and `liveness`, implementation claims by plan path, holder, age, `liveness` and
+   `holderLedger`, unclaimed trusted text by issue, pilot reservations by workflow, age,
    `liveness` and `stale`, pilot gate observations by mode, age, referenced state and eligibility,
    triage reports by run ID, finished or `run-in-progress`, and proven and
    retained branches. Never end
@@ -419,7 +427,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
 7. List retained and recordless worktrees separately with their concrete reason. They are not
    offered for confirmation. List presence-marker candidates by session ID, PR and age; kept
    markers are not offered. List autopilot ledgers as `cleanup-autopilot-ledgers` defines. List
-   planning-claim and pass-record candidates with their issue, workflow, holder id, age, `stale`,
+   planning-claim, implementation-claim and pass-record candidates with their issue or plan path, workflow, holder id, age, `stale`,
    `liveness` and proof or "stale, needs confirmation"; kept ones with their reason; unclaimed
    trusted text by issue and path. List pilot reservations as `cleanup-pilot-reservations` defines, gate observations included.
    List triage reports as `cleanup-triage-reports` defines.
@@ -527,9 +535,9 @@ options:
 ```
 
 ```ask
-when: a planning claim or Issue Buddy pass record is listed as a removal candidate; ask once per item
+when: a planning claim, implementation claim or Issue Buddy pass record is listed as a removal candidate; ask once per item
 header: Claim
-question: Release <item: the claim of issue <issue> held by <workflow> <holder id>, or the pass record <passId>>, age <age>, liveness <liveness>, under <proof, or confirmed staleness>?
+question: Release <item: the claim of issue <issue> or plan <planPath> held by <workflow> <holder id>, or the pass record <passId>>, age <age>, liveness <liveness>, under <proof, or confirmed staleness>?
 options:
   - label: Release
     description: Check this item again and remove it only while its proof or staleness still holds
@@ -586,7 +594,9 @@ Execute per class:
   with `"confirmStale":true` in place of `proof` for a confirmed stale claim. The helper re-verifies
   each proof and the record's identity before unlinking (`removed`); `missing`, `not-regular`,
   `invalid`, `changed`, `not-stale` and `proof-refused` claims stay (`run-ledger-closed` is refused
-  `ledger-absent-in-grace` within 60 s of the claim). Last, send the issues "Trusted text" confirmed in one call
+  `ledger-absent-in-grace` within 60 s of the claim). Prune confirmed implementation claims the same
+  way with `"family":"implementation"` and `planKey` in place of `issueKey`; `confirmStale` is
+  refused `not-stale` while the holder lives with an open ledger. Last, send the issues "Trusted text" confirmed in one call
   `node <skill-root>/scripts/issue-buddy.mjs trusted-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","issues":[<N>]}'`;
   `claimed`, `missing`, `not-regular` and `unverifiable` files stay.
 - **Pilot reservations:** ask and abandon as `cleanup-pilot-reservations` defines, gate
