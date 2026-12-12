@@ -642,7 +642,9 @@ as `INVALID_INPUT` with `details.field` `argumentBaseBranch`, naming `details.ar
 `details.plan`; equal values resolve. A local-arm outcome (`resolved`, `resolved-substituted`) for
 the argument stops the caller, since the argument always names an `origin` branch. `deliver` records
 the argument and the resolved ref as the optional ledger keys `baseArgument` and `baseRef`, so a
-resume can compare and hand them over. Plan publication,
+resume can compare and hand them over: a later `deliver` run whose Base branch argument conflicts
+with the recorded `baseArgument`, or that carries one when none was recorded, leaves that record out
+of the resume offer, and a resume compares again before adoption. Plan publication,
 autopilot, build and delegated delivery carry the resolved start ref and pull-request target
 together, so the delivery branch starts from the integration branch and its pull request targets
 it. Issue buddy resolves no plan value: it refuses to publish a plan whose header names another

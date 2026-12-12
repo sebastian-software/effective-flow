@@ -125,7 +125,8 @@ counts, and a record that another run still holds is reported and left alone.
   the source checkout still holds the confirmed selection, the worktree holds exactly the changes the
   earlier run left (no file hidden by skip-worktree or assume-unchanged differs from the index and
   `HEAD`, and no ignored file stands where a delivery file belongs), and the current visibility is
-  not weaker than the original one. Resume continues
+  not weaker than the original one. A delivery whose recorded base conflicts with this call's
+  [Base branch line](#naming-the-base-branch) does not qualify. Resume continues
   the same branch and worktree with the original selection and does not ask you to confirm it again.
   An unanswered question or a non-interactive run starts a new delivery and keeps the record.
 - **What a resume skips and reruns.** It skips the upstream check and fast-forward, the selection and
@@ -147,7 +148,9 @@ counts, and a record that another run still holds is reported and left alone.
   is changed, and a later run from a supported context resumes it the same way.
 - **Release.** A candidate that cannot be resumed, for example because the visibility is weaker or
   its branch history no longer matches the recorded progress, is listed with the way it can be
-  released and, with recorded progress, the exact paths a release discards. A separate **Release**
+  released and, with recorded progress, the exact paths a release discards. A delivery left out for
+  a Base branch conflict is only reported, not offered for release, so a later call without the line
+  or with the matching one can still resume it. A separate **Release**
   question (**Release all listed**, **Select individually** or **Keep all**) asks for explicit
   confirmation; nothing is released otherwise. Releasing a record with recorded progress discards its
   remaining changes from the worktree only when they provably equal what is still in your checkout,
@@ -215,8 +218,9 @@ remote. The run stops before any branch, worktree, commit, push or forge write w
 `origin` remote, or when the branch is missing on the remote; it never falls back to the configured
 base. The [committed-range route](#publishing-commits-you-already-made) honors the line the same
 way and hands `pr` the resolved base. A [resumed delivery](#resuming-or-releasing-a-failed-delivery)
-records the argument: a resume whose message carries a different line, or a line when the failed
-run had none, stops naming both values, and a resume without a line keeps the recorded base. The
+records the argument: when a later call carries a different line, or a line when the failed run had
+none, that delivery is reported with both values and not offered for resume or release; it stays
+retained, and a call without a line keeps the recorded base. The
 report adds `Base: <branch> (from the Base branch argument)`.
 
 #### Local merge completion
