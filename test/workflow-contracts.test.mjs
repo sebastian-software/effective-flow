@@ -30523,7 +30523,7 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
   assert.notEqual(stopAt, -1, 'the T3 section must carry the "No-wake stop" paragraph');
   assert.ok(raw.indexOf('**Bot order**') < stopAt, 'the "No-wake stop" follows "Bot order"');
   assert.ok(stopAt < raw.indexOf('**Suspend.**'), 'the "No-wake stop" precedes "Suspend"');
-  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Suspend.**'));
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**No-wake switch.**'));
   assert.match(stop, /Before any suspension, first or resumed/, 'applies to every suspension');
   assert.match(
     stop,
@@ -30638,7 +30638,7 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
 // that aggregate is absent; without that policy evidence, the conservative fallback remains.
 test('host-pr-watch T3 permits a checks suspension for a missing required aggregate behind optional pending shards', () => {
   const raw = hostPrWatchT3Section();
-  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Suspend.**'));
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**No-wake switch.**'));
 
   assert.match(stop, /For case \(a\) only, read `pr-required-policy-read`/);
   for (const field of ['number', 'headSha', 'baseRef']) assert.ok(stop.includes('`' + field + '`'));
@@ -34867,7 +34867,7 @@ test('host-pr-watch probe placement fixes the wait transport once, and delegated
 // under `host-watch`, while Bounds and the round rules hold under both transports.
 test('host-pr-watch scopes the No-wake stop, the requiredness rules and the iterate wake gate to host-watch, and Bounds to both transports', () => {
   const text = hostPrWatchSource();
-  const stop = prose(boundedSlice(text, '**No-wake stop.**', '**Suspend.**'));
+  const stop = prose(boundedSlice(text, '**No-wake stop.**', '**No-wake switch.**'));
   assert.match(stop, /^No-wake stop\. It applies under `host-watch` only\./);
   assert.ok(
     stop.indexOf('`host-watch` only') < stop.indexOf('`pr-required-policy-read`'),
@@ -34903,15 +34903,120 @@ test('host-pr-watch scopes the No-wake stop, the requiredness rules and the iter
   assert.match(iterateWait, /Under `background-wake`, always re-suspend/);
 });
 
-// Invariant: a background wake is race-free and fail-closed: the suspending run snapshots after
-// its own fresh read and returns `Wake baseline:`, which Accept requires exactly under
-// `Wait transport: background-wake`; the timeout follows the wait kind; an untracked-check-only
+// Invariant: where the "No-wake stop" would end a host-watch run, an owning caller's dispatch
+// (`Wait transport: host-watch`) or a top-level inline run suspends instead on a background wake:
+// the wait record names `background-wake` while the run's transport stays `host-watch`, the
+// return carries `Wait reason: no-wake-switch` and `Wake baseline:`, the caller accepts that
+// reason only from a host-watch dispatch and starts the wake with the watch left on, a host-watch
+// wake during the unconsumed switched wait re-dispatches nothing, and a dispatch without the line
+// or a failed snapshot keeps the unchanged stop. Bounds hold under both transports.
+test('host-pr-watch No-wake switch suspends on a background wake for an owning host-watch caller and keeps the stop otherwise', () => {
+  const text = hostPrWatchSource();
+  const t3 = prose(hostPrWatchT3Section());
+  assert.match(
+    t3,
+    /Its sole `pr-wake-wait` call is the nonblocking `snapshotOnly: true` read, under `background-wake` and, where the "No-wake switch" can apply, wherever a no-wake case is possible/,
+  );
+  assert.match(t3, /Like every snapshot it never follows the deciding read/);
+
+  const raw = hostPrWatchT3Section();
+  const stopAt = raw.indexOf('**No-wake stop.**');
+  const overrideAt = raw.indexOf('For case (a) only, read `pr-required-policy-read`');
+  const switchAt = raw.indexOf('**No-wake switch.**');
+  const suspendAt = raw.indexOf('**Suspend.**');
+  assert.ok(
+    stopAt < overrideAt && overrideAt < switchAt && switchAt < suspendAt,
+    'the "No-wake switch" follows the case (a) policy override and precedes "Suspend"',
+  );
+  const sw = prose(boundedSlice(raw, '**No-wake switch.**', '**Suspend.**'));
+  assert.match(sw, /Where the "No-wake stop" would still apply after that policy read/);
+  assert.match(
+    sw,
+    /a dispatch with `Wait transport: host-watch`, or a top-level inline run, suspends instead per "Suspend" with transport `background-wake` in that wait's record/,
+  );
+  assert.match(
+    sw,
+    /returns, for either kind, `Wait reason: no-wake-switch` and `Wake baseline: <fingerprint>`/,
+  );
+  assert.match(
+    sw,
+    /The run's transport, its watch and its `Wait transport:` line stay `host-watch`/,
+  );
+  assert.match(sw, /A dispatch without that line, or a failed snapshot, keeps the "No-wake stop"/);
+
+  const background = prose(boundedSlice(text, '**Background wake.**', '**Unwatch.**'));
+  assert.match(background, /Under `background-wake`, and for a switched wait/);
+  const unwatch = prose(boundedSlice(text, '**Unwatch.**', '\n\n'));
+  assert.match(
+    unwatch,
+    /A switched wait's wake task stops the same way, while the watch stays on until the run's own unwatch/,
+  );
+  const suspend = prose(boundedSlice(raw, '**Suspend.**', '\n\n'));
+  assert.match(
+    suspend,
+    /`background-wake` for a switched wait, which every "under `background-wake`" rule of this paragraph and "Resume" reads/,
+  );
+  assert.match(background, /a failed snapshot call suspends nothing/);
+
+  const accept = prose(boundedSlice(text, '**Accept**', '**Watch.**'));
+  assert.match(
+    accept,
+    /exactly when the dispatch carried `Wait transport: background-wake`, or carried `host-watch` and the return names `Wait reason: no-wake-switch`/,
+  );
+  assert.match(
+    accept,
+    /for either kind, `no-wake-switch` only from a dispatch with `Wait transport: host-watch`/,
+  );
+  assert.match(
+    accept,
+    /the "No-wake stop" ends the run before one where no "No-wake switch" applies/,
+  );
+
+  const watch = prose(boundedSlice(text, '**Watch.**', '**Wakes and requests.**'));
+  assert.match(
+    watch,
+    /Under `host-watch`, except for an accepted `no-wake-switch`, a suspension calls nothing, because the probe's watch stays on/,
+  );
+  assert.match(
+    watch,
+    /for an accepted `no-wake-switch` with the watch left on, start the wake per "Background wake" from the returned `Wake baseline:`/,
+  );
+
+  const wakes = prose(boundedSlice(text, '**Wakes and requests.**', '**Re-dispatch**'));
+  assert.match(
+    wakes,
+    /While a switched wait is unconsumed, a host-watch wake re-dispatches nothing and counts toward no cap/,
+  );
+  const inline = prose(boundedSlice(text, '**Inline run.**', '### iterate: top-level wait'));
+  assert.match(inline, /where the "No-wake switch" can apply/);
+
+  const bounds = prose(boundedSlice(text, '**Bounds.**', '**Report-and-stop, run side.**'));
+  assert.match(bounds, /These bounds and the round rules hold under both transports/);
+
+  const mergeGate = prose(source(MERGE_GATE_PATH));
+  assert.match(
+    mergeGate,
+    /`SUSPENDED host-pr-watch`, only under `Host: t3-code`[^.]*under `Wait transport: background-wake` or with `Wait reason: no-wake-switch` a `Wake baseline:` line/,
+  );
+  const delegated = prose(
+    boundedSlice(mergeGateDelegatedRun(repositoryRoot), '1. **Input lines.**', '\n2. **Roots.**'),
+  );
+  assert.match(
+    delegated,
+    /`Wait transport: host-watch` marks an owning caller and alone permits the "No-wake switch" of `host-pr-watch`/,
+  );
+});
+
+// Invariant: a background wake is race-free and fail-closed: the snapshot precedes the deciding fresh read and the run returns `Wake baseline:`, which Accept
+// requires exactly under `Wait transport: background-wake` or with a `no-wake-switch` return from a
+// `host-watch` dispatch; the timeout follows the wait kind; an untracked-check-only
 // wake is neutral while tracked progress still resets the count; a non-matching completion is
 // ignored; the result file is consumed only through `pr-wake-result`, never read or deleted in
 // prose, and a missing or unparseable one takes report-and-stop; and every ending other
 // than a suspension stops the running wake task. The wait id and result path enter the wait record
 // before the command starts, so cleanup never prunes a live result; the command runs under the
-// host's maximum background timeout, above the helper's; a failed snapshot stops naming its code;
+// host's maximum background timeout, above the helper's; under `background-wake` a failed snapshot
+// stops naming its code, under `host-watch` it only rules out the "No-wake switch";
 // the merge-gate record keeps every check's status and conclusion, the evidence the neutral rule
 // compares; and a timeout wake is never neutral, so the unchanged-wake cap still ends the wait.
 test('host-pr-watch background-wake requires a Wake baseline, times out per kind, stays neutral only for untracked checks and fails closed', () => {
@@ -34937,7 +35042,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   );
   assert.match(
     background,
-    /A failed snapshot call suspends nothing: it takes the tool's report-and-stop path, for `merge-gate` "Report-and-stop, run side", naming the error code/,
+    /Under the `background-wake` transport, a failed snapshot call suspends nothing: it takes the tool's report-and-stop path, for `merge-gate` "Report-and-stop, run side", naming the error code; under `host-watch` it only rules out the switch/,
   );
   assert.match(background, /never parse the command's output/);
   assert.match(
@@ -34975,7 +35080,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   const accept = prose(boundedSlice(text, '**Accept**', '**Watch.**'));
   assert.match(
     accept,
-    /exactly when the dispatch carried `Wait transport: background-wake`, a well-formed `Wake baseline:` line/,
+    /a well-formed `Wake baseline:` line exactly when the dispatch carried `Wait transport: background-wake`/,
   );
   const watch = prose(boundedSlice(text, '**Watch.**', '**Wakes and requests.**'));
   assert.match(

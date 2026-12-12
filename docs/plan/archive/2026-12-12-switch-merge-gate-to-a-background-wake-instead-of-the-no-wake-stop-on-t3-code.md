@@ -1,6 +1,6 @@
 # Switch merge-gate to a background wake instead of the no-wake stop on T3 Code
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #991
@@ -208,3 +208,65 @@ The internal review found the following. A scoped re-review followed the plannin
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Issue #991. On T3 Code, a `merge-gate` run under `host-watch` that would take the "No-wake stop" because everything pending is non-required now suspends that one wait over a background wake when it has an owning caller. Callers that are themselves delegated keep the stop.
+
+**Architecture decisions:**
+
+- The **no-wake switch** is decided per wait. A dispatch with `Wait transport: host-watch`, or a top-level inline run, suspends with transport `background-wake` in that wait's record and returns `Wait reason: no-wake-switch` plus `Wake baseline:`. The run's transport, its watch and its `Wait transport:` line stay `host-watch`.
+- `Wait transport: host-watch` on a dispatch is the marker of an owning caller and the only permission for the switch.
+- Under `host-watch`, a failed snapshot only rules out the switch. The no-wake case then takes the unchanged stop and names the error code.
+- While a switched wait is unconsumed, host-watch wakes re-dispatch nothing and count toward no cap. The wake task stops per "Unwatch", and the watch stays on.
+- Condition 11, the missing-required override, merge eligibility, review and bot order, `mergeGate.maxRounds` and the unchanged-wake cap are unchanged.
+
+**Affected files:**
+
+- Shared fragments: `src/shared/host-pr-watch.md`, `src/shared/merge-gate-delegated-run.md`.
+- Tools: `src/tools/merge-gate.md` (return entry; `contextBudget` stays 1055, built 1053).
+- Tests: `test/workflow-contracts.test.mjs` (one new contract test, three slices shortened, adjusted regexes and invariant comment).
+- Docs: `docs/adr/t3-background-pr-wake.md`, `docs/developer-guide/t3-acceptance-runs.md`, `docs/user-guide/tools-deliver.md`.
+
+**Implementation details:**
+
+- No deviation from the plan's file list. `src/shared/merge-gate-configured-reviewer.md` needed no change.
+- The user guide's closing sentence on T3 waits also stopped claiming that a rejected watch reports and stops. That wording predates this change and contradicted the `background-wake` transport.
+
+**Test results:**
+
+- Phase 5 full-suite point, CI order:
+  - `pnpm agent:check`: passed.
+  - `pnpm test` (top-level background gate): 8545 tests, 8444 pass, 3 fail, 98 skipped. All three failures were classified as load and timing flakes unrelated to the change, and each passed on a targeted rerun: two portable host-driver Python tests (`test_real_unknown_start_blocks_next_batch_without_refunding_admission`, `test_changed_prior_seal_or_future_batch_artifact_stops_next_batch`) and `protected-validation-operator` "materialization bounds a hanging commit-tree". Base CI on `develop` passed.
+  - `node build.mjs`: passed (`merge-gate` 1053/1055).
+  - `pnpm test:distribution`: passed.
+- `pnpm eval merge-gate|iterate|build-context verify`: no integrity blockers. Evidence debt as expected: edited sources make `merge-gate` and `iterate` scenarios stale or absent, and `build-context` has no archived runs.
+- Review corrections after Phase 5 were verified targeted, with no second full run: `pnpm test:workflow-contracts` over the three `src/` paths 1950 pass, 0 fail; `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution` passed.
+
+**Pending post-merge criteria:** a T3 acceptance run on T3 Code with an accepted watch, in its own announced, linked top-level thread: one `merge-gate` run with only a non-required check pending switches that wait to a background wake and merges in the same thread without a second command.
+
+## Review findings
+
+**Date:** 2026-12-12
+**Reviewer:** effective-flow-nodejs-reviewer (one review pass and one scoped re-check)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     9 |
+| Open / Not implemented |     0 |
+
+| ID  | Severity  | Finding                                                                                                   | Status |
+| --- | --------- | --------------------------------------------------------------------------------------------------------- | ------ |
+| F1  | Important | "Watch": the `host-watch` paragraph ("calls nothing", "no time bound") also matched an accepted switch.   | Fixed  |
+| F2  | Important | "Accept": "exactly when … `background-wake`" contradicted the baseline a `no-wake-switch` return carries. | Fixed  |
+| F3  | Note      | Stale invariant comment on the background-wake contract test.                                             | Fixed  |
+| F4  | Note      | The new test did not assert the switched-wait clauses of "Suspend" and "Unwatch".                         | Fixed  |
+| F5  | Note      | "Wakes and requests" restated the wake-task stop that "Unwatch" owns.                                     | Fixed  |
+| F6  | Note      | Pre-existing: the user guide said a rejected watch reports and stops.                                     | Fixed  |
+| F7  | Note      | Re-check: the visible-line sentence of "Watch" still read as applying to a switched wait.                 | Fixed  |
+| F8  | Note      | Re-check: the user guide's "Only a delegated caller ends at once" omitted the failed-snapshot stop.       | Fixed  |
+| F9  | Note      | Re-check: the user guide's report-and-stop sentence omitted a wake that fails after starting.             | Fixed  |
+
+Below the confidence threshold, not acted on: a late host-watch wake for the same event can count once toward a fresh unchanged-wake cap after a switched wait resumes into a new round, and an early Phase 3 without a push re-suspends with an older snapshot. The second gap already exists under the `background-wake` transport.
