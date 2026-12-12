@@ -57,6 +57,11 @@ Without a Resume answer, continue step 1.1 as a new delivery from the completion
 
 ### Resume
 
+First compare the chosen record's `resume-check` `baseArgument` with this invocation's Base branch
+argument: a different value, or a line when the result carries no `baseArgument`, stops the run
+before the adoption, naming both values. A recorded `baseArgument` counts as the run's Base branch
+argument from here on, also when the invocation carries no line.
+
 Adopt the chosen record with one `worktree transition` (`adoption: "partial-diff-resume"`), its
 stored status as `from`, this run's `SESSION_ID`, its branch, `workflow` `deliver` and the current
 visibility. A result that is not `ok` stops the run: report the code, `proofs` and `unevaluated`.
@@ -100,9 +105,11 @@ From the `resume` result the run continues without asking for the selection agai
   9. Step 5 from group `resume.next` over `resume.remainingGroups` in order, with `ledger append`
      after each verified commit.
   10. Step 6, its committed-handoff evidence covering every group: the ledger's commits and this
-      run's. It hands off to `effective-flow pr` or to the local merge by `resume.completion`. A record
-      with every group committed commits nothing in step 5, and its local merge asks the base-moved
-      question again when it applies.
+      run's. It hands off to `effective-flow pr` or to the local merge by `resume.completion`; with
+      `resume.baseRef`, `pr` gets the recorded pair, `resume.baseRef` as the resolved base ref and
+      `resume.base.branch` as the resolved local base branch. A record with every group committed
+      commits nothing in step 5, and its local merge asks the base-moved question again when it
+      applies.
   11. Step 7, naming the resumed record.
 - **From the ledger:** the local merge's manifest through the `ledger` reference
   `deliver-local-merge` names, `resume.language` for both languages, `resume.base` for the base, and for

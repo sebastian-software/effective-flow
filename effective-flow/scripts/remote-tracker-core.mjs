@@ -354,7 +354,7 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'label-list': 'labelList',
   'label-create': 'labelCreate',
   'issue-read': 'issueRead',
-  'issue-state-wait': 'issueRead',
+  'issue-state-wait': 'issueStateWait',
   'issue-comments-read': 'issueCommentsRead',
   'issue-list': 'issueList',
   'issue-create': 'issueCreate',
@@ -2830,6 +2830,7 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
         repositoryForgeLanguageRead: true,
         issues: true,
         issueRead: true,
+        issueStateWait: true,
         issueCommentsRead: true,
         issueList: true,
         issueCreate: true,
@@ -3000,6 +3001,8 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       repositoryForgeLanguageRead: teaApiTransport,
       issues,
       issueRead: issues,
+      // A raw-API issue read on the same transport, so the wait sees `pull_request`.
+      issueStateWait: teaApiTransport,
       issueCommentsRead: issues && issueComments,
       issueList: issues,
       issueCreate,
@@ -3156,7 +3159,9 @@ function normalizeIssue(item, repository, metadata = {}) {
   // the entire result set rather than the pull requests in it. The sibling filters that drop pull
   // requests out of an issue listing are truthiness-based for the same reason.
   if (item.pull_request) {
-    fail('INVALID_PAYLOAD', 'provider returned a pull request where an issue was required');
+    fail('INVALID_PAYLOAD', 'provider returned a pull request where an issue was required', {
+      reason: 'pull-request',
+    });
   }
   return {
     number: requireNumber(item.number ?? item.index, 'provider issue number'),
@@ -9832,17 +9837,25 @@ async function executePrMergedPlanEvidence(input, repository, runner, probe) {
 // - GitHub with another base (GitHub links nothing there), and Forgejo: the closing keywords of
 //   `PR_REFERENCE_CLOSING` in the body, as `closes` from `pr-body`. A match directly preceded by a
 //   negation of `PR_REFERENCE_NEGATION`, with only spaces or tabs between them, is `ignored`.
-// - Every forge: `Refs` / `References` in the body, as `refs` from `pr-body`.
+// - Every forge, merged by position in the body: `Refs` / `References` with their lists, and the
+//   list entries after a closing keyword (only the keyword-led reference closes), as `refs` from
+//   `pr-body`. On the native path the closing keywords are scanned for these list entries only.
 // - Outside hidden mode: the `**Issue:** #N` header of each plan this pull request archived (the
 //   `mergedPlanCandidate` rule), as `refs` from `plan-issue-header`, read at the merge commit of a
 //   merged pull request and at the head otherwise.
 //
 // The body is scanned without HTML comments, fenced code and code spans. A reference is `#N`,
-// `<owner>/<repo>#N` or an issue URL after a keyword; one naming another repository is `ignored` as
-// `cross-repository`, and a bare number is none. At most `items` references are returned in that
-// order; the rest, and every other cut, are named in `truncated`. `digest` is the SHA-256 of the
-// returned items' `[issue, relationship, source]` triples, so a body edit that keeps the reference
-// set keeps the digest; it is `null` for an untrusted pull request.
+// `<owner>/<repo>#N` or an issue URL after a keyword, or an entry of the same-line list that
+// follows it (`,`, `and` or `, and` separated; `PR_REFERENCE_CONTINUATION`); the list ends at a
+// token that is no reference or after sentence punctuation, and a negated keyword negates its
+// whole list. One naming another repository is `ignored` as `cross-repository` without ending a
+// list, and a bare number is none. At most `items` references are returned in that order; the
+// rest, and every other cut, are named in `truncated`. `digest` is the SHA-256 of the returned
+// items' `[issue, relationship, source]` triples, so a body edit that keeps the reference set keeps
+// the digest; it is `null` for an untrusted pull request.
+//
+// A body-derived item is a number, not a verified issue: it may turn out to be a pull request,
+// which the merge gate's `issue-state-wait` read rejects with `details.reason: 'pull-request'`.
 
 export const PR_ISSUE_REFERENCE_BOUNDS = Object.freeze({ items: 5 });
 export const PR_ISSUE_REFERENCE_SOURCES = Object.freeze([
@@ -9851,7 +9864,15 @@ export const PR_ISSUE_REFERENCE_SOURCES = Object.freeze([
   'plan-issue-header',
 ]);
 // A keyword is a whole word followed by an optional colon and the reference on the same line.
-const PR_REFERENCE_TAIL = String.raw`(?::[ \t]*|[ \t]+)([^\s,;()<>\[\]]+)`;
+const PR_REFERENCE_TOKEN = String.raw`[^\s,;()<>\[\]]+`;
+const PR_REFERENCE_TAIL = String.raw`(?::[ \t]*|[ \t]+)(${PR_REFERENCE_TOKEN})`;
+// One list continuation on the same line: `,` (optionally followed by `and`) or `and`, then the
+// next token. Sticky, so it is matched only directly at the previous token's end and a list is read
+// in linear time.
+const PR_REFERENCE_CONTINUATION = new RegExp(
+  String.raw`(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)(${PR_REFERENCE_TOKEN})`,
+  'iy',
+);
 const PR_REFERENCE_CLOSING = new RegExp(
   String.raw`(?<![\w'’-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)${PR_REFERENCE_TAIL}`,
   'gi',
@@ -9944,26 +9965,45 @@ function referenceToken(raw, repository) {
   }
 }
 
-// The references one keyword pattern finds in the scanned body, in order of appearance. A
-// cross-repository reference and a negated closing keyword go to `context.ignored` instead.
-function bodyReferences(text, pattern, relationship, context) {
+// One classified body token: an item with its scan-text `index`, or an `ignored` entry.
+function bodyReference(found, token, index, relationship, negated, context) {
+  if (token.foreign !== undefined) {
+    context.ignored.push({
+      reference: token.foreign,
+      source: 'pr-body',
+      reason: 'cross-repository',
+    });
+  } else if (negated) {
+    context.ignored.push({ reference: `#${token.number}`, source: 'pr-body', reason: 'negated' });
+  } else {
+    found.push({ number: token.number, relationship, source: 'pr-body', index });
+  }
+}
+
+// The references one keyword pattern finds in the scanned body, in order of appearance: each
+// keyword-led token as `relationship` (only when `leads`), then its same-line list entries as
+// `refs`. A cross-repository reference and every entry of a negated closing keyword's list go to
+// `context.ignored` instead. A lead that is no reference starts no list; a list ends at the first
+// token that is none or after a token ending in sentence punctuation.
+function bodyReferences(text, pattern, relationship, context, leads = true) {
   const found = [];
   for (const match of text.matchAll(pattern)) {
-    const token = referenceToken(match[1], context.repository);
-    if (token === null) continue;
-    if (token.foreign !== undefined) {
-      context.ignored.push({
-        reference: token.foreign,
-        source: 'pr-body',
-        reason: 'cross-repository',
-      });
-      continue;
+    const lead = referenceToken(match[1], context.repository);
+    if (lead === null) continue;
+    const negated = relationship === 'closes' && negatedKeyword(text, match.index);
+    let raw = match[1];
+    let end = match.index + match[0].length;
+    if (leads) bodyReference(found, lead, end - raw.length, relationship, negated, context);
+    while (!/[.!?:]$/.test(raw)) {
+      PR_REFERENCE_CONTINUATION.lastIndex = end;
+      const next = PR_REFERENCE_CONTINUATION.exec(text);
+      if (next === null) break;
+      const token = referenceToken(next[1], context.repository);
+      if (token === null) break;
+      raw = next[1];
+      end = PR_REFERENCE_CONTINUATION.lastIndex;
+      bodyReference(found, token, end - raw.length, 'refs', negated, context);
     }
-    if (relationship === 'closes' && negatedKeyword(text, match.index)) {
-      context.ignored.push({ reference: `#${token.number}`, source: 'pr-body', reason: 'negated' });
-      continue;
-    }
-    found.push({ number: token.number, relationship, source: 'pr-body' });
   }
   return found;
 }
@@ -10134,9 +10174,15 @@ async function executePrIssueReferences(input, repository, runner, probe) {
       ? await githubClosingReferences(context, number, record.base ?? null)
       : null;
   result.closingSource = native === null ? 'pr-body' : 'forge-link';
-  const found = [
-    ...(native ?? bodyReferences(text, PR_REFERENCE_CLOSING, 'closes', context)),
+  // On the native path the closing scan contributes only its list entries.
+  const closing = bodyReferences(text, PR_REFERENCE_CLOSING, 'closes', context, native === null);
+  const refs = [
+    ...closing.filter((reference) => reference.relationship === 'refs'),
     ...bodyReferences(text, PR_REFERENCE_REFS, 'refs', context),
+  ].sort((left, right) => left.index - right.index);
+  const found = [
+    ...(native ?? closing.filter((reference) => reference.relationship === 'closes')),
+    ...refs,
     ...(input.hiddenMode === true
       ? []
       : await archivedPlanReferences(context, raw, record, number, planDir)),

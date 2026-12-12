@@ -45,7 +45,10 @@ with `AUTHORITY_MISMATCH`, never downgrading it. That `branchSource` decides:
   commits beyond the base, a foreign upstream commit, a disclosing hidden-mode name). Report the
   reasons once and keep the behaviour before this rule: shared precondition 3 or the partial-diff
   path, and a branch a detached checkout needs is created or adopted through the harness-supported
-  flow, with a new verified receipt before committing.
+  flow, with a new verified receipt before committing. With a Base branch argument a `fix`
+  trigger accepted (`base-branch-argument`; no other run has one), always take "Partial-diff PR
+  via worktree" with a fresh delivery branch from the named base; never deliver the existing
+  harness branch against it.
 
 For exactly the two `created` cases this supersedes the rules to obtain the branch only through
 the harness-supported flow and never to switch a harness-managed checkout. An adoption's

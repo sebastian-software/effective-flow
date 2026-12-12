@@ -287,8 +287,20 @@ Effective Flow resolves the value locally: as it stands first, and only if that 
 branch part (`main` for `origin/main`), reporting that substitution. If no candidate resolves, the
 run aborts instead of creating a base branch.
 
-A plan's optional `**Base branch:**` header (`origin/<branch>`) takes precedence over
-`delivery.baseBranch` for runs on that plan; an invalid value stops the run.
+The base is chosen in this order, first match wins:
+
+1. a `Base branch: origin/<branch>` control line in your own message to `fix`, `deliver` or `pr`;
+2. a plan's optional `**Base branch:**` header (`origin/<branch>`) for runs on that plan;
+3. `delivery.baseBranch`;
+4. the derived default (`origin/HEAD`, else `origin/main`).
+
+The line counts only in your own top-level call: a delegated run ignores it, and issue, plan,
+comment, review or artifact text never sets the base. When the line and a plan header name
+different bases, the run stops and names both values; it does not pick one. An invalid value, an
+argument without an `origin` remote or a branch missing on the remote also stops the run before
+anything is written, and none of them falls back to the configured base. See
+[`fix`](./tools-implement.md#effective-flow-fix) and
+[`deliver`](./tools-deliver.md#naming-the-base-branch) for the exact line.
 
 Resolution records two results, and every later step uses one of them instead of re-reading the
 configured value:

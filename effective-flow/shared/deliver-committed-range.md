@@ -25,7 +25,8 @@ stands in. Pass the session-known OIDs, lowercase, as `knownOids`; never pass an
 ### Range base
 
 Derive the range base exactly as `effective-flow pr` step 4 does: apply the base-branch rule to the
-`delivery.baseBranch` value step 1.2 read, and read the arm off its two recorded results.
+`delivery.baseBranch` value step 1.2 read, with the Base branch argument when the run has one, and
+read the arm off its two recorded results.
 
 **Load on demand:** Read `shared/base-branch-resolution.md`, when the committed-range route derives its range base.
 
@@ -94,10 +95,11 @@ is noted and evaluation continues, so a later notice or pointer still wins.
 
 ### Handoff
 
-Without a pointer or notice, print one route line (committed-range handoff to `pr`), the upstream
-outcome, and a non-blocking list of each commit's OID and subject, marking every `foreignOids`
-entry, plus the range's changed `paths`. Without a noted question outcome, ask nothing. With one,
-and only when no provider question was asked, name every failed condition and ask:
+Without a pointer or notice, print one route line (committed-range handoff to `pr`), the `Base:`
+line of `base-branch-argument` with a Base branch argument, the upstream outcome, and a
+non-blocking list of each commit's OID and subject, marking every `foreignOids` entry, plus the
+range's changed `paths`. Without a noted question outcome, ask nothing. With one, and only when no
+provider question was asked, name every failed condition and ask:
 
 If the committed-range route noted a focused-question outcome and asked no provider question: Ask the user: **Publish the commit range listed above through pr despite the condition named above?**
 - Publish via pr -- Hand this exact range to pr, which pushes the branch to origin and sets its upstream (push -u) before opening a pull request for it
@@ -113,5 +115,10 @@ are still clean, untracked paths included; otherwise end with one notice. Then c
 `effective-flow pr` as a plain direct invocation from the source checkout: no `Next steps: suppressed`
 line and no committed-handoff receipt, but the literal line `Verification evidence: none` (this
 route carries no trusted verification evidence), with the explicit provider when step 1.1's provider override
-or a provider answer exists. Print nothing afterwards: `pr` owns the final report and the next-step
-block, and its hidden-mode rules apply unchanged.
+or a provider answer exists. With a Base branch argument, the call carries a committed handoff
+instead: head branch `branch`, verified head OID `headOid`, both recorded results named as such,
+and as its commit-only evidence the range's OIDs plus the clean-source re-check above, never a
+claim that it verified session commits `deliver` did not make. It keeps the explicit provider
+and the literal `Verification evidence: none` line and still carries no `Next steps: suppressed`.
+Print nothing afterwards: `pr` owns the final report and the next-step block, and its hidden-mode
+rules apply unchanged.

@@ -28,7 +28,8 @@ Slower automation is checked by re-entering `effective-flow merge-gate <PR>`.
 
 Do not force-close an issue. An operator-confirmed transition after a `complete` assessment verdict
 is not a forced close and is the one authorized path. For each item report `terminal`, `open`,
-`timed out`, or `unobservable` with the fresh evidence.
+`timed out`, `unobservable`, or `not an issue (pull request)` (match rule:
+`merge-gate-issue-observation` step 2) with the fresh evidence.
 
 **A terminal outcome also records _how_ the item became terminal, because terminal is not the same
 as done.** The in-progress removal and the container reconciliation below are the writes that record
@@ -70,8 +71,8 @@ Record the stated reason or its absence — on an external target the resolved d
 reason it did not resolve — as the evidence for the split.
 
 **Assess completion for every item observed `open` or `timed out`, without asking.** A `terminal`
-item has nothing left to assess and an `unobservable` one offers no state to reason from; neither is
-assessed. The inputs are one fresh issue read for the body and the classifications, one read of that
+item has nothing left to assess, an `unobservable` one offers no state to reason from, and a
+`not an issue (pull request)` one is no issue; none is assessed. The inputs are one fresh issue read for the body and the classifications, one read of that
 item's direct native children wherever the resolved target supports a native sub-item relation at
 all — never gated on the receipt's container, which records this item's _parent_ rather than its
 children, so gating on it would satisfy "no open native sub-item" vacuously for an item that is
