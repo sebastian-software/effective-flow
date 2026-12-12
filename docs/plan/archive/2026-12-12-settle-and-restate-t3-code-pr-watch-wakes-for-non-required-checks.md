@@ -1,6 +1,6 @@
 # Settle and restate T3 Code PR-watch wakes for non-required checks
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #1009

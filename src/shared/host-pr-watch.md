@@ -36,15 +36,16 @@ watch, one wait can still take a background wake through the `merge-gate` "No-wa
 that **switched wait** names `background-wake`, while the run's transport stays `host-watch`.
 
 - `host-watch`: the accepted probe is the run's watch. The host wakes the session on failed checks,
-  passed required checks, new comments or reviews, and conflicts, and the watch stays on after each
-  wake, so later suspensions call nothing.
+  passed required checks, new comments or reviews, and conflicts; other check completions may wake
+  it too, without guarantee. The watch stays on after each wake, so later suspensions call nothing.
 - `background-wake`: the one host-owned bounded pull-request wake, per "Background wake". The
   helper operation `pr-wake-wait` waits inside the helper, never in the model, until the pull
   request's state differs from a baseline or its timeout elapses.
 
-**Checks that are not required.** Under `host-watch`, a non-required check that passes never wakes the session. One
+**Checks that are not required.** Under `host-watch`, a non-required check that passes is not guaranteed to wake the session. One
 that fails may wake it as a failed check, and a check of unstated requiredness may behave like a
-non-required one; neither wake is guaranteed. Where no tool rule below governs the wait, a run
+non-required one; neither wake is guaranteed, and no rule below depends on a wake that is not
+guaranteed. Where no tool rule below governs the wait, a run
 that must wait for such a check hands back to the user, naming the check and any completion time
 only as an estimate with its basis from host data, never invented; "Unwatch" applies and polling
 stays forbidden. A wake that reports only part of the required checks as passed is an ordinary
@@ -201,9 +202,9 @@ kind `checks` or `bot`; the pending check names or bot logins; the observed head
 consecutive-unchanged count; for a stale-verdict re-trigger, its `createdAt`; for an unconfirmed re-trigger, in place of
 `createdAt`, the review-id baseline of its pre-post `pr-reviews-read`; the wait transport,
 `background-wake` for a switched wait, which every "under `background-wake`" rule of this paragraph
-and "Resume" reads; and `unconsumed`. Under `background-wake`, also record every reported check's status and conclusion
-from the fresh read that decided the suspension, which follows the snapshot taken per "Background
-wake" with its baseline added to the record. A
+and "Resume" reads; and `unconsumed`. Under either transport, also record every reported check's
+status and conclusion from the fresh read that decided the suspension; under `background-wake`, that
+read follows the snapshot taken per "Background wake", with its baseline added to the record. A
 reserved pilot observation also writes its handle per "Suspended observation" of
 `pilot-measurement`. Then return `SUSPENDED host-pr-watch` followed by `Kind: <checks|bot>`, `Round: <n>`, the pending
 check names or bot logins quoted as data, and what this dispatch did. On the missing-required
@@ -243,7 +244,7 @@ step 1's observer-only or closed-PR path instead of any rule below.
   3 and consumes one round. Step-5 delegations start only once no bot is pending. These rules replace the "still not
   has run" report endings of steps 4 and 5; step 5's "did not answer within the wait" continuation
   is reached only at the cap under "Bounds".
-- **Neutral**, under `background-wake` only, is a wake whose fresh reads differ from the recorded
+- **Neutral**, under either transport, is a wake whose fresh reads differ from the recorded
   state, its check statuses and conclusions included, only by completions of checks that are
   neither in the recorded pending set nor a pending bot's configured `.check`: re-suspend in the
   same round, consume no round, leave the count unchanged. A recorded check that completes on an
@@ -293,7 +294,7 @@ line naming the pending wait, stating that the suspension has no time bound on T
 user can continue or stop. It also warns, where no pending check is required but at least one is
 of unstated requiredness, or for kind `bot` where a pending bot's configured `.check` has not
 reported yet or reports no requiredness, that such a pass may not wake the gate. On an accepted
-checks suspension with `Wait reason: missing-required-context`, also warn that optional shard passes do not
+checks suspension with `Wait reason: missing-required-context`, also warn that optional shard passes may not
 wake the gate: continuation depends on the absent required check later reporting a qualifying
 conclusion. For condition 11, say that the first wake spends the one wait for missing CI, then
 end the turn.
@@ -409,10 +410,11 @@ check states, starting with Phase 1's read, and the unchanged-wake count in the 
 what Phase 1.5 step 7 records, before every suspension, the check states as the next comparison's
 baseline. Neutral wakes are bounded: a required check newly passes a bounded number of times per
 head, and a re-run read only after it passes again reads as passed in both reads, so its wake
-counts. Under `background-wake`, a wake whose re-read differs from the previous read only by
-completions of checks no running reviewer has configured is neutral as well; a timeout wake, whose
-consumed result reports `timedOut: true` and `changed: false`, is never neutral. A configured
-check's completion that changes a reviewer's state or evidence still resets the count.
+counts. A wake whose re-read differs from the previous read only by completions of checks no
+running reviewer has configured is neutral as well; a timeout wake, whose consumed result reports
+`timedOut: true` and `changed: false`, is never neutral. A configured check's completion that
+changes a reviewer's state or evidence still resets the count. Each neutral wake needs a new
+completion, so neutral wakes cannot loop without external events such as re-runs.
 
 A wake while this run is not suspended in its Phase 1.5 wait or hand-back, such as while the Phase
 2.5 approval question is open, continues nothing; restate any open question.
