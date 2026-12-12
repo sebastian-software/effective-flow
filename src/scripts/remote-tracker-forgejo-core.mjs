@@ -231,19 +231,12 @@ export function buildForgejoCommandPlan(operation, input, repository) {
         '--fields',
         'index,title,state,body,labels,url',
       ]);
+    // Class A: raw Gitea/Forgejo issue JSON. tea's renderer drops `pull_request`, so a referenced
+    // pull request would read as an issue; the raw object keeps it for `normalizeIssue` to reject.
     case 'issue-state-wait':
-      return mutationPlan(
-        'tea',
-        [
-          'issues',
-          String(issueNumber(input)),
-          ...teaJson,
-          '--fields',
-          'index,title,state,body,labels,url',
-        ],
-        undefined,
-        { timeoutMs: ISSUE_STATE_READ_TIMEOUT_MS },
-      );
+      return teaApiReadPlan(repository, apiEndpoint(`issues/${issueNumber(input)}`), {
+        timeoutMs: ISSUE_STATE_READ_TIMEOUT_MS,
+      });
     // Class B: tea renderer output.
     case 'issue-comments-read':
       return mutationPlan('tea', [

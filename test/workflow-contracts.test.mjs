@@ -14201,7 +14201,7 @@ test('container completion is deferred until a linked issue is observed terminal
   );
   assert.match(
     mergeObservation,
-    /An open, timed-out, unobservable, `terminal \(cancelled\)`, or `terminal \(reconciliation unavailable\)` issue leaves its container entry open/,
+    /An open, timed-out, unobservable, `not an issue \(pull request\)`, `terminal \(cancelled\)`, or `terminal \(reconciliation unavailable\)` issue leaves its container entry open/,
   );
   assert.match(mergeObservation, /fresh container body and exact hash-guarded patch/);
 
@@ -15388,7 +15388,7 @@ test('an already-terminal external issue resolves its done state where the split
   );
   assert.match(
     reportItems,
-    /one row per linked issue with its observed terminal-done\/terminal-cancelled\/terminal-reconciliation-unavailable\/open\/timed-out\/unobservable state/,
+    /one row per linked issue with its observed terminal-done\/terminal-cancelled\/terminal-reconciliation-unavailable\/open\/timed-out\/unobservable\/not-an-issue state/,
     'the per-issue report row must offer the reconciliation-unavailable state',
   );
   assert.match(
@@ -15396,6 +15396,83 @@ test('an already-terminal external issue resolves its done state where the split
     /reconciliation-unavailable one naming the missing capability or configuration value/,
     'a reconciliation-unavailable row must name what is missing',
   );
+});
+
+// Invariant (issue #993): a referenced pull request is reported as "pull request, not an issue"
+// only on the helper's structured signal, never on message text; every other failure stays
+// `unobservable`; and the new outcome reaches no assessment, closure guidance or lifecycle write.
+test('merge-gate observation maps only the pull-request signal to not an issue and acts on it nowhere', () => {
+  const observation = prose(
+    section(source('src/shared/merge-gate-issue-observation.md'), '### Observation steps'),
+  );
+  // The match rule: both the code and the exact details reason, stated once in step 2.
+  assert.match(
+    observation,
+    /`not an issue \(pull request\)` only when its `issue-state-wait` call failed with `error\.code` `INVALID_PAYLOAD` and `error\.details\.reason` exactly `pull-request`/,
+    'step 2 must match the pull-request outcome on the code and the exact details reason',
+  );
+  assert.equal(
+    (observation.match(/`error\.details\.reason` exactly `pull-request`/g) ?? []).length,
+    1,
+    'the match rule is stated exactly once',
+  );
+  // The default: anything else that failed is unobservable, never a pull request by guess.
+  assert.match(
+    observation,
+    /every other failed call, and every result that cannot be parsed, is `unobservable`/,
+    'any other failed or unparsable issue-state-wait call must stay unobservable',
+  );
+  assert.match(observation, /External issues never take this outcome/);
+  // Per-step exclusions: assessment (3), label write (5), container tick (6), guidance (7).
+  assert.match(
+    observation,
+    /nor for an `unobservable` one, where there is no state to reason from, nor for `not an issue \(pull request\)`/,
+    'step 3 must not assess a pull request',
+  );
+  assert.match(
+    observation,
+    /A `not an issue \(pull request\)` item gets no label write at all/,
+    'step 5 must write no label for a pull request',
+  );
+  assert.match(
+    observation,
+    /unobservable, `not an issue \(pull request\)`, `terminal \(cancelled\)`, or `terminal \(reconciliation unavailable\)` issue leaves its container entry open/,
+    'step 6 must not tick a container entry for a pull request',
+  );
+  assert.match(
+    observation,
+    /For every result that is neither `terminal \(done\)` nor `not an issue \(pull request\)`, which gets none, derive the exact closure guidance/,
+    'step 7 must derive no closure guidance for a pull request',
+  );
+
+  // Report: the row names it as a pull request, it carries no verdict or open points, and it does
+  // not select the next-steps open-or-unobservable row.
+  const reportItems = prose(
+    section(source('src/shared/merge-gate-issue-observation.md'), '### Observation report items'),
+  );
+  assert.match(
+    reportItems,
+    /a not-an-issue item reported as "pull request, not an issue" with the requested reference, never counted toward the `next-steps` row's open-or-unobservable condition/,
+  );
+  assert.match(
+    reportItems,
+    /a `terminal`, `unobservable` or `not an issue \(pull request\)` one carries no verdict at all: report why it was not assessed instead of a verdict, for the last because it is a pull request/,
+  );
+  assert.match(
+    reportItems,
+    /a `terminal`, `unobservable` or `not an issue \(pull request\)` one carries no such item at all/,
+  );
+
+  // The shared contract names the outcome and points at step 2 instead of restating the rule.
+  const shared = prose(
+    section(source('src/shared/issue-post-merge-observation.md'), '### Post-merge observation'),
+  );
+  assert.match(
+    shared,
+    /`unobservable`, or `not an issue \(pull request\)` \(match rule: `merge-gate-issue-observation` step 2\)/,
+  );
+  assert.doesNotMatch(shared, /details\.reason/, 'the match rule has one owner');
+  assert.match(shared, /a `not an issue \(pull request\)` one is no issue; none is assessed/);
 });
 
 // Invariant: the open points never feed a verdict, the offer, or a write, and a
@@ -16422,10 +16499,11 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
   );
 
   // Decision 9 adds no probe: `issue-close` rides the `tea api` transport the gate reads already
-  // use, so it simply joins the operations a `tea` without `--include` reports unsupported.
+  // use, so it simply joins the operations a `tea` without `--include` reports unsupported, as
+  // does `issue-state-wait`, whose raw issue read rides the same transport (issue #993).
   assert.match(
     prose(source('docs/user-guide/troubleshooting.md')),
-    /a `tea` without it reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read` and `issue-close` as `UNSUPPORTED_CAPABILITY`/,
+    /a `tea` without it reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read`, `issue-close` and `issue-state-wait` as `UNSUPPORTED_CAPABILITY`/,
   );
 });
 

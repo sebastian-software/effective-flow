@@ -1,6 +1,6 @@
 # Issue 993: Report a referenced pull request as not an issue in merge-gate observation
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #993
@@ -177,8 +177,8 @@ fragments
 ## Acceptance criteria
 
 - [ ] With one issue and one pull request referenced, the gate observes only the issue: the
-      fragment's step 2 maps a pull-request `issue-state-wait` failure to `not an issue (pull
-    request)`, and steps 3, 5, 6 and 7 perform no assessment, lifecycle write or closure guidance
+      fragment's step 2 maps a pull-request `issue-state-wait` failure to
+      `not an issue (pull request)`, and steps 3, 5, 6 and 7 perform no assessment, lifecycle write or closure guidance
       for it (contract tests in `test/workflow-contracts.test.mjs`).
 - [ ] The pull request is reported as "pull request, not an issue", not as unobservable: the
       "Observation report items" row lists the new state, the shared outcome list in
