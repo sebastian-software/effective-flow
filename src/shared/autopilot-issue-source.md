@@ -12,7 +12,7 @@ A **plan pull-request source** is one published plan pull request, given as `--p
 pull-request URL of this repository. It shares the source preconditions, the quoting rules and
 "Restore the plan"; its own preflight is "Plan pull-request source". No pull-request body or
 comment enters this run on either source: pull requests are read only through `pr-list` with
-`planMarker: true` and `pr-draft-classify`. The one exception is the appendix-only update of
+`planMarker: true`, `pr-draft-classify` and the `omitBody: true` reads of `{{SKILL:pr}}`. The one exception is the appendix-only update of
 `pr-automation-lines`: its fresh `pr-read` body passes only opaquely into `body-hash` and
 `appendix-merge`, never read, quoted or interpreted.
 

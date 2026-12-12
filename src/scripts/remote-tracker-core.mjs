@@ -695,6 +695,18 @@ function validatePrReadReceiptContext(value) {
   }
 }
 
+// The body a raw provider record states, or `undefined` when it states none.
+function statedBody(raw) {
+  const stated =
+    raw !== null &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    raw.output === undefined &&
+    Object.hasOwn(raw, 'body') &&
+    (raw.body === null || typeof raw.body === 'string');
+  return stated ? (raw.body ?? '') : undefined;
+}
+
 // The receipt fields a `pr-read` with `receiptContext` adds, taken from the same raw provider
 // object its record was normalized from, so the body never travels through a caller to the parser.
 // Only the raw statement counts: `normalizeIssue` maps a missing body to `''`, which would turn an
@@ -703,17 +715,10 @@ function validatePrReadReceiptContext(value) {
 // shape, is `unavailable` and carries no hash. A parse failure is a receipt state, never a failed
 // read.
 function prReadReceiptFields(raw, repository, receiptContext) {
-  const stated =
-    raw !== null &&
-    typeof raw === 'object' &&
-    !Array.isArray(raw) &&
-    raw.output === undefined &&
-    Object.hasOwn(raw, 'body') &&
-    (raw.body === null || typeof raw.body === 'string');
-  if (!stated) {
+  const text = statedBody(raw);
+  if (text === undefined) {
     return { issueLifecycleReceipt: { state: 'unavailable', reason: 'body-not-stated' } };
   }
-  const text = raw.body ?? '';
   const bodySha256 = bodyHash(text);
   let issueLifecycleReceipt;
   try {
@@ -4311,7 +4316,37 @@ function normalizeSubIssueCreate(raw, repository, input) {
   };
 }
 
+// The operations whose record carries a pull-request body the caller did not write, and that accept
+// `omitBody: true`. GitHub answers a title edit with the full record, so the edit is one of them.
+const BODY_OMITTING_OPERATIONS = new Set(['pr-list', 'pr-read', 'pr-update-title']);
+
+// The `omitBody: true` form of such a record. `output` is unparsed provider text that may quote the
+// body, so it goes too. `pr-read` adds what a hash-guarded body replacement needs in its place.
+function withoutPullRequestBody(operation, result, raw) {
+  const strip = ({ body: _body, output: _output, ...record }) => record;
+  if (operation === 'pr-list') return result.map(strip);
+  const record = strip(result);
+  if (operation !== 'pr-read') return record;
+  const text = statedBody(raw);
+  return {
+    ...record,
+    ...(text === undefined ? {} : { bodySha256: bodyHash(text) }),
+    ...(record.planPrMarker === undefined
+      ? {}
+      : {
+          planPrMarkerLine: `${PLAN_PR_MARKER_OPENER}v1 ${JSON.stringify({ plan: record.planPrMarker })} -->`,
+        }),
+  };
+}
+
 function normalizeRemoteData(operation, raw, repository, input = {}, metadata = {}) {
+  const result = normalizeProviderData(operation, raw, repository, input, metadata);
+  return input.omitBody === true && BODY_OMITTING_OPERATIONS.has(operation)
+    ? withoutPullRequestBody(operation, result, raw)
+    : result;
+}
+
+function normalizeProviderData(operation, raw, repository, input = {}, metadata = {}) {
   const flattened = flattenPages(raw);
   // GitHub's paginated REST reads must be arrays, including an empty collection. Treat an
   // error object or mixed/incomplete page container as a failed read rather than empty evidence.
@@ -10610,6 +10645,7 @@ function operationErrorEnvelope(operation, input, error, dryRun) {
   return errorEnvelope(
     operation,
     (operation === 'pr-list' && (input?.planPath !== undefined || input?.planMarker === true)) ||
+      (BODY_OMITTING_OPERATIONS.has(operation) && input?.omitBody === true) ||
       operation === 'pr-draft-classify' ||
       REPOSITORY_CONTENT_READS.has(operation)
       ? withoutOutputExcerpts(error)
@@ -10626,6 +10662,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
     return await executePrWakeWaitCall(input, options);
   }
   try {
+    // Refused wherever it would have no effect, so no caller believes a body stayed out.
+    if (
+      input.omitBody !== undefined &&
+      (input.omitBody !== true || !BODY_OMITTING_OPERATIONS.has(operation))
+    ) {
+      fail('INVALID_PAYLOAD', `${operation} does not accept this omitBody value`, {
+        field: 'omitBody',
+      });
+    }
     const waitSettings =
       operation === 'pr-checks-wait' ? checksWaitSettings(input.payload ?? input) : undefined;
     const runLocal = localOperation(operation, input, options);

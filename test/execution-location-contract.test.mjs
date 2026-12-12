@@ -369,7 +369,7 @@ test('the completion action and the pr tool root their forge work in the runtime
   for (const step of [
     /repository-resolution operation with the execution root as the payload's `cwd`/,
     /Invoke the helper probe once — again with the execution root as `cwd`/,
-    /`pr-list` operation for open pull requests, with the execution root as `cwd`/,
+    /`pr-list` operation for open pull requests, with the execution root as `cwd` and `omitBody: true`/,
     /set the execution root as its `cwd`, and invoke the helper's PR-create mutation/,
   ]) {
     assert.match(pr, step, 'every helper invocation in pr.md must carry the execution root');
