@@ -1,6 +1,6 @@
 # Issue 992: read every reference in a pr-issue-references list
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #992
