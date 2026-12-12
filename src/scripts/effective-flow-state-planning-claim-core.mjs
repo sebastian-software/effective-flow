@@ -1069,7 +1069,7 @@ function requirePlanPath(value) {
     typeof value !== 'string' ||
     value.length === 0 ||
     value.length > MAX_PLAN_PATH ||
-    /[\s\p{Cc}\\]/u.test(value) ||
+    /[^\S ]|[\p{Cc}\\]/u.test(value) ||
     value.startsWith('/') ||
     !value.endsWith('.md') ||
     path.posix.normalize(value) !== value ||

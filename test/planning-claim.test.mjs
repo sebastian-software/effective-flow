@@ -1086,7 +1086,17 @@ test('implementation-claim keys separate repositories, plan paths and the local 
   );
   const local = implementationClaimKey({ target: LOCAL, planPath: '.effective-flow/plan/x.md' });
   assert.match(local.targetKey, /^local-/);
-  for (const planPath of ['/abs.md', '../x.md', 'docs/./x.md', 'docs/x.txt', 'docs//x.md']) {
+  assert.doesNotThrow(() =>
+    implementationClaimKey({ target: FORGE, planPath: 'docs/my plans/2026-01-01-x.md' }),
+  );
+  for (const planPath of [
+    '/abs.md',
+    '../x.md',
+    'docs/./x.md',
+    'docs/x.txt',
+    'docs//x.md',
+    'docs/a\tb.md',
+  ]) {
     assert.throws(() => implementationClaimKey({ target: FORGE, planPath }), planPath);
   }
   assert.throws(() => implementationClaimKey({ target: { kind: 'local', id: 'local:xyz' } }));
