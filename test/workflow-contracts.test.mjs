@@ -27189,8 +27189,8 @@ test('pr finishes a plan draft only on its number or as recovery, with evidence,
     '`omitBody: true`',
     'each dry run first',
     '`pr-update-title`',
-    'hash-guarded `pr-update-body`',
-    'unchanged marker line',
+    "`pr-update-body` guarded by the read's `bodySha256`",
+    '`planPrMarkerLine` verbatim',
     '`pr-mark-ready`',
   );
   assert.ok(
