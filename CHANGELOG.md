@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.91.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.90.0...effective-flow-v1.91.0) (2026-12-12)
+
+
+### Features
+
+* **delivery:** let fix, deliver and pr target a named base branch without a plan ([#990](https://github.com/sebastian-software/effective-flow/issues/990)) ([c341b93](https://github.com/sebastian-software/effective-flow/commit/c341b93b8342b3c900d3f495c8f001b1fd0674ca)), closes [#986](https://github.com/sebastian-software/effective-flow/issues/986)
+* **merge-gate:** switch a no-wake wait to a background wake on T3 Code ([#996](https://github.com/sebastian-software/effective-flow/issues/996)) ([7d9f16f](https://github.com/sebastian-software/effective-flow/commit/7d9f16f8a9a06433d6e4db5b2febf811444a4e79)), closes [#991](https://github.com/sebastian-software/effective-flow/issues/991)
+
+
+### Bug Fixes
+
+* **merge-gate:** report a referenced pull request as not an issue ([#994](https://github.com/sebastian-software/effective-flow/issues/994)) ([5d8a4b8](https://github.com/sebastian-software/effective-flow/commit/5d8a4b886403cbcbb23a1cee138463d95527e899)), closes [#993](https://github.com/sebastian-software/effective-flow/issues/993)
+* **release:** keep a stale run from publishing the next release ([#1000](https://github.com/sebastian-software/effective-flow/issues/1000)) ([8301893](https://github.com/sebastian-software/effective-flow/commit/83018935ae6f6acf90955eade3ec569aef66170a))
+* **test:** raise two host-driver case limits to measured values ([#1001](https://github.com/sebastian-software/effective-flow/issues/1001)) ([8ed2a9c](https://github.com/sebastian-software/effective-flow/commit/8ed2a9c72099a340d609287084efaaa2c9623775)), closes [#904](https://github.com/sebastian-software/effective-flow/issues/904)
+* **tracker:** read every reference in a pr-issue-references list ([#995](https://github.com/sebastian-software/effective-flow/issues/995)) ([124b104](https://github.com/sebastian-software/effective-flow/commit/124b104c3012ef2553efecf67867168dcfd117d1)), closes [#992](https://github.com/sebastian-software/effective-flow/issues/992)
+
 ## [1.90.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.89.0...effective-flow-v1.90.0) (2026-12-11)
 
 
