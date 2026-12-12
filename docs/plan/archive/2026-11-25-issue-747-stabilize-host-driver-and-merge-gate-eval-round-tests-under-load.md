@@ -1,9 +1,16 @@
 # Stabilize host-driver and merge-gate eval-round tests under load
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #747
+
+> **Implementation note (2026-12-12):** PR #895 (merged 2026-12-02) delivered the calibrated
+> host-driver and eval-round limits and the merge-gate report additions. The change for #904 adds the
+> missing unknown-start limit, the prior-seal limit and the case-budget handoff of Approach step 3.
+> The first acceptance criterion, 20 consecutive qualifying runs under load, is **not met**: it
+> stands at 0 runs and is tracked in #904. Measurements:
+> [`host-driver-test-profile.md`](../../developer-guide/host-driver-test-profile.md).
 
 ## Requirement
 
@@ -332,14 +339,14 @@ Not relevant.
 
 ## Acceptance criteria
 
-- [ ] `test/host-driver.test.mjs` and `test/merge-gate-eval-round.test.mjs` pass 20 consecutive counted runs in the project's container environment, with `pnpm test` running in parallel in a second checkout and the host `load1` mean ≥ 8.8. No run fails on a timeout, a deadline or a backstop. The run log is recorded in `docs/developer-guide/host-driver-test-profile.md`: batches, start, end, `load1` mean and peak, the result of each run, and any discarded runs.
-- [ ] Every changed time budget has a comment next to its constant giving the measured worst case it is derived from, the load level and the base commit. A budget with no recorded measurement is not changed. If no host-driver case was reproduced, the pull request and the profile guide say "not reproduced" for that part.
-- [ ] Each raised host-driver budget reaches the limit that binds that case: a composed case through the per-branch lockstep raise, a mixin case through the environment-variable handoff, and a fixed literal wait through `wait_until` or a raised literal. The affected pins (`test/host-driver-runner.test.mjs`, `test_liveness_wait.py`, `test_composed_release.py`) pass with the new values and keep their stated relations.
-- [ ] The eval-round test's outer timeout is computed from the weighted count of `discoverSuite(suite)` scenarios and is at least 360 s. Each marker wait that was near-budget has a derived `timeoutMs` of at least 60 s.
-- [ ] The controlled-stop bullet of `src/shared/merge-gate-delegated-run.md` contains the conditional release-path pointer.
-- [ ] Step 4 of "Resolving a conflict with the base" in `src/shared/merge-gate-conflict-resolution.md` contains the unattributed-timeout fresh-run clause.
-- [ ] Tests in `test/merge-gate-conflict-validation-contract.test.mjs` name their invariants and pin the wording and placement of both additions. The existing `AD7_RULE` pins pass unchanged.
-- [ ] CI order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs` (no `contextBudget` overrun), `pnpm test:distribution`.
+- [ ] Post-merge (load acceptance series in #904): `test/host-driver.test.mjs` and `test/merge-gate-eval-round.test.mjs` pass 20 consecutive counted runs in the project's container environment, with `pnpm test` running in parallel in a second checkout and the host `load1` mean ≥ 8.8. No run fails on a timeout, a deadline or a backstop. The run log is recorded in `docs/developer-guide/host-driver-test-profile.md`: batches, start, end, `load1` mean and peak, the result of each run, and any discarded runs.
+- [x] Every changed time budget has a comment next to its constant giving the measured worst case it is derived from, the load level and the base commit. A budget with no recorded measurement is not changed. If no host-driver case was reproduced, the pull request and the profile guide say "not reproduced" for that part.
+- [x] Each raised host-driver budget reaches the limit that binds that case: a composed case through the per-branch lockstep raise, a mixin case through the environment-variable handoff, and a fixed literal wait through `wait_until` or a raised literal. The affected pins (`test/host-driver-runner.test.mjs`, `test_liveness_wait.py`, `test_composed_release.py`) pass with the new values and keep their stated relations.
+- [x] The eval-round test's outer timeout is computed from the weighted count of `discoverSuite(suite)` scenarios and is at least 360 s. Each marker wait that was near-budget has a derived `timeoutMs` of at least 60 s.
+- [x] The controlled-stop bullet of `src/shared/merge-gate-delegated-run.md` contains the conditional release-path pointer.
+- [x] Step 4 of "Resolving a conflict with the base" in `src/shared/merge-gate-conflict-resolution.md` contains the unattributed-timeout fresh-run clause.
+- [x] Tests in `test/merge-gate-conflict-validation-contract.test.mjs` name their invariants and pin the wording and placement of both additions. The existing `AD7_RULE` pins pass unchanged.
+- [x] CI order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs` (no `contextBudget` overrun), `pnpm test:distribution`.
 
 ## Validation plan
 

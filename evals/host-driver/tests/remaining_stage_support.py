@@ -17,8 +17,8 @@ from unittest import (
     mock,
 )
 from liveness_wait import (
-    CASE_TIMEOUT_SECONDS,
     TEARDOWN_MARGIN_SECONDS,
+    case_budget_seconds,
     remaining_seconds,
 )
 from test_first_stage import (
@@ -41,8 +41,8 @@ class RemainingStageFixtureMixin:
         cls.guards.close()
 
     def setUp(self):
-        # Per-case deadline inside the runner's default Python budget, leaving teardown room.
-        self.case_deadline = time.monotonic() + CASE_TIMEOUT_SECONDS - TEARDOWN_MARGIN_SECONDS
+        # Per-case deadline inside the runner's Python budget for this case, leaving teardown room.
+        self.case_deadline = time.monotonic() + case_budget_seconds() - TEARDOWN_MARGIN_SECONDS
         old_path = list(sys.path)
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), old_path))
         self.temp = tempfile.TemporaryDirectory(prefix='remaining-stage-unit-', dir=str(TEST_TEMP_ROOT))
