@@ -191,7 +191,8 @@ agrees, else `null`) and `implementationClaim`. `IMPLEMENTATION_CLAIMED` stops a
 `appendixTrust: "verified"` carries its appendix items; any other carries nothing, skips the call
 below and restores the plan. For a verified one make the literal `autopilot.mjs base-move-carry`
 call `{cwd, runId, classification: <the pr-draft-classify result as returned>}`; it records the
-appendix's unresolved base move and dropped-comment count, or returns `carried: false`. Its error,
+appendix's unresolved base move and dropped-comment count, or returns `carried: false`, as for a
+pull request without an appendix. Its error,
 or `reason: "truncated"` (the cut appendix may have lost the move), closes with
 `plan-pull-request-unchanged` and names the cause. Then restore the plan below.
 

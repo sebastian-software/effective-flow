@@ -1685,7 +1685,7 @@ function parseCarriedCommentsDropped(appendix) {
 // `pr-draft-classify` returned for this same pull request and plan (`classification`, that result
 // as returned). The neutralized text holds no full object id, so the base-move record keeps the
 // shown short ids and names the pull request it came from; `pr-appendix` renders both. A missing
-// section and a fitting move carry no base move (`carried: false` with `reason` `absent` or
+// appendix or section and a fitting move carry no base move (`carried: false` with `reason` `absent` or
 // `fits`); a truncated appendix without a base-move section is `reason: 'truncated'` and records
 // nothing, since the cut may have dropped it. A carried count is returned as `commentsDropped`. The
 // ledger keeps one of each: an identical repeat returns without a write, any other recorded value
@@ -1706,10 +1706,13 @@ async function baseMoveCarryOperation(input, deps) {
   if (classification.appendixTrust !== 'verified') {
     invalid('an unverified appendix carries nothing');
   }
-  if (typeof classification.appendix !== 'string') {
+  // A plan published without an autopilot run has no appendix; the classifier still vouches for the
+  // pull request and states `appendixPresent: false` with a `null` appendix.
+  const noAppendix = classification.appendixPresent === false && classification.appendix === null;
+  if (!noAppendix && typeof classification.appendix !== 'string') {
     invalid('classification.appendix must be the verified appendix text');
   }
-  if (Buffer.byteLength(classification.appendix, 'utf8') > MAX_APPENDIX_BYTES) {
+  if (!noAppendix && Buffer.byteLength(classification.appendix, 'utf8') > MAX_APPENDIX_BYTES) {
     invalid(`classification.appendix exceeds ${MAX_APPENDIX_BYTES} bytes`);
   }
   const ctx = await rootContext(input, deps);
@@ -1722,6 +1725,7 @@ async function baseMoveCarryOperation(input, deps) {
   if (classification.planPath !== source.planPath) {
     invalid('classification.planPath is not the recorded plan path');
   }
+  if (noAppendix) return { carried: false, reason: 'absent' };
   const parsed = parseCarriedBaseMove(classification.appendix, source.pullRequest);
   if (parsed.skipped === 'absent' && classification.appendixTruncated === true) {
     return { carried: false, reason: 'truncated' };

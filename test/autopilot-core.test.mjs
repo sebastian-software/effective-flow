@@ -5295,6 +5295,40 @@ test('base-move-carry refuses anything but the verified rendered section of its 
   }
 });
 
+// Invariant: a plan published without an autopilot run has no appendix, and the classifier's own
+// result for it carries nothing instead of stopping the run; only that exact pair counts as absent.
+test('base-move-carry accepts the classification of a plan pull request without an appendix', async (t) => {
+  const { root, creationOid } = planPullRequestRepository(t);
+  const runId = await prInitApproved(root, creationOid);
+  assert.equal(neutralizeAppendix(extractAppendixBlocks('Plan: `x`.'))?.text ?? null, null);
+  const none = classifyResult(planPrAppendix(), {
+    appendixPresent: false,
+    appendixDigest: null,
+    appendix: null,
+    blockers: 0,
+  });
+  const before = ledger(root, runId);
+  const carried = await op('base-move-carry', { cwd: root, runId, classification: none });
+  assert.equal(carried.ok, true, JSON.stringify(carried));
+  assert.deepEqual(carried.data, { carried: false, reason: 'absent' });
+  assert.deepEqual(ledger(root, runId), before, 'nothing is written');
+  for (const bad of [
+    { appendixPresent: true },
+    { appendix: undefined },
+    { number: 8 },
+    { planPath: 'docs/plan/other.md' },
+    { appendixTrust: 'unverifiable', appendixTrustReason: 'fork' },
+  ]) {
+    const refused = await op('base-move-carry', {
+      cwd: root,
+      runId,
+      classification: { ...none, ...bad },
+    });
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(bad));
+  }
+  await closeRun(root, runId, 'plan-pull-request-unchanged', { pullRequest: 9 });
+});
+
 // Invariant: a run keeps one base move: an identical carry repeats without a write, and neither a
 // different carry nor a later `base-move-record` replaces a carried move.
 test('base-move-carry records at most once', async (t) => {
