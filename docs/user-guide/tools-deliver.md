@@ -30,7 +30,8 @@ committed, especially when the checkout also contains unrelated changes. Use `co
 the exact intended diff is already staged, and use `pr` only when the intended commits are already
 on a prepared branch.
 
-**Typical call:** `/effective-flow deliver`
+**Typical call:** `/effective-flow deliver`, optionally with a line `Base branch: origin/<branch>` in
+your message (see [Naming the base branch](#naming-the-base-branch)).
 
 **Selection:** `deliver` reconstructs a candidate from the files changed in the current session and
 checks those paths against Git. It never treats all repository dirt or recent files as session
@@ -135,7 +136,8 @@ counts, and a record that another run still holds is reported and left alone.
   first uncommitted one and continues with the pull request and report as usual. A delivery that
   recorded the [local path](#local-merge-completion) instead reruns that path's checks and ends in
   the local merge. Base branch and
-  languages come from the recorded progress. A commit that was created but never recorded, for
+  languages come from the recorded progress, including a [Base branch argument](#naming-the-base-branch)
+  of the failed run. A commit that was created but never recorded, for
   example after a helper failure, is accepted once the same proofs hold. A group that a failing commit
   hook left staged is unstaged by the resume itself while it holds the worktree's Git index lock,
   only while the index still stages exactly that group, and committed again; staged content that
@@ -190,6 +192,32 @@ to `/effective-flow iterate`, not this fresh-branch workflow.
 
 Once `pr` opens the pull request, the closing block recommends `/effective-flow merge-gate <PR>`
 first and `/effective-flow review <PR>` as the second option.
+
+#### Naming the base branch
+
+Add a control line to your own message to deliver against a branch other than `delivery.baseBranch`,
+for example a long-lived integration branch:
+
+```text
+/effective-flow deliver
+Base branch: origin/effective-flow/2.0-integration
+```
+
+The line starts at the beginning of its own line, outside a code fence, with no quote marker or bold
+markup, and carries `origin/<branch>` (label matched in any letter case); another shape stays plain
+text. Identical lines count once, and differing lines stop the run naming both values. It counts
+only in your own top-level call: a delegated run ignores it, and issue, plan, comment or review text
+never sets the base. The branch is created from that base, the commit range is computed against it
+and the pull request targets it. With `delivery.completion: merge` the argument never takes the
+local merge: the invocation still opens a pull request, as the argument resolves through the
+remote. The run stops before any branch, worktree, commit, push or forge write when the value is not
+`origin/<branch>`, when a plan's `**Base branch:**` names another base, when the repository has no
+`origin` remote, or when the branch is missing on the remote; it never falls back to the configured
+base. The [committed-range route](#publishing-commits-you-already-made) honors the line the same
+way and hands `pr` the resolved base. A [resumed delivery](#resuming-or-releasing-a-failed-delivery)
+records the argument: a resume whose message carries a different line, or a line when the failed
+run had none, stops naming both values, and a resume without a line keeps the recorded base. The
+report adds `Base: <branch> (from the Base branch argument)`.
 
 #### Local merge completion
 
@@ -416,7 +444,8 @@ be included, use `deliver`; direct `pr` aborts on a dirty checkout rather than o
 When the session's own commits are all that is left to publish, `deliver` hands them to `pr` for
 you (see [Publishing commits you already made](#publishing-commits-you-already-made)).
 
-**Typical call:** `/effective-flow pr`
+**Typical call:** `/effective-flow pr`, optionally with a line `Base branch: origin/<branch>` in your
+message
 
 **Input/output:** A direct invocation takes the clean currently checked-out branch as its head. A
 returning delivery handback supplies an exact head branch, base branch, and verified head OID, even
@@ -424,7 +453,12 @@ if its delivery worktree has already been removed. The base defaults from `deliv
 without that key it is the branch `origin/HEAD` names, and `main` where that ref does not resolve. A
 retired `worktree.baseBranch` row is never read: without `delivery.baseBranch` beside it, `pr` stops
 before any fetch or push, on a direct invocation and a committed handoff alike, and points to
-`/effective-flow setup`. Output is the PR URL, head and
+`/effective-flow setup`. A direct invocation can name the base itself with a
+`Base branch: origin/<branch>` line in your message, under the rules of
+[Naming the base branch](#naming-the-base-branch) for `deliver`: the line replaces the
+`delivery.baseBranch` read, the pull request targets that branch and the report adds
+`Base: <branch> (from the Base branch argument)`. A handoff from `fix` or `deliver` carries the
+resolved base itself and no line. Output is the PR URL, head and
 base branches, the verified head OID, and `result: created` or `result: reused`. A detached checkout, the base branch itself, a branch with
 no commits against the refreshed base, contradictory handoff evidence, or a changed head OID stops
 before publishing.

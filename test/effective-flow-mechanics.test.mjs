@@ -1476,6 +1476,54 @@ test('base-branch-resolve classifies against the remote list and derives the def
   );
 });
 
+test('base-branch-resolve: an argument conflicting with the plan fails before any Git call and the key is allowed', async () => {
+  // The conflict is decided from the two inputs alone (no runner call), and `argumentBaseBranch`
+  // is in the operation's closed input allow-list: an agreeing pair resolves, an unknown key not.
+  const git = fakeGit({ remotes: ['origin'] });
+  const conflict = await run(
+    'base-branch-resolve',
+    {
+      cwd: tmpdir(),
+      configured: null,
+      planBaseBranch: 'origin/develop',
+      argumentBaseBranch: 'origin/main',
+    },
+    { runner: git.runner },
+  );
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.error.code, 'INVALID_INPUT');
+  assert.deepEqual(conflict.error.details, {
+    field: 'argumentBaseBranch',
+    argument: 'origin/main',
+    plan: 'origin/develop',
+  });
+  assert.equal(git.calls.length, 0, 'no Git call precedes the conflict');
+  const invalid = await run(
+    'base-branch-resolve',
+    { cwd: tmpdir(), configured: null, argumentBaseBranch: 'develop' },
+    { runner: git.runner },
+  );
+  assert.equal(invalid.error.code, 'INVALID_INPUT');
+  assert.equal(git.calls.length, 0, 'an invalid argument fails before any Git call');
+  const agreeing = await data(
+    'base-branch-resolve',
+    {
+      cwd: tmpdir(),
+      configured: null,
+      planBaseBranch: 'origin/develop',
+      argumentBaseBranch: 'origin/develop',
+    },
+    { runner: git.runner },
+  );
+  assert.deepEqual([agreeing.branch, agreeing.source], ['develop', 'argument']);
+  const unknown = await run(
+    'base-branch-resolve',
+    { cwd: tmpdir(), configured: null, argumentBase: 'origin/develop' },
+    { runner: git.runner },
+  );
+  assert.equal(unknown.error.code, 'INVALID_INPUT');
+});
+
 test('base-branch-resolve local arm: as written, then substituted once, else unresolvable', async () => {
   const git = fakeGit({
     remotes: [],

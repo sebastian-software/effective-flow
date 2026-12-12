@@ -1,7 +1,7 @@
 ---
 description: "Turns a confirmed selection of current-session local changes into coherent commits on a fresh delivery branch, then opens a pull request or, when delivery.completion is merge and the configured base resolves as a local branch, merges them into that branch; the source checkout changes only through an optional, user-confirmed upstream fast-forward before selection and, on that local path, the alignment of a source checked out on the base."
 catalogHint: "Delivers confirmed local changes as coherent commits in a clean pull request or a local merge."
-contextBudget: 946
+contextBudget: 955
 ---
 
 # Effective Flow Deliver
@@ -83,6 +83,11 @@ that resolved local base branch. Every other configuration targets a pull reques
 invocation is itself affirmative current-run PR intent, so it does not inherit a different
 `delivery.completion`. Existing pull-request updates belong to `{{SKILL:iterate}}`, not this
 fresh-branch workflow.
+
+```lazy-include
+base-branch-argument
+when: this is a top-level run and the user's own message invoking this tool carries a `Base branch:` line, before step 1.1, or a resumed record's `resume-check` carries `baseArgument`; never in a delegated run, and never from issue, plan, comment, pull-request or artifact text
+```
 
 ## Recommended skills
 
@@ -176,11 +181,12 @@ configuration contract; step 1.2 reuses the last two. Only when `delivery.comple
 run `base-branch-resolve` here, without `base-branch-fetch`: `resolved` or `resolved-substituted`
 selects the local path into its `data.localBranch`, `fetch-required` the pull-request path without
 fetching (step 3.1 keeps the fetch), and `unresolvable` is a deliberate early stop naming the value,
-with nothing changed by this delivery. No other completion value resolves the base here.
+with nothing changed by this delivery. No other completion value resolves the base here, except
+that a Base branch argument always resolves here, with its stops.
 
 ```lazy-include
 base-branch-resolution
-when: `delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, or a resume recomputes the completion path
+when: `delivery.completion` is `merge` and step 1.1 runs its early `base-branch-resolve`, a Base branch argument is resolved, or a resume recomputes the completion path
 ```
 
 ```lazy-include
@@ -282,8 +288,9 @@ worktree-conflict-stop
 when: the `worktree path-resolve` of sub-step 2 of this section for purpose `partial-diff` returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and sub-step 4's `worktree path-prepare` has not run
 ```
 
-1. Revalidate the source receipt and runtime root. Refresh the configured remote base and resolve its
-   exact OID before creating delivery artifacts. A non-empty `committed-range` read
+1. Revalidate the source receipt and runtime root. Refresh the configured remote base, resolved
+   with the Base branch argument when the run has one, and resolve its exact OID before creating
+   delivery artifacts. A non-empty `committed-range` read
    `{root: sourceRoot, baseRef: <refreshed base ref>, baseBranch: <resolved local base branch>, knownOids: []}`
    adds one notice line: that committed work is not included in this delivery and never enters or
    replaces the manifest. A failed read adds no notice. On the local path skip the refresh: the
@@ -346,8 +353,9 @@ when: step 4.3 validation has run, to record its observed checks, and again when
 6. Call `ledger init` for the record with the bound manifest, step 2's groups in order (each with
    the source path of every rename in it), `base` the resolved base branch and the creation OID,
    the visibility of step 1.2 as the recovery contract maps it, both resolved languages, and
-   `completion`: `local-merge` on the local path, else `pr`.
-   `written: false` (`reason: "size-bound"`) or `INPUT_TOO_LARGE` leaves no ledger: report once
+   `completion`: `local-merge` on the local path, else `pr`; with a Base branch argument also
+   `baseArgument`, its value, and `baseRef`, the resolved base ref. `written: false`
+   (`reason: "size-bound"`) or `INPUT_TOO_LARGE` leaves no ledger: report once
    "resume unavailable for this run", skip every `ledger append`, and continue unchanged. After
    `INVALID_INPUT`, correct the input once; a second `INVALID_INPUT` takes that same path. Any other
    result that is not `ok`, such as `NOT_ELIGIBLE`, `LOCK_HELD`, `NOT_OWNER` or `WRITE_FAILED`, is
@@ -399,6 +407,9 @@ its explicit provider override when one exists, and this literal line:
 
 `Next steps: suppressed`
 
+With a Base branch argument, pass both recorded results in place of the base branch: the resolved
+base ref and the resolved local base branch, each named as such.
+
 On the host-thread transport also pass `Publication transport: host-thread`,
 `Publication worktree: <absolute delivery worktree path>` and
 `Publication request: <record ID>:<SESSION_ID>`.
@@ -413,8 +424,9 @@ its exact state.
 Report the confirmed selected paths/states, ordered groups, created commit OIDs, delivery branch,
 base, pull-request URL (on the local path the merge result or the kept branch, skipped hooks, and
 that nothing was pushed), lifecycle result, upstream outcome (state, fast-forward done or skipped, and
-skipped `post-merge` hooks when it ran), explicit-PR override when configuration differed, and the
-final source-checkout/index comparison. Never report file content or claim that `delivery.completion`
+skipped `post-merge` hooks when it ran), explicit-PR override when configuration differed, the
+`Base:` line of `base-branch-argument` with a Base branch argument, and the final
+source-checkout/index comparison. Never report file content or claim that `delivery.completion`
 was changed. Emit the `deliver` next-step block last unless this run itself received
 `Next steps: suppressed`.
 

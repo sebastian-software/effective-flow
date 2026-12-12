@@ -1,6 +1,6 @@
 # Let fix, deliver and pr target a named base branch without a plan
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #986
@@ -320,3 +320,58 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-12
+**Workflow:** `effective-flow build` (via `effective-flow apply`), Quality profile
+
+### Implemented
+
+- `baseBranchResolve` accepts an optional `argumentBaseBranch`, validated like the plan value.
+  Selection is argument, then plan header, then `delivery.baseBranch`, then the derived default; a
+  differing plan value fails `INVALID_INPUT` with both values before any Git call, and `source`
+  reports `argument`.
+- The partial-diff ledger records the optional pair `baseArgument`/`baseRef` (both or neither,
+  `baseRef` equal to the argument and to `origin/<base.branch>`); `resume` and `resume-check`
+  return the pair only when recorded, and a ledger without it keeps its exact earlier shape.
+- New lazy fragment `src/shared/base-branch-argument.md` owns the control line, its top-level-only
+  trust boundary, the stops, `fix`'s PR intent, the handover and the resume comparison; `fix`,
+  `deliver` and `pr` load it through eager triggers. Shared fragments name only an argument one of
+  these triggers accepted, so no other tool can take one from untrusted text.
+- `deliver` carries the argument on the partial-diff, committed-range and resume routes and hands
+  `pr` the typed pair; harness `existing` reuse takes the partial-diff path.
+- User and developer guides plus the project-setup ADR describe the line.
+
+### Test results
+
+- Full-suite point (Phase 5, before the review corrections): `pnpm agent:check`, `node build.mjs`
+  and `pnpm test:distribution` exit 0. `pnpm test`: 8560 tests, 8460 passed, 98 skipped, one failed
+  and one cancelled, both load-timing tests outside the change
+  (`host-driver-remaining-admission`, `merge-gate-eval-round`); a focused rerun of both files passed
+  51/51.
+- Review corrections were verified targeted: `pnpm agent:check`, `node build.mjs`,
+  `pnpm test:distribution` exit 0; state-ledger tests 104/104; recovery-core consumers 152/152;
+  `pnpm test:workflow-contracts` over the changed prose 1289 passed, 0 failed.
+- `pnpm eval iterate|merge-gate|next-steps verify`: no integrity blockers; freshness debt recorded.
+
+### Pending post-merge criteria
+
+- Pending: the manual `./local-link.sh` smoke run from the validation plan (throwaway branch
+  `effective-flow/base-argument-smoke`, `fix`, `deliver` and `pr` with the line, one invalid value);
+  verifier: maintainer.
+
+## Review findings
+
+**Date:** 2026-12-12
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     9 |
+| Open / Not implemented |     0 |
+
+One further Note (offering resume candidates whose recorded argument conflicts with the new line as
+not resumable) was closed as a follow-up outside this plan's scope.

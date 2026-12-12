@@ -13,7 +13,7 @@
 //   cleanup plan          {cwd, executionRoot, decisions?}
 //   cleanup apply         {cwd, executionRoot, decisions?, items}
 //   ledger init           {cwd, executionRoot, recordId, sessionId, manifest, groups, base,
-//                          visibility, language, completion?}
+//                          visibility, language, completion?, baseArgument?, baseRef?}
 //   ledger append         {cwd, executionRoot, recordId, sessionId, commitOid}
 //   worktree resume-check {cwd, executionRoot, recordId, visibility}
 //   ledger reconcile      {cwd, executionRoot, recordId, sessionId}
