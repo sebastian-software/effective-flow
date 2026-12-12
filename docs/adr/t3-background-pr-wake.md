@@ -45,8 +45,8 @@ The delegated `merge-gate` run and any sub-agent never probe, watch or start a w
   `<RUNTIME_STATE_ROOT>/.effective-flow/pr-wake/<wait-id>.json`, no-clobber and capped at 64 KiB,
   through the runtime-state guard. The command's output is never parsed.
 - **No-wake switch for one wait.** Under `host-watch`, a passing non-required check is not
-  guaranteed to wake the session, and the gate never depends on a wake that is not guaranteed, so a
-  `merge-gate` wait on only non-required checks or bots used to end in the no-wake stop, and the
+  guaranteed to wake the session, so a `merge-gate` wait on only non-required checks or bots, whose
+  only completion signal is such a wake, used to end in the no-wake stop, and the
   user had to start a second, equally expensive gate run. That stop had no other rationale; it
   rests on the missing guarantee, not on such wakes never coming (#1009). Where it would apply and the run has an owning top-level caller (a dispatch with
   `Wait transport: host-watch`, or a top-level inline run), that one wait switches to a background

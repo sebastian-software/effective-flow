@@ -44,8 +44,8 @@ that **switched wait** names `background-wake`, while the run's transport stays 
 
 **Checks that are not required.** Under `host-watch`, a non-required check that passes is not guaranteed to wake the session. One
 that fails may wake it as a failed check, and a check of unstated requiredness may behave like a
-non-required one; neither wake is guaranteed, and no rule below depends on a wake that is not
-guaranteed. Where no tool rule below governs the wait, a run
+non-required one; neither wake is guaranteed, and no rule below treats one as guaranteed: where a
+suspension can still hinge on such a wake, the "Watch" warning says so. Where no tool rule below governs the wait, a run
 that must wait for such a check hands back to the user, naming the check and any completion time
 only as an estimate with its basis from host data, never invented; "Unwatch" applies and polling
 stays forbidden. A wake that reports only part of the required checks as passed is an ordinary

@@ -30713,7 +30713,8 @@ test('every sleep, --watch, pr-checks-wait, Monitor or ScheduleWakeup occurrence
 // one, where no tool rule governs the wait, hands back to the user instead of polling, and it
 // leaves wake classification to the merge-gate and iterate rules. The paragraph sits between the
 // wait rule and **The tools.**, so it reads as a qualification of the wait rule. A comment a job
-// posts may wake the session, but no rule relies on that wake.
+// posts may wake the session, but no rule relies on that wake. It never claims that no rule depends
+// on such a wake: suspensions outside the No-wake stop still can, and the Watch warning names them.
 test('host-pr-watch T3 section hands a wait on a non-required job back to the user', () => {
   const raw = hostPrWatchT3Section();
   const heading = raw.indexOf('**Checks that are not required.**');
@@ -30729,6 +30730,7 @@ test('host-pr-watch T3 section hands a wait on a non-required job back to the us
   for (const old of [
     'a non-required check that passes never wakes the session',
     'optional shard passes do not wake the gate',
+    'no rule below depends on a wake that is not guaranteed',
   ]) {
     assert.ok(!section.includes(old), `the T3 section must not state: ${old}`);
   }
@@ -30738,6 +30740,10 @@ test('host-pr-watch T3 section hands a wait on a non-required job back to the us
   );
   assert.match(paragraph, /classified by the `merge-gate` and `iterate` wake rules below/);
   assert.match(paragraph, /may wake the session like any new comment, but no rule relies on it/);
+  assert.match(
+    paragraph,
+    /no rule below treats one as guaranteed: where a suspension can still hinge on such a wake, the "Watch" warning says so/,
+  );
 });
 
 // Invariant (#848): on T3 no merge-gate suspension waits on a pending set whose only completion
