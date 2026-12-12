@@ -14218,6 +14218,114 @@ test('planMarker lists every validly marked pull request without a body', async 
   }
 });
 
+// Invariant: `omitBody: true` keeps pull-request text out of the caller's context on success and on
+// failure, while `pr-read` still states what a hash-guarded replacement body needs.
+test('omitBody returns pull requests without their body on both providers', async () => {
+  const secret = 'SECRET-BODY-TEXT';
+  const body = `${secret}\n\n${planMarker()}`;
+  const quoted = 'docs/plan/2026-09-01-a "quoted" plan.md';
+  for (const [repository, pull, answer] of [
+    [githubRepository, githubPlanPull, (value) => ({ stdout: JSON.stringify(value), stderr: '' })],
+    [
+      forgejoRepository,
+      forgejoPlanPull,
+      (value) => ({ stdout: JSON.stringify(value), stderr: TEA_OK }),
+    ],
+  ]) {
+    const call = (operation, input, value) =>
+      executeOperation(
+        operation,
+        { repository, omitBody: true, ...input },
+        {
+          runner: fakeRunner([
+            { status: 0, ...answer(value) },
+            { status: 0, ...answer([]) },
+          ]),
+          skipProbe: true,
+          apply: operation === 'pr-update-title',
+        },
+      );
+
+    const listed = await call('pr-list', {}, [
+      pull({ number: 1, body }),
+      pull({ number: 2, body: `${secret} without a marker` }),
+    ]);
+    assert.equal(listed.ok, true, JSON.stringify(listed));
+    assert.deepEqual(
+      listed.data.result.map((item) => [item.number, item.planPrMarker, item.sameRepository]),
+      [
+        [1, PLAN_PATH, true],
+        [2, undefined, true],
+      ],
+    );
+    assert.equal(JSON.stringify(listed).includes(secret), false);
+
+    const readPull = await call('pr-read', { number: 7 }, pull({ body }));
+    assert.equal(readPull.ok, true, JSON.stringify(readPull));
+    assert.equal(JSON.stringify(readPull).includes(secret), false);
+    assert.equal(Object.hasOwn(readPull.data.result, 'body'), false);
+    const hashed = await executeOperation('body-hash', { body });
+    assert.equal(JSON.stringify(hashed.data).includes(readPull.data.result.bodySha256), true);
+    assert.match(readPull.data.result.bodySha256, /^[a-f0-9]{64}$/);
+    assert.equal(readPull.data.result.planPrMarkerLine, planMarker());
+
+    const escaped = await call('pr-read', { number: 7 }, pull({ body: planMarker(quoted) }));
+    assert.equal(escaped.data.result.planPrMarkerLine, planMarker(quoted));
+
+    const unmarked = await call('pr-read', { number: 7 }, pull({ body: null }));
+    assert.equal(Object.hasOwn(unmarked.data.result, 'planPrMarkerLine'), false);
+    assert.match(unmarked.data.result.bodySha256, /^[a-f0-9]{64}$/);
+
+    const broken = await executeOperation(
+      'pr-read',
+      { repository, number: 7, omitBody: true },
+      {
+        runner: fakeRunner([{ status: 1, stdout: `{"body":"${secret}"`, stderr: secret }]),
+        skipProbe: true,
+      },
+    );
+    assert.equal(broken.ok, false);
+    assert.equal(JSON.stringify(broken).includes(secret), false);
+  }
+
+  const titled = await executeOperation(
+    'pr-update-title',
+    { repository: githubRepository, number: 7, payload: { title: 'feat: x' }, omitBody: true },
+    {
+      runner: fakeRunner([
+        {
+          status: 0,
+          stdout: JSON.stringify(githubPlanPull({ title: 'feat: x', body })),
+          stderr: '',
+        },
+      ]),
+      skipProbe: true,
+      apply: true,
+    },
+  );
+  assert.equal(titled.ok, true, JSON.stringify(titled));
+  assert.equal(titled.data.result.title, 'feat: x');
+  assert.equal(JSON.stringify(titled).includes(secret), false);
+
+  for (const [operation, omitBody] of [
+    ['pr-list', false],
+    ['pr-read', 'true'],
+    ['pr-comments-read', true],
+    ['body-hash', true],
+  ]) {
+    const runner = fakeRunner([]);
+    const refused = await executeOperation(
+      operation,
+      { repository: githubRepository, number: 7, body: '', omitBody },
+      { runner },
+    );
+    assert.equal(refused.ok, false, operation);
+    assert.equal(refused.error.code, 'INVALID_PAYLOAD');
+    assert.equal(refused.error.details.field, 'omitBody');
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
 test('the probes report the title-update and mark-ready capabilities', async () => {
   const github = await probeProvider(
     githubRepository,

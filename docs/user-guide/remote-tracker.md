@@ -1076,6 +1076,14 @@ plan path, such as the scheduled discovery of Issue Buddy. It combines with `pla
 the narrower filter; any other `planMarker` value fails with `INVALID_PAYLOAD`, and the error
 envelope drops its excerpts as with `planPath`.
 
+`pr-list`, `pr-read` and `pr-update-title` accept `omitBody: true`, for a caller that needs a pull
+request that may carry no plan marker but must not take in its text. The record then has no `body`,
+and an error envelope carries no output excerpt. `pr-read` adds `bodySha256`, the value
+`pr-update-body` expects as `expectedBodyHash`, and for a valid plan marker `planPrMarkerLine`, the
+exact line to keep in a replacement body. Any other value, and the option on any other operation,
+fails with `INVALID_PAYLOAD` before any provider call. The `pr` tool uses it for its lookup and for
+finishing a plan draft.
+
 `pr-read` also accepts an optional closed input `receiptContext`, `{}` or an object with the optional
 keys `expectedTarget` (`forge` or `external`) and `expectedExternalTool` (not allowed with `forge`).
 An invalid context fails with `INVALID_PAYLOAD` before any provider or runner call. With it, the

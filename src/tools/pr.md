@@ -277,8 +277,8 @@ when: a new PR or plan draft finish needs a body too long or quote-heavy for a l
 
 8. **Look up an existing open PR:** On the host-thread transport, the host lookup of
    `pr-publication-thread` replaces this step. After the successful push, invoke the helper's
-   `pr-list` operation for open pull requests, with the execution root as `cwd`. For every returned item whose normalized `head`,
-   `base`, `state`, or URL is missing, hydrate the item through the helper's `pr-read` operation;
+   `pr-list` operation for open pull requests, with the execution root as `cwd` and `omitBody: true`. For every returned item whose normalized `head`,
+   `base`, `state`, or URL is missing, hydrate the item through the helper's `pr-read` operation with `omitBody: true`;
    abort as invalid/unparseable output if any item remains incomplete. Exact-filter the complete
    normalized details using `head === <head-branch>`, `base === <base-branch>`, and
    `sameRepository === true`, where `<base-branch>` is the resolved local base branch and never
@@ -299,9 +299,9 @@ when: a new PR or plan draft finish needs a body too long or quote-heavy for a l
      match proves open, same repository, and exact base. Require implementation evidence:
      `git -C <execution-root> diff --name-only -z --no-renames <merge-base> <head OID>`, from the
      merge base of step 4's diff base and the head, lists a path other than `P` and `A`. Then run
-     step 9 for it, read the body fresh through `pr-read`, hash it with `body-hash`, and apply, each
-     dry run first: `pr-update-title` with the derived title; the hash-guarded `pr-update-body` with
-     the derived body plus the unchanged marker line as its own line; then `pr-mark-ready`, skipped
+     step 9 for it, run `pr-read` fresh with `omitBody: true`, and apply, each
+     dry run first: `pr-update-title` with the derived title and `omitBody: true`; `pr-update-body` guarded by
+     the read's `bodySha256`, with the derived body plus its `planPrMarkerLine` verbatim as its own line; then `pr-mark-ready`, skipped
      when it is no longer a draft. On Forgejo, only while it is a draft, the body update runs first and
      `pr-mark-ready` with `payload.title` replaces `pr-update-title` as the final, combined edit; otherwise
      `pr-update-title` runs on its own. Under `Keep draft: requested` there is no ready edit: on

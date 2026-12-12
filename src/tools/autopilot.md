@@ -133,7 +133,7 @@ Run every helper as the literal call `node <skill-root>/scripts/<helper>.mjs <op
 Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`.
 Parse exactly one envelope; a nonzero exit or `ok: false` is a preflight stop before `run-init`
 and a `post-branch-failure` blocker after it. Every `autopilot.mjs` call carries
-`cwd: <RUNTIME_STATE_ROOT>`; the helper owns validation, classification, the ledger, the
+`cwd: <RUNTIME_STATE_ROOT>`, except `decision-classify` and `decision-extract`, which reject it; the helper owns validation, classification, the ledger, the
 appendix and its scan. Never write the ledger, the appendix or a decision record any other way.
 
 ## Phase 1: Preflight and classification

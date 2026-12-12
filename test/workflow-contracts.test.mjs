@@ -27186,7 +27186,7 @@ test('pr finishes a plan draft only on its number or as recovery, with evidence,
     'Require implementation evidence',
     'step 9',
     '`pr-read`',
-    '`body-hash`',
+    '`omitBody: true`',
     'each dry run first',
     '`pr-update-title`',
     'hash-guarded `pr-update-body`',
@@ -31614,8 +31614,8 @@ test('plan draft finalization renders the record in step 9, before the hash-guar
   ordered(
     finish,
     'run step 9 for it',
-    'hash it with `body-hash`',
-    'the hash-guarded `pr-update-body`',
+    'run `pr-read` fresh with `omitBody: true`',
+    "`pr-update-body` guarded by the read's `bodySha256`",
   );
   assert.ok(prBodyCheck().includes("before the plan draft finish's body update"));
   const render = verificationEvidenceSection('Render. Call', '- Outcomes:');

@@ -99,7 +99,7 @@ used and stays unchanged. In hidden mode this path never runs: take the "Local b
    resolved path. Run no `worktree.setup`.
    **Existing branch** (a rerun on the same plan): when that branch exists locally or on the
    remote, make the literal `remote-tracker.mjs pr-list` call with
-   `{cwd, state: "open", head: "<branch>"}`. Continue only on exactly one item that is
+   `{cwd, state: "open", head: "<branch>", planMarker: true}`. Continue only on exactly one item that is
    `sameRepository: true`, `draft: true`, whose `base` is the resolved local base branch and whose
    valid `planPrMarker` names this plan. Fetch the branch; its changes against
    `git merge-base <resolved base ref> <remote>/<branch>` must touch only this plan file. Add the

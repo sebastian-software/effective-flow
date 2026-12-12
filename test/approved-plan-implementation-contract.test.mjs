@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { collectIncludeNames } from '../build-lib.mjs';
-import { GATE_STOP_KINDS, RUN_OUTCOMES } from '../src/scripts/autopilot-core.mjs';
+import { executeOperation, GATE_STOP_KINDS, RUN_OUTCOMES } from '../src/scripts/autopilot-core.mjs';
 
 const read = (relative) => readFileSync(new URL(`../src/${relative}`, import.meta.url), 'utf8');
 const flat = (text) => text.replace(/\s+/g, ' ');
@@ -352,6 +352,39 @@ test('the plan pull-request input is explicit, body-free and stops on a delivere
 // body passes only opaquely into `body-hash` and `appendix-merge`; `pr-automation-lines` names
 // every autopilot self-run of that update, the plan pull-request source and the awaiting-approval
 // note included.
+// Invariant: no pull-request body reaches an autopilot run through `pr` either: its lookup, the
+// hydration, the plan draft finish and GitHub's title edit, which answers with the full record, all
+// ask for the body-free form. The hidden-mode rerun lookup lists plan pull requests only.
+test('the pr lookup and the plan draft finish read no pull-request body', () => {
+  const pr = flat(read('tools/pr.md'));
+  const step = pr.slice(
+    pr.indexOf('8. **Look up an existing open PR:**'),
+    pr.indexOf('9. **Derive'),
+  );
+  assert.match(step, /`pr-list` operation [^.]+ and `omitBody: true`/);
+  assert.match(step, /through the helper's `pr-read` operation with `omitBody: true`/);
+  assert.match(step, /run `pr-read` fresh with `omitBody: true`/);
+  assert.match(step, /`pr-update-title` with the derived title and `omitBody: true`/);
+  assert.match(step, /its `planPrMarkerLine` verbatim as its own line/);
+  assert.match(BLOCKERS, /`\{cwd, state: "open", head: "<branch>", planMarker: true\}`/);
+});
+
+// Invariant: the general `cwd` rule names the two pure operations whose closed input rejects it.
+test('the autopilot cwd rule excepts exactly the operations that reject it', async () => {
+  assert.match(
+    flat(read('tools/autopilot.md')),
+    /Every `autopilot\.mjs` call carries `cwd: <RUNTIME_STATE_ROOT>`, except `decision-classify` and `decision-extract`, which reject it/,
+  );
+  for (const [operation, input] of [
+    ['decision-classify', { decision: {}, budgetRemaining: 1 }],
+    ['decision-extract', { text: '# Plan' }],
+  ]) {
+    const refused = await executeOperation(operation, { ...input, cwd: '/' });
+    assert.equal(refused.ok, false);
+    assert.match(refused.error.message, /cwd is not allowed/);
+  }
+});
+
 test('the body-free rule states the appendix-only update as its one exception', () => {
   assert.match(
     SOURCES,
