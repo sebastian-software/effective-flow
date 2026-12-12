@@ -405,3 +405,5 @@ service that a plan makes newly required for an existing check to `effective-del
 `plan-issue`, `plan-review` and Issue Buddy flat planning. That reusable guidance is pending upstream;
 until it ships, `src/` keeps only the operational trigger, the four recorded fields, the necessity rule
 and the decision rule, and cuts them back to artifact and decision routing once the skill covers them.
+
+<!-- base-argument smoke: deliver -->
