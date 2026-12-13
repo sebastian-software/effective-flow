@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.92.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.91.0...effective-flow-v1.92.0) (2026-12-13)
+
+
+### Features
+
+* **retro:** report admission wait per execution-environment run ([#1010](https://github.com/sebastian-software/effective-flow/issues/1010)) ([9225ee8](https://github.com/sebastian-software/effective-flow/commit/9225ee8d0a61ae639e946b79d5654907fa4801ee))
+
+
+### Bug Fixes
+
+* **deliver:** leave Base-branch-conflicting deliveries out of the resume offer ([#1012](https://github.com/sebastian-software/effective-flow/issues/1012)) ([db1f63f](https://github.com/sebastian-software/effective-flow/commit/db1f63f6ab414abfc9946129034ae68dd8ab14d0)), closes [#1008](https://github.com/sebastian-software/effective-flow/issues/1008)
+* **merge-gate:** classify PR-watch wakes by cause under both transports ([#1013](https://github.com/sebastian-software/effective-flow/issues/1013)) ([1a73e64](https://github.com/sebastian-software/effective-flow/commit/1a73e6424a9c76a0d577f9238bfca25b00aae947)), closes [#1009](https://github.com/sebastian-software/effective-flow/issues/1009)
+* **merge-gate:** reject a relayed iterate round that implements without approval ([#1016](https://github.com/sebastian-software/effective-flow/issues/1016)) ([dbe8b83](https://github.com/sebastian-software/effective-flow/commit/dbe8b83508bb82b815b9d290fa8b72c1f1bc0168))
+
 ## [1.91.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.90.0...effective-flow-v1.91.0) (2026-12-12)
 
 
