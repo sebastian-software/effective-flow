@@ -1318,7 +1318,7 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   `test/setup-status-core.test.mjs` fails when the map and those exports diverge and proves
   byte-identical repositories, `.git/` included, after a run.
 - **Delegation-envelope.** Invoke it as `node <skill-root>/scripts/delegation-envelope.mjs
-<build|validate>` with one JSON object on standard input whose `cwd` is the verified
+<build|validate|check-return>` with one JSON object on standard input whose `cwd` is the verified
   `RUNTIME_STATE_ROOT`; input never travels as command-line arguments. `merge-gate` uses it for
   every delegation to `iterate`. `build` takes the control values, the ordered thread and body
   items, and an optional CI-repair instruction; `reviewId` and `threadId` may be JSON integers or
@@ -1331,7 +1331,8 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   manifest snapshot exclusively under `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/`. It
   returns the path, a `sha256:` digest, and the identifier → durable-key map. `validate` recomputes
   that digest before re-checking the structure against the snapshot, so text added to the file
-  after `build` fails. It never scans the region below the delimiter for keywords. Failures come
+  after `build` fails. `check-return` is the gate's receiver-side check of a returned `iterate`
+  round against the validated envelope snapshot. It never scans the region below the delimiter for keywords. Failures come
   back as stable error codes with a nonzero exit code. The canonical envelope shapes, and the
   rationale for the minting order, the absence-check scope, the token and the helper itself, live
   in the lazily loaded `delegation-envelope-examples` fragment.
