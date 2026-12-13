@@ -1919,6 +1919,49 @@ test('check-return: unminted entries are inert within the receiver caps and neve
   assert.equal(result.inertCount, 15);
 });
 
+// Invariant: an entry is inert whatever its shape unless it is an object whose identifier is a
+// string the run minted (counted every time, listed only for an in-cap string identifier); only
+// a minted entry is shape-checked and fails closed with INVALID_PAYLOAD.
+test('check-return: unminted entries are inert whatever their shape, and a minted entry is still shape-checked', async (t) => {
+  for (const runState of ['relayed', 'non-interactive']) {
+    const { ids, run, check } = await checkReturnFixture(t, runState);
+    const listed = { verdict: 'ok', reasons: [], inert: ['ci'], inertCount: 1 };
+    const counted = { verdict: 'ok', reasons: [], inert: [], inertCount: 1 };
+    const sha = 'a'.repeat(40);
+    for (const [label, overrides, expected] of [
+      ['string shas', { returned: [{ identifier: 'ci', shas: 'HEAD' }] }, listed],
+      ['short sha', { returned: [{ identifier: 'ci', shas: ['abc1234'] }] }, listed],
+      ['uppercase sha', { returned: [{ identifier: 'ci', shas: ['A'.repeat(40)] }] }, listed],
+      ['extra key', { returned: [{ identifier: 'ci', shas: [], extra: 1 }] }, listed],
+      ['number outcome', { outcomes: { ci: 5 } }, listed],
+      ['array outcome', { outcomes: { ci: [] } }, listed],
+      ['non-object entry', { returned: ['ci'] }, counted],
+      ['null entry', { returned: [null] }, counted],
+      ['missing identifier', { returned: [{ shas: [sha] }] }, counted],
+      ['non-string identifier', { returned: [{ identifier: 7, shas: [] }] }, counted],
+      [
+        'several malformed entries',
+        { returned: [{ identifier: 'ci', shas: 'HEAD' }, 'x'], outcomes: { ci: 5 } },
+        { verdict: 'ok', reasons: [], inert: ['ci'], inertCount: 3 },
+      ],
+    ]) {
+      assert.deepEqual(await check(overrides), expected, `${runState}: ${label}`);
+    }
+    for (const [label, overrides] of [
+      ['string shas', { returned: [{ identifier: ids[0], shas: 'HEAD' }] }],
+      ['short sha', { returned: [{ identifier: ids[0], shas: ['abc1234'] }] }],
+      ['extra key', { returned: [{ identifier: ids[0], shas: [], extra: 1 }] }],
+      ['number outcome', { outcomes: { [ids[0]]: 5 } }],
+      ['array outcome', { outcomes: { [ids[0]]: [] } }],
+    ]) {
+      const envelope = await run(overrides);
+      assert.equal(envelope.ok, false, `${runState}: minted ${label}`);
+      assert.equal(envelope.result, undefined, `${runState}: minted ${label}`);
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD', `${runState}: minted ${label}`);
+    }
+  }
+});
+
 // Invariant: check-return fails closed with a structured code and no verdict when the snapshot
 // cannot be trusted or the input is malformed; a snapshot rewritten to non-interactive no longer
 // matches the digest-checked message text.

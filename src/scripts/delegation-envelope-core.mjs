@@ -1729,8 +1729,9 @@ const CHECK_RETURN_KEYS = Object.freeze([
 ]);
 const BLOCKED_ID_FORMAT = /^[A-Za-z0-9._-]+$/;
 
-// Shape checks of the gate's input. Only minted-ness is decided later, from the verified snapshot,
-// so an entry under any other identifier is shape-checked no further than its identifier.
+// Shape checks of the gate's input. `outcomes` and `returned` are checked here only as containers:
+// minted-ness is decided later, from the verified snapshot, and only an entry under a minted
+// identifier is then shape-checked, so an unminted entry is inert whatever its shape.
 function normalizeCheckReturn(input) {
   requireObject(input, 'input');
   const keys = Object.keys(input);
@@ -1754,28 +1755,9 @@ function normalizeCheckReturn(input) {
     }
   }
   requireObject(input.outcomes, 'outcomes');
-  const outcomes = Object.entries(input.outcomes).map(([identifier, value]) => {
-    const values = Array.isArray(value) ? value : [value];
-    if (values.length === 0 || values.some((entry) => typeof entry !== 'string')) {
-      fail('INVALID_PAYLOAD', 'each outcomes value must be a string or a non-empty string array');
-    }
-    return { identifier, values: [...new Set(values)].sort() };
-  });
+  const outcomes = Object.entries(input.outcomes);
   if (!Array.isArray(input.returned)) fail('INVALID_PAYLOAD', 'returned must be an array');
-  const returned = input.returned.map((entry, index) => {
-    requireObject(entry, `returned[${index}]`);
-    requireExactKeys(entry, ['identifier', 'shas'], `returned[${index}]`);
-    if (typeof entry.identifier !== 'string') {
-      fail('INVALID_PAYLOAD', `returned[${index}].identifier must be a string`);
-    }
-    if (
-      !Array.isArray(entry.shas) ||
-      entry.shas.some((sha) => typeof sha !== 'string' || !OBJECT_ID_FORMAT.test(sha))
-    ) {
-      fail('INVALID_PAYLOAD', `returned[${index}].shas must be full lowercase object ids`);
-    }
-    return { identifier: entry.identifier, shas: entry.shas };
-  });
+  const returned = input.returned;
   if (typeof input.deferredCommands !== 'boolean') {
     fail('INVALID_PAYLOAD', 'deferredCommands must be a boolean');
   }
@@ -1833,22 +1815,39 @@ export async function checkReturn(input) {
   let inertCount = 0;
   const markInert = (identifier) => {
     inertCount += 1;
-    if (identifier.length <= MAX_INERT_IDENTIFIER) inert.push(identifier);
+    if (typeof identifier === 'string' && identifier.length <= MAX_INERT_IDENTIFIER) {
+      inert.push(identifier);
+    }
   };
   const commits = new Map();
-  for (const { identifier, shas } of normalized.returned) {
-    if (!minted.has(identifier)) {
+  normalized.returned.forEach((entry, index) => {
+    const isEntry = entry !== null && typeof entry === 'object' && !Array.isArray(entry);
+    const identifier = isEntry ? entry.identifier : undefined;
+    if (typeof identifier !== 'string' || !minted.has(identifier)) {
       markInert(identifier);
-      continue;
+      return;
+    }
+    requireExactKeys(entry, ['identifier', 'shas'], `returned[${index}]`);
+    const { shas } = entry;
+    if (
+      !Array.isArray(shas) ||
+      shas.some((sha) => typeof sha !== 'string' || !OBJECT_ID_FORMAT.test(sha))
+    ) {
+      fail('INVALID_PAYLOAD', `returned[${index}].shas must be full lowercase object ids`);
     }
     commits.set(identifier, [...new Set([...(commits.get(identifier) ?? []), ...shas])].sort());
-  }
+  });
   const stated = [];
-  for (const { identifier, values } of normalized.outcomes) {
+  for (const [identifier, value] of normalized.outcomes) {
     if (!minted.has(identifier)) {
       markInert(identifier);
       continue;
     }
+    const raw = Array.isArray(value) ? value : [value];
+    if (raw.length === 0 || raw.some((entry) => typeof entry !== 'string')) {
+      fail('INVALID_PAYLOAD', 'each outcomes value must be a string or a non-empty string array');
+    }
+    const values = [...new Set(raw)].sort();
     if (values.some((value) => value !== 'unassessed')) stated.push({ identifier, values });
   }
   const inertResult = {
