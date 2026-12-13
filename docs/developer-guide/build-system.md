@@ -1602,6 +1602,9 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   (`reason: approval-syntax`). The decision contract and the evidence model are in the
   [human intent approval ADR](../adr/human-intent-approval.md); the caller contract is
   `src/shared/plan-approval.md`, loaded lazily by `plan` Phase 7 and the plan-file branch of
+  `review`. A `kind: concept` call binds the local repository ID even with a remote, and its `verify`
+  refuses `pullRequest` with `INVALID_INPUT`; its offer sites and read contract are the "Concept
+  approval" section of that fragment, loaded lazily by `concept` Phase 6 and the concept branch of
   `review`. `publish` of `plan-publication.mjs` reports the plan's `approvalDigest`.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an
