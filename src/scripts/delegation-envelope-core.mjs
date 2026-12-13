@@ -9,9 +9,15 @@
 // structural checks against the snapshot. Neither operation ever scans the caller-supplied region
 // below the delimiter for keywords; that region is only split on the boundary token and counted.
 //
+// `check-return` re-runs the full `validate` path and, from the verified snapshot only, decides
+// whether a returned `Run state: relayed` round acted without a consumed approval: a returned
+// commit, a stated outcome, deferred commands or a changed thread under an identifier the run
+// minted is `approval-missing`; head movement alone is `unattributed-movement`.
+//
 // The receiver rules stated in `src/tools/iterate.md` stay the authoritative contract; this module
-// implements the sender half of them and nothing more. It is deterministic apart from the injected
-// randomness, so a failure is never retried and never repaired best-effort.
+// implements the sender half of them plus that caller-side approval check, and nothing more. It is
+// deterministic apart from the injected randomness, so a failure is never retried and never
+// repaired best-effort.
 
 import { createHash, randomBytes as cryptoRandomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
@@ -22,6 +28,7 @@ import {
   formatCapacityWait,
   parseCapacityWait,
 } from './capacity-wait-core.mjs';
+import { MAX_INERT_IDENTIFIER, MAX_INERT_LISTED } from './repair-attempt-core.mjs';
 
 // Snapshot versions, not wire headers. Context-free output retains the legacy version.
 export const DELEGATION_ENVELOPE_VERSION = 2;
@@ -58,7 +65,22 @@ const REVIEW_FIX_VALIDATION_LINE = /^quick-candidate ([0-9a-f]{40})$/;
 // `shared/capacity-refusal-retry.md` its meaning.
 export { CAPACITY_WAIT_KEYWORD };
 
-export const DELEGATION_ENVELOPE_OPERATIONS = Object.freeze(['build', 'validate']);
+export const DELEGATION_ENVELOPE_OPERATIONS = Object.freeze(['build', 'validate', 'check-return']);
+
+// `check-return` verdicts, most severe last, and the codes of the facts its `reasons` name.
+export const CHECK_RETURN_VERDICTS = Object.freeze([
+  'ok',
+  'unattributed-movement',
+  'approval-missing',
+]);
+export const CHECK_RETURN_REASON_CODES = Object.freeze([
+  'returned-commit',
+  'stated-outcome',
+  'deferred-commands',
+  'thread-change',
+  'head-moved',
+]);
+export const RETURN_KEYWORDS = Object.freeze(['DONE', 'ABORT', 'BLOCKED-USER']);
 
 export const DELEGATION_ENVELOPE_ERROR_CODES = Object.freeze([
   'INVALID_PAYLOAD',
@@ -137,8 +159,8 @@ export const LANGUAGE_CONTEXT_KEYS = Object.freeze([
 
 const LANGUAGE_VALUES = new Set(['de', 'en']);
 // `relayed` means the user is reachable through the caller: a gate asks through the caller instead
-// of degrading as under `non-interactive`. This module only validates and carries the value
-// verbatim; no derived field or check branches on it, and `iterate.md` owns its meaning.
+// of degrading as under `non-interactive`. `build` and `validate` only validate and carry the value
+// verbatim; `check-return` alone branches on it, and `iterate.md` owns its meaning.
 export const RUN_STATES = Object.freeze(['gated', 'non-interactive', 'relayed']);
 // The approval line: written only into the round that consumes a relayed `iterate-approval`
 // answer, after the six control lines and optional progress context, and never a seventh required
@@ -1642,6 +1664,14 @@ export async function buildEnvelope(input, deps = {}) {
 }
 
 export async function validateEnvelope(input) {
+  const { path: messagePath, digest, summary } = await readVerifiedEnvelope(input);
+  return { path: messagePath, digest, ...summary };
+}
+
+// The full `validate` path: the digest over the message file, then the structural check of the
+// snapshot against that text. Returns the verified snapshot beside the summary, so no caller reads
+// a snapshot field before both checks passed.
+async function readVerifiedEnvelope(input) {
   requireObject(input, 'input');
   const cwd = requireNonEmptyString(input.cwd, 'cwd');
   const declaredPath = requireNonEmptyString(input.path, 'path');
@@ -1679,16 +1709,199 @@ export async function validateEnvelope(input) {
   );
   const snapshot = parseEnvelopeJson(snapshotText, 'snapshot file', 'SNAPSHOT_INVALID');
   const summary = validateStructure(text, snapshot);
-  return { path: messagePath, digest, ...summary };
+  return { path: messagePath, digest, summary, snapshot };
+}
+
+// ---------------------------------------------------------------------------------------------
+// check-return
+
+const CHECK_RETURN_KEYS = Object.freeze([
+  'cwd',
+  'path',
+  'digest',
+  'keyword',
+  'outcomes',
+  'returned',
+  'deferredCommands',
+  'threadChanges',
+  'before',
+  'after',
+]);
+const BLOCKED_ID_FORMAT = /^[A-Za-z0-9._-]+$/;
+
+// Shape checks of the gate's input. Only minted-ness is decided later, from the verified snapshot,
+// so an entry under any other identifier is shape-checked no further than its identifier.
+function normalizeCheckReturn(input) {
+  requireObject(input, 'input');
+  const keys = Object.keys(input);
+  const extra = keys.filter((key) => !CHECK_RETURN_KEYS.includes(key) && key !== 'blockedId');
+  const missing = CHECK_RETURN_KEYS.filter((key) => !Object.hasOwn(input, key));
+  if (extra.length > 0 || missing.length > 0) {
+    fail(
+      'INVALID_PAYLOAD',
+      `check-return input must contain exactly ${CHECK_RETURN_KEYS.join(', ')} and optionally blockedId`,
+    );
+  }
+  if (!RETURN_KEYWORDS.includes(input.keyword)) {
+    fail('INVALID_PAYLOAD', `keyword must be ${RETURN_KEYWORDS.join(', ')}`);
+  }
+  if (Object.hasOwn(input, 'blockedId')) {
+    if (input.keyword !== 'BLOCKED-USER') {
+      fail('INVALID_PAYLOAD', 'blockedId is allowed only with keyword BLOCKED-USER');
+    }
+    if (typeof input.blockedId !== 'string' || !BLOCKED_ID_FORMAT.test(input.blockedId)) {
+      fail('INVALID_PAYLOAD', 'blockedId must be a non-empty id');
+    }
+  }
+  requireObject(input.outcomes, 'outcomes');
+  const outcomes = Object.entries(input.outcomes).map(([identifier, value]) => {
+    const values = Array.isArray(value) ? value : [value];
+    if (values.length === 0 || values.some((entry) => typeof entry !== 'string')) {
+      fail('INVALID_PAYLOAD', 'each outcomes value must be a string or a non-empty string array');
+    }
+    return { identifier, values: [...new Set(values)].sort() };
+  });
+  if (!Array.isArray(input.returned)) fail('INVALID_PAYLOAD', 'returned must be an array');
+  const returned = input.returned.map((entry, index) => {
+    requireObject(entry, `returned[${index}]`);
+    requireExactKeys(entry, ['identifier', 'shas'], `returned[${index}]`);
+    if (typeof entry.identifier !== 'string') {
+      fail('INVALID_PAYLOAD', `returned[${index}].identifier must be a string`);
+    }
+    if (
+      !Array.isArray(entry.shas) ||
+      entry.shas.some((sha) => typeof sha !== 'string' || !OBJECT_ID_FORMAT.test(sha))
+    ) {
+      fail('INVALID_PAYLOAD', `returned[${index}].shas must be full lowercase object ids`);
+    }
+    return { identifier: entry.identifier, shas: entry.shas };
+  });
+  if (typeof input.deferredCommands !== 'boolean') {
+    fail('INVALID_PAYLOAD', 'deferredCommands must be a boolean');
+  }
+  if (
+    !Array.isArray(input.threadChanges) ||
+    input.threadChanges.some((id) => typeof id !== 'string' || !THREAD_ID_FORMAT.test(id))
+  ) {
+    fail('INVALID_PAYLOAD', 'threadChanges must be an array of thread ids');
+  }
+  for (const key of ['before', 'after']) {
+    if (typeof input[key] !== 'string' || !OBJECT_ID_FORMAT.test(input[key])) {
+      fail('INVALID_PAYLOAD', `${key} must be a full lowercase object id`);
+    }
+  }
+  return {
+    keyword: input.keyword,
+    outcomes,
+    returned,
+    deferredCommands: input.deferredCommands,
+    threadChanges: [...new Set(input.threadChanges)].sort(),
+    before: input.before,
+    after: input.after,
+  };
+}
+
+// The identifiers this envelope minted: the manifest identifiers and, when present, the free-text
+// and correction identifiers of the authorized-scope line.
+function mintedIdentifiers(snapshot) {
+  const minted = new Set(snapshot.manifestLines.map(manifestIdentifierOf));
+  const scopeLine = snapshot.controlValues[SCOPE_KEYWORD];
+  if (scopeLine !== undefined) {
+    const { freeText, correction } = JSON.parse(scopeLine);
+    minted.add(freeText).add(correction);
+  }
+  return minted;
+}
+
+// The caller-side approval check over one returned round. A snapshot whose run state is not
+// `relayed` is `ok`; the existing per-outcome checks stay in charge of it. Entries under an
+// identifier the run did not mint are inert: listed under the receiver's caps, never a verdict.
+export async function checkReturn(input) {
+  const normalized = normalizeCheckReturn(input);
+  const { snapshot } = await readVerifiedEnvelope({
+    cwd: input.cwd,
+    path: input.path,
+    digest: input.digest,
+  });
+  const delegatedThreads = new Set(snapshot.threadIds);
+  const foreignThread = normalized.threadChanges.find((id) => !delegatedThreads.has(id));
+  if (foreignThread !== undefined) {
+    fail('INVALID_PAYLOAD', 'threadChanges names a thread this envelope did not delegate');
+  }
+  const minted = mintedIdentifiers(snapshot);
+  const inert = [];
+  let inertCount = 0;
+  const markInert = (identifier) => {
+    inertCount += 1;
+    if (identifier.length <= MAX_INERT_IDENTIFIER) inert.push(identifier);
+  };
+  const commits = new Map();
+  for (const { identifier, shas } of normalized.returned) {
+    if (!minted.has(identifier)) {
+      markInert(identifier);
+      continue;
+    }
+    commits.set(identifier, [...new Set([...(commits.get(identifier) ?? []), ...shas])].sort());
+  }
+  const stated = [];
+  for (const { identifier, values } of normalized.outcomes) {
+    if (!minted.has(identifier)) {
+      markInert(identifier);
+      continue;
+    }
+    if (values.some((value) => value !== 'unassessed')) stated.push({ identifier, values });
+  }
+  const inertResult = {
+    inert: [...new Set(inert)].sort().slice(0, MAX_INERT_LISTED),
+    inertCount,
+  };
+  if (snapshot.controlValues['Run state'] !== 'relayed') {
+    return { verdict: 'ok', reasons: [], ...inertResult };
+  }
+
+  const reasons = [];
+  for (const identifier of [...commits.keys()].sort()) {
+    const shas = commits.get(identifier);
+    if (shas.length > 0) reasons.push({ code: 'returned-commit', identifier, shas });
+  }
+  // A `BLOCKED-USER` return lists proposed outcomes, which are no stated outcomes.
+  if (normalized.keyword !== 'BLOCKED-USER') {
+    stated.sort((a, b) => (a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0));
+    for (const { identifier, values } of stated) {
+      reasons.push({ code: 'stated-outcome', identifier, values });
+    }
+  }
+  if (normalized.deferredCommands) reasons.push({ code: 'deferred-commands' });
+  for (const threadId of normalized.threadChanges) {
+    reasons.push({ code: 'thread-change', threadId });
+  }
+  if (reasons.length > 0) return { verdict: 'approval-missing', reasons, ...inertResult };
+  if (normalized.after !== normalized.before) {
+    return {
+      verdict: 'unattributed-movement',
+      reasons: [{ code: 'head-moved', before: normalized.before, after: normalized.after }],
+      ...inertResult,
+    };
+  }
+  return { verdict: 'ok', reasons: [], ...inertResult };
 }
 
 export async function executeOperation(operation, input = {}, deps = {}) {
   try {
-    if (!DELEGATION_ENVELOPE_OPERATIONS.includes(operation)) {
-      fail('INVALID_PAYLOAD', `unknown operation: ${operation}`);
+    let result;
+    switch (operation) {
+      case 'build':
+        result = await buildEnvelope(input, deps);
+        break;
+      case 'validate':
+        result = await validateEnvelope(input);
+        break;
+      case 'check-return':
+        result = await checkReturn(input);
+        break;
+      default:
+        fail('INVALID_PAYLOAD', `unknown operation: ${operation}`);
     }
-    const result =
-      operation === 'build' ? await buildEnvelope(input, deps) : await validateEnvelope(input);
     return { ok: true, operation, result };
   } catch (error) {
     return errorEnvelope(operation, error);

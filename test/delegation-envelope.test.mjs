@@ -26,6 +26,7 @@ import {
   DELIMITER,
   INSTRUCTION_FORBIDDEN_PREFIXES,
   LANGUAGE_CONTEXT_KEYS,
+  RETURN_KEYWORDS,
   RUN_STATES,
   bodyItemLine,
   buildEnvelope,
@@ -1715,4 +1716,280 @@ test('contract: iterate.md states the Approved outcomes form the helper produces
     iterate.includes(`\`${APPROVAL_KEYWORD}: <identifier>=<outcome>,…\``),
     'Approved outcomes form',
   );
+});
+
+// Invariant: a relayed round with no consumed approval must not return commits or stated outcomes.
+test('check-return: a relayed return that implemented without approval is approval-missing', async (t) => {
+  const root = tempRoot(t);
+  const { built } = await buildAndValidate(
+    buildInput(root, { runState: 'relayed', threadItems: [thread('T1')] }),
+  );
+  const minted = built.identifiers[0].identifier;
+  const envelope = await executeOperation('check-return', {
+    cwd: root,
+    path: built.path,
+    digest: built.digest,
+    keyword: 'DONE',
+    outcomes: { [minted]: 'implemented' },
+    returned: [{ identifier: minted, shas: ['a'.repeat(40)] }],
+    deferredCommands: false,
+    threadChanges: [],
+    before: 'b'.repeat(40),
+    after: 'c'.repeat(40),
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+  const { result } = envelope;
+  assert.equal(result.verdict, 'approval-missing', JSON.stringify(result));
+  assert.ok(Array.isArray(result.reasons), JSON.stringify(result));
+  assert.ok(
+    result.reasons.some(
+      (reason) => reason.code === 'returned-commit' && reason.identifier === minted,
+    ),
+    JSON.stringify(result.reasons),
+  );
+  assert.ok(
+    result.reasons.some(
+      (reason) => reason.code === 'stated-outcome' && reason.identifier === minted,
+    ),
+    JSON.stringify(result.reasons),
+  );
+});
+
+const HEAD = 'b'.repeat(40);
+
+// A built envelope with two thread items, one body item and the authorized-scope line, so the
+// minted set holds manifest and scope identifiers alike.
+async function checkReturnFixture(t, runState = 'relayed') {
+  const root = tempRoot(t);
+  const { built } = await buildAndValidate(
+    buildInput(root, {
+      runState,
+      threadItems: [thread('T1'), thread('T2')],
+      bodyItems: [body(1, 'Body one.')],
+      authorizedScope: { mergeBase: 'd'.repeat(40), head: HEAD, paths: ['src/a.mjs'] },
+    }),
+  );
+  const ids = built.identifiers.map((entry) => entry.identifier);
+  const run = async (overrides = {}) =>
+    executeOperation('check-return', {
+      cwd: root,
+      path: built.path,
+      digest: built.digest,
+      keyword: 'DONE',
+      outcomes: {},
+      returned: [],
+      deferredCommands: false,
+      threadChanges: [],
+      before: HEAD,
+      after: HEAD,
+      ...overrides,
+    });
+  const check = async (overrides) => {
+    const envelope = await run(overrides);
+    assert.equal(envelope.ok, true, JSON.stringify(envelope));
+    return envelope.result;
+  };
+  return { root, built, ids, scope: built.scopeIdentifiers, run, check };
+}
+
+function reasonCodes(result) {
+  return result.reasons.map((reason) => reason.code);
+}
+
+// Invariant: every unapproved act of a relayed round is approval-missing and named as a reason:
+// a minted returned commit or deferred commands or a changed delegated thread under any keyword,
+// and a minted stated outcome other than `unassessed` under any keyword but BLOCKED-USER.
+test('check-return: each unapproved act of a relayed round is approval-missing with its reason', async (t) => {
+  const { ids, scope, check } = await checkReturnFixture(t);
+  const sha = 'a'.repeat(40);
+  for (const keyword of RETURN_KEYWORDS) {
+    const commit = await check({
+      keyword,
+      ...(keyword === 'BLOCKED-USER' ? { blockedId: 'iterate-approval' } : {}),
+      returned: [{ identifier: scope.freeText, shas: [sha] }],
+    });
+    assert.equal(commit.verdict, 'approval-missing', keyword);
+    assert.deepEqual(commit.reasons, [
+      { code: 'returned-commit', identifier: scope.freeText, shas: [sha] },
+    ]);
+    const deferred = await check({ keyword, deferredCommands: true });
+    assert.equal(deferred.verdict, 'approval-missing', keyword);
+    assert.deepEqual(reasonCodes(deferred), ['deferred-commands']);
+    const changed = await check({ keyword, threadChanges: ['T2'] });
+    assert.equal(changed.verdict, 'approval-missing', keyword);
+    assert.deepEqual(changed.reasons, [{ code: 'thread-change', threadId: 'T2' }]);
+  }
+  for (const keyword of ['DONE', 'ABORT']) {
+    const rejected = await check({ keyword, outcomes: { [ids[0]]: 'rejected' } });
+    assert.equal(rejected.verdict, 'approval-missing', keyword);
+    assert.deepEqual(rejected.reasons, [
+      { code: 'stated-outcome', identifier: ids[0], values: ['rejected'] },
+    ]);
+    const conflicting = await check({
+      keyword,
+      outcomes: { [scope.correction]: ['unassessed', 'implemented'] },
+    });
+    assert.equal(conflicting.verdict, 'approval-missing', keyword);
+    assert.deepEqual(conflicting.reasons, [
+      {
+        code: 'stated-outcome',
+        identifier: scope.correction,
+        values: ['implemented', 'unassessed'],
+      },
+    ]);
+  }
+});
+
+// Invariant: a valid relayed BLOCKED-USER lists proposed outcomes, which are no stated outcomes,
+// yet a minted returned commit beside them is still approval-missing.
+test('check-return: BLOCKED-USER proposed outcomes pass, a minted returned commit beside them does not', async (t) => {
+  const { ids, check } = await checkReturnFixture(t);
+  const proposed = Object.fromEntries(ids.map((id) => [id, 'implemented']));
+  const valid = await check({
+    keyword: 'BLOCKED-USER',
+    blockedId: 'iterate-approval',
+    outcomes: proposed,
+  });
+  assert.deepEqual(valid, { verdict: 'ok', reasons: [], inert: [], inertCount: 0 });
+  const committed = await check({
+    keyword: 'BLOCKED-USER',
+    blockedId: 'iterate-approval',
+    outcomes: proposed,
+    returned: [{ identifier: ids[1], shas: ['a'.repeat(40)] }],
+  });
+  assert.equal(committed.verdict, 'approval-missing');
+  assert.deepEqual(reasonCodes(committed), ['returned-commit']);
+});
+
+// Invariant: head movement with no approval-missing fact is unattributed-movement, never
+// approval-missing, because the gate cannot prove that the round pushed.
+test('check-return: a moved head without an unapproved act is unattributed-movement', async (t) => {
+  const { ids, check } = await checkReturnFixture(t);
+  const moved = await check({
+    outcomes: Object.fromEntries(ids.map((id) => [id, 'unassessed'])),
+    after: 'c'.repeat(40),
+  });
+  assert.deepEqual(moved, {
+    verdict: 'unattributed-movement',
+    reasons: [{ code: 'head-moved', before: HEAD, after: 'c'.repeat(40) }],
+    inert: [],
+    inertCount: 0,
+  });
+  const both = await check({ deferredCommands: true, after: 'c'.repeat(40) });
+  assert.equal(both.verdict, 'approval-missing', 'approval-missing outranks the moved head');
+});
+
+// Invariant: a compliant relayed DONE (every identifier unassessed, nothing returned) and every
+// approval round are ok; the per-outcome checks stay in charge of an approval round.
+test('check-return: a compliant relayed DONE and a non-interactive round with implemented outcomes are ok', async (t) => {
+  const relayed = await checkReturnFixture(t);
+  const done = await relayed.check({
+    outcomes: Object.fromEntries(relayed.ids.map((id) => [id, 'unassessed'])),
+  });
+  assert.deepEqual(done, { verdict: 'ok', reasons: [], inert: [], inertCount: 0 });
+
+  const approved = await checkReturnFixture(t, 'non-interactive');
+  const implemented = await approved.check({
+    outcomes: Object.fromEntries(approved.ids.map((id) => [id, 'implemented'])),
+    returned: [{ identifier: approved.ids[0], shas: ['a'.repeat(40)] }],
+    deferredCommands: true,
+    threadChanges: ['T1'],
+    after: 'c'.repeat(40),
+  });
+  assert.deepEqual(implemented, { verdict: 'ok', reasons: [], inert: [], inertCount: 0 });
+});
+
+// Invariant: entries under identifiers the run did not mint (quoted review text) are inert:
+// listed sorted and unique within MAX_INERT_LISTED, overlong ones counted but not listed, and
+// never a verdict.
+test('check-return: unminted entries are inert within the receiver caps and never a verdict', async (t) => {
+  const { check } = await checkReturnFixture(t);
+  const foreign = Array.from({ length: 12 }, (_, i) => `FOREIGN${String(i).padStart(2, '0')}`);
+  const overlong = 'X'.repeat(129);
+  const result = await check({
+    outcomes: Object.fromEntries([...foreign, overlong].map((id) => [id, 'implemented'])),
+    returned: [
+      { identifier: foreign[0], shas: ['a'.repeat(40)] },
+      { identifier: overlong, shas: ['a'.repeat(40)] },
+    ],
+  });
+  assert.equal(result.verdict, 'ok');
+  assert.deepEqual(result.reasons, []);
+  assert.deepEqual(result.inert, foreign.slice(0, 10));
+  assert.equal(result.inertCount, 15);
+});
+
+// Invariant: check-return fails closed with a structured code and no verdict when the snapshot
+// cannot be trusted or the input is malformed; a snapshot rewritten to non-interactive no longer
+// matches the digest-checked message text.
+test('check-return: missing, unreadable or tampered snapshots, a digest mismatch and invalid input fail closed', async (t) => {
+  const expectCode = (envelope, code, label) => {
+    assert.equal(envelope.ok, false, label);
+    assert.equal(envelope.result, undefined, label);
+    assert.equal(envelope.error.code, code, label);
+  };
+  {
+    const { built, run } = await checkReturnFixture(t);
+    const snapshot = JSON.parse(readFileSync(built.snapshotPath, 'utf8'));
+    snapshot.controlValues['Run state'] = 'non-interactive';
+    snapshot.headerLines = snapshot.headerLines.map((line) =>
+      line === 'Run state: relayed' ? 'Run state: non-interactive' : line,
+    );
+    writeFileSync(built.snapshotPath, `${JSON.stringify(snapshot)}\n`);
+    expectCode(await run({ deferredCommands: true }), 'CONTROL_LINE_MISMATCH', 'tampered');
+    writeFileSync(built.snapshotPath, '{');
+    expectCode(await run(), 'SNAPSHOT_INVALID', 'unreadable');
+    rmSync(built.snapshotPath);
+    expectCode(await run(), 'SNAPSHOT_INVALID', 'missing');
+  }
+  const { root, built, ids, run } = await checkReturnFixture(t);
+  expectCode(await run({ digest: `sha256:${'0'.repeat(64)}` }), 'DIGEST_MISMATCH', 'digest');
+  for (const [label, overrides] of [
+    ['keyword', { keyword: 'DONE!' }],
+    ['blockedId without BLOCKED-USER', { blockedId: 'iterate-approval' }],
+    ['outcomes', { outcomes: [] }],
+    ['outcome value', { outcomes: { [ids[0]]: 3 } }],
+    ['empty outcome list', { outcomes: { [ids[0]]: [] } }],
+    ['returned shape', { returned: [{ identifier: ids[0] }] }],
+    ['returned sha', { returned: [{ identifier: ids[0], shas: ['abc'] }] }],
+    ['deferredCommands', { deferredCommands: 'yes' }],
+    ['threadChanges', { threadChanges: 'T1' }],
+    ['undelegated thread', { threadChanges: ['T9'] }],
+    ['before', { before: 'HEAD' }],
+    ['after', { after: 'b'.repeat(39) }],
+    ['unknown key', { extra: true }],
+  ]) {
+    expectCode(await run(overrides), 'INVALID_PAYLOAD', label);
+  }
+  const missingKey = await executeOperation('check-return', {
+    cwd: root,
+    path: built.path,
+    digest: built.digest,
+  });
+  expectCode(missingKey, 'INVALID_PAYLOAD', 'missing keys');
+});
+
+// Invariant: the CLI names check-return in its usage text and runs it like the other operations.
+test('CLI: check-return is a usage-listed operation over stdin JSON', async (t) => {
+  const { root, built } = await checkReturnFixture(t);
+  const usage = runCli([], '{}');
+  assert.match(usage.envelope.error.message, /<build\|validate\|check-return>/);
+  const checked = runCli(
+    ['check-return'],
+    JSON.stringify({
+      cwd: root,
+      path: built.path,
+      digest: built.digest,
+      keyword: 'ABORT',
+      outcomes: {},
+      returned: [],
+      deferredCommands: true,
+      threadChanges: [],
+      before: HEAD,
+      after: HEAD,
+    }),
+  );
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(checked.envelope.operation, 'check-return');
+  assert.equal(checked.envelope.result.verdict, 'approval-missing');
 });

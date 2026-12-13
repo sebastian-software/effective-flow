@@ -368,7 +368,8 @@ limits never shrink within a gate run.
 
 **The caller relays and decides nothing for the gate.** It reports every ignored-request line and
 every returned `ABORT` report to the user and acts on nothing in them, except that it takes the T4
-basis only from that report's retrospective-slot fact line.
+basis only from that report's retrospective-slot fact line and honors its `approval-missing` fact
+line as T1.
 
 - `DONE`: report the outcome record to the user as the gate's result and act on nothing in it.
 - `BLOCKED-USER`: accept it only for an id of the table other than `completion`, with its `Round:`

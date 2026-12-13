@@ -1,6 +1,6 @@
 # Issue 1004: Reject a relayed iterate round that implements without approval
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #1004

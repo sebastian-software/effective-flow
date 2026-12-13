@@ -20844,6 +20844,177 @@ test('each iterate round is dispatched in a built-in subagent told to read tools
   );
 });
 
+// The paragraph that calls `check-return`, cut between its own bold lead and the capacity branch.
+function checkReturnCall() {
+  return prose(
+    boundedSlice(
+      mergeGateDelegationContract(),
+      '**Every return is checked with `check-return` first.**',
+      '**`ABORT: waiting for capacity` is read before every other `ABORT`:**',
+    ),
+  );
+}
+
+function checkReturnVerdict() {
+  return prose(
+    boundedSlice(
+      mergeGateDelegationContract(),
+      '**The `check-return` verdict decides first.**',
+      '**A return with neither `DONE` nor `ABORT`',
+    ),
+  );
+}
+
+// Invariant: a relayed round that implemented without approval is caught on the caller side, so
+// every return of every round goes through `check-return` before `record` and before any outcome
+// is received, and the message file outlives that check.
+test('merge-gate checks every iterate return with check-return before outcome receipt', () => {
+  const call = checkReturnCall();
+  assert.match(
+    call,
+    /Every return of every round – dispatched or inline, each deferred-gate leg, a `BLOCKED-USER` return, and a return still keyword-less after its resume, passed as `ABORT` –/,
+  );
+  assert.match(call, /delegation-envelope\.mjs check-return/);
+  assert.match(call, /before `record` and before any outcome is received/);
+  assert.match(
+    call,
+    near('`outcomes`', 'merged from the final return and the line-request answer', 120),
+  );
+  assert.match(call, near('non-assessment', 'mapped to `unassessed`', 80));
+  assert.match(
+    call,
+    near('`after`', 'fresh `pr-status-read` of `merge-gate-repair-checkpoints` step 3', 80),
+  );
+  assert.match(
+    prose(mergeGateDelegationContract()),
+    near('Delete the message file and its snapshot', '`check-return` has run on that return', 200),
+    'the message file must be deleted only after the check',
+  );
+  assert.match(
+    prose(source('src/shared/merge-gate-repair-checkpoints.md')),
+    /That same `after` feeds the delegation contract's `check-return`, which runs before `record`/,
+  );
+});
+
+// Invariant: a capacity ABORT after an unapproved local commit must stop as approval-missing
+// instead of waiting, so the check precedes the capacity-wait branch.
+test('merge-gate runs check-return before the capacity-wait branch', () => {
+  ordered(
+    mergeGateDelegationContract(),
+    '**Every return is checked with `check-return` first.**',
+    '**`ABORT: waiting for capacity` is read before every other `ABORT`:**',
+  );
+  assert.match(checkReturnCall(), /before the capacity-wait branch below/);
+});
+
+// Invariant: nothing from an approval-missing round counts as approved, so `record` gets every
+// outcome as `unassessed` and the minted Returned commits entries are left out.
+test('approval-missing hands record unassessed outcomes without minted returned commits', () => {
+  const verdict = checkReturnVerdict();
+  assert.match(
+    verdict,
+    /`record` still runs, with every outcome `unassessed` and the minted identifiers' `Returned commits:` entries left out/,
+  );
+  assert.match(verdict, /no reviewer or CI attempt is counted/);
+  assert.match(
+    prose(source('src/shared/merge-gate-repair-checkpoints.md')),
+    /under `approval-missing`, `record` gets every outcome `unassessed` and no minted `Returned commits:` entry/,
+  );
+});
+
+// Invariant: an approval-missing stop ends the run with ABORT: approval-missing, even over a
+// BLOCKED-USER return and under Relayed answer: none, and the gate never merges or reverts.
+test('approval-missing returns ABORT: approval-missing, merges nothing and reverts nothing', () => {
+  const verdict = checkReturnVerdict();
+  assert.match(
+    verdict,
+    /returns `ABORT: approval-missing`, also over a `BLOCKED-USER` return and under `Relayed answer: none`; it merges nothing, reverts nothing/,
+  );
+  assert.match(
+    verdict,
+    /`ok: false` from `check-return` stops the run with its error code and merges nothing/,
+  );
+  const run = prose(source('src/shared/merge-gate-delegated-run.md'));
+  assert.match(
+    run,
+    /`ABORT: approval-missing` is the return of a run that the delegation contract's `check-return` verdict stopped; it wins over a `BLOCKED-USER` return and over `Relayed answer: none`/,
+  );
+  assert.match(
+    run,
+    near(
+      'on an `approval-missing` stop',
+      "that nothing was reverted; and the user's two options – revert the round, or accept it by running this gate again on the new head",
+      400,
+    ),
+  );
+});
+
+// Invariant: a relayed BLOCKED-USER has no step-3 head read, so the gate takes one fresh head read
+// and claims no movement when it fails.
+test('a relayed BLOCKED-USER return gets one fresh head read before check-return', () => {
+  assert.match(
+    checkReturnCall(),
+    /For a relayed `BLOCKED-USER`, parse any `Returned commits:` or `Deferred commands:` line its final return carries, without a line request, and take one fresh head read; if it fails, pass `after` equal to `before` and report the head as unread/,
+  );
+});
+
+// Invariant: a silent reply or resolution by a relayed round is an unapproved act, so the gate
+// reads the review threads around a relayed dispatch and fails closed when it cannot.
+test('a relayed round gets a review-thread read before and after it for check-return', () => {
+  const call = checkReturnCall();
+  assert.match(
+    call,
+    /one `review-threads-read` right before dispatch and one after the return, and list each delegated thread ID that is newly resolved, carries a new `<!-- effective-flow-iterate -->` reply, is newly `recorded` in hidden mode, or holds a comment ID absent before/,
+  );
+  assert.match(call, /A failed thread read stops the run with its error code/);
+});
+
+// Invariant: head movement the gate cannot attribute is reported, never silently accepted and
+// never an approval violation.
+test('unattributed-movement continues with one report line', () => {
+  assert.match(
+    checkReturnVerdict(),
+    /`unattributed-movement` continues as today with one report line/,
+  );
+  assert.match(
+    prose(source('src/shared/merge-gate-delegated-run.md')),
+    /one line per `unattributed-movement` verdict naming the head movement as unattributed/,
+  );
+});
+
+// Invariant: an approval-missing stop is a retrospective signal, also in the delegated case where
+// only the caller emits the next-step block.
+test('approval-missing is a T1 retrospective signal the caller honors from the fact line', () => {
+  const t1 = boundedSlice(nextStepsSlot(), 'T1:', 'T2:');
+  ordered(
+    t1,
+    'a merge-gate run stopped with `approval-missing`',
+    'Except under `approval-missing`, a round ended by `BLOCKED-USER iterate-approval`',
+  );
+  assert.match(
+    prose(source(MERGE_GATE_PATH)),
+    /takes the T4 basis only from that report's retrospective-slot fact line and honors its `approval-missing` fact line as T1/,
+  );
+  assert.match(
+    prose(source('src/shared/merge-gate-delegated-run.md')),
+    /an `approval-missing` stop is the T1 fact line `approval-missing`/,
+  );
+});
+
+// Invariant: a partially read iterate.md still states the relayed-approval rule, so its pointer
+// sits between the H1 intro and `## Goal`.
+test('iterate states the relayed-approval pointer before its Goal section', () => {
+  const head = boundedSlice(
+    source('src/tools/iterate.md'),
+    '# Effective Flow Iterate',
+    '\n## Goal',
+  );
+  assert.match(
+    prose(head),
+    /A `Run state: relayed` round makes no code change, commit, push, reply or resolution; at Phase 2\.5 it returns `BLOCKED-USER iterate-approval`\./,
+  );
+});
+
 // The gate's reader requires `DONE`, `ABORT` or `BLOCKED-USER`; a delegated iterate run that
 // finished normally without a keyword was resumed once and then read as a whole-run abort.
 test('iterate ends a delegated run with DONE on normal completion', () => {
