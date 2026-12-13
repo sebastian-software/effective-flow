@@ -36,6 +36,7 @@ import {
   fakeClock,
   fakeGit,
   fakeRoot,
+  ignoredEcho,
   unreachableRunner,
 } from './support/state-helper-fixtures.mjs';
 
@@ -410,9 +411,17 @@ test('reserve: a failed lock release is reported on the result and on an error',
 // Invariant: the lock is released on every error path of the transaction: a validation failure
 // before the write, a guard refusal of the temporary file, and a failed rename.
 test('the memory lock is released after every error', async (t) => {
+  let refusedTemporaries = 0;
+  // The write guards its temporary file and its target in one call; only the temporary is missing
+  // from the answer.
   const tmpNotIgnored = {
-    'check-ignore': (args) =>
-      args.at(-1).endsWith('.tmp') ? { status: 1, stdout: '', stderr: '' } : undefined,
+    'check-ignore': (args) => {
+      const echoed = ignoredEcho(args).split('\n');
+      const kept = echoed.filter((line) => !line.endsWith('.tmp'));
+      if (kept.length === echoed.length) return undefined;
+      refusedTemporaries += 1;
+      return { status: 0, stdout: kept.join('\n'), stderr: '' };
+    },
   };
   const invalid = checkout(t, { memory: { ...MARKED, lastFindingNumber: MAX_FINDING_NUMBER } });
   expectError(await reserve(invalid, 1), 'INVALID_STATE');
@@ -420,6 +429,7 @@ test('the memory lock is released after every error', async (t) => {
 
   const unsafe = checkout(t, { memory: { ...MARKED, lastFindingNumber: 1 } });
   expectError(await reserve(unsafe, 1, { git: tmpNotIgnored }), 'RUNTIME_STATE_UNSAFE');
+  assert.equal(refusedTemporaries, 1, 'the temporary was answered as not ignored');
   assert.equal(readMemory(unsafe).lastFindingNumber, 1);
   assertUnlocked(unsafe);
 
