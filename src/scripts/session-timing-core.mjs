@@ -1202,9 +1202,23 @@ function applyForeground(state, call, chain) {
   call.admissionMs += spanMs(covered);
 }
 
-// A background run's wait reclassifies only time the row already books as `awaitingAsync`.
-function applyBackground(state, call, records) {
-  const union = unionWithin(records.map(waitOf), -Infinity, Infinity);
+// A state's background runs reclassify only time the row already books as `awaitingAsync`. Each
+// call's own wait is measured against the original async spans, so overlapping calls each report
+// their full wait; the union of all their waits is then reclassified once for the row totals.
+function applyBackground(state, entries) {
+  const original = state.intervals
+    .filter((item) => item.category === 'awaitingAsync')
+    .map(({ start, end }) => ({ start, end }));
+  for (const { call, records } of entries) {
+    const own = unionWithin(records.map(waitOf), -Infinity, Infinity);
+    for (const { start, end } of original)
+      call.admissionMs += spanMs(splitInterval(start, end, own).covered);
+  }
+  const union = unionWithin(
+    entries.flatMap(({ records }) => records.map(waitOf)),
+    -Infinity,
+    Infinity,
+  );
   for (const interval of state.intervals.filter((item) => item.category === 'awaitingAsync')) {
     const { covered, rest } = splitInterval(interval.start, interval.end, union);
     if (covered.length === 0) continue;
@@ -1213,7 +1227,6 @@ function applyBackground(state, call, records) {
       state.intervals.push({ category: 'awaitingAsync', start, end });
     for (const [start, end] of covered)
       state.intervals.push({ category: 'asyncAdmission', start, end });
-    call.admissionMs += spanMs(covered);
   }
 }
 
@@ -1276,11 +1289,13 @@ function attributeAdmission(states, admission) {
     state.notes.admissionRefused += chain.filter((record) => record.admitted === null).length;
     applyForeground(state, call, chain);
   }
+  const byState = new Map();
   for (const { state, call, records } of background) {
     if (records.length === 0) continue;
     state.notes.admissionRefused += records.filter((record) => record.admitted === null).length;
-    applyBackground(state, call, records);
+    byState.set(state, [...(byState.get(state) ?? []), { call, records }]);
   }
+  for (const [state, entries] of byState) applyBackground(state, entries);
   return unmatched > 0 ? [{ code: 'admission-unmatched', count: unmatched }] : [];
 }
 

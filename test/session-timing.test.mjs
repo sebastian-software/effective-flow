@@ -1966,6 +1966,34 @@ test('a background launch-window match reclassifies only awaitingAsync and leave
   assert.equal(part.rows[0].segments.awaitingAsync, 50);
 });
 
+// Invariant: overlapping waits of two background calls are each measured against the original
+// awaitingAsync span, so a later call keeps the wait an earlier call also covers, while the row
+// total counts the union of the waits once.
+test('two background calls with overlapping waits each report their full wait and the row counts the union', async (t) => {
+  const entries = [
+    prompt(0),
+    request(1),
+    assistant(10, [toolUse('bg1', 'Bash', { command: 'pnpm test', run_in_background: true })]),
+    toolResult(12, 'bg1'),
+    request(13),
+    assistant(20, [toolUse('bg2', 'Bash', { command: 'pnpm build', run_in_background: true })]),
+    toolResult(22, 'bg2'),
+    request(23),
+    assistant(24, [], 'end_turn'),
+    prompt(100, { origin: { kind: 'task-notification' } }),
+    request(101),
+    assistant(103, [], 'end_turn'),
+  ];
+  const baseline = (await measureWithRecords(t, entries, [])).rows[0];
+  const data = await measureWithRecords(t, entries, [record(10, 70, 100), record(20, 80, 100)]);
+  assert.deepEqual(data.coverage, []);
+  const [row] = data.rows;
+  assert.equal(group(row, 'pnpm test').admissionSeconds, 46, '[24,70]');
+  assert.equal(group(row, 'build').admissionSeconds, 56, '[24,80]');
+  assert.equal(row.segments.awaitingAdmission, 56, 'the union [24,80]');
+  assert.equal(row.segments.awaitingAsync, baseline.segments.awaitingAsync - 56);
+});
+
 // Invariant: the launch window is symmetric: a record up to 2 s before the call's start still
 // belongs to it, one beyond that does not.
 test('a background record up to 2 s before the launch still matches', async (t) => {
