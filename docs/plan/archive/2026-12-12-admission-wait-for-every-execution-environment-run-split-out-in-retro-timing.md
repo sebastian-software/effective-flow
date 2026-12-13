@@ -1,6 +1,6 @@
 # Admission wait for every execution-environment run, split out in retro timing
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #1003
@@ -222,3 +222,57 @@ Pass 3, deep interactive review:
 ## Open points
 
 - No open points.
+
+## Build completion
+
+- **Requirement:** retro timing reports the execution environment's admission wait per run, separately from shell time, for foreground and background runs, and every full-suite or execution-environment run records its admission wait.
+- **Architecture decisions:** implemented as planned (decisions 1–10). Review corrections added:
+  - A record that fits both a foreground call and a background launch goes to the single foreground call whose tool result lies within 2 s of the record's `endedAt`; otherwise it stays unmatched.
+  - Whitespace-only lines in the records file are skipped but count against the line cap.
+  - The record command and its output directory come only from the current run's trusted host instructions.
+  - The output path is a fresh name of at least 16 random hex characters that the run chooses itself.
+  - An unsafe checkout fails the reference check; an unsafe output path passes `null` and runs nothing.
+  - The file is removed only when it was a path the command was given, and that removal is part of the one exemption.
+- **Affected files:**
+  - `src/scripts/session-timing-core.mjs`, `src/scripts/session-timing.mjs`
+  - `src/shared/retro-session-timing.md`, `src/tools/retro.md` (`contextBudget` 261)
+  - `src/shared/full-suite-limits.md`, `src/shared/verification-evidence.md`, `src/agents/code-validator.md`
+  - `scripts/compare-native-agent-baseline.mjs`
+  - `docs/developer-guide/session-retrospectives.md`
+  - `test/session-timing.test.mjs`, `test/retro-contracts.test.mjs`, `test/full-suite-limits-contract.test.mjs`
+  - `test/fixtures/session-timing/admission/` (`main-records.jsonl`, `invalid-canary.jsonl`)
+- **Implementation details:**
+  - The helper accepts `admissionFile` (absent, `null`, or a literal absolute `.jsonl` path; `INVALID_INPUT` on `claude-file`).
+  - It reads the records file under 8 MiB / 50,000-line caps as a regular non-symlink file.
+  - It matches foreground runs by containment, tool-result tie-break, run-end and chain rules, and background runs by launch start.
+  - It adds the `awaitingAdmission` segment and `admissionSeconds`.
+  - It reports the coverage codes `admission-not-recorded`, `admission-invalid`, `admission-unmatched`, `admission-refused` and `admission-not-covered`.
+  - `full-suite-limits` Evidence covers every execution-environment run and prefers the environment's record.
+- **Test results:**
+  - **Phase 5 full-suite point** (the change before review corrections), run as a top-level gate after four attempts that never reached the tests:
+    - `pnpm agent:check`: passed.
+    - `pnpm test`: 8612 tests, 8514 passed, 0 failed, 98 skipped.
+    - `node build.mjs`: passed.
+    - `pnpm test:distribution`: passed.
+  - **Later corrections, verified targeted:**
+    - `node --test test/session-timing.test.mjs test/retro-contracts.test.mjs test/full-suite-limits-contract.test.mjs`: 117/117.
+    - `pnpm agent:check` and `node build.mjs`: passed.
+    - `pnpm test:workflow-contracts`: maps none of the changed non-test paths (no coverage).
+- **Pending post-merge criteria:**
+  - Pending (maintainer): once the host instructions name the record command (external runner issue #55), run a retro of a T3 session with a known capacity wait, foreground and background. It shows "awaiting admission" separately from shell.
+- **Review result:** 19 findings in total, all fixed: 4 Important and 15 Notes, all of low complexity.
+  - 5 came from the first review.
+  - 14 came from full passes on the retro command boundary after corrections.
+  - No findings remain open.
+
+## Review findings
+
+**Date:** 2026-12-13
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    19 |
+| Open / Not implemented |     0 |

@@ -227,6 +227,7 @@ test('the main fixture splits its wall span into the expected disjoint segments'
     shell: 901,
     otherTool: 62,
     model: 35,
+    awaitingAdmission: 0,
     awaitingAsync: 60,
     awaitingUser: 1810,
     awaitingAgent: 0,
@@ -242,6 +243,7 @@ test('the main fixture splits its wall span into the expected disjoint segments'
     model: 35,
     shell: 901,
     otherTool: 62,
+    awaitingAdmission: 0,
     awaitingAsync: 60,
     awaitingUser: 1810,
     awaitingAgent: 0,
@@ -382,6 +384,7 @@ test('a companion at the millisecond of its prompt books no extra time', async (
     shell: 0,
     otherTool: 0,
     model: 2,
+    awaitingAdmission: 0,
     awaitingAsync: 0,
     awaitingUser: 0,
     awaitingAgent: 0,
@@ -515,6 +518,7 @@ test('subagent rows follow file-name order, and one foreign agentId fails only i
     shell: 120,
     otherTool: 0,
     model: 10,
+    awaitingAdmission: 0,
     awaitingAsync: 0,
     awaitingUser: 0,
     awaitingAgent: 120,
@@ -1040,6 +1044,7 @@ test('segmentIntervals attributes an instant to the highest category and sends o
     shell: 40,
     otherTool: 0,
     model: 60,
+    awaitingAdmission: 0,
     awaitingAsync: 0,
     awaitingUser: 20,
     awaitingAgent: 0,
@@ -1209,6 +1214,7 @@ test('a streamed response with interleaved tool results keeps its pending shell 
     shell: 120,
     otherTool: 1,
     model: 7,
+    awaitingAdmission: 0,
     awaitingAsync: 0,
     awaitingUser: 0,
     awaitingAgent: 0,
@@ -1626,6 +1632,7 @@ test('rows expose only the documented keys', async (t) => {
     'wallSeconds',
   ]);
   assert.deepEqual(Object.keys(data.rows[1].toolCalls[0]).sort(), [
+    'admissionSeconds',
     'atLimitCount',
     'commandClass',
     'count',
@@ -1639,6 +1646,629 @@ test('rows expose only the documented keys', async (t) => {
     'seconds',
     'tool',
   ]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Admission records
+//
+// The optional `admissionFile` is a host-written JSON Lines file: a header `{coveredFrom}` and one
+// `{requestedAt, admittedAt, endedAt}` per run. These tests build the sessions inline (one call
+// per scenario) and write the records beside them, so every rule has one named case.
+
+const ADMISSION_FIXTURES = path.join(FIXTURES, 'admission');
+const COVERED = { coveredFrom: iso(-3600) };
+const record = (requested, admitted, ended) => ({
+  requestedAt: iso(requested),
+  admittedAt: admitted === null ? null : iso(admitted),
+  endedAt: iso(ended),
+});
+
+// A claude-session layout holding `entries`, plus subagent files keyed by agent ID.
+function sessionEnv(t, entries, subagents = {}) {
+  const env = layout(t);
+  writeSession(env.sessionFile, entries);
+  if (Object.keys(subagents).length > 0) mkdirSync(env.subagentDir, { recursive: true });
+  for (const [id, sub] of Object.entries(subagents)) {
+    writeSession(
+      path.join(env.subagentDir, `agent-${id}.jsonl`),
+      sub.map((entry) => ({ ...entry, agentId: id })),
+    );
+  }
+  return env;
+}
+
+// Writes the records file; `header: null` writes the lines without a header.
+function recordsFile(t, records, { header = COVERED, name = 'records.jsonl' } = {}) {
+  const file = path.join(tempDir(t), name);
+  const lines = header === null ? records : [header, ...records];
+  writeFileSync(
+    file,
+    `${lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line))).join('\n')}\n`,
+  );
+  return file;
+}
+
+// Measures a session with its records and returns the whole result.
+async function measureWithRecords(t, entries, records, options = {}) {
+  const { subagents, deps, request: extra, ...fileOptions } = options;
+  const env = sessionEnv(t, entries, subagents);
+  const admissionFile = recordsFile(t, records, fileOptions);
+  return runOk({ ...SESSION_REQUEST, admissionFile, ...extra }, { ...env.deps, ...deps });
+}
+
+// One foreground Bash call [start, end] in a session whose wall span is wider than the call.
+function foregroundCall(start, end, input = { command: 'pnpm test' }) {
+  return [
+    prompt(0),
+    request(1),
+    assistant(start, [toolUse('b1', 'Bash', input)]),
+    toolResult(end, 'b1'),
+    request(end + 1),
+    assistant(end + 2, [], 'end_turn'),
+  ];
+}
+
+// A background launch at `launchAt` whose task notification arrives at `notifyAt`; the wait from
+// the turn end (launchAt + 4) to the notification is awaitingAsync. `after` entries follow it.
+function backgroundRun(launchAt, notifyAt, after = []) {
+  return [
+    prompt(0),
+    request(1),
+    assistant(launchAt, [
+      toolUse('bg1', 'Bash', { command: 'pnpm test', run_in_background: true }),
+    ]),
+    toolResult(launchAt + 2, 'bg1'),
+    request(launchAt + 3),
+    assistant(launchAt + 4, [], 'end_turn'),
+    prompt(notifyAt, { origin: { kind: 'task-notification' } }),
+    request(notifyAt + 1),
+    assistant(notifyAt + 3, [], 'end_turn'),
+    ...after,
+  ];
+}
+
+const group = (row, commandClass) =>
+  row.toolCalls.find((entry) => entry.commandClass === commandClass);
+
+// Invariant: a matched foreground wait is carved out of the call's shell interval, so the segments
+// still sum to the wall span (checked on every row by `run`), active time and the tool share do not
+// change, and the call's own duration still measures the whole call.
+test('a foreground call splits its admission wait out of shell and the segments still sum to the wall span', async (t) => {
+  const entries = foregroundCall(10, 70);
+  const env = sessionEnv(t, entries);
+  const baseline = (await runOk(SESSION_REQUEST, env.deps)).rows[0];
+  assert.equal(baseline.segments.shell, 60);
+  assert.equal(baseline.segments.awaitingAdmission, 0);
+
+  const admissionFile = recordsFile(t, [record(10, 40, 70)]);
+  const data = await runOk({ ...SESSION_REQUEST, admissionFile }, env.deps);
+  assert.deepEqual(data.coverage, []);
+  const [row] = data.rows;
+  assert.equal(row.segments.awaitingAdmission, 30);
+  assert.equal(row.segments.shell, 30);
+  assert.equal(row.segments.model, baseline.segments.model);
+  assert.equal(row.segments.gap, baseline.segments.gap);
+  assert.equal(row.wallSeconds, baseline.wallSeconds);
+  assert.equal(row.activeSeconds, baseline.activeSeconds, 'admission wait is active time');
+  assert.equal(row.toolShare, baseline.toolShare, 'the tool share counts admission wait');
+  // The host timeout counts from the call start, so the call keeps measuring its whole duration.
+  assert.deepEqual(row.topCalls, [
+    { tool: 'Bash', commandClass: 'pnpm test', seconds: 60, atLimit: false },
+  ]);
+});
+
+// Invariant: `busy.shell` counts run time only, so a second spent waiting for admission is never
+// counted twice, and `busy.awaitingAdmission` carries it instead.
+test('busy.shell excludes admission time and busy.awaitingAdmission carries it', async (t) => {
+  const data = await measureWithRecords(t, foregroundCall(10, 70), [record(10, 40, 70)]);
+  const [row] = data.rows;
+  assert.equal(row.busy.shell, 30);
+  assert.equal(row.busy.awaitingAdmission, 30);
+  assert.equal(row.busy.shell + row.busy.awaitingAdmission, 60, 'together they are the call');
+});
+
+// Invariant: every tool-call group reports the admission wait of its matched calls, 0 without any.
+test('toolCalls[].admissionSeconds sums the matched admission wait of a group and is 0 elsewhere', async (t) => {
+  const entries = [
+    prompt(0),
+    request(1),
+    assistant(10, [
+      toolUse('t1', 'Bash', { command: 'pnpm test' }),
+      toolUse('b1', 'Bash', { command: 'pnpm build' }),
+    ]),
+    toolResult(70, 't1'),
+    toolResult(130, 'b1'),
+    request(131),
+    assistant(133, [], 'end_turn'),
+  ];
+  const data = await measureWithRecords(t, entries, [record(10, 40, 70)]);
+  const [row] = data.rows;
+  assert.equal(group(row, 'pnpm test').admissionSeconds, 30);
+  assert.equal(group(row, 'build').admissionSeconds, 0);
+  for (const entry of row.toolCalls) assert.equal(typeof entry.admissionSeconds, 'number');
+});
+
+// Invariant: several runs of one chained command each wait; the call books the union of their
+// wait intervals, never their sum with the runs between them.
+test("a chained command contributes the union of its matched runs' waits", async (t) => {
+  const data = await measureWithRecords(t, foregroundCall(10, 130), [
+    record(10, 30, 50),
+    record(50, 80, 130),
+  ]);
+  const [row] = data.rows;
+  assert.deepEqual(data.coverage, []);
+  assert.equal(row.segments.awaitingAdmission, 50, '[10,30] and [50,80]');
+  assert.equal(row.segments.shell, 70);
+  assert.equal(group(row, 'pnpm test').admissionSeconds, 50);
+});
+
+// Invariant: a call's latest-ending record must end within 2 s of the call's result; otherwise the
+// run is not the call's own and none of its candidate records is used.
+test('a call whose latest record ends before its result rejects all its records', async (t) => {
+  const early = await measureWithRecords(t, foregroundCall(10, 130), [record(20, 30, 40)]);
+  assert.deepEqual(early.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(early.rows[0].segments.awaitingAdmission, 0);
+  assert.equal(early.rows[0].segments.shell, 120);
+
+  const several = await measureWithRecords(t, foregroundCall(10, 130), [
+    record(20, 30, 40),
+    record(40, 50, 60),
+  ]);
+  assert.deepEqual(several.coverage, [{ code: 'admission-unmatched', count: 2 }]);
+  assert.equal(several.rows[0].segments.awaitingAdmission, 0);
+
+  // The 2 s slack is inclusive at its edge and absent beyond it.
+  const edge = await measureWithRecords(t, foregroundCall(10, 70), [record(10, 40, 68)]);
+  assert.equal(edge.rows[0].segments.awaitingAdmission, 30);
+  const beyond = await measureWithRecords(t, foregroundCall(10, 70), [record(10, 40, 67.9)]);
+  assert.deepEqual(beyond.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(beyond.rows[0].segments.awaitingAdmission, 0);
+});
+
+// Invariant: the matched records form one sequential chain; a record that overlaps another matched
+// record's run phase is a foreign run (another thread's) and never joins the union.
+test("a foreign record overlapping the chain's run phase is unmatched", async (t) => {
+  const data = await measureWithRecords(t, foregroundCall(10, 130), [
+    record(10, 20, 130),
+    record(50, 60, 100),
+  ]);
+  const [row] = data.rows;
+  assert.deepEqual(data.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(row.segments.awaitingAdmission, 10, "only the chain's own [10,20]");
+  assert.equal(row.segments.shell, 110);
+});
+
+// Invariant: a record contained in the spans of several calls goes to the single call whose result
+// is within 2 s of its end, and stays unmatched when none or more than one fits, in one row or
+// across rows.
+test('a record in two overlapping calls of one row goes to the call ending within 2 s, and is unmatched when both fit', async (t) => {
+  const calls = (secondResult) => [
+    prompt(0),
+    request(1),
+    assistant(10, [
+      toolUse('p1', 'Bash', { command: 'pnpm test' }),
+      toolUse('p2', 'Bash', { command: 'pnpm build' }),
+    ]),
+    toolResult(60, 'p1'),
+    toolResult(secondResult, 'p2'),
+    request(secondResult + 1),
+    assistant(secondResult + 3, [], 'end_turn'),
+  ];
+  const single = await measureWithRecords(t, calls(90), [record(12, 20, 60)]);
+  assert.deepEqual(single.coverage, []);
+  assert.equal(group(single.rows[0], 'pnpm test').admissionSeconds, 8);
+  assert.equal(group(single.rows[0], 'build').admissionSeconds, 0);
+
+  const both = await measureWithRecords(t, calls(61), [record(12, 20, 60.5)]);
+  assert.deepEqual(both.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(both.rows[0].segments.awaitingAdmission, 0);
+  assert.equal(group(both.rows[0], 'pnpm test').admissionSeconds, 0);
+  assert.equal(group(both.rows[0], 'build').admissionSeconds, 0);
+});
+
+test('a record inside calls of two rows goes to the call whose result ends within 2 s, and stays unmatched when both fit', async (t) => {
+  const subagents = (resultAt) => ({
+    abc123: foregroundCall(10, resultAt, { command: 'pnpm build' }),
+  });
+  const single = await measureWithRecords(t, foregroundCall(10, 90), [record(12, 20, 60)], {
+    subagents: subagents(60),
+  });
+  assert.deepEqual(single.coverage, []);
+  assert.equal(single.rows[0].segments.awaitingAdmission, 0);
+  assert.equal(single.rows[1].segments.awaitingAdmission, 8);
+  assert.equal(single.rows[1].toolCalls[0].admissionSeconds, 8);
+
+  const both = await measureWithRecords(t, foregroundCall(10, 61), [record(12, 20, 60.5)], {
+    subagents: subagents(60),
+  });
+  assert.deepEqual(both.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(both.rows[0].segments.awaitingAdmission, 0);
+  assert.equal(both.rows[1].segments.awaitingAdmission, 0);
+});
+
+// Invariant: a refused run (`admittedAt: null`) waited until its end; it is matched like any run,
+// the whole interval is admission wait, and the row counts the refusal.
+test('a refusal record books its wait up to its end and counts admission-refused', async (t) => {
+  const data = await measureWithRecords(t, foregroundCall(10, 40), [record(10, null, 40)]);
+  const [row] = data.rows;
+  assert.equal(row.segments.awaitingAdmission, 30);
+  assert.equal(row.segments.shell, 0);
+  assert.ok(row.coverage.some((note) => note.code === 'admission-refused' && note.count === 1));
+  assert.deepEqual(data.coverage, []);
+});
+
+// Invariant: admission wait ranks below a running shell call and another tool call, so an instant
+// where anything else is happening keeps that category and nothing is counted twice.
+test('admission wait yields to a concurrent shell call and to another tool call', async (t) => {
+  const withOverlap = (second) => [
+    prompt(0),
+    request(1),
+    assistant(10, [toolUse('b1', 'Bash', { command: 'pnpm test' }), second]),
+    toolResult(40, 'o1'),
+    toolResult(70, 'b1'),
+    request(71),
+    assistant(73, [], 'end_turn'),
+  ];
+  const record40 = [record(10, 40, 70)];
+  const tool = await measureWithRecords(
+    t,
+    withOverlap(toolUse('o1', 'Task', { prompt: 'CANARY_SUBAGENT_PROMPT' })),
+    record40,
+  );
+  assert.equal(tool.rows[0].segments.otherTool, 30, 'the Task call owns [10,40]');
+  assert.equal(tool.rows[0].segments.awaitingAdmission, 0);
+  assert.equal(tool.rows[0].segments.shell, 30);
+
+  const shell = await measureWithRecords(
+    t,
+    withOverlap(toolUse('o1', 'Bash', { command: 'sleep 30' })),
+    record40,
+  );
+  assert.equal(shell.rows[0].segments.shell, 60, 'the second shell call runs [10,40]');
+  assert.equal(shell.rows[0].segments.awaitingAdmission, 0);
+  // The wait is still the matched call's own, whatever the precedence shows.
+  assert.equal(group(shell.rows[0], 'pnpm test').admissionSeconds, 30);
+  assert.equal(shell.rows[0].busy.awaitingAdmission, 30);
+});
+
+// Invariant: a background run's wait is cut out of `awaitingAsync` time only. A user wait, an
+// agent wait, a gap and model time keep their category, so active time never grows.
+test('a background launch-window match reclassifies only awaitingAsync and leaves an overlapping user wait unchanged', async (t) => {
+  // awaitingAsync is [14,100]; the human answers at 600, so awaitingUser is [103,600].
+  const entries = backgroundRun(10, 100, [
+    prompt(600),
+    request(601),
+    assistant(603, [], 'end_turn'),
+  ]);
+  const env = sessionEnv(t, entries);
+  const baseline = (await runOk(SESSION_REQUEST, env.deps)).rows[0];
+  assert.equal(baseline.segments.awaitingAsync, 86);
+  assert.equal(baseline.segments.awaitingUser, 497);
+
+  // The wait [10,300] reaches into the user's wait [103,300] and the launch call [10,12].
+  const admissionFile = recordsFile(t, [record(10, 300, 330)]);
+  const data = await runOk({ ...SESSION_REQUEST, admissionFile }, env.deps);
+  assert.deepEqual(data.coverage, []);
+  const [row] = data.rows;
+  assert.equal(row.segments.awaitingAdmission, 86, 'exactly the awaitingAsync time');
+  assert.equal(row.segments.awaitingAsync, 0);
+  assert.equal(row.segments.awaitingUser, baseline.segments.awaitingUser);
+  assert.equal(row.segments.shell, baseline.segments.shell);
+  assert.equal(row.segments.model, baseline.segments.model);
+  assert.equal(row.segments.gap, baseline.segments.gap);
+  assert.equal(row.activeSeconds, baseline.activeSeconds, 'active time never grows');
+  assert.equal(row.busy.awaitingUser, baseline.busy.awaitingUser);
+  assert.equal(row.busy.awaitingAdmission, 86);
+
+  // A wait that ends inside the async wait splits it.
+  const part = await measureWithRecords(t, entries, [record(10, 50, 100)]);
+  assert.equal(part.rows[0].segments.awaitingAdmission, 36, '[14,50]');
+  assert.equal(part.rows[0].segments.awaitingAsync, 50);
+});
+
+// Invariant: the launch window is symmetric: a record up to 2 s before the call's start still
+// belongs to it, one beyond that does not.
+test('a background record up to 2 s before the launch still matches', async (t) => {
+  const entries = backgroundRun(10, 100);
+  const early = await measureWithRecords(t, entries, [record(8, 50, 100)]);
+  assert.deepEqual(early.coverage, []);
+  assert.equal(early.rows[0].segments.awaitingAdmission, 36);
+  const late = await measureWithRecords(t, entries, [record(12, 50, 100)]);
+  assert.equal(late.rows[0].segments.awaitingAdmission, 36, '2 s after the start still matches');
+  const outside = await measureWithRecords(t, entries, [record(7.9, 50, 100)]);
+  assert.deepEqual(outside.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(outside.rows[0].segments.awaitingAdmission, 0);
+});
+
+// Invariant: a record that lies in the launch window of two background calls cannot be attributed
+// and stays unmatched; the same record with a single launch matches.
+test('two background launches in one window leave a record in that window unmatched', async (t) => {
+  const twoLaunches = [
+    prompt(0),
+    request(1),
+    assistant(10, [
+      toolUse('bg1', 'Bash', { command: 'pnpm test', run_in_background: true }),
+      toolUse('bg2', 'Bash', { command: 'pnpm build', run_in_background: true }),
+    ]),
+    toolResult(12, 'bg1'),
+    toolResult(12, 'bg2'),
+    request(13),
+    assistant(14, [], 'end_turn'),
+    prompt(100, { origin: { kind: 'task-notification' } }),
+    request(101),
+    assistant(103, [], 'end_turn'),
+  ];
+  const data = await measureWithRecords(t, twoLaunches, [record(10.5, 50, 100)]);
+  assert.deepEqual(data.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(data.rows[0].segments.awaitingAdmission, 0);
+  assert.equal(data.rows[0].segments.awaitingAsync, 86);
+});
+
+// Invariant: a record fitting both a foreground call and a background launch of the same message
+// goes to the foreground call when its tool result lies within 2 s of the run's end, which a
+// background launch cannot satisfy; without that tie-break it stays unmatched.
+test('a foreground record wins over a background launch of the same message by the tool_result tie-break', async (t) => {
+  const mixed = [
+    prompt(0),
+    request(1),
+    assistant(10, [
+      toolUse('fg1', 'Bash', { command: 'pnpm build' }),
+      toolUse('bg1', 'Bash', { command: 'pnpm test', run_in_background: true }),
+    ]),
+    toolResult(12, 'bg1'),
+    toolResult(60, 'fg1'),
+    request(61),
+    assistant(63, [], 'end_turn'),
+    prompt(200, { origin: { kind: 'task-notification' } }),
+    request(201),
+    assistant(203, [], 'end_turn'),
+  ];
+  const won = await measureWithRecords(t, mixed, [record(10, 40, 60)]);
+  assert.deepEqual(won.coverage, []);
+  assert.equal(group(won.rows[0], 'build').admissionSeconds, 30);
+  assert.equal(group(won.rows[0], 'pnpm test').admissionSeconds, 0);
+
+  const tied = await measureWithRecords(t, mixed, [record(10, 20, 40)]);
+  assert.deepEqual(tied.coverage, [{ code: 'admission-unmatched', count: 1 }]);
+  assert.equal(tied.rows[0].segments.awaitingAdmission, 0);
+});
+
+// Invariant: an absent key leaves every result as before and adds no admission code, so hosts
+// without an execution environment see no noise; `null` marks only that the record command failed.
+test('an omitted admissionFile adds no admission code and leaves the results unchanged, and null reports admission-not-recorded', async (t) => {
+  const env = sessionEnv(t, foregroundCall(10, 70));
+  const omitted = await runOk(SESSION_REQUEST, env.deps);
+  assert.deepEqual(omitted.coverage, []);
+  assert.doesNotMatch(JSON.stringify(omitted), /admission-/);
+  assert.equal(omitted.rows[0].segments.awaitingAdmission, 0);
+  assert.equal(omitted.rows[0].busy.awaitingAdmission, 0);
+  assert.equal(omitted.rows[0].toolCalls[0].admissionSeconds, 0);
+  assert.equal(omitted.rows[0].segments.shell, 60);
+
+  const none = await runOk({ ...SESSION_REQUEST, admissionFile: null }, env.deps);
+  assert.deepEqual(none.coverage, [{ code: 'admission-not-recorded' }]);
+  assert.deepEqual(none.rows, omitted.rows, 'null changes nothing but the coverage code');
+});
+
+// Invariant: a row that starts before the header's `coveredFrom` may have lost records, so missing
+// records there never read as "no wait".
+test('a row starting before coveredFrom reports admission-not-covered', async (t) => {
+  const entries = foregroundCall(10, 70);
+  const late = await measureWithRecords(t, entries, [record(10, 40, 70)], {
+    header: { coveredFrom: iso(5) },
+  });
+  assert.ok(late.rows[0].coverage.some((note) => note.code === 'admission-not-covered'));
+  assert.equal(late.rows[0].segments.awaitingAdmission, 30, 'covered records still apply');
+  const covered = await measureWithRecords(t, entries, [record(10, 40, 70)], {
+    header: { coveredFrom: iso(0) },
+  });
+  assert.ok(!covered.rows[0].coverage.some((note) => note.code === 'admission-not-covered'));
+});
+
+// Invariant: a record outside every row's span belongs to another time or session; it is ignored
+// and not even counted as unmatched.
+test('a record outside every row span is ignored without a coverage count', async (t) => {
+  const data = await measureWithRecords(t, foregroundCall(10, 70), [
+    record(-7200, -7190, -7000),
+    record(7200, 7210, 7300),
+  ]);
+  assert.deepEqual(data.coverage, []);
+  assert.equal(data.rows[0].segments.awaitingAdmission, 0);
+});
+
+// Invariant: the records file is used whole or not at all: any unreadable, unsafe, over-cap or
+// malformed content yields `admission-invalid`, never a partial use of the valid lines before it.
+test('an unusable records file reports admission-invalid and is never used in part', async (t) => {
+  const entries = foregroundCall(10, 70);
+  const env = sessionEnv(t, entries);
+  const baseline = (await runOk(SESSION_REQUEST, env.deps)).rows[0];
+  const good = record(10, 40, 70);
+  const cases = {
+    'a file without the header line': { records: [good], header: null },
+    'a header with an extra key': { records: [good], header: { coveredFrom: iso(-1), x: 1 } },
+    'a header with a malformed time': { records: [good], header: { coveredFrom: 'yesterday' } },
+    'an invalid JSON line after a valid record': { records: [good, '{not json'] },
+    'a record with an extra key': { records: [good, { ...good, command: 'CANARY_X' }] },
+    'a record with a missing key': { records: [good, { requestedAt: iso(1), endedAt: iso(2) }] },
+    'a record with a malformed time': { records: [good, { ...good, endedAt: 'soon' }] },
+    'a record ending before its request': { records: [good, record(50, 60, 40)] },
+    'a record admitted after it ended': { records: [good, record(10, 80, 70)] },
+    'a record that is not an object': { records: [good, '[1,2]'] },
+    'an empty file': { records: [], header: null },
+  };
+  for (const [name, { records, header }] of Object.entries(cases)) {
+    const admissionFile = recordsFile(t, records, header === undefined ? {} : { header });
+    const data = await runOk({ ...SESSION_REQUEST, admissionFile }, env.deps);
+    assert.deepEqual(data.coverage, [{ code: 'admission-invalid' }], name);
+    assert.deepEqual(data.rows, [baseline], `${name}: no partial use`);
+  }
+
+  // Both caps are lowered through the dependencies; a file exactly at its cap is still valid.
+  const file = recordsFile(t, [good, record(80, 85, 90)]);
+  const bytes = readFileSync(file).length;
+  const used = { ...SESSION_REQUEST, admissionFile: file };
+  for (const deps of [{ maxAdmissionBytes: bytes - 1 }, { maxAdmissionLines: 2 }]) {
+    const data = await runOk(used, { ...env.deps, ...deps });
+    assert.deepEqual(data.coverage, [{ code: 'admission-invalid' }], JSON.stringify(deps));
+    assert.deepEqual(data.rows, [baseline], `over the cap ${JSON.stringify(deps)}`);
+  }
+  const atCaps = await runOk(used, { ...env.deps, maxAdmissionBytes: bytes, maxAdmissionLines: 3 });
+  assert.equal(atCaps.rows[0].segments.awaitingAdmission, 30);
+});
+
+// Invariant: whitespace-only lines are skipped like the session reader's blank lines, before the
+// header and between records, yet still count against the line cap.
+test('whitespace-only lines in a records file are skipped but count against the line cap', async (t) => {
+  const env = sessionEnv(t, foregroundCall(10, 70));
+  const lines = ['', '  \t', COVERED, ' ', record(10, 40, 70), '\r'];
+  const file = recordsFile(t, lines, { header: null });
+  const used = { ...SESSION_REQUEST, admissionFile: file };
+  const data = await runOk(used, env.deps);
+  assert.deepEqual(data.coverage, []);
+  assert.equal(data.rows[0].segments.awaitingAdmission, 30);
+
+  const atCap = await runOk(used, { ...env.deps, maxAdmissionLines: lines.length });
+  assert.equal(atCap.rows[0].segments.awaitingAdmission, 30);
+  const overCap = await runOk(used, { ...env.deps, maxAdmissionLines: lines.length - 1 });
+  assert.deepEqual(overCap.coverage, [{ code: 'admission-invalid' }]);
+});
+
+test('an admissionFile that is a symlink, a non-regular file, a missing file or not .jsonl reports admission-invalid', async (t) => {
+  const env = sessionEnv(t, foregroundCall(10, 70));
+  const baseline = (await runOk(SESSION_REQUEST, env.deps)).rows[0];
+  const dir = tempDir(t);
+  const real = recordsFile(t, [record(10, 40, 70)]);
+  const link = path.join(dir, 'link.jsonl');
+  symlinkSync(real, link);
+  const directory = path.join(dir, 'dir.jsonl');
+  mkdirSync(directory);
+  const wrongExtension = path.join(dir, 'records.txt');
+  copyFileSync(real, wrongExtension);
+  const files = { link, directory, wrongExtension, missing: path.join(dir, 'missing.jsonl') };
+  for (const [name, admissionFile] of Object.entries(files)) {
+    const data = await runOk({ ...SESSION_REQUEST, admissionFile }, env.deps);
+    assert.deepEqual(data.coverage, [{ code: 'admission-invalid' }], name);
+    assert.deepEqual(data.rows, [baseline], name);
+  }
+  // The same bytes through the real path are used.
+  const used = await runOk({ ...SESSION_REQUEST, admissionFile: real }, env.deps);
+  assert.equal(used.rows[0].segments.awaitingAdmission, 30);
+});
+
+// Invariant: a malformed request value is a request error with a message of its own, never a
+// coverage code; invalid file content is the helper's own, softer outcome (see above).
+test('a malformed admissionFile value is INVALID_INPUT with its own message', async (t) => {
+  const env = sessionEnv(t, foregroundCall(10, 70));
+  const dir = tempDir(t);
+  const file = path.join(dir, 'r.jsonl');
+  const bad = [
+    5,
+    true,
+    '',
+    [],
+    {},
+    'relative/records.jsonl',
+    `${dir}/../r.jsonl`,
+    `${dir}/r\0.jsonl`,
+    `/${'a'.repeat(5000)}.jsonl`,
+  ];
+  for (const admissionFile of bad) {
+    const envelope = await runError(
+      { ...SESSION_REQUEST, admissionFile },
+      env.deps,
+      'INVALID_INPUT',
+    );
+    assert.match(envelope.error.message, /admissionFile must be null or a literal absolute path/);
+  }
+  // An export has no trusted checkout, so a records file cannot be scoped to it.
+  for (const admissionFile of [null, file]) {
+    const envelope = await runError(
+      { session: { kind: 'claude-file', path: env.sessionFile }, admissionFile },
+      env.deps,
+      'INVALID_INPUT',
+    );
+    assert.match(envelope.error.message, /admissionFile applies only to a Claude session kind/);
+  }
+  const extra = await runError(
+    { ...SESSION_REQUEST, admissionFiles: file },
+    env.deps,
+    'INVALID_INPUT',
+  );
+  assert.match(extra.error.message, /session, includeSubagents and admissionFile/);
+});
+
+// Invariant: the records file widens the result by numbers only: the key sets stay documented, and
+// neither its path nor any content field of an unusable file reaches the result.
+test('the key sets stay documented with a records file, and no record content or path leaks', async (t) => {
+  const env = layout(t);
+  installFixtures(env);
+  const valid = path.join(ADMISSION_FIXTURES, 'main-records.jsonl');
+  const data = await runOk({ ...SESSION_REQUEST, admissionFile: valid }, env.deps);
+  assert.deepEqual(Object.keys(data).sort(), ['coverage', 'limits', 'rows', 'session']);
+  assert.deepEqual(Object.keys(data.rows[0]).sort(), [
+    'activeSeconds',
+    'agentId',
+    'busy',
+    'coverage',
+    'firstTimestamp',
+    'label',
+    'lastTimestamp',
+    'modelShare',
+    'requests',
+    'segments',
+    'sessionId',
+    'toolCalls',
+    'toolShare',
+    'topCalls',
+    'wallSeconds',
+  ]);
+  assert.deepEqual(Object.keys(data.rows[0].segments).sort(), [...SEGMENT_CATEGORIES].sort());
+  assert.deepEqual(Object.keys(data.rows[0].busy).sort(), [
+    'awaitingAdmission',
+    'awaitingAgent',
+    'awaitingAsync',
+    'awaitingUser',
+    'model',
+    'otherTool',
+    'shell',
+  ]);
+  assert.deepEqual(Object.keys(data.rows[0].toolCalls[0]).sort(), [
+    'admissionSeconds',
+    'atLimitCount',
+    'commandClass',
+    'count',
+    'maxSeconds',
+    'tool',
+    'totalSeconds',
+  ]);
+  assert.ok(
+    data.rows[0].coverage.every((note) =>
+      ['code', 'count', 'seconds'].includes(Object.keys(note)[0]),
+    ),
+  );
+  // The fixture's 600 s `pnpm test` waited 180 s for admission; the record 4 h earlier is ignored.
+  assert.deepEqual(data.coverage, []);
+  assert.equal(data.rows[0].segments.awaitingAdmission, 180);
+  assert.equal(data.rows[0].segments.shell, 721);
+  assert.equal(data.rows[0].busy.shell, 721);
+  assert.equal(data.rows[0].busy.awaitingAdmission, 180);
+  assert.equal(group(data.rows[0], 'pnpm test').admissionSeconds, 180);
+
+  const invalid = path.join(ADMISSION_FIXTURES, 'invalid-canary.jsonl');
+  const rejected = await runOk({ ...SESSION_REQUEST, admissionFile: invalid }, env.deps);
+  assert.deepEqual(rejected.coverage, [{ code: 'admission-invalid' }]);
+  assert.equal(rejected.rows[0].segments.awaitingAdmission, 0);
+  for (const result of [data, rejected]) {
+    const text = JSON.stringify(result);
+    assert.doesNotMatch(text, /CANARY/i);
+    assert.ok(!text.includes('admission/'), 'no records path in the result');
+    assert.ok(!text.includes('records.jsonl'), 'no records file name in the result');
+    assert.ok(!text.includes('/CANARY_ADMISSION_DIR'));
+  }
+  // The fixtures' own canaries are exactly the ones the check above looks for.
+  const canaries = readFileSync(invalid, 'utf8').match(/CANARY_[A-Za-z0-9_]+/g) ?? [];
+  assert.ok(canaries.length >= 2, 'the records fixture carries canaries in its content fields');
+  for (const canary of canaries) assert.ok(!JSON.stringify(rejected).includes(canary));
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1778,4 +2408,42 @@ test('the CLI is a leaf: it reads stdin only and writes nothing but the envelope
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readdirSync(env.root, { recursive: true }).sort(), before);
   assertNoCanary(result.stdout);
+});
+
+test('the CLI exits 2 for a malformed admissionFile and splits admission wait for a valid one', (t) => {
+  const env = sessionEnv(t, foregroundCall(10, 70));
+  const base = { env: { CLAUDE_CONFIG_DIR: env.config }, cwd: env.root };
+  const malformed = [5, '', 'relative.jsonl', '/x/../r.jsonl', []];
+  for (const admissionFile of malformed) {
+    const result = runCli(['measure'], {
+      ...base,
+      input: JSON.stringify({ ...SESSION_REQUEST, admissionFile }),
+    });
+    assert.equal(result.status, 2, JSON.stringify(admissionFile));
+    const envelope = JSON.parse(result.stdout);
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'INVALID_INPUT');
+    assert.match(result.stderr, /^INVALID_INPUT: /);
+  }
+  const exported = runCli(['measure'], {
+    ...base,
+    input: JSON.stringify({
+      session: { kind: 'claude-file', path: env.sessionFile },
+      admissionFile: null,
+    }),
+  });
+  assert.equal(exported.status, 2);
+  assert.equal(JSON.parse(exported.stdout).error.code, 'INVALID_INPUT');
+
+  const admissionFile = recordsFile(t, [record(10, 40, 70)]);
+  const ok = runCli(['measure'], {
+    ...base,
+    input: JSON.stringify({ ...SESSION_REQUEST, admissionFile }),
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  const envelope = JSON.parse(ok.stdout);
+  assert.equal(envelope.ok, true);
+  assert.equal(envelope.data.rows[0].segments.awaitingAdmission, 30);
+  assertNoCanary(ok.stdout);
+  assert.ok(!ok.stdout.includes(admissionFile), 'the records path never reaches the result');
 });
