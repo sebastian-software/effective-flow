@@ -1,6 +1,6 @@
 # Reduce the local full test suite runtime on the T3 host
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Refactoring (`effective-flow refactor`)
 

@@ -338,6 +338,42 @@ top-level launches. A call the harness interrupts is no validation result. Befor
 repeating it, follow the execution environment's own documentation, which owns its flags, limits
 and recovery.
 
+### Local cost of the full suite
+
+The full suite is bound by its amount of work, not by its parallelism. Its two largest parts are Git
+processes, started mostly by the runtime-state and repository guards, and at least 168 runs of
+`node build.mjs`. A guard pass therefore asks Git several questions per process, and the build skips
+work that cannot change its result. Every mutation still runs its own fresh guard immediately before
+it; no verdict is reused across passes.
+
+Reference runs on the T3 host (6 cores, 12 threads, no other full suite running):
+
+| Measure               | Before (`7e530f03`) |   After | Change |
+| --------------------- | ------------------: | ------: | -----: |
+| Tests                 |               8,589 |   8,616 |    +27 |
+| Git processes         |             449,464 | 327,012 |  −27 % |
+| Wall time             |               726 s |   562 s |  −23 % |
+| CPU time              |             5,035 s | 3,964 s |  −21 % |
+| One build, CPU median |              4.83 s |  2.85 s |  −41 % |
+
+Wall and CPU time of the suite are single runs and therefore indicative; the one-minute host load
+during the later run had a median of 11.4, mostly from the suite itself. The build row is the median
+of five builds per version, alternating in one container on an otherwise idle host. Beside other
+runs both versions need about twice as much CPU time.
+
+To measure a change:
+
+- Count Git processes by setting `GIT_TRACE2_EVENT` to a file and counting the lines that contain
+  `"event":"start"`. The count does not depend on host load.
+- Read the CPU time of the run's container from `usage_usec` in `/sys/fs/cgroup/cpu.stat`.
+- CPU time per build varies with host load, so compare versions only interleaved in one run, with
+  `EFFECTIVE_FLOW_BUILD_OUTPUT_ROOT` isolating the output and `EFFECTIVE_FLOW_BUILD_GIT_HASH`
+  pinning the version stamp.
+
+Approaches measured as ineffective: 16 test files in parallel instead of 11 (753 s wall, 5,442 s
+CPU), `fsync` and `fdatasync` as no-ops (729 s, 5,094 s), and starting the heaviest files first
+(about 5 s in a simulation).
+
 ## Placeholder and directive syntax
 
 The sources use two kinds of placeholders that the build resolves – their expansion is never
