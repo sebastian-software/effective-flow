@@ -46,7 +46,7 @@ observed run `passed` or `failed`, provenance `executed`; a gate not run `skippe
 `not-run`; qualitative reviewer output and review findings are never mapped. A plan, a command named only in prose, CI that has
 not run, and a zero exit of an evidence-reporting tool without an observed outcome are never
 `executed`. A full suite's `scope` may end with its `admission wait <duration>; run time <duration>`
-values from `full-suite-limits`, never an estimate. Keep text fields to short single-line command and scope names, never log output, a
+values from `full-suite-limits`, any other check's with its `admission wait <duration>`, never an estimate. Keep text fields to short single-line command and scope names, never log output, a
 record id or a token. The
 helper rejects, never redacts, a field carrying among others an absolute, home-relative or `file:`
 path, a URL with credentials, a mention, an issue-closing keyword, HTML, a backtick, `|`, a secret-

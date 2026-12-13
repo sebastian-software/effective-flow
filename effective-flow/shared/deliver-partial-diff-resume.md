@@ -14,9 +14,18 @@ the partial-diff recovery contract of `worktree-lifecycle`.
    never resumable here. It is a release candidate when it is `releasable` through the `clean` or
    `gone` route; otherwise report only its record ID and `source.root`, the checkout where
    `effective-flow deliver` can resume or release it. A record without a ledger is a candidate for
-   release only, whatever its source.
+   release only, whatever its source. With an accepted Base branch argument, a record that is
+   `resumable` and resumable here has a Base branch conflict when its `baseArgument` differs from
+   that argument or the result carries no `baseArgument`. Such a record is left out of the Resume
+   and the Release question and stays retained, so a run without the line or with the
+   recorded value can still resume it. Without an accepted Base branch argument, no record
+   conflicts.
 3. Report every candidate: record ID, branch, worktree path, status, committed and remaining group
    counts, and whether it is resumable or releasable, naming the failed proofs otherwise. A record
+   with a Base branch conflict is reported once as neither resumable nor releasable in this run,
+   also when it is `releasable`, naming both values, the recorded `baseArgument` or that none was
+   recorded and the line's value, and the remedy: run again without the line or with the recorded
+   value. A record
    whose lock another actor holds fails `condition-9`; it is reported, offered nothing, and its lock
    is never broken. A release refused as `residual`, `index` or `source` also names
    `details.release.residualPaths`: it stays refused until the user restores the source checkout or
@@ -26,9 +35,10 @@ the partial-diff recovery contract of `worktree-lifecycle`.
    hand), `ignored` or `hidden` (naming `details.release.ignoredPaths` or `hiddenPaths` when they
    could be established; the user removes or fixes those paths by hand).
 
-When at least one candidate is `resumable`, list those numbered and ask once:
+When at least one candidate is `resumable` without a Base branch conflict, list those numbered and
+ask once:
 
-If at least one candidate is resumable: Ask the user: **Resume one of the retained deliveries listed above instead of starting a new one?**
+If at least one candidate is resumable without a Base branch conflict: Ask the user: **Resume one of the retained deliveries listed above instead of starting a new one?**
 - Resume -- Continue the named delivery from its first uncommitted group with the confirmed selection, without asking for it again
 - New delivery -- Keep every listed record retained and continue with a new selection
 
@@ -37,12 +47,12 @@ when it does not. An unanswered or skipped question, or a non-interactive run, r
 delivery**.
 
 The Release question comes only after the Resume question resolved to **New delivery** or was not
-asked, so a resumed run releases nothing. When at least one candidate is not resumable but
-`releasable`, report its `releaseRoute` and, for the `ledger` route, exactly its `releasePaths`
-(with `releasePathCount` when that is larger): the paths a release discards. Never run `git status`
-in a delivery worktree for them. Then ask:
+asked, so a resumed run releases nothing. When at least one candidate without a Base branch
+conflict is not resumable but `releasable`, report its `releaseRoute` and, for the `ledger` route,
+exactly its `releasePaths` (with `releasePathCount` when that is larger): the paths a release
+discards. Never run `git status` in a delivery worktree for them. Then ask:
 
-If at least one candidate is not resumable but releasable: Ask the user: **Release the retained deliveries listed above for cleanup? A release through a ledger discards its proven residual changes from that worktree; they are still in this checkout.**
+If at least one candidate without a Base branch conflict is not resumable but releasable: Ask the user: **Release the retained deliveries listed above for cleanup? A release through a ledger discards its proven residual changes from that worktree; they are still in this checkout.**
 - Release all listed -- Move every listed record to cleanup-ready; its branch and commits stay, and cleanup removes the worktree later
 - Select individually -- Choose which listed records are released; keep the rest
 - Keep all -- Release nothing; every record stays retained

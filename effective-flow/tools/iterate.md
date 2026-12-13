@@ -14,6 +14,9 @@ and afterwards a review bot like Greptile or a human reviewer leaves notes on th
 flow back in. This is a "mini build": a small cycle of reading context, implementation,
 validation, and delivering back as new commits on the same PR branch.
 
+A `Run state: relayed` round makes no code change, commit, push, reply or resolution; at Phase 2.5
+it returns `BLOCKED-USER iterate-approval`.
+
 ## Goal
 
 `iterate` covers two target modes:
