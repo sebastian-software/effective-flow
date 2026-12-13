@@ -30708,11 +30708,13 @@ test('every sleep, --watch, pr-checks-wait, Monitor or ScheduleWakeup occurrence
   }
 });
 
-// Invariant: the T3 section states that a non-required job never wakes the session and that a run
-// which must wait for one, where no tool rule governs the wait, hands back to the user instead of
-// polling, and it leaves wake classification to the merge-gate and iterate rules. The paragraph
-// sits between the wait rule and **The tools.**, so it reads as a qualification of the wait rule.
-// A comment a job posts may wake the session, but no rule relies on that wake.
+// Invariant: the T3 section states that a non-required job is not guaranteed to wake the session,
+// never stating such a wake as certain or as impossible (#1009), and that a run which must wait for
+// one, where no tool rule governs the wait, hands back to the user instead of polling, and it
+// leaves wake classification to the merge-gate and iterate rules. The paragraph sits between the
+// wait rule and **The tools.**, so it reads as a qualification of the wait rule. A comment a job
+// posts may wake the session, but no rule relies on that wake. It never claims that no rule depends
+// on such a wake: suspensions outside the No-wake stop still can, and the Watch warning names them.
 test('host-pr-watch T3 section hands a wait on a non-required job back to the user', () => {
   const raw = hostPrWatchT3Section();
   const heading = raw.indexOf('**Checks that are not required.**');
@@ -30723,21 +30725,33 @@ test('host-pr-watch T3 section hands a wait on a non-required job back to the us
   const tools = raw.indexOf('**The tools.**');
   assert.ok(heading < tools, 'the paragraph precedes **The tools.**');
   const paragraph = prose(raw.slice(heading, tools));
-  assert.match(paragraph, /non-required check that passes never wakes the session/);
+  assert.match(paragraph, /non-required check that passes is not guaranteed to wake the session/);
+  const section = prose(raw);
+  for (const old of [
+    'a non-required check that passes never wakes the session',
+    'optional shard passes do not wake the gate',
+    'no rule below depends on a wake that is not guaranteed',
+  ]) {
+    assert.ok(!section.includes(old), `the T3 section must not state: ${old}`);
+  }
   assert.match(
     paragraph,
     /Where no tool rule below governs the wait, a run that must wait for such a check hands back to the user/,
   );
   assert.match(paragraph, /classified by the `merge-gate` and `iterate` wake rules below/);
   assert.match(paragraph, /may wake the session like any new comment, but no rule relies on it/);
+  assert.match(
+    paragraph,
+    /no rule below treats one as guaranteed: where a suspension can still hinge on such a wake, the "Watch" warning says so/,
+  );
 });
 
 // Invariant (#848): on T3 no merge-gate suspension waits on a pending set whose only completion
-// signal never wakes the session. One "No-wake stop" paragraph between "Bot order" and "Suspend"
+// signal is not guaranteed to wake the session. One "No-wake stop" paragraph between "Bot order" and "Suspend"
 // applies before every suspension, first or resumed, and for kind `checks` after `## Early entry`;
 // the stop is stated once ("Bounds" keeps no `required: false` copy); the caller's Watch warning
 // covers only the cases that can still stall.
-test('host-pr-watch T3 merge-gate path stops instead of suspending when no pending signal can wake the session', () => {
+test('host-pr-watch T3 merge-gate path stops instead of suspending when no pending signal is guaranteed to wake the session', () => {
   const raw = hostPrWatchT3Section();
   const stopAt = raw.indexOf('**No-wake stop.**');
   assert.notEqual(stopAt, -1, 'the T3 section must carry the "No-wake stop" paragraph');
@@ -30878,7 +30892,7 @@ test('host-pr-watch T3 permits a checks suspension for a missing required aggreg
   assert.match(suspend, /`Wait reason: missing-required-context` on its own line/);
   const watch = prose(boundedSlice(raw, '**Watch.**', '**Wakes and requests.**'));
   assert.match(watch, /checks suspension with `Wait reason: missing-required-context`/);
-  assert.match(watch, /optional shard passes do not wake/);
+  assert.match(watch, /optional shard passes may not wake/);
   assert.match(watch, /absent required check later reporting a qualifying conclusion/);
 });
 
@@ -35081,7 +35095,8 @@ test('host-pr-watch probe placement fixes the wait transport once, and delegated
   );
 });
 
-// Invariant: the wake gates exist only because the host watch may never wake; under
+// Invariant: the wake gates exist only because no host-watch wake is guaranteed, not because none
+// comes (#1009), so they never depend on such a wake; under
 // `background-wake` every check completion wakes, so the No-wake stop with its policy exception,
 // the non-required-check hand-back, the requiredness warnings and the iterate wake gate apply only
 // under `host-watch`, while Bounds and the round rules hold under both transports.
@@ -35096,7 +35111,7 @@ test('host-pr-watch scopes the No-wake stop, the requiredness rules and the iter
   const checks = prose(boundedSlice(text, '**Checks that are not required.**', '**The tools.**'));
   assert.match(
     checks,
-    /Under `host-watch`, a non-required check that passes never wakes the session/,
+    /Under `host-watch`, a non-required check that passes is not guaranteed to wake the session/,
   );
   assert.match(
     checks,
@@ -35121,6 +35136,56 @@ test('host-pr-watch scopes the No-wake stop, the requiredness rules and the iter
     /Wake gate\. It applies under `host-watch` only; under `background-wake`, step 4's T3 question is asked as usual and no hand-back follows/,
   );
   assert.match(iterateWait, /Under `background-wake`, always re-suspend/);
+});
+
+// Invariant: a wake caused only by completions outside the recorded wait is neutral under either transport, so the neutral rule, its iterate restatement and the status record it compares against carry no transport condition.
+test('host-pr-watch: a wake caused only by completions outside the recorded wait never spends the unchanged-wake budget, under either transport', () => {
+  const text = hostPrWatchSource();
+  const resume = prose(boundedSlice(text, '**Resume.**', '**Bounds.**'));
+  const neutralStart = resume.indexOf('- Neutral');
+  assert.notEqual(neutralStart, -1, 'Resume must carry the Neutral bullet');
+  const neutral = resume.slice(
+    neutralStart,
+    resume.indexOf('Unchanged is every other wake', neutralStart),
+  );
+  assert.ok(neutral.length > 0, 'the Neutral bullet must precede the Unchanged bullet');
+  assert.doesNotMatch(neutral, /background-wake/, 'the Neutral bullet names no transport');
+  assert.doesNotMatch(neutral, /host-watch/, 'the Neutral bullet names no transport');
+  assert.match(neutral, /`timedOut: true`.*is never neutral/);
+  assert.match(
+    neutral,
+    /neither in the recorded pending set nor a pending bot's configured `\.check`/,
+  );
+
+  const iterateWait = hostPrWatchIterateWait();
+  const neutralWakes = boundedSlice(
+    iterateWait,
+    'Neutral wakes.',
+    'A wake while this run is not suspended',
+  );
+  const outside = neutralWakes.match(
+    /[^.]*completions of checks no running reviewer has configured[^.]*\./,
+  );
+  assert.ok(outside, 'the iterate rule names completions of checks no running reviewer configured');
+  assert.doesNotMatch(
+    outside[0],
+    /background-wake|host-watch/,
+    'that iterate sentence carries no transport condition',
+  );
+  assert.doesNotMatch(neutralWakes, /Under `background-wake`, a wake whose re-read differs/);
+  assert.match(
+    neutralWakes,
+    /A configured check's completion that changes a reviewer's state or evidence still resets the count/,
+  );
+  assert.match(neutralWakes, /`timedOut: true`.*is never neutral/);
+
+  const suspend = prose(boundedSlice(text, '**Suspend.**', '**Resume.**'));
+  assert.doesNotMatch(
+    suspend,
+    /Under `background-wake`, also record every reported check's status/,
+    'the status record is not conditioned on the transport',
+  );
+  assert.match(suspend, /record every reported check's status and conclusion/);
 });
 
 // Invariant: where the "No-wake stop" would end a host-watch run, an owning caller's dispatch
@@ -35287,7 +35352,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   const suspend = prose(boundedSlice(text, '**Suspend.**', '**Resume.**'));
   assert.match(
     suspend,
-    /Under `background-wake`, also record every reported check's status and conclusion from the fresh read that decided the suspension/,
+    /Under either transport, also record every reported check's status and conclusion from the fresh read that decided the suspension/,
   );
   const runStop = prose(
     boundedSlice(text, '**Report-and-stop, run side.**', '### merge-gate: the caller'),
@@ -35316,7 +35381,7 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
   const resume = prose(boundedSlice(text, '**Resume.**', '**Bounds.**'));
   assert.match(
     resume,
-    /Neutral, under `background-wake` only, is a wake whose fresh reads differ from the recorded state, its check statuses and conclusions included, only by completions of checks that are neither in the recorded pending set nor a pending bot's configured `\.check`/,
+    /Neutral, under either transport, is a wake whose fresh reads differ from the recorded state, its check statuses and conclusions included, only by completions of checks that are neither in the recorded pending set nor a pending bot's configured `\.check`/,
   );
   assert.match(
     resume,
@@ -35327,12 +35392,14 @@ test('host-pr-watch background-wake requires a Wake baseline, times out per kind
     /A recorded check that completes on an unchanged head stays a progress wake/,
   );
   assert.ok(
-    resume.indexOf('Neutral, under') < resume.indexOf('Unchanged is every other wake'),
+    resume.indexOf('- Neutral, under either transport') !== -1 &&
+      resume.indexOf('- Neutral, under either transport') <
+        resume.indexOf('Unchanged is every other wake'),
     'neutral is decided before "every other wake"',
   );
   assert.match(
     iterateWait,
-    /a wake whose re-read differs from the previous read only by completions of checks no running reviewer has configured is neutral as well; a timeout wake, whose consumed result reports `timedOut: true` and `changed: false`, is never neutral\. A configured check's completion that changes a reviewer's state or evidence still resets the count/,
+    /A wake whose re-read differs from the previous read only by completions of checks no running reviewer has configured is neutral as well; a timeout wake, whose consumed result reports `timedOut: true` and `changed: false`, is never neutral\. A configured check's completion that changes a reviewer's state or evidence still resets the count/,
   );
   const unwatch = prose(boundedSlice(text, '**Unwatch.**', '### Linking'));
   assert.match(

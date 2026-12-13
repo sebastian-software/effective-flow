@@ -123,8 +123,8 @@ When the native wait is unavailable, report the blocker instead of improvising o
 
 ## Waiting for a job that is not required
 
-That a passing measurement job that is not required never wakes a watching session, and the
-hand-back for such a wait, are stated in the T3 section of
+That a passing measurement job that is not required is not guaranteed to wake a watching session,
+and the hand-back for such a wait, are stated in the T3 section of
 [`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md); this section covers only the
 setup that is specific to this repository.
 

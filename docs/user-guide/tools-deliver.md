@@ -793,7 +793,8 @@ naming the pending checks or reviewer and the re-entry command, unless the only 
 reviewer's answer to a stale-verdict re-trigger: then the gate hands that verdict's items to
 `iterate`, as on every other host. Where every pending check is non-required (`required: false`) under
 `mergeGate.requireAllChecks: true`, or every pending reviewer is still running only on a non-required
-check, a passing check never wakes the host watch. When your own top-level thread started the gate,
+check, a passing check is not guaranteed to wake the host watch, and the gate never relies on such
+a wake. When your own top-level thread started the gate,
 that one wait switches to the bounded background wake: the gate continues by itself in the same
 thread when the check finishes, with `mergeGate.checkWaitMinutes` or `mergeGate.botWaitMinutes` as
 its timeout, and ends after about three timeouts without progress. The host watch stays on, and later
