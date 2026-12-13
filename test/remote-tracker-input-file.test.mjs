@@ -151,13 +151,13 @@ test('a removed or replaced target before consumption is not dispatched', async 
     let ignoreChecks = 0;
     refused(
       await call(['issue-comment', '--apply'], reference, ({ args }) => {
-        if (!args.includes('check-ignore') || ++ignoreChecks !== 4) return;
+        if (!args.includes('check-ignore') || ++ignoreChecks !== 2) return;
         const bytes = readFileSync(reference.inputFile);
         renameSync(reference.inputFile, `${reference.inputFile}.old`);
         if (replacement) writeFileSync(reference.inputFile, bytes);
       }),
     );
-    assert.equal(ignoreChecks, 4);
+    assert.equal(ignoreChecks, 2);
     assert.equal(existsSync(reference.inputFile), replacement);
   }
 });
