@@ -303,37 +303,23 @@ export function buildForgejoCommandPlan(operation, input, repository) {
           body: publishedText(payload.body, 'payload.body', publishingVisibility(input, payload)),
         },
       );
+    // The label edits address one label each and never go through `gt issue edit`, which reads the
+    // issue and writes its complete label list back, so a label changed in between would be lost.
+    // Both requests take label ids, which `executeForgejoLabelEdit` resolves; without them the plan
+    // is the dry-run preview, which names the added labels and a literal `{id}` for a removed one.
     case 'issue-labels':
     case 'issue-label-add': {
       const labels = payload.labels ?? (payload.label ? [payload.label] : []);
       if (labels.length === 0) fail('INVALID_PAYLOAD', 'payload.labels must not be empty');
-      return mutationPlan(
-        'gt',
-        [
-          'issue',
-          'edit',
-          String(issueNumber(input)),
-          ...gtTarget,
-          '--add-label',
-          labels.map((label) => requireString(label, 'payload label')).join(','),
-        ],
-        undefined,
-        { expectsJson: false },
-      );
+      return gtApiWritePlan(apiEndpoint(`issues/${issueNumber(input)}/labels`), 'POST', {
+        labels: input.labelIds ?? labels.map((label) => requireString(label, 'payload label')),
+      });
     }
     case 'issue-label-remove':
-      return mutationPlan(
-        'gt',
-        [
-          'issue',
-          'edit',
-          String(issueNumber(input)),
-          ...gtTarget,
-          '--remove-label',
-          requireString(payload.label, 'payload.label'),
-        ],
-        undefined,
-        { expectsJson: false },
+      requireString(payload.label, 'payload.label');
+      return gtApiWritePlan(
+        apiEndpoint(`issues/${issueNumber(input)}/labels/${input.labelId ?? '{id}'}`),
+        'DELETE',
       );
     // `modules/structs.PullRequest`, the object `pr-list` reads too. It states `head.repo` — `null`
     // once the fork is gone — so a same-named branch in a fork is told apart from this repository's

@@ -85,7 +85,7 @@ missing:
 | ----------------------------- | ----------------------------------------------------------------------------------------- |
 | issue create                  | the `gt api` transport, plus label list                                                   |
 | issue body edit               | `issue edit --body`, plus the `gt api` transport                                          |
-| issue labels                  | `issue edit --add-label` / `--remove-label`                                               |
+| issue labels                  | the `gt api` transport; adding also needs label list                                      |
 | pull request create           | `pr create --title --body --head --base --json`; drafts also `--draft`                    |
 | pull request body edit        | `pr edit --body`, plus the `gt api` transport                                             |
 | pull request title            | `pr edit --title`                                                                         |

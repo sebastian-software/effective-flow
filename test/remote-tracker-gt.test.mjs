@@ -33,7 +33,6 @@ const unprobedRepository = { ...repository, login: undefined };
 const flagValues = (args, name) =>
   args.flatMap((arg, index) => (arg === name && index + 1 < args.length ? [args[index + 1]] : []));
 const flagValue = (args, name) => flagValues(args, name)[0];
-const labelValues = (args, name) => flagValues(args, name).flatMap((value) => value.split(','));
 
 function gtVersion(version = '2.1.0') {
   return (
@@ -342,13 +341,16 @@ test('edit, create and label plans use the gt flag spellings and never --force',
     { number: 5, payload: { labels: ['a', 'b'] } },
     repository,
   );
-  assert.deepEqual(labelValues(add.args, '--add-label'), ['a', 'b']);
+  assert.equal(add.args[1], 'repos/team/flow/issues/5/labels');
+  assert.equal(flagValue(add.args, '--method'), 'POST');
+  assert.deepEqual(JSON.parse(add.stdin), { labels: ['a', 'b'] });
   const remove = buildCommandPlan(
     'issue-label-remove',
     { number: 5, payload: { label: 'a' } },
     repository,
   );
-  assert.equal(flagValue(remove.args, '--remove-label'), 'a');
+  assert.equal(remove.args[1], 'repos/team/flow/issues/5/labels/{id}');
+  assert.equal(flagValue(remove.args, '--method'), 'DELETE');
 
   const list = buildCommandPlan('label-list', { page: 2, limit: 100 }, repository);
   assert.deepEqual(list.args.slice(0, 2), ['label', 'list']);
@@ -820,6 +822,121 @@ test('issue-create resolves every label name to one label, whoever else owns the
     assert.equal(unknown.envelope.error.retryable, false);
     assert.equal(unknown.writes.length, 0);
   }
+});
+
+// A forge whose issue 5 really stores labels, so a lost concurrent change is visible. `between` runs
+// after the adapter's last read and before its first write.
+function labelForge(own, shared, carried, between = () => {}) {
+  const reads = labelReads(own, shared);
+  const all = [
+    ...own.map((name, index) => ({ id: 1 + index, name })),
+    ...(shared ?? []).map((name, index) => ({ id: 900 + index, name })),
+  ];
+  const state = { ids: [...carried] };
+  let changed = false;
+  const write = (apply) => (request) => {
+    if (!changed) between(state);
+    changed = true;
+    return apply(request);
+  };
+  const labels = () => all.filter(({ id }) => state.ids.includes(id));
+  const routes = {
+    ...reads.routes,
+    'GET repos/team/flow/issues/5': (request) =>
+      gtApi(200, issueBody({ labels: labels() }))(request),
+    'POST repos/team/flow/issues/5/labels': write((request) => {
+      state.ids = [...new Set([...state.ids, ...JSON.parse(request.plan.stdin).labels])];
+      return gtApi(200, labels())(request);
+    }),
+  };
+  for (const { id } of all) {
+    routes[`DELETE repos/team/flow/issues/5/labels/${id}`] = write((request) => {
+      state.ids = state.ids.filter((entry) => entry !== id);
+      return { ...gtApi(204)(request) };
+    });
+  }
+  return { state, runner: createGt({ routes, commands: reads.commands }) };
+}
+
+const editLabels = (operation, payload, runner) =>
+  executeOperation(operation, { repository, number: 5, payload }, apply(runner));
+
+test('a label edit keeps a label somebody else changes meanwhile', async () => {
+  const concurrent = (state) => state.ids.push(3);
+  const add = labelForge(['a', 'b', 'c'], undefined, [1], concurrent);
+  assertOk(await editLabels('issue-label-add', { labels: ['b'] }, add.runner));
+  assert.deepEqual(add.state.ids.sort(), [1, 2, 3]);
+
+  const remove = labelForge(['a', 'b', 'c'], undefined, [1, 2], concurrent);
+  assertOk(await editLabels('issue-label-remove', { label: 'b' }, remove.runner));
+  assert.deepEqual(remove.state.ids.sort(), [1, 3]);
+
+  // `gt issue edit` would write the complete list back.
+  assert.equal(add.runner.gt('issue', 'edit').length, 0);
+  assert.equal(remove.runner.gt('issue', 'edit').length, 0);
+});
+
+test('a label edit works when the organization owns a label of the same name', async () => {
+  const add = labelForge(['dup'], ['dup', 'shared'], []);
+  assertOk(await editLabels('issue-label-add', { labels: ['dup', 'shared'] }, add.runner));
+  assert.deepEqual(add.state.ids, [1, 901]);
+
+  // The issue may carry the organization's copy; a removal leaves neither.
+  const remove = labelForge(['dup'], ['dup'], [1, 900]);
+  const removed = await editLabels('issue-label-remove', { label: 'dup' }, remove.runner);
+  assertOk(removed);
+  assert.deepEqual(remove.state.ids, []);
+  assert.equal(removed.data.unchanged, false);
+  assert.deepEqual(
+    removed.data.commands.map(({ args }) => args[1]),
+    ['', '/labels/1', '/labels/900'].map((path) => `repos/team/flow/issues/5${path}`),
+  );
+});
+
+test('sf-label-migrate edits single labels on Forgejo as well', async () => {
+  const forge = labelForge(['sf-fix', 'effective-flow-fix', 'kept'], undefined, [1, 3]);
+  const envelope = await executeOperation(
+    'sf-label-migrate',
+    { repository, issues: [{ number: 5, labels: ['sf-fix', 'kept'] }] },
+    apply(forge.runner),
+  );
+  assertOk(envelope);
+  assert.deepEqual(forge.state.ids.sort(), [2, 3]);
+  assert.equal(forge.runner.gt('issue', 'edit').length, 0);
+});
+
+test('a label edit writes nothing for an absent or unknown label and reports a refusal', async () => {
+  const absent = labelForge(['a', 'b'], undefined, [1]);
+  const unchanged = await editLabels('issue-label-remove', { label: 'b' }, absent.runner);
+  assertOk(unchanged);
+  assert.equal(unchanged.data.unchanged, true);
+  assert.deepEqual(absent.state.ids, [1]);
+
+  const preview = await executeOperation(
+    'issue-label-remove',
+    { repository, number: 5, payload: { label: 'b' } },
+    { runner: () => assert.fail('a dry run calls nothing'), skipProbe: true },
+  );
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.data.label, 'b');
+
+  const unknown = await editLabels('issue-label-add', { labels: ['nope'] }, absent.runner);
+  assert.equal(unknown.error.code, 'COMMAND_FAILED');
+  assert.equal(unknown.error.retryable, false);
+  assert.deepEqual(absent.state.ids, [1]);
+
+  const reads = labelReads(['a']);
+  const refused = await editLabels(
+    'issue-label-add',
+    { labels: ['a'] },
+    createGt({
+      commands: reads.commands,
+      routes: { 'POST repos/team/flow/issues/5/labels': gtApi(403, { message: 'locked' }) },
+    }),
+  );
+  assert.equal(refused.error.code, 'COMMAND_FAILED');
+  assert.equal(refused.error.details.status, 403);
+  assert.equal(refused.error.retryable, false);
 });
 
 test('issue-create failures never become success and flag an issue that may exist', async () => {

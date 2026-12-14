@@ -3015,8 +3015,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
   // `--method` and `--input` on top of it. It attests transport only — a request-body field such as
   // `head_commit_id` cannot be probed at all.
   const gtApiTransport = api('--include', '--method', '--input');
-  const issueLabelAdd = issueEdit('--add-label');
-  const issueLabelRemove = issueEdit('--remove-label');
   const pullCreate = pullCreateHelp('--title', '--body', '--head', '--base', '--json');
   const pullEditTitle = pullEdit('--title');
   // Label creation is idempotent only because it reads the existing labels first, so the read is
@@ -3026,6 +3024,9 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
   const labelList = labelListHelp('--json', '--page', '--limit');
   // A create resolves its label names through the list.
   const issueCreate = gtApiTransport && labelList;
+  // An added label is resolved to its id through the label list, a removed one through the issue.
+  const issueLabelAdd = gtApiTransport && labelList;
+  const issueLabelRemove = gtApiTransport;
   const labelCreateSupported = labelCreateHelp('--json', '--color', '--description') && labelList;
   // Requested by `probe` and the two thread writes only, because the description is a large
   // download. Gated on the transport, because the two writes it attests ride on it.
@@ -6590,13 +6591,17 @@ async function executeSfLabelMigration(input, repository, runner, dryRun) {
   const completedSteps = [];
   for (const step of migration.steps) {
     const operation = step.operation === 'add' ? 'issue-label-add' : 'issue-label-remove';
-    const plan = buildCommandPlan(
-      operation,
-      { number: step.issue, payload: { label: step.label, labels: [step.label] } },
-      repository,
-    );
+    const stepInput = {
+      number: step.issue,
+      payload: { label: step.label, labels: [step.label] },
+    };
     try {
-      await runChecked(runner, plan, `sf-label-migrate ${step.operation}`);
+      const label = `sf-label-migrate ${step.operation}`;
+      if (repository.provider === 'forgejo') {
+        await executeForgejoLabelEdit(operation, stepInput, repository, runner, label);
+      } else {
+        await runChecked(runner, buildCommandPlan(operation, stepInput, repository), label);
+      }
       completedSteps.push(step);
     } catch (error) {
       if (error instanceof RemoteTrackerError) {
@@ -6717,6 +6722,43 @@ async function resolveForgejoLabels(names, repository, runner, step) {
     resolved.push(label);
   }
   return resolved;
+}
+
+// One label edit of a Forgejo issue, as additive or single-label requests, so a label somebody else
+// changes meanwhile survives. An added label is resolved among the labels of the forge; a removed one
+// among the labels the issue carries, whichever scope they have. A label the issue does not carry is
+// the outcome a removal asks for and sends no write.
+async function executeForgejoLabelEdit(operation, input, repository, runner, step) {
+  const payload = input.payload ?? input;
+  const commands = [];
+  const send = async (plan) => {
+    commands.push(redact(plan));
+    const result = await runChecked(runner, plan, step);
+    return gtApiSuccess(result, step).body;
+  };
+  if (operation !== 'issue-label-remove') {
+    const labels = payload.labels ?? [payload.label];
+    const resolved = await resolveForgejoLabels(labels, repository, runner, step);
+    const labelIds = [...new Set(resolved.map(({ id }) => id))];
+    await send(buildCommandPlan(operation, { ...input, labelIds }, repository));
+    return { commands, unchanged: false };
+  }
+  const readPlan = buildCommandPlan('issue-read', input, repository);
+  commands.push(redact(readPlan));
+  const readStep = `${step} issue read`;
+  const issue = gtApiSuccess(await runChecked(runner, readPlan, readStep), readStep).body;
+  if (issue === null || typeof issue !== 'object') {
+    fail('INVALID_PAYLOAD', `${readStep} returned no issue`);
+  }
+  const carried = (issue.labels ?? []).map(normalizeRepositoryLabel).filter(Boolean);
+  const exact = carried.filter(({ name }) => name === payload.label);
+  const wanted = payload.label.toLowerCase();
+  const matching =
+    exact.length > 0 ? exact : carried.filter(({ name }) => name.toLowerCase() === wanted);
+  for (const { id } of matching) {
+    await send(buildCommandPlan(operation, { ...input, labelId: id }, repository));
+  }
+  return { commands, unchanged: matching.length === 0 };
 }
 
 async function readOrganizationLabels(repository, runner, step) {
@@ -10855,6 +10897,8 @@ async function executeProbedOperation(
         data: {
           repository: activeRepository,
           command: preview,
+          // The removal preview addresses the label by a placeholder id, so its name stands here.
+          ...(operation === 'issue-label-remove' ? { label: (input.payload ?? input).label } : {}),
           capability: probe.capabilities?.[capability] ?? true,
           conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
         },
@@ -11358,6 +11402,31 @@ async function executeProbedOperation(
         data: {
           result: normalizeRemoteData(operation, items, activeRepository, input),
           command: preview,
+          conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
+        },
+        dryRun: false,
+      };
+    }
+    if (
+      activeRepository.provider === 'forgejo' &&
+      ['issue-labels', 'issue-label-add', 'issue-label-remove'].includes(operation)
+    ) {
+      const { commands, unchanged } = await executeForgejoLabelEdit(
+        operation,
+        input,
+        activeRepository,
+        runner,
+        operation,
+      );
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: {
+          result: { completed: true },
+          unchanged,
+          command: commands.at(-1),
+          commands,
           conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
         },
         dryRun: false,

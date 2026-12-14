@@ -196,7 +196,7 @@ function gtProbeResults(overrides = {}) {
     gtVersion(),
     { status: 0, stdout: JSON.stringify(overrides.accounts ?? [gtAccount()]), stderr: '' },
     help('api', '--include --input --method'),
-    help('issueEdit', '--body --add-label --remove-label'),
+    help('issueEdit', '--body'),
     help('pullCreate', '--title --body --head --base --draft --json'),
     help('pullEdit', '--body --title'),
     help(
@@ -779,23 +779,28 @@ test('provider label plans support add and remove with documented argument forms
     forgejoRepository,
   );
   assert.deepEqual(forgejoAdd.args, [
-    'issue',
-    'edit',
-    '9',
+    'api',
+    'repos/team/flow/issues/9/labels',
+    '--method',
+    'POST',
+    '--include',
     '--host',
     FORGEJO_INSTANCE,
-    '--repo',
-    'team/flow',
-    '--add-label',
-    'effective-flow-fix',
+    '--input',
+    '-',
   ]);
+  assert.deepEqual(JSON.parse(forgejoAdd.stdin), { labels: ['effective-flow-fix'] });
   const forgejoRemove = buildCommandPlan(
     'issue-label-remove',
     { number: 9, payload: { label: 'sf-fix' } },
     forgejoRepository,
   );
-  assert.equal(forgejoRemove.args.at(-2), '--remove-label');
-  assert.equal(forgejoRemove.args.at(-1), 'sf-fix');
+  assert.deepEqual(forgejoRemove.args.slice(0, 4), [
+    'api',
+    'repos/team/flow/issues/9/labels/{id}',
+    '--method',
+    'DELETE',
+  ]);
 });
 
 test('Forgejo command plans use supported gt forms and filter PR heads after reads', async () => {
@@ -1020,16 +1025,16 @@ test('gt create keeps failing closed when no valid result URL is present', async
 });
 
 test('escape sanitization covers every non-JSON gt result and leaves JSON untouched', async () => {
-  const labelEnvelope = await executeOperation(
-    'issue-label-add',
-    { repository: forgejoRepository, number: 17, payload: { labels: ['effective-flow-fix'] } },
+  const titleEnvelope = await executeOperation(
+    'pr-update-title',
+    { repository: forgejoRepository, number: 17, payload: { title: 'T' } },
     {
       runner: fakeRunner([{ status: 0, stdout: `${ESC}[32mdone${ESC}[0m`, stderr: '' }]),
       skipProbe: true,
       apply: true,
     },
   );
-  assert.equal(labelEnvelope.data.result.output, 'done');
+  assert.equal(titleEnvelope.data.result.output, 'done');
 
   // Structured output is parsed as-is: a stripper over JSON could corrupt string content.
   const body = `${ESC}]8;id=1;https://code.example.test${BEL}link${ESC}]8;;${BEL}`;
@@ -4848,24 +4853,25 @@ test('Forgejo probe reports missing commands and flags as unsupported capabiliti
     forgejoRepository,
     fakeRunner(
       gtProbeResults({
-        issueEdit: { status: 0, stdout: '--body --add-label', stderr: '' },
+        issueEdit: { status: 0, stdout: '--title', stderr: '' },
+        labelList: { status: 0, stdout: '--json', stderr: '' },
       }),
     ),
   );
-  assert.equal(probe.capabilities.issueUpdate, true);
-  assert.equal(probe.capabilities.issueLabelAdd, true);
-  assert.equal(probe.capabilities.issueLabelRemove, false);
+  assert.equal(probe.capabilities.issueUpdate, false);
+  assert.equal(probe.capabilities.issueLabelAdd, false);
+  assert.equal(probe.capabilities.issueLabelRemove, true);
   assert.equal(probe.capabilities.labelMigration, false);
   assert.equal(probe.capabilities.pullRequestRead, true);
   assert.equal(probe.capabilities.reviewThreads, true);
   assert.equal(probe.capabilities.reviewThreadResolution, false);
 
   const envelope = await executeOperation(
-    'issue-label-remove',
+    'issue-label-add',
     {
       repository: forgejoRepository,
       number: 4,
-      payload: { label: 'sf-fix' },
+      payload: { labels: ['sf-fix'] },
       probe,
     },
     { skipProbe: true, apply: true },
@@ -4896,13 +4902,13 @@ test('Forgejo probes keep the raw reads independent from the porcelain subcomman
     'prCommentsRead',
     'prComment',
     'issueCreate',
+    'issueLabelAdd',
+    'issueLabelRemove',
   ]) {
     assert.equal(probe.capabilities[capability], true, capability);
   }
   for (const capability of [
     'issueUpdate',
-    'issueLabelAdd',
-    'issueLabelRemove',
     'pullRequestCreate',
     'pullRequestDraftCreate',
     'pullRequestUpdate',
