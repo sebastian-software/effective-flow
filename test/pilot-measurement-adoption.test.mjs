@@ -35,6 +35,7 @@ import {
   PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY,
   canonicalizeJson,
 } from '../src/scripts/pilot-measurement-protocol.mjs';
+import { SKIP_UNLESS_WRITE_DENIED } from './support/permission-probe.mjs';
 
 // Adoption-readiness contract of the pilot measurement helper: automatic activation, incident
 // recording, transition-marker recovery, failure classification, packet attempts, and the metric
@@ -66,8 +67,6 @@ const SUSPENSION_REASONS = [
   ),
 ];
 const NEUTRAL = ['none', false, 'none'];
-// Read-only directory permissions do not stop root, so permission-based write faults are skipped.
-const RUNS_AS_ROOT = process.getuid?.() === 0;
 
 const GIT_ENV = {
   ...process.env,
@@ -1704,7 +1703,7 @@ test('record-incident rejects bad input, a held lock, and review without persist
 
 test(
   'record-incident reports an unpersistable control state when its write fails',
-  { skip: RUNS_AS_ROOT },
+  { skip: SKIP_UNLESS_WRITE_DENIED },
   async (t) => {
     const fx = fixture(t);
     const { generationId } = await beginBaseline(fx);
@@ -2375,19 +2374,23 @@ test('a mid-write finalize fault persists finalization-failed and the retry keep
       },
     ],
   ]) {
-    await t.test(label, { skip: code === 'WRITE_FAILED' && RUNS_AS_ROOT }, async (t) => {
-      const other = fixture(t);
-      const id = (await beginBaseline(other)).generationId;
-      const run = await reserveAndFinish(other, id);
-      const restore = arrange(other, id, run);
-      t.after(restore);
-      const envelope = await rejection('finalize', finalizeInput(other, id, run), other.deps);
-      restore();
-      assert.equal(envelope.error.code, code);
-      assert.deepEqual(control(envelope), ['finalization-failed', true, 'none']);
-      assert.deepEqual(readSuspension(other, id).reasons, ['finalization-failed']);
-      assert.deepEqual(readSuspension(other, id).affectedRecordIds, [run.runId]);
-    });
+    await t.test(
+      label,
+      { skip: code === 'WRITE_FAILED' && SKIP_UNLESS_WRITE_DENIED },
+      async (t) => {
+        const other = fixture(t);
+        const id = (await beginBaseline(other)).generationId;
+        const run = await reserveAndFinish(other, id);
+        const restore = arrange(other, id, run);
+        t.after(restore);
+        const envelope = await rejection('finalize', finalizeInput(other, id, run), other.deps);
+        restore();
+        assert.equal(envelope.error.code, code);
+        assert.deepEqual(control(envelope), ['finalization-failed', true, 'none']);
+        assert.deepEqual(readSuspension(other, id).reasons, ['finalization-failed']);
+        assert.deepEqual(readSuspension(other, id).affectedRecordIds, [run.runId]);
+      },
+    );
   }
 });
 

@@ -59,6 +59,7 @@ import {
 } from '../src/scripts/plan-publication-core.mjs';
 import { forwardTermination, main } from '../src/scripts/plan-publication.mjs';
 import { inspectPlanPrMarker, redact } from '../src/scripts/remote-tracker-core.mjs';
+import { SKIP_UNLESS_READ_DENIED } from './support/permission-probe.mjs';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLI = fileURLToPath(new URL('../src/scripts/plan-publication.mjs', import.meta.url));
@@ -1812,7 +1813,7 @@ test('the CLI exits nonzero with ok:false on an unreadable plan file', (t) => {
   );
   assert.notEqual(directory.status, 0);
 
-  if (process.getuid?.() !== 0) {
+  if (!SKIP_UNLESS_READ_DENIED) {
     const file = write(cwd, 'locked.md', '# Plan\n');
     chmodSync(file, 0o000);
     t.after(() => {

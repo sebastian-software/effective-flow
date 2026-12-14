@@ -33,6 +33,7 @@ import {
   publishMain,
   repository,
 } from './support/worktree-fixtures.mjs';
+import { SKIP_UNLESS_WRITE_DENIED } from './support/permission-probe.mjs';
 
 const VARIABLE = 'EFFECTIVE_FLOW_WORKTREE_BASE_DIR';
 
@@ -521,7 +522,7 @@ test('path-prepare: a denied write below existing parents is named', async (t) =
 // reports as denied is WORKTREE_SANDBOX_DENIED too, not a bare WRITE_FAILED.
 test(
   'path-prepare: a denied runtime-state parent creation is named',
-  { skip: process.getuid?.() === 0 ? 'root ignores directory permissions' : false },
+  { skip: SKIP_UNLESS_WRITE_DENIED },
   async (t) => {
     const root = repository(t);
     const input = { cwd: root, purpose: 'delivery', sessionId: SESSION };
