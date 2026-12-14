@@ -1397,6 +1397,26 @@ test('an unrecorded close is not repeated after a person reopened the issue', as
   assert.equal(world.issue.state, 'open');
 });
 
+// Invariant: an issue that was ever reopened is not closed by a merge the runner never recorded as a
+// delivery; it is reported once as undecided and settled, so a later run whose record now holds that
+// delivery leaves the issue open too.
+test('a reopened issue stays open at a merge the runner never recorded', async (t) => {
+  const world = createWorld(t);
+  world.target({ [PLAN]: planText() });
+  await world.apply(startPlan);
+  world.pull(20, { files: delivered });
+  world.merge(20, delivered, [archived(PLAN)]);
+  Object.assign(world.issue, { state: 'open', stateReason: 'reopened' });
+  const first = await world.apply({ type: 'merged', pullRequest: 20 });
+  assert.equal(first.close, null);
+  assert.ok(first.reports.some((entry) => entry.code === 'close-undecided'));
+  assert.equal(world.issue.state, 'open');
+  assert.deepEqual(world.record().settled, [20]);
+  const again = await world.apply({ type: 'merged', pullRequest: 20 });
+  assert.equal(again.close, null);
+  assert.equal(world.issue.state, 'open');
+});
+
 test('a delivery closed unmerged takes the in-progress label off', async (t) => {
   const world = createWorld(t);
   world.target({ [PLAN]: planText() });

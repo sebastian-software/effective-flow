@@ -356,6 +356,19 @@ function closingDecision(facts, plans, record) {
       !closeNeverTookEffect(facts, record)
     ) {
       reports.push({ code: 'close-undecided', pullRequest: merge.number });
+    } else if (
+      !facts.issue.closed &&
+      facts.issue.reopened === true &&
+      record.closing !== merge.number &&
+      !closeAnnounced(facts, merge) &&
+      !record.plans.some((plan) => plan.delivery === merge.number)
+    ) {
+      // GitHub's `reopened` holds for any reopen in the issue's history, not only one after this
+      // merge, so this deliberately also withholds a first close whenever the prior record never held
+      // the merge as a delivery (no record, a delivery recorded elsewhere): a person decides. Settled,
+      // so the next sync does not reverse that; beside a foreign status comment nothing persists it.
+      reports.push({ code: 'close-undecided', pullRequest: merge.number });
+      settled.push(merge.number);
     } else {
       settled.push(merge.number);
       close = merge;

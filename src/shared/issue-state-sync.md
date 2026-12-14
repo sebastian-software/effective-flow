@@ -53,12 +53,14 @@ issue changes first with the `delivery` event of its pull request.
 - **Closing** needs all of: the merged pull request carries a plan of this issue, that plan reads
   `Implemented` on the target, and no other plan on the target outside the archive, in an open plan
   pull request or recorded as open for another target branch names the issue. An open pull request
-  that still changes the delivered plan itself keeps the issue open too. An issue reopened after
-  its close stays open until another plan's merge; an announced close is repeated only when it
-  provably never took effect, else `close-undecided` is reported and a person decides. A plan without
-  a readable issue header is reported as `plan-header-unreadable`; with `named: true` it may be the
-  other open plan and keeps the issue open. This runs unattended too; it is the one exception to the
-  rule that such runs transition no issue.
+  that still changes the delivered plan itself keeps the issue open too. An issue reopened after its
+  close stays open until another plan's merge. On GitHub, one ever reopened is not closed by a merge
+  its status record did not hold as a delivery; it reports `close-undecided` once (beside a foreign
+  status comment: each sync) and waits for a person or another plan's merge. An announced close is
+  repeated only when it provably never took effect, else `close-undecided` is reported and a person
+  decides. A plan without a readable issue header is reported as `plan-header-unreadable`; with
+  `named: true` it may be the other open plan and keeps the issue open. This runs unattended too; it
+  is the one exception to the rule that such runs transition no issue.
 - **Ownership.** The status comment ends with a hidden record, valid only in the runner's own comment
   (`shared/runner-comment-records.md`). It names the labels this mirror added. A label that was there
   before is never recorded and never removed. An owned `inProgress` label goes when the delivery pull

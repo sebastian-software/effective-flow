@@ -99,7 +99,9 @@ a confirmed merge. An issue with a linked plan is closed by the
 [plan mirror](./remote-tracker.md#mirrored-plan-status); when it stays open, its status comment says
 why, for example another open plan. The gate report names the two cases the comment does not:
 `plan-targets-other-branch` after a merge into a branch the plan does not target, and
-`close-undecided`, where you decide whether to close it. Run `/effective-flow cleanup` when the merge had no gate run or a
+`close-undecided`, where you decide whether to close it: Effective Flow may already have closed it
+before you reopened it, or, on GitHub, the issue was reopened at some point and the merged pull
+request was never recorded as its delivery. Run `/effective-flow cleanup` when the merge had no gate run or a
 write failed. For any other issue a still-open state does not make the merge fail, and Effective Flow
 never closes it forcibly. Read the issue row in the report: it names the first observed next action—an
 intentional non-closing `Refs` relationship, open sub-items or checklist entries, the

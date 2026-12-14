@@ -741,6 +741,98 @@ test('an announced close is repeated only when it provably never took effect', (
   }
 });
 
+// Invariant: an issue that was ever reopened is not closed by a merge the runner never recorded as a
+// delivery and never announced; that merge is left undecided and settled, and the next run, whose
+// record now holds that delivery, still does not close.
+test('a reopened issue is not closed again by a merge the runner never recorded', () => {
+  const reopened = { closed: false, labels: ['bug', 'planned'], reopened: true };
+  const prior = settled(facts({ plans: [onTarget()] }));
+  const input = { ...prior, issue: reopened, plans: [delivered()], merges: [MERGE], openLinks: [] };
+  const projection = projectIssueState(input);
+  assert.equal(projection.closing.close, null);
+  assert.equal(projection.reasonBody, null);
+  assert.ok(!log(projection).includes('issue-close'));
+  assert.ok(
+    projection.reports.some(
+      (entry) => entry.code === 'close-undecided' && entry.pullRequest === 20,
+    ),
+  );
+  assert.ok(projection.closing.settled.includes(20));
+
+  const next = { ...settled(input), issue: reopened };
+  const again = projectIssueState(next);
+  assert.equal(again.closing.close, null);
+  assert.ok(!log(again).includes('issue-close'));
+});
+
+// Invariant: a merge the prior record holds as the plan's delivery is the plan's own merge, so it still
+// closes an issue that was reopened in between.
+test('a reopened issue is closed by a merge the record holds as the plan delivery', () => {
+  const reopened = { closed: false, labels: ['bug', 'planned'], reopened: true };
+  const prior = settled(facts({ plans: [onTarget({ delivery: 20 })] }));
+  const projection = projectIssueState({
+    ...prior,
+    issue: reopened,
+    plans: [delivered()],
+    merges: [MERGE],
+    openLinks: [],
+  });
+  assert.equal(projection.closing.close.number, 20);
+  assert.ok(log(projection).includes('issue-close'));
+});
+
+// Invariant: this residual is deliberate. GitHub's `reopened` holds for any reopen in the issue's
+// history, so an issue ever reopened is not closed by an unrecorded delivery, even one the runner
+// never closed and holds no record for; the merge is settled and the new status comment persists it.
+test('an ever reopened issue is not closed by a delivery without any record', () => {
+  const input = facts({
+    issue: { closed: false, labels: ['bug', 'planned'], reopened: true },
+    comments: [],
+    plans: [delivered()],
+    merges: [MERGE],
+    openLinks: [],
+  });
+  const projection = projectIssueState(input);
+  assert.equal(projection.closing.close, null);
+  assert.ok(!log(projection).includes('issue-close'));
+  assert.ok(
+    projection.reports.some(
+      (entry) => entry.code === 'close-undecided' && entry.pullRequest === 20,
+    ),
+  );
+  assert.ok(projection.closing.settled.includes(20));
+  assert.deepEqual(recordOf(settled(input)).settled, [20]);
+});
+
+// Invariant: beside a foreign status comment the runner writes no comment, so nothing persists the
+// settled merge: an ever reopened issue still never closes through an unrecorded delivery, and the
+// undecided close is reported again on every sync.
+test('beside a foreign status comment the undecided close repeats and never closes', () => {
+  const record = serializeRecord(emptyRecord(REFERENCE));
+  const foreign = comment(`${STATUS_MARKER_LINE}\n${record}`, 'mallory', 7);
+  const reopened = { closed: false, labels: ['bug', 'planned'], reopened: true };
+  const input = facts({
+    issue: reopened,
+    comments: [foreign],
+    plans: [delivered()],
+    merges: [MERGE],
+    openLinks: [],
+  });
+  const next = { ...settled(input), issue: reopened };
+  for (const run of [input, next]) {
+    const projection = projectIssueState(run);
+    assert.equal(projection.closing.close, null);
+    assert.equal(projection.comment, null);
+    assert.ok(log(projection).every((entry) => !entry.startsWith('issue-c')));
+    assert.ok(
+      projection.reports.some(
+        (entry) => entry.code === 'close-undecided' && entry.pullRequest === 20,
+      ),
+    );
+  }
+  assert.deepEqual(next.comments, [foreign]);
+});
+
 // Invariant: a plan without one readable issue header is never silently ignored at a close: one that
 // names this issue keeps it open, one that cannot be read at all is reported.
 test('a plan with an unreadable issue header is reported at the close', () => {

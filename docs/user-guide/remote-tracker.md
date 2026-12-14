@@ -1238,8 +1238,10 @@ the plan targets (its `**Base branch:**` header, else `delivery.baseBranch`), th
 plan. Otherwise the issue stays open with a note. An issue you reopen stays open until another plan is delivered. Delivery pull requests say
 `Refs #<N>`, so the forge does not close it a second time. When Effective Flow announced a close and
 cannot tell whether you reopened the issue afterwards, it leaves the issue as it is and reports
-`close-undecided`: close it yourself if the work is done. A plan with a malformed issue header is
-reported too, and keeps the issue open when that header seems to name it.
+`close-undecided`: close it yourself if the work is done. On GitHub, an issue that was ever reopened
+also stays open with a single `close-undecided` report when Effective Flow had not recorded the merged
+pull request as the plan's delivery, for example one opened without `/effective-flow pr`. A plan with
+a malformed issue header is reported too, and keeps the issue open when that header seems to name it.
 
 **A plan for another branch.** A merge closes the issue only when it went into the branch the plan
 targets. After a merge elsewhere the report says `plan-targets-other-branch`, and the issue stays
