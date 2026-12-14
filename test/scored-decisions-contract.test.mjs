@@ -1011,6 +1011,6 @@ test('the plan pull-request source keeps the issue lifecycle receipt', () => {
   assert.match(before, /A plan source gets none, even when its plan carries `\*\*Issue:\*\*`/);
   assert.match(
     before,
-    /\| S-PAP \| src\/shared\/plan-approval\.md \| header: Approval \| `fixed` \| Not now; no receipt is written\. \|/,
+    /\| S-PAP \| src\/shared\/plan-approval\.md \| header: Approval \| `fixed` \| Not now; the plan or concept stays unapproved and no receipt is written\. \|/,
   );
 });

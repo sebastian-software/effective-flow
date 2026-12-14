@@ -13,6 +13,8 @@
 //   from the local receipt and, for a published plan, the forge evidence of
 //   `pr-approval-evidence-read`; `source` is null when no single evidence item decides. An optional
 //   `commit` reads the artifact from `<commit>:<file>` instead of the working tree.
+// A concept is confirmed only through the local receipt: it always binds the local repository ID,
+// and `verify` refuses a `pullRequest` for it.
 //
 // The approval is never written into the artifact. Callers verify through `verify`, never through a
 // displayed `Intent approval:` line. This module spawns nothing itself; every process goes through
@@ -592,10 +594,13 @@ function gitContext(runner) {
 }
 
 // The repository identity a decision is bound to: the normalized `host/owner/name` of the remote,
-// or in hidden mode the local repository root ID, a digest of the Git common directory.
-async function repositoryIdentity(context, cwdReal, { hiddenMode, remote }) {
+// or in hidden mode the local repository root ID, a digest of the Git common directory. A concept is
+// confirmed only through the local receipt, so it always binds the local ID: a repository without a
+// remote can approve one, adding a remote later keeps the receipt valid, and linked worktrees of one
+// repository share the ID.
+async function repositoryIdentity(context, cwdReal, { kind, hiddenMode, remote }) {
   try {
-    if (hiddenMode) {
+    if (hiddenMode || kind === 'concept') {
       const common = await gitText(context, cwdReal, [
         'rev-parse',
         '--path-format=absolute',
@@ -1155,6 +1160,7 @@ async function viewOperation(input, deps) {
   const hiddenMode = optionalBoolean(input.hiddenMode, 'hiddenMode');
   const artifact = readArtifact(input, deps.fs);
   const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
+    kind,
     hiddenMode,
     remote: requireRemote(input.remote),
   });
@@ -1200,6 +1206,7 @@ async function receiptWriteOperation(input, deps) {
     });
   }
   const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
+    kind,
     hiddenMode,
     remote: requireRemote(input.remote),
   });
@@ -1239,6 +1246,12 @@ async function verifyOperation(input, deps) {
       field: 'pullRequest',
     });
   }
+  // A concept has no pull-request marker and no forge confirmation: only its local receipt counts.
+  if (kind === 'concept' && input.pullRequest !== undefined) {
+    fail('INVALID_INPUT', 'a concept admits only the interactive receipt', {
+      field: 'pullRequest',
+    });
+  }
   if (input.commit !== undefined) {
     // Hidden mode defers archival and keeps the plan in the main checkout, so it never reads one.
     if (hiddenMode) {
@@ -1257,6 +1270,7 @@ async function verifyOperation(input, deps) {
       : await readArtifactAtCommit(input, input.commit, deps);
   const view = approvalViewFromText(artifact.text, { kind });
   const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
+    kind,
     hiddenMode,
     remote: requireRemote(input.remote),
   });

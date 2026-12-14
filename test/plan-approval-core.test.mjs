@@ -2172,3 +2172,256 @@ test('verify with commit: hidden mode, a malformed or absent commit and a path o
   }
   assert.equal(world.ghCalls().length, 0);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Concept approval: receipt only, always bound to the local repository ID
+
+const CONCEPT_ID = '2026-12-08-demo-concept';
+const CONCEPT_DIR = 'docs/concept';
+const CONCEPT_FILE = `${CONCEPT_DIR}/${CONCEPT_ID}.md`;
+const HIDDEN_CONCEPT_DIR = '.effective-flow/concept';
+const CONCEPT_VIEW = [
+  '- **Outcome.** A person approves a concept from its short view.',
+  '- **Boundaries.** No forge confirmation for concepts.',
+  '- **Decisions.** The receipt binds the local repository ID.',
+  '- **Risks.** An immature draft can be approved.',
+  '- **Checks.** Foundation verifies the receipt and `Elaborated` separately.',
+].join('\n');
+
+function conceptText(
+  view = CONCEPT_VIEW,
+  { status = 'Draft', body = 'The long concept body.' } = {},
+) {
+  return [
+    '# Demo concept',
+    '',
+    `**Concept status:** ${status}`,
+    '**Source:** effective-flow concept',
+    '',
+    '## Approval view',
+    '',
+    view,
+    '',
+    '## Problem and motivation',
+    '',
+    body,
+    '',
+  ].join('\n');
+}
+
+// A fresh repository without any remote holding one uncommitted concept, the greenfield case
+// foundation starts from. Every process is real; `gh` calls are recorded so a test can show that
+// no forge is ever read for a concept.
+function createConceptWorld(t, { view = CONCEPT_VIEW, status = 'Draft' } = {}) {
+  const container = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-concept-approval-')));
+  t.after(() => rmSync(container, { recursive: true, force: true }));
+  const repo = join(container, 'repo');
+  mkdirSync(repo);
+  git(repo, 'init', '--quiet', '-b', 'main');
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), '.effective-flow/\n');
+  mkdirSync(join(repo, CONCEPT_DIR), { recursive: true });
+  const conceptPath = join(repo, CONCEPT_FILE);
+  writeFileSync(conceptPath, conceptText(view, { status }));
+  const real = createProcessRunner();
+  const world = { container, repo, conceptPath, calls: [] };
+  world.runner = async (call) => {
+    world.calls.push(call);
+    return real(call);
+  };
+  world.ghCalls = () => world.calls.filter((call) => call.executable === 'gh');
+  world.deps = () => ({ runner: world.runner, now: () => Date.parse('2026-12-13T12:00:00Z') });
+  world.input = (overrides = {}) => ({
+    cwd: repo,
+    kind: 'concept',
+    artifactDir: CONCEPT_DIR,
+    file: CONCEPT_FILE,
+    ...overrides,
+  });
+  world.run = (operation, overrides = {}) =>
+    executeOperation(operation, world.input(overrides), world.deps());
+  world.ok = async (operation, overrides = {}) => {
+    const envelope = await world.run(operation, overrides);
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    return envelope.data;
+  };
+  // The real pair: the digest `view` returned is the one the person confirmed.
+  world.approve = async (overrides = {}) => {
+    const viewed = await world.ok('view', overrides);
+    assert.equal(viewed.offer, 'ready');
+    return world.ok('receipt-write', {
+      runState: 'interactive',
+      invocation: 'top-level',
+      confirmedDigest: viewed.digest,
+      ...overrides,
+    });
+  };
+  world.receiptFile = join(repo, '.effective-flow', 'plan-approvals', `concept-${CONCEPT_ID}.json`);
+  return world;
+}
+
+test('concept: a ready view and an over-budget or missing view report their offer state', async (t) => {
+  const world = createConceptWorld(t);
+  const ready = await world.ok('view');
+  assert.equal(ready.kind, 'concept');
+  assert.equal(ready.offer, 'ready');
+  assert.equal(ready.digest, approvalDigest({ kind: 'concept', view: CONCEPT_VIEW }));
+  const over = Array.from({ length: 41 }, (_, index) => `- Point ${index + 1}`).join('\n');
+  writeFileSync(world.conceptPath, conceptText(over));
+  const blocked = await world.ok('view');
+  assert.equal(blocked.offer, 'blocked');
+  assert.equal(blocked.blocker, 'approval-view-over-budget');
+  writeFileSync(
+    world.conceptPath,
+    '# Demo concept\n\n**Concept status:** Draft\n\n## Problem\n\nX.\n',
+  );
+  const missing = await world.ok('view');
+  assert.equal(missing.blocker, 'approval-view-missing');
+  assert.equal((await world.ok('verify')).blocker, 'approval-view-missing');
+});
+
+test('concept: view, receipt-write and verify approve in a fresh repository without a remote', async (t) => {
+  // Invariant: a concept binds the local repository ID, so the greenfield case of foundation, a
+  // repository without `origin`, can approve, and the status marker plays no part in the decision.
+  const world = createConceptWorld(t, { status: 'Draft' });
+  const before = readFileSync(world.conceptPath, 'utf8');
+  const absent = await world.ok('verify');
+  assert.equal(absent.state, 'absent');
+  assert.match(absent.repository, /^local:[0-9a-f]{32}$/);
+  const written = await world.approve();
+  assert.equal(written.written, true);
+  assert.equal(written.receipt, `.effective-flow/plan-approvals/concept-${CONCEPT_ID}.json`);
+  assert.equal(JSON.parse(readFileSync(world.receiptFile, 'utf8')).kind, 'concept');
+  const approved = await world.ok('verify');
+  assert.equal(approved.state, 'approved', 'a Draft concept with a valid receipt is approved');
+  assert.equal(approved.source, 'receipt');
+  assert.equal(approved.repository, absent.repository);
+  assert.equal(readFileSync(world.conceptPath, 'utf8'), before, 'nothing enters the concept');
+  assert.equal(world.ghCalls().length, 0, 'a concept never reads a forge');
+});
+
+test('concept: an Elaborated concept without a receipt is absent', async (t) => {
+  const world = createConceptWorld(t, { status: 'Elaborated' });
+  const decision = await world.ok('verify');
+  assert.equal(decision.state, 'absent');
+  assert.match(readFileSync(world.conceptPath, 'utf8'), /\*\*Concept status:\*\* Elaborated/);
+});
+
+test('concept: adding a remote after approval keeps the receipt approved', async (t) => {
+  const world = createConceptWorld(t);
+  const written = await world.approve();
+  git(world.repo, 'remote', 'add', 'origin', REMOTE_URL);
+  const decision = await world.ok('verify');
+  assert.equal(decision.state, 'approved');
+  assert.equal(decision.repository, written.repository);
+  assert.equal((await world.ok('view')).repository, written.repository);
+});
+
+test('concept: a view change makes the receipt stale, a change outside the view keeps it', async (t) => {
+  const world = createConceptWorld(t);
+  await world.approve();
+  writeFileSync(world.conceptPath, conceptText(CONCEPT_VIEW, { body: 'A deepened body.' }));
+  assert.equal((await world.ok('verify')).state, 'approved');
+  writeFileSync(world.conceptPath, conceptText(CONCEPT_VIEW, { status: 'Elaborated' }));
+  assert.equal((await world.ok('verify')).state, 'approved', 'a status change is outside the view');
+  writeFileSync(world.conceptPath, conceptText(CONCEPT_VIEW.replace('local', 'shared')));
+  const stale = await world.ok('verify');
+  assert.equal(stale.state, 'stale');
+  assert.equal(stale.source, 'receipt');
+});
+
+test('concept: a linked worktree of the repository has the same local ID and reads the receipt', async (t) => {
+  const world = createConceptWorld(t);
+  git(world.repo, 'add', CONCEPT_FILE);
+  git(world.repo, 'commit', '--quiet', '-m', 'docs: concept');
+  const written = await world.approve();
+  const linked = join(world.container, 'linked');
+  git(world.repo, 'worktree', 'add', '--quiet', '-b', 'linked', linked);
+  const cwd = realpathSync(linked);
+  assert.equal((await world.ok('view', { cwd })).repository, written.repository);
+  const decision = await world.ok('verify', { cwd, runtimeRoot: world.repo });
+  assert.equal(decision.state, 'approved');
+});
+
+test('concept: verify refuses a pullRequest in standard and hidden mode, receipt-write refuses the key', async (t) => {
+  // Invariant: a concept is confirmed only through the local receipt; there is no concept PR marker.
+  const world = createConceptWorld(t);
+  for (const overrides of [{ pullRequest: 9 }, { pullRequest: 9, hiddenMode: true }]) {
+    const refused = await world.run('verify', overrides);
+    assert.equal(refused.ok, false, JSON.stringify(overrides));
+    assert.equal(refused.error.code, 'INVALID_INPUT');
+    assert.equal(refused.error.details.field, 'pullRequest');
+  }
+  const viewed = await world.ok('view');
+  const write = await world.run('receipt-write', {
+    runState: 'interactive',
+    invocation: 'top-level',
+    confirmedDigest: viewed.digest,
+    pullRequest: 9,
+  });
+  assert.equal(write.error.code, 'INVALID_INPUT');
+  assert.equal(existsSync(world.receiptFile), false);
+  assert.equal(world.ghCalls().length, 0);
+});
+
+test('concept: hidden mode binds the same local ID, so a later hidden or standard session verifies', async (t) => {
+  const world = createConceptWorld(t);
+  mkdirSync(join(world.repo, HIDDEN_CONCEPT_DIR), { recursive: true });
+  // In hidden mode `cwd` is the runtime state root and the concept lives under runtime state.
+  const hidden = {
+    hiddenMode: true,
+    artifactDir: HIDDEN_CONCEPT_DIR,
+    file: `${HIDDEN_CONCEPT_DIR}/${CONCEPT_ID}.md`,
+  };
+  writeFileSync(join(world.repo, hidden.file), conceptText());
+  assert.equal((await world.ok('verify', hidden)).state, 'absent');
+  const written = await world.approve(hidden);
+  assert.match(written.repository, /^local:[0-9a-f]{32}$/);
+  assert.equal((await world.ok('verify', hidden)).state, 'approved');
+  // Invariant (cross-mode, deliberate): the receipt is keyed by repository identity, concept ID and
+  // view digest, never by mode. The standard-mode concept file carries the same ID and the same view,
+  // so it verifies `approved` off the receipt written in hidden mode, without its own approval.
+  assert.equal((await world.ok('verify')).state, 'approved');
+  assert.equal((await world.ok('verify', { hiddenMode: false })).repository, written.repository);
+});
+
+test('concept: a directory outside a Git repository keeps REPOSITORY_UNRESOLVED; a plan there still needs its remote', async (t) => {
+  const container = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-concept-nogit-')));
+  t.after(() => rmSync(container, { recursive: true, force: true }));
+  mkdirSync(join(container, CONCEPT_DIR), { recursive: true });
+  writeFileSync(join(container, CONCEPT_FILE), conceptText());
+  const deps = { runner: createProcessRunner() };
+  const outside = await executeOperation(
+    'view',
+    { cwd: container, kind: 'concept', artifactDir: CONCEPT_DIR, file: CONCEPT_FILE },
+    deps,
+  );
+  assert.equal(outside.ok, false);
+  assert.equal(outside.error.code, 'REPOSITORY_UNRESOLVED');
+
+  // Plan identity is unchanged: a plan in a repository without a remote still fails to resolve.
+  const world = createConceptWorld(t);
+  mkdirSync(join(world.repo, PLAN_DIR), { recursive: true });
+  writeFileSync(join(world.repo, PLAN_FILE), planText());
+  const plan = await executeOperation(
+    'view',
+    { cwd: world.repo, kind: 'plan', artifactDir: PLAN_DIR, file: PLAN_FILE },
+    world.deps(),
+  );
+  assert.equal(plan.error.code, 'REPOSITORY_UNRESOLVED');
+});
+
+test("concept: the 2.0 concept's approval view is offered within the 40-line budget", async (t) => {
+  // Invariant: the readability fixture, the 2.0 concept's view at bf406222, stays approvable.
+  const fixture = readFileSync(
+    new URL('./fixtures/concept-approval/2-0-concept-approval-view.md', import.meta.url),
+    'utf8',
+  );
+  const world = createConceptWorld(t);
+  writeFileSync(
+    world.conceptPath,
+    `# Living system state\n\n**Concept status:** Elaborated\n\n${fixture}\n## Problem\n\nX.\n`,
+  );
+  const viewed = await world.ok('view');
+  assert.equal(viewed.offer, 'ready');
+  assert.ok(viewed.viewLines <= VIEW_LINE_BUDGET, `${viewed.viewLines} lines`);
+});
