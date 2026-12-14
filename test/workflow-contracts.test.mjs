@@ -26428,6 +26428,7 @@ test('hidden mode forced values are enforced by the resolver, not by individual 
     {
       'plan.dir': '.effective-flow/plan',
       'concept.dir': '.effective-flow/concept',
+      'system.dir': '.effective-flow/system',
       'tracker.mode': 'local',
       'delivery.prReview': 'off',
       'delivery.branchPrefix': '',

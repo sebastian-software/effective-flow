@@ -1,7 +1,7 @@
 ---
 description: "Assesses single tracker issues from any author against the project's architecture, risk, feasibility, overlap, value and evidence, and returns one cited verdict per issue: reject, implement or needs-work, with the open questions. After an exact preview confirmed per issue, it may post or update one managed comment and swap one triage label. Closes, deletes and reassigns nothing."
 catalogHint: "Decides whether single issues should be rejected, implemented or need work, with cited reasons."
-contextBudget: 331
+contextBudget: 334
 ---
 
 # Effective Flow Triage
@@ -160,8 +160,14 @@ reports a failed removal. The report stays; `{{SKILL:cleanup}}` lists finished r
 architecture-context
 ```
 
-Apply the runtime guard to `inventory.architectureSummaryPath`, then start one read-only leaf with
-the architecture-context brief, naming that path as its new file.
+```lazy-include
+system-state
+when: Phase 3 is about to start the architecture-context leaf
+```
+
+Apply the runtime guard to `inventory.architectureSummaryPath`, read the system state once per
+`system-state`, then start one read-only leaf with the architecture-context brief and that result,
+naming that path as its new file.
 <!-- spawn-site:triage/architecture-context -->
 
 ## Phase 4: Assessment

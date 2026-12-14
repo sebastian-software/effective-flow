@@ -51,21 +51,21 @@ alternatives included, with real content:
 
 <!-- plan-contract-placeholders:start -->
 
-| Placeholder           | German                                                                            | English                                                               |
-| --------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Title                 | `[Titel]`                                                                         | `[Title]`                                                             |
-| Approval view         | `[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]` | `[Intent, affected requirement IDs, non-goals, decisions, and risks]` |
-| Requirement           | `[Anforderung, Ziel und Begründung der Workflow-Empfehlung]`                      | `[Requirement, goal, and rationale for the workflow recommendation]`  |
-| Architecture decision | `[Entscheidung mit Begründung]`                                                   | `[Decision with rationale]`                                           |
-| Affected file change  | `[geplante Änderung]`                                                             | `[planned change]`                                                    |
-| Implementation step   | `[konkreter Implementierungsschritt]`                                             | `[concrete implementation step]`                                      |
-| Optional subsection   | `[Nur falls relevant]`                                                            | `[Only if relevant]`                                                  |
-| Edge case             | `[Randfall und erwartetes Verhalten]`                                             | `[Edge case and expected behavior]`                                   |
-| Acceptance criterion  | `[messbares Kriterium]`                                                           | `[measurable criterion]`                                              |
-| Validation step       | `[geplanter Test, geplante Prüfung oder manuelle Verifikation]`                   | `[planned test, check, or manual verification]`                       |
-| Assumption            | `[Annahme oder bewusst dokumentierter offener Punkt]`                             | `[Assumption or deliberately documented remaining point]`             |
-| Plan-review finding   | `[Befund mit Bereich, Schweregrad, Problem und Anpassung]`                        | `[Finding with area, severity, problem, and adjustment]`              |
-| Review result         | `Freigegeben / Überarbeitung nötig`                                               | `Approved / Revision required`                                        |
+| Placeholder           | German                                                                                               | English                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Title                 | `[Titel]`                                                                                            | `[Title]`                                                                               |
+| Approval view         | `[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]` | `[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]` |
+| Requirement           | `[Anforderung, Ziel und Begründung der Workflow-Empfehlung]`                                         | `[Requirement, goal, and rationale for the workflow recommendation]`                    |
+| Architecture decision | `[Entscheidung mit Begründung]`                                                                      | `[Decision with rationale]`                                                             |
+| Affected file change  | `[geplante Änderung]`                                                                                | `[planned change]`                                                                      |
+| Implementation step   | `[konkreter Implementierungsschritt]`                                                                | `[concrete implementation step]`                                                        |
+| Optional subsection   | `[Nur falls relevant]`                                                                               | `[Only if relevant]`                                                                    |
+| Edge case             | `[Randfall und erwartetes Verhalten]`                                                                | `[Edge case and expected behavior]`                                                     |
+| Acceptance criterion  | `[messbares Kriterium]`                                                                              | `[measurable criterion]`                                                                |
+| Validation step       | `[geplanter Test, geplante Prüfung oder manuelle Verifikation]`                                      | `[planned test, check, or manual verification]`                                         |
+| Assumption            | `[Annahme oder bewusst dokumentierter offener Punkt]`                                                | `[Assumption or deliberately documented remaining point]`                               |
+| Plan-review finding   | `[Befund mit Bereich, Schweregrad, Problem und Anpassung]`                                           | `[Finding with area, severity, problem, and adjustment]`                                |
+| Review result         | `Freigegeben / Überarbeitung nötig`                                                                  | `Approved / Revision required`                                                          |
 
 <!-- plan-contract-placeholders:end -->
 
@@ -109,7 +109,12 @@ New local plan files lead with `## Approval view` (German `## Freigabeansicht`),
 the header fields and before Requirement: the part a person approves; issue planning comments carry
 none. It states the intent, the affected
 requirement IDs when the plan has any, the non-goals, the decisions taken and the risks, plus one
-summary line per normative delta once the plan carries deltas. Its budget is 40 lines, every line
+summary line per normative delta once the plan carries deltas. When the project has a glossary
+(`system-state`), the view also carries one glossary change line per domain term the plan
+introduces or renames — `Glossary change: <term> — new` or
+`Glossary change: <term> — renamed from <old term>` (German `Glossaränderung: <Begriff> — neu` or
+`— umbenannt von <alter Begriff>`); without a glossary it carries none. These lines are ordinary
+view text and change none of the approval mechanics. Its budget is 40 lines, every line
 of the section body between its first and last non-blank line counted, delta summaries included.
 A view over budget blocks the approval offer with `approval-view-over-budget`: narrow or split the
 plan rather than compress the view; the full detail stays in the body. The view holds no approval

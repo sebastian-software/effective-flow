@@ -481,6 +481,14 @@ Start up to four independent streams (2a-2c, plus 2d in explicit pull-request mo
 
 #### Phase 2a: Design-decision collection (parallel per source)
 
+```lazy-include
+system-state
+when: Phase 2a starts, or Phase 3 filters a finding against a decision or checks the change's domain terms
+```
+
+Before the sources start, read the system state once per `system-state`. The entry's decision lines
+become anchors for the ADR source only.
+
 Determine the active design-decision sources from `review.designDecisionSources`:
 
 - `full`: all sources listed below.
@@ -572,7 +580,7 @@ Explicit `review <PR>` only: run the loaded "Acceptance lens (stream 2d)".
 
 **Precondition:** Start Phase 3 only once all Phase-2 streams (2a, 2b, 2c, and 2d when it runs) have reported `DONE` (or `ABORT`). Opportunistically reading the wisdom file ahead while a stream is still writing would process incomplete data.
 
-1. Aggregate findings from `## Technical findings`, all sub-sections under `## Reviewer findings`, and `## Acceptance findings`.
+1. Aggregate findings from `## Technical findings`, all sub-sections under `## Reviewer findings`, and `## Acceptance findings`. When Phase 2a found a glossary, add one Note-level finding of the orchestrator's own for each domain term the change introduces that the glossary lacks; Phase 2c reviewers stay without it.
 2. **Preliminary scope/high-risk triage:** before dropping a low-confidence candidate, identify a
    possible `current-scope` violation or a credible path to material harm/irreversibility. Run its
    single bounded evidence/containment check now. Resolve it or stop; do not silently remove it.
@@ -585,7 +593,7 @@ Explicit `review <PR>` only: run the loaded "Acceptance lens (stream 2d)".
 4. **Central design-decision filter** (this is the only place where design decisions are reconciled against findings):
    - Read all entries collected under `## Design decisions` in the wisdom file.
    - Check each remaining finding individually for whether it is covered by a documented design decision.
-   - On a match: remove the finding from the main report and move it into the "Skipped findings (design decisions)" table with a source reference.
+   - On a match: remove the finding from the main report and move it into the "Skipped findings (design decisions)" table with a source reference. A system-state entry summary line never matches; only the decision source itself can (for an ADR, its text).
    - In case of uncertainty (partial overlap): keep the finding in the report but annotate it with a reference to the potentially relevant design decision.
    - A 2d finding follows the acceptance lens's filter rule instead.
 5. Group same-run candidates by normalized root-cause signature, finish known-reference and exact

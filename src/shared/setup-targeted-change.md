@@ -142,7 +142,7 @@ switches" below are `setup-guided-core-switches`, numbered blocks those of
 | `review.*`                                                                                  | advanced block 1                                       | —                                                                                    |
 | `applyReview.*`                                                                             | block 2                                                | —                                                                                    |
 | `language.project`, `language.*` overrides                                                  | core switches (Language), `config-setup-migration`     | a `language.workflow` change offers the owner's legacy-key migration proposal        |
-| `plan.dir`, `concept.dir`                                                                   | block 4                                                | canonicalized, neither the same directory nor nested                                 |
+| `plan.dir`, `concept.dir`, `system.dir`                                                     | block 4                                                | block 4's canonicalization and rejection checks apply unchanged                      |
 | `delivery.completion`, `delivery.prReview`                                                  | core switches                                          | —                                                                                    |
 | `delivery.baseBranch`, `delivery.returnBranch`                                              | Step 4 base-branch rule                                | `git remote` / `origin/HEAD` proposal; a divergence is named in the preview          |
 | `delivery.branchPrefix`, `delivery.mergeMethod`                                             | block 5                                                | —                                                                                    |
@@ -189,7 +189,7 @@ when: a Targeted operation touches a core-switch key: `worktree.enabled`, `deliv
 
 ```lazy-include
 setup-advanced-settings
-when: a Targeted operation touches a block key: `review.*`, `applyReview.*`, `plan.dir`, `concept.dir`, `delivery.branchPrefix`, `delivery.mergeMethod`, `worktree.setup`, `worktree.baseDir`, a `tracker.external*` key, `skills.*`, `mergeGate.*`, `iterate.reviewFixValidation`, or `validation.capacityWaitBudgetMinutes`
+when: a Targeted operation touches a block key: `review.*`, `applyReview.*`, `plan.dir`, `concept.dir`, `system.dir`, `delivery.branchPrefix`, `delivery.mergeMethod`, `worktree.setup`, `worktree.baseDir`, a `tracker.external*` key, `skills.*`, `mergeGate.*`, `iterate.reviewFixValidation`, or `validation.capacityWaitBudgetMinutes`
 ```
 
 ### Hidden mode

@@ -1,7 +1,7 @@
 ---
 description: "Audits every open tracker issue and open local plan in scope against one explicitly named goal: a deep assessment judges goal fit and names the minimal goal path, and after one bundled confirmation the run creates or updates one goal epic, hands oversized issues to {{SKILL:plan-issue}}, and marks individually confirmed obsolete issues. Deletes and closes nothing."
 catalogHint: "Checks open issues and plans against one goal and maintains its goal epic."
-contextBudget: 416
+contextBudget: 419
 ---
 
 # Effective Flow Backlog Audit
@@ -177,6 +177,11 @@ options:
 architecture-context
 ```
 
+```lazy-include
+system-state
+when: step 2 is about to start the architecture-context leaf
+```
+
 1. Call `inventory-build` with `{cwd, runtimeStateRoot, target, permissionFile, planDir, config}`,
    adding `scope` (`label`, `issuesOnly`, `plansOnly`), `baseRef` (the configured base branch when
    set), `epic: {reference}` for a bound epic and `externalIssues` on an external target.
@@ -186,8 +191,9 @@ architecture-context
    never shards or truncates. `ISSUES_ONLY_UNAVAILABLE` stops with its message. Retain `data` as
    `inventory` and show its counts, its `partial` notice and, for `permission-unreadable`, that
    the forge does not state other users' permission, so their items are flagged as unknown.
-2. Apply the runtime guard to `inventory.architectureSummaryPath`, then start one read-only leaf
-   with the architecture-context brief, naming that path as its new file.
+2. Apply the runtime guard to `inventory.architectureSummaryPath`, read the system state once per
+   `system-state`, then start one read-only leaf with the architecture-context brief and that
+   result, naming that path as its new file.
    <!-- spawn-site:backlog-audit/architecture-context -->
 3. Call `bounds-check` with `{runtimeStateRoot, inventoryFile, architectureSummaryPath}`. A stopped
    result is the same bound stop; the helper has already removed the snapshot.
