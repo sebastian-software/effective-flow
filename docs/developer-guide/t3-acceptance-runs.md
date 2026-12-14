@@ -152,40 +152,102 @@ on a branch meant to merge:
 ### Observed watch events
 
 These are observations from December 2026, not guarantees. The host build is attributed per
-source: only the fixture run below read one (T3 Code 0.1.15, taken from the `_meta` serverInfo of
-the watch tool result by the launching thread; the executing thread's tool result did not show it,
-which that run records as a deviation). The other two sources recorded no host version. The Claude
-driver and the portable install were recorded for the first source only.
+source. The fixture run (E3) read T3 Code 0.1.15 from the `_meta` serverInfo of the watch tool
+result in the launching thread; the executing thread's tool result did not show it, which that run
+records as a deviation. The other two older sources recorded no host version. The Claude driver and
+the portable install were recorded for the first source only.
+
+Eight dedicated passes for #1024 ran on 2026-12-14, all on T3 Code 0.1.15 with the Claude driver.
+The parent thread read the build from `t3_environment_read` (`serverVersion`); the executing
+threads saw the same version in the `_meta` serverInfo of their watch and unwatch results in the
+activity log. The passes ran on `sebastian-software/sf-test-repo` PRs #20–#27 with no Effective
+Flow tool running, watching with `watch_pull_request` (`until: "merged"`). Requiredness came from a
+temporary repository ruleset requiring `req`. Wake texts carry a head suffix, ` on <sha7>.`
 
 - **No required checks, the only check passes:** a wake, "All 1 check passed" (`slow` on
   `sebastian-software/sf-test-repo#18`, Claude driver, portable install; a background wake ran in
   parallel, so this was not a dedicated run). Source:
   [#991 comment](https://github.com/sebastian-software/effective-flow/issues/991#issuecomment-7660572077).
-- **A non-required check passes while a required check is pending:** no wake. Seen in three
-  merge-gate episodes (#1011 at heads `09d6581d` and `d2c1f165`, #1010 at head `ffdeda24`) and in
-  the fixture run (`opt-early`). A wake followed the required pass; the episodes show only the
+- **No required checks, a non-required check passes while another non-required check is
+  pending** (`opt-a`, 60 s): no wake, 2 of 2 passes.
+- **No required checks, the last non-required check passes and turns the rollup green**
+  (`opt-b`): a wake, "All 2 checks passed on <sha7>.", 2 of 2 passes (variant C). Together with the
+  first bullet ("All 1 check passed") this is the no-required-checks case.
+- **A non-required check passes while a required check is pending** (`opt-early`): no wake in any
+  pass. Seen in three merge-gate episodes (#1011 at heads `09d6581d` and `d2c1f165`, #1010 at head
+  `ffdeda24`) and in the fixture run. A wake followed the required pass; the episodes show only the
   activity summary "checks passed". Source:
   [#1009 comment, episodes](https://github.com/sebastian-software/effective-flow/issues/1009#issuecomment-7691203937).
-- **The required checks have passed:** a wake, "All 1 required check passed on dd01764." In that
-  fixture run (`sebastian-software/sf-test-repo#19`, head `dd017640`, required check `req`) the
-  non-required `opt-late` then passed last and turned the rollup green, and a second wake followed,
-  "All 3 checks passed on dd01764."; no further wakes came. Source:
+- **The required check passes while a non-required check is pending:** a wake, "All 1 required
+  check passed on <sha7>.", 6 of 6 passes (rollup repeat, failing non-required, busy turn), plus
+  the fixture run (`sebastian-software/sf-test-repo#19`, head `dd017640`, required check `req`).
+  Source:
   [#1009 comment, fixture run](https://github.com/sebastian-software/effective-flow/issues/1009#issuecomment-7691585775).
-- **Latency:** the observed wakes arrived 14–88 s after the completion.
+- **The required check has passed and the last non-required check passes** (`opt-late`): a second
+  wake, "All 3 checks passed on <sha7>.", 2 of 2 passes on an idle thread (rollup repeat), plus the
+  fixture run (`opt-late` there too, "All 3 checks passed on dd01764."), so three idle-thread runs
+  in total. No further wakes came.
+- **A non-required check fails** as the last pending check and as the first failure
+  (`opt-fail-late`, `sleep 540 && exit 1`): a wake whose text names the failed check and links its
+  job, "Checks failed on <sha7>: opt-fail-late <job URL>", 2 of 2 passes. The activity log's item
+  title was "#<n>: checks failed".
+- **Busy thread:** in the turn woken by the required-check wake, the executing thread ran one
+  declared fixed-duration fixture command (`node -e "setTimeout(() => {}, 540000)"`, an approved
+  fixture exception to the keep-alive rule in this guide, not a wait) while `opt-late` completed.
+  In both passes T3 Code requested the rollup wake inside the busy turn: the woken run's
+  `requestedAt` was 53 s and 40 s after the completion. It queued the wake and delivered it as a
+  separate run right after the turn ended ("All 3 checks passed on <sha7>."), about 6 min after the
+  event. The notification item's own timestamp was the moment the queued run started, 0.2 s after
+  the turn ended, so on a queued wake the item time and `requestedAt` differ. A self-authored PR
+  comment posted through the forge CLI 3–4 min after the busy turn ended produced no wake in either
+  pass.
+- **Latency:** the observed wakes on idle threads arrived 4–107 s after the check completion
+  across all sources (twelve timed wakes in the dedicated passes, 14–88 s in the older ones).
+- **Notification text:** the activity log stores a short item title ("#<n>: checks passed"), while
+  the wake prompt carries the full text quoted above.
 
-Unresolved: the rollup wake was seen once, on an idle thread. On #1011 at head `41cd41cc`, a
-thread in a busy turn received only "new comments" and no checks event, so whether a busy thread
-drops or coalesces that event is open. At head `09d6581d`, `recensor/review` passed just before a
-switched background wait started; the thread was busy throughout and no watch notification arrived
-before the unwatch, which is inconclusive.
+Unresolved: the earlier busy-thread question is answered for the rollup event, which was queued
+and delivered after the turn. Two observations stay unexplained. On #1011 at head `41cd41cc`, a
+thread in a busy turn received only "new comments" and no checks event. At head `09d6581d`,
+`recensor/review` passed just before a switched background wait started; the thread was busy
+throughout and no watch notification arrived before the unwatch. Whether comments by other
+accounts, or comments on an idle thread, wake the thread is open.
 
-Not observed: a failing non-required check, and a non-required pass while only other non-required
-checks are pending.
+Not observed: case (b) of the no-wake stop (only bots pending), status contexts as the last pending
+item (for example `recensor/review`), check conclusions other than success and failure (cancelled,
+timed_out, skipped, neutral, action_required, stale), other host builds, and the Codex driver.
+These are tracked in
+[#1031](https://github.com/sebastian-software/effective-flow/issues/1031).
 
 None of this is a guarantee; the contract in
-[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md) still governs. Narrowing the
-no-wake stop and switch is tracked in
-[#1024](https://github.com/sebastian-software/effective-flow/issues/1024).
+[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md) still governs. #1024 applied a
+decision rule fixed in advance (a prediction table) and found both narrowing candidates supported
+on T3 Code 0.1.15 with the Claude driver: N1, no required checks, and N2, every required check has
+already passed. In both, every pending check is a non-required GitHub Actions check run concluding
+in success or failure. For the busy-turn validity condition, the decision counted the woken run's
+`requestedAt` as the notification's creation time; the maintainer decided this before the decision
+comment. N1 relies on the assumption that failure and busy-turn delivery do not depend on whether
+required checks exist. Any narrowing is tracked as a host-build- and driver-gated proposal in
+[#1032](https://github.com/sebastian-software/effective-flow/issues/1032) (N1) and
+[#1033](https://github.com/sebastian-software/effective-flow/issues/1033) (N2); nothing in the
+contract changes yet.
+
+Sources for #1024, all comments on
+[issue 1024](https://github.com/sebastian-software/effective-flow/issues/1024):
+[prediction table](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7700230260);
+variant C passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7700715589) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7701198852);
+rollup repeat passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7701855130) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7702610029);
+failing non-required passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7703249375) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7703919861);
+busy-turn passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7704864268) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7705877653);
+[decision](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7706226018).
 
 ## Long-gate acceptance per host row
 

@@ -1,6 +1,6 @@
 # Collect T3 Code PR-watch evidence and decide on narrowing the no-wake stop
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** /effective-flow plan
 **Recommended workflow:** Documentation (`/effective-flow docs`)
 **Doc category:** developer-guide
@@ -176,15 +176,15 @@ Narrowing candidates, both inside case (a) of the no-wake stop, for GitHub Actio
 
 ## Acceptance criteria
 
-- [ ] Before the first pass, #1024 carries one comment with the prediction table and decision rule unchanged from this plan.
-- [ ] #1024 carries one evidence comment per pass, two passes for each of variant C, rollup repeat, failing non-required check and busy turn. Each names the host build or its absence as a deviation, the driver, the busy-turn command where used, the timeline with notification item times and `requestedAt`, the classification against the posted table, the result, and a "Removed after posting" section.
-- [ ] #1024 carries a decision comment that classifies N1 and N2 as supported, rejected or unsettled by the posted rule and states the N1 requiredness assumption. Exactly one open follow-up issue covers case (b), status contexts and other conclusions. For every supported candidate, exactly one open feature issue proposes a host-build- and driver-gated narrowing with a contract test and an ADR revision of the guarantee principle. Each new issue references #1024 without a closing keyword.
-- [ ] `### Observed watch events` in `docs/developer-guide/t3-acceptance-runs.md` lists the new observations with literal wake texts, pass counts, and the host build and driver per pass. It has updated "Unresolved" and "Not observed" paragraphs, a no-guarantee sentence and links to the prediction comment, every new evidence comment, the decision comment and the new issues. The anchor `t3-code-claude-driver-portable-install` still resolves.
-- [ ] `docs/adr/t3-background-pr-wake.md` changes only in its observed-wake sentence, and only if the evidence contradicts it or outdates its qualifier. It gains no date or host version.
-- [ ] `git diff --stat origin/develop...HEAD` lists only the two docs and the archived plan file; nothing under `src/` or `test/` changes.
-- [ ] After the last pass, `sebastian-software/sf-test-repo` has no rulesets, `main` has no classic protection, and no fixture PR or branch of this plan is open.
-- [ ] The PR body says "Closes #1024" exactly when the decision is settled, and otherwise "Refs #1024" with the request to decline "Tick & close" for #1024. It has no closing keyword before any other number and carries no AI attribution.
-- [ ] `pnpm agent:check` and `node build.mjs` pass.
+- [x] Before the first pass, #1024 carries one comment with the prediction table and decision rule unchanged from this plan.
+- [x] #1024 carries one evidence comment per pass, two passes for each of variant C, rollup repeat, failing non-required check and busy turn. Each names the host build or its absence as a deviation, the driver, the busy-turn command where used, the timeline with notification item times and `requestedAt`, the classification against the posted table, the result, and a "Removed after posting" section.
+- [x] #1024 carries a decision comment that classifies N1 and N2 as supported, rejected or unsettled by the posted rule and states the N1 requiredness assumption. Exactly one open follow-up issue covers case (b), status contexts and other conclusions. For every supported candidate, exactly one open feature issue proposes a host-build- and driver-gated narrowing with a contract test and an ADR revision of the guarantee principle. Each new issue references #1024 without a closing keyword.
+- [x] `### Observed watch events` in `docs/developer-guide/t3-acceptance-runs.md` lists the new observations with literal wake texts, pass counts, and the host build and driver per pass. It has updated "Unresolved" and "Not observed" paragraphs, a no-guarantee sentence and links to the prediction comment, every new evidence comment, the decision comment and the new issues. The anchor `t3-code-claude-driver-portable-install` still resolves.
+- [x] `docs/adr/t3-background-pr-wake.md` changes only in its observed-wake sentence, and only if the evidence contradicts it or outdates its qualifier. It gains no date or host version.
+- [x] `git diff --stat origin/develop...HEAD` lists only the two docs and the archived plan file; nothing under `src/` or `test/` changes.
+- [x] After the last pass, `sebastian-software/sf-test-repo` has no rulesets, `main` has no classic protection, and no fixture PR or branch of this plan is open.
+- [x] The PR body says "Closes #1024" exactly when the decision is settled, and otherwise "Refs #1024" with the request to decline "Tick & close" for #1024. It has no closing keyword before any other number and carries no AI attribution.
+- [x] `pnpm agent:check` and `node build.mjs` pass.
 - [ ] Post-merge (maintainer): #1024 is closed by the merged PR when the decision was settled, and open otherwise.
 
 ## Validation plan
@@ -258,3 +258,15 @@ Narrowing candidates, both inside case (a) of the no-wake stop, for GitHub Actio
 ## Open points
 
 - No open points.
+
+## Test results
+
+- `pnpm agent:check` through `t3-project` (environment `effective-flow-node24-catalog-d03e`, Node 24.22.2, pnpm 12.5.1): exit 0, all 1925 matched files formatted.
+- `node build.mjs` through `t3-project`: exit 0; all three targets built, the guide anchor `t3-code-claude-driver-portable-install` resolves.
+- A grep over `test/`, `src/` and `build.mjs` found no assertion on strings from the edited sections.
+- `gh api repos/sebastian-software/sf-test-repo/rulesets` returns `[]`, `branches/main/protection` returns 404, and no fixture PR or branch of this plan is open.
+- The full CI suite runs on the PR.
+
+## Review findings
+
+- No review phase ran for this documentation change; no findings. The executing threads' reports were checked against host timestamps, and three misreports (`_meta` absence, one latency, a prefix-only failure text) were corrected in the evidence comments before the decision.
