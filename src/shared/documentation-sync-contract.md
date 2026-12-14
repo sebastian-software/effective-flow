@@ -81,7 +81,13 @@ entry's deletion included, is `blocked` unless the plan states its removal.
   flag. A misconfigured `system.dir` is inherited only when its configured value and the visibility
   are unchanged from the base. A base call `unsafe-path` with reason `config-unprovable` leaves the
   base set unknown: report each head key with that cause as inherited debt, never as `blocked`; the
-  surface verdict otherwise follows the judgment above.
+  surface verdict otherwise follows the judgment above. `check` keys judge form, budget and links
+  only; equal base and head key sets do not show a surface is current. When the trigger applies,
+  the owner's staleness judgment above also covers each enumerated surface's content: it needs an
+  update when the change makes a statement in it wrong or introduces a domain term or module
+  boundary it lacks, and the Writer bullet decides what that means per mode. A statement already
+  wrong or missing at the base, which the change neither makes wrong nor edits, is a follow-up
+  beside the verdict.
 - **Writer:** in standard mode the routing above writes the files, applying `effective-product` for
   the glossary and `effective-engineering` for the overview, within the `Doc categories`
   `<system.dir>/` exception. In hidden mode the gate writes no system-state file: a surface that needs an update ends `blocked`, naming the file and the needed

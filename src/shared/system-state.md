@@ -53,7 +53,10 @@ to targeted discovery.
 
 ### Reading
 
-Read the layer once, at the consuming workflow's orientation step, with one composite call:
+Read the layer once, at the consuming workflow's orientation step: one composite call, or two
+when the needed sections follow only from the entry — first a `read` without `sections`, then one
+`read` naming only the sections the entry points to, with the same `cwd`, `tool` and `oid` as the
+first call (or no `oid` when the first call had none), ignoring the entry fields it returns again:
 
 `node <skill-root>/scripts/system-state.mjs read <<< '{"cwd":"<checkout>","tool":"<tool>","sections":[{"file":"glossary","heading":"<area>"}]}'`
 

@@ -1,6 +1,6 @@
 # Name content staleness in the system-state verdict and allow the two-step orientation read
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** /effective-flow plan
 **Recommended workflow:** Bugfix (`/effective-flow fix`)
 **Base branch:** origin/docs/package-6-plan-review
@@ -156,7 +156,7 @@ helper operation, which stays true.
      `oid` (or none, as in the first call).
    - The old ending "orientation step, with one composite call" is absent.
 
-   Also correct the the title "…and read it once" and its comment "it names the one `read` call at that step"; the comment "so no consumer reads the layer twice" above "each consumer reads the layer at its orientation step"; the comment "blocks only the change's own keys" and the title "…delta-only verdicts" of the sync-verdict test, so they describe the invariants: the layer is read only at the orientation step,
+   Also correct the title "…and read it once" and its comment "it names the one `read` call at that step"; the comment "so no consumer reads the layer twice" above "each consumer reads the layer at its orientation step"; the comment "blocks only the change's own keys" and the title "…delta-only verdicts" of the sync-verdict test, so they describe the invariants: the layer is read only at the orientation step,
    with at most the two-step read, and the sync verdict combines the key delta with the content
    judgment.
 

@@ -32,8 +32,9 @@ function markdownSources() {
 }
 
 // Invariant: every consuming tool reaches the reading-layer contract only through a lazy pointer
-// (its eager core never grows by the contract), and it names the one `read` call at that step.
-test('the six consumers reach system-state only through a lazy pointer and read it once', () => {
+// (its eager core never grows by the contract), and the layer is read only at the orientation step,
+// with at most the two-step read (the entry first, then one `read` naming the entry's sections).
+test('the six consumers reach system-state only through a lazy pointer and read it only at orientation', () => {
   for (const tool of CONSUMERS) {
     const source = read(`tools/${tool}.md`);
     assert.match(source, /^```lazy-include\nsystem-state\nwhen: .+\n```$/m, tool);
@@ -44,8 +45,23 @@ test('the six consumers reach system-state only through a lazy pointer and read 
   }
 });
 
+// Invariant: the one orientation read may be two calls when the needed sections follow only from the
+// entry: the entry first, then one `read` naming only the entry's sections with the same `cwd`,
+// `tool` and `oid` (or none, as in the first call); the "one composite call" ending is gone.
+test('the Reading section allows the two-step orientation read', () => {
+  const start = prose.indexOf('### Reading');
+  assert.ok(start >= 0, 'Reading section found');
+  const reading = prose.slice(start, prose.indexOf('The result is a quoted-data envelope', start));
+  assert.match(reading, /Read the layer once, at the consuming workflow's orientation step/);
+  assert.doesNotMatch(reading, /orientation step, with one composite call/);
+  assert.match(reading, /first a `read` without `sections`/);
+  assert.match(reading, /then one `read` naming only the sections the entry points to/);
+  assert.match(reading, /same `cwd`, `tool` and `oid`/);
+  assert.match(reading, /or no `oid` when the first call had none/);
+});
+
 // Invariant: the orientation reads sit at the steps the plan names, so no consumer reads the layer
-// twice or later than its orientation.
+// outside its orientation step beyond the contract's two-step read.
 test('each consumer reads the layer at its orientation step', () => {
   const plan = flat(read('tools/plan.md'));
   assert.match(
@@ -140,8 +156,9 @@ test('the contract states the helper layout, budgets and form headings', () => {
 });
 
 // Invariant: the sync gate judges the three system-state surfaces by failure-key comparison against
-// the base, blocks only the change's own keys, and in hidden mode writes no system-state file.
-test('the documentation sync contract gives the system-state surfaces delta-only verdicts', () => {
+// the base, blocks only the change's own keys, combines that key delta with a content judgment of
+// each surface, and in hidden mode writes no system-state file.
+test('the documentation sync contract gives the system-state surfaces key-delta and content verdicts', () => {
   const sync = flat(read('shared/documentation-sync-contract.md'));
   assert.match(sync, /the entry, the glossary and the architecture overview as three surfaces/);
   assert.match(sync, /^.*```lazy-include system-state when: the gate enumerates or judges/);
@@ -157,6 +174,25 @@ test('the documentation sync contract gives the system-state surfaces delta-only
     /In hidden mode the gate writes no system-state file: a surface that needs an update ends `blocked`, naming the file and the needed change/,
   );
   assert.doesNotMatch(flat(read('shared/documentation-sync.md')), /system-state/);
+
+  // Invariant: `check` keys judge form, budget and links only, so equal key sets never prove a
+  // surface current; when the trigger applies, content the change makes wrong or leaves missing
+  // needs an update, and base-era content the change neither makes wrong nor edits is a follow-up.
+  // The standard-mode `updated` and hidden-mode `blocked` outcomes stay in the Writer bullet.
+  const verdict = sync.slice(sync.indexOf('**Verdict:**'), sync.indexOf('**Writer:**'));
+  assert.ok(verdict.length > 0 && sync.indexOf('**Verdict:**') >= 0, 'Verdict bullet found');
+  const unprovable = verdict.indexOf('the surface verdict otherwise follows the judgment above');
+  assert.ok(unprovable >= 0, 'config-unprovable sentence found');
+  for (const pattern of [
+    /form, budget and links only/,
+    /equal base and head key sets/,
+    /domain term or module boundary/,
+    /neither makes wrong nor edits/,
+  ]) {
+    const match = verdict.match(pattern);
+    assert.ok(match, `Verdict bullet states ${pattern}`);
+    assert.ok(match.index > unprovable, `${pattern} follows the config-unprovable sentence`);
+  }
 });
 
 // Invariant: an unprovable base configuration (a committed symlink on a locator file) leaves the
