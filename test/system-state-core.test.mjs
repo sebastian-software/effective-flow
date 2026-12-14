@@ -602,6 +602,42 @@ test('each form rule reports its own violation', () => {
   ]);
 });
 
+// Invariant: a term defined twice, compared case-insensitively, is one `glossary-duplicate-term`
+// named by its first spelling, also across areas; a fenced repetition is no definition.
+test('the glossary form reports a duplicate term once', () => {
+  const term = (name) => `- **${name}**: A definition. Avoid: none.`;
+  assert.deepEqual(
+    formViolations(
+      'glossary',
+      `## One\n\n${term('Plan')}\n${term('Review')}\n\n## Two\n\n${term('plan')}\n${term('PLAN')}\n`,
+    ),
+    [{ rule: 'glossary-duplicate-term', subject: 'Plan' }],
+  );
+  assert.deepEqual(
+    formViolations('glossary', `## One\n\n${term('Plan')}\n\n\`\`\`\n${term('Plan')}\n\`\`\`\n`),
+    [],
+  );
+});
+
+// Invariant: the entry accepts an optional `## Capabilities` section listing spec files; its links
+// resolve like every entry link and its absence is no violation.
+test('the entry accepts an optional Capabilities section', async (t) => {
+  const { root } = repository(t);
+  const entry = fixture('repository/index.md');
+  write(root, 'docs/system/specs/billing.md', '# Billing\n');
+  write(
+    root,
+    'docs/system/index.md',
+    `${entry}\n## Capabilities\n\n- [Billing](specs/billing.md)\n`,
+  );
+  const data = await read(root);
+  const record = file(data, 'entry');
+  assert.equal(record.status, 'ok');
+  assert.deepEqual(record.formViolations, []);
+  assert.ok(record.links.some((link) => link.path === 'docs/system/specs/billing.md'));
+  assert.deepEqual(record.dropped, []);
+});
+
 // ---------------------------------------------------------------------------------------------
 // Commit reads and check
 

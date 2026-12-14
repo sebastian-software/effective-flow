@@ -1,5 +1,6 @@
-// System-state Markdown reading and form rules, imported by `system-state-core.mjs` and
-// `system-state-links-core.mjs` (`src/shared/system-state.md` owns the forms this module checks).
+// System-state Markdown reading and form rules, imported by `system-state-core.mjs`,
+// `system-state-links-core.mjs` and `capability-specs-core.mjs` (`src/shared/system-state.md` owns
+// the forms this module checks).
 //
 // Everything here is pure: decoded text in, lines, headings, link targets and form violations out.
 // It reads no file, runs no process and has no CLI of its own.
@@ -13,6 +14,7 @@ export const FORM_RULES = Object.freeze([
   'glossary-term-line',
   'glossary-definition',
   'glossary-synonyms',
+  'glossary-duplicate-term',
   'overview-section',
 ]);
 
@@ -37,27 +39,37 @@ export function splitLines(text) {
 
 // Marks each line as fenced code or not, so headings and links inside a fence are ignored.
 export function fenceFlags(lines) {
+  return fenceScan(lines).flags;
+}
+
+// The fence flags of `lines` plus `open`: the index of the opener of a fence still open at the end,
+// or null. A caller that must not let an unterminated fence hide the rest reads `open`. As in
+// CommonMark, a closing fence repeats the opener's character at least as often and carries no info
+// string, so a shorter or annotated inner fence stays content of the outer one.
+export function fenceScan(lines) {
   const flags = [];
   let fence = null;
-  for (const line of lines) {
-    const opener = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (fence === null && opener) {
-      fence = opener[1][0];
-      flags.push(true);
-      continue;
+  let open = null;
+  lines.forEach((line, index) => {
+    if (fence === null) {
+      const opener = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+      if (opener) {
+        fence = opener[1];
+        open = index;
+      }
+      flags.push(opener !== null);
+      return;
     }
-    if (fence !== null) {
-      flags.push(true);
-      if (opener && opener[1][0] === fence) fence = null;
-      continue;
-    }
-    flags.push(false);
-  }
-  return flags;
+    flags.push(true);
+    const closer = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+    if (closer && closer[1][0] === fence[0] && closer[1].length >= fence.length) fence = null;
+  });
+  return { flags, open: fence === null ? null : open };
 }
 
 export function headingOf(line) {
-  const match = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+  // A closing `#` sequence counts only after whitespace, so `## API-001: Supports C#` keeps its `#`.
+  const match = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
   return match ? { level: match[1].length, title: match[2].trim() } : null;
 }
 
@@ -109,9 +121,12 @@ function entryViolations(lines) {
 const TERM_LINE = /^[-*+] \*\*(.+?)\*\*:\s*(.*)$/;
 const AVOID_FIELD = /\bAvoid:/;
 
+// A term defined a second time, compared case-insensitively, is `glossary-duplicate-term` once,
+// named by its first spelling.
 function glossaryViolations(lines) {
   const violations = [];
   const flags = fenceFlags(lines);
+  const terms = new Map();
   lines.forEach((line, index) => {
     if (flags[index] || !/^[-*+] /.test(line)) return;
     const match = line.match(TERM_LINE);
@@ -120,6 +135,12 @@ function glossaryViolations(lines) {
       return;
     }
     const term = match[1].trim();
+    const folded = term.toLowerCase();
+    if (!terms.has(folded)) terms.set(folded, { term, reported: false });
+    else if (!terms.get(folded).reported) {
+      terms.get(folded).reported = true;
+      violations.push({ rule: 'glossary-duplicate-term', subject: terms.get(folded).term });
+    }
     const rest = match[2];
     const avoid = rest.search(AVOID_FIELD);
     const definition = avoid === -1 ? rest : rest.slice(0, avoid);

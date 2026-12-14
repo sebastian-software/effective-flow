@@ -1192,8 +1192,8 @@ runtime-state helper's family (including `effective-flow-state-command-run-core.
 `command-run` operations, with the `long-check-host-qualification.json` table it reads), the remote
 tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
-`runtime-state-guard.mjs` and `dated-name-allocation.mjs`, with the `system-state` helper's pair
-among the pairs and its two CLI-less modules, `system-state-forms-core.mjs` and
+`runtime-state-guard.mjs` and `dated-name-allocation.mjs`, with the `system-state` and
+`capability-specs` helpers' pairs among the pairs and the former's two CLI-less modules, `system-state-forms-core.mjs` and
 `system-state-links-core.mjs`, among the shared ones. Each entry
 point is an I/O boundary over testable core or protocol modules:
 
@@ -1683,6 +1683,30 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   unchanged. The numeric line budgets
   are the `LINE_BUDGETS` constants in `system-state-core.mjs`, stated in
   `src/shared/system-state.md` and kept in step by the contract test.
+- **Capability specs.** Small spec files below `<system.dir>/specs/` carry high-value normative
+  behavior with stable, language-neutral requirement IDs; their location, file form, marker table
+  and ID syntax are the "Capability specs" section of `src/shared/system-state.md`, and the budgets,
+  codes and canonical form are `src/shared/capability-specs.md`, which that section reaches through
+  a `lazy-include` pointer so orientation reads never load it. Invoke the
+  helper as `node <skill-root>/scripts/capability-specs.mjs <check|canonical>` with one JSON object
+  `{cwd, tool, mode?, oid?}` on standard input; the pair
+  `capability-specs.mjs` and `capability-specs-core.mjs` imports the layout resolution
+  (`resolveSystemLayout`), the guarded per-file reads (`readWorkingFile`, `readCommitFile`,
+  `readHiddenFile`) and the commit reader's tree listing from `system-state-core.mjs`, the fence
+  scan from `system-state-forms-core.mjs`, and `canonicalJson` from `plan-approval-core.mjs`, so it
+  copies none of them. `check` returns per spec file `status` (`unsafe-path`, `unreadable`,
+  `invalid`, `over-budget`, `ok`), `lineCount`, `requirements`, `retired` and `diagnostics[]`, the
+  repository-wide `diagnostics[]`, `valid`, and `failures[]` keyed by `[path, code, subject]`, never
+  by line number. The closed codes are `spec-unsafe-path`, `spec-unreadable`, `spec-over-budget`,
+  `spec-invalid-header`, `spec-invalid-id`, `spec-duplicate-id`, `spec-retired-id-reused`,
+  `spec-missing-scenario`, `spec-missing-when`, `spec-missing-then`, `spec-mixed-markers` and
+  `spec-unterminated-fence`. `canonical` covers every requirement of the effective spec set: per
+  well-formed requirement the `capability-requirement/v1` record and its SHA-256 `hash`, which
+  package 8's delta preconditions import as `canonicalRecord` and `requirementHash`, and every other
+  one in `withheld[]`. The golden hashes of `test/fixtures/capability-specs/` pin the serialization,
+  including the oxfmt round trip of an emphasis-bearing spec. An example: `check` on a set where two
+  files define `BILL-001` returns `valid: false` and one failure per file with key
+  `["docs/system/specs/<file>.md","spec-duplicate-id","BILL-001"]`.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an
   unknown one is rejected before stdin is read. The operations are `evidence-build`,

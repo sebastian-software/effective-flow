@@ -220,7 +220,9 @@ function asBuffer(value) {
   return Buffer.from(typeof value === 'string' ? value : '', 'utf8');
 }
 
-function makeContext(deps) {
+// The read context of one call. Exported with the layout resolution and the guarded file reads
+// below for `capability-specs-core.mjs`, which reads the spec files below the same directory.
+export function makeContext(deps) {
   return {
     runner: deps.runner,
     env: deps.env ?? process.env,
@@ -285,7 +287,8 @@ async function verifyCommit(context, cwd, oid, field) {
   return commit;
 }
 
-// Reads tree entries and blobs of one commit for the layer files and the checkout link targets.
+// Reads tree entries and blobs of one commit for the layer files, the spec directory of
+// `capability-specs-core.mjs` and the checkout link targets.
 // Paths are walked component by component, each entry's kind taken from its parent tree (the
 // resolver's `treeEntryKind`), so a symlink or submodule is `other` and never followed: a path
 // through one is `other`, and a path below a regular file is absent.
@@ -303,6 +306,11 @@ function commitReader(context, cwd, commit) {
     return entries;
   };
   return {
+    // The entries of one tree as `{ name, kind, oid }`, in the tree's order, `kind` as `entry`
+    // reports it (`tree`, `file` or `other`; a symlink or submodule is `other`).
+    async children(oid) {
+      return [...(await listing(oid))].map(([name, found]) => ({ name, ...found }));
+    },
     async entry(relative) {
       let current = { kind: 'tree', oid: commit };
       if (relative === '') return current;
@@ -530,8 +538,9 @@ function fileStatus(status, reason) {
 
 // Standard mode, working tree: one descriptor read of the unresolved path. `lstat` first, then an
 // `O_NOFOLLOW | O_NONBLOCK` open of that same path (never the resolved one), the same device and
-// inode on the descriptor, real-path containment, and a byte cap checked before reading.
-async function readWorkingFile(context, layout, absolute) {
+// inode on the descriptor, real-path containment, and a byte cap checked before reading. `within`
+// (absolute) additionally contains the real path below that directory, reason `escapes-directory`.
+export async function readWorkingFile(context, layout, absolute, { within } = {}) {
   const { fs } = context;
   let expected;
   try {
@@ -550,6 +559,9 @@ async function readWorkingFile(context, layout, absolute) {
     if (!inside(realRoot, real)) return fileStatus('unsafe-path', 'escapes-checkout');
     if (reservedRelative(toPosix(path.relative(realRoot, real)))) {
       return fileStatus('unsafe-path', 'reserved-directory');
+    }
+    if (within !== undefined && !inside(await fs.realpath(within), real)) {
+      return fileStatus('unsafe-path', 'escapes-directory');
     }
   } catch (error) {
     if (error?.code === 'ENOENT') return fileStatus('absent');
@@ -587,7 +599,7 @@ async function readWorkingFile(context, layout, absolute) {
 
 // Standard mode at a commit: the entry's mode comes from its parent tree, and the blob's size is
 // checked before its content is read.
-async function readCommitFile(layout, relative) {
+export async function readCommitFile(layout, relative) {
   const found = await layout.reader.entry(relative);
   if (found === null) return fileStatus('absent');
   if (found.kind !== 'file') return fileStatus('unsafe-path', 'not-regular');
@@ -609,8 +621,13 @@ class LayerGuardError extends Error {
 // so a FIFO swapped in after the `lstat` cannot block. A missing file is `absent`, a symlink or
 // non-regular file `unsafe-path`, an over-cap file `unreadable` unread, and any guard refusal
 // `unreadable`. The guard checks the layer cap again on the opened descriptor, so a file replaced
-// after the `lstat` is never read past it.
-async function readHiddenFile(context, absolute) {
+// after the `lstat` is never read past it. `segments` and `namePattern` name the file's directory
+// below `RUNTIME_STATE_ROOT` and its allowed names (default: the layer files).
+export async function readHiddenFile(
+  context,
+  absolute,
+  { segments = HIDDEN_SEGMENTS, namePattern = LAYER_FILE_NAME } = {},
+) {
   let info;
   try {
     info = await context.fs.lstat(absolute);
@@ -625,12 +642,12 @@ async function readHiddenFile(context, absolute) {
   try {
     text = await readRuntimeInputFile(
       absolute,
-      HIDDEN_SEGMENTS,
+      segments,
       false,
       { runner: context.runner, env: guardGitBaseEnv(context.env) },
       (kind, message) => new LayerGuardError(kind, message),
       {
-        namePattern: LAYER_FILE_NAME,
+        namePattern,
         format: 'text',
         strict: true,
         maxBytes: MAX_LAYER_FILE_BYTES,
@@ -803,10 +820,11 @@ function stoppedData(operation, data, subject) {
   return { ...data, files: [], failures: callFailure(subject) };
 }
 
-async function run(operation, input, deps) {
-  const validated = validateInput(operation, input);
-  if (typeof deps.runner !== 'function') fail('INTERNAL_ERROR', 'a process runner is required');
-  const context = makeContext(deps);
+// Resolves the configuration and the layout of one call. `validated` carries `cwd`, `tool`,
+// `mode`, `oid` (or null) and `oidField`, the input field an `oid` error names. Returns
+// `{ config, layout, stop }`: `stop` is null, or the call status that reads nothing, with its
+// `reason` (`unsafe-path`) or `configError` (`config-error`).
+export async function resolveSystemLayout(context, validated) {
   let config;
   try {
     config = await resolveConfiguration(
@@ -819,22 +837,26 @@ async function run(operation, input, deps) {
     );
   } catch (error) {
     if (!(error instanceof ConfigResolveError)) throw error;
-    const data = {
-      ...baseData(operation, null, null),
+    const stop = {
       status: 'config-error',
       configError: { code: error.code, message: error.message },
     };
-    return stoppedData(operation, data, 'config-error');
+    return { config: null, layout: null, stop };
   }
-
   const layout = await resolveLayout(context, validated, config);
-  if (layout.unsafe) {
-    const data = {
-      ...baseData(operation, config, layout),
-      status: 'unsafe-path',
-      reason: layout.unsafe,
-    };
-    return stoppedData(operation, data, 'unsafe-path');
+  if (layout.unsafe)
+    return { config, layout, stop: { status: 'unsafe-path', reason: layout.unsafe } };
+  return { config, layout, stop: null };
+}
+
+async function run(operation, input, deps) {
+  const validated = validateInput(operation, input);
+  if (typeof deps.runner !== 'function') fail('INTERNAL_ERROR', 'a process runner is required');
+  const context = makeContext(deps);
+  const { config, layout, stop } = await resolveSystemLayout(context, validated);
+  if (stop) {
+    const data = { ...baseData(operation, config, layout), ...stop };
+    return stoppedData(operation, data, stop.status);
   }
 
   const inspected = {};

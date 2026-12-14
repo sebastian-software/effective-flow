@@ -1,0 +1,7 @@
+# Exports
+
+## EXP-002: Exports name their period
+
+### Scenario: Only an outcome
+
+THEN the file name carries the period

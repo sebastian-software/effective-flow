@@ -1,0 +1,8 @@
+# Identifiers
+
+## auth-1: A lowercase identifier without three digits
+
+### Scenario: Ignored
+
+WHEN the heading is read
+THEN its ID is refused

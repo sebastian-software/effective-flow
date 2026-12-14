@@ -27,11 +27,12 @@ The helper checks these headings and lines mechanically (`formViolations`):
   `## Glossary`, `## Architecture` and `## Decisions` are required, with exactly those titles. Glossary
   and Architecture list one link per glossary area or overview heading. Decisions holds one line per
   ADR: `- [<title>](<link>) — <one-sentence summary>`. The entry carries one bounded list of links.
-  Further named level-2 sections may follow (a later capabilities section, an entry state); they do
-  not change the form.
+  An optional `## Capabilities` section lists one link line per capability spec file. Further named
+  level-2 sections may follow (an entry state); they do not change the form.
 - **Glossary:** terms grouped under one `## <Area>` heading per area. Every top-level list item is
   one term line: `- **<Term>**: <one-sentence definition> Avoid: <forbidden synonyms, or none>`. This
-  fixed entry form is an Effective Flow override of the glossary-craft default.
+  fixed entry form is an Effective Flow override of the glossary-craft default. A term defined twice,
+  compared case-insensitively, is `glossary-duplicate-term`.
 - **Architecture overview:** at least one of `## Boundaries`, `## Components` and `## Flows`, each
   holding one `###` heading per boundary, component or flow, so a caller can request it alone.
 
@@ -113,14 +114,68 @@ resolves the links of every line, so trimming a file never makes an inherited dr
 With `baseOid` it reads the base version at that commit, so no tree export is needed. The
 documentation sync contract owns the verdicts built on it.
 
+### Capability specs
+
+High-value normative behavior lives in `<system.dir>/specs/<capability-slug>.md` (hidden mode:
+`specs/` in the hidden system directory), one file per capability whose requirements change together.
+Specs hold external interfaces, legal duties and domain rules with a real commitment, never
+implementation detail. The trust rule above covers them.
+
+- **File form:** `# <capability display name>`, optional prose, then one block per requirement:
+  `## <ID>: <display name>`, its normative text up to the first scenario, and one or more
+  `### Scenario: <name>`. A scenario holds only steps and `Tests:` lines: one or more WHEN steps,
+  then one or more THEN steps, AND continuing the preceding kind. Write each step as a bullet list
+  item (`- WHEN …`) or as its own paragraph, never as plain consecutive lines, which a
+  prose-wrapping formatter merges into one step; a wrapped bullet item continues its step. An optional
+  `Tests: <reference>, …` paragraph after a scenario records evidence. An optional `## Retired`
+  section lists removed IDs, one per line; a retired ID is never reused.
+- **Fenced blocks** are non-normative examples, so a normative payload or schema belongs in the
+  requirement text or a scenario step, not in a fence.
+- **ID:** `^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-\d{3,}$`, stable and unique across the repository; the name
+  is display text.
+- **Markers:** one fixed table; a file uses one language.
+
+  | Kind     | English    | German         |
+  | -------- | ---------- | -------------- |
+  | scenario | `Scenario` | `Szenario`     |
+  | when     | `WHEN`     | `WENN`         |
+  | then     | `THEN`     | `DANN`         |
+  | and      | `AND`      | `UND`          |
+  | tests    | `Tests`    | `Tests`        |
+  | retired  | `Retired`  | `Ausgemustert` |
+
+For example:
+
+```markdown
+## BILL-001: Invoice numbers are sequential
+
+Every issued invoice carries the next number of its series.
+
+### Scenario: Two invoices in a row
+
+- WHEN an invoice is issued with number `2026-0041`
+- AND a second invoice is issued in the same series
+- THEN the second invoice carries number `2026-0042`
+
+Tests: test/billing/numbering.test.mjs
+```
+
+```lazy-include
+capability-specs
+when: the sync gate judges the capability spec surface or a caller runs capability-specs
+```
+
 ### Writing and craft
 
-The documentation sync contract decides when these files change. `effective-product` owns glossary
-craft and `effective-engineering` architecture-overview craft; Effective Flow keeps the locations,
-forms and budgets above. Without those skills, write minimally:
+The documentation sync contract decides when these files change. `effective-product` owns glossary,
+requirement and scenario craft and `effective-engineering` architecture-overview craft; Effective
+Flow keeps the locations, forms, parse format, budgets and checks above. Without those skills,
+write minimally:
 
 - **Glossary term:** one term per concept; the definition says what it is, not how it is built;
   forbidden synonyms are the words readers confuse it with.
 - **Boundary:** what lies inside and outside, and who owns a crossing.
 - **Component:** its one responsibility and its source path.
 - **Flow:** trigger, the components it passes, and its result.
+- **Requirement:** one observable commitment in present tense; each scenario one concrete trigger
+  and its checkable outcome.

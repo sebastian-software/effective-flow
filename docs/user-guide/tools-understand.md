@@ -784,6 +784,17 @@ finding as a deliberate decision; only the decision source itself can, for an AD
 the code is right, and the tool says so and falls back to discovery. An absent, unsafe, unreadable
 or over-budget file does the same for exactly the missing part; it never stops the run.
 
+**Capability specs:** optional files in `<system.dir>/specs/`, one per capability, record the
+behavior a project commits to: external interfaces, legal duties and domain rules. Each requirement
+has a stable ID and a display name, for example `## BILL-001: Invoice numbers are sequential`,
+followed by its rule and at least one scenario with WHEN and THEN steps. German files use the same
+form with `Szenario`, `WENN`, `DANN` and `UND`. An ID never changes and a removed ID moves to the
+file's `## Retired` list, so it is never reused. A deterministic check reports structural problems
+such as a duplicate ID or a scenario without a THEN step. The documentation sync gate only reports
+on the specs and never writes one. A change to a requirement's meaning stays blocked there until
+approved requirement deltas exist; a pure reformatting or a changed `Tests:` line does not count as
+a change. The entry can list the spec files in an optional `## Capabilities` section.
+
 Layout, forms, line budgets and the read helper are specified in
 [the build system guide](../developer-guide/build-system.md#runtime-scripts).
 
