@@ -747,7 +747,8 @@ one-language rule as plans and use their own status marker
 
 Controls where the compact [system state](tools-understand.md#system-state) lives: the entry
 file, the glossary and the architecture overview that `plan`, `review`, `build`, `triage` and
-`backlog-audit` read at orientation. Setup asks for it beside `plan.dir` and `concept.dir`
+`backlog-audit` read at orientation, and the optional `specs/` directory of
+[capability specs](tools-understand.md#system-state). Setup asks for it beside `plan.dir` and `concept.dir`
 (advanced settings, block 4).
 
 | Key   | Values | Default       | Meaning                                                         |

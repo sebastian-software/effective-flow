@@ -247,6 +247,8 @@ const RUNTIME_SCRIPT_FILES = [
   'system-state-core.mjs',
   'system-state-forms-core.mjs',
   'system-state-links-core.mjs',
+  'capability-specs.mjs',
+  'capability-specs-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
   'tool-name-suggest.mjs',

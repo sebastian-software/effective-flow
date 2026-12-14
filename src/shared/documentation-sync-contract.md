@@ -27,7 +27,8 @@ Enumerate the documentation surfaces the changed set can invalidate, expressed a
   interfaces, build or test commands, runtime or dependency requirements;
 - repository convention files such as `AGENTS.md` when the change alters the documented workflow;
 - the system state (`system-state`): the entry, the glossary and the architecture overview as three
-  surfaces, under "System-state surfaces" below.
+  surfaces, under "System-state surfaces" below, and the capability specs as one, under "Capability
+  spec surface".
 
 Plan files and review reports are not documentation surfaces; they belong to other contracts.
 Whether an enumerated surface is genuinely stale is the owner's judgment, not a keyword match.
@@ -77,7 +78,8 @@ entry's deletion included, is `blocked` unless the plan states its removal.
   set is inherited debt: report it beside the verdict as a follow-up, never as `blocked`. Every other
   key is the change's own and makes its surface `blocked` — a new key in an untouched file (a link
   the change orphaned), a different violation in a file that already failed, and an over-budget key
-  whose head `lineCount` exceeds the base count. Never decide by a touched-file test or a pass/fail
+  whose head `lineCount` exceeds the base count, or, for the capability spec set, whose head
+  `fileCount` exceeds the base count. Never decide by a touched-file test or a pass/fail
   flag. A misconfigured `system.dir` is inherited only when its configured value and the visibility
   are unchanged from the base. A base call `unsafe-path` with reason `config-unprovable` leaves the
   base set unknown: report each head key with that cause as inherited debt, never as `blocked`; the
@@ -93,7 +95,21 @@ entry's deletion included, is `blocked` unless the plan states its removal.
   `<system.dir>/` exception. In hidden mode the gate writes no system-state file: a surface that needs an update ends `blocked`, naming the file and the needed
   change, and inherited debt is reported as a follow-up.
 
-Behavioral changes later get their own delta path; this class only reserves its place.
+### Capability spec surface
+
+The spec files below `<system.dir>/specs/` are one verdict-only surface; `system-state` owns their
+form and the `capability-specs` calls. The gate never writes a requirement block. The
+system-state surface rules above apply to it unchanged: absence at base and head, the misconfigured
+`system.dir`, a base `config-unprovable`, inherited debt and the over-budget comparison.
+
+- **Reads:** run `canonical` once at the head and once with `oid` set to the target base OID (in
+  hidden mode the base is the files as the gate finds them before any write); compare the
+  `failures[]` keys and the per-ID `hash`. Every key new at the head makes the surface `blocked`.
+- **Edits:** a non-normative edit (the capability title, `Tests:` lines, fenced examples,
+  formatting) may be `updated`. A normative edit — a changed hash, an added or removed requirement,
+  or a requirement withheld on one side only — is `blocked` with "needs an approved plan delta
+  (package 8)". A requirement withheld on both sides has no comparable hash: its keys decide, and an
+  edit to it is a follow-up beside the verdict. In hidden mode the gate gives verdicts only.
 
 ### Blocking rule
 

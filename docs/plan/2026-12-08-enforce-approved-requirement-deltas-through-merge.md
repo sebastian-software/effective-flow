@@ -15,7 +15,7 @@ Ship code and its approved normative changes together and reject stale edits eve
 **Original outcome:** Ship code and its approved normative changes together and reject stale edits even when Git can merge the text.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
-**Cumulative approach:** Planning baseline only. Prerequisite packages: [1](2026-12-08-record-attributable-plan-intent-approval.md), [2](2026-12-08-continue-approved-plans-through-autopilot.md), [7](2026-12-08-define-stable-capability-specs-and-structural-validation.md)
+**Cumulative approach:** Planning baseline only. Prerequisite packages: [1](2026-12-08-record-attributable-plan-intent-approval.md), [2](2026-12-08-continue-approved-plans-through-autopilot.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md)
 **Continuation decision:** None.
 
 ## Architecture decisions
@@ -43,7 +43,7 @@ Ship code and its approved normative changes together and reject stale edits eve
 
 ### Dependencies and handoff
 
-- Prerequisite packages: [1](2026-12-08-record-attributable-plan-intent-approval.md), [2](2026-12-08-continue-approved-plans-through-autopilot.md), [7](2026-12-08-define-stable-capability-specs-and-structural-validation.md)
+- Prerequisite packages: [1](2026-12-08-record-attributable-plan-intent-approval.md), [2](2026-12-08-continue-approved-plans-through-autopilot.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md)
 - Verify prerequisite interfaces on the integration target before starting. Resolve an archived prerequisite by the same filename under `docs/plan/archive/`. The cited PR revision fixes the planning scope. Before implementation, compare it with the accepted concept if that revision changed.
 - Preserve the shared interfaces named here for dependent packages.
 

@@ -1,0 +1,14 @@
+# Notes
+
+## Background without an ID
+
+Free prose under a level-2 heading that is no requirement.
+
+## NOTE-001: A valid requirement
+
+It stays parsed.
+
+### Scenario: Still read
+
+WHEN the file is checked
+THEN this requirement is listed
