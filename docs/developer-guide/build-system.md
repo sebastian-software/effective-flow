@@ -730,6 +730,18 @@ The build aborts with an error message if any of these guards is violated:
   ordinary run admits only a `qualified` row, and a follow-up commit qualifies a row after an acceptance run
   ([procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); rationale in
   [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md).
+- **T3 PR-watch qualification guard:** `src/scripts/t3-pr-watch-qualification.json` holds one row
+  per host, driver and host line (`hostLine` major.minor, `minimumBuild`), the qualified
+  `candidates` (`N1`, `N2`), the `assumptions` the qualification rests on and an `acceptance` entry
+  (`doc`, `anchor`). `validateT3PrWatchQualification`, exported by
+  `effective-flow-state-pr-watch-qualification-core.mjs` and called by `build.mjs`, checks the
+  closed schema and that each row's document below `docs/` and heading anchor resolve in the
+  checkout; the record carries no released version, because its acceptance observed T3 Code without
+  an Effective Flow tool running. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte to
+  every target. The table is read only through `pr-watch qualification`, whose answer names a
+  refusal reason; an invalid shipped record answers `record-invalid`, and only a core-function
+  parameter replaces it in tests. Rationale in
+  [`t3-background-pr-wake.md`](../adr/t3-background-pr-wake.md).
 - **Native profile-mapping guard:** Every registered base worker resolves a native model and
   effort from its `tier:` (the guards below). The centralized Fast mapping is complete for Claude
   and Codex, Claude effort uses the supported vocabulary, and each Codex model/reasoning
@@ -1184,7 +1196,9 @@ identity through completion; changed history or closure requires a fresh attempt
 Dependency-free script subsystems ship as consumer runtime code in the skill payload. The
 `RUNTIME_SCRIPT_FILES` allowlist in `build.mjs` names every file: two-file subsystems, the
 runtime-state helper's family (including `effective-flow-state-command-run-core.mjs`, the
-`command-run` operations, with the `long-check-host-qualification.json` table it reads), the remote
+`command-run` operations, with the `long-check-host-qualification.json` table it reads, and
+`effective-flow-state-pr-watch-qualification-core.mjs`, the `pr-watch qualification` operation, with
+the `t3-pr-watch-qualification.json` record it reads), the remote
 tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
 `runtime-state-guard.mjs` and `dated-name-allocation.mjs`. Each entry

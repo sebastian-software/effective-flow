@@ -120,6 +120,9 @@ Notes that need more than a phrase:
 - `issue-update-body`, `pr-update-body`, `issue-comment-update`: `expectedBodyHash` is the
   `body-hash` of the body a fresh read returned, and `expectedVersion` that read's `version`.
 - `issue-list`, `pr-list`, `pr-reviews-read`: `limit` and `maxPages` bound Forgejo paging only.
+- `pr-status-read`: `includeCheckIdentity: true` adds per check `typename`, `providerStatus` (the
+  raw check-run status, such as `QUEUED`, `IN_PROGRESS` or `WAITING`), `appSlug`, `event`,
+  `workflowPath` and `headSha`, each `null` when unstated, and `workflowRunId` when stated.
 - `repository-base-read`, `repository-paths-check`, `repository-forge-language-read`: `repository`
   is `{host, owner, repository}`, owner and repository matching `[A-Za-z0-9_.-]+` and neither `.`
   nor `..`; `oid` is a full 40- or 64-character hexadecimal OID. A missing repository or OID is
@@ -221,7 +224,8 @@ deadline returns `timedOut: true`. Without a slice, use the existing single wait
 ### Required policy evidence for a T3 checks wait
 
 `pr-required-policy-read` is a bounded, read-only exception to the optional-pending no-wake stop,
-not a merge precondition. `number` is the PR number, `headSha` its full 40-character SHA and
+not a merge precondition. Its second bounded use: a verified result is the evidence from which
+the `host-pr-watch` "Qualified wake" classifies a wait as N1 or N2. `number` is the PR number, `headSha` its full 40-character SHA and
 `baseRef` the exact target branch from a fresh status read. `--apply` is rejected. Its
 operation-specific allow rule grants only this read.
 

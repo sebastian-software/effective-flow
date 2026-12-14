@@ -284,7 +284,7 @@ for each non-destructive operation of the runtime-state helper (`lock acquire`, 
 `ledger reconcile`, `presence register`, `presence refresh`, `presence list`, `presence release`,
 `planning-claim key`, `planning-claim acquire`, `planning-claim release`, `planning-claim list`,
 `command-run eligibility`, `command-run register`, `command-run attach`, `command-run complete`,
-`command-run release`, `command-run show`, `command-run list`, `pr-wake list`),
+`command-run release`, `command-run show`, `command-run list`, `pr-wake list`, `pr-watch qualification`),
 one each for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation` and `review-fix-validation`), one for each of the remote tracker's read-only operations:
 its forge reads, its pure local computations and `thread-ledger-lookup` (`pr-acceptance-sources` also
 writes its private review snapshot, two no-clobber files below `.effective-flow/`, never the forge; `pr-wake-wait` writes one digest-only wake result below `.effective-flow/pr-wake/`, which `pr-wake-result` removes once it matched its wait), and one each for
@@ -301,7 +301,7 @@ alone without an existing configuration. The rules go into the untracked
 installation. Setup shows a preview of the change and writes it only after your explicit
 confirmation; if the file is not ignored, it asks whether to add it to `.gitignore` (in hidden
 mode or in a linked worktree, to `info/exclude`, so the main checkout's `.gitignore` stays untouched)
-and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply`, `command-run prune` and `pr-wake prune` never get a rule. In all, the step writes 109 rules.
+and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply`, `command-run prune` and `pr-wake prune` never get a rule. In all, the step writes 116 rules.
 
 The `commit create` rule lets `iterate` commit an item, running the repository's own hooks, without a
 prompt. It commits only the item's listed paths. When the head is a fork or the hook configuration

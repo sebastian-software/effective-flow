@@ -173,6 +173,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'effective-flow-state-merge-gate-core.mjs',
   'effective-flow-state-planning-claim-core.mjs',
   'effective-flow-state-pr-wake-core.mjs',
+  'effective-flow-state-pr-watch-qualification-core.mjs',
   'effective-flow-state-presence-core.mjs',
   'effective-flow-state-recovery-core.mjs',
   'effective-flow-state-review-core.mjs',
@@ -1137,6 +1138,7 @@ test('an isolated build ships Fast only through the adopted build, refactor and 
         'structure-gate-activation.json',
         'fast-harness-qualification.json',
         'long-check-host-qualification.json',
+        't3-pr-watch-qualification.json',
       ].sort(),
       `${target} runtime-script inventory changed`,
     );

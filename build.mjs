@@ -149,6 +149,10 @@ import {
   LONG_CHECK_QUALIFICATION_FILE,
   validateLongCheckHostQualification,
 } from './src/scripts/effective-flow-state-command-run-core.mjs';
+import {
+  T3_PR_WATCH_QUALIFICATION_FILE,
+  validateT3PrWatchQualification,
+} from './src/scripts/effective-flow-state-pr-watch-qualification-core.mjs';
 
 const ROOT_DIR = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(ROOT_DIR, 'src');
@@ -193,6 +197,10 @@ const RUNTIME_SCRIPT_FILES = [
   // The long-check host qualification table `command-run eligibility` reads beside itself; it is
   // validated below and copied byte for byte like every runtime script.
   'long-check-host-qualification.json',
+  'effective-flow-state-pr-watch-qualification-core.mjs',
+  // The T3 PR-watch qualification record `pr-watch qualification` reads beside itself; validated
+  // below and copied byte for byte like every runtime script.
+  't3-pr-watch-qualification.json',
   'review-report-render.mjs',
   'dated-name-allocation.mjs',
   'claude-settings-core.mjs',
@@ -1381,6 +1389,20 @@ try {
     );
   } catch (error) {
     throw new Error(`${error.message} (in src/scripts/${LONG_CHECK_QUALIFICATION_FILE})`, {
+      cause: error,
+    });
+  }
+
+  // The T3 PR-watch qualification record: strict schema, and every row's acceptance doc and anchor
+  // exist under docs/. It carries no released version, since its acceptance observed T3 Code
+  // behaviour without an Effective Flow tool running.
+  try {
+    validateT3PrWatchQualification(
+      JSON.parse(readFileSync(join(RUNTIME_SCRIPTS_DIR, T3_PR_WATCH_QUALIFICATION_FILE), 'utf8')),
+      { resolveAcceptance: docAnchorResolves },
+    );
+  } catch (error) {
+    throw new Error(`${error.message} (in src/scripts/${T3_PR_WATCH_QUALIFICATION_FILE})`, {
       cause: error,
     });
   }

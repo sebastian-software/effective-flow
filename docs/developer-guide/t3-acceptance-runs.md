@@ -74,7 +74,10 @@ during a run. Launched T3 threads keep `t3_thread_wait`, and PR waits keep the r
 needs its own thread"; `Monitor` and background waits are not PR waits, with one exception: where
 the host rejects `watch_pull_request`, or a `merge-gate` wait takes the no-wake switch because only
 non-required checks or bots are pending, the owning thread's bounded `pr-wake-wait` background wake
-is the one sanctioned PR wake ([ADR](../adr/t3-background-pr-wake.md)).
+is the sanctioned PR wake. A further exception applies to the no-wake stop, not to background
+waits: on a build and driver the qualification record admits, a `merge-gate` wait of case N1 or N2
+suspends under the ordinary host watch and starts no background wake
+([ADR](../adr/t3-background-pr-wake.md)).
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -229,8 +232,57 @@ in success or failure. For the busy-turn validity condition, the decision counte
 comment. N1 relies on the assumption that failure and busy-turn delivery do not depend on whether
 required checks exist. Any narrowing is tracked as a host-build- and driver-gated proposal in
 [#1032](https://github.com/sebastian-software/effective-flow/issues/1032) (N1) and
-[#1033](https://github.com/sebastian-software/effective-flow/issues/1033) (N2); nothing in the
-contract changes yet.
+[#1033](https://github.com/sebastian-software/effective-flow/issues/1033) (N2). The contract
+and the record now carry the qualified wake: `src/scripts/t3-pr-watch-qualification.json` holds one
+row, T3 Code `0.1` from `0.1.15` with the Claude driver, listing N1 and N2, and its `acceptance`
+entry points at this section; the build checks that the document and anchor resolve. One
+`/effective-flow merge-gate` acceptance pass per candidate on T3 Code 0.1.15 with the Claude driver
+is required before the merge; both passed on 2026-12-14, recorded below. The no-guarantee sentence
+above stands: the wake is still unbounded and unguaranteed, and only a pending check that later
+concludes in success or failure was observed to wake the session.
+
+#### Qualified-wake acceptance passes
+
+Both passes ran on 2026-12-14 on T3 Code 0.1.15 with the Claude driver, with the candidate build
+of [#1035](https://github.com/sebastian-software/effective-flow/pull/1035) (1.92.1, `c20c3601`)
+linked for Claude. Each ran `/effective-flow merge-gate` interactively in its own announced top-level
+thread, which the parent thread linked, and in a fresh clone of `sebastian-software/sf-test-repo`.
+Each fixture branch set `mergeGate.completion` to `report`. The executing threads read the build from
+`t3_environment_read` (`serverVersion: 0.1.15`), at the probe and again at the resume; their watch and
+unwatch results showed no `_meta` serverInfo. Times are UTC, from host and check-run timestamps.
+
+- **N1** (`sebastian-software/sf-test-repo#28`, head `ab57a7f`, base `main`, no ruleset and no
+  protection): the checks were `opt-a` (60 s) and `opt-b` (1200 s), both non-required. The policy read
+  was verified with an empty `required`, and `pr-watch qualification` answered `qualified` for N1. The
+  delegated run returned `Wait reason: qualified-wake; candidate=N1` with no `Wake baseline:` line at
+  19:53:01, while `opt-b` was `IN_PROGRESS`. The Watch line named `opt-b`, the candidate, the missing
+  time bound and the other-conclusions warning. `opt-b` passed at 20:09:12. The wake "All 2 checks
+  passed on ab57a7f." arrived at 20:10:36, 84 s later. The resume found an empty pending set and a
+  clean merge state, skipped Phase 3 (no bots configured), and reached Phase 4. It ended with a
+  merge-readiness report, unmerged only because of `report`.
+- **N2** (`sebastian-software/sf-test-repo#29`, head `1401cd8`, base `acceptance-1035-n2-base`): a
+  temporary active ruleset with empty bypass actors required `req` on that base. The checks were `req`
+  (30 s, required, passed at 19:49:43) and `opt-late` (1200 s, non-required). The policy read was
+  verified with `required` `[req]` and an empty `missing`, and the helper answered `qualified` for N2.
+  The delegated run returned `Wait reason: qualified-wake; candidate=N2` with no `Wake baseline:` line
+  at 19:52:31, with the matching Watch line. `opt-late` passed at 20:09:11. The wake "All 2 checks
+  passed on 1401cd8." arrived at 20:10:35, 84 s later. The resume continued through Phases 3 and 4
+  exactly as in N1 and ended with the same report.
+
+Neither gate asked a question, committed, pushed, commented or merged. In both runs the caller
+passed `Issue references digest: none`, while the delegated run read a trusted digest without items.
+The run logged this as a Phase 5.5 mismatch; it affected neither the suspension nor merge eligibility.
+Afterwards both fixture pull requests were closed unmerged, and their branches, the N2 base branch
+and the ruleset were deleted.
+
+Adding a build line takes an acceptance pass with the production probe (`watch_pull_request` with
+`until: "merged"`) on that build and driver, recorded here, and then a row in the record; removing a
+line is deleting its row, which restores the no-wake switch. The reach is narrow on purpose: the
+wake needs a verified required-policy read, which only active required-check rulesets with
+explicitly empty bypass actors and classic protection with `enforce_admins` and explicit check
+identities give, and proving that no protection exists needs admin rights. A repository with bypass
+actors, classic protection without `enforce_admins`, or a gate account without admin rights on an
+unprotected repository gets `unavailable`, and the switch stays.
 
 Sources for #1024, all comments on
 [issue 1024](https://github.com/sebastian-software/effective-flow/issues/1024):

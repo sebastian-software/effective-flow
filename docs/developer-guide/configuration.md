@@ -132,7 +132,7 @@ each non-destructive or bounded helper operation: the runtime-state helper opera
 `cleanup plan`, `ledger init`, `ledger append`, `ledger reconcile`, `presence register`, `presence refresh`,
 `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
 `planning-claim release`, `planning-claim list`, `command-run eligibility`, `command-run register`,
-`command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
+`command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`, `pr-watch qualification`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
 `config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`,
 and the read-only `remote-tracker.mjs` operations (never a mutation or `thread-ledger-record`;
 `pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`,
@@ -157,7 +157,7 @@ it commits only the listed paths and answers `HOOKS_UNTRUSTED` for a fork head o
 configuration, which falls back to a prompting commit. Users must not accept Claude Code's "don't ask again" suggestion for a helper call,
 since it widens the rule to `node <helper> *` or `node *`. The rules live below the main checkout;
 whether Claude Code applies them in a session started inside a linked worktree is unverified.
-The step writes 109 rules in all. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
+The step writes 116 rules in all. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md); the full rule list
 (`RULE_ENTRIES`) is in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs).

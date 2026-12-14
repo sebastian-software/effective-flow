@@ -8531,14 +8531,16 @@ test('pr-status-read states supersededCheckCount right after checkCount, as 0 wh
 
 // `includeCheckIdentity: true` (AD4a of
 // docs/plan/2026-11-14-proportionate-merge-gate-conflict-validation-with-ci-backed-quick-mode.md).
-// The invariant: with the flag every check states which producer reported it — typename, app slug,
-// triggering event, workflow file path, and the head its rollup belongs to — each `null` when the
+// The invariant: with the flag every check states which producer reported it — typename, the raw
+// check-run status, app slug, triggering event, workflow file path, and the head its rollup belongs
+// to — each `null` when the
 // provider states none, so a caller can never accept a same-named status context, another app's
 // run, or a `push` run as evidence for the `pull_request` run it expects. Without the flag the plan
 // and the envelope stay byte-for-byte what they were, which is what keeps the canned eval envelopes
 // `test/eval-fixture-fidelity.test.mjs` compares valid.
 const CHECK_IDENTITY_KEYS = Object.freeze([
   'typename',
+  'providerStatus',
   'appSlug',
   'event',
   'workflowPath',
@@ -8641,6 +8643,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
     [
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'github-actions',
         event: 'pull_request',
         workflowPath: '.github/workflows/ci.yml',
@@ -8648,6 +8651,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'github-actions',
         event: 'push',
         workflowPath: '.github/workflows/ci.yml',
@@ -8655,6 +8659,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'github-actions',
         event: 'pull_request',
         workflowPath: null,
@@ -8662,6 +8667,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'third-party-ci',
         event: null,
         workflowPath: null,
@@ -8669,6 +8675,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'StatusContext',
+        providerStatus: null,
         appSlug: null,
         event: null,
         workflowPath: null,
@@ -8679,6 +8686,33 @@ test('pr-status-read states the check identity of every entry with includeCheckI
   // The shared fields are untouched: the identity only adds keys.
   assert.deepEqual(result.checks[0].conclusion, 'SUCCESS');
   assert.deepEqual(result.checks[4].name, 'test');
+});
+
+// Invariant: `providerStatus` keeps the check-run status the shared `status` folds into `PENDING`,
+// so a caller can tell a queued or running Actions job from one waiting on a human (`WAITING`,
+// `REQUESTED`), as the `host-pr-watch` "Qualified wake" requires; a status context, which has no
+// check-run status, reports `null`.
+test('pr-status-read reports the raw check-run status as providerStatus with includeCheckIdentity', async () => {
+  const pending = { conclusion: null, completedAt: null };
+  const rollup = [
+    identityCheckRun('queued', '.github/workflows/ci.yml', { ...pending, status: 'QUEUED' }),
+    identityCheckRun('running', '.github/workflows/ci.yml', { ...pending, status: 'in_progress' }),
+    identityCheckRun('gated', '.github/workflows/ci.yml', { ...pending, status: 'WAITING' }),
+    identityCheckRun('requested', '.github/workflows/ci.yml', { ...pending, status: 'REQUESTED' }),
+    { __typename: 'StatusContext', context: 'ci/legacy', state: 'PENDING' },
+  ];
+  const { envelope } = await readStatusEnvelope(rollup, { includeCheckIdentity: true });
+  const checks = envelope.data.result.checks;
+  assert.deepEqual(
+    checks.map((check) => [check.name, check.status, check.providerStatus]),
+    [
+      ['queued', 'PENDING', 'QUEUED'],
+      ['running', 'PENDING', 'IN_PROGRESS'],
+      ['gated', 'PENDING', 'WAITING'],
+      ['requested', 'PENDING', 'REQUESTED'],
+      ['ci/legacy', 'PENDING', null],
+    ],
+  );
 });
 
 test('pr-status-read without includeCheckIdentity reports byte-for-byte what it reported before', async () => {
@@ -10947,6 +10981,7 @@ test('Forgejo pr-status-read states only typename and head SHA as check identity
       url: 'https://code.example.test/team/flow/actions/runs/7/jobs/0',
       // The event in the context text is prose, not a field, and is never parsed out of it.
       typename: 'StatusContext',
+      providerStatus: null,
       appSlug: null,
       event: null,
       workflowPath: null,

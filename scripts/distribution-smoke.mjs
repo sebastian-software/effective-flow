@@ -68,6 +68,7 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-state-planning-claim-core.mjs',
   'effective-flow-state-command-run-core.mjs',
   'effective-flow-state-pr-wake-core.mjs',
+  'effective-flow-state-pr-watch-qualification-core.mjs',
   'dated-name-allocation.mjs',
   'claude-settings-core.mjs',
   'path-trust-core.mjs',

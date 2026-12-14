@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "records": [
+    {
+      "host": "t3-code",
+      "driver": "claude",
+      "hostLine": "0.1",
+      "minimumBuild": "0.1.15",
+      "candidates": ["N1", "N2"],
+      "assumptions": [
+        "Only a pending check that later concludes success or failure was observed to wake the session; a check ending cancelled, skipped, timed out or with any other conclusion may leave the gate suspended without a time bound.",
+        "N1 counts the failing and busy-turn acceptance passes, which ran with one required check, on the assumption that failure and busy-turn wake delivery do not depend on requiredness."
+      ],
+      "acceptance": {
+        "doc": "docs/developer-guide/t3-acceptance-runs.md",
+        "anchor": "observed-watch-events"
+      }
+    }
+  ]
+}
