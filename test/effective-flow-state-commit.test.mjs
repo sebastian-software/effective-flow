@@ -51,6 +51,7 @@ import {
   terminateActiveProcessGroups,
 } from '../src/scripts/process-runner.mjs';
 import { waitForMarker } from './support/marker-wait.mjs';
+import { SKIP_UNLESS_READ_DENIED, SKIP_UNLESS_WRITE_DENIED } from './support/permission-probe.mjs';
 
 const GIT_ENV = {
   ...process.env,
@@ -618,7 +619,7 @@ test('commit create reports COMMIT_UNVERIFIED when a hook recreates an expected 
 // `lockRelease` but no `heldLock`) and leaves nothing staged; the classifier covers errno and the closed stderr patterns.
 test(
   'commit create reports SANDBOX_DENIED for a read-only .git',
-  { skip: process.getuid?.() === 0 },
+  { skip: SKIP_UNLESS_WRITE_DENIED },
   async (t) => {
     const root = repository(t);
     writeFileSync(join(root, 'tracked.txt'), 'changed\n');
@@ -665,7 +666,7 @@ function probeLeftovers(root) {
 // stderr is still SANDBOX_DENIED through the git-dir write probe, which leaves no file behind.
 test(
   'commit create classifies a translated denied commit by the git-dir write probe',
-  { skip: process.getuid?.() === 0 },
+  { skip: SKIP_UNLESS_WRITE_DENIED },
   async (t) => {
     const root = repository(t);
     const before = head(root);
@@ -2432,7 +2433,7 @@ test('commit create refuses classified hook links reaching into a submodule', as
 // subdirectory of it.
 test(
   'commit create fails closed on an unreadable in-worktree hook directory',
-  { skip: process.getuid?.() === 0 },
+  { skip: SKIP_UNLESS_READ_DENIED },
   async (t) => {
     const outside = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-outside-')));
     t.after(() => rmSync(outside, { recursive: true, force: true }));
@@ -2493,7 +2494,7 @@ function outsideLinkedHook(t, outside) {
 // worktree cannot escape the comparison: HOOKS_UNTRUSTED before the lock with no hook run.
 test(
   'commit create fails closed on an unreadable outside hooks directory',
-  { skip: process.getuid?.() === 0 },
+  { skip: SKIP_UNLESS_READ_DENIED },
   async (t) => {
     const outside = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-outside-')));
     t.after(() => rmSync(outside, { recursive: true, force: true }));
