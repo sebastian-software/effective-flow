@@ -633,7 +633,18 @@ guard is described in the [build system guide](./build-system.md#guards).
 A plan may name its own integration target in the optional header field `**Base branch:**`
 (German `**Basisbranch:**`), for example `**Base branch:** origin/effective-flow/2.0-integration`.
 `plan-lint` reports it as `baseBranch` and rejects any value that is not `origin/<branch>`.
-Base-branch resolution prefers the plan's value over `delivery.baseBranch`, and plan publication,
+Base-branch resolution orders the user's Base branch argument, the plan's value, `delivery.baseBranch`
+and the derived default. The argument is the `Base branch: origin/<branch>` control line of a
+top-level `fix`, `deliver` or `pr` call (contract in `src/shared/base-branch-argument.md`); the
+tool passes it to `base-branch-resolve` as `argumentBaseBranch` on every full resolution, and the
+helper reports `source: 'argument'`. An argument that differs from a non-null `planBaseBranch` fails
+as `INVALID_INPUT` with `details.field` `argumentBaseBranch`, naming `details.argument` and
+`details.plan`; equal values resolve. A local-arm outcome (`resolved`, `resolved-substituted`) for
+the argument stops the caller, since the argument always names an `origin` branch. `deliver` records
+the argument and the resolved ref as the optional ledger keys `baseArgument` and `baseRef`, so a
+resume can compare and hand them over: a later `deliver` run whose Base branch argument conflicts
+with the recorded `baseArgument`, or that carries one when none was recorded, leaves that record out
+of the resume offer, and a resume compares again before adoption. Plan publication,
 autopilot, build and delegated delivery carry the resolved start ref and pull-request target
 together, so the delivery branch starts from the integration branch and its pull request targets
 it. Issue buddy resolves no plan value: it refuses to publish a plan whose header names another

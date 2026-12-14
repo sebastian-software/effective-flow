@@ -231,7 +231,9 @@ reachable through the caller, unlike `non-interactive`: every user gate returns
 answer as `Relayed answer:`; a `Stop` (or `Report only`) answer ends the gate at Entry with its
 report. `iterate` accepts `relayed` too, while its per-item runs still receive `non-interactive`;
 the round consuming a relayed `iterate-approval` passes the approved outcomes as the helper-built
-`Approved outcomes:` line, which `iterate` applies as its approval before any write.
+`Approved outcomes:` line, which `iterate` applies as its approval before any write. The gate checks
+every round's return with `check-return`, so a relayed round that implemented without approval ends
+the run with `ABORT: approval-missing`.
 Phase 5.5 of the gate poses two separate post-merge questions, `issue-tick-done` before `issue-done`:
 `issue-tick-done` is the confirmation-gated `Tick & close` offer for an issue that is `incomplete`
 only because of unticked task-list entries. Its eligibility composes `issue-acceptance-criteria`

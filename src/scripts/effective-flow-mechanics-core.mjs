@@ -304,27 +304,54 @@ async function branchNameValid(runner, cwd, name) {
 // ---------------------------------------------------------------------------------------------
 // base-branch-resolve
 
-// A plan's `**Base branch:**` value (`planBaseBranch`, always `origin/<branch>`) takes precedence
-// over the configured `delivery.baseBranch`; `source` names which of plan, configuration or the
-// derived default supplied the value.
+// The precedence is: a user's `Base branch:` argument (`argumentBaseBranch`), a plan's
+// `**Base branch:**` value (`planBaseBranch`), the configured `delivery.baseBranch`, the derived
+// default. Both the argument and the plan value are always `origin/<branch>`; when both are present
+// and differ, the call fails `INVALID_INPUT` naming both before any `git` call. `source` names which
+// of argument, plan, configuration or the derived default supplied the value.
 async function baseBranchResolve(input, deps) {
-  requireInput(input, ['cwd', 'configured', 'planBaseBranch']);
+  requireInput(input, ['cwd', 'configured', 'planBaseBranch', 'argumentBaseBranch']);
   const cwd = requireCwd(input, deps.fs);
   const configured = input.configured ?? null;
   if (configured !== null) requireString(configured, 'configured');
-  const planBaseBranch = input.planBaseBranch ?? null;
-  const runner = deps.runner;
-  if (planBaseBranch !== null) {
-    requireString(planBaseBranch, 'planBaseBranch');
-    if (!baseBranchValueValid(planBaseBranch)) {
-      fail('INVALID_INPUT', 'planBaseBranch must be origin/<branch>', { field: 'planBaseBranch' });
-    }
+  const planBaseBranch = requireBaseBranchValue(input, 'planBaseBranch');
+  const argumentBaseBranch = requireBaseBranchValue(input, 'argumentBaseBranch');
+  if (
+    argumentBaseBranch !== null &&
+    planBaseBranch !== null &&
+    argumentBaseBranch !== planBaseBranch
+  ) {
+    fail(
+      'INVALID_INPUT',
+      `argumentBaseBranch ${argumentBaseBranch} differs from planBaseBranch ${planBaseBranch}`,
+      { field: 'argumentBaseBranch', argument: argumentBaseBranch, plan: planBaseBranch },
+    );
   }
+  const runner = deps.runner;
   const remotes = await remoteNames(runner, cwd);
-  const selected = planBaseBranch ?? configured;
+  const selected = argumentBaseBranch ?? planBaseBranch ?? configured;
   const derived = selected === null;
-  const source = planBaseBranch !== null ? 'plan' : derived ? 'derived' : 'configuration';
+  const source =
+    argumentBaseBranch !== null
+      ? 'argument'
+      : planBaseBranch !== null
+        ? 'plan'
+        : derived
+          ? 'derived'
+          : 'configuration';
   return { ...(await resolveBaseValue(runner, cwd, remotes, selected, derived)), source };
+}
+
+// An optional `origin/<branch>` input: null when absent, otherwise validated with the shared
+// plan-header rule.
+function requireBaseBranchValue(input, field) {
+  const value = input[field] ?? null;
+  if (value === null) return null;
+  requireString(value, field);
+  if (!baseBranchValueValid(value)) {
+    fail('INVALID_INPUT', `${field} must be origin/<branch>`, { field });
+  }
+  return value;
 }
 
 async function resolveBaseValue(runner, cwd, remotes, selected, derived) {

@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -216,6 +217,21 @@ function failingSubcommand(subcommand, result) {
   return markedRunner((name) => (name === subcommand ? result : undefined));
 }
 
+// Git refuses every path beyond a symlinked runtime directory, so the combined ignore check fails
+// and the reason follows from the directory's own path.
+function symlinkedRuntime(t, ignore) {
+  const fixture = repository(t);
+  const moved = join(fixture.root, 'moved');
+  renameSync(join(fixture.root, '.effective-flow'), moved);
+  symlinkSync(moved, join(fixture.root, '.effective-flow'));
+  writeFileSync(join(fixture.root, '.gitignore'), ignore);
+  return {
+    input: inventoryInput(fixture),
+    deps: { runner: markedRunner() },
+    paths: [fixture.root, moved],
+  };
+}
+
 // Each case returns the inventory input, its dependencies, and the fixture paths it used.
 const ROOT_CASES = [
   {
@@ -374,6 +390,44 @@ const ROOT_CASES = [
       };
     },
   },
+  {
+    label: 'a runtime directory that is not ignored although its pilot namespace is',
+    reason: 'not-ignored',
+    arrange: (t) => {
+      const fixture = repository(t);
+      writeFileSync(join(fixture.root, '.gitignore'), '.effective-flow/model-tiering-pilot\n');
+      return {
+        input: inventoryInput(fixture),
+        deps: { runner: markedRunner() },
+        paths: [fixture.root],
+      };
+    },
+  },
+  {
+    label: 'a symlinked runtime directory that the directory rule does not ignore',
+    reason: 'not-ignored',
+    arrange: (t) => symlinkedRuntime(t, '.effective-flow/\n'),
+  },
+  {
+    label: 'an ignored symlinked runtime directory',
+    reason: 'git-failed',
+    subcommand: 'check-ignore',
+    arrange: (t) => symlinkedRuntime(t, '.effective-flow\n'),
+  },
+  {
+    label: 'a bare repository',
+    reason: 'git-failed',
+    subcommand: 'rev-parse',
+    arrange: (t) => {
+      const fixture = repository(t);
+      git(fixture.root, 'config', 'core.bare', 'true');
+      return {
+        input: inventoryInput(fixture),
+        deps: { runner: markedRunner() },
+        paths: [fixture.root],
+      };
+    },
+  },
 ];
 
 async function rootRejection(input, deps) {
@@ -490,4 +544,162 @@ test('error details outside the closed shape are rejected at construction', () =
     'details' in errorEnvelope('inventory', new PilotMeasurementError('LOCKED')).error,
     false,
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Combined Git questions of the repository guard
+
+const PROBES = ['.effective-flow', '.effective-flow/model-tiering-pilot'];
+const REV_PARSE = ['rev-parse', '--show-toplevel', '--path-format=absolute', '--git-common-dir'];
+const COMBINED_IGNORE = ['check-ignore', '--no-index', '--', ...PROBES];
+const PASS = [REV_PARSE, ['ls-files', '--', '.effective-flow/'], COMBINED_IGNORE];
+const SEPARATE_IGNORE = PROBES.map((probe) => ['check-ignore', '--no-index', '-q', '--', probe]);
+const isCall = (expected) => (args) => args.join(' ') === expected.join(' ');
+
+// Records the Git arguments; `override` may answer a call, undefined leaves it to Git.
+function recordingRunner(override = () => undefined) {
+  const calls = [];
+  return {
+    calls,
+    runner: async (call) => {
+      const args = call.args.slice(2);
+      calls.push(args);
+      return override(args) ?? runner(call);
+    },
+  };
+}
+
+// Invariant: one pass of the repository guard costs three Git processes, and every mutation keeps
+// its own fresh pass.
+test('a repository guard pass starts the fixed number of Git processes', async (t) => {
+  const fixture = repository(t);
+  const read = recordingRunner();
+  await executeOperation('inventory', inventoryInput(fixture), { runner: read.runner });
+  assert.deepEqual(read.calls, PASS);
+
+  const write = recordingRunner();
+  await executeOperation('begin-baseline', baselineInput(fixture), { runner: write.runner });
+  const passes = write.calls.filter(isCall(REV_PARSE)).length;
+  assert.ok(passes > 1);
+  assert.deepEqual(write.calls, Array.from({ length: passes }, () => PASS).flat());
+});
+
+// Invariant: a combined call that fails never becomes a pass, although every separate call would
+// succeed. Only a failed ignore check asks again, to choose the reason.
+test('a combined call that fails once refuses although separate calls would pass', async (t) => {
+  const fixture = repository(t);
+  const unavailable = { reason: 'git-unavailable' };
+  for (const [result, failed, asksAgain] of [
+    [{ error: new Error('spawn failed'), status: 0, stdout: '' }, unavailable, false],
+    [{ status: null, stdout: '', timedOut: true }, 'git-failed', false],
+    [{ stdout: '' }, 'git-failed', false],
+    [{ status: 128, stdout: '', stderr: 'fatal: injected' }, 'git-failed', true],
+  ]) {
+    for (const combined of [REV_PARSE, COMBINED_IGNORE]) {
+      let fired = 0;
+      const recorded = recordingRunner((args) =>
+        isCall(combined)(args) && ++fired === 1 ? result : undefined,
+      );
+      const envelope = await rootRejection(inventoryInput(fixture), { runner: recorded.runner });
+      assert.deepEqual(
+        envelope.error.details,
+        failed === 'git-failed' ? { reason: failed, subcommand: combined[0] } : failed,
+      );
+      assert.equal(fired, 1);
+      const expected = combined === REV_PARSE ? [REV_PARSE] : PASS;
+      const again = asksAgain && combined === COMBINED_IGNORE ? SEPARATE_IGNORE : [];
+      assert.deepEqual(recorded.calls, [...expected, ...again]);
+    }
+  }
+
+  const thrown = new Error('runner rejected');
+  const rejecting = recordingRunner((args) => {
+    if (isCall(COMBINED_IGNORE)(args)) throw thrown;
+  });
+  await assert.rejects(
+    executeOperation('inventory', inventoryInput(fixture), { runner: rejecting.runner }),
+    (error) => error === thrown,
+  );
+  assert.deepEqual(rejecting.calls, PASS);
+});
+
+// Invariant: exit 1 and a missing line refuse as `not-ignored`, and unattributable output of a
+// successful call is decided by the separate calls alone, in both directions.
+test('partial ignore answers refuse and unattributable output asks separately', async (t) => {
+  const fixture = repository(t);
+  const answering = (combined, result) => {
+    const seen = { fired: 0 };
+    const recorded = recordingRunner((args) => {
+      if (!isCall(combined)(args)) return undefined;
+      seen.fired += 1;
+      return result;
+    });
+    return Object.assign(seen, recorded);
+  };
+  for (const result of [
+    { status: 1, stdout: '' },
+    { status: 0, stdout: `${PROBES[0]}\n` },
+    { status: 0, stdout: `${PROBES[1]}\n` },
+  ]) {
+    const recorded = answering(COMBINED_IGNORE, result);
+    const envelope = await rootRejection(inventoryInput(fixture), { runner: recorded.runner });
+    assert.deepEqual(envelope.error.details, { reason: 'not-ignored' });
+    assert.equal(recorded.fired, 1);
+    assert.deepEqual(recorded.calls, PASS);
+  }
+
+  const unignored = repository(t);
+  writeFileSync(join(unignored.root, '.gitignore'), '');
+  const nested = { ...fixture, root: join(fixture.root, 'nested') };
+  mkdirSync(nested.root);
+  for (const stdout of ['', 'other\n']) {
+    const result = { status: 0, stdout };
+    const passes = answering(COMBINED_IGNORE, result);
+    await executeOperation('inventory', inventoryInput(fixture), { runner: passes.runner });
+    assert.deepEqual(passes.calls, [...PASS, ...SEPARATE_IGNORE]);
+    const refuses = answering(COMBINED_IGNORE, result);
+    const envelope = await rootRejection(inventoryInput(unignored), { runner: refuses.runner });
+    assert.deepEqual(envelope.error.details, { reason: 'not-ignored' });
+
+    const identity = answering(REV_PARSE, result);
+    await executeOperation('inventory', inventoryInput(fixture), { runner: identity.runner });
+    assert.deepEqual(identity.calls, [
+      REV_PARSE,
+      ['rev-parse', '--show-toplevel'],
+      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+      ...PASS.slice(1),
+    ]);
+    const mismatch = answering(REV_PARSE, result);
+    const refused = await rootRejection(inventoryInput(nested), { runner: mismatch.runner });
+    assert.deepEqual(refused.error.details, { reason: 'toplevel-mismatch' });
+    assert.deepEqual(
+      [passes, refuses, identity, mismatch].map(({ fired }) => fired),
+      [1, 1, 1, 1],
+    );
+  }
+});
+
+// Invariant: no verdict is reused: ignore rules removed after the first mutation of an operation
+// refuse the next one.
+test('ignore rules changed between two mutations refuse the second one', async (t) => {
+  const fixture = repository(t);
+  const runtime = join(fixture.root, '.effective-flow');
+  let changed = 0;
+  const recorded = recordingRunner(() => {
+    if (changed === 0 && readdirSync(runtime).length > 1) {
+      changed += 1;
+      writeFileSync(join(fixture.root, '.gitignore'), '');
+    }
+    return undefined;
+  });
+  await assert.rejects(
+    executeOperation('begin-baseline', baselineInput(fixture), { runner: recorded.runner }),
+    (error) => {
+      assert.equal(error.code, 'UNSAFE_RUNTIME_ROOT');
+      assert.deepEqual(error.details, { reason: 'not-ignored' });
+      return true;
+    },
+  );
+  assert.equal(changed, 1);
+  assert.equal(readdirSync(runtime).includes('model-tiering-pilot'), false);
 });

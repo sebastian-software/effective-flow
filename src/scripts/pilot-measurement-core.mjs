@@ -32,6 +32,7 @@ import {
   canonicalizeJson,
   protocolProjection,
 } from './pilot-measurement-protocol.mjs';
+import { splitRevParseOutput, unignoredProbes } from './runtime-state-guard.mjs';
 
 export const PILOT_MEASUREMENT_OPERATIONS = Object.freeze([
   'protocol',
@@ -562,17 +563,49 @@ function unsafeRoot(reason, cause) {
   fail('UNSAFE_RUNTIME_ROOT', { details: ROOT_DETAILS[reason], cause });
 }
 
-// A rejecting runner stays uncaught here; `statusReasons` maps a non-allowed exit status to a
-// caller-named reason. The status is only compared, never reported.
-async function gitCall(runner, cwd, args, allowed = [0], statusReasons = {}) {
+// A rejecting runner stays uncaught here.
+async function gitResult(runner, cwd, args) {
   if (typeof runner !== 'function') unsafeRoot('git-unavailable');
   const result = await runner({ executable: 'git', args: ['-C', cwd, ...args], cwd });
   if (result?.error) unsafeRoot('git-unavailable');
+  return result;
+}
+
+// `statusReasons` maps a non-allowed exit status to a caller-named reason. The status is only
+// compared, never reported.
+async function gitCall(runner, cwd, args, allowed = [0], statusReasons = {}) {
+  const result = await gitResult(runner, cwd, args);
   if (!allowed.includes(result?.status)) {
     if (Object.hasOwn(statusReasons, result?.status)) unsafeRoot(statusReasons[result.status]);
     fail('UNSAFE_RUNTIME_ROOT', { details: GIT_FAILED_DETAILS[args[0]] });
   }
   return asText(result.stdout).trim();
+}
+
+// Proves the runtime directory and the pilot namespace ignored with one `check-ignore`. Exit 1 means
+// that neither is, and a result without an exit status refuses at once. Any other failure asks for
+// each path separately only to choose the reason, because a symlinked runtime directory fails the
+// combined call although its own path is simply not ignored; it refuses even if both then pass.
+// The separate calls decide only after unattributable output of a successful call.
+async function requireIgnored(deps, root) {
+  const probes = ['.effective-flow', '.effective-flow/model-tiering-pilot'];
+  const combined = ['check-ignore', '--no-index', '--', ...probes];
+  const result = await gitResult(deps.runner, root, combined);
+  if (result?.status === 1) unsafeRoot('not-ignored');
+  const gitFailed = { details: GIT_FAILED_DETAILS['check-ignore'] };
+  if (!Number.isInteger(result?.status)) fail('UNSAFE_RUNTIME_ROOT', gitFailed);
+  const unignored = result.status === 0 ? unignoredProbes(asText(result.stdout), probes) : null;
+  if (unignored !== null) {
+    if (unignored.length !== 0) unsafeRoot('not-ignored');
+    return;
+  }
+  for (const target of probes) {
+    // `check-ignore -q` exits 1 for a path that is not ignored; any other failure is `git-failed`.
+    await gitCall(deps.runner, root, ['check-ignore', '--no-index', '-q', '--', target], [0], {
+      1: 'not-ignored',
+    });
+  }
+  if (result.status !== 0) fail('UNSAFE_RUNTIME_ROOT', gitFailed);
 }
 
 async function repositoryGuard(input, deps, { mutation = false } = {}) {
@@ -584,13 +617,18 @@ async function repositoryGuard(input, deps, { mutation = false } = {}) {
   try {
     root = await realpath(input.runtimeStateRoot);
     if (!(await stat(root)).isDirectory()) unsafeRoot('not-directory');
-    const top = await realpath(await gitCall(deps.runner, root, ['rev-parse', '--show-toplevel']));
+    const commonDirectory = ['--path-format=absolute', '--git-common-dir'];
+    const values = splitRevParseOutput(
+      await gitCall(deps.runner, root, ['rev-parse', '--show-toplevel', ...commonDirectory]),
+      2,
+    );
+    const top = await realpath(
+      values ? values[0] : await gitCall(deps.runner, root, ['rev-parse', '--show-toplevel']),
+    );
     if (top !== root) unsafeRoot('toplevel-mismatch');
-    const common = await gitCall(deps.runner, root, [
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ]);
+    const common = values
+      ? values[1]
+      : await gitCall(deps.runner, root, ['rev-parse', ...commonDirectory]);
     identity = await realpath(common);
     if (identity !== (await realpath(input.repositoryIdentity))) unsafeRoot('identity-mismatch');
   } catch (error) {
@@ -599,12 +637,7 @@ async function repositoryGuard(input, deps, { mutation = false } = {}) {
   }
   const tracked = await gitCall(deps.runner, root, ['ls-files', '--', '.effective-flow/']);
   if (tracked !== '') unsafeRoot('tracked-runtime-state');
-  for (const target of ['.effective-flow', '.effective-flow/model-tiering-pilot']) {
-    // `check-ignore -q` exits 1 for a path that is not ignored; any other failure is `git-failed`.
-    await gitCall(deps.runner, root, ['check-ignore', '--no-index', '-q', '--', target], [0], {
-      1: 'not-ignored',
-    });
-  }
+  await requireIgnored(deps, root);
   if (mutation) {
     const memory = await readJson(path.join(root, '.effective-flow', 'memory.json'), {
       maximum: 1024 * 1024,

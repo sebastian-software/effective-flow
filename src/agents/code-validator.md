@@ -163,7 +163,7 @@ Return, in project-routing order:
 - each `not executed (capacity)` check with its `Capacity refusal:` line, and the current
   `Capacity wait:` line;
 - each `not executed (time)` check with its cause, and each full suite's admission wait and run
-  time;
+  time, and any other command's admission wait when known;
 - one honest overall result and the evidence gaps that remain.
 
 ```include

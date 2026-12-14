@@ -72,8 +72,9 @@ from a requested timeout or an estimate.
 This section covers tests, builds and other work that the thread or its native sub-agents start
 during a run. Launched T3 threads keep `t3_thread_wait`, and PR waits keep the rules in "When a run
 needs its own thread"; `Monitor` and background waits are not PR waits, with one exception: where
-the host rejects `watch_pull_request`, the owning thread's bounded `pr-wake-wait` background wake is
-the one sanctioned PR wake ([ADR](../adr/t3-background-pr-wake.md)).
+the host rejects `watch_pull_request`, or a `merge-gate` wait takes the no-wake switch because only
+non-required checks or bots are pending, the owning thread's bounded `pr-wake-wait` background wake
+is the one sanctioned PR wake ([ADR](../adr/t3-background-pr-wake.md)).
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -95,7 +96,7 @@ as a wait it may not start:
   task ID in `taskIds`, ends its turn and resumes on the task's completion notification. Only work
   that ends on its own is registered, never a dev server or a watcher. The helper's bounded
   `pr-wake-wait` command is such work and the only PR wait registered this way, by the owning thread
-  only. A wait that is no longer
+  only, after a rejected watch or for a wait that took the no-wake switch. A wait that is no longer
   needed is cleared by passing the same `taskIds` with `waiting: false`; the call does not stop the
   task, which is stopped separately.
 
@@ -122,8 +123,8 @@ When the native wait is unavailable, report the blocker instead of improvising o
 
 ## Waiting for a job that is not required
 
-That a passing measurement job that is not required never wakes a watching session, and the
-hand-back for such a wait, are stated in the T3 section of
+That a passing measurement job that is not required is not guaranteed to wake a watching session,
+and the hand-back for such a wait, are stated in the T3 section of
 [`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md); this section covers only the
 setup that is specific to this repository.
 

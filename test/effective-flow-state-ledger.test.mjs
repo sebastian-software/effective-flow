@@ -43,6 +43,7 @@ import {
   LEDGER_ENDPOINT_KEYS,
   LEDGER_IMMUTABLE_KEYS,
   LEDGER_KEYS,
+  LEDGER_OPTIONAL_KEYS,
   groupPlanProblem,
   ledgerCompletion,
   ledgerPaths,
@@ -111,6 +112,8 @@ test('the ledger operations have closed key sets without descriptor input', () =
       'visibility',
       'language',
       'completion',
+      'baseArgument',
+      'baseRef',
     ],
   );
   assert.deepEqual(
@@ -687,11 +690,13 @@ test('ledger schema: exact keys at every level and no content, credential or ses
 // ---------------------------------------------------------------------------------------------
 // Completion path (#914)
 
-// Invariant (#914, ledger completion): `completion` is the single optional top-level key, the enum
+// Invariant (#914, ledger completion; #986, base argument): the optional top-level keys are exactly
+// `completion`, `baseArgument` and `baseRef`, in that written order; `completion` is the enum
 // `pr | local-merge`, written verbatim after `commits` only when `ledger init` received it, with
 // schema version 1 kept; a ledger without it counts as `pr`, every reader exposes the effective
 // value, and an append keeps it.
 test('ledger completion: written only when given, a ledger without it counts as pr', async (t) => {
+  assert.deepEqual([...LEDGER_OPTIONAL_KEYS], ['completion', 'baseArgument', 'baseRef']);
   assert.deepEqual([...LEDGER_COMPLETIONS], ['pr', 'local-merge']);
   assert.ok(LEDGER_IMMUTABLE_KEYS.includes('completion'));
   const local = await delivery(t);
@@ -745,6 +750,128 @@ test('ledger completion: an invalid value is refused, the key is bounded and imm
   assert.equal(sameImmutablePart(ledger, { ...ledger, completion: 'local-merge' }), false);
   assert.equal(sameImmutablePart(ledger, without), false);
   assert.equal(sameImmutablePart(without, { ...without }), true);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Base argument (#986)
+
+// Invariant (#986): `baseArgument` and `baseRef` are optional top-level keys written together after
+// `commits` (and after `completion`) verbatim, schema version 1 kept; an append keeps them, they
+// are part of the immutable part, and a ledger without them stays byte-for-byte as before.
+test('ledger base argument: the pair is written together, kept by an append and immutable', async (t) => {
+  const pair = { baseArgument: 'origin/main', baseRef: 'origin/main' };
+  const alone = await delivery(t);
+  expectOk(await call('ledger init', initInput(alone, pair)));
+  const ledger = readLedgerFile(alone);
+  assert.deepEqual(Object.keys(ledger), [...LEDGER_KEYS, 'baseArgument', 'baseRef']);
+  assert.equal(ledger.schemaVersion, 1);
+  assert.deepEqual([ledger.baseArgument, ledger.baseRef], ['origin/main', 'origin/main']);
+  assert.equal(ledgerCompletion(ledger), 'pr', 'the pair does not imply a completion');
+  expectOk(await append(alone, commitGroup(alone, ['a.txt'])));
+  const appended = readLedgerFile(alone);
+  assert.deepEqual([appended.baseArgument, appended.baseRef], ['origin/main', 'origin/main']);
+
+  const both = await delivery(t);
+  expectOk(await call('ledger init', initInput(both, { completion: 'local-merge', ...pair })));
+  assert.deepEqual(Object.keys(readLedgerFile(both)), [
+    ...LEDGER_KEYS,
+    'completion',
+    'baseArgument',
+    'baseRef',
+  ]);
+
+  const old = await delivery(t);
+  expectOk(await call('ledger init', initInput(old)));
+  const plain = readLedgerFile(old);
+  assert.deepEqual(Object.keys(plain), [...LEDGER_KEYS], 'no key without the input');
+  const binding = {
+    recordId: ledger.recordId,
+    creationOid: ledger.creationOid,
+    worktreePath: ledger.worktreePath,
+    branch: ledger.branch,
+    receiptDigest: ledger.receiptDigest,
+  };
+  assert.equal(ledgerProblem(ledger, binding), null);
+  assert.equal(sameImmutablePart(ledger, { ...ledger, baseRef: 'origin/develop' }), false);
+  assert.equal(sameImmutablePart(ledger, { ...ledger, baseArgument: 'origin/develop' }), false);
+  const { baseArgument: _a, baseRef: _r, ...without } = ledger;
+  assert.equal(sameImmutablePart(ledger, without), false);
+  assert.equal(
+    worstCaseLedgerBytes(ledger) - worstCaseLedgerBytes(without),
+    Buffer.byteLength(',"baseArgument":"origin/main","baseRef":"origin/main"'),
+    'the pair counts in the size bound',
+  );
+});
+
+// Invariant (#986): the two keys come together or not at all, `baseArgument` is an `origin/<branch>`
+// value and `baseRef` is exactly `origin/<base.branch>` and equal to `baseArgument` (an argument
+// resolves only on the fetch arm, whose ref is the argument itself); `ledger init` refuses every
+// other shape as INVALID_INPUT and writes nothing.
+test('ledger base argument: one key without the other and invalid values are refused', async (t) => {
+  const fixture = await delivery(t);
+  const refused = [
+    { baseArgument: 'origin/main' },
+    { baseRef: 'origin/main' },
+    { baseArgument: 'origin/main', baseRef: 'origin/develop' },
+    { baseArgument: 'origin/main', baseRef: 'main' },
+    { baseArgument: 'origin/main', baseRef: 'upstream/main' },
+    { baseArgument: 'origin/main', baseRef: null },
+    { baseArgument: 'main', baseRef: 'origin/main' },
+    { baseArgument: 'origin/', baseRef: 'origin/main' },
+    { baseArgument: 'origin/a..b', baseRef: 'origin/main' },
+    { baseArgument: 'origin/HEAD', baseRef: 'origin/main' },
+    { baseArgument: null, baseRef: 'origin/main' },
+    { baseArgument: 7, baseRef: 'origin/main' },
+    { baseArgument: 'origin/develop', baseRef: 'origin/main' },
+  ];
+  for (const pair of refused) {
+    expectError(await call('ledger init', initInput(fixture, pair)), 'INVALID_INPUT');
+  }
+  assert.equal(existsSync(ledgerFile(fixture)), false, 'nothing is written');
+  // The consistent pair: the argument, its identical resolved ref, and `base.branch` that ref names.
+  expectOk(
+    await call(
+      'ledger init',
+      initInput(fixture, { baseArgument: 'origin/main', baseRef: 'origin/main' }),
+    ),
+  );
+});
+
+// Invariant (#986): a ledger file that carries one key alone, a malformed argument or a `baseRef`
+// that is not `origin/<base.branch>` or differs from `baseArgument` is not a valid ledger
+// (`base-argument`, `base-ref`), and ledgers without the keys stay valid.
+test('ledger base argument: a ledger file with a lone, invalid or inconsistent pair has a named problem', async (t) => {
+  const fixture = await delivery(t);
+  expectOk(
+    await call(
+      'ledger init',
+      initInput(fixture, { baseArgument: 'origin/main', baseRef: 'origin/main' }),
+    ),
+  );
+  const ledger = readLedgerFile(fixture);
+  const binding = {
+    recordId: ledger.recordId,
+    creationOid: ledger.creationOid,
+    worktreePath: ledger.worktreePath,
+    branch: ledger.branch,
+    receiptDigest: ledger.receiptDigest,
+  };
+  const { baseArgument: argument, baseRef: ref, ...without } = ledger;
+  assert.equal(ledgerProblem(ledger, binding), null);
+  assert.equal(ledgerProblem(without, binding), null);
+  assert.equal(ledgerProblem({ ...without, baseArgument: argument }, binding), 'base-ref');
+  assert.equal(ledgerProblem({ ...without, baseRef: ref }, binding), 'base-argument');
+  assert.equal(ledgerProblem({ ...ledger, baseArgument: 'main' }, binding), 'base-argument');
+  assert.equal(ledgerProblem({ ...ledger, baseArgument: 7 }, binding), 'base-argument');
+  assert.equal(ledgerProblem({ ...ledger, baseRef: 'origin/develop' }, binding), 'base-ref');
+  assert.equal(ledgerProblem({ ...ledger, baseRef: 'main' }, binding), 'base-ref');
+  assert.equal(ledgerProblem({ ...ledger, baseRef: 'origin/HEAD' }, binding), 'base-ref');
+  assert.equal(
+    ledgerProblem({ ...ledger, baseArgument: 'origin/develop' }, binding),
+    'base-ref',
+    'a resolved ref that differs from the argument is a caller error',
+  );
+  assert.equal(ledgerProblem({ ...ledger, extra: 'x' }, binding), 'keys');
 });
 
 // ---------------------------------------------------------------------------------------------

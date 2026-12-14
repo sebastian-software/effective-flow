@@ -296,7 +296,8 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    outcome from that build.
 
 Delete the message file and its snapshot once `{{SKILL:iterate}}` has returned for good (after any
-resume or line request below), or in the run's final cleanup after a sender stop.
+resume or line request below) and `check-return` has run on that return, or in the run's final
+cleanup after a sender stop.
 
 **Deferred gate legs.** Under an `eligible` verdict, step 4's handoff lines above the invocation
 line also carry this run's `Host:` line and `Deferred gate: eligible`, in its acceptance form
@@ -418,6 +419,27 @@ delegated-scope-return
 when: the return of a delegation that carried `Authorized scope:` is being read for its `Returned commits:` and `Scope expansion:` lines, or a line request is being sent
 ```
 
+**Every return is checked with `check-return` first.** Every return of every round – dispatched
+or inline, each deferred-gate leg, a `BLOCKED-USER` return, and a return still keyword-less after
+its resume, passed as `ABORT` – goes through
+`node <skill-root>/scripts/delegation-envelope.mjs check-return` after any resume and line request,
+before the capacity-wait branch below, before `record` and before any outcome is received. Its one
+JSON object on standard input carries the `cwd`, path and digest `validate` used; the `keyword`
+(`DONE`, `ABORT` or `BLOCKED-USER`, with `blockedId`); `outcomes`, identifier → stated value or
+values, merged from the final return and the line-request answer's gap-fillers, every word the
+receiver reads as a non-assessment mapped to `unassessed`; `returned`, the same
+`[{identifier, shas}]` `record` gets; `deferredCommands`, whether the final return carries
+`Deferred commands:`; `threadChanges`; and the full `before` and `after` heads. `after` is the
+fresh `pr-status-read` of `merge-gate-repair-checkpoints` step 3. For a relayed `BLOCKED-USER`,
+parse any `Returned commits:` or `Deferred commands:` line its final return carries, without a line
+request, and take one fresh head read; if it fails, pass `after` equal to `before` and report the
+head as unread. `threadChanges` is `[]` unless the dispatch carried `Run state: relayed`: then take
+one `review-threads-read` right before dispatch and one after the return, and list each delegated
+thread ID that is newly resolved, carries a new `<!-- effective-flow-iterate -->` reply, is newly
+`recorded` in hidden mode, or holds a comment ID absent before unless its author login is present
+and differs from the `viewer-read` login; without that login every new comment counts. A failed
+thread read stops the run with its error code, like a helper error.
+
 **`ABORT: waiting for capacity` is read before every other `ABORT`:** the round's local commits
 and checkout stay as they are, nothing is pushed, resolved or merged, and this run ends waiting for
 capacity per `capacity-refusal-retry`, relaying the round's `Capacity resume:` line as the re-entry:
@@ -444,6 +466,17 @@ same question id to its caller per "Answers and returns" in `merge-gate-delegate
 item its evidence lists by durable key, never by per-message identifier, with its proposed outcome,
 which the wisdom file records. Under `Relayed answer: none` it returns nothing and ends the run at
 that delegation site with its report.
+
+**The `check-return` verdict decides first.** `approval-missing` – a relayed round returned a
+commit, a stated outcome or `Deferred commands:`, or changed a delegated thread, without a consumed
+approval – ends the round unsuccessfully. `record` still runs, with every outcome `unassessed` and
+the minted identifiers' `Returned commits:` entries left out, so those commits come back foreign,
+are post-checked, and no reviewer or CI attempt is counted; a stop `record` reports beside it is
+reported too. The run then stops with stop reason `approval-missing` and returns
+`ABORT: approval-missing`, also over a `BLOCKED-USER` return and under `Relayed answer: none`; it
+merges nothing, reverts nothing and reports per `merge-gate-delegated-run`. `unattributed-movement` continues as today with one report line, and
+`ok` changes nothing. `ok: false` from `check-return` stops the run with its error code and merges
+nothing.
 
 **A return with neither `DONE` nor `ABORT` gets exactly one resume, and never Retry 1–3.** At both
 delegation sites – the Phase 2 step 3 CI repair and the Phase 3 step 5 bot round – a keyword-less

@@ -1,6 +1,6 @@
 # Speed up the unit-test suite without removing tests
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Refactoring (`effective-flow refactor`)
 

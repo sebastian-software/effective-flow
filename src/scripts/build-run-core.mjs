@@ -22,6 +22,7 @@ import {
   parseValidationJSON,
   safeValidationRead,
 } from './protected-validation-core.mjs';
+import { splitRevParseOutput, unignoredProbes } from './runtime-state-guard.mjs';
 import {
   REUSE_BRANCH_SOURCES,
   ReuseFactsError,
@@ -283,14 +284,53 @@ async function git(deps, cwd, args, allowed = [0], binary = false) {
   // Return the runner's buffer as is; copy only other byte shapes, such as a Uint8Array.
   return Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(result.stdout);
 }
+// `--path-format` applies to the questions after it, so a question that carries it comes after the
+// path questions that do not.
+const TOPLEVEL = ['--show-toplevel'];
+const IS_BARE = ['--is-bare-repository'];
+const COMMON_DIRECTORY = ['--path-format=absolute', '--git-common-dir'];
+const HEAD_COMMIT = ['HEAD'];
+// Asks all questions in one `rev-parse` and returns a reader for one answer. A failed call refuses
+// here; only output that does not match the questions makes the reader ask the one it needs alone.
+async function revisions(deps, root, questions) {
+  const output = await git(deps, root, ['rev-parse', ...questions.flat()]);
+  const values = splitRevParseOutput(output, questions.length);
+  return async (question) =>
+    values ? values[questions.indexOf(question)] : git(deps, root, ['rev-parse', ...question]);
+}
+// Proves the fixed runtime paths and the mutation target ignored with one `check-ignore`. A target
+// outside the state directory is never passed to Git, which would fail the whole call; its refusal
+// follows the verdict on the fixed paths. A failed call refuses; only unattributable output of a
+// successful call asks for each path separately.
+async function requireIgnored(deps, root, target) {
+  const runtime = path.join(root, '.effective-flow');
+  const fixed = ['.effective-flow/config.json', '.effective-flow/build-runs'];
+  let contained;
+  try {
+    contained = inside(runtime, absolute(target));
+  } catch {
+    contained = false;
+  }
+  const probes = contained ? [...fixed, path.relative(root, target)] : fixed;
+  const output = await git(deps, root, ['check-ignore', '--no-index', '--', ...probes]);
+  const unignored = unignoredProbes(output, probes);
+  const separately = (probe) => git(deps, root, ['check-ignore', '--no-index', '-q', '--', probe]);
+  if (unignored === null) for (const probe of fixed) await separately(probe);
+  else if (unignored.length !== 0)
+    fail('REPOSITORY_MISMATCH', 'Git identity or evidence check failed');
+  if (target === undefined) return;
+  absolute(target);
+  if (!inside(runtime, target))
+    fail('UNSAFE_PATH', 'runtime mutation escapes verified state directory');
+  if (unignored === null) await separately(path.relative(root, target));
+}
 async function runtimeGuard(input, deps, mutation, target) {
   const root = await safeDirectory(absolute(input.runtimeStateRoot));
   const identity = await safeDirectory(absolute(input.repositoryIdentity));
+  const answer = await revisions(deps, root, [TOPLEVEL, IS_BARE, COMMON_DIRECTORY]);
   if (
-    (await realpath(await git(deps, root, ['rev-parse', '--show-toplevel']))) !== root ||
-    (await realpath(
-      await git(deps, root, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
-    )) !== identity
+    (await realpath(await answer(TOPLEVEL))) !== root ||
+    (await realpath(await answer(COMMON_DIRECTORY))) !== identity
   )
     fail('REPOSITORY_MISMATCH', 'runtime root does not match repository');
   const records = await worktrees(deps, root);
@@ -298,19 +338,12 @@ async function runtimeGuard(input, deps, mutation, target) {
     !records[0] ||
     (await realpath(records[0].root)) !== root ||
     records[0].bare ||
-    (await git(deps, root, ['rev-parse', '--is-bare-repository'])) !== 'false'
+    (await answer(IS_BARE)) !== 'false'
   )
     fail('UNSAFE_RUNTIME_ROOT', 'runtime state must belong to the usable main worktree');
   if ((await git(deps, root, ['ls-files', '--', '.effective-flow/'])) !== '')
     fail('UNSAFE_RUNTIME_ROOT', 'runtime state is tracked');
-  for (const target of ['.effective-flow/config.json', '.effective-flow/build-runs'])
-    await git(deps, root, ['check-ignore', '--no-index', '-q', '--', target]);
-  if (target !== undefined) {
-    absolute(target);
-    if (!inside(path.join(root, '.effective-flow'), target))
-      fail('UNSAFE_PATH', 'runtime mutation escapes verified state directory');
-    await git(deps, root, ['check-ignore', '--no-index', '-q', '--', path.relative(root, target)]);
-  }
+  await requireIgnored(deps, root, target);
   const runtime = path.join(root, '.effective-flow');
   await safeDirectory(runtime);
   if (mutation) {
@@ -360,15 +393,14 @@ async function executionGuard(request, deps, expectedHead) {
   executionShape(execution);
   const root = await safeDirectory(execution.executionRoot);
   const branch = await git(deps, root, ['branch', '--show-current']);
+  const answer = await revisions(deps, root, [TOPLEVEL, COMMON_DIRECTORY, HEAD_COMMIT]);
   if (
-    (await realpath(await git(deps, root, ['rev-parse', '--show-toplevel']))) !== root ||
-    (await realpath(
-      await git(deps, root, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
-    )) !== request.repositoryIdentity ||
+    (await realpath(await answer(TOPLEVEL))) !== root ||
+    (await realpath(await answer(COMMON_DIRECTORY))) !== request.repositoryIdentity ||
     branch !== (execution.branch ?? '')
   )
     fail('REPOSITORY_MISMATCH', 'execution checkout identity changed');
-  const head = await git(deps, root, ['rev-parse', 'HEAD']);
+  const head = await answer(HEAD_COMMIT);
   const registration = (await worktrees(deps, root)).find((item) => item.root === root);
   if (
     !registration ||
