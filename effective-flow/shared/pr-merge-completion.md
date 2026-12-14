@@ -45,7 +45,7 @@ unattended, and never substitutes for a linked issue's own auto-close. An offer 
 helper fallback association instead of a receipt, or on a `judged` verdict, is the same
 confirmation-only offer and authorizes nothing more.
 
-**Forgejo limitation:** `issue-close` rides the same probed `tea api … --method PATCH` transport as
-`issue-comment-update`, so a `tea` built without `--include` reports it `UNSUPPORTED_CAPABILITY`
+**Forgejo limitation:** `issue-close` rides the same probed `gt` API transport as
+`issue-comment-update`, so a `gt` whose probe misses it reports it `UNSUPPORTED_CAPABILITY`
 beside the other operations that depend on that transport. The offer is then unavailable for forge
 issues and nothing else degrades. On GitHub the capability is constant.

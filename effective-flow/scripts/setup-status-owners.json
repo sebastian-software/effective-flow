@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "1.92.0",
+  "version": "1.92.1",
   "exposedTools": [
     "capture",
     "concept",

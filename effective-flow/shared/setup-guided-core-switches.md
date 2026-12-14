@@ -87,10 +87,10 @@ on the Git forge, whichever option is chosen.
 Ask the user: **Where should issue work live: locally as a Markdown report, remotely as issues (GitHub/Forgejo), or in an external tool?**
 Before asking, score each option for this context: start its description with "n/10 – <short reason>; " before the original text (1–2 not recommended, 3–4 weak, 5–6 viable with trade-offs, 7–8 good fit, 9–10 clearly right; a 9–10 names its edge over the next-best option unless the two are tied; equal fit gets equal scores); keep the listed options in order, leave labels unchanged except for chat-language translation, and add neither a "(Recommended)" marker nor a translated equivalent.
 - Local -- tracker.mode = local (default) — Markdown report under .effective-flow/review/
-- Remote -- tracker.mode = remote — findings as issues, tool automatically from origin (gh/tea)
+- Remote -- tracker.mode = remote — findings as issues, tool automatically from origin (gh/gt)
 - External tool -- tracker.mode = external — issues live in the project-management tool named by tracker.externalTool
 
-For "Remote", ask for the tool override only if needed: the default `tracker.remoteToolOverride = auto` lets the shipped remote helper classify exact `github.com` origins and hosts that match a configured Forgejo `tea` login. Any other host returns `AMBIGUOUS_HOST` instead of guessing; then capture `github` or `forgejo` as free text. Otherwise leave `auto`.
+For "Remote", ask for the tool override only if needed: the default `tracker.remoteToolOverride = auto` lets the shipped remote helper classify exact `github.com` origins and hosts that match a configured Forgejo `gt` login. Any other host returns `AMBIGUOUS_HOST` instead of guessing; then capture `github` or `forgejo` as free text. Otherwise leave `auto`.
 
 For "External tool", ask the connection follow-ups and explain each before asking:
 

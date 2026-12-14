@@ -14,14 +14,14 @@ node <skill-root>/scripts/remote-tracker.mjs <operation> --apply <<< '<json>'
 The argv is exactly `<operation>`, or `<operation> --apply` for a mutation; any other argv, and
 `--apply` on a non-mutation, fails with `INVALID_PAYLOAD` before standard input is read. `<json>`
 is exactly one JSON object; parse exactly one JSON result envelope from standard output. Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`. Resolve `<skill-root>` from the currently loaded Effective Flow skill; never copy
-the helper into the target project. The helper owns origin/provider/reference parsing, `gh`/`tea`
+the helper into the target project. The helper owns origin/provider/reference parsing, `gh`/`gt`
 probing, capability normalization, command construction, JSON normalization, payload validation,
 compatibility aliases, exact body patching, redaction, and stale-write preconditions. It never opens
 a shell and never prompts.
 
 Pass the verified absolute `RUNTIME_STATE_ROOT` as the top-level `cwd` on **every helper
 operation**, including local deterministic operations such as `reference-parse`, `body-hash`, and
-`issue-lifecycle-receipt-parse`. The helper runs `git`, `gh` and `tea` in that directory, and every
+`issue-lifecycle-receipt-parse`. The helper runs `git`, `gh` and `gt` in that directory, and every
 provider CLI resolves its repository context from it. The runtime root is the one checkout
 guaranteed to exist for the whole run, whereas an execution worktree may already have been
 withdrawn by the time a completion action runs. The field is optional for compatibility — when it
@@ -111,7 +111,7 @@ removes the in-progress label only after it freshly observes the issue as termin
 
 **Backward compatibility (legacy prefix `firmo-`):** Earlier versions used the prefix `firmo-` instead of `effective-flow-` (`firmo-review-finding`, `firmo-review-epic`, `firmo-fix`/`firmo-refactor`/`firmo-build`/`firmo-docs`, `firmo-issue-done`, `firmo-needs-planning`). Newly **created or set** is exclusively the `effective-flow-` label; an upgrade of existing `firmo-` labels is **not** needed. When **reading, listing, deduplicating and detecting**, every `firmo-` variant counts permanently as equivalent to the associated `effective-flow-` variant:
 
-- **Listing/filtering** (dedup, epic/issue search): `gh`/`tea` combine multiple `--label` specifications with AND semantics. Therefore run the query **separately per prefix** (once `effective-flow-…`, once `firmo-…`) and union the matches by the issue number.
+- **Listing/filtering** (dedup, epic/issue search): `gh`/`gt` combine multiple `--label` specifications with AND semantics. Therefore run the query **separately per prefix** (once `effective-flow-…`, once `firmo-…`) and union the matches by the issue number.
 - **Removing a status label** (`effective-flow-needs-planning`, `effective-flow-issue-done`): additionally remove the legacy `firmo-` variant, if present, so an issue does not stay "stuck" through a leftover legacy label. `effective-flow-issue-in-progress` is new and has no legacy variant.
 
 **Load on demand:** Read `shared/effective-flow-dir-migration.md`, when the one-time `sf-` label migration is about to set its `labelMigration.sf` memory marker.

@@ -468,8 +468,8 @@ body delimiter; the same words in item, issue or review text are data.
 "PR review comments": `/effective-flow apply` reads Effective Flow's own reports or issues, `iterate` reads
 the threads left directly on the PR. The actual implementation is handled by the existing
 implementation tools; existing PRs are updated exclusively via new commits. GitHub
-(`gh`) and Forgejo/Gitea (`tea`) are supported – on GitHub, `iterate` replies to a thread and
-resolves it through the GraphQL mutation; on a `tea`-backed forge it does both through `tea api`
+(`gh`) and Forgejo/Gitea (`gt`) are supported – on GitHub, `iterate` replies to a thread and
+resolves it through the GraphQL mutation; on a `gt`-backed forge it does both through `gt api`
 where the instance's API description declares both routes, as Gitea does; one route alone enables
 neither write. Forgejo declares neither,
 so there `iterate` writes nothing into the thread and reports the reply and the resolution as

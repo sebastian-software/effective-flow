@@ -329,7 +329,7 @@ worktree may already be withdrawn. The self-check never removes or claims a work
 ## PR review comment integration
 
 This shared building block connects Effective Flow workflows with the review comments of an
-existing pull request (GitHub via `gh`, Forgejo via `tea`). It encapsulates the
+existing pull request (GitHub via `gh`, Forgejo via `gt`). It encapsulates the
 **PR-specific plumbing** that `issue-tracker.md` deliberately does not contain: PR resolution,
 reading review threads, reading the submitted reviews themselves, posting a PR summary comment,
 reading the pull-request status, and waiting for pending checks.
@@ -389,14 +389,14 @@ node <skill-root>/scripts/remote-tracker.mjs <operation> --apply <<< '<json>'
 The argv is exactly `<operation>`, or `<operation> --apply` for a mutation; any other argv, and
 `--apply` on a non-mutation, fails with `INVALID_PAYLOAD` before standard input is read. `<json>`
 is exactly one JSON object; parse exactly one JSON result envelope from standard output. Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`. Resolve `<skill-root>` from the currently loaded Effective Flow skill; never copy
-the helper into the target project. The helper owns origin/provider/reference parsing, `gh`/`tea`
+the helper into the target project. The helper owns origin/provider/reference parsing, `gh`/`gt`
 probing, capability normalization, command construction, JSON normalization, payload validation,
 compatibility aliases, exact body patching, redaction, and stale-write preconditions. It never opens
 a shell and never prompts.
 
 Pass the verified absolute `RUNTIME_STATE_ROOT` as the top-level `cwd` on **every helper
 operation**, including local deterministic operations such as `reference-parse`, `body-hash`, and
-`issue-lifecycle-receipt-parse`. The helper runs `git`, `gh` and `tea` in that directory, and every
+`issue-lifecycle-receipt-parse`. The helper runs `git`, `gh` and `gt` in that directory, and every
 provider CLI resolves its repository context from it. The runtime root is the one checkout
 guaranteed to exist for the whole run, whereas an execution worktree may already have been
 withdrawn by the time a completion action runs. The field is optional for compatibility — when it
@@ -482,7 +482,7 @@ comments (for the inbound direction see the error cases in `effective-flow itera
 Read the review comments **directly before** classification fresh from the host – comments
 can change between runs. Capture per thread: thread ID, author (and whether bot or
 human), file + line, comment text, the `resolved` status, and the thread's `url`.
-On a `tea`-backed forge only, a thread also carries an optional `reviewId`, the id of the review it was read under, and holds that review's later comments at its location as replies.
+On a `gt`-backed forge only, a thread also carries an optional `reviewId`, the id of the review it was read under, and holds that review's later comments at its location as replies.
 The review-thread read returns every thread and reply or fails closed. A failed thread read is
 never an empty thread list: it blocks every decision that rests on threads, such as a merge or
 "all threads assessed".
@@ -544,7 +544,7 @@ login to recognize itself by.
 Do not scrape the login out of the probe's authentication-status output. That is human-readable CLI
 prose, and this building block reads normalized JSON only.
 
-**On Forgejo** the identity is read through the same `tea api` transport the gate's status read
+**On Forgejo** the identity is read through the same `gt` API transport the gate's status read
 uses, and the capability is reported from that transport probe rather than assumed. Forgejo states
 no account class, so the viewer carries a `login` and no `type` — which is sufficient, because a
 consumer compares the login and nothing else. Where the capability is absent, or a read fails, a
@@ -639,13 +639,13 @@ On `timedOut: true`, an unconfirmed wait, or `UNSUPPORTED_CAPABILITY`,
 report the still-pending checks and ask the user instead – **once per run**, not once per repeated
 wait, so a consumer that waits again later reports the pending checks and asks nothing.
 
-**Forgejo:** `pr-checks-wait` is supported when the existing `tea api --include` transport is
-available. Because `tea` has no native checks watch, the helper polls the same status reader within
+**Forgejo:** `pr-checks-wait` is supported when the existing `gt` API transport is
+available: the helper polls the same status reader within
 the supplied deadline. `pr-status-read` and `pr-merge` are supported:
 the status read composes the pull-request object, the combined commit status and the head commit's
 date, and the merge sends `head_commit_id` as the server-side head guard. **Three further operations**
 — `review-create`, `review-thread-reply` and `review-thread-resolve` — belong to the sibling
-fragment `pr-review-thread-writes`, which states where a `tea`-backed forge serves them (the two
+fragment `pr-review-thread-writes`, which states where a `gt`-backed forge serves them (the two
 thread writes only as a pair) and how each degrades; the gate still fails closed on anything it
 cannot read, improvising no provider request. `pr-reviews-read` is **not** among them: it is served on both providers, because
 the raw route it reads is the same one the review-thread walk already pages there, and the listing it
@@ -874,8 +874,7 @@ input object's top-level `cwd`; setting only the process or tool working directo
      went unobserved reaches exactly the verdict, offer and writes it would have reached with the
      comment in hand. An unobserved record is also not the same result as a planning comment that
      recorded no open points, and the report keeps the two apart. On **Forgejo** this capability
-     rides the issue and issue-comment support rather than the `tea api` transport `issueClose`
-     needs, so a `tea` built without `--include` still reads the canonical planning comment.
+     rides the same probed `gt` API transport as the pull-request reads.
    - Without `issueClose` the run **continues**. Like `viewerRead`, this is a capability whose
      absence ends nothing: the gate then holds no proven transition path for a forge issue, so the
      Phase-5.5 completion offer is unavailable for every forge issue of this run and that is reported
@@ -886,14 +885,10 @@ input object's top-level `cwd`; setting only the process or tool working directo
      nothing: a draft stays the unmet condition the report names.
    - **Forgejo** supports `pullRequestStatus`, `pullRequestChecksWait`, `pullRequestMerge`, `viewerRead`, `prReviewsRead`,
      and `issueCommentsRead`; `pullRequestMarkReady` only where the helper reports it, which needs a
-     `tea` that edits titles, creates its drafts as a work-in-progress title, and has `api --include`. The helper performs bounded polling inside Phase 2 because `tea`
-     has no native checks watch. What stays unsupported there is `review-create`; the
+     `gt` that edits titles, documents its drafts as a work-in-progress title, and has that API transport. The helper performs bounded polling inside Phase 2. What stays unsupported there is `review-create`; the
      two thread writes are served only together, when both are among the routes the instance declares (Forgejo today none, Gitea both). `issueClose` is supported on **Forgejo**
-     only where the probed `tea api` transport the operation rides is available: a `tea` built
-     without `--include` reports `issue-close` unsupported, which makes the Phase-5.5 offer
-     unavailable for forge issues and changes nothing else about the run. `issueCommentsRead` rides
-     no part of that transport — it follows `tea`'s own issue and issue-comment support — so the
-     same build still reads a forge issue's canonical planning comment.
+     only where that transport is available; without it the Phase-5.5 offer is
+     unavailable for forge issues.
      In observer-only mode require only the forge **reads** needed to prove the PR/repository/merge
      and the receipt target's observation capabilities. `issueCommentsRead` is **not** among the
      required ones: it degrades exactly as its paragraph above states, costing the open-points

@@ -3,15 +3,21 @@
 Common questions and error patterns around Effective Flow – sorted by topic. If a message leads you
 here, check the matching section first before you retry a run.
 
-## "gh: command not found" or "tea: command not found"
+## "gh: command not found" or "gt: command not found"
 
 The [remote tracker](./remote-tracker.md) and `/effective-flow pr` require, in remote mode, an
 installed and authenticated CLI:
 
 - **GitHub** (host `github.com`): install [`gh`](https://cli.github.com/), then
   `gh auth login` or `gh auth status` to check.
-- **Forgejo/Gitea** (any other host): install `tea` and configure it with the respective
-  login.
+- **Forgejo/Gitea** (any other host): install `gt`, the [Gitea CLI](https://gitea.com/gitea/cli/releases)
+  (2.1.0 or newer), then log in once per instance with `gt auth login --host <instance URL>` and
+  check with `gt auth status`. Only the active account of a host that has an available credential
+  counts; with several accounts, select one with `gt auth switch`.
+
+**Upgrading from `tea`:** Effective Flow no longer uses `tea` and does not take over its logins.
+Install `gt` and log in once per instance; project configuration stays unchanged
+(`tracker.remoteToolOverride` is still `auto`, `github` or `forgejo`).
 
 If the CLI is missing or not authenticated, Effective Flow deliberately aborts **clearly** instead of
 silently falling back to local mode – so you are never left in the dark about whether a
@@ -20,29 +26,27 @@ if you explicitly agree to it. Afterwards, check with `git remote get-url origin
 right host is detected; for ambiguous hosts (e.g. GitHub Enterprise),
 `tracker.remoteToolOverride` in the [Configuration](./configuration.md#block-tracker) helps.
 
-## "gh is too old" or "tea is too old for the remote-tracker adapter"
+If the message says "the installed gt is not the Gitea CLI (gitea.com/gitea/cli)", another program
+named `gt` (for example Graphite's CLI) comes first in `PATH`. Put the Gitea CLI first or remove the
+other one.
 
-The CLI is installed, but below the supported minimum – `gh` 2.0.0 or `tea` 0.14.2. The message
-names the `installed` and `minimum` versions. Update the CLI (for example `brew upgrade gh` or
-`brew upgrade tea`) and start the run again.
+## "gh is too old" or "gt is too old for the remote-tracker adapter"
 
-`tea` before 0.14.2 cannot create a pull request from a repository slug together with an explicit
-head branch, which is exactly the form Effective Flow uses. The check runs at the start of a remote
-run, so you find out before implementation instead of at the delivery point.
+The CLI is installed, but below the supported minimum – `gh` 2.0.0 or `gt` 2.1.0. The message
+names the `installed` and `minimum` versions. Update the CLI (for example `brew upgrade gh`; for `gt`
+take a release from [gitea.com/gitea/cli/releases](https://gitea.com/gitea/cli/releases)) and start
+the run again. The check runs at the start of a remote run, so you find out before implementation
+instead of at the delivery point.
 
-The Forgejo merge-gate operations do **not** raise that floor. They ride on `tea api`, which landed
-in v0.12.0, and the flag they need on top of it (`--include`) is probed rather than versioned: a
-`tea` without it reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read`,
-`issue-close` and `issue-state-wait` as
-`UNSUPPORTED_CAPABILITY` instead of failing the version check, so `tea` 0.14.2 stays the minimum for
+The Forgejo merge-gate operations do **not** raise that floor. They ride on `gt api`, and the flags
+they need (`--include`, `--method`, `--input`) are probed rather than versioned: a `gt` without them
+reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read`, `issue-close`, `issue-comments-read` and `issue-state-wait` as
+`UNSUPPORTED_CAPABILITY` instead of failing the version check, so `gt` 2.1.0 stays the minimum for
 every run. Comment creation (`issue-comment` and `pr-comment`) uses the same status-aware API
-transport and requires all three flags: `--method`, `--data`, and `--include`. If any is missing,
-creation reports `UNSUPPORTED_CAPABILITY` before writing, even if `tea comment` is available.
-The gate's post-merge read of a
-linked issue's canonical planning comment is deliberately **not** on that list: `issue-comments-read`
-is gated on `tea`'s issue and issue-comment support rather than on the `tea api` transport, so a
-`tea` built without `--include` still reports the open points recorded for an issue even where the
-issue close is unavailable. Without `pr-reviews-read` the merge
+transport and requires all three flags; if any is missing, creation reports
+`UNSUPPORTED_CAPABILITY` before writing. The gate's post-merge read of a linked issue's canonical
+planning comment is on that list too: it rides the same `gt api` transport, so it is unavailable
+exactly where the issue close is. Without `pr-reviews-read` the merge
 gate cannot establish a reviewer's changes-requested
 verdict, so it reports that and asks once instead of merging – and never merges at all in a
 non-interactive run. Without `issue-close` nothing about the merge changes: only the gate's offered
@@ -110,7 +114,7 @@ The verdict was `undetermined` – most often because the issue states no accept
 `complete` verdict; add such a section to the issue before the next run, or transition it yourself.
 The offer was posed and you declined, or the run was non-interactive and therefore posed nothing. Or
 the offer was **unavailable**, which is not the same as an incomplete issue: on the forge the
-`issueClose` capability was missing (see the `tea --include` note above), and on an external tracker
+`issueClose` capability was missing (see the `gt api` note above), and on an external tracker
 either a native lifecycle capability or `tracker.externalDoneState` could not be resolved. For that
 last one the report lists the observed terminal candidates; check the displayed name and stable value
 and persist it with `/effective-flow setup`, exactly as for the started state. An unresolvable
@@ -120,7 +124,7 @@ An `incomplete` issue whose only gap is unticked task-list entries can carry one
 the `Tick & close` offer. It appears only when the missing qualifying review is the sole condition
 the issue failed, and it is advice for the next run, since this one has already passed the offer.
 On GitHub the report suggests running `/effective-flow review <PR>` on the final head before the
-next `merge-gate` run. On a `tea`-backed forge it says the offer is unavailable on this forge, and in
+next `merge-gate` run. On a `gt`-backed forge it says the offer is unavailable on this forge, and in
 hidden mode that it is unavailable in hidden mode, because a hidden review publishes no summary the
 gate could read.
 

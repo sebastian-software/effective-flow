@@ -8,7 +8,7 @@ metadata:
 
 # Effective Flow
 
-Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `effective-flow <tool>` (version 1.92.0 (65d575bf)).
+Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `effective-flow <tool>` (version 1.92.1 (8eef1cde)).
 
 This router skill is deliberately **thin**. It carries the tool catalog, the dispatch rule, and
 the minimal universal worker-resolution and leaf-handoff bootstrap under "Rules", and the
@@ -21,9 +21,10 @@ loaded from `tools/<tool>.md` **only when needed**. This keeps the session lean 
 - Codex: `$effective-flow <tool> [arguments]`
 - T3 Code, with any provider including Claude: `$effective-flow <tool> [arguments]`
 
-The portable instructions below use `effective-flow <tool>` as harness-neutral notation.
-Chat text you write yourself (tool catalog, deprecated-alias notice, next-step block, invocation suggestions) never shows that notation; it uses the syntax of the client surface the user types into, not of the model or provider.
-Identify the surface only from context signals, such as the host's self-identification in the session context (T3 Code's runtime information or its `t3-code` MCP tools), never from a shell or environment check; without such a signal, use the running harness's native syntax.
+The portable instructions below use `effective-flow <tool>` as harness-neutral notation; chat text never shows it.
+Chat text you write yourself (tool catalog, deprecated-alias notice, next-step block, invocation suggestions) uses the syntax of the client surface the user types into, not of the model or provider:
+`/effective-flow` only when the session context identifies Claude Code itself with no wrapping host; T3 Code (its runtime information or its `t3-code` MCP tools), any other wrapping host, or no clear signal means `$effective-flow`.
+Identify the surface only from context signals, never from a shell or environment check.
 The form this skill was invoked with is no signal: T3 Code forwards a `$` chip as a native slash command.
 Persisted artifacts (plans, issues, PRs, commits) keep the harness-neutral notation, and relayed worker reports keep their wording.
 

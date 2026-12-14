@@ -109,7 +109,7 @@ symlink that escapes those directories. A project-relative path is only presenta
 never an operational handle after the roots diverge.
 
 Root every forge operation in `RUNTIME_STATE_ROOT` as well — for a different reason than runtime
-state. A provider CLI such as `gh` or `tea` resolves its repository context from its working
+state. A provider CLI such as `gh` or `gt` resolves its repository context from its working
 directory, and the execution worktree is not guaranteed to exist when that call happens: the
 completion action runs after an Effective Flow-owned worktree may already have been withdrawn, so
 an inherited execution directory can be a deleted path. Pass the absolute runtime root as the

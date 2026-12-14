@@ -42,8 +42,8 @@ with `effective-flow`.
 Only on T3 Code, after the Markdown card:
 
 1. Call `overview.mjs render-html` with the card model: `cwd` (the root holding `<plan.dir>`),
-   `planDir`, `conceptDir`, `language`, `surface` (`slash`, `dollar` or `plain`, matching
-   `effective-flow`), `mode`, `subject`, `stage` (the `next-step` result's `stage`, a top-level field),
+   `planDir`, `conceptDir`, `language`, `surface` (always `dollar`, T3 Code's form), `mode`,
+   `subject`, `stage` (the `next-step` result's `stage`, a top-level field),
    `progress`, `counts`, `activity`, `blockers`, `next` (only the result's `primary` and
    `alternative`; its `stage` and `stages` stay out) and `sources`, mirroring the Markdown card. The helper's
    closed schema owns every nested field and cap and names a rejected one in its error. Only

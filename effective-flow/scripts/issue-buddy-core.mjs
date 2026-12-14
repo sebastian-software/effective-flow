@@ -1477,7 +1477,7 @@ function transition(
 async function remote(context, operation, input = {}, repository) {
   assertUnlocked(context);
   // Resolve the explicit origin through the tracker, which classifies github.com and any host a
-  // configured tea login matches (a local read). Any other host is AMBIGUOUS_HOST and is refused as
+  // configured gt login matches (a local read). Any other host is AMBIGUOUS_HOST and is refused as
   // UNSUPPORTED_PROVIDER before any forge read.
   const resolvedInput =
     operation === 'repository-resolve'
@@ -1492,7 +1492,7 @@ async function remote(context, operation, input = {}, repository) {
     if (operation === 'repository-resolve' && envelope.error.code === 'AMBIGUOUS_HOST')
       fail(
         'UNSUPPORTED_PROVIDER',
-        'the origin host is neither github.com nor a host a tea login matches; configure a tea login for it or set tracker.remoteToolOverride',
+        'the origin host is neither github.com nor a host a gt login matches; configure a gt login for it or set tracker.remoteToolOverride',
         { trackerCode: envelope.error.code },
       );
     // The tracker's HTTP status travels as `trackerStatus`, so a caller can tell a refused
