@@ -203,6 +203,17 @@ export function storedEntries(results, deliveries, unsettled, external) {
   const notCarried = (result) =>
     ['blocked', 'partial', 'planned'].includes(result.outcome) ||
     (external && result.outcome === 'instructions' && result.confirmed !== true);
+  // A result whose evidence for the delivery could not be read, so its empty projection is no
+  // verdict: the merge evidence lacked the author's permission, or a plan was unreadable.
+  const unjudged = (result, event) =>
+    Array.isArray(result.reports) &&
+    result.reports.some(
+      (report) =>
+        report?.code === 'plan-unreadable' ||
+        (report?.code === 'merge-unverified' &&
+          report.retryable === true &&
+          report.pullRequest === event.pullRequest),
+    );
   const evented = [];
   const handled = [];
   const candidates = uniqueReferences([
@@ -214,7 +225,8 @@ export function storedEntries(results, deliveries, unsettled, external) {
   for (const entry of candidates) {
     const own = ownOf(entry.reference);
     const settles = (result) => (result.settled ?? []).includes(entry.event.pullRequest);
-    if (own.length === 0 || own.some(notCarried)) evented.push(entry);
+    const open = own.some((result) => unjudged(result, entry.event)) && !own.some(settles);
+    if (own.length === 0 || own.some(notCarried) || open) evented.push(entry);
     else if (own.some((result) => result.outcome === 'skipped' || settles(result))) continue;
     else if (external || own.some((result) => result.writable === false)) evented.push(entry);
     else handled.push(entry.reference);

@@ -310,7 +310,12 @@ function closingDecision(facts, plans, record) {
   for (const merge of facts.merges) {
     if (settled.includes(merge.number)) continue;
     if (merge.outcome !== 'evaluated') {
-      reports.push({ code: 'merge-unverified', pullRequest: merge.number, detail: merge.outcome });
+      reports.push({
+        code: 'merge-unverified',
+        pullRequest: merge.number,
+        detail: merge.outcome,
+        ...(merge.retry === true ? { retryable: true } : {}),
+      });
       continue;
     }
     if (!merge.onTarget) {

@@ -3352,6 +3352,16 @@ function normalizePullRequest(item, repository, metadata = {}) {
     ...(normalizeTimestamp(item.closed_at, item.closedAt) === undefined
       ? {}
       : { closedAt: normalizeTimestamp(item.closed_at, item.closedAt) }),
+    // Only a merged pull request states the commit its merge left on the base; an open one's is a
+    // provisional test merge.
+    ...(normalizeTimestamp(item.merged_at, item.mergedAt) !== undefined &&
+    GIT_OBJECT_NAME.test(
+      String(item.merge_commit_sha ?? '')
+        .trim()
+        .toLowerCase(),
+    )
+      ? { mergeCommit: String(item.merge_commit_sha).trim().toLowerCase() }
+      : {}),
   };
 }
 

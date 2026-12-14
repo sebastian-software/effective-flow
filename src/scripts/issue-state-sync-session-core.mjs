@@ -185,6 +185,11 @@ export async function readMerge(reader, input, reference, number) {
     outcome: evidence.outcome,
     onTarget: evidence.pullRequest?.base === input.baseBranch,
     commit: evidence.pullRequest?.mergeCommit ?? null,
+    // The evidence was not judged because the author's permission could not be read: a read that
+    // can succeed later, unlike a pull request that is not the repository's own.
+    retry:
+      evidence.outcome === 'untrusted' &&
+      evidence.trust?.reason === 'author-permission-unavailable',
     candidates: paths.map((file) => `${input.planDir}/${file.slice(archive.length)}`),
   };
 }

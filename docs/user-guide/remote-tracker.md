@@ -1019,7 +1019,7 @@ count and its declared post-merge criteria. Criterion and verifier text comes ba
 in the archive that stays there is skipped, and so is an undated note that has no status line at
 the head and at the merge base; an undated file the pull request adds is judged.
 
-`pr-list` and `pr-read` add four fields to each normalized pull request:
+`pr-list` and `pr-read` add four fields to each normalized pull request, and a merged one also states `mergeCommit`, the commit its merge left on the base, which cleanup's delivery scan matches against the target history:
 
 - **`sameRepository`**: whether the head branch lives in the base repository – the field that
   decides ownership. It is `true` when both repository ids match, or, where the ids are not both
@@ -1266,11 +1266,15 @@ Cleanup remembers how far it has reconciled, per repository, target branch and p
 local runtime state that is never tracked. The next run looks only at merges after that mark, at
 issues changed since the last scan and at those still unsettled; without a mark, or after the target
 branch was rewritten, it scans the whole history once, over several calls. A merge counts as a
-delivery only when its commit subject names its pull request (GitHub's `Merge pull request #N`,
-Forgejo's `Merge pull request '<title>' (#N) from <branch> into <base>`, or a trailing `(#N)`), the
-forge confirms that pull request was merged as that very commit, and its source is trusted; a merge
-without a pull request number in its subject, such as a rebase merge, is not found, and a number that
-names no pull request is skipped. The mark advances only after the listed writes were applied, or when
+delivery only when the forge confirms its pull request was merged on the target, its source is trusted
+and its merge carries the archived plan. The pull request is the one the commit subject names
+(GitHub's `Merge pull request #N`, Forgejo's `Merge pull request '<title>' (#N) from <branch> into
+<base>`, or a trailing `(#N)`) when the forge states that very commit as its merge; otherwise, as for a
+rebase merge or a squash subject without the number, it is the merged pull request whose merge ends the
+commit's first-parent range on the target, so a rebase finds an archive added by an earlier commit of
+the pull request. A commit no merged pull request ends, such as a direct push, is not a delivery, and a
+number that names no pull request is skipped. Evidence that cannot be read yet, such as a failed
+collaborator permission read, holds the mark before that commit and is retried on the next run. The mark advances only after the listed writes were applied, or when
 there was nothing to write, never after "Keep all". A delivery tied to a known issue never holds
 it back: when its write failed or was not carried out, its issue could not be read, or, on an external
 tracker, its instructions were blocked or not confirmed carried out, the delivery is stored in local
@@ -1283,7 +1287,8 @@ example behind another open plan, is remembered the same way. So is one the sync
 settling it, for example while `tracker.externalDoneState` is unset, and a forge delivery whose status
 comment could not be written (another login's comment, one written by a newer version, or one over
 the size bound): it stays stored with its pull request and commit. The mark stops only where no issue is
-known yet: a pull request that cannot be read for now, or a target that cannot be read. A permanent
+known yet: a pull request that cannot be read for now, a merge whose author permission cannot be read,
+or a target that cannot be read. A permanent
 skip, such as a merge into a branch the plan does not target, is reported and not retried. A run that
 started from another mark than the stored one moves nothing.
 

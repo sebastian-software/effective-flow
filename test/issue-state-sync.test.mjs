@@ -20,6 +20,7 @@ import {
   executeOperation,
   exitCodeFor,
 } from '../src/scripts/issue-state-sync-forge-core.mjs';
+import { storedEntries } from '../src/scripts/issue-state-sync-mark-core.mjs';
 import { main } from '../src/scripts/issue-state-sync.mjs';
 import {
   approvalDigest,
@@ -265,7 +266,11 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
       };
       return success(JSON.stringify({ data: { repository: { pullRequest: { [name]: page } } } }));
     }
-    if (/collaborators\/alice\/permission/.test(key)) return success('{"permission":"write"}');
+    if (/collaborators\/alice\/permission/.test(key)) {
+      return world.permissionUnreadable
+        ? { status: 1, stdout: '', stderr: 'HTTP 502' }
+        : success('{"permission":"write"}');
+    }
     const single = key.match(/\/pulls\/(\d+)(?:\s|$)/);
     if (single) {
       return success(
@@ -2883,8 +2888,10 @@ const forgejoSubject = (number, tail = 'into develop') =>
   `Merge pull request 'docs: deliver plan ${number}' (#${number}) from acme/side-${number} ${tail}`.trim();
 
 // Invariant: the merge commit Forgejo writes (`Merge pull request '<title>' (#N) from <branch> into
-// <base>`) leads to its pull request exactly like a squash commit does, but only that exact shape
-// does, and the trusted evidence still has to state this very commit on the target.
+// <base>`) leads to its pull request exactly like a squash commit does. A subject of another shape
+// names no pull request, which the merge listing then finds from the commit itself; the trusted
+// evidence has to state this very commit on the target in either case, so a commit that is no
+// pull request's merge, or one of an untrusted source, is passed.
 test('a Forgejo merge commit subject is discovered as the delivery of its pull request', async (t) => {
   const world = createWorld(t);
   world.provider = 'forgejo';
@@ -2892,13 +2899,15 @@ test('a Forgejo merge commit subject is discovered as the delivery of its pull r
   for (const number of [61, 62, 63, 64, 65, 66]) world.addIssue(number);
   const exact = deliverForgejoMerge(world, 61, forgejoSubject(61));
   // Subjects that only resemble the shape: text after the base, no base, a different verb.
-  deliverForgejoMerge(world, 62, forgejoSubject(62, 'into develop and more'));
-  deliverForgejoMerge(world, 63, forgejoSubject(63, '').replace(/ into .*$/, ''));
-  deliverForgejoMerge(
-    world,
-    64,
-    `Revert pull request 'docs: deliver plan 64' (#64) from acme/side-64 into develop`,
-  );
+  const resembling = [
+    deliverForgejoMerge(world, 62, forgejoSubject(62, 'into develop and more')),
+    deliverForgejoMerge(world, 63, forgejoSubject(63, '').replace(/ into .*$/, '')),
+    deliverForgejoMerge(
+      world,
+      64,
+      `Revert pull request 'docs: deliver plan 64' (#64) from acme/side-64 into develop`,
+    ),
+  ];
   // The shape alone is no evidence: another commit on record, or an untrusted source.
   deliverForgejoMerge(world, 65, forgejoSubject(65));
   world.pulls.get(65).mergeCommit = world.pulls.get(65).sha;
@@ -2913,7 +2922,104 @@ test('a Forgejo merge commit subject is discovered as the delivery of its pull r
   assert.deepEqual(run.hold, []);
   assert.deepEqual(
     run.deliveries.map((delivery) => [delivery.pullRequest, delivery.commit]),
-    [[61, exact]],
+    [[61, exact], ...[62, 63, 64].map((number, index) => [number, resembling[index]])],
+  );
+});
+
+// Invariant: a delivery does not have to name its pull request in the subject. A rebase merge keeps
+// the ordinary commit subjects and leaves the archive on an earlier commit than the merge commit
+// the forge reports, and a squash subject may be written freely; the merged pull request that ends
+// the commit's first-parent range is still found, under the same trusted evidence.
+test('a rebase merge and a custom squash subject are discovered as deliveries of their pull requests', async (t) => {
+  const world = createWorld(t);
+  world.realEvidence = true;
+  for (const number of [81, 82, 83]) world.addIssue(number);
+  const filesOf = (number) => ({
+    [archivedOf(number)]: implemented({ issue: `**Issue:** #${number}` }),
+  });
+  const merged = (number, mergeCommit) => {
+    Object.assign(world.pulls.get(number), {
+      state: 'closed',
+      merged: true,
+      files: filesOf(number),
+      mergeCommit,
+    });
+    world.evidence.set(number, [archivedOf(number)]);
+  };
+  world.pull(81, { files: filesOf(81) });
+  world.target(filesOf(81), 'develop', 'docs: archive the plan');
+  const tip = world.target({ 'notes.md': 'follow up\n' }, 'develop', 'chore: follow up');
+  merged(81, tip);
+  world.pull(82, { files: filesOf(82) });
+  const squash = world.target(filesOf(82), 'develop', 'docs: a subject without the number');
+  merged(82, squash);
+  // An archive no merged pull request ends, such as a direct push, is no delivery.
+  world.target(filesOf(83), 'develop', 'docs: direct push');
+  const run = await sweep(world);
+  assert.ok(run.pages.every((page) => page.blocker === undefined));
+  assert.deepEqual(run.failures, []);
+  assert.deepEqual(run.hold, []);
+  assert.deepEqual(
+    run.deliveries.map((delivery) => [delivery.pullRequest, delivery.commit]),
+    [
+      [81, tip],
+      [82, squash],
+    ],
+  );
+});
+
+// Invariant: evidence that cannot be read yet is no verdict. A failed author permission read holds
+// the commit instead of skipping it, so the delivery comes back once the read works.
+test('a delivery whose author permission cannot be read holds its commit until it can', async (t) => {
+  const world = createWorld(t);
+  world.realEvidence = true;
+  world.addIssue(91);
+  const commit = deliver(world, 91);
+  world.permissionUnreadable = true;
+  const run = await sweep(world);
+  assert.deepEqual(run.deliveries, []);
+  assert.deepEqual(run.hold, [commit]);
+  assert.deepEqual(
+    run.failures.map((failure) => [failure.kind, failure.number, failure.commit]),
+    [['pull-request', 91, commit]],
+  );
+  const advanced = await advanceAfter(world, run);
+  assert.equal(advanced.data.mark, parentOf(world, commit), 'the mark stays before the commit');
+  world.permissionUnreadable = false;
+  const next = await sweep(world);
+  assert.deepEqual(
+    next.deliveries.map((delivery) => [delivery.pullRequest, delivery.commit]),
+    [[91, commit]],
+  );
+});
+
+// Invariant: a delivery whose evidence the apply could not judge keeps its event; the empty
+// projection is no verdict, so only the bare issue reference is not enough to find it again.
+test('a stored delivery stays with its event while its evidence was unavailable', () => {
+  const reference = { issue: 13 };
+  const delivery = { reference, pullRequest: 20, commit: 'a'.repeat(40) };
+  const result = (reports, extra = {}) => ({
+    reference,
+    outcome: 'unchanged',
+    writable: true,
+    settled: [],
+    reports,
+    ...extra,
+  });
+  const keeps = (results) =>
+    storedEntries(results, [delivery], [], false).some((entry) => entry.event?.pullRequest === 20);
+  const unverified = { code: 'merge-unverified', pullRequest: 20, detail: 'untrusted' };
+  assert.equal(keeps([result([{ ...unverified, retryable: true }])]), true);
+  assert.equal(keeps([result([{ code: 'plan-unreadable', path: 'docs/plan/a.md' }])]), true);
+  assert.equal(
+    keeps([result([unverified])]),
+    false,
+    'a pull request that is not trusted is passed',
+  );
+  assert.equal(
+    keeps([result([{ ...unverified, retryable: true }], { settled: [20] })]),
+    false,
+    'a settled delivery is done',
   );
 });
 

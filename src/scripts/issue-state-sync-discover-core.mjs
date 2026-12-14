@@ -360,43 +360,118 @@ async function archivedEntries(git, { planDir }, { from, target }) {
     });
 }
 
+// The first-parent commits of the scanned range, oldest first, as a position by commit.
+async function firstParentOrder(git, { from, target }) {
+  const listing = await git(
+    ['rev-list', '--first-parent', '--reverse', from === null ? target : `${from}..${target}`],
+    'target-read-failed',
+  );
+  return new Map(
+    listing
+      .toString('utf8')
+      .split('\n')
+      .filter((oid) => OBJECT_ID.test(oid))
+      .map((oid, index) => [oid, index]),
+  );
+}
+
+// The merged pull request whose merge left `commit` or a later first-parent commit on the target
+// as its tip, and that tip: the nearest one at or after `commit`. A squash or merge commit is its
+// own tip; a rebase merge leaves the pull request's commits on the first-parent line and the
+// reported merge commit is the last, so an archive added by an earlier one reaches it by walking
+// forward. Null when no listed merge ends the range. The list is read once per page.
+async function mergeTipFor(page, commit) {
+  const { reader, input, git, common } = page;
+  page.tips ??= new Map(
+    (await reader.read('pr-list', { state: 'closed', omitBody: true }))
+      .filter(
+        (pull) =>
+          pull.sameRepository === true &&
+          pull.base === input.baseBranch &&
+          typeof pull.mergeCommit === 'string',
+      )
+      .map((pull) => [pull.mergeCommit, pull.number]),
+  );
+  page.order ??= await firstParentOrder(git, common);
+  const position = page.order.get(commit);
+  if (position === undefined) return null;
+  for (const [oid, at] of page.order) {
+    if (at >= position && page.tips.has(oid)) return { number: page.tips.get(oid), commit: oid };
+  }
+  return null;
+}
+
 // The issues whose archived plan a merge on the target delivered, marked plan pull request or not:
 // a direct `fix`, `refactor` or `docs` run publishes its archived plan in the delivery itself, a
-// plan pull request can become the delivery, and a failed status write leaves no record. A commit
-// counts only when its subject names the pull request and the trusted evidence of that pull request
-// states this very merge commit on the target and carries the plan; any other is skipped. On the
-// forge a delivery the issue's record already settled is skipped; an external tracker's deliveries
-// are left behind by the mark alone. Each entry names the pull request as a `merged` event, and
-// `page.commits` its merge commit. Returns the next position when entries are left, else null.
+// plan pull request can become the delivery, and a failed status write leaves no record. The pull
+// request is the one the commit subject names when its trusted evidence states this very merge
+// commit on the target and carries the plan; otherwise, as for a rebase merge or a squash subject
+// that names none, the merged pull request that ends the commit's first-parent range, under the
+// same evidence. Evidence that cannot be read yet, a forge read that failed or a missing author
+// permission, holds the commit; any other is skipped. On the forge a delivery the issue's record
+// already settled is skipped; an external tracker's deliveries are left behind by the mark alone.
+// Each entry names the pull request as a `merged` event, and `page.commits` its merge commit.
+// Returns the next position when entries are left, else null.
 async function deliveryMerges(page, at, external) {
   const { input, common, found, book, git } = page;
   const entries = await archivedEntries(git, input, common);
-  const merges = new Map();
+  const reads = new Map();
   const failed = new Set();
-  for (const { commit, subject, archived } of entries.slice(at, at + MAX_DELIVERY_ENTRIES)) {
-    const number = mergedPullRequest(subject);
-    if (number === null || failed.has(commit)) continue;
-    if (!merges.has(commit)) {
+  // One evidence read per pull request. A held read holds every commit that needs it.
+  const evidence = async (number, commit) => {
+    if (!reads.has(number)) {
       // A number the forge knows no pull request for, as an issue number, never reads otherwise:
       // skipped like a subject naming none, never held.
+      let held = false;
       const merge = await attempt(
         () => page.merge(number),
-        (error) =>
-          error.detail !== 'TARGET_NOT_FOUND' &&
-          book.fail('pull-request', error, { number, commit }),
+        (error) => {
+          held = error.detail !== 'TARGET_NOT_FOUND';
+          if (held) book.fail('pull-request', error, { number, commit });
+        },
       );
-      merges.set(commit, merge ?? null);
-      if (merge === undefined) failed.add(commit);
+      if (merge?.retry === true) {
+        held = true;
+        book.fail(
+          'pull-request',
+          { blocker: 'forge-read-failed', detail: 'the author permission could not be read' },
+          { number, commit },
+        );
+      }
+      reads.set(number, { merge: merge ?? null, held });
     }
-    const merge = merges.get(commit);
-    if (
-      merge === null ||
-      merge.outcome !== 'evaluated' ||
-      !merge.onTarget ||
-      merge.commit !== commit ||
-      !merge.candidates.includes(`${input.planDir}/${path.posix.basename(archived)}`)
-    ) {
-      continue;
+    const read = reads.get(number);
+    if (read.held) {
+      failed.add(commit);
+      book.hold.add(commit);
+    }
+    return read.held ? null : read.merge;
+  };
+  const delivers = (merge, planFile, tip) =>
+    merge !== null &&
+    merge.outcome === 'evaluated' &&
+    merge.onTarget &&
+    merge.commit === tip &&
+    merge.candidates.includes(planFile);
+  for (const { commit, subject, archived } of entries.slice(at, at + MAX_DELIVERY_ENTRIES)) {
+    if (failed.has(commit)) continue;
+    const planFile = `${input.planDir}/${path.posix.basename(archived)}`;
+    const named = mergedPullRequest(subject);
+    let number = named;
+    let merge = named === null ? null : await evidence(named, commit);
+    if (failed.has(commit)) continue;
+    let tip = commit;
+    if (!delivers(merge, planFile, tip)) {
+      number = null;
+      const ended = await attempt(
+        () => mergeTipFor(page, commit),
+        (error) => book.fail('pull-request', error, { commit }),
+      );
+      if (ended === undefined) failed.add(commit);
+      if (ended === undefined || ended === null || ended.number === named) continue;
+      ({ number, commit: tip } = ended);
+      merge = await evidence(number, commit);
+      if (failed.has(commit) || !delivers(merge, planFile, tip)) continue;
     }
     const facts = await attempt(
       async () => {
@@ -407,20 +482,20 @@ async function deliveryMerges(page, at, external) {
       },
       (error) => book.fail('plan', error, { number, commit }),
     );
-    const named = external ? facts?.externalIssue : facts?.issue;
-    if (facts?.status !== 'implemented' || named === null || named === undefined) continue;
-    const reference = external ? { externalIssue: named } : { issue: named };
+    const issue = external ? facts?.externalIssue : facts?.issue;
+    if (facts?.status !== 'implemented' || issue === null || issue === undefined) continue;
+    const reference = external ? { externalIssue: issue } : { issue };
     if (!external) {
-      const entry = unsettledEntry(reference, { pullRequest: number, commit });
+      const entry = unsettledEntry(reference, { pullRequest: number, commit: tip });
       const comments = await attempt(
-        () => page.comments(named),
+        () => page.comments(issue),
         (error) => book.failIssue(error, reference, [entry]),
       );
       if (comments === undefined) continue;
       const { record } = readStatusComment(comments, await page.login(), reference);
       if (record?.settled.includes(number)) continue;
     }
-    page.commits.set(number, commit);
+    page.commits.set(number, tip);
     found.add(reference, facts.base ?? input.baseBranch, { type: 'merged', pullRequest: number });
   }
   return at + MAX_DELIVERY_ENTRIES < entries.length ? at + MAX_DELIVERY_ENTRIES : null;
