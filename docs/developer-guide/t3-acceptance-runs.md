@@ -237,10 +237,43 @@ and the record now carry the qualified wake: `src/scripts/t3-pr-watch-qualificat
 row, T3 Code `0.1` from `0.1.15` with the Claude driver, listing N1 and N2, and its `acceptance`
 entry points at this section; the build checks that the document and anchor resolve. One
 `/effective-flow merge-gate` acceptance pass per candidate on T3 Code 0.1.15 with the Claude driver
-is required before the merge and is recorded next to the #1024 passes; this section does not yet
-claim that either passed. The no-guarantee sentence
+is required before the merge; both passed on 2026-12-14, recorded below. The no-guarantee sentence
 above stands: the wake is still unbounded and unguaranteed, and only a pending check that later
 concludes in success or failure was observed to wake the session.
+
+#### Qualified-wake acceptance passes
+
+Both passes ran on 2026-12-14 on T3 Code 0.1.15 with the Claude driver, with the candidate build
+of [#1035](https://github.com/sebastian-software/effective-flow/pull/1035) (1.92.1, `c20c3601`)
+linked for Claude. Each ran `/effective-flow merge-gate` interactively in its own announced top-level
+thread, which the parent thread linked, and in a fresh clone of `sebastian-software/sf-test-repo`.
+Each fixture branch set `mergeGate.completion` to `report`. The executing threads read the build from
+`t3_environment_read` (`serverVersion: 0.1.15`), at the probe and again at the resume; their watch and
+unwatch results showed no `_meta` serverInfo. Times are UTC, from host and check-run timestamps.
+
+- **N1** (`sebastian-software/sf-test-repo#28`, head `ab57a7f`, base `main`, no ruleset and no
+  protection): the checks were `opt-a` (60 s) and `opt-b` (1200 s), both non-required. The policy read
+  was verified with an empty `required`, and `pr-watch qualification` answered `qualified` for N1. The
+  delegated run returned `Wait reason: qualified-wake; candidate=N1` with no `Wake baseline:` line at
+  19:53:01, while `opt-b` was `IN_PROGRESS`. The Watch line named `opt-b`, the candidate, the missing
+  time bound and the other-conclusions warning. `opt-b` passed at 20:09:12. The wake "All 2 checks
+  passed on ab57a7f." arrived at 20:10:36, 84 s later. The resume found an empty pending set and a
+  clean merge state, skipped Phase 3 (no bots configured), and reached Phase 4. It ended with a
+  merge-readiness report, unmerged only because of `report`.
+- **N2** (`sebastian-software/sf-test-repo#29`, head `1401cd8`, base `acceptance-1035-n2-base`): a
+  temporary active ruleset with empty bypass actors required `req` on that base. The checks were `req`
+  (30 s, required, passed at 19:49:43) and `opt-late` (1200 s, non-required). The policy read was
+  verified with `required` `[req]` and an empty `missing`, and the helper answered `qualified` for N2.
+  The delegated run returned `Wait reason: qualified-wake; candidate=N2` with no `Wake baseline:` line
+  at 19:52:31, with the matching Watch line. `opt-late` passed at 20:09:11. The wake "All 2 checks
+  passed on 1401cd8." arrived at 20:10:35, 84 s later. The resume continued through Phases 3 and 4
+  exactly as in N1 and ended with the same report.
+
+Neither gate asked a question, committed, pushed, commented or merged. In both runs the caller
+passed `Issue references digest: none`, while the delegated run read a trusted digest without items.
+The run logged this as a Phase 5.5 mismatch; it affected neither the suspension nor merge eligibility.
+Afterwards both fixture pull requests were closed unmerged, and their branches, the N2 base branch
+and the ruleset were deleted.
 
 Adding a build line takes an acceptance pass with the production probe (`watch_pull_request` with
 `until: "merged"`) on that build and driver, recorded here, and then a row in the record; removing a
