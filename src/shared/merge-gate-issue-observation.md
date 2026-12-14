@@ -34,7 +34,8 @@ recorded outcome and reported guidance, never in a stop.
    `merged` event and this pull request's base branch, also in observer-only, relayed and
    **non-interactive** runs: `issue-state-sync` closes an issue whose plan this merge delivered, and
    that close is the one exception to "non-interactive transitions nothing". An item whose result
-   lists `plans`, carries `planLinked: true` or is `blocked` belongs to the mirror: steps 2 to 7 still
+   lists at least one plan in `plans` (an empty list is a planless issue, which stays on its normal
+   post-merge flow), carries `planLinked: true` or is `blocked` belongs to the mirror: steps 2 to 7 still
    observe it, but it enters neither `Tick & close` nor `Issue done`, whatever its verdict, and step 5
    leaves its labels alone. Every other item goes on as below.
 

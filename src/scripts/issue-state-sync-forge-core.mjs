@@ -430,6 +430,12 @@ async function gatherFacts(session, entry) {
   for (const merge of merges) merge.candidates.forEach((file) => candidates.add(file));
   const plans = [];
   const openLinks = new Set(linked.map((plan) => plan.path));
+  // A revision of a linked plan in an open pull request, marked or not, is still pending work.
+  for (const { path: revised } of inventory.revisions ?? []) {
+    if (candidates.has(revised) || linked.some((plan) => plan.path === revised)) {
+      openLinks.add(revised);
+    }
+  }
   const undelivered = new Set();
   let behind = false;
   for (const planPath of candidates) {

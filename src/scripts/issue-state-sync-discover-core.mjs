@@ -2,7 +2,6 @@
 // branch their plans target. It reads only. The prose contract is `shared/issue-state-sync.md`.
 
 import path from 'node:path';
-import { carriesLabel } from './config-resolve-core.mjs';
 import {
   ReadFailure,
   fetchHeads,
@@ -29,14 +28,8 @@ import {
 
 // The labelled issues whose comments one call reads, and the closed plan pull requests it reads for
 // an external tracker. What is left is named by `cursor`.
-const MAX_LABELLED_ISSUES = 100;
+const MAX_RECORDED_ISSUES = 100;
 const MAX_CLOSED_PLAN_PULLS = 20;
-// Closed issues are read for the one label a close removes.
-const VISITED_ROLES = Object.freeze([
-  ['planned', 'open'],
-  ['approved', 'open'],
-  ['inProgress', 'all'],
-]);
 
 // Collects each issue once per branch its plans target. `returned` leaves one out that an earlier
 // call of the same discovery already returned for that branch.
@@ -62,28 +55,37 @@ function collector() {
   };
 }
 
-// The issues that carry a mirrored role label and the runner's own status record, each in the group
-// of every branch the record names. Returns the last issue read when more are left, else null.
-async function labelledIssues({ reader, configuration, input, cursor }, found) {
+// Whether a record still has something to reconcile: a label it owns or has still to write, a plan
+// not yet delivered or discarded, a running marker, an announced close or a failed write. A record
+// of a settled issue stays on its comment and is no reason to visit it again.
+function unsettled(record) {
+  return (
+    Object.keys(record.owned ?? {}).length > 0 ||
+    (record.pending ?? []).length > 0 ||
+    (record.closing ?? null) !== null ||
+    (record.failure ?? null) !== null ||
+    record.plans.some((plan) => plan.state === 'open' || plan.started)
+  );
+}
+
+// The issues that carry the runner's own status record, each in the group of every branch the
+// record names. The record is the evidence, never a label or an issue state: a renamed or removed
+// label, a failed status update or a closed issue still leaves a record to reconcile. Returns the
+// last issue read when more are left, else null.
+async function recordedIssues({ reader, input, cursor }, found) {
   const login = await readLogin(reader);
-  const labelled = new Set();
-  for (const [role, state] of VISITED_ROLES) {
-    const label = configuration.roles[role];
-    const issues = await reader.read('issue-list', { state, labels: [label] });
-    // A forge may ignore a filter on a label it does not know and return every issue.
-    issues
-      .filter((issue) => carriesLabel(issue.labels, [label]))
-      .forEach((issue) => labelled.add(issue.number));
-  }
-  const left = [...labelled]
+  const numbers = new Set(
+    (await reader.read('issue-list', { state: 'all' })).map((issue) => issue.number),
+  );
+  const left = [...numbers]
     .sort((one, other) => one - other)
     .filter((number) => number > (cursor ?? 0));
-  const read = left.slice(0, MAX_LABELLED_ISSUES);
+  const read = left.slice(0, MAX_RECORDED_ISSUES);
   for (const number of read) {
     const reference = { issue: number };
     const comments = await reader.read('issue-comments-read', { number });
     const { record } = readStatusComment(comments, login, reference);
-    if (record === null) continue;
+    if (record === null || !unsettled(record)) continue;
     const bases = new Set(record.plans.map((plan) => plan.base));
     for (const base of bases.size === 0 ? [input.baseBranch] : bases) found.add(reference, base);
   }
@@ -119,7 +121,7 @@ async function closedPlanPulls({ reader, deps, input, cursor }, addPlan) {
 // ignoredPullRequests }`, each group a ready `plan` or `apply` input beside the common keys. An
 // issue is visited when
 // - an open plan on the target or in an open plan pull request names it, or
-// - on the forge, it carries a mirrored role label and the runner's own status record, or
+// - on the forge, it carries the runner's own status record, whatever its labels and state, or
 // - on an external tracker, a closed plan pull request carried its plan.
 // The group is the branch the plan itself targets; an issue with plans for two branches is in both.
 // With `truncated` the same call plus `cursor` continues after the last issue or pull request read.
@@ -157,7 +159,7 @@ export async function discoverIssues(rawInput, deps) {
     const context = { reader, configuration, input, cursor, deps };
     const next = external
       ? await closedPlanPulls(context, addPlan)
-      : await labelledIssues(context, found);
+      : await recordedIssues(context, found);
     return {
       groups: found.groups(),
       truncated: next !== null,

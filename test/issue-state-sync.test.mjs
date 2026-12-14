@@ -305,7 +305,7 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
         (entry) =>
           (state === 'all' || entry.state === state) &&
           // A forge that ignores an unknown label filter lists every issue.
-          (world.ignoresFilter || labels.every((label) => entry.labels.includes(label))),
+          (world.ignoresFilter || (labels ?? []).every((label) => entry.labels.includes(label))),
       ),
     'pr-merged-plan-evidence': ({ number, issues }) => ({
       outcome: 'evaluated',
@@ -1542,13 +1542,16 @@ test('discovery groups a plan pull request by its own base branch', async (t) =>
 
 // Invariant: a forge that ignores a label filter never makes every issue a candidate, so comments
 // are read only of issues that carry a mirrored label.
-test('discovery checks the labels of a listing itself', async (t) => {
+// Invariant: the runner's own status record finds an issue whatever its labels and state are, so a
+// renamed or removed label, or a closed issue left with a stale mirror, is still reconciled.
+test('discovery finds a recorded issue independently of its labels and state', async (t) => {
   const world = await published(t);
   world.close(9);
   world.issue.labels = ['bug'];
-  world.ignoresFilter = true;
-  assert.deepEqual((await discover(world)).data.groups, []);
-  assert.ok(!world.trackerCalls.includes('issue-comments-read'));
+  world.issue.state = 'closed';
+  const { data } = await discover(world);
+  assert.deepEqual(data.groups, [{ baseBranch: 'develop', entries: [{ reference: ISSUE }] }]);
+  assert.ok(world.trackerCalls.includes('issue-comments-read'));
 });
 
 // Invariant: one discovery reads a bounded number of issues, says so, and its cursor reaches the rest

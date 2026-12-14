@@ -14406,7 +14406,7 @@ test('merge-gate removes only a listed in-progress label Effective Flow provably
   assert.match(observation, /Without it, or when that read fails, keep the label and report it/);
   assert.match(
     observation,
-    /lists `plans`, carries `planLinked: true` or is `blocked` belongs to the mirror: .*step 5 leaves its labels alone/,
+    /lists at least one plan in `plans`.*carries `planLinked: true` or is `blocked` belongs to the mirror: .*step 5 leaves its labels alone/,
   );
   const contract = prose(source('src/shared/issue-post-merge-observation.md'));
   assert.match(

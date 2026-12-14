@@ -399,11 +399,10 @@ async function readPullRequests(git, input, references, inventory, deps) {
   inventory.ignoredPullRequests = listed
     .filter((pull) => pull.sameRepository !== true && typeof pull.planPrMarker === 'string')
     .map((pull) => pull.number);
-  // A revision of a target plan can arrive in any pull request, so those heads are read as soon as
-  // a requested issue has an open plan on the target.
-  const revisable = references.some((reference) =>
-    linkedPlans(inventory, reference).some((plan) => plan.status === 'open'),
-  );
+  // A revision of a linked plan can arrive in any pull request, so those heads are read as soon as
+  // a requested issue has a linked plan, an implemented one included: a reconciliation that closes
+  // the issue must see a revision still pending in a pull request without a plan marker.
+  const revisable = references.some((reference) => linkedPlans(inventory, reference).length > 0);
   const heads = await fetchHeads(
     git,
     (revisable ? own : marked).map((pull) => pull.number),
