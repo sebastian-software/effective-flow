@@ -6562,12 +6562,32 @@ test('findRemoteTrackerRecipeViolations rejects prompt-encoded tracker recipes',
   const markdown = [
     'Use `gh api repos/o/r/issues`.',
     'Run `tea issue edit 4`.',
+    'Run `gt issue edit 4`.',
     'Read `git remote get-url origin`.',
     'Assemble `mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) }`.',
   ].join('\n');
   assert.deepEqual(
     findRemoteTrackerRecipeViolations(markdown).map(({ kind }) => kind),
-    ['direct-gh-command', 'direct-tea-command', 'manual-origin-parse', 'manual-graphql'],
+    [
+      'direct-gh-command',
+      'direct-tea-command',
+      'direct-gt-command',
+      'manual-origin-parse',
+      'manual-graphql',
+    ],
+  );
+});
+
+test('findRemoteTrackerRecipeViolations rejects every gt command family and allows naming the CLI', () => {
+  for (const family of ['api', 'auth', 'issue', 'pr', 'label']) {
+    assert.deepEqual(
+      findRemoteTrackerRecipeViolations(`Run \`gt ${family} x\`.`).map(({ kind }) => kind),
+      ['direct-gt-command'],
+    );
+  }
+  assert.deepEqual(
+    findRemoteTrackerRecipeViolations('The helper rides the `gt` API transport via `gh`/`gt`.'),
+    [],
   );
 });
 

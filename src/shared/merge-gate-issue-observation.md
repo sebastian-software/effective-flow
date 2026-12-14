@@ -208,7 +208,7 @@ recorded outcome and reported guidance, never in a stop.
    issue that fails only for want of a qualifying review records one note: in hidden mode "tick
    offer unavailable in hidden mode", because a hidden review publishes no summary; otherwise, on
    GitHub, the hint to run `{{SKILL:review}} <PR>` on the final head before this gate,
-   and on a `tea`-backed forge "tick offer unavailable on this forge".
+   and on a `gt`-backed forge "tick offer unavailable on this forge".
 
    **Observe the issue's recorded open points as well — for the report, and for nothing else.** The
    richest record of what is still open in an issue is not its body but the canonical planning

@@ -14888,12 +14888,12 @@ test('the tick offer is forge-only, capability-gated and leaves every other case
     observation,
     /Every other case leaves the verdict and everything after it exactly as without this check/,
   );
-  // GitHub gets the actionable hint; a tea-backed forge is told the offer cannot exist.
+  // GitHub gets the actionable hint; a gt-backed forge is told the offer cannot exist.
   assert.match(
     observation,
     /on GitHub, the hint to run `[^`]*review[^`]*<PR>` on the final head before this gate/,
   );
-  assert.match(observation, /on a `tea`-backed forge "tick offer unavailable on this forge"/);
+  assert.match(observation, /on a `gt`-backed forge "tick offer unavailable on this forge"/);
   // Hidden mode publishes no review summary, so no review can qualify and no review hint is given.
   assert.match(
     observation,
@@ -15888,22 +15888,17 @@ test('the forge preflight probes issueClose, degrades without it, and never call
     phase0,
     /Forgejo supports `pullRequestStatus`, `pullRequestChecksWait`, `pullRequestMerge`, `viewerRead`, `prReviewsRead`, and `issueCommentsRead`/,
   );
-  // The mark-ready capability is conditional on the installed `tea`, like `issueClose`, so the
+  // The mark-ready capability is conditional on the installed `gt`, like `issueClose`, so the
   // list names it only together with the helper's report.
   assert.match(
     phase0,
-    /`pullRequestMarkReady` only where the helper reports it, which needs a `tea` that edits titles, creates its drafts as a work-in-progress title, and has `api --include`/,
+    /`pullRequestMarkReady` only where the helper reports it, which needs a `gt` that edits titles, documents its drafts as a work-in-progress title, and has that API transport/,
   );
-  // And it is supported on a different footing from `issueClose`: the close rides the probed
-  // `tea api` transport, the comment read rides `tea`'s issue support, so a `tea` built without
-  // `--include` loses the offer and keeps the observation. Listing them together would be wrong.
+  // The comment read is a raw read like the pull-request reads, so it is available exactly where
+  // they are; naming another footing would promise a read the probe does not attest.
   assert.match(
     phase0,
-    near(
-      '`issueCommentsRead` rides no part of that transport',
-      "still reads a forge issue's canonical planning comment",
-      250,
-    ),
+    /On Forgejo this capability rides the same probed `gt` API transport as the pull-request reads/,
   );
 });
 
@@ -16582,9 +16577,8 @@ test('an unreadable conflictResolution resolves to off in every source that docu
   }
 });
 
-// Invariant: the comment read is report-only and does not degrade with the
-// `tea api --include` transport that `issue-close` rides.
-test('the merge-gate operation table gains issue-close and issue-comments-read, on their own transports', () => {
+// Invariant: the comment read is report-only and, like `issue-close`, rides the `gt` API transport.
+test('the merge-gate operation table gains issue-close and issue-comments-read, both on the API transport', () => {
   const gateOps = section(
     source('docs/user-guide/remote-tracker.md'),
     '## Merge gate operations',
@@ -16628,19 +16622,15 @@ test('the merge-gate operation table gains issue-close and issue-comments-read, 
     prose(tableRow(gateOps, '`issue-comments-read`')),
     near('report-only', 'no completion verdict, no terminal-transition offer and no write', 200),
   );
-  // It is not gated on the `tea api --include` transport `issue-close` rides, so the two must not
-  // be documented as degrading together - a `tea` without `--include` still reads the comment.
-  assert.match(
-    prose(tableRow(gateOps, '`issue-comments-read`')),
-    near('not the `tea api --include` transport', 'still serves it', 200),
-  );
+  // Every Forgejo read of this table is a raw API read, so the row names the one transport it needs.
+  assert.match(prose(tableRow(gateOps, '`issue-comments-read`')), /rides the `gt api` transport/);
 
-  // Decision 9 adds no probe: `issue-close` rides the `tea api` transport the gate reads already
-  // use, so it simply joins the operations a `tea` without `--include` reports unsupported, as
-  // does `issue-state-wait`, whose raw issue read rides the same transport (issue #993).
+  // Decision 9 adds no probe: `issue-close` rides the `gt api` transport the gate reads already
+  // use, so it simply joins the operations a `gt` without that transport reports unsupported, as do
+  // `issue-comments-read` and `issue-state-wait` (issue #993).
   assert.match(
     prose(source('docs/user-guide/troubleshooting.md')),
-    /a `tea` without it reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read`, `issue-close` and `issue-state-wait` as `UNSUPPORTED_CAPABILITY`/,
+    /reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read`, `issue-close`, `issue-comments-read` and `issue-state-wait` as `UNSUPPORTED_CAPABILITY`/,
   );
 });
 
@@ -19983,7 +19973,7 @@ test('the provider-settled report names each thread, its URL and the manual next
     near("(?:do not|don't|never|not to) reply", 'thread', 200),
     'the report must warn against replying in the thread',
   );
-  // Invariant: tea review comments are grouped into threads, so a human reply joins the bot's
+  // Invariant: Gitea review comments are grouped into threads, so a human reply joins the bot's
   // thread instead of opening its own; the warning must name the shape the read actually returns.
   assert.doesNotMatch(fragment, /would appear as a human-authored thread/i);
   assert.match(
@@ -19993,10 +19983,10 @@ test('the provider-settled report names each thread, its URL and the manual next
   );
 });
 
-// Invariant (#552): on a tea-backed forge the two thread writes follow the routes the instance's
+// Invariant (#552): on a gt-backed forge the two thread writes follow the routes the instance's
 // API description declares, so no fragment may claim that such a forge never replies or resolves,
 // while `review-create` stays unsupported on every one of them.
-test('thread-write support on a tea-backed forge is stated per instance, not per provider', () => {
+test('thread-write support on a gt-backed forge is stated per instance, not per provider', () => {
   const writes = prose(source('src/shared/pr-review-thread-writes.md'));
   const comments = prose(source('src/shared/pr-review-comments.md'));
   const gate = prose(mergeGateSource());

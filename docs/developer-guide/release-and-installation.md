@@ -553,7 +553,7 @@ further modules below its core — `remote-tracker-shared-core.mjs`, `-decomposi
 `-github-core.mjs`, `-forgejo-core.mjs` and `-ledger-core.mjs` — which the same registration and byte-identity guards
 cover. Installed skills therefore
 require Node.js 22 or newer at runtime. None of them has third-party runtime dependencies;
-existing `gh` or `tea` installations remain the remote-tracker's credential and transport boundary.
+existing `gh` or `gt` installations remain the remote-tracker's credential and transport boundary.
 Issue Buddy serializes every mutating operation, including retention and cleanup, through a
 dependency-free loopback mutex in `issue-buddy-core.mjs`. Its endpoint is exclusively
 `127.0.0.1:49152 + (first32bits(SHA-256(canonical physical common Git directory)) mod 16384)`;

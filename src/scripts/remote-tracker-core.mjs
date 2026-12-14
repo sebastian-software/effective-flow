@@ -52,7 +52,7 @@ import {
   markBody,
   resolveVisibility,
   stampMarker,
-  teaApiReadPlan,
+  gtApiReadPlan,
 } from './remote-tracker-shared-core.mjs';
 import {
   ACTIVE_DECOMPOSITION_STATUSES,
@@ -393,7 +393,7 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'pr-list': 'pullRequestList',
   'pr-status-read': 'pullRequestStatus',
   'pr-checks-wait': 'pullRequestChecksWait',
-  // The wake wait rides the status read's transport, `tea api` on Forgejo.
+  // The wake wait rides the status read's transport, `gt api` on Forgejo.
   'pr-wake-wait': 'pullRequestStatus',
   // A named entry like `pr-reviews-read`: the classification is a `pr-read` first.
   'pr-draft-classify': 'pullRequestRead',
@@ -409,8 +409,8 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'review-thread-resolve': 'reviewThreadResolution',
 });
 
-// The operations whose capability a tea-backed forge states only after reading its API description
-// (see `readTeaSwagger`), and whose plan the builder makes only from that probe's evidence.
+// The operations whose capability a gt-backed forge states only after reading its API description
+// (see `readForgeApiDescription`), and whose plan the builder makes only from that probe's evidence.
 const THREAD_WRITE_OPERATIONS = new Set(['review-thread-reply', 'review-thread-resolve']);
 
 const REVIEW_BODY_LANGUAGE = Object.freeze({
@@ -773,7 +773,7 @@ function normalizeProvider(provider) {
   fail('INVALID_PAYLOAD', 'provider override must be github, forgejo, or auto', { provider });
 }
 
-function teaLoginHost(login) {
+function gtLoginHost(login) {
   const candidate = typeof login === 'string' ? login : (login?.url ?? login?.host ?? login?.name);
   if (typeof candidate !== 'string' || candidate.trim() === '') return undefined;
   try {
@@ -785,23 +785,53 @@ function teaLoginHost(login) {
   }
 }
 
-function matchingTeaLogin(logins = [], host) {
-  if (!Array.isArray(logins)) fail('INVALID_PAYLOAD', 'teaLogins must be an array');
+function matchingGtLogin(logins = [], host) {
+  if (!Array.isArray(logins)) fail('INVALID_PAYLOAD', 'gtLogins must be an array');
   for (const login of logins) {
-    if (teaLoginHost(login) !== normalizeHost(host)) continue;
+    if (gtLoginHost(login) !== normalizeHost(host)) continue;
     const name = typeof login === 'string' ? host : (login.name ?? login.login ?? host);
     return {
       host: normalizeHost(host),
-      name: requireString(name, 'tea login name'),
+      name: requireString(name, 'gt login name'),
       ...(typeof login?.url === 'string' ? { url: login.url } : {}),
     };
   }
   return undefined;
 }
 
-function teaLoginHosts(logins = []) {
-  if (!Array.isArray(logins)) fail('INVALID_PAYLOAD', 'teaLogins must be an array');
-  return new Set(logins.map(teaLoginHost).filter(Boolean));
+// The local account listing: one row per account, with the instance URL it belongs to.
+const GT_ACCOUNTS_ARGS = Object.freeze([
+  'auth',
+  'status',
+  '--json',
+  'host,user,active,credential_available',
+]);
+
+// The usable accounts of one `gt auth status` listing as login records whose `name`, the value
+// `--host` takes, is the instance URL: origin plus path without a trailing slash. Userinfo, query
+// and fragment are dropped, so no credential an account host might carry leaves this function. `gt`
+// acts as the active account of a host, so an inactive one or one without a credential is no login.
+function usableGtLogins(accounts) {
+  if (!Array.isArray(accounts)) return [];
+  return accounts.flatMap((account) => {
+    if (account?.active !== true || account.credential_available !== true) return [];
+    if (typeof account.host !== 'string') return [];
+    const host = account.host.trim();
+    let url;
+    try {
+      url = new URL(host.includes('://') ? host : `https://${host}`);
+    } catch {
+      return [];
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return [];
+    const instance = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+    return [{ name: instance, url: instance }];
+  });
+}
+
+function gtLoginHosts(logins = []) {
+  if (!Array.isArray(logins)) fail('INVALID_PAYLOAD', 'gtLogins must be an array');
+  return new Set(logins.map(gtLoginHost).filter(Boolean));
 }
 
 export function parseRemote(remote, options = {}) {
@@ -849,7 +879,7 @@ export function parseRemote(remote, options = {}) {
   const override = normalizeProvider(options.provider ?? options.remoteToolOverride);
   if (override) return { ...normalized, provider: override };
   if (normalized.host === 'github.com') return { ...normalized, provider: 'github' };
-  const login = matchingTeaLogin(options.teaLogins, normalized.host);
+  const login = matchingGtLogin(options.gtLogins, normalized.host);
   if (login) {
     return { ...normalized, provider: 'forgejo', login: login.name };
   }
@@ -1438,12 +1468,12 @@ function repositoryFromInput(input) {
       normalizeProvider(repository.provider ?? input.provider) ??
       (host === 'github.com'
         ? 'github'
-        : teaLoginHosts(input.teaLogins).has(host)
+        : gtLoginHosts(input.gtLogins).has(host)
           ? 'forgejo'
           : undefined);
     if (!provider)
       fail('AMBIGUOUS_HOST', 'repository host requires an explicit provider', { host });
-    const login = repository.login ?? matchingTeaLogin(input.teaLogins, host)?.name;
+    const login = repository.login ?? matchingGtLogin(input.gtLogins, host)?.name;
     return {
       host,
       owner,
@@ -1460,7 +1490,7 @@ function repositoryFromInput(input) {
 async function resolveRepositoryInput(input, runner) {
   if (input.repository) return repositoryFromInput(input);
   // An explicit origin URL classifies exactly as one read from `cwd`: an ambiguous host falls back
-  // to the configured tea logins below, so a caller that already holds the URL (Issue Buddy, plan
+  // to the configured gt accounts below, so a caller that already holds the URL (Issue Buddy, plan
   // publication) resolves a Forgejo origin too.
   if (input.remote) return classifyOrigin(requireString(input.remote, 'remote'), input, runner);
   const inside = await runner({
@@ -1488,8 +1518,8 @@ async function resolveRepositoryInput(input, runner) {
   return classifyOrigin(origin.stdout.trim(), input, runner);
 }
 
-// Only `AMBIGUOUS_HOST` without an explicit provider consults `tea logins list`, a local read of
-// the configured logins that contacts no forge. A failed or missing tea keeps the original error.
+// Only `AMBIGUOUS_HOST` without an explicit provider consults `gt auth status`, a local read of
+// the configured accounts that contacts no forge. A failed or missing gt keeps the original error.
 async function classifyOrigin(remote, input, runner) {
   try {
     return parseRemote(remote, input);
@@ -1500,28 +1530,27 @@ async function classifyOrigin(remote, input, runner) {
     ) {
       throw error;
     }
-    const teaLogins = await readTeaLogins(runner);
-    if (teaLogins === undefined) throw error;
-    return parseRemote(remote, { ...input, teaLogins });
+    const gtLogins = await readGtLogins(runner);
+    if (gtLogins === undefined) throw error;
+    return parseRemote(remote, { ...input, gtLogins });
   }
 }
 
-// The configured tea logins, a local read that contacts no forge. `undefined` when tea is missing,
-// fails or cannot run; malformed JSON from a tea that ran stays an `INVALID_PAYLOAD`.
-async function readTeaLogins(runner, timeoutMs) {
-  let logins;
+// The usable gt logins, a local read that contacts no forge. `undefined` when gt is missing, fails
+// or cannot run; malformed JSON from a gt that ran stays an `INVALID_PAYLOAD`.
+async function readGtLogins(runner, timeoutMs) {
+  let accounts;
   try {
-    logins = await runner({
-      executable: 'tea',
-      args: ['logins', 'list', '--output', 'json'],
+    accounts = await runner({
+      executable: 'gt',
+      args: [...GT_ACCOUNTS_ARGS],
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
     });
   } catch {
     return undefined;
   }
-  if (logins?.status !== 0) return undefined;
-  const parsed = parseJsonOutput(logins, 'tea logins');
-  return Array.isArray(parsed) ? parsed : (parsed?.logins ?? []);
+  if (accounts?.status !== 0) return undefined;
+  return usableGtLogins(parseJsonOutput(accounts, 'gt accounts'));
 }
 
 // The bound of each local classification command; one that times out classifies nothing.
@@ -1539,10 +1568,10 @@ const GH_TOKEN_ENV_CLEARED = Object.freeze({
 const FOREIGN_HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
 
 // The provider of a repository on `host`, derived from local data only and never from a proposal:
-// `github.com`, then a host `gh` holds a credential for, then a host with a tea login. Only the exit
+// `github.com`, then a host `gh` holds a credential for, then a host with a gt login. Only the exit
 // status of `gh auth token`, run without environment tokens and bounded at 10 seconds, is read;
 // its stdout is the token and is dropped unread. The Forgejo
-// answer carries the matched login name and a one-entry `teaLogins` of name and host alone, so no
+// answer carries the matched login name and a one-entry `gtLogins` of name and host alone, so no
 // configured login URL, which may carry userinfo, leaves this function. A missing or failing CLI is
 // not an error here: an unclassified host answers `null`.
 export async function resolveForeignProvider({ host, runner } = {}) {
@@ -1570,14 +1599,14 @@ export async function resolveForeignProvider({ host, runner } = {}) {
   if (ghStatus === 0) return { provider: 'github' };
   let logins;
   try {
-    logins = await readTeaLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
+    logins = await readGtLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
   } catch {
     return null;
   }
   if (!Array.isArray(logins)) return null;
   let login;
   try {
-    login = matchingTeaLogin(logins, normalized);
+    login = matchingGtLogin(logins, normalized);
   } catch {
     return null;
   }
@@ -1585,7 +1614,7 @@ export async function resolveForeignProvider({ host, runner } = {}) {
   return {
     provider: 'forgejo',
     login: login.name,
-    teaLogins: [{ name: login.name, host: normalized }],
+    gtLogins: [{ name: login.name, host: normalized }],
   };
 }
 
@@ -2169,10 +2198,9 @@ export function compareDecompositionContainer(input) {
 
 const FORGEJO_MAX_PAGES = 1000;
 
-// The shape and the total, read off one `tea api --include` response. A body that is not an array is
-// never silently treated as an empty page: on this transport a 4xx body is an object, and
-// `teaApiSuccess` has already rejected those, so anything else left here is a payload nobody can
-// interpret.
+// The shape and the total, read off one `gt api --include` response. A body that is not an array is
+// never silently treated as an empty page: a 4xx body is an object, and `gtApiSuccess` has already
+// rejected those, so anything else left here is a payload nobody can interpret.
 function forgejoListPage(response, label, page) {
   if (!Array.isArray(response.body)) {
     fail('INVALID_PAYLOAD', `${label} returned a non-list payload`, {
@@ -2189,12 +2217,11 @@ function forgejoListPage(response, label, page) {
   return { items: response.body, total };
 }
 
-// A single unpaginated raw-API list read. Forgejo's review-comment endpoint takes no `page` or
-// `limit`, so paging it would re-request the same list until the bound ran out; it is read once and
-// guarded by the header instead.
-async function readForgejoList(repository, endpoint, runner, label) {
-  const plan = teaApiReadPlan(repository, endpoint);
-  const response = teaApiSuccess(await runChecked(runner, plan, label), label);
+// A single unpaginated raw-API list read. Forgejo's issue-comment and review-comment endpoints take
+// no `page` or `limit`, so paging them would re-request the same list until the bound ran out; each
+// is read once and guarded by the header instead.
+async function readForgejoList(plan, runner, label) {
+  const response = gtApiSuccess(await runChecked(runner, plan, label), label);
   const { items, total } = forgejoListPage(response, label);
   if (total !== undefined && total > items.length) {
     fail('INVALID_PAYLOAD', `${label} returned a truncated list`, {
@@ -2220,8 +2247,7 @@ async function readForgejoList(repository, endpoint, runner, label) {
 // body, so treating it as an exact count would fail an ordinary read with `INVALID_PAYLOAD` for as
 // long as a third party keeps an unsubmitted review open — and take `merge-gate` condition 7 down
 // with it. For such an endpoint the header stays an upper bound: it may end the walk early but never
-// condemn it, and exhaustion is proved the way `tea`'s `resp.NextPage` proved it, by paging until a
-// page comes back empty. A short page is deliberately **not** the terminator: Forgejo clamps `limit`
+// condemn it, and exhaustion is proved by paging until a page comes back empty. A short page is deliberately **not** the terminator: Forgejo clamps `limit`
 // to `MAX_RESPONSE_ITEMS`, so a full page is routinely shorter than the page size requested.
 async function readForgejoPaginated(repository, endpoint, runner, label, options = {}) {
   const limit = options.limit ?? FORGEJO_PAGE_LIMIT;
@@ -2231,10 +2257,10 @@ async function readForgejoPaginated(repository, endpoint, runner, label, options
   const commands = [];
   let total;
   for (let page = 1; page <= maxPages; page += 1) {
-    const plan = teaApiReadPlan(repository, forgejoPagedEndpoint(endpoint, page, limit));
+    const plan = gtApiReadPlan(repository, forgejoPagedEndpoint(endpoint, page, limit));
     commands.push(redact(plan));
     const stepLabel = `${label} page ${page}`;
-    const response = teaApiSuccess(await runChecked(runner, plan, stepLabel), stepLabel);
+    const response = gtApiSuccess(await runChecked(runner, plan, stepLabel), stepLabel);
     const parsed = forgejoListPage(response, label, page);
     if (parsed.total !== undefined) total = parsed.total;
     items.push(...parsed.items);
@@ -2277,12 +2303,11 @@ function parseJsonOutput(result, label) {
   }
 }
 
-// tea prints result URLs as OSC 8 terminal hyperlinks, so its human output carries escape
-// sequences even when stdout is a pipe. Remove whole sequences rather than stripping ESC
-// characters: OSC 8 embeds its target URI inside the opening marker, so a character-level strip
-// would leave `]8;id=…;https://…` fragments behind and make the text harder to parse, not easier.
-// Both terminators are covered because tea's choice varies by build. An unterminated sequence
-// simply does not match and survives into the output, where it stays visible for diagnosis.
+// Human-rendered CLI output can carry escape sequences even when stdout is a pipe, for example
+// when the environment forces color. Remove whole sequences rather than stripping ESC characters:
+// an OSC 8 hyperlink embeds its target URI inside the opening marker, so a character-level strip
+// would leave `]8;id=…;https://…` fragments behind. An unterminated sequence simply does not match
+// and survives into the output, where it stays visible for diagnosis.
 const ANSI_SEQUENCE = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 function stripAnsiSequences(text) {
@@ -2312,11 +2337,29 @@ function parseCommandOutput(result, plan, label) {
   };
 }
 
-// The response of a `tea api --include` call, split into its status, its headers and its body.
-// `parseCommandOutput`'s `includesHeaders` branch cannot serve this: tea writes the status line and
-// the header block to **stderr** where `gh --include` writes them to stdout, so that branch would
-// find plain JSON on stdout, take the early return, and hand a 403 body on as data. The last status
-// line wins, so an intermediate redirect never masks the response that actually answered.
+// The header block of the response that answered a `gt api --include` call, or `undefined` when gt
+// stated none: a transport failure or a host without an account ends the call before any response.
+// gt writes the status line and headers to **stderr**, a blank line after them, and its own
+// `Error: …` line behind that for a non-2xx response. Only leading blocks that open with a status
+// line count, so forge text quoted in that error line can never pose as a status or a header, and
+// the last such block wins, so an intermediate redirect never masks the response that answered.
+function gtApiHeaderBlock(result) {
+  const text = typeof result?.stderr === 'string' ? result.stderr : '';
+  const start = text.search(/^HTTP\/\S+\s+\d{3}\b/im);
+  if (start === -1) return undefined;
+  let answered;
+  for (const block of text.slice(start).split(/\r?\n\r?\n/)) {
+    const lines = block.split(/\r?\n/);
+    const status = /^HTTP\/\S+\s+(\d{3})\b/i.exec(lines[0])?.[1];
+    if (status === undefined) break;
+    answered = { status: Number(status), lines: lines.slice(1) };
+  }
+  return answered;
+}
+
+// The response of a `gt api --include` call, split into its status, its headers and its body.
+// `parseCommandOutput`'s `includesHeaders` branch cannot serve this: it expects the header block on
+// stdout, where `gh --include` writes it, and would hand a 403 body on as data.
 //
 // The body is **not** parsed here, and that ordering is the contract rather than a refactoring
 // convenience: only a 2xx body is data, and only a caller that has read the status knows which it
@@ -2325,21 +2368,20 @@ function parseCommandOutput(result, plan, label) {
 // `INVALID_PAYLOAD` — losing the `mutationMayHaveSucceeded` flag on exactly the mutations whose
 // documented recovery is a state re-read. A non-JSON body is a diagnostic on that path, never a
 // reason to discard a status the forge did state.
-function readTeaApiResponse(result, label) {
-  const headerText = stripAnsiSequences(result?.stderr ?? '');
-  const statusLines = [...headerText.matchAll(/^HTTP\/\S+\s+(\d{3})\b/gim)];
-  if (statusLines.length === 0) {
+function readGtApiResponse(result, label) {
+  const block = gtApiHeaderBlock(result);
+  if (block === undefined) {
     fail('INVALID_PAYLOAD', `${label} returned no HTTP status line`, {
-      stderr: redact(headerText.slice(0, 500)),
+      stderr: redact((result?.stderr ?? '').slice(0, 500)),
     });
   }
   const headers = new Map();
-  for (const line of headerText.split(/\r?\n/)) {
+  for (const line of block.lines) {
     const match = line.match(/^([A-Za-z0-9-]+):\s*(.*)$/);
     if (match) headers.set(match[1].toLowerCase(), match[2].trim());
   }
   return {
-    status: Number(statusLines.at(-1)[1]),
+    status: block.status,
     headers,
     // Strict: a 2xx body that is not JSON is a provider payload nobody can read, and that is an
     // `INVALID_PAYLOAD` exactly as before. Callers invoke this only after the status admitted the
@@ -2349,10 +2391,10 @@ function readTeaApiResponse(result, label) {
 }
 
 // The tolerant counterpart, for a status that already decided the outcome. It reports whatever
-// object the body happens to be so `teaApiMessage` can quote the forge's own wording, and reports
+// object the body happens to be so `gtApiMessage` can quote the forge's own wording, and reports
 // nothing at all when the body is empty or is not JSON. It never fails: on this path the status is
 // the verdict, and an unparseable diagnostic must not be able to overrule it.
-function teaApiDiagnosticBody(result) {
+function gtApiDiagnosticBody(result) {
   const text = typeof result?.stdout === 'string' ? result.stdout.trim() : '';
   if (text === '') return undefined;
   try {
@@ -2362,11 +2404,24 @@ function teaApiDiagnosticBody(result) {
   }
 }
 
-function isTeaApiIncludePlan(plan) {
-  return plan.executable === 'tea' && plan.args[0] === 'api' && plan.args.includes('--include');
+function isGtApiIncludePlan(plan) {
+  return plan.executable === 'gt' && plan.args[0] === 'api' && plan.args.includes('--include');
 }
 
-function teaApiMessage(body) {
+// Whether a `gt api --include` call ended with a response of the forge. gt exits nonzero on every
+// status outside 2xx, so the stated status and not the exit code decides such a call. A process
+// that was killed, timed out or never ran states nothing, whatever it printed before. Neither does
+// a nonzero exit behind a 2xx status: the response broke off after its headers, so the exit code
+// decides and a mutation stays flagged as possibly applied.
+function gtApiAnswered(plan, result) {
+  if (!isGtApiIncludePlan(plan) || !Number.isInteger(result?.status)) return false;
+  if (result.error || result.timedOut === true) return false;
+  const answered = gtApiHeaderBlock(result)?.status;
+  if (answered === undefined) return false;
+  return result.status === 0 || answered < 200 || answered > 299;
+}
+
+function gtApiMessage(body) {
   return typeof body?.message === 'string' && body.message.trim() !== ''
     ? redact(body.message.trim())
     : undefined;
@@ -2375,13 +2430,12 @@ function teaApiMessage(body) {
 // The operations whose documented recovery is "after `mutationMayHaveSucceeded: true`, never
 // re-run without first re-reading the state". Every failure path that can end one of them has to
 // agree about which they are, so the membership lives here rather than in each path: `runChecked`
-// reads it when the CLI itself failed, and `teaApiSuccess` reads it when `tea api` exited 0 and the
-// forge answered 5xx, which on that transport is the same ambiguity wearing a status line. Two
-// copies of the rule are what let a Forgejo `issue-close` take the one path neither of them
-// covered. The three PR comment writes — a thread reply, a PR comment and a review submission —
-// belong for the same reason: the forge may store the comment before the response is lost, a blind
-// repeat posts it twice, and their documented recovery (`shared/pr-write-recovery.md`) re-reads the
-// written target before allowing at most one repeat.
+// reads it when the CLI itself failed, and `gtApiSuccess` reads it when the forge answered 5xx,
+// which is the same ambiguity wearing a status line. Two copies of the rule are what let a Forgejo
+// `issue-close` take the one path neither of them covered. The three PR comment writes — a thread
+// reply, a PR comment and a review submission — belong for the same reason: the forge may store the
+// comment before the response is lost, a blind repeat posts it twice, and their documented recovery
+// (`shared/pr-write-recovery.md`) re-reads the written target before allowing at most one repeat.
 const POSSIBLY_APPLIED_MUTATIONS = new Set([
   'pr-merge',
   'issue-sub-issue-create',
@@ -2408,14 +2462,14 @@ function ghStatedPrWriteRefusal(plan, label, result) {
 // A non-2xx status becomes a structured error rather than data. A 4xx is never retryable: an auth,
 // path or permission failure repeats identically. A 5xx is retryable for a read, which observes
 // nothing and changes nothing by being repeated — but for one of the mutations above it is the
-// ambiguous outcome this transport would otherwise hide. `tea api` exits 0 whatever the status, so
-// such a 5xx never reaches `runChecked`'s exit-code tolerance and would be reported as a plain
+// ambiguous outcome a status line would otherwise hide. `runChecked` hands every answered `gt api`
+// call here, so without this rule such a 5xx would be reported as a plain
 // retryable refusal: the forge may have applied the request before it failed to answer, and a
 // caller that reads that as "the forge did not act" retries a write that already landed and skips
 // the re-read the operation documents. It is reported as possibly applied and non-retryable
 // instead, and its message stops claiming a refusal nobody stated.
-function teaApiSuccess(result, label) {
-  const response = readTeaApiResponse(result, label);
+function gtApiSuccess(result, label) {
+  const response = readGtApiResponse(result, label);
   // The same mapping `runChecked` applies to GitHub's 404: the forge knows no such collaborator.
   if (label === 'collaborator-permission-read' && response.status === 404) {
     fail('TARGET_NOT_FOUND', 'collaborator permission was not found');
@@ -2424,7 +2478,7 @@ function teaApiSuccess(result, label) {
     // Read tolerantly, because the status has already decided this. A forge behind a reverse proxy
     // answers a 502 with that proxy's HTML error page, and a strict parse of it would raise
     // `INVALID_PAYLOAD` and take the flag below with it.
-    const message = teaApiMessage(teaApiDiagnosticBody(result));
+    const message = gtApiMessage(gtApiDiagnosticBody(result));
     const mayHaveApplied = response.status >= 500 && mutationMayHaveApplied(label);
     fail(
       'COMMAND_FAILED',
@@ -2497,7 +2551,12 @@ const NO_REQUIRED_CHECKS_STDERR = 'no required checks reported';
 // GitHub answers a duplicate label with `errors: [{ code: 'already_exists' }]`. The parse is
 // defensive because stdout is whatever the provider sent, including nothing at all; anything that
 // is not that exact shape falls through to COMMAND_FAILED, which is the honest answer for it.
-function reportsAlreadyExists(result) {
+// gt refuses a duplicate label itself, with an empty stdout and the reason on stderr
+// (`Error: label "bug" already exists in o/r; …`).
+function reportsAlreadyExists(plan, result) {
+  if (plan.executable === 'gt') {
+    return /^Error: label .+ already exists in \S/im.test(result?.stderr ?? '');
+  }
   const text = typeof result?.stdout === 'string' ? result.stdout.trim() : '';
   if (text === '') return false;
   let payload;
@@ -2557,6 +2616,34 @@ function draftCreateRunner(runner) {
   };
 }
 
+// `gt issue create` and `gt pr create` exit nonzero when the forge created the item but dropped
+// part of the request, for example its labels, and still print the created number and URL. That is
+// no success, but the item exists: a retry would create a second one. So a failed Forgejo create
+// whose stdout carries a valid URL of the requested kind in this repository fails non-retryably
+// and names what was created; every other outcome is left to `runChecked`.
+function forgejoCreateRunner(operation, runner, repository) {
+  return async (call) => {
+    const result = await runner(call);
+    if (result?.status === 0) return result;
+    const created = createdReference(operation, result?.stdout, repository);
+    if (created === undefined) return result;
+    fail(
+      'COMMAND_FAILED',
+      `${operation} created ${created.url} but did not complete`,
+      {
+        executable: call.executable,
+        args: redact(call.args),
+        status: result.status,
+        stderr: redact(result.stderr ?? ''),
+        mutationMayHaveSucceeded: true,
+        number: created.number,
+        url: created.url,
+      },
+      false,
+    );
+  };
+}
+
 function isNoRequiredChecksResponse(result, plan) {
   if (!result || result.status === 0) return false;
   if (!plan.args.includes('--required')) return false;
@@ -2568,6 +2655,8 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
   if (result?.error?.code === 'ENOENT') {
     fail('CLI_MISSING', `${plan.executable} is not installed`, { executable: plan.executable });
   }
+  // The caller reads the stated status, through `gtApiSuccess` or a rule of its own.
+  if (gtApiAnswered(plan, result)) return result;
   // The watch half of the wait is asked for nothing but the blocking itself. Its stdout is a TSV
   // table it may reprint several times, and its exit status conflates a red check with a broken
   // invocation, so both belong to the JSON read that follows rather than here. Exactly one fact
@@ -2622,24 +2711,24 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     // was written for. It signals on the runner result instead of through a synthetic stdout
     // sentinel, following the `requiredChecksDefined` idiom above: a caller that has to reshape
     // stdout to state a fact about the run is stating it in the wrong place.
-    if (plan.tolerateAlreadyExists === true && reportsAlreadyExists(result)) {
+    if (plan.tolerateAlreadyExists === true && reportsAlreadyExists(plan, result)) {
       return { ...result, status: 0, stdout: '', alreadyExists: true };
     }
     // A failed merge, a failed parent-aware issue create, a failed issue close, or a failed PR
     // comment write (thread reply, PR comment, review submission) is not safely retryable: the
     // forge may have accepted it before the connection dropped, so a second attempt could act on
     // state nobody verified or post the same comment twice. The caller has to re-read instead — the
-    // same discipline the human-output create normalizers require when a successful command yields
-    // no usable result URL. `issue-close` earns its place for the re-read half rather than the
+    // same discipline the create normalizers require when a successful command yields no usable
+    // result URL. `issue-close` earns its place for the re-read half rather than the
     // retry half: repeating the PATCH would be harmless, but the flag is the only thing that tells a
     // caller the forge may already have acted, and a caller that reads its absence as "nothing
     // happened" leaves the in-progress label on a closed issue and its container entry open.
     // Membership is therefore decided by the operation's documented recovery — each member is
     // documented as "after `mutationMayHaveSucceeded: true`, never re-run without first re-reading
     // the state" — and not by whether a repeat would duplicate anything. The membership itself lives
-    // beside `teaApiSuccess`, which applies the same set to a 5xx the forge did state: on the
-    // `tea api` transport that failure exits 0 and never reaches this exit-code path at all. A PR
-    // write that gh reports as a stated 4xx is a refusal like `teaApiSuccess`'s and stays unflagged.
+    // beside `gtApiSuccess`, which applies the same set to a 5xx the forge did state: on the
+    // `gt api` transport an answered call never reaches this exit-code path at all. A PR
+    // write that gh reports as a stated 4xx is a refusal like `gtApiSuccess`'s and stays unflagged.
     const member = mutationMayHaveApplied(label);
     const mayHaveApplied = member && !ghStatedPrWriteRefusal(plan, label, result);
     fail(
@@ -2698,11 +2787,27 @@ function assertMinimumVersion(actual, minimum, executable) {
 // stays where it is regardless — the read still needs `--json`.
 const GH_PR_GATE_MINIMUM_VERSION = Object.freeze([2, 50, 0]);
 
-async function probeTeaHelp(runner, args, required = []) {
-  const result = await runner({ executable: 'tea', args: [...args, '--help'] });
-  if (!result || result.status !== 0) return false;
-  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-  return required.every((token) => output.includes(token));
+// The verified gt release, and the minimum this adapter accepts.
+const GT_MINIMUM_VERSION = Object.freeze([2, 1, 0]);
+
+// Other tools install a `gt` too; Graphite's prints a bare version number. Only the Gitea CLI names
+// itself `gt version …` and links its release under gitea.com/gitea/cli.
+function assertGiteaCli(versionText) {
+  if (/^gt version \d/m.test(versionText) && versionText.includes('gitea.com/gitea/cli')) return;
+  fail('UNSUPPORTED_CAPABILITY', 'the installed gt is not the Gitea CLI (gitea.com/gitea/cli)', {
+    capability: 'version',
+    version: redact(versionText.trim().slice(0, 500)),
+    minimum: GT_MINIMUM_VERSION.join('.'),
+  });
+}
+
+// Reads one subcommand's help once and answers which flags or phrases it states. A failed help
+// call states none.
+async function probeGtHelp(runner, args) {
+  const result = await runner({ executable: 'gt', args: [...args, '--help'] });
+  const output =
+    result?.status === 0 ? `${result.stdout ?? ''}\n${result.stderr ?? ''}` : undefined;
+  return (...required) => output !== undefined && required.every((token) => output.includes(token));
 }
 
 async function probeGhHelp(runner, args, required = []) {
@@ -2714,55 +2819,28 @@ async function probeGhHelp(runner, args, required = []) {
 
 // The two review-thread write routes, exactly as a forge's `/swagger.v1.json` declares them. Gitea
 // serves both; Forgejo declares neither today, which is why the probe reads them per instance
-// instead of stating one answer for every tea-backed forge.
+// instead of stating one answer for every gt-backed forge.
 const THREAD_REPLY_ROUTE = '/repos/{owner}/{repo}/pulls/{index}/comments/{id}/replies';
 const THREAD_RESOLVE_ROUTE = '/repos/{owner}/{repo}/pulls/comments/{id}/resolve';
 
-// The API description's address, built from the selected login record and nothing else: `tea api`
-// attaches that login's token to the request, so no other source — the remote URL, an input field —
-// may contribute host or path. Origin plus path keeps a sub-path installation and drops any
-// userinfo, query or fragment the record might carry. A login without a usable http(s) URL yields
-// no address, which the probe treats as a failed fetch.
-function teaSwaggerUrl(login) {
-  if (typeof login.url !== 'string') return undefined;
-  let parsed;
-  try {
-    parsed = new URL(login.url.trim());
-  } catch {
-    return undefined;
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
-  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}/swagger.v1.json`;
-}
-
-// Reads the forge's API description once. An absolute `http(s)://` endpoint reaches the forge
-// unprefixed — tea's `buildURL` (`modules/api/client.go`, v0.14.2) adds `/api/v1` only to a
-// relative one and refuses an absolute URL whose host is not the login's. Every failure — no
+// Reads the forge's API description once, anonymously: it lies outside `/api/v1`, and gt refuses
+// every URL there. The address comes from the selected login's URL and nothing else, so a sub-path
+// installation is kept, and only `https:` qualifies (`anonymousProofBase`). Every failure — no
 // transport, no address, a runner error, a non-2xx status, a body that is not JSON or carries no
 // `paths` — answers `undefined`: the description is evidence for two optional writes, never a
 // precondition of the probe.
-async function readTeaSwagger(runner, login, transport) {
-  const url = transport ? teaSwaggerUrl(login) : undefined;
-  if (url === undefined) return undefined;
-  const result = await runner({
-    executable: 'tea',
-    args: ['api', url, '--include', '--login', login.name],
-  });
-  if (!result || result.status !== 0) return undefined;
-  try {
-    const response = readTeaApiResponse(result, 'probe swagger');
-    if (response.status < 200 || response.status >= 300) return undefined;
-    const document = response.readBody();
-    const paths = document?.paths;
-    return paths && typeof paths === 'object' && !Array.isArray(paths) ? document : undefined;
-  } catch {
-    return undefined;
-  }
+async function readForgeApiDescription(runner, login, transport) {
+  const { base } = anonymousProofBase(login.url);
+  if (!transport || base === undefined) return undefined;
+  const response = await anonymousGet(runner, `${base}/swagger.v1.json`);
+  if (response.reason || response.status < 200 || response.status >= 300) return undefined;
+  const paths = response.body?.paths;
+  return paths && typeof paths === 'object' && !Array.isArray(paths) ? response.body : undefined;
 }
 
 // Diagnostic only; the write capabilities come from the declared paths alone. Forgejo states its
 // version as `<forgejo>+gitea-<gitea>`, Gitea as a plain version.
-function teaForgeFlavor(document) {
+function forgeFlavor(document) {
   const version = document?.info?.version;
   if (typeof version !== 'string') return 'unknown';
   return version.includes('+gitea-') ? 'forgejo' : 'gitea';
@@ -2772,7 +2850,7 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
   if (typeof runner !== 'function') {
     fail('INVALID_PAYLOAD', 'probeProvider requires an injected process runner');
   }
-  const executable = repository.provider === 'github' ? 'gh' : 'tea';
+  const executable = repository.provider === 'github' ? 'gh' : 'gt';
   const versionResult = await runner({ executable, args: ['--version'] });
   if (versionResult?.error?.code === 'ENOENT') {
     fail('CLI_MISSING', `${executable} is not installed`, { executable });
@@ -2783,13 +2861,12 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       stderr: redact(versionResult?.stderr ?? ''),
     });
   }
+  if (repository.provider !== 'github') assertGiteaCli(versionResult.stdout);
   const version = versionResult.stdout.trim().split(/\r?\n/)[0];
   const versionTuple = parseCliVersion(versionResult.stdout, executable);
   assertMinimumVersion(
     versionTuple,
-    // tea 0.14.2 is the first release whose `pulls create` accepts a `--repo` slug together with an
-    // explicit `--head`; 0.14.1 rejects that combination outright.
-    repository.provider === 'github' ? [2, 0, 0] : [0, 14, 2],
+    repository.provider === 'github' ? [2, 0, 0] : GT_MINIMUM_VERSION,
     executable,
   );
   if (repository.provider === 'github') {
@@ -2880,98 +2957,76 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       },
     };
   }
-  const auth = await runner({ executable, args: ['logins', 'list', '--output', 'json'] });
+  const auth = await runner({ executable, args: [...GT_ACCOUNTS_ARGS] });
   if (!auth || auth.status !== 0) {
-    fail('AUTH_FAILED', `tea has no usable login for ${repository.host}`, {
+    fail('AUTH_FAILED', `gt has no usable account for ${repository.host}`, {
       host: repository.host,
       stderr: redact(auth?.stderr ?? ''),
     });
   }
-  let logins;
+  let accounts;
   try {
-    logins = parseJsonOutput(auth, 'tea logins');
+    accounts = parseJsonOutput(auth, 'gt accounts');
   } catch (error) {
     if (error.code === 'INVALID_PAYLOAD') {
-      fail('UNSUPPORTED_CAPABILITY', 'tea login output does not provide usable JSON', {
+      fail('UNSUPPORTED_CAPABILITY', 'gt account output does not provide usable JSON', {
         capability: 'json',
       });
     }
     throw error;
   }
-  const loginList = Array.isArray(logins) ? logins : (logins?.logins ?? []);
-  const login = matchingTeaLogin(loginList, repository.host);
+  const login = matchingGtLogin(usableGtLogins(accounts), repository.host);
   if (!login) {
-    fail('AUTH_FAILED', `tea has no login matching ${repository.host}`, { host: repository.host });
+    fail('AUTH_FAILED', `gt has no active account matching ${repository.host}`, {
+      host: repository.host,
+    });
   }
   const [
-    issues,
-    issueComments,
-    issueCreate,
-    issueUpdate,
-    issueLabelAdd,
-    issueLabelRemove,
-    pulls,
-    pullComments,
-    pullCreate,
-    pullCreateDraft,
+    api,
+    issueCreateHelp,
+    issueEdit,
+    pullCreateHelp,
     pullEdit,
-    comment,
-    commentUpdate,
-    labelCreate,
-    labelList,
-    apiInclude,
-    pullEditTitle,
-    pullCreateDraftWip,
+    pullReady,
+    labelCreateHelp,
+    labelListHelp,
     // A bounded probe must await every sibling's termination before returning its one envelope.
   ] = await Promise.allSettled([
-    probeTeaHelp(runner, ['issues'], ['--output']),
-    probeTeaHelp(runner, ['issues'], ['--comments']),
-    probeTeaHelp(runner, ['issues', 'create'], ['--title', '--description']),
-    probeTeaHelp(runner, ['issues', 'edit'], ['--description']),
-    probeTeaHelp(runner, ['issues', 'edit'], ['--add-labels']),
-    probeTeaHelp(runner, ['issues', 'edit'], ['--remove-labels']),
-    probeTeaHelp(runner, ['pulls'], ['--output']),
-    probeTeaHelp(runner, ['pulls'], ['--comments']),
-    probeTeaHelp(runner, ['pulls', 'create'], ['--head', '--base']),
-    probeTeaHelp(runner, ['pulls', 'create'], ['--draft']),
-    probeTeaHelp(runner, ['pulls', 'edit'], ['--description']),
-    probeTeaHelp(runner, ['comment'], ['--output']),
-    probeTeaHelp(runner, ['api'], ['--method', '--data']),
-    probeTeaHelp(runner, ['labels', 'create'], ['--output', '--name']),
-    // Label creation is idempotent only because it reads the existing labels first, so the read is
-    // part of the create's contract and every flag that read depends on is probed, not just
-    // `--output`. An older tea missing any of them would otherwise fail the pre-check with an
-    // unstructured COMMAND_FAILED on an unknown flag instead of reporting an unsupported
-    // capability.
-    probeTeaHelp(runner, ['labels', 'list'], ['--output', '--exclude-org', '--page', '--limit']),
-    // The one probe decision 7 requires. `tea api` itself landed in v0.12.0, below this adapter's
-    // 0.14.2 floor, so the transport needs no new version floor; `--include` is source-verified for
-    // `v0.15.1`/`main` only, so it is probed rather than assumed and the floor stays where it is.
-    probeTeaHelp(runner, ['api'], ['--include']),
-    // Appended rather than inserted, because the probe order is positional for every caller that
-    // scripts it. The title edit is its own flag on `pulls edit`, separate from `--description`.
-    probeTeaHelp(runner, ['pulls', 'edit'], ['--title']),
-    // Not a second `--draft` check but the evidence `pr-mark-ready` rests on: tea documents on this
-    // very flag that a draft is a `WIP: ` title prefix. See `pr-mark-ready` in
-    // `remote-tracker-forgejo-core.mjs` for why that decides the mapping.
-    probeTeaHelp(runner, ['pulls', 'create'], ['--draft', 'WIP']),
+    probeGtHelp(runner, ['api']),
+    probeGtHelp(runner, ['issue', 'create']),
+    probeGtHelp(runner, ['issue', 'edit']),
+    probeGtHelp(runner, ['pr', 'create']),
+    probeGtHelp(runner, ['pr', 'edit']),
+    probeGtHelp(runner, ['pr', 'ready']),
+    probeGtHelp(runner, ['label', 'create']),
+    probeGtHelp(runner, ['label', 'list']),
   ]).then((results) =>
     results.map((result) => {
       if (result.status === 'rejected') throw result.reason;
       return result.value;
     }),
   );
-  const labelCreateSupported = labelCreate && labelList;
-  // The `tea api` transport probe the three gate capabilities are gated on: the reads need
-  // `--include`, and the merge needs `--method` and `--data` on top of it. It attests transport
-  // only — a request-body field such as `head_commit_id` cannot be probed at all.
-  const teaApiTransport = commentUpdate && apiInclude;
+  // The one probe every raw read and write rides on: the reads need `--include`, the writes
+  // `--method` and `--input` on top of it. It attests transport only — a request-body field such as
+  // `head_commit_id` cannot be probed at all.
+  const gtApiTransport = api('--include', '--method', '--input');
+  const issueCreate = issueCreateHelp('--title', '--body', '--label', '--json');
+  const issueLabelAdd = issueEdit('--add-label');
+  const issueLabelRemove = issueEdit('--remove-label');
+  const pullCreate = pullCreateHelp('--title', '--body', '--head', '--base', '--json');
+  const pullEditTitle = pullEdit('--title');
+  // Label creation is idempotent only because it reads the existing labels first, so the read is
+  // part of the create's contract and every flag that read depends on is probed. A gt missing any
+  // of them would otherwise fail the pre-check with an unstructured COMMAND_FAILED on an unknown
+  // flag instead of reporting an unsupported capability.
+  const labelList = labelListHelp('--json', '--page', '--limit');
+  const labelCreateSupported = labelCreateHelp('--json', '--color', '--description') && labelList;
   // Requested by `probe` and the two thread writes only, because the description is a large
-  // download, and appended after every help probe so the call order stays positional for callers
-  // that script it. Gated on the full transport: the read itself needs `--include`, and the two
-  // writes it attests send `--method` and `--data`, so without them neither write is declared.
+  // download. Gated on the transport, because the two writes it attests ride on it.
   const readsSwagger = requestedCapabilities?.reviewThreadWrites === true;
-  const swagger = readsSwagger ? await readTeaSwagger(runner, login, teaApiTransport) : undefined;
+  const swagger = readsSwagger
+    ? await readForgeApiDescription(runner, login, gtApiTransport)
+    : undefined;
   const declaresPost = (route) => swagger !== undefined && swagger.paths[route]?.post !== undefined;
   // The two writes are one pair, folded like `labelCreate`: a forge that can reply but not resolve,
   // or the reverse, can never finish a thread, so one declared route alone enables neither.
@@ -2981,92 +3036,71 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     version,
     login: login.name,
     // The matched login's own URL, the only base the anonymous visibility proof addresses (see
-    // `proveForgejoPublic`). Absent when the login states none, which leaves that proof `unknown`.
-    ...(typeof login.url === 'string' ? { loginUrl: login.url } : {}),
+    // `proveForgejoPublic`).
+    loginUrl: login.url,
     // `null` when the description was not requested, `unknown` when it could not be read.
-    flavor: readsSwagger ? (swagger === undefined ? 'unknown' : teaForgeFlavor(swagger)) : null,
+    flavor: readsSwagger ? (swagger === undefined ? 'unknown' : forgeFlavor(swagger)) : null,
     authenticated: true,
     capabilities: {
       json: true,
-      // `tea api user` states the account the forge attributes a write to, which is a different fact
-      // from the locally configured login `tea logins list` reports. It rides on the same transport
-      // probe as the gate reads.
-      viewerRead: teaApiTransport,
-      // A raw-API read on the same `tea api --include` transport, so it needs no probe of its own.
-      collaboratorPermissionRead: teaApiTransport,
-      repositoryVisibilityRead: teaApiTransport,
-      // The three repository content reads are raw-API reads on the same transport.
-      repositoryBaseRead: teaApiTransport,
-      repositoryPathsCheck: teaApiTransport,
-      repositoryForgeLanguageRead: teaApiTransport,
-      issues,
-      issueRead: issues,
-      // A raw-API issue read on the same transport, so the wait sees `pull_request`.
-      issueStateWait: teaApiTransport,
-      issueCommentsRead: issues && issueComments,
-      issueList: issues,
+      // `gt api user` states the account the forge attributes a write to, which is a different fact
+      // from the locally configured account `gt auth status` reports.
+      viewerRead: gtApiTransport,
+      collaboratorPermissionRead: gtApiTransport,
+      repositoryVisibilityRead: gtApiTransport,
+      repositoryBaseRead: gtApiTransport,
+      repositoryPathsCheck: gtApiTransport,
+      repositoryForgeLanguageRead: gtApiTransport,
+      issues: gtApiTransport,
+      issueRead: gtApiTransport,
+      issueStateWait: gtApiTransport,
+      issueCommentsRead: gtApiTransport,
+      issueList: gtApiTransport,
       issueCreate,
       issueSubIssuesRead: false,
       issueSubIssueCreate: false,
-      issueUpdate,
-      // The close is a raw-API write on the `tea api` transport the gate reads and the merge
-      // already ride, so it derives from that one probe and adds no `probeTeaHelp` spawn of its
-      // own — the same reasoning `prReviewsRead` and `reviewThreads` below carry. The fit is
-      // exact rather than merely safe: `teaApiTransport` attests `--method`, `--data` and
-      // `--include`, and the close plan uses all three, so the capability and the plan state one
-      // requirement rather than the capability over-gating a plan that needs less.
-      issueClose: teaApiTransport,
-      issueComment: teaApiTransport,
-      issueCommentUpdate: commentUpdate,
+      // The body update's stale-write guard reads the raw issue, so the transport is required too.
+      issueUpdate: issueEdit('--body') && gtApiTransport,
+      issueClose: gtApiTransport,
+      issueComment: gtApiTransport,
+      issueCommentUpdate: gtApiTransport,
       issueLabelAdd,
       issueLabelRemove,
       labelMigration: issueLabelAdd && issueLabelRemove,
-      pullRequests: pulls,
-      // The pull-request read, the list and the body update's stale-write guard all read the raw
-      // API object over `tea api --include` — the renderer states no head repository — so each
-      // also needs that one transport flag. The subcommand flags stay in the conjunction because
-      // they are what the capabilities attested before the move.
-      pullRequestRead: pulls && apiInclude,
-      prCommentsRead: pulls && pullComments,
-      // The review listing is a raw-API read on the same `tea api` transport the status read and the
-      // review-thread walk already ride, so it derives from that one probe exactly as `reviewThreads`
-      // does and adds no `probeTeaHelp` spawn of its own. `tea` has no review-listing subcommand
-      // whose `--help` could attest anything here, and the renderer that comes closest states no
-      // login and no timestamp — the same reason the thread walk left it.
-      prReviewsRead: teaApiTransport,
-      pullRequestList: pulls && apiInclude,
-      // The status read, bounded helper polling, and merge all ride the same `tea api` transport.
-      // The helper owns the wait because `tea` has no native checks watch; the capability means
-      // deterministic adapter support, not a provider-side watch command.
-      pullRequestStatus: teaApiTransport,
-      pullRequestChecksWait: teaApiTransport,
-      pullRequestMerge: teaApiTransport,
+      pullRequests: gtApiTransport,
+      pullRequestRead: gtApiTransport,
+      prCommentsRead: gtApiTransport,
+      prReviewsRead: gtApiTransport,
+      pullRequestList: gtApiTransport,
+      // The helper owns the wait and polls the status read; the capability means deterministic
+      // adapter support, not a provider-side watch command.
+      pullRequestStatus: gtApiTransport,
+      pullRequestChecksWait: gtApiTransport,
+      pullRequestMerge: gtApiTransport,
       pullRequestCreate: pullCreate,
-      pullRequestDraftCreate: pullCreate && pullCreateDraft,
-      pullRequestUpdate: pullEdit && apiInclude,
+      pullRequestDraftCreate: pullCreate && pullCreateHelp('--draft'),
+      // As `issueUpdate`: the stale-write guard reads the raw pull request.
+      pullRequestUpdate: pullEdit('--body') && gtApiTransport,
       pullRequestTitleUpdate: pullEditTitle,
       // Forgejo has no draft flag of its own: a pull request is a draft while its title carries a
       // work-in-progress prefix. Marking it ready is therefore one title edit, and it is offered only
-      // where the installed tea both edits titles and states that its drafts are that prefix. The
-      // edit is confirmed by one raw `pr-read`, so the transport flag that read needs is required too.
-      pullRequestMarkReady: pullEditTitle && pullCreateDraftWip && apiInclude,
-      prComment: teaApiTransport,
-      comments: teaApiTransport,
+      // where the installed gt both edits titles and states in `gt pr ready --help` that its drafts are
+      // that prefix. The edit is confirmed by one raw `pr-read`, so the transport is required too.
+      pullRequestMarkReady: pullEditTitle && pullReady('WIP') && gtApiTransport,
+      prComment: gtApiTransport,
+      comments: gtApiTransport,
       labels: labelCreateSupported && issueLabelAdd && issueLabelRemove,
       labelList,
       // `labelCreate` is the key the operation gate reads, so the read the create depends on is
-      // folded into it rather than exposed as a second per-operation entry. A tea that cannot list
+      // folded into it rather than exposed as a second per-operation entry. A gt that cannot list
       // labels therefore reports `label-create` as unsupported and creates nothing, instead of
       // falling back to the unconditional create whose duplicates this whole path exists to stop.
       labelCreate: labelCreateSupported,
       reviewCreate: false,
-      // The review-thread read rides on the same `tea api` transport as the gate reads, because that
-      // is where it now goes: `tea pulls review-comments` states no login and no timestamp, so the
-      // subcommand's presence never attested a usable read in the first place.
-      reviewThreads: teaApiTransport,
+      reviewThreads: gtApiTransport,
       // Read per instance from the forge's API description, and served only when it declares both
       // POST routes (`threadWrites` above states why one route alone enables neither).
-      // `tea pulls resolve --help` attests the client subcommand, never the route behind it: a live
+      // A gt subcommand's help could attest only the client, never the route behind it: a live
       // `15.0.3+gitea-1.22.0` Forgejo declares no `…/pulls/comments/…` path at all and rejects the
       // resolve with a router 405, while Gitea declares both routes. Without the `reviewThreadWrites`
       // request, when the description cannot be read, or with one route alone, neither write is
@@ -3082,22 +3116,9 @@ function normalizeLabel(label) {
   return typeof label === 'string' ? label : label?.name;
 }
 
-// tea's list renderer flattens `labels` into a **whitespace**-joined string while its single-item
-// renderer returns an array, so the same field arrives in two shapes one call apart. Splitting
-// the string rather than discarding it matters: an `Array.isArray(...) ? ... : []` guard would
-// stop the crash but silently drop every label the list form actually carries.
-//
-// The separator is a space, not a comma: `modules/print` joins the names with `" "` in v0.14.2
-// and v0.15.1 alike, so splitting on `,` returned the whole joined list as one label name. That
-// makes the split lossy in the other direction — Gitea permits a space inside a label name, and
-// `good first issue` cannot be told apart from three labels on this wire format at all. Every
-// read that has somewhere better to go now takes the raw API instead, where `Labels` is a real
-// array; this split is what remains for the renderer paths that have no such alternative, and it
-// is a best effort rather than a faithful decoding.
 function normalizeLabels(value) {
-  const items = typeof value === 'string' ? value.split(/\s+/) : value;
-  if (!Array.isArray(items)) return [];
-  return items
+  if (!Array.isArray(value)) return [];
+  return value
     .map(normalizeLabel)
     .map((label) => (typeof label === 'string' ? label.trim() : label))
     .filter(Boolean);
@@ -3953,7 +3974,7 @@ function forgejoCommitStatuses(response) {
   // not reported yet, and the two are indistinguishable. No rollup therefore reaches the normalizer,
   // which makes it state `checksReported: false`. A caller that read emptiness as green would merge
   // a commit whose checks never ran, and with no merge state to catch it — Forgejo reports none —
-  // nothing else would. A non-2xx status never reaches this path; `teaApiSuccess` failed first.
+  // nothing else would. A non-2xx status never reaches this path; `gtApiSuccess` failed first.
   if (statuses.length === 0) return undefined;
   // The only sound truncation guard on this endpoint. Forgejo clamps `limit` to `MAX_RESPONSE_ITEMS`
   // (default 50, operator-configurable), so a requested 100 returns 50 and "returned equals
@@ -4224,12 +4245,11 @@ function flattenPages(value) {
 
 const URL_CANDIDATE = /https?:\/\/[^\s<>"']+/g;
 
-// tea's create commands have no `--output json`, so the result URL has to come out of the human
-// rendering. Selecting by validity instead of by position is what keeps that safe: a docs link or
+// `gh issue create` reports the created issue as human output, so the result URL has to come out of
+// that text. Selecting by validity instead of by position is what keeps that safe: a docs link or
 // an error hint in the output can never be reported as the created resource, because only a
-// candidate `parseReference` accepts for this repository and this kind is eligible. That makes the
-// relaxed match stricter about what it accepts than the previous whole-line match was.
-function selectTeaResultUrl(output, expectedKind, repository) {
+// candidate `parseReference` accepts for this repository and this kind is eligible.
+function selectCreatedUrl(output, expectedKind, repository) {
   if (typeof output !== 'string') return undefined;
   const candidates = output.match(URL_CANDIDATE) ?? [];
   for (const candidate of candidates.reverse()) {
@@ -4244,17 +4264,28 @@ function selectTeaResultUrl(output, expectedKind, repository) {
   return undefined;
 }
 
-function normalizeTeaCreate(operation, raw, repository, input) {
-  const output = raw?.output;
-  const kind = operation === 'issue-create' ? 'issue' : 'pull-request';
-  const url = selectTeaResultUrl(output, kind, repository);
-  if (!url) {
-    fail('INVALID_PAYLOAD', `${operation} succeeded without a parseable tea result URL`, {
+// The item a Forgejo create reports through `--json number,url`, or `undefined` when the output
+// names none of the requested kind in this repository. The URL is the evidence, and its number the
+// one reported, because only the URL states the repository and the kind.
+function createdReference(operation, output, repository) {
+  const expectedKind = operation === 'issue-create' ? 'issue' : 'pull-request';
+  try {
+    const { url } = JSON.parse(output);
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return undefined;
+    return { number: parseReference(url, { expectedKind, repository }).number, url };
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeForgejoCreate(operation, raw, repository, input) {
+  const reference = createdReference(operation, raw?.output, repository);
+  if (reference === undefined) {
+    fail('INVALID_PAYLOAD', `${operation} succeeded without a usable result URL`, {
       mutationMayHaveSucceeded: true,
-      stdout: redact(output ?? ''),
+      stdout: redact(raw?.output ?? ''),
     });
   }
-  const reference = parseReference(url, { expectedKind: kind, repository });
   const payload = input.payload ?? input;
   const normalized = {
     number: reference.number,
@@ -4262,10 +4293,10 @@ function normalizeTeaCreate(operation, raw, repository, input) {
     body: payload.body ?? '',
     state: 'open',
     labels: payload.labels ?? [],
-    url,
+    url: reference.url,
     repository: repository.slug,
   };
-  if (kind === 'pull-request') {
+  if (operation === 'pr-create') {
     return {
       ...normalized,
       head: payload.head,
@@ -4278,7 +4309,7 @@ function normalizeTeaCreate(operation, raw, repository, input) {
 
 function normalizeSubIssueCreate(raw, repository, input) {
   const output = raw?.output;
-  const url = selectTeaResultUrl(output, 'issue', repository);
+  const url = selectCreatedUrl(output, 'issue', repository);
   if (!url) {
     fail('INVALID_PAYLOAD', 'issue-sub-issue-create succeeded without a parseable result URL', {
       mutationMayHaveSucceeded: true,
@@ -4349,7 +4380,7 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         : normalizeIssue(flattened, repository, metadata);
     case 'issue-create':
       return repository.provider === 'forgejo'
-        ? normalizeTeaCreate(operation, flattened, repository, input)
+        ? normalizeForgejoCreate(operation, flattened, repository, input)
         : normalizeIssue(flattened, repository, metadata);
     case 'issue-sub-issue-create':
       return normalizeSubIssueCreate(flattened, repository, input);
@@ -4378,9 +4409,8 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
     case 'issue-comment-update':
       return normalizeComment(flattened);
     // Forgejo's raw object states a merged pull request as `state: "closed"` beside `merged: true`,
-    // while the tea renderer this read used to go through reported `merged` as the state itself.
-    // The state is restored from that flag so the move to the raw API changes no caller's reading
-    // of a merged pull request. GitHub's read was the REST object all along and keeps `closed`.
+    // while this operation reports `merged` as the state itself, so it is restored from that flag.
+    // GitHub's read was the REST object all along and keeps `closed`.
     case 'pr-read': {
       if (flattened?.output !== undefined) return { ...flattened, repository: repository.slug };
       const record = normalizePullRequestRecord(flattened, repository, metadata);
@@ -4388,7 +4418,7 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         ? { ...record, state: 'merged' }
         : record;
     }
-    // GitHub answers both PATCHes with the full updated pull request; tea's `pulls edit` renders for
+    // GitHub answers both PATCHes with the full updated pull request; `gt pr edit` renders for
     // humans, so the Forgejo branch reports the completed command and its output instead.
     case 'pr-update-body':
     case 'pr-update-title':
@@ -4397,7 +4427,7 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         : normalizePullRequest(flattened, repository, metadata);
     case 'pr-create':
       return repository.provider === 'forgejo'
-        ? normalizeTeaCreate(operation, flattened, repository, input)
+        ? normalizeForgejoCreate(operation, flattened, repository, input)
         : normalizePullRequest(flattened, repository, metadata);
     // `planPath` narrows the list to the plan pull requests of one plan, and in that mode every item
     // leaves its `body` behind: discovery hands the caller the helper-parsed marker, never the text
@@ -4571,7 +4601,7 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
             comments,
           };
         }
-        // Class A: raw Gitea/Forgejo API JSON. `modules/structs/pull_review.go` declares
+        // Raw Gitea/Forgejo API JSON. `modules/structs/pull_review.go` declares
         // `PullReviewComment` with `ID json:"id"`, `Poster json:"user"`, `Resolver json:"resolver"`,
         // `LineNum json:"position"` and `HTMLURL json:"html_url"`, and those tags — not the Go field
         // names — are the authority for every key read here.
@@ -4580,9 +4610,8 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         // that shipped as #354, inside this very struct: reading `line` returns `undefined` on every
         // comment, which is a plausible-looking absence rather than an error.
         //
-        // `id` is stringified because the pre-port renderer stringified every table cell, so a
-        // thread identifier stays byte-identical across the port and no caller holding one from an
-        // earlier read has to be told which side of the change produced it.
+        // `id` is stringified, so a thread identifier stays byte-identical with one a caller holds
+        // from an earlier read.
         const createdAt = normalizeTimestamp(thread.created_at, thread.createdAt, thread.created);
         const line = thread.position ?? thread.line;
         // `HTMLURL json:"html_url"` per the struct comment above - the tag, never the Go field name.
@@ -4619,23 +4648,23 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
           ],
         };
       });
-      return groupTeaReviewComments(threads, normalized);
+      return groupForgejoReviewComments(threads, normalized);
     }
     default:
       return flattened;
   }
 }
 
-// A tea-backed forge lists review comments, not threads, and states no reply-to field, so a reply
+// A gt-backed forge lists review comments, not threads, and states no reply-to field, so a reply
 // arrives as one more comment of its review. One reviewed location is one thread: comments in the
-// same review on the same `path` and signed line (see `teaReviewCommentAnchor`) are grouped, in
+// same review on the same `path` and signed line (see `forgejoReviewCommentAnchor`) are grouped, in
 // ascending id order, under the first comment's id, location, instant, link and resolution — the
 // forge sets `resolver` on that first comment only. Keeping the first comment's id keeps every
 // thread key recorded before grouping valid. A comment without a review id or without a positive
 // line is a thread of its own, and two top-level comments of one review on the same line merge,
 // which the API cannot tell apart. GitHub threads, which the provider already groups, pass through
 // unchanged.
-function groupTeaReviewComments(rawComments, normalized) {
+function groupForgejoReviewComments(rawComments, normalized) {
   const github = [];
   const groups = new Map();
   normalized.forEach((thread, index) => {
@@ -4643,7 +4672,7 @@ function groupTeaReviewComments(rawComments, normalized) {
       github.push(thread);
       return;
     }
-    const anchor = teaReviewCommentAnchor(rawComments[index]);
+    const anchor = forgejoReviewCommentAnchor(rawComments[index]);
     const key =
       thread.reviewId === undefined || anchor === undefined
         ? Symbol('ungrouped')
@@ -4666,7 +4695,7 @@ function groupTeaReviewComments(rawComments, normalized) {
 // `position` alone, every old-side comment of one review and file would collapse into one thread
 // whose first comment alone decides the resolution. New-side lines are positive, old-side lines
 // negative, a bare `line` is the fallback, and no positive line at all leaves the comment ungrouped.
-function teaReviewCommentAnchor(raw) {
+function forgejoReviewCommentAnchor(raw) {
   const positive = (value) => Number.isInteger(value) && value > 0;
   if (positive(raw.position)) return raw.position;
   if (positive(raw.original_position)) return -raw.original_position;
@@ -4813,8 +4842,8 @@ function assertFixedIssueStateWait(input) {
 async function readIssueForStateWait(input, repository, runner) {
   const plan = buildCommandPlan('issue-state-wait', input, repository);
   const result = await runChecked(runner, plan, 'issue-state-wait read');
-  const parsed = isTeaApiIncludePlan(plan)
-    ? { raw: teaApiSuccess(result, 'issue-state-wait read').body }
+  const parsed = isGtApiIncludePlan(plan)
+    ? { raw: gtApiSuccess(result, 'issue-state-wait read').body }
     : parseCommandOutput(result, plan, 'issue-state-wait read');
   const issue = normalizeRemoteData('issue-read', parsed.raw, repository, input, parsed);
   if (!['open', 'closed'].includes(issue.state)) {
@@ -4879,15 +4908,15 @@ async function staleWriteGuard(operation, input, repository, runner, conditional
   if (operation === 'issue-comment-update') {
     const commentId = requireNumber(input.commentId, 'commentId');
     const readPlan = buildCommandPlan('issue-comments-read', input, repository);
-    const readResult = await runChecked(runner, readPlan, 'issue-comments-read precondition');
-    const parsed = parseCommandOutput(readResult, readPlan, 'issue-comments-read');
-    const comments = normalizeRemoteData(
-      'issue-comments-read',
-      parsed.raw,
-      repository,
-      input,
-      parsed,
-    );
+    const label = 'issue-comments-read precondition';
+    const raw = isGtApiIncludePlan(readPlan)
+      ? (await readForgejoList(readPlan, runner, label)).items
+      : parseCommandOutput(
+          await runChecked(runner, readPlan, label),
+          readPlan,
+          'issue-comments-read',
+        ).raw;
+    const comments = normalizeRemoteData('issue-comments-read', raw, repository, input);
     const matches = comments.filter((comment) => comment.id === commentId);
     if (matches.length === 0) {
       fail('TARGET_NOT_FOUND', 'issue comment no longer exists', { commentId });
@@ -4914,11 +4943,10 @@ async function staleWriteGuard(operation, input, repository, runner, conditional
   const readOperation = operation === 'issue-update-body' ? 'issue-read' : 'pr-read';
   const readPlan = buildCommandPlan(readOperation, input, repository);
   const readResult = await runChecked(runner, readPlan, `${readOperation} precondition`);
-  // Forgejo's `pr-read` is a `tea api --include` read, whose status line tea writes to stderr, so
-  // it is read through the status-checked path every other such plan uses; a refused read must not
-  // hand its error body on as the current pull request.
-  const parsed = isTeaApiIncludePlan(readPlan)
-    ? { raw: teaApiSuccess(readResult, `${readOperation} precondition`).body }
+  // Both Forgejo reads are `gt api --include` plans, read through the status-checked path every other
+  // such plan uses; a refused read must not hand its error body on as the current item.
+  const parsed = isGtApiIncludePlan(readPlan)
+    ? { raw: gtApiSuccess(readResult, `${readOperation} precondition`).body }
     : parseCommandOutput(readResult, readPlan, readOperation);
   const current = normalizeRemoteData(readOperation, parsed.raw, repository, input, parsed);
   if (current.body === desired) return { unchanged: true, current };
@@ -4983,7 +5011,7 @@ const ANONYMOUS_PROOF_TIMEOUT_MS = (ANONYMOUS_PROOF_MAX_TIME_SECONDS + 5) * 1000
 // stops curl from reading a `.curlrc`, which could otherwise add a header, a cookie jar, `--netrc`
 // or `--location`. No header, cookie, netrc or user option is passed; `--proto =https` refuses any
 // other scheme, `--max-redirs 0` with no `--location` follows nothing, and `--max-time` bounds the
-// request. Proxy variables and the system CA apply exactly as they do to `tea`. `--write-out`
+// request. Proxy variables and the system CA apply exactly as they do to `gt`. `--write-out`
 // appends the final status code on a line of its own after the body.
 export function anonymousCurlPlan(url) {
   return {
@@ -5007,8 +5035,8 @@ export function anonymousCurlPlan(url) {
   };
 }
 
-// The anonymous base: the matched tea login's URL, never the Git origin, so a custom port, a
-// subpath and an SSH origin all resolve to the instance tea itself talks to. Only plain `https:`
+// The anonymous base: the matched gt login's URL, never the Git origin, so a custom port, a
+// subpath and an SSH origin all resolve to the instance gt itself talks to. Only plain `https:`
 // without userinfo, query or fragment qualifies.
 function anonymousProofBase(loginUrl) {
   if (typeof loginUrl !== 'string' || loginUrl.trim() === '')
@@ -5064,7 +5092,7 @@ async function anonymousGet(runner, url) {
   return { command, status, body };
 }
 
-// Part (b), run only for a public candidate, against the tea login URL whose authenticated read
+// Part (b), run only for a public candidate, against the gt login URL whose authenticated read
 // just succeeded. The forge check `GET <base>/api/v1/version` comes first, since against a wrong
 // base every repository URL is a 404 and would read as `private`. A 401 or 403 with forge-shaped
 // JSON (an object with a string `message`) is an instance that requires sign-in even to view, so
@@ -5106,7 +5134,7 @@ async function proveForgejoPublic(runner, loginUrl, repository, fullName) {
 }
 
 async function readForgejoVisibility(plan, repository, runner, loginUrl) {
-  const authenticated = teaApiSuccess(
+  const authenticated = gtApiSuccess(
     await runChecked(runner, plan, 'repository-visibility-read'),
     'repository-visibility-read',
   ).body;
@@ -5231,8 +5259,8 @@ function repositoryReadPlan(step, repository, params) {
 
 // One bounded read. A 404 or 410 is `{ missing: true }` and a success whose body exceeds `maxBytes` is
 // `{ oversized: true }`, both decided before the body is parsed; any other failure keeps the
-// adapter's usual error. `gh api` exits non-zero on a 404 and names the status on stderr; `tea api`
-// exits 0 and states it in its header block.
+// adapter's usual error. Both CLIs exit non-zero on a 404; `gh api` names the status on stderr, and
+// `gt api` states it in its header block there.
 async function runRepositoryRead(runner, plan, label, commands, { maxBytes } = {}) {
   commands.push(redact(plan));
   const result = await runner(plan);
@@ -5243,11 +5271,11 @@ async function runRepositoryRead(runner, plan, label, commands, { maxBytes } = {
     if (/\bHTTP[ /](?:404|410)\b/i.test(`${result?.stderr ?? ''}`)) return { missing: true };
     await runChecked(async () => result, plan, label);
   }
-  if (isTeaApiIncludePlan(plan)) {
-    if (result?.status !== 0) await runChecked(async () => result, plan, label);
-    const response = readTeaApiResponse(result, label);
+  if (isGtApiIncludePlan(plan)) {
+    await runChecked(async () => result, plan, label);
+    const response = readGtApiResponse(result, label);
     if (response.status === 404 || response.status === 410) return { missing: true };
-    teaApiSuccess({ ...result, stdout: '' }, label);
+    gtApiSuccess({ ...result, stdout: '' }, label);
   }
   const text = typeof result?.stdout === 'string' ? result.stdout : '';
   if (maxBytes !== undefined && Buffer.byteLength(text, 'utf8') > maxBytes) {
@@ -5509,7 +5537,7 @@ async function executeRepositoryContentRead(operation, validated, repository, ru
   return { result, commands };
 }
 
-// The Forgejo status read is three `tea api` calls where GitHub's is one GraphQL query. It has to
+// The Forgejo status read is three `gt api` calls where GitHub's is one GraphQL query. It has to
 // be: the pull-request object supplies the merge state, the draft flag, `mergeable` and the head
 // SHA, the combined commit status supplies the checks, and the head commit supplies the committer
 // date the automatic-reviewer fallback compares against. Only the first is knowable in advance, so
@@ -5517,7 +5545,7 @@ async function executeRepositoryContentRead(operation, validated, repository, ru
 async function readForgejoPullRequestStatus(input, repository, runner, options = {}) {
   const pullPlan = buildCommandPlan('pr-status-read', input, repository);
   const commands = [redact(pullPlan)];
-  const pull = teaApiSuccess(
+  const pull = gtApiSuccess(
     await runChecked(runner, pullPlan, 'pr-status-read'),
     'pr-status-read',
   ).body;
@@ -5529,20 +5557,20 @@ async function readForgejoPullRequestStatus(input, repository, runner, options =
   let statuses;
   let headCommittedAt;
   if (FULL_OBJECT_NAME.test(headSha)) {
-    const statusPlan = teaApiReadPlan(
+    const statusPlan = gtApiReadPlan(
       repository,
       `${endpoint(`commits/${headSha}/status`)}?limit=${FORGEJO_STATUS_LIMIT}`,
     );
     commands.push(redact(statusPlan));
     statuses = forgejoCommitStatuses(
-      teaApiSuccess(
+      gtApiSuccess(
         await runChecked(runner, statusPlan, 'pr-status-read checks'),
         'pr-status-read checks',
       ),
     );
-    const commitPlan = teaApiReadPlan(repository, endpoint(`git/commits/${headSha}`));
+    const commitPlan = gtApiReadPlan(repository, endpoint(`git/commits/${headSha}`));
     commands.push(redact(commitPlan));
-    const commit = teaApiSuccess(
+    const commit = gtApiSuccess(
       await runChecked(runner, commitPlan, 'pr-status-read head commit'),
       'pr-status-read head commit',
     ).body;
@@ -5570,10 +5598,7 @@ const FORGEJO_REVIEW_ID = Symbol('forgejoReviewId');
 // The two-step walk both forges force. Forgejo's router declares `GET …/pulls/{index}/reviews` and
 // `GET …/pulls/{index}/reviews/{id}/comments`; there is no flat review-comment listing at any
 // nesting level on either forge, so the reviews have to be enumerated before their comments can be
-// addressed. This adds no requests: `tea pulls review-comments` already performs the same
-// `ceil(N/50) + N` fan-out client-side, so the port relocates that cost into `data.commands` rather
-// than creating it. What the adapter newly owns is the pagination over `/reviews` and its truncation
-// guard, which tea handled through `resp.NextPage`.
+// addressed. The walk costs `ceil(N/50) + N` requests, all published in `data.commands`.
 async function readForgejoReviewThreads(input, repository, runner) {
   const number = prNumber(input);
   const endpoint = (suffix) => `repos/${repository.owner}/${repository.repository}/${suffix}`;
@@ -5597,8 +5622,7 @@ async function readForgejoReviewThreads(input, repository, runner) {
     // comments yields an empty list — neither is a failed read, exactly as `forgejoCommitStatuses`
     // keeps an empty rollup distinct from a refused one.
     const page = await readForgejoList(
-      repository,
-      endpoint(`pulls/${number}/reviews/${id}/comments`),
+      gtApiReadPlan(repository, endpoint(`pulls/${number}/reviews/${id}/comments`)),
       runner,
       `review-threads-read review ${id} comments`,
     );
@@ -5838,7 +5862,7 @@ function checksWaitResult(input, repository, state, snapshot, outcome) {
 
 async function readForgejoWaitHead(input, repository, runner) {
   const plan = buildCommandPlan('pr-status-read', input, repository);
-  const response = teaApiSuccess(
+  const response = gtApiSuccess(
     await runChecked(runner, plan, 'pr-checks-wait head confirmation'),
     'pr-checks-wait head confirmation',
   );
@@ -6039,8 +6063,7 @@ async function readWakeConversation(input, repository, runner, commands = []) {
   );
   commands.push(...reviews.commands);
   const issueComments = await readForgejoList(
-    repository,
-    endpoint(`issues/${number}/comments`),
+    gtApiReadPlan(repository, endpoint(`issues/${number}/comments`)),
     runner,
     'pr-wake-wait comments',
   );
@@ -6051,8 +6074,7 @@ async function readWakeConversation(input, repository, runner, commands = []) {
     if (review.comments_count === 0) continue;
     const id = wakeId(review.id, 'a review');
     const page = await readForgejoList(
-      repository,
-      endpoint(`pulls/${number}/reviews/${id}/comments`),
+      gtApiReadPlan(repository, endpoint(`pulls/${number}/reviews/${id}/comments`)),
       runner,
       `pr-wake-wait review ${id} comments`,
     );
@@ -6129,7 +6151,7 @@ async function readWakeHead(input, repository, runner, commands = []) {
   const plan = buildCommandPlan('pr-status-read', { number: prNumber(input) }, repository);
   commands.push(redact(plan));
   const label = 'pr-wake-wait head confirmation';
-  return wakeHead(teaApiSuccess(await runChecked(runner, plan, label), label).body?.head?.sha);
+  return wakeHead(gtApiSuccess(await runChecked(runner, plan, label), label).body?.head?.sha);
 }
 
 function wakeResult(input, repository, settings, snapshot, changed, timedOut) {
@@ -6583,64 +6605,42 @@ async function executeSfLabelMigration(input, repository, runner, dryRun) {
   };
 }
 
-// One label shape for both providers. tea names the identifier `index` and prints every value as a
-// string, while gh's REST payload names it `id` and keeps it typed, so both spellings are read and
-// the result is normalized rather than passed through. A payload that states no name is not a
+// One label shape for both providers, reduced to the four fields both state. A payload that states no name is not a
 // label and is dropped, so it can never match the name being looked for.
 function normalizeRepositoryLabel(label) {
   if (!label || typeof label !== 'object') return null;
   const name = label.name;
   if (typeof name !== 'string' || name === '') return null;
   return {
-    id: label.id ?? label.index ?? null,
+    id: label.id ?? null,
     name,
     color: label.color ?? null,
     description: label.description ?? null,
   };
 }
 
-// tea 0.14.2 answers a failed label read with **exit 0 and an empty list**: `cmd/labels/list.go`
-// logs the API error from `ListRepoLabels` and returns the labels it does not have, where 0.14.1
-// still returned the error. A transient forge failure is therefore byte-for-byte indistinguishable
-// from a repository that simply carries no labels — and reading it as "no labels" is exactly the
-// input that makes the pre-check conclude "absent", create, and produce the duplicate this whole
-// path exists to prevent. The warning tea writes to stderr is the only surviving signal, so an
-// **any** page whose read emits that warning invalidates the whole accumulated list and the
-// operation fails closed instead of writing. It has to be any page, not just the first: a warned
-// read yields an empty page, an empty page is what ends pagination, so the warning always marks the
-// point where enumeration stopped early — the pages already collected are a prefix that may well
-// omit the name being looked for. The coupling to tea's log text is deliberate and is the reason
-// this comment exists: if a later tea drops or rewords the message, this guard degrades to no guard
-// — an empty list is trusted again, exactly as before — rather than to a wrong answer.
-const TEA_LABEL_LIST_FAILURE = /failed to list repository labels/i;
-
-// `label` names the caller in every diagnostic this loop produces. It defaults to the operation, so
-// the two public list operations report exactly as before; an internal read passes the operation it
-// belongs to, so its failure is never attributed to a name no caller can invoke.
-async function executeTeaPaginatedList(operation, input, repository, runner, label = operation) {
+// `label` names the caller in every diagnostic this loop produces, so an internal read's failure is
+// never attributed to a name no caller can invoke.
+async function executeGtPaginatedList(operation, input, repository, runner, label) {
   const limit = input.limit === undefined ? 100 : requireNumber(input.limit, 'limit');
   const maxPages = input.maxPages === undefined ? 1000 : requireNumber(input.maxPages, 'maxPages');
   const items = [];
   const commands = [];
-  const diagnostics = [];
   for (let page = 1; page <= maxPages; page += 1) {
     const plan = buildCommandPlan(operation, { ...input, page, limit }, repository);
     commands.push(redact(plan));
     const result = await runChecked(runner, plan, `${label} page ${page}`);
-    if (typeof result?.stderr === 'string' && result.stderr !== '') diagnostics.push(result.stderr);
     const parsed = parseCommandOutput(result, plan, operation);
-    const pageItems = Array.isArray(parsed.raw)
-      ? parsed.raw
-      : (parsed.raw?.issues ?? parsed.raw?.pulls);
+    const pageItems = parsed.raw;
     if (!Array.isArray(pageItems)) {
       fail('INVALID_PAYLOAD', `${operation} returned a non-list page`, { page });
     }
     if (pageItems.length === 0) {
-      return { raw: items, commands, pagesFetched: page, stderr: diagnostics.join('\n') };
+      return { raw: items, commands };
     }
     items.push(...pageItems);
   }
-  fail('UNSUPPORTED_CAPABILITY', `${operation} exceeded the bounded tea pagination limit`, {
+  fail('UNSUPPORTED_CAPABILITY', `${operation} exceeded the bounded gt pagination limit`, {
     maxPages,
     itemsRead: items.length,
   });
@@ -6651,21 +6651,13 @@ async function readRepositoryLabels(input, repository, runner, step = 'label-cre
     // `limit` and `maxPages` are pinned here instead of inherited from the caller's payload, which
     // for this operation is the label to create: a stray `limit` field in it would otherwise shrink
     // the pre-check's window until it stops seeing the label it is looking for.
-    const paginated = await executeTeaPaginatedList(
+    const paginated = await executeGtPaginatedList(
       'label-list',
       { ...input, limit: 100, maxPages: 100 },
       repository,
       runner,
       step,
     );
-    if (TEA_LABEL_LIST_FAILURE.test(paginated.stderr ?? '')) {
-      fail(
-        'COMMAND_FAILED',
-        `${step} could not read the repository labels`,
-        { step: 'list', stderr: redact(paginated.stderr) },
-        true,
-      );
-    }
     return {
       labels: paginated.raw,
       steps: paginated.commands.map((command) => ({ step: 'list', command })),
@@ -6680,11 +6672,12 @@ async function readRepositoryLabels(input, repository, runner, step = 'label-cre
   return { labels, steps: [{ step: 'list', command: redact(plan) }] };
 }
 
-// Creating a label is a read-then-write, because neither provider offers an idempotent create and
-// only one of them even rejects a duplicate. Forgejo happily creates a second label of the same
-// name, and `issue-label-add` resolves by name, so every repeated run added another copy and then
-// attached all of them to the issue. The pre-check is what stops that growth on both providers, and
-// it is also what lets this operation report whether it created anything instead of assuming it did.
+// Creating a label is a read-then-write, because neither provider offers an idempotent create. The
+// Forgejo API even accepts a second label of the same name, which `issue-label-add` could then not
+// tell apart; `gt label create` refuses a name that exists, and is never passed `--force`, which
+// would overwrite the label's color and description. The pre-check keeps an existing label
+// untouched on both providers, and it is also what lets this operation report whether it created
+// anything instead of assuming it did.
 async function executeLabelCreate(input, repository, runner, dryRun, probe) {
   const payload = input.payload ?? input;
   const name = requireString(payload.name, 'name');
@@ -6734,7 +6727,7 @@ async function executeLabelCreate(input, repository, runner, dryRun, probe) {
   const result = await runChecked(runner, createPlan, 'label-create write');
   steps.push({ step: 'create', command });
   // The tolerated duplicate rejection: a concurrent run created the label between this run's read
-  // and its write. GitHub's own uniqueness constraint is the only place that race can be caught, so
+  // and its write. The create's own duplicate refusal is the only place that race can be caught, so
   // catching it proves the label exists — the outcome this operation promises — without this run
   // having created it and without any payload describing it, hence the null label.
   if (result?.alreadyExists === true) {
@@ -6746,9 +6739,8 @@ async function executeLabelCreate(input, repository, runner, dryRun, probe) {
     });
   }
   const parsed = parseCommandOutput(result, createPlan, 'label-create write');
-  // tea's create renders for humans and states no label, so the created label falls back to what
-  // was asked for. Only the provider-assigned id is genuinely unknown there, and it stays null
-  // rather than being invented.
+  // A create that states no label falls back to what was asked for. Only the provider-assigned id is
+  // genuinely unknown there, and it stays null rather than being invented.
   const created =
     normalizeRepositoryLabel(parsed.raw) ??
     normalizeRepositoryLabel({
@@ -7737,8 +7729,8 @@ async function acceptanceForgeRead(context, operation, readInput) {
   const plan = buildCommandPlan(operation, readInput, context.repository);
   context.commands.push(redact(plan));
   const result = await runChecked(context.runner, plan, operation);
-  const parsed = isTeaApiIncludePlan(plan)
-    ? { raw: teaApiSuccess(result, operation).body }
+  const parsed = isGtApiIncludePlan(plan)
+    ? { raw: gtApiSuccess(result, operation).body }
     : parseCommandOutput(result, plan, operation);
   return {
     raw: parsed.raw,
@@ -8848,7 +8840,7 @@ const ISSUE_CRITERIA_INPUT_KEYS = Object.freeze([
   'repository',
   'remote',
   'provider',
-  'teaLogins',
+  'gtLogins',
   'probe',
 ]);
 
@@ -8939,7 +8931,7 @@ async function executeIssueAcceptanceCriteria(input, repository, runner, probe) 
 // `pr-reviews-read` read. A review qualifies only when its body opens with the review marker, its
 // `commitSha` and its one `reviewed-head:` line both equal the merged head, it is submitted and
 // neither pending nor dismissed, and its author holds write permission. Every other review is named
-// in `excludedReviews` with its reason. A tea-backed forge binds no review to a head, so there
+// in `excludedReviews` with its reason. A gt-backed forge binds no review to a head, so there
 // `reviewEvidence` is `unsupported-provider` and no review is read.
 
 const ACCEPTANCE_VERDICT_LINE =
@@ -8956,7 +8948,7 @@ const ACCEPTANCE_VERDICTS_INPUT_KEYS = Object.freeze([
   'repository',
   'remote',
   'provider',
-  'teaLogins',
+  'gtLogins',
   'probe',
 ]);
 
@@ -9574,8 +9566,8 @@ async function mergedPlanFilesPage(context, number, page) {
   const plan = buildCommandPlan('pr-files-read', { number, page }, context.repository);
   context.commands.push(redact(plan));
   const result = await runChecked(context.runner, plan, label);
-  const raw = isTeaApiIncludePlan(plan)
-    ? teaApiSuccess(result, label).body
+  const raw = isGtApiIncludePlan(plan)
+    ? gtApiSuccess(result, label).body
     : parseCommandOutput(result, plan, label).raw;
   if (!Array.isArray(raw)) fail('INVALID_PAYLOAD', 'provider returned no changed-file list');
   const normalize =
@@ -10477,7 +10469,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
       probe =
         options.skipProbe === true
           ? (input.probe ?? {
-              executable: repository.provider === 'github' ? 'gh' : 'tea',
+              executable: repository.provider === 'github' ? 'gh' : 'gt',
               capabilities: {},
             })
           : await probeProvider(repository, probeRunner, {
@@ -10750,7 +10742,7 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
-    // A tea-backed forge builds a thread write only on the evidence of the active probe, so the
+    // A gt-backed forge builds a thread write only on the evidence of the active probe, so the
     // builder is handed that probe rather than whatever the input carried.
     const plan = buildCommandPlan(
       operation,
@@ -10920,7 +10912,7 @@ async function executeProbedOperation(
     }
     // Both providers read the status through the same reader, so `mergeHeadGuard` and this branch
     // can never diverge. What differs is only how many commands that took: GitHub's one GraphQL
-    // query is reported as `data.command`, Forgejo's three `tea api` calls as `data.commands`,
+    // query is reported as `data.command`, Forgejo's three `gt api` calls as `data.commands`,
     // mirroring the `pr-checks-wait` branch below. The plan `buildCommandPlan` answers with — and
     // therefore the preview computed above — is call 1 alone, because calls 2 and 3 are addressed
     // by the head SHA call 1 returns and are not knowable before it has run. Only the executed
@@ -10941,8 +10933,7 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
-    // `tea api` exits 0 on every 4xx and 5xx, so the merge result is decided by the HTTP status
-    // rather than by the exit code. A moved head is the one rejection that must stay distinguishable
+    // The merge result is decided by the HTTP status rather than by the exit code. A moved head is the one rejection that must stay distinguishable
     // from every other: Forgejo answers it with 409, which becomes a `STALE_WRITE` stating
     // `merged: false` instead of a `COMMAND_FAILED` carrying `mutationMayHaveSucceeded: true` — the
     // caller may safely re-read after this, and must not be told the merge might have gone through.
@@ -10950,11 +10941,11 @@ async function executeProbedOperation(
     // permission or branch-protection refusal — is a failure the server definitively did not act on.
     if (operation === 'pr-merge' && activeRepository.provider === 'forgejo') {
       const result = await runChecked(runner, plan, operation);
-      const response = readTeaApiResponse(result, operation);
-      // Tolerant on every path the status decides, for the reason `teaApiSuccess` states: a proxy's
+      const response = readGtApiResponse(result, operation);
+      // Tolerant on every path the status decides, for the reason `gtApiSuccess` states: a proxy's
       // HTML 502 page must not become an `INVALID_PAYLOAD` that hides a merge the forge may have
       // applied. The 2xx body below is read strictly, because there it is data.
-      const message = teaApiMessage(teaApiDiagnosticBody(result));
+      const message = gtApiMessage(gtApiDiagnosticBody(result));
       if (response.status === 409) {
         fail('STALE_WRITE', 'pull-request head moved before the forge accepted the merge', {
           number: prNumber(input),
@@ -11014,7 +11005,7 @@ async function executeProbedOperation(
       let confirmedHeadSha;
       let headShaUnconfirmed;
       try {
-        const readBack = teaApiSuccess(
+        const readBack = gtApiSuccess(
           await runChecked(runner, readBackPlan, 'pr-merge head read-back'),
           'pr-merge head read-back',
         ).body;
@@ -11027,9 +11018,9 @@ async function executeProbedOperation(
         else if (stated.toLowerCase() === expected) confirmedHeadSha = expected;
         else headShaUnconfirmed = 'differs';
       } catch {
-        // Every failure this read can raise is discarded here, and it can raise several: a non-zero
-        // exit is a `COMMAND_FAILED` from `runChecked`, a non-2xx status one from `teaApiSuccess`,
-        // a response without a status line an `INVALID_PAYLOAD` from `readTeaApiResponse`. None of
+        // Every failure this read can raise is discarded here, and it can raise several: an
+        // unanswered call is a `COMMAND_FAILED` from `runChecked`, a non-2xx status one from `gtApiSuccess`,
+        // a response without a status line an `INVALID_PAYLOAD` from `readGtApiResponse`. None of
         // them may reach the operation catch, where an applied merge would be reported as failed.
         // The distinct label keeps that error out of the `pr-merge` tolerance too, so no failure
         // here can ever be dressed up as `mutationMayHaveSucceeded`.
@@ -11084,7 +11075,7 @@ async function executeProbedOperation(
       const readBackPlan = buildCommandPlan('pr-read', input, activeRepository);
       let draft;
       try {
-        draft = teaApiSuccess(
+        draft = gtApiSuccess(
           await runChecked(runner, readBackPlan, 'pr-update-title read-back'),
           'pr-update-title read-back',
         ).body?.draft;
@@ -11160,7 +11151,7 @@ async function executeProbedOperation(
       const readBackPlan = buildCommandPlan('pr-read', input, activeRepository);
       let draft;
       try {
-        const readBack = teaApiSuccess(
+        const readBack = gtApiSuccess(
           await runChecked(runner, readBackPlan, 'pr-mark-ready read-back'),
           'pr-mark-ready read-back',
         ).body;
@@ -11256,21 +11247,45 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
-    const result = await runChecked(
+    // The two comment reads are one unpaginated request each, so a stated total above what arrived
+    // fails the read instead of passing a truncated list on as complete.
+    if (
+      activeRepository.provider === 'forgejo' &&
+      (operation === 'issue-comments-read' || operation === 'pr-comments-read')
+    ) {
+      const { items } = await readForgejoList(plan, runner, operation);
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: {
+          result: normalizeRemoteData(operation, items, activeRepository, input),
+          command: preview,
+          conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
+        },
+        dryRun: false,
+      };
+    }
+    let operationRunner = runner;
+    if (
+      activeRepository.provider === 'forgejo' &&
+      (operation === 'issue-create' || operation === 'pr-create')
+    ) {
+      operationRunner = forgejoCreateRunner(operation, runner, activeRepository);
+    } else if (
       operation === 'pr-create' &&
-        activeRepository.provider === 'github' &&
-        (input.payload ?? input).draft === true
-        ? draftCreateRunner(runner)
-        : runner,
-      plan,
-      operation,
-    );
-    // Every `tea api --include` plan reads its HTTP status before its body is trusted, whichever
-    // operation built it. `parseCommandOutput` cannot do that: tea prints the header block to
+      activeRepository.provider === 'github' &&
+      (input.payload ?? input).draft === true
+    ) {
+      operationRunner = draftCreateRunner(runner);
+    }
+    const result = await runChecked(operationRunner, plan, operation);
+    // Every `gt api --include` plan reads its HTTP status before its body is trusted, whichever
+    // operation built it. `parseCommandOutput` cannot do that: gt prints the header block to
     // stderr where `gh --include` prints it to stdout, so its `includesHeaders` branch would find
-    // plain JSON on stdout and hand a 401 body on as data — and `tea api` exits 0 for it.
-    const parsed = isTeaApiIncludePlan(plan)
-      ? { raw: teaApiSuccess(result, operation).body }
+    // plain JSON on stdout and hand a 401 body on as data.
+    const parsed = isGtApiIncludePlan(plan)
+      ? { raw: gtApiSuccess(result, operation).body }
       : parseCommandOutput(result, plan, operation);
     // A bounded wait reports its outcome through the exit status, not through its payload, so the
     // wait result travels next to the parsed output into the normalizer. A forced stop is reported
@@ -11730,8 +11745,8 @@ async function readAuthorPermission(input, record, repository, runner, probe, co
     const plan = buildCommandPlan('collaborator-permission-read', permissionInput, repository);
     commands.push(redact(plan));
     const result = await runChecked(runner, plan, 'collaborator-permission-read');
-    const parsed = isTeaApiIncludePlan(plan)
-      ? { raw: teaApiSuccess(result, 'collaborator-permission-read').body }
+    const parsed = isGtApiIncludePlan(plan)
+      ? { raw: gtApiSuccess(result, 'collaborator-permission-read').body }
       : parseCommandOutput(result, plan, 'collaborator-permission-read');
     return normalizeRemoteData(
       'collaborator-permission-read',
@@ -11787,8 +11802,8 @@ async function executePrDraftClassify(input, repository, runner, probe) {
   commands.push(redact(readPlan));
   const label = 'pr-draft-classify read';
   const result = await runChecked(runner, readPlan, label);
-  const parsed = isTeaApiIncludePlan(readPlan)
-    ? { raw: teaApiSuccess(result, label).body }
+  const parsed = isGtApiIncludePlan(readPlan)
+    ? { raw: gtApiSuccess(result, label).body }
     : parseCommandOutput(result, readPlan, label);
   const record = normalizeRemoteData('pr-read', parsed.raw, repository, input, parsed);
   if (record?.output !== undefined || typeof record?.body !== 'string') {

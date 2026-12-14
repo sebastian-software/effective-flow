@@ -1,0 +1,1042 @@
+// The Forgejo adapter of the remote tracker drives the Gitea CLI `gt` (minimum 2.1.0), never `tea`.
+// Every test below runs the real `executeOperation`, `probeProvider`, `buildCommandPlan` or
+// `resolveForeignProvider` against one fake runner that routes on `{ executable, args }` and answers
+// the way the real `gt` 2.1.0 was observed to: `gt api --include` writes the status line and header
+// block to stderr and the body to stdout, exits 0 on 2xx, 1 on any other status and 4 on 401, and
+// states no status line at all when the transport itself failed. A call of `tea` throws.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  buildCommandPlan,
+  executeOperation,
+  probeProvider,
+  resolveForeignProvider,
+} from '../src/scripts/remote-tracker-core.mjs';
+
+const INSTANCE = 'https://git.example';
+const HEAD = 'a'.repeat(40);
+const COMMITTED_AT = '2026-07-28T20:01:19Z';
+
+const repository = {
+  host: 'git.example',
+  owner: 'team',
+  repository: 'flow',
+  slug: 'team/flow',
+  provider: 'forgejo',
+  login: INSTANCE,
+};
+// The same repository before a probe chose a login, as `probeProvider` receives it.
+const unprobedRepository = { ...repository, login: undefined };
+
+const flagValues = (args, name) =>
+  args.flatMap((arg, index) => (arg === name && index + 1 < args.length ? [args[index + 1]] : []));
+const flagValue = (args, name) => flagValues(args, name)[0];
+const labelValues = (args, name) => flagValues(args, name).flatMap((value) => value.split(','));
+
+function gtVersion(version = '2.1.0') {
+  return (
+    `gt version ${version} (2026-11-30)\n` +
+    `https://gitea.com/gitea/cli/releases/tag/v${version}\n` +
+    'built with go1.27.4\n'
+  );
+}
+
+const account = (host, overrides = {}) => ({
+  active: true,
+  credential_available: true,
+  host,
+  user: 'me',
+  ...overrides,
+});
+
+const REASONS = {
+  200: 'OK',
+  201: 'Created',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  405: 'Method Not Allowed',
+  409: 'Conflict',
+  412: 'Precondition Failed',
+  502: 'Bad Gateway',
+};
+
+// One `gt api --include` answer: status line and headers on stderr, the body on stdout.
+function gtApi(status, body, headers = {}) {
+  return ({ method, path }) => {
+    const ok = status >= 200 && status < 300;
+    const reason = REASONS[status] ?? 'Status';
+    const head = [
+      `HTTP/2.0 ${status} ${reason}`,
+      'Content-Type: application/json',
+      ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+    ];
+    return {
+      status: ok ? 0 : status === 401 ? 4 : 1,
+      stdout: body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body),
+      stderr: `${head.join('\r\n')}\r\n\r\n${
+        ok ? '' : `Error: ${reason.toLowerCase()} (HTTP ${status} ${method} /api/v1/${path})\n`
+      }`,
+    };
+  };
+}
+
+const GENERIC_HELP =
+  'Flags: --include --method --input --header --title --body --head --base --draft --label ' +
+  '--add-label --remove-label --json --page --limit --repo --host --color --description';
+const PR_READY_HELP =
+  'Mark a pull request ready. Gitea treats a pull request as a draft while its title starts ' +
+  'with "WIP:" or "[WIP]".';
+
+// `options.routes` maps `"METHOD endpoint"` (query string removed) to a `gtApi` answer; the other
+// options answer the subcommands that are not raw API calls.
+function createGt(options = {}) {
+  const routes = options.routes ?? {};
+  const calls = [];
+  const apiCall = (plan) => {
+    const [target, query = ''] = plan.args[1].split('?');
+    const path = target.replace(/^\/+/, '').replace(/^api\/v1\//, '');
+    const method = flagValues(plan.args, '--method').at(-1) ?? 'GET';
+    const route = routes[`${method} ${path}`];
+    if (route === undefined) throw new Error(`no gt route for ${method} ${path}`);
+    return route({ method, path, query: new URLSearchParams(query), plan });
+  };
+  const gt = (plan) => {
+    const { args } = plan;
+    if (args[0] === '--version') {
+      return { status: 0, stdout: options.version ?? gtVersion(), stderr: '' };
+    }
+    if (args.at(-1) === '--help') {
+      const name = args.slice(0, -1).join(' ');
+      if (name === 'api' && options.apiHelp !== undefined) return options.apiHelp;
+      const help = name === 'pr ready' ? (options.prReadyHelp ?? PR_READY_HELP) : GENERIC_HELP;
+      return { status: 0, stdout: help, stderr: '' };
+    }
+    if (args[0] === 'auth') {
+      return {
+        status: 0,
+        stdout: JSON.stringify(options.accounts ?? [account(INSTANCE)]),
+        stderr: '',
+      };
+    }
+    if (args[0] === 'api') return apiCall(plan);
+    const verb = args.slice(0, 2).join(' ');
+    const handler = options.commands?.[verb];
+    if (handler !== undefined) return handler(plan);
+    if (verb === 'pr edit' || verb === 'issue edit') return { status: 0, stdout: '', stderr: '' };
+    throw new Error(`no fake answer for gt ${args.join(' ')}`);
+  };
+  const runner = async (plan) => {
+    calls.push(plan);
+    switch (plan.executable) {
+      case 'gt':
+        return gt(plan);
+      case 'gh':
+        return { status: 1, stdout: '', stderr: 'no token for this host' };
+      case 'curl':
+        if (options.curl === undefined) throw new Error('unexpected curl call');
+        return options.curl(plan);
+      default:
+        throw new Error(`${plan.executable} must not be called: ${plan.args?.join(' ')}`);
+    }
+  };
+  runner.calls = calls;
+  runner.gt = (...prefix) =>
+    calls.filter(
+      (call) =>
+        call.executable === 'gt' && prefix.every((word, index) => call.args[index] === word),
+    );
+  return runner;
+}
+
+const assertOk = (envelope) =>
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error ?? envelope));
+
+const apply = (runner) => ({ runner, skipProbe: true, apply: true });
+
+function pull(overrides = {}) {
+  return {
+    number: 12,
+    title: 'feat: add the gate',
+    state: 'open',
+    draft: false,
+    mergeable: true,
+    html_url: 'https://git.example/team/flow/pulls/12',
+    head: { sha: HEAD, ref: 'topic' },
+    base: { ref: 'develop' },
+    ...overrides,
+  };
+}
+
+function issueBody(overrides = {}) {
+  return {
+    number: 5,
+    title: 'An issue',
+    body: 'Body',
+    state: 'open',
+    pull_request: null,
+    labels: [{ name: 'bug' }],
+    html_url: 'https://git.example/team/flow/issues/5',
+    ...overrides,
+  };
+}
+
+// The three reads `pr-merge` runs before the write, plus the read-back after it.
+function mergeRoutes(merge) {
+  return {
+    'GET repos/team/flow/pulls/12': gtApi(200, pull()),
+    [`GET repos/team/flow/commits/${HEAD}/status`]: gtApi(200, {
+      state: 'success',
+      sha: HEAD,
+      statuses: [],
+    }),
+    [`GET repos/team/flow/git/commits/${HEAD}`]: gtApi(200, {
+      sha: HEAD,
+      commit: { committer: { date: COMMITTED_AT }, author: { date: COMMITTED_AT } },
+    }),
+    'POST repos/team/flow/pulls/12/merge': merge,
+  };
+}
+
+const threadProbe = {
+  executable: 'gt',
+  capabilities: { reviewThreadReplies: true, reviewThreadResolution: true },
+};
+
+const PLAN_CASES = [
+  ['label-list', {}],
+  ['label-create', { payload: { name: 'bug' } }],
+  ['issue-read', { number: 5 }],
+  ['issue-state-wait', { number: 5 }],
+  ['issue-comments-read', { number: 5 }],
+  ['issue-list', {}],
+  ['issue-create', { payload: { title: 'T', body: 'B', labels: ['bug'] } }],
+  ['issue-update-body', { number: 5, payload: { body: 'B' } }],
+  ['issue-close', { number: 5 }],
+  ['issue-comment', { number: 5, payload: { body: 'B' } }],
+  ['issue-comment-update', { number: 5, commentId: 7, payload: { body: 'B' } }],
+  ['issue-label-add', { number: 5, payload: { labels: ['bug'] } }],
+  ['issue-label-remove', { number: 5, payload: { label: 'bug' } }],
+  ['pr-read', { number: 9 }],
+  ['pr-files-read', { number: 9, page: 1 }],
+  ['pr-comments-read', { number: 9 }],
+  ['pr-list', {}],
+  ['pr-create', { payload: { title: 'T', body: 'B', head: 'topic', base: 'main', draft: true } }],
+  ['pr-update-body', { number: 9, payload: { body: 'B' } }],
+  ['pr-update-title', { number: 9, payload: { title: 'T' } }],
+  ['pr-mark-ready', { number: 9, payload: { title: 'T' } }],
+  ['pr-comment', { number: 9, payload: { body: 'B' } }],
+  ['review-threads-read', { number: 9 }],
+  ['pr-reviews-read', { number: 9 }],
+  ['repository-visibility-read', {}],
+  ['repository-base-read', {}],
+  ['repository-paths-check', { oid: HEAD }],
+  ['repository-forge-language-read', { oid: HEAD }],
+  ['viewer-read', {}],
+  ['collaborator-permission-read', { login: 'alice' }],
+  ['pr-status-read', { number: 9 }],
+  ['pr-merge', { number: 9, payload: { method: 'squash', expectedHeadSha: HEAD } }],
+  ['review-thread-reply', { number: 9, commentId: 3, payload: { body: 'B' }, probe: threadProbe }],
+  ['review-thread-resolve', { number: 9, threadId: 3, probe: threadProbe }],
+];
+
+const allPlans = () =>
+  PLAN_CASES.map(([operation, input]) => ({
+    operation,
+    plan: buildCommandPlan(operation, input, repository),
+  }));
+
+// --- plans -------------------------------------------------------------------------------------
+
+test('no Forgejo plan runs tea; every one runs gt against the instance given by --host', () => {
+  const offenders = [];
+  for (const { operation, plan } of allPlans()) {
+    if (plan.executable !== 'gt') offenders.push(`${operation}: executable ${plan.executable}`);
+    if (flagValue(plan.args, '--host') !== INSTANCE) offenders.push(`${operation}: no --host`);
+    if (plan.args.includes('--login')) offenders.push(`${operation}: --login`);
+    if (plan.args[0] !== 'api' && flagValue(plan.args, '--repo') !== 'team/flow') {
+      offenders.push(`${operation}: no --repo`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('gt api plans keep --include and send request bodies on stdin with --input -', () => {
+  const offenders = [];
+  for (const { operation, plan } of allPlans()) {
+    if (plan.args[0] !== 'api') continue;
+    if (!plan.args.includes('--include')) {
+      offenders.push(`${operation}: no --include`);
+    }
+    if (plan.args.includes('--data') || plan.args.includes('@-')) {
+      offenders.push(`${operation}: tea body flags`);
+    }
+    if (plan.stdin !== undefined && flagValue(plan.args, '--input') !== '-') {
+      offenders.push(`${operation}: body without --input -`);
+    }
+    if (plan.stdin === undefined && plan.args.includes('--input')) {
+      offenders.push(`${operation}: --input without a body`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+  // The body itself never enters the argv, which the dry-run preview publishes.
+  const close = buildCommandPlan('issue-close', { number: 5 }, repository);
+  assert.deepEqual(JSON.parse(close.stdin), { state: 'closed' });
+  assert.equal(JSON.stringify(close.args).includes('closed'), false);
+});
+
+test('edit, create and label plans use the gt flag spellings and never --force', () => {
+  const create = buildCommandPlan(
+    'pr-create',
+    { payload: { title: 'T', body: 'B', head: 'topic', base: 'main', draft: true } },
+    repository,
+  );
+  assert.deepEqual(create.args.slice(0, 2), ['pr', 'create']);
+  assert.equal(create.args.includes('--draft'), true);
+  assert.equal(flagValue(create.args, '--head'), 'topic');
+  assert.equal(flagValue(create.args, '--base'), 'main');
+  // gt itself prepends `WIP: ` for --draft, so the title is passed through untouched.
+  assert.equal(flagValue(create.args, '--title'), 'T');
+  assert.equal(flagValue(create.args, '--body'), 'B');
+  assert.deepEqual(flagValue(create.args, '--json').split(',').sort(), ['number', 'url']);
+  const ready = buildCommandPlan(
+    'pr-create',
+    { payload: { title: 'T', body: 'B', head: 'topic', base: 'main' } },
+    repository,
+  );
+  assert.equal(ready.args.includes('--draft'), false);
+
+  const title = buildCommandPlan(
+    'pr-update-title',
+    { number: 9, payload: { title: 'T2' } },
+    repository,
+  );
+  assert.deepEqual(title.args.slice(0, 3), ['pr', 'edit', '9']);
+  assert.equal(flagValue(title.args, '--title'), 'T2');
+  const kept = buildCommandPlan(
+    'pr-update-title',
+    { number: 9, payload: { title: 'T2', keepDraft: true } },
+    repository,
+  );
+  assert.equal(flagValue(kept.args, '--title'), 'WIP: T2');
+  const body = buildCommandPlan(
+    'pr-update-body',
+    { number: 9, payload: { body: 'New' } },
+    repository,
+  );
+  assert.deepEqual(body.args.slice(0, 3), ['pr', 'edit', '9']);
+  assert.equal(flagValue(body.args, '--body'), 'New');
+  assert.equal(body.args.includes('--description'), false);
+
+  const issueEdit = buildCommandPlan(
+    'issue-update-body',
+    { number: 5, payload: { body: 'New' } },
+    repository,
+  );
+  assert.deepEqual(issueEdit.args.slice(0, 3), ['issue', 'edit', '5']);
+  assert.equal(flagValue(issueEdit.args, '--body'), 'New');
+  const add = buildCommandPlan(
+    'issue-label-add',
+    { number: 5, payload: { labels: ['a', 'b'] } },
+    repository,
+  );
+  assert.deepEqual(labelValues(add.args, '--add-label'), ['a', 'b']);
+  const remove = buildCommandPlan(
+    'issue-label-remove',
+    { number: 5, payload: { label: 'a' } },
+    repository,
+  );
+  assert.equal(flagValue(remove.args, '--remove-label'), 'a');
+
+  const list = buildCommandPlan('label-list', { page: 2, limit: 100 }, repository);
+  assert.deepEqual(list.args.slice(0, 2), ['label', 'list']);
+  assert.equal(flagValue(list.args, '--page'), '2');
+  assert.equal(flagValue(list.args, '--limit'), '100');
+  assert.equal(list.args.includes('--exclude-org'), false);
+  for (const name of ['bug', '-dash']) {
+    const labelCreate = buildCommandPlan('label-create', { payload: { name } }, repository);
+    assert.deepEqual(labelCreate.args.slice(0, 2), ['label', 'create']);
+    assert.equal(labelCreate.args.includes(name), true);
+    assert.equal(labelCreate.args.includes('--force'), false);
+    assert.equal(flagValue(labelCreate.args, '--color'), 'ededed');
+  }
+  // A name that starts with a dash would read as a flag, so it follows `--` as the last argument.
+  const dashed = buildCommandPlan('label-create', { payload: { name: '-dash' } }, repository);
+  assert.deepEqual(dashed.args.slice(-2), ['--', '-dash']);
+});
+
+// --- version gate and login matching -----------------------------------------------------------
+
+test('probe accepts gt 2.1.0, names the instance URL as the login and uses no tea', async () => {
+  const runner = createGt();
+  const probe = await probeProvider(unprobedRepository, runner);
+  assert.equal(probe.executable, 'gt');
+  assert.equal(probe.authenticated, true);
+  assert.equal(probe.login, INSTANCE);
+  assert.equal(probe.loginUrl, INSTANCE);
+  for (const capability of [
+    'issueCreate',
+    'issueClose',
+    'pullRequestMerge',
+    'pullRequestMarkReady',
+    'pullRequestDraftCreate',
+    'labelCreate',
+    'viewerRead',
+  ]) {
+    assert.equal(probe.capabilities[capability], true, capability);
+  }
+  assert.equal(
+    runner.calls.every((call) => call.executable === 'gt'),
+    true,
+  );
+  assert.deepEqual(runner.calls[0].args, ['--version']);
+  const status = runner.gt('auth', 'status');
+  assert.equal(status.length, 1);
+  assert.equal(status[0].args.includes('--json'), true);
+  // Every raw read and write rides on the one `gt api --help` probe.
+  assert.equal(runner.gt('api', '--help').length, 1);
+  assert.equal(
+    runner.calls.slice(1).every((call) => call.args[0] === 'auth' || call.args.at(-1) === '--help'),
+    true,
+  );
+});
+
+test('probe rejects a gt below 2.1.0, a foreign gt and a missing gt', async () => {
+  const reject = (options) =>
+    probeProvider(unprobedRepository, createGt(options)).then(
+      () => assert.fail('the probe must reject this gt'),
+      (error) => error,
+    );
+  const old = await reject({ version: gtVersion('2.0.9') });
+  assert.equal(old.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(old.details.capability, 'version');
+  assert.equal(old.details.minimum, '2.1.0');
+
+  // Graphite prints a bare version, and another `gt` may print a version line without the Gitea
+  // CLI release URL; neither is the tool this adapter drives.
+  for (const version of [
+    '1.7.2\n',
+    'gt version 2.5.0\n',
+    'gt version 2.5.0 (2026-11-30)\nbuilt with go1.27.4\n',
+  ]) {
+    const foreign = await reject({ version });
+    assert.equal(foreign.code, 'UNSUPPORTED_CAPABILITY', version);
+    assert.equal(foreign.details.capability, 'version', version);
+    assert.match(foreign.message, /Gitea CLI/i, version);
+  }
+
+  await assert.rejects(
+    probeProvider(unprobedRepository, async () => ({ error: { code: 'ENOENT' } })),
+    (error) => error.code === 'CLI_MISSING' && error.details.executable === 'gt',
+  );
+});
+
+test('login matching reads gt auth status for the host, port and sub-path of the instance', async () => {
+  const withSubPath = await probeProvider(
+    unprobedRepository,
+    createGt({
+      accounts: [account('https://other.example'), account('https://git.example/forge')],
+    }),
+  );
+  assert.equal(withSubPath.login, 'https://git.example/forge');
+  assert.equal(withSubPath.loginUrl, 'https://git.example/forge');
+
+  const withPort = await probeProvider(
+    { ...unprobedRepository, host: 'git.example:8443' },
+    createGt({ accounts: [account('https://git.example:8443')] }),
+  );
+  assert.equal(withPort.login, 'https://git.example:8443');
+
+  // Only the active, usable account of a host counts, whatever the order of the listing.
+  const accounts = [
+    account('https://git.example/old', { active: false }),
+    account('https://git.example/forge'),
+  ];
+  for (const listed of [accounts, [...accounts].reverse()]) {
+    const several = await probeProvider(unprobedRepository, createGt({ accounts: listed }));
+    assert.equal(several.login, 'https://git.example/forge');
+  }
+
+  // A token from the environment lists an account without a user name.
+  const anonymous = await probeProvider(
+    unprobedRepository,
+    createGt({ accounts: [account(INSTANCE, { user: '' })] }),
+  );
+  assert.equal(anonymous.login, INSTANCE);
+});
+
+test('login matching fails with AUTH_FAILED for inactive, credential-less, foreign and no accounts', async () => {
+  const unusable = {
+    inactive: [account(INSTANCE, { active: false })],
+    'no credential': [account(INSTANCE, { credential_available: false })],
+    'other host': [account('https://elsewhere.example')],
+    none: [],
+  };
+  for (const [name, accounts] of Object.entries(unusable)) {
+    await assert.rejects(
+      probeProvider(unprobedRepository, createGt({ accounts })),
+      (error) => error.code === 'AUTH_FAILED',
+      name,
+    );
+  }
+});
+
+// --- repository resolution ---------------------------------------------------------------------
+
+test('repository-resolve classifies an unknown host through gt auth status', async () => {
+  const runner = createGt();
+  const resolved = await executeOperation(
+    'repository-resolve',
+    { remote: 'git@git.example:team/flow.git' },
+    { runner },
+  );
+  assertOk(resolved);
+  assert.equal(resolved.provider, 'forgejo');
+  assert.equal(resolved.data.slug, 'team/flow');
+  assert.equal(resolved.data.login, INSTANCE);
+  assert.equal(runner.gt('auth', 'status').length, 1);
+
+  const unknown = await executeOperation(
+    'repository-resolve',
+    { remote: 'git@stranger.example:team/flow.git' },
+    { runner: createGt() },
+  );
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.error.code, 'AMBIGUOUS_HOST');
+});
+
+test('resolveForeignProvider answers through gt and leaks no userinfo of the account host', async () => {
+  const secret = 'tok3n-SENTINEL';
+  const runner = createGt({
+    accounts: [account(`https://deploy:${secret}@git.example/forge`)],
+  });
+  const result = await resolveForeignProvider({ host: 'git.example', runner });
+  assert.equal(result.provider, 'forgejo');
+  assert.equal(Object.hasOwn(result, 'teaLogins'), false);
+  assert.equal(result.gtLogins.length, 1);
+  assert.equal(result.gtLogins[0].host, 'git.example');
+  assert.equal(result.gtLogins[0].name, result.login);
+  assert.equal(Object.hasOwn(result.gtLogins[0], 'url'), false);
+  assert.equal(JSON.stringify(result).includes(secret), false);
+  assert.equal(
+    runner.calls.some((call) => call.executable === 'tea'),
+    false,
+  );
+
+  const plain = await resolveForeignProvider({ host: 'git.example', runner: createGt() });
+  assert.equal(plain.login, INSTANCE);
+
+  for (const accounts of [
+    [account('https://elsewhere.example')],
+    [account(INSTANCE, { active: false })],
+  ]) {
+    assert.equal(
+      await resolveForeignProvider({ host: 'git.example', runner: createGt({ accounts }) }),
+      null,
+    );
+  }
+});
+
+test('capabilities follow the gt api help and the gt pr ready draft wording', async () => {
+  const withoutInput = await probeProvider(
+    unprobedRepository,
+    createGt({ apiHelp: { status: 0, stdout: '--include --method', stderr: '' } }),
+  );
+  for (const capability of ['issueClose', 'pullRequestMerge', 'pullRequestStatus', 'viewerRead']) {
+    assert.equal(withoutInput.capabilities[capability], false, capability);
+  }
+  const noApi = await probeProvider(
+    unprobedRepository,
+    createGt({ apiHelp: { status: 1, stdout: '', stderr: 'unknown command' } }),
+  );
+  assert.equal(noApi.capabilities.pullRequestMerge, false);
+
+  const noWip = await probeProvider(
+    unprobedRepository,
+    createGt({ prReadyHelp: { status: 0, stdout: 'Mark a pull request ready.', stderr: '' } }),
+  );
+  assert.equal(noWip.capabilities.pullRequestMarkReady, false);
+  assert.equal(noWip.capabilities.pullRequestMerge, true);
+});
+
+// --- status classification of gt api -----------------------------------------------------------
+
+test('pr-merge is decided by the HTTP status on stderr, not by the exit code', async () => {
+  const input = {
+    repository,
+    number: 12,
+    payload: { method: 'squash', expectedHeadSha: HEAD },
+  };
+  const run = (merge) => {
+    const runner = createGt({ routes: mergeRoutes(merge) });
+    return executeOperation('pr-merge', input, apply(runner)).then((envelope) => ({
+      envelope,
+      runner,
+    }));
+  };
+
+  const merged = await run(gtApi(200, undefined));
+  assertOk(merged.envelope);
+  const write = merged.runner.gt('api', 'repos/team/flow/pulls/12/merge')[0];
+  assert.equal(flagValue(write.args, '--input'), '-');
+  assert.equal(JSON.parse(write.stdin).head_commit_id, HEAD);
+
+  for (const status of [405, 403]) {
+    const { envelope } = await run(gtApi(status, { message: 'not allowed' }));
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'COMMAND_FAILED');
+    assert.equal(envelope.error.details.status, status);
+    assert.notEqual(envelope.error.details.mutationMayHaveSucceeded, true);
+  }
+
+  const raced = await run(gtApi(409, { message: 'head out of date' }));
+  assert.equal(raced.envelope.error.code, 'STALE_WRITE');
+  assert.equal(raced.envelope.error.details.merged, false);
+  assert.notEqual(raced.envelope.error.details.mutationMayHaveSucceeded, true);
+
+  // A proxy's HTML 502 may hide a merge the forge applied.
+  const unstated = await run(gtApi(502, '<html>Bad Gateway</html>'));
+  assert.equal(unstated.envelope.error.code, 'COMMAND_FAILED');
+  assert.equal(unstated.envelope.error.details.status, 502);
+  assert.equal(unstated.envelope.error.details.mutationMayHaveSucceeded, true);
+  assert.equal(unstated.envelope.error.retryable, false);
+
+  // No status line: the exit-code path applies, and the merge may have been applied.
+  const dropped = await run(() => ({
+    status: 1,
+    stdout: '',
+    stderr: 'Error: dial tcp 10.0.0.1:443: connect: connection refused\n',
+  }));
+  assert.equal(dropped.envelope.error.code, 'COMMAND_FAILED');
+  assert.equal(dropped.envelope.error.details.mutationMayHaveSucceeded, true);
+  assert.equal(dropped.envelope.error.retryable, false);
+
+  // A killed process is never read as success.
+  const killed = await run(() => ({
+    status: null,
+    signal: 'SIGTERM',
+    timedOut: true,
+    stdout: '',
+    stderr: '',
+  }));
+  assert.equal(killed.envelope.ok, false);
+  assert.equal(killed.envelope.error.details.mutationMayHaveSucceeded, true);
+});
+
+test('a response that breaks off behind a 2xx status never reports success and flags the mutation', async () => {
+  const brokenOff = (request) => ({
+    ...gtApi(200, '{"number": 5, "sta')(request),
+    status: 1,
+    stderr: `${gtApi(200, '')(request).stderr}Error: unexpected EOF\n`,
+  });
+  const runner = createGt({ routes: { 'PATCH repos/team/flow/issues/5': brokenOff } });
+  const envelope = await executeOperation('issue-close', { repository, number: 5 }, apply(runner));
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'COMMAND_FAILED');
+  assert.equal(envelope.error.retryable, false);
+  assert.equal(envelope.error.details.mutationMayHaveSucceeded, true);
+});
+
+test('issue-close, reads, auth and permission failures keep their status-based classification', async () => {
+  const run = (operation, input, routes) => {
+    const runner = createGt({ routes });
+    return executeOperation(operation, { repository, ...input }, apply(runner));
+  };
+
+  const closed = await run(
+    'issue-close',
+    { number: 5 },
+    {
+      'PATCH repos/team/flow/issues/5': gtApi(200, issueBody({ state: 'closed' })),
+    },
+  );
+  assertOk(closed);
+  assert.equal(closed.data.result.state, 'closed');
+
+  const unstated = await run(
+    'issue-close',
+    { number: 5 },
+    {
+      'PATCH repos/team/flow/issues/5': gtApi(502, '<html>Bad Gateway</html>'),
+    },
+  );
+  assert.equal(unstated.error.code, 'COMMAND_FAILED');
+  assert.equal(unstated.error.details.mutationMayHaveSucceeded, true);
+  assert.equal(unstated.error.retryable, false);
+
+  const forbidden = await run(
+    'issue-close',
+    { number: 5 },
+    {
+      'PATCH repos/team/flow/issues/5': gtApi(403, { message: 'locked' }),
+    },
+  );
+  assert.equal(forbidden.error.code, 'COMMAND_FAILED');
+  assert.equal(forbidden.error.details.status, 403);
+  assert.notEqual(forbidden.error.details.mutationMayHaveSucceeded, true);
+  assert.equal(forbidden.error.retryable, false);
+
+  // A read observes nothing, so a 5xx stays retryable and carries no applied flag.
+  const read = await run(
+    'pr-read',
+    { number: 9 },
+    {
+      'GET repos/team/flow/pulls/9': gtApi(502, '<html>Bad Gateway</html>'),
+    },
+  );
+  assert.equal(read.error.code, 'COMMAND_FAILED');
+  assert.equal(read.error.retryable, true);
+  assert.notEqual(read.error.details.mutationMayHaveSucceeded, true);
+
+  // gt exits 4 on a 401; it is a refusal, not a transport failure.
+  const unauthorized = await run(
+    'viewer-read',
+    {},
+    {
+      'GET user': gtApi(401, { message: 'token is required' }),
+    },
+  );
+  assert.equal(unauthorized.error.code, 'COMMAND_FAILED');
+  assert.equal(unauthorized.error.details.status, 401);
+  assert.equal(unauthorized.error.retryable, false);
+  assert.notEqual(unauthorized.error.details.mutationMayHaveSucceeded, true);
+
+  const unknownUser = await run(
+    'collaborator-permission-read',
+    { login: 'alice' },
+    {
+      'GET repos/team/flow/collaborators/alice/permission': gtApi(404, { message: 'not found' }),
+    },
+  );
+  assert.equal(unknownUser.error.code, 'TARGET_NOT_FOUND');
+  const known = await run(
+    'collaborator-permission-read',
+    { login: 'alice' },
+    {
+      'GET repos/team/flow/collaborators/alice/permission': gtApi(200, {
+        permission: 'write',
+        role_name: 'write',
+      }),
+    },
+  );
+  assert.equal(known.data.result.permission, 'write');
+});
+
+// --- creates -----------------------------------------------------------------------------------
+
+const createdIssue = { number: 5, url: 'https://git.example/team/flow/issues/5' };
+
+function issueCreate(result, payload = { title: 'Fix it', body: 'Body text' }) {
+  const runner = createGt({ commands: { 'issue create': () => result } });
+  return executeOperation('issue-create', { repository, payload }, apply(runner)).then(
+    (envelope) => ({ envelope, runner }),
+  );
+}
+
+test('issue-create parses --json number,url and sends one labelled create', async () => {
+  const { envelope, runner } = await issueCreate(
+    { status: 0, stdout: JSON.stringify(createdIssue), stderr: '' },
+    { title: 'Fix it', body: 'Body text', labels: ['bug', 'triage'] },
+  );
+  assertOk(envelope);
+  assert.equal(envelope.data.result.number, 5);
+  assert.equal(envelope.data.result.url, createdIssue.url);
+  const [call] = runner.gt('issue', 'create');
+  assert.equal(runner.gt('issue', 'create').length, 1);
+  assert.equal(flagValue(call.args, '--host'), INSTANCE);
+  assert.equal(flagValue(call.args, '--repo'), 'team/flow');
+  assert.equal(flagValue(call.args, '--title'), 'Fix it');
+  assert.equal(flagValue(call.args, '--body'), 'Body text');
+  assert.deepEqual(labelValues(call.args, '--label'), ['bug', 'triage']);
+  assert.deepEqual(flagValue(call.args, '--json').split(',').sort(), ['number', 'url']);
+
+  const plain = await issueCreate({ status: 0, stdout: JSON.stringify(createdIssue), stderr: '' });
+  assert.equal(plain.runner.gt('issue', 'create')[0].args.includes('--label'), false);
+});
+
+test('issue-create failures never become success and flag an issue that may exist', async () => {
+  // The forge created the issue but dropped the labels: gt exits 1 and still prints the result.
+  const dropped = await issueCreate(
+    {
+      status: 1,
+      stdout: JSON.stringify(createdIssue),
+      stderr: 'Error: issue #5 was created without --label: bug\n',
+    },
+    { title: 'Fix it', body: 'Body text', labels: ['bug'] },
+  );
+  assert.equal(dropped.envelope.ok, false);
+  assert.equal(dropped.envelope.error.code, 'COMMAND_FAILED');
+  assert.equal(dropped.envelope.error.retryable, false);
+  assert.equal(dropped.envelope.error.details.mutationMayHaveSucceeded, true);
+  assert.equal(JSON.stringify(dropped.envelope.error.details).includes(createdIssue.url), true);
+  assert.equal(dropped.runner.gt('issue', 'create').length, 1);
+
+  // An unknown label creates nothing: exit 1 and an empty stdout.
+  const nothing = await issueCreate({
+    status: 1,
+    stdout: '',
+    stderr: 'Error: label "nope" not found\n',
+  });
+  assert.equal(nothing.envelope.ok, false);
+  assert.equal(nothing.envelope.error.code, 'COMMAND_FAILED');
+  assert.notEqual(nothing.envelope.error.details.mutationMayHaveSucceeded, true);
+
+  // The reported URL must name this repository and the issue kind.
+  for (const url of [
+    'https://git.example/other/repo/issues/5',
+    'https://git.example/team/flow/pulls/5',
+  ]) {
+    const foreign = await issueCreate({
+      status: 0,
+      stdout: JSON.stringify({ number: 5, url }),
+      stderr: '',
+    });
+    assert.equal(foreign.envelope.ok, false, url);
+    assert.equal(foreign.envelope.error.code, 'INVALID_PAYLOAD', url);
+    assert.equal(foreign.envelope.error.details.mutationMayHaveSucceeded, true, url);
+  }
+});
+
+test('pr-create sends --draft once the probe attests it and reports the draft', async () => {
+  const created = { number: 5, url: 'https://git.example/team/flow/pulls/5' };
+  const runner = createGt({
+    commands: { 'pr create': () => ({ status: 0, stdout: JSON.stringify(created), stderr: '' }) },
+  });
+  const envelope = await executeOperation(
+    'pr-create',
+    {
+      repository,
+      payload: { title: 'T', body: '', head: 'topic', base: 'main', draft: true },
+      probe: { executable: 'gt', capabilities: { pullRequestDraftCreate: true } },
+    },
+    apply(runner),
+  );
+  assertOk(envelope);
+  assert.equal(envelope.data.result.number, 5);
+  assert.equal(envelope.data.result.draft, true);
+  const [call] = runner.gt('pr', 'create');
+  assert.equal(call.args.includes('--draft'), true);
+  assert.equal(flagValue(call.args, '--title'), 'T');
+  assert.equal(flagValue(call.args, '--head'), 'topic');
+  assert.equal(flagValue(call.args, '--base'), 'main');
+
+  const unsupported = await executeOperation(
+    'pr-create',
+    {
+      repository,
+      payload: { title: 'T', body: 'B', head: 'topic', base: 'main', draft: true },
+      probe: { executable: 'gt', capabilities: { pullRequestDraftCreate: false } },
+    },
+    apply(createGt()),
+  );
+  assert.equal(unsupported.error.code, 'UNSUPPORTED_CAPABILITY');
+});
+
+// --- raw API reads -----------------------------------------------------------------------------
+
+test('issue-comments-read returns every comment of the raw API, not a count', async () => {
+  const comments = [1, 2, 3].map((id) => ({
+    id,
+    body: `comment ${id}\nsecond line`,
+    user: { login: id === 2 ? 'bot' : 'alice' },
+    created_at: '2026-07-28T20:01:19Z',
+    html_url: `https://git.example/team/flow/issues/5#issuecomment-${id}`,
+  }));
+  const runner = createGt({
+    routes: {
+      'GET repos/team/flow/issues/5/comments': ({ query, ...context }) =>
+        Number(query.get('page') ?? 1) > 1
+          ? gtApi(200, [])(context)
+          : gtApi(200, comments, { 'X-Total-Count': String(comments.length) })(context),
+    },
+  });
+  const envelope = await executeOperation(
+    'issue-comments-read',
+    { repository, number: 5 },
+    { runner, skipProbe: true },
+  );
+  assertOk(envelope);
+  assert.deepEqual(
+    envelope.data.result.map((comment) => [comment.id, comment.body]),
+    comments.map((comment) => [comment.id, comment.body]),
+  );
+  assert.equal(runner.gt('issue', 'view').length, 0);
+});
+
+test('issue-read reads the raw issue and rejects a pull request behind the number', async () => {
+  const read = (number, body) =>
+    executeOperation(
+      'issue-read',
+      { repository, number },
+      {
+        runner: createGt({
+          routes: { [`GET repos/team/flow/issues/${number}`]: gtApi(200, body) },
+        }),
+        skipProbe: true,
+      },
+    );
+  const issue = await read(5, issueBody());
+  assertOk(issue);
+  assert.equal(issue.data.result.number, 5);
+  assert.equal(issue.data.result.state, 'open');
+  assert.deepEqual(issue.data.result.labels, ['bug']);
+
+  const pullRequest = await read(7, issueBody({ number: 7, pull_request: { merged: false } }));
+  assert.equal(pullRequest.ok, false);
+  assert.equal(pullRequest.error.code, 'INVALID_PAYLOAD');
+  assert.equal(pullRequest.error.details.reason, 'pull-request');
+});
+
+// --- labels ------------------------------------------------------------------------------------
+
+function labelRoutes(existing, create) {
+  return createGt({
+    commands: {
+      'label list': (plan) => ({
+        status: 0,
+        stdout: JSON.stringify(flagValue(plan.args, '--page') === '1' ? existing : []),
+        stderr: '',
+      }),
+      'label create': create ?? (() => ({ status: 1, stdout: '', stderr: 'unexpected create' })),
+    },
+  });
+}
+
+const labelInput = (name) => ({ repository, payload: { name, color: 'ededed', description: '' } });
+
+test('label-create lists first, creates only a missing label and tolerates the already-exists race', async () => {
+  const bug = { id: 1, name: 'bug', color: 'ededed', description: '' };
+
+  const existing = labelRoutes([bug]);
+  const unchanged = await executeOperation('label-create', labelInput('bug'), apply(existing));
+  assertOk(unchanged);
+  assert.equal(unchanged.data.result.created, false);
+  assert.equal(existing.gt('label', 'create').length, 0);
+  assert.equal(existing.gt('label', 'list').length >= 1, true);
+
+  const fresh = labelRoutes([bug], () => ({
+    status: 0,
+    stdout: JSON.stringify({ id: 3, name: 'new-label', color: 'ededed', description: '' }),
+    stderr: '',
+  }));
+  const created = await executeOperation('label-create', labelInput('new-label'), apply(fresh));
+  assertOk(created);
+  assert.equal(created.data.result.created, true);
+  assert.equal(created.data.result.label.id, 3);
+  const [create] = fresh.gt('label', 'create');
+  assert.equal(create.args.includes('new-label'), true);
+  assert.equal(create.args.includes('--force'), false);
+  assert.equal(flagValue(create.args, '--host'), INSTANCE);
+
+  // Another run created the label between the list and the create.
+  const raced = labelRoutes([], () => ({
+    status: 1,
+    stdout: '',
+    stderr: 'Error: label "bug" already exists in team/flow; pass --force to update it\n',
+  }));
+  const tolerated = await executeOperation('label-create', labelInput('bug'), apply(raced));
+  assertOk(tolerated);
+  assert.equal(tolerated.data.result.created, false);
+  assert.equal(tolerated.data.unchanged, true);
+  assert.equal(raced.gt('label', 'create')[0].args.includes('--force'), false);
+
+  // Any other create failure still fails.
+  const failed = labelRoutes([], () => ({ status: 1, stdout: '', stderr: 'Error: forbidden\n' }));
+  const refused = await executeOperation('label-create', labelInput('bug'), apply(failed));
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.code, 'COMMAND_FAILED');
+});
+
+// --- API description ---------------------------------------------------------------------------
+
+const SWAGGER = {
+  info: { version: '1.22.0' },
+  paths: {
+    '/repos/{owner}/{repo}/pulls/{index}/comments/{id}/replies': { post: {} },
+    '/repos/{owner}/{repo}/pulls/comments/{id}/resolve': { post: {} },
+  },
+};
+
+const curlAnswer = (document) => () => ({
+  status: 0,
+  stdout: `${JSON.stringify(document)}\n200`,
+  stderr: '',
+});
+const curlUrl = (call) => call.args[call.args.indexOf('--url') + 1];
+
+test('the API description is read once with anonymous curl on the login base, sub-path kept', async () => {
+  const login = 'https://git.example/forge';
+  const runner = createGt({ accounts: [account(login)], curl: curlAnswer(SWAGGER) });
+  const probe = await probeProvider(unprobedRepository, runner, { reviewThreadWrites: true });
+  const curls = runner.calls.filter((call) => call.executable === 'curl');
+  assert.equal(curls.length, 1);
+  assert.equal(curlUrl(curls[0]), `${login}/swagger.v1.json`);
+  // gt refuses an absolute URL outside /api/v1, so the description never goes through gt api.
+  assert.equal(
+    runner.calls.some((call) => call.executable === 'gt' && call.args[1]?.includes('swagger')),
+    false,
+  );
+  assert.equal(probe.capabilities.reviewThreadReplies, true);
+  assert.equal(probe.capabilities.reviewThreadResolution, true);
+
+  // Without the request the description is not downloaded at all.
+  const quiet = createGt({ curl: curlAnswer(SWAGGER) });
+  const plain = await probeProvider(unprobedRepository, quiet);
+  assert.equal(
+    quiet.calls.some((call) => call.executable === 'curl'),
+    false,
+  );
+  assert.equal(plain.capabilities.reviewThreadReplies, false);
+
+  // One declared route alone enables neither write.
+  const oneRoute = createGt({
+    curl: curlAnswer({
+      paths: { '/repos/{owner}/{repo}/pulls/{index}/comments/{id}/replies': { post: {} } },
+    }),
+  });
+  const partial = await probeProvider(unprobedRepository, oneRoute, { reviewThreadWrites: true });
+  assert.equal(partial.capabilities.reviewThreadReplies, false);
+  assert.equal(partial.capabilities.reviewThreadResolution, false);
+});
+
+test('an unreadable API description leaves both thread writes unsupported and the rest working', async () => {
+  const failures = {
+    'curl failure': {
+      accounts: undefined,
+      curl: () => ({ status: 6, stdout: '', stderr: 'resolve' }),
+    },
+    'curl missing': { accounts: undefined, curl: () => ({ error: { code: 'ENOENT' } }) },
+    'non-2xx': {
+      accounts: undefined,
+      curl: () => ({ status: 0, stdout: '{"message":"no"}\n404', stderr: '' }),
+    },
+    'not JSON': {
+      accounts: undefined,
+      curl: () => ({ status: 0, stdout: 'oops\n200', stderr: '' }),
+    },
+  };
+  for (const [name, options] of Object.entries(failures)) {
+    const probe = await probeProvider(unprobedRepository, createGt(options), {
+      reviewThreadWrites: true,
+    });
+    assert.equal(probe.capabilities.reviewThreadReplies, false, name);
+    assert.equal(probe.capabilities.reviewThreadResolution, false, name);
+    assert.equal(probe.capabilities.pullRequestMerge, true, name);
+    assert.equal(probe.capabilities.issueCreate, true, name);
+  }
+
+  // Plain http is not read anonymously: no curl call, same outcome.
+  const insecure = createGt({
+    accounts: [account('http://git.example')],
+    curl: curlAnswer(SWAGGER),
+  });
+  const probe = await probeProvider(unprobedRepository, insecure, { reviewThreadWrites: true });
+  assert.equal(
+    insecure.calls.some((call) => call.executable === 'curl'),
+    false,
+  );
+  assert.equal(probe.capabilities.reviewThreadReplies, false);
+  assert.equal(probe.capabilities.pullRequestMerge, true);
+});

@@ -591,7 +591,7 @@ At effective `pr` completion, the final step delegates to
 [`/effective-flow pr`](./tools-deliver.md#effective-flow-pr) with the exact prepared head branch,
 base branch, verified head OID, and successful commit-only handoff. `pr` creates no branch and
 accepts no working-tree content: it pushes only the verified commit range and handles PR creation
-or exact head/base reuse of a pull request from this repository, including host detection for `gh` or `tea` (see
+or exact head/base reuse of a pull request from this repository, including host detection for `gh` or `gt` (see
 [Remote Tracker](./remote-tracker.md)). On a
 [published plan's pull request](#continuing-on-a-published-plans-pull-request) the handoff also
 names the draft, and `pr` finishes it instead of leaving the reused pull request untouched.

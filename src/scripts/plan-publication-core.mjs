@@ -2158,7 +2158,7 @@ function trackerFailure(envelope, operation) {
 
 // The capabilities unattended plan publication needs on every supported forge: the draft create,
 // and the title edit and ready marking the later `pr` plan draft finish and the merge gate's ready
-// step rely on. On Forgejo the last two hold only on a tea that states the WIP draft convention, so
+// step rely on. On Forgejo the last two hold only on a gt that states the WIP draft convention, so
 // an installation that lacks one stops here, before any write, instead of at runtime.
 const DRAFT_PUBLICATION_CAPABILITIES = Object.freeze([
   'pullRequestDraftCreate',
@@ -2174,7 +2174,7 @@ async function requireDraftPublicationCapability(context) {
   if (!resolved.ok && resolved.error?.code === 'AMBIGUOUS_HOST') {
     fail(
       'UNSUPPORTED_PROVIDER',
-      'unattended plan publication supports GitHub and Forgejo only; the origin host is neither github.com nor a host a tea login matches (configure a tea login or set tracker.remoteToolOverride)',
+      'unattended plan publication supports GitHub and Forgejo only; the origin host is neither github.com nor a host a gt login matches (configure a gt login or set tracker.remoteToolOverride)',
       { provider: null, host: resolved.error.details?.host ?? null },
     );
   }

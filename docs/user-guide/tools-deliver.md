@@ -438,7 +438,7 @@ verify the boundary before continuing.
 ## `/effective-flow pr`
 
 **Purpose:** Creates or reuses a pull request from an already prepared, committed branch on the
-detected Git host: GitHub via `gh` or Forgejo via `tea`. It verifies the exact head and base, pushes
+detected Git host: GitHub via `gh` or Forgejo via `gt`. It verifies the exact head and base, pushes
 the branch if needed, and derives the title and description for a new pull request. It never creates
 or switches a branch, stages or commits content, or restores a checkout.
 
@@ -846,7 +846,7 @@ and the issue-update, issue-close, review-read and collaborator-permission capab
 writer on the merged head whose acceptance summary marks every criterion `complete` and none
 `incomplete` or `undetermined`. Without such a review the report suggests running the review first;
 in hidden mode, where a review publishes no summary, it notes the offer as unavailable instead, and
-on a `tea`-backed forge the offer is unavailable. In hidden mode, a qualifying review published by
+on a `gt`-backed forge the offer is unavailable. In hidden mode, a qualifying review published by
 another run still makes the issue eligible. A stale body, or an issue that is no longer
 complete on revalidation, ticks and closes nothing for that issue. A non-interactive run poses
 nothing and reports the recommendation. See the [remote tracker](remote-tracker.md) guide for the
@@ -1647,18 +1647,18 @@ Two further things worth knowing about what the gate writes:
 - The check gate, the merge, and the offered issue close are performed by the remote-tracker helper
   described in [Remote tracker](remote-tracker.md#merge-gate-operations), on both providers. Forgejo
   supports the status read, the check wait, the merge, the identity read and the issue close when
-  the probed `tea api --include` transport is available. `tea` has no `checks` subcommand and
+  the probed `gt api` transport (`--include`, `--method`, `--input`) is available. `gt` has no `checks` subcommand and
   Forgejo offers no server-side watch, so the helper performs bounded polling inside the same
   check-wait operation; the run does not spend a model turn per interval. `review-create` stays
-  unsupported on every `tea`-backed forge.
+  unsupported on every `gt`-backed forge.
   `review-thread-reply` and `review-thread-resolve` are probed per instance from the forge's API
   description: Gitea declares both routes and supports them, Forgejo serves neither, and an instance
-  that declares only one route is served neither, whatever subcommands `tea` offers. The open-points observation adds one comment read per assessed issue
+  that declares only one route is served neither, whatever subcommands `gt` offers. The open-points observation adds one comment read per assessed issue
   through the same helper, and the absence of that capability costs exactly that observation – the
   report then says the open points are unobserved and every verdict, offer, and write is what it
   would have been anyway.
-  On Forgejo that read rides `tea`'s issue and issue-comment support rather than the `tea api`
-  transport the issue close needs, so a `tea` built without `--include` still reads the comment.
+  On Forgejo that read rides the same `gt api` transport as the issue close, so a `gt` without
+  that transport reports the open points as unobserved.
 - On Forgejo the gate can neither answer nor resolve a review thread, so an unresolved thread from
   a configured bot counts as **provider-settled** once that same reviewer's latest submitted review
   for the verified head is an approval – a different review from the one that opened the thread,

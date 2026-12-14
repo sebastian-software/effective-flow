@@ -21,7 +21,7 @@ const REPOSITORY = {
   owner: 'team',
   repository: 'flow',
   provider: 'forgejo',
-  login: 'work',
+  login: 'https://code.example.test',
 };
 const PULL = {
   number: 12,
@@ -60,9 +60,9 @@ if (args[0] === 'holder') {
 } else if (basename(process.argv[1]) === 'gh') {
   if (args[0] === '--version') console.log('gh version 2.90.0');
   else if (args[0] !== 'auth' && !args.includes('--watch')) process.exitCode = 1;
-} else if (args[0] === '--version') console.log('Version: 0.14.2');
-else if (args[0] === 'logins') console.log(JSON.stringify([{ name: 'work', url: 'https://code.example.test' }]));
-else if (args.includes('--help')) console.log('--output --comments --title --description --add-labels --remove-labels --head --base --draft --method --data --name --exclude-org --page --limit --include');
+} else if (args[0] === '--version') console.log('gt version 2.1.0 (2026-11-30)\\nhttps://gitea.com/gitea/cli/releases/tag/v2.1.0');
+else if (args[0] === 'auth') console.log(JSON.stringify([{ active: true, credential_available: true, host: 'https://code.example.test', user: 'me' }]));
+else if (args.includes('--help')) console.log('--include --method --input --title --body --label --add-label --remove-label --head --base --draft --json --color --description --page --limit');
 else if (args[0] === 'api') {
   const endpoint = args[1];
   let body;
@@ -111,7 +111,7 @@ async function until(predicate, message, timeoutMs = 5000) {
 
 function startCli(t, mode, timeoutMs = 30000, { provider = 'forgejo', sliceMinutes } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'effective-flow-polling-cli-'));
-  for (const name of ['git', 'tea', 'gh'])
+  for (const name of ['git', 'gt', 'gh'])
     writeFileSync(join(directory, name), PROVIDER, { mode: 0o755 });
   const preload = join(directory, 'observe-sleep.cjs');
   writeFileSync(preload, OBSERVE_SLEEP);

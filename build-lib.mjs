@@ -6759,6 +6759,7 @@ export function findRemoteTrackerRecipeViolations(markdown) {
   const patterns = [
     ['direct-gh-command', /\bgh\s+(?:api|auth|issue|pr|label)\b/i],
     ['direct-tea-command', /\btea\s+(?:issue|issues|pr|pulls|comment|labels|logins)\b/i],
+    ['direct-gt-command', /\bgt\s+(?:api|auth|issue|pr|label)\b/i],
     ['manual-origin-parse', /git\s+remote\s+get-url\s+origin/i],
     ['manual-graphql', /(?:query|mutation)\s*\([^\n]*\)\s*\{|resolveReviewThread\s*\(/i],
     ['runtime-flag-discovery', /(?:check|determine)\s+(?:the\s+)?exact\s+flag(?:s| names)?/i],

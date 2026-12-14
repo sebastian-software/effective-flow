@@ -958,7 +958,7 @@ test('Forgejo provider notes: unsupported rows are static and gated rows need th
     ),
     FORGEJO_CAPABILITY_GATED,
   );
-  const everything = { executable: 'tea', capabilities: ALL_FORGEJO_CAPABILITIES };
+  const everything = { executable: 'gt', capabilities: ALL_FORGEJO_CAPABILITIES };
   for (const operation of STATIC_FORGEJO_UNSUPPORTED) {
     const row = rows.find((entry) => entry.operation === operation);
     for (const probe of [undefined, everything]) {
@@ -978,7 +978,7 @@ test('Forgejo provider notes: unsupported rows are static and gated rows need th
     const withIt = await positiveProblem(row, input, {
       provider: 'forgejo',
       cwd,
-      probe: { executable: 'tea', capabilities: { [capability]: true } },
+      probe: { executable: 'gt', capabilities: { [capability]: true } },
     });
     assert.equal(withIt, null, withIt);
   }
@@ -997,7 +997,7 @@ test('the Forgejo pr-create draft gate needs pullRequestDraftCreate', async () =
   const withIt = await positiveProblem(row, input, {
     provider: 'forgejo',
     cwd,
-    probe: { executable: 'tea', capabilities: { pullRequestDraftCreate: true } },
+    probe: { executable: 'gt', capabilities: { pullRequestDraftCreate: true } },
   });
   assert.equal(withIt, null, withIt);
   assert.match(fragmentSource, /^- `pr-create`: [^\n]*(?:\n {2}[^\n]*)*`pullRequestDraftCreate`/m);
@@ -1029,7 +1029,7 @@ test('Forgejo rows pass the positive check and state their Forgejo-only addition
       {
         provider: 'forgejo',
         cwd,
-        probe: gated ? { executable: 'tea', capabilities: { [gated]: true } } : undefined,
+        probe: gated ? { executable: 'gt', capabilities: { [gated]: true } } : undefined,
       },
     );
     if (problem) problems.push(problem);
