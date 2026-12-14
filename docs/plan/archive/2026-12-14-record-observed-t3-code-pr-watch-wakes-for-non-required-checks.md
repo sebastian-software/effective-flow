@@ -1,6 +1,6 @@
 # Record observed T3 Code PR-watch wakes for non-required checks
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** /effective-flow plan
 **Recommended workflow:** Documentation (`/effective-flow docs`)
 **Doc category:** developer-guide
@@ -71,9 +71,11 @@ Workflow rationale: only Markdown under `docs/` changes, with no product or cont
 **Last evaluated attempt:** part 1 (#1013, merged 2026-12-13) and the evidence comments E2 and E3 of 2026-12-14
 **No-progress count:** 0
 **Cumulative approach:**
+
 - part 1: a guarantee-based restatement and neutral wakes under both transports;
 - evidence from real episodes and one fixture run;
 - part 2 (this plan): observation notes in the guide and the ADR, the follow-up issue, and closing #1009.
+
 **Continuation decision:** user decisions of 2026-12-12 (a two-part delivery; narrowing goes to a follow-up issue) and of 2026-12-14 (where the observations go; the docs run files the follow-up issue; the busy-thread conflict stays documented as unresolved).
 
 ## Architecture decisions
@@ -206,6 +208,20 @@ Workflow rationale: only Markdown under `docs/` changes, with no product or cont
 - Deep review, Scope, Note: the ADR sentence left out the "alone" case (E1). Incorporated: a clause for the no-required-checks wake is added.
 - Deep review, Error cases, Note: the duplicate check for the follow-up issue relied on judgment. Incorporated: the issue has a fixed title, the search uses it, and the run stops on more than one match.
 - Deep review, Testability, Note: the diff criterion called the archived plan a "move", although the untracked plan appears as an added file. Incorporated: the criterion names the archived file path.
+
+## Test results
+
+All checks ran through `t3-project` (environment `effective-flow-node24-catalog-d03e`, Node v24.22.2, pnpm 12.5.1) in the delivery worktree:
+
+- `pnpm agent:check`: exit 0 on the final tree. The first run exited 1 on this plan file only, because a list sat directly next to bold field lines. That was fixed by adding blank lines; the two edited docs passed from the start.
+- `node build.mjs`: exit 0. The qualification anchor `t3-code-claude-driver-portable-install` still resolves against the guide.
+- `git diff --stat origin/develop`: only the two docs and this plan, with nothing under `src/` or `test/`.
+- Test grep for the edited sections' strings: no test asserts them, so no test file needed a run.
+- Links: the ADR link resolves to `### Observed watch events`, `src/shared/host-pr-watch.md` exists, and `gh api` returned the three evidence comments and issue #1024.
+
+## Review findings
+
+The documentation workflow has no review phase of its own. The pull request review covers the change.
 
 ## Open points
 
