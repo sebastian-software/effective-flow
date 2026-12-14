@@ -51,6 +51,13 @@ configuration:
   line and decides nothing. An absent creation OID is not an error and never blocks: three of the
   delivery shapes record none, and a cosmetic detail may not decide whether a plan is archived.
 
+### Requirement deltas
+
+When the plan carries `## Requirement deltas` (German `## Anforderungsdeltas`), read
+`shared/requirement-deltas.md`, "Archival", and run its `apply` before the state action of States
+A, C and D; it states the inputs, the report line and the hidden-mode `pending` line. Like every
+archival stop, a delta failure never aborts the handback.
+
 ### Detection
 
 In hidden mode, skip this section, the state tables, and the main-checkout cleanup: take the hidden
@@ -299,4 +306,5 @@ Exactly one archival line per run, in one of five shapes (the hidden arm reports
 - stopped because the plan is tracked at both top level and in the archive, with both paths.
 
 A second line reports the cleanup: the removed path with its digest, "nothing to clean up", or the
-precondition that prevented removal.
+precondition that prevented removal. A plan with requirement deltas adds the third line
+`shared/requirement-deltas.md`, "Archival", names.

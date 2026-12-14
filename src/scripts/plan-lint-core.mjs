@@ -12,6 +12,13 @@
 import nodeFs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { checkCapabilitySpecs } from './capability-specs-core.mjs';
+// Only the pure structural parse: plan-lint never prechecks, applies or verifies a delta.
+import {
+  DELTA_DATA_PREAMBLE,
+  DELTA_SECTION_MEANING,
+  parseDeltaSections,
+} from './requirement-deltas-parse-core.mjs';
 
 export const PLAN_LINT_OPERATIONS = Object.freeze(['lint', 'publication-metadata']);
 
@@ -62,6 +69,13 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
     en: ['## Architecture decisions'],
   },
   { meaning: 'Affected files', de: ['## Betroffene Dateien'], en: ['## Affected files'] },
+  // The plan's normative changes against the capability specs (`shared/requirement-deltas.md`);
+  // `requirement-deltas-core.mjs` parses its body. Optional, like the approval view.
+  {
+    meaning: 'Requirement deltas',
+    de: ['## Anforderungsdeltas'],
+    en: ['## Requirement deltas'],
+  },
   {
     meaning: 'Implementation',
     de: ['## Implementierungsdetails'],
@@ -1121,8 +1135,19 @@ function duplicatesFor(file, roots, fs) {
     : [];
 }
 
-// Lints the plan directory named by the payload. Synchronous and read-only; `fs` is injectable.
-export function lintPlans(input, { fs = nodeFs } = {}) {
+// The structural result of a plan's requirement deltas (`requirement-deltas-parse-core.mjs` owns
+// the parse), or null for a plan without the section.
+function requirementDeltasOf(text) {
+  const parsed = parseDeltaSections(planSectionsByMeaning(text, DELTA_SECTION_MEANING));
+  if (!parsed.present) return null;
+  return {
+    count: parsed.deltas.length,
+    deltas: parsed.deltas.map(({ operation, id, capability }) => ({ operation, id, capability })),
+    failures: parsed.failures,
+  };
+}
+
+function lintPlanFiles(input, fs) {
   validatePayload(input);
   const roots = resolveRoots(input, fs);
   const targets =
@@ -1130,7 +1155,9 @@ export function lintPlans(input, { fs = nodeFs } = {}) {
       ? listTopLevel(roots, fs)
       : input.files.map((entry) => resolveFileEntry(entry, roots, fs));
   const files = targets.map((file) => {
-    const classification = classifyPlanText(readPlanFile(file, fs));
+    const text = readPlanFile(file, fs);
+    const classification = classifyPlanText(text);
+    const deltas = requirementDeltasOf(text);
     return {
       path: file.path,
       status: classification.status,
@@ -1146,9 +1173,44 @@ export function lintPlans(input, { fs = nodeFs } = {}) {
       targetPath: classification.targetPath,
       baseBranch: classification.baseBranch,
       baseBranchError: classification.baseBranchError,
+      ...(deltas === null ? {} : { requirementDeltas: deltas }),
     };
   });
-  return { files };
+  return files;
+}
+
+// The lint data of `files`, with the quoted-data preamble whenever a plan carries delta strings.
+function lintData(files) {
+  const quoted = files.some((file) => file.requirementDeltas !== undefined);
+  return quoted ? { preamble: [...DELTA_DATA_PREAMBLE], files } : { files };
+}
+
+// Lints the plan directory named by the payload. Synchronous and read-only; `fs` is injectable.
+// A plan with requirement deltas carries their structural result; the spec check runs only in
+// `executeOperation`, which has a runner.
+export function lintPlans(input, { fs = nodeFs } = {}) {
+  return lintData(lintPlanFiles(input, fs));
+}
+
+// Adds `specCheck` to every plan with requirement deltas: the state of one
+// `capability-specs check` of the working tree (`ok`, `inherited-failures`, `unreadable`, or
+// `skipped` without a runner). It judges no delta; the preconditions against the fetched target
+// are `requirement-deltas precheck`'s.
+async function checkDeltaSpecs(input, files, runner) {
+  let specCheck = 'skipped';
+  if (typeof runner === 'function') {
+    try {
+      const data = await checkCapabilitySpecs({ cwd: input.cwd, tool: 'plan' }, { runner });
+      if (data.status === 'ok') specCheck = data.valid ? 'ok' : 'inherited-failures';
+      else specCheck = 'unreadable';
+    } catch {
+      specCheck = 'unreadable';
+    }
+  }
+  for (const file of files) {
+    if (file.requirementDeltas !== undefined) file.requirementDeltas.specCheck = specCheck;
+  }
+  return lintData(files);
 }
 
 // One descriptor supplies both the classified text and its Git blob identity. Never reread the
@@ -1209,7 +1271,14 @@ export function executeOperation(operation, input = {}, deps = {}) {
         .then((data) => ({ ok: true, operation, data }))
         .catch((error) => errorEnvelope(operation, error));
     }
-    return { ok: true, operation, data: lintPlans(input, deps) };
+    const files = lintPlanFiles(input, deps.fs ?? nodeFs);
+    if (!files.some((file) => file.requirementDeltas !== undefined)) {
+      return { ok: true, operation, data: { files } };
+    }
+    // Only a plan with requirement deltas makes the lint asynchronous (its spec check).
+    return checkDeltaSpecs(input, files, deps.runner)
+      .then((data) => ({ ok: true, operation, data }))
+      .catch((error) => errorEnvelope(operation, error));
   } catch (error) {
     return errorEnvelope(operation, error);
   }

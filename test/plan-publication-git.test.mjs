@@ -3700,3 +3700,45 @@ test('the reported approval digest ignores a technical edit outside the view and
   setPlan(changed, VIEW_PLAN_TEXT.replace('Ship the demo.', 'Ship a different demo.'));
   assert.notEqual((await publish(changed)).data.approvalDigest, base);
 });
+
+// Invariant protected: publication derives the digest of a plan with requirement deltas from the
+// plan bytes alone; no recorded runner call reads the capability spec set, whatever the deltas
+// claim (`shared/requirement-deltas.md`, "Approval offer").
+test('publish binds a plan with requirement deltas without reading the capability spec set', async (t) => {
+  const world = createWorld(t);
+  const deltaPlan = VIEW_PLAN_TEXT.replace(
+    '## Requirement\n',
+    [
+      '## Requirement deltas',
+      '',
+      '### modify DEMO-001',
+      '',
+      `Base: ${'a'.repeat(64)}`,
+      '',
+      '```markdown',
+      '## DEMO-001: Demo ships',
+      '',
+      '### Scenario: Ship',
+      '',
+      '- WHEN the demo is built',
+      '- THEN it ships',
+      '```',
+      '',
+      '## Requirement',
+      '',
+    ].join('\n'),
+  );
+  setPlan(world, deltaPlan);
+  world.calls.length = 0;
+  const envelope = await publish(world);
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  const committed = world.gitIn(world.remote, 'cat-file', 'blob', `${BRANCH}:${PLAN_FILE}`);
+  const expected = approvalViewFromText(committed, { kind: 'plan' }).digest;
+  assert.match(expected, /^[0-9a-f]{64}$/);
+  assert.equal(envelope.data.approvalDigest, expected);
+  assert.notEqual(expected, approvalViewFromText(VIEW_PLAN_TEXT, { kind: 'plan' }).digest);
+  const specReads = world.calls.filter((call) =>
+    (call.args ?? []).some((arg) => /docs\/system|specs/.test(String(arg))),
+  );
+  assert.deepEqual(specReads, []);
+});

@@ -792,8 +792,24 @@ form with `Szenario`, `WENN`, `DANN` and `UND`. An ID never changes and a remove
 file's `## Retired` list, so it is never reused. A deterministic check reports structural problems
 such as a duplicate ID or a scenario without a THEN step. The documentation sync gate only reports
 on the specs and never writes one. A change to a requirement's meaning stays blocked there until
-approved requirement deltas exist; a pure reformatting or a changed `Tests:` line does not count as
-a change. The entry can list the spec files in an optional `## Capabilities` section.
+an approved requirement delta of the plan covers it (see below); a pure reformatting or a changed
+`Tests:` line does not count as a change. The entry can list the spec files in an optional `## Capabilities` section.
+
+**Requirement deltas:** a plan that changes what a capability spec commits to says so in a
+`## Requirement deltas` section (German `## Anforderungsdeltas`), one block per change:
+`### add|modify|remove|rename <ID>`, plus the complete new requirement in a fenced `markdown`
+block and, for a change to an existing requirement, the `Base:` hash of the requirement you start
+from. The deltas are part of the plan text, so approving the plan's [intent](#intent-approval)
+approves them, and editing one needs a new approval. Before it offers the approval, `plan` checks
+the deltas against the specs on the plan's base branch; a stale `Base:`, an ID already in use or a
+retired ID blocks the offer with a code and a repair, usually to rebase the delta and approve again.
+When the plan is archived, the deltas are written into the spec files, but only under the plan's
+approved digest; if that fails, the pull request still opens and its description says
+`Requirement deltas: blocked — <code>`; a branch-only or local merge completion still completes
+and names the line in its report.
+In a hidden-mode project the specs are only checked, not written. A change to a
+requirement's meaning without a covering delta stays blocked at the documentation sync gate, also
+for runs without a plan such as `fix` or `refactor`.
 
 Layout, forms, line budgets and the read helper are specified in
 [the build system guide](../developer-guide/build-system.md#runtime-scripts).

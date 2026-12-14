@@ -1194,7 +1194,10 @@ tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
 `runtime-state-guard.mjs` and `dated-name-allocation.mjs`, with the `system-state` and
 `capability-specs` helpers' pairs among the pairs and the former's two CLI-less modules, `system-state-forms-core.mjs` and
-`system-state-links-core.mjs`, among the shared ones. Each entry
+`system-state-links-core.mjs`, among the shared ones; `canonical-json-core.mjs`, the neutral canonical-JSON
+module `plan-approval-core.mjs`, `capability-specs-core.mjs` and `requirement-deltas-core.mjs` share, and
+`requirement-deltas-parse-core.mjs`, the pure delta parse plan-lint and plan-approval import, belong
+to no pair, and the `requirement-deltas` helper's pair is among the pairs. Each entry
 point is an I/O boundary over testable core or protocol modules:
 
 - **Config-resolve.** Invoke it as `node <skill-root>/scripts/config-resolve.mjs resolve` with one
@@ -1707,6 +1710,19 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   including the oxfmt round trip of an emphasis-bearing spec. An example: `check` on a set where two
   files define `BILL-001` returns `valid: false` and one failure per file with key
   `["docs/system/specs/<file>.md","spec-duplicate-id","BILL-001"]`.
+- **Requirement deltas.** A plan's `## Requirement deltas` section (German `## Anforderungsdeltas`)
+  states every normative change to the capability specs; its section form, the operations `add`,
+  `modify`, `remove` and `rename`, the failure codes and the sync-gate verdicts are the single
+  contract `src/shared/requirement-deltas.md`, reached through `lazy-include` pointers from
+  `plan`, `plan-review`, `plan-approval`, `plan-archival` and `documentation-sync-contract`; the
+  operations, their inputs and outputs are stated there, not here. Module layering:
+  `requirement-deltas-parse-core.mjs` holds the pure half (parse, payload, failure codes,
+  preconditions) and is the only delta module `plan-lint-core.mjs` and `plan-approval-core.mjs`
+  import; the pair `requirement-deltas.mjs` and `requirement-deltas-core.mjs` adds the target reads,
+  the writes and the spec-set comparison, importing plan-lint and plan-approval statically. The
+  `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
+  the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. All four files
+  are in `RUNTIME_SCRIPT_FILES` and pinned by the distribution smoke suite.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an
   unknown one is rejected before stdin is read. The operations are `evidence-build`,

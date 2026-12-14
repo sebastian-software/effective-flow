@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep interactive review of one planning artifact: checks a local plan file or a delegated canonical issue-planning comment and maintains decisions directly in that same artifact."
-contextBudget: 550
+contextBudget: 556
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -203,6 +203,11 @@ must agree with it and cover every material step. A body step that adds an exter
 data transfer or a behavioral change the view does not name, a missing view, and a view over its
 budget are each an Important finding, resolved by correcting the view or by narrowing or splitting
 the plan.
+
+```lazy-include
+requirement-deltas
+when: file mode reviews a plan that changes a capability-spec requirement or carries a `## Requirement deltas` / `## Anforderungsdeltas` section
+```
 
 ```lazy-include
 system-state
