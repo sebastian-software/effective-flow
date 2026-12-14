@@ -559,6 +559,8 @@ const SPAWN_SITE_MARKER_LINE_RE = /^([ \t]*)<!-- spawn-site:(\S+) -->[ \t]*$/;
 // fails, so a malformed marker can never survive as an inert comment.
 export function collectSpawnSiteMarkers(text, { owner, context } = {}) {
   const markers = [];
+  // Only a line holding the prefix can yield a marker or an error.
+  if (!text.includes(SPAWN_SITE_MARKER_PREFIX)) return markers;
   const lines = normalizeLineEndings(text).split('\n');
   let fence = null;
   for (const [index, line] of lines.entries()) {
@@ -4669,10 +4671,8 @@ export function splitInlineCodeSpans(body) {
     let index = 0;
     let textStart = 0;
     while (index < paragraph.length) {
-      if (paragraph[index] !== '`') {
-        index += 1;
-        continue;
-      }
+      index = paragraph.indexOf('`', index);
+      if (index === -1) break;
       let backslashes = 0;
       while (paragraph[index - 1 - backslashes] === '\\') backslashes += 1;
       if (backslashes % 2 === 1) {
@@ -4706,7 +4706,8 @@ export function splitInlineCodeSpans(body) {
     }
     push('text', paragraph.slice(textStart));
   };
-  const lines = body.split(/(?<=\n)/);
+  // Each line keeps its line break, so the segment texts concatenate to the input.
+  const lines = body.match(/[^\n]*\n|[^\n]+/g) ?? [];
   let fence = null;
   let paragraph = '';
   const flush = () => {
@@ -5293,6 +5294,8 @@ const INLINE_LINK_DESTINATION =
 // followed directly by the `(destination "title")` part. Every unescaped `[` is
 // tried as an opener, so a link inside another link's text is checked as well.
 function inlineLinkTargets(text) {
+  // A destination always follows its closing bracket directly.
+  if (!text.includes('](')) return [];
   const brackets = [];
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
@@ -6237,9 +6240,12 @@ function sourceEntries(sources) {
   return Object.entries(sources ?? {});
 }
 
+// The first runtime-state path a line names when its operational text mutates something, else null.
+// The verdict depends on the line text alone, so `walkRuntimeStateMutations` may memoise it. A line
+// without a runtime-state path is never a mutation and skips the expensive patterns.
 function runtimeMutationOnLine(line) {
-  RUNTIME_STATE_PATH_RE.lastIndex = 0;
-  const paths = [...line.matchAll(RUNTIME_STATE_PATH_RE)].map((match) => match[0]);
+  const target = line.match(RUNTIME_STATE_PATH_RE)?.[0];
+  if (target === undefined) return null;
   const withoutNonOperationalCode = line.replace(/`([^`]+)`/g, (match, code) =>
     /\.effective-flow\/|\bgit\s+worktree\s+add\b|\bmkdir\b|\b(?:cp|mv|rm|touch|unlink)\b/i.test(
       code,
@@ -6251,8 +6257,7 @@ function runtimeMutationOnLine(line) {
     .replace(RUNTIME_PASSIVE_MUTATION_RE, '')
     .replace(RUNTIME_NEGATED_MUTATION_RE, '')
     .replace(RUNTIME_DESCRIPTIVE_NON_MUTATION_RE, '');
-  if (paths.length === 0 || !RUNTIME_MUTATION_RE.test(operationalText)) return null;
-  return paths[0];
+  return RUNTIME_MUTATION_RE.test(operationalText) ? target : null;
 }
 
 function walkRuntimeStateMutations(
@@ -6267,6 +6272,17 @@ function walkRuntimeStateMutations(
   )
     .filter((context) => sourceMap.has(context))
     .sort();
+  // Every root re-walks the fragments it includes, so one walk judges the same line many times.
+  const mutationByLine = new Map();
+  const mutationOnLine = (line) => {
+    if (!line.includes('.effective-flow/')) return null;
+    let target = mutationByLine.get(line);
+    if (target === undefined) {
+      target = runtimeMutationOnLine(line);
+      mutationByLine.set(line, target);
+    }
+    return target;
+  };
 
   const visit = (context, state, includeChain, includePath = []) => {
     const body = normalizeLineEndings(sourceMap.get(context) ?? '');
@@ -6325,9 +6341,9 @@ function walkRuntimeStateMutations(
       // Join only the preceding physical line, preserving source order without
       // turning an entire paragraph into a broad prose heuristic.
       const target =
-        runtimeMutationOnLine(line) ??
+        mutationOnLine(line) ??
         (line.includes('.effective-flow/') && !RUNTIME_READ_ONLY_GIT_COMMAND_RE.test(line)
-          ? runtimeMutationOnLine(`${lines[index - 1] ?? ''} ${line}`)
+          ? mutationOnLine(`${lines[index - 1] ?? ''} ${line}`)
           : null);
       if (!target) continue;
       onMutation?.({

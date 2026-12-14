@@ -2,7 +2,7 @@
 // resume adoption of a retained `partial-diff` record, and the read-only resume operations.
 //
 //   ledger init           {cwd, executionRoot, recordId, sessionId, manifest, groups, base,
-//                          visibility, language, completion?}
+//                          visibility, language, completion?, baseArgument?, baseRef?}
 //   ledger append         {cwd, executionRoot, recordId, sessionId, commitOid}
 //   ledger reconcile      {cwd, executionRoot, recordId, sessionId}
 //   worktree resume-check {cwd, executionRoot, recordId, visibility}
@@ -44,6 +44,7 @@ import {
   LEDGER_LANGUAGES,
   LEDGER_MAX_BYTES,
   RELEASE_PRESERVE_REF_PREFIX,
+  baseArgumentProblem,
   branchHistory,
   commitGroupProblems,
   createLedger,
@@ -463,7 +464,8 @@ function requireExactObject(value, keys, label) {
 // The closed input of `ledger init`. The manifest is validated by `validateSelectionManifest` and
 // the group plan must be an exact partition of its endpoints; neither carries a descriptor, which
 // the helper computes itself. The optional `completion` (LEDGER_COMPLETIONS) is written verbatim;
-// without it the ledger carries no `completion` key and counts as `pr`.
+// without it the ledger carries no `completion` key and counts as `pr`. The optional `baseArgument`
+// and `baseRef` come together or not at all (`baseArgumentProblem`) and are written verbatim.
 function requireLedgerInit(input) {
   const recordId = requireRecordId(input.recordId);
   const sessionId = requireSessionId(input.sessionId);
@@ -496,6 +498,19 @@ function requireLedgerInit(input) {
   if (input.completion !== undefined && !LEDGER_COMPLETIONS.includes(input.completion)) {
     fail('INVALID_INPUT', `completion must be one of ${LEDGER_COMPLETIONS.join(', ')}`);
   }
+  const argumentProblem = baseArgumentProblem(input.baseArgument, input.baseRef, base.branch);
+  if (argumentProblem === 'base-argument') {
+    fail(
+      'INVALID_INPUT',
+      'baseArgument must be origin/<branch> and is given only together with baseRef',
+    );
+  }
+  if (argumentProblem === 'base-ref') {
+    fail(
+      'INVALID_INPUT',
+      'baseRef must equal baseArgument and origin/<base.branch> and is given only together with baseArgument',
+    );
+  }
   return {
     recordId,
     sessionId,
@@ -505,6 +520,8 @@ function requireLedgerInit(input) {
     manifest,
     groups: input.groups,
     completion: input.completion,
+    baseArgument: input.baseArgument,
+    baseRef: input.baseRef,
   };
 }
 
@@ -631,6 +648,8 @@ export async function ledgerInit(input, deps) {
           manifest: request.manifest,
           groups: ledgerGroups(request.groups, described.endpoints),
           completion: request.completion,
+          baseArgument: request.baseArgument,
+          baseRef: request.baseRef,
         });
         const serialized = serializeLedger(ledger);
         const bytes = Buffer.byteLength(serialized);
@@ -1047,13 +1066,23 @@ function resumeResidual(inspected, recoveredGroup) {
   };
 }
 
+// The recorded `Base branch:` pair of a valid ledger as `{baseArgument, baseRef}`, or `{}` for a
+// ledger without it (the two keys come together or not at all, `baseArgumentProblem`).
+function recordedBaseArgument(ledger) {
+  return Object.hasOwn(ledger, 'baseArgument')
+    ? { baseArgument: ledger.baseArgument, baseRef: ledger.baseRef }
+    : {};
+}
+
 // What `deliver` continues from after a resume adoption, from the (appended) ledger: content-free
 // and bounded by the ledger itself (paths, modes, OIDs, selection origins and counts, no digest and
 // no file content). Besides the progress, it carries what the final report of a new session needs
 // without reading the ledger: `groups`, every group of the plan in order with its endpoint paths
 // and its commit OID (null while uncommitted), and `selection`, the confirmed selection as the
 // manifest entries' `path`, `selectionOrigin` (`staged` or `working`) and `renameFrom`, and
-// `completion`, the ledger's effective completion path (`pr` without the key), and
+// `completion`, the ledger's effective completion path (`pr` without the key), `baseArgument` and
+// `baseRef`, the recorded `Base branch:` argument and its resolved base ref (only when the ledger
+// records them, so a ledger without them resumes with the same summary as before), and
 // `sourceHeadOid` with `sourceAdvanced`: the source HEAD the `source` proof accepted, which differs
 // from the manifest's only for an accepted advance of a `local-merge` source on its base
 // (`sourceAdvanced: true`); the local merge then takes it as `expectedOid`. With
@@ -1084,6 +1113,7 @@ function resumeSummary(ledger, evaluation) {
     language: { git: ledger.language.git, forge: ledger.language.forge },
     visibility: ledger.visibility,
     completion: ledgerCompletion(ledger),
+    ...recordedBaseArgument(ledger),
     sourceRoot: ledger.manifest.source.root,
     sourceHeadOid: evaluation.sourceHeadOid,
     sourceAdvanced: evaluation.sourceAdvanced,
@@ -1201,6 +1231,9 @@ async function resumeProofs({ context, roots, paths, record, request, held, sign
 //   hasLedger, ledger                      whether a valid ledger is bound, and its read state
 //   completion                             the ledger's effective completion path (`pr` without
 //                                          the key), or null without a valid ledger
+//   baseArgument, baseRef                  the ledger's recorded `Base branch:` argument and its
+//                                          resolved base ref, present only when a valid ledger
+//                                          records them (`recordedBaseArgument`)
 //   source                                 `{root}`: the ledger manifest's source root, or null
 //   committed, remaining, next             counts after tip recovery (null without a ledger)
 //   recoveredTip, hookStaged               the tip a resume would record, a staged next group
@@ -1306,6 +1339,7 @@ export async function resumeCheck(input, deps) {
     hasLedger: ledger !== null,
     ledger: resume.ledgerState,
     completion: ledger ? ledgerCompletion(ledger) : null,
+    ...(ledger ? recordedBaseArgument(ledger) : {}),
     source: ledger ? { root: ledger.manifest.source.root } : null,
     committed: ledger ? resume.next : null,
     remaining: ledger ? ledger.groups.length - resume.next : null,

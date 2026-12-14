@@ -42,7 +42,7 @@ and workflow prose names keys only for its own step.
 | `label-list`                         | forge read     | —                                                                                        | —                                                                                                   | label list; `data.steps`                                                                        | —                                                                                    |
 | `label-create`                       | forge mutation | `payload.name`                                                                           | `payload.color`, `payload.description`                                                              | `name`, `created`, `label`; `data.unchanged`                                                    | creates only a missing label; color default `ededed`                                 |
 | `issue-read`                         | forge read     | `number`                                                                                 | —                                                                                                   | issue record                                                                                    | —                                                                                    |
-| `issue-state-wait`                   | forge read     | `number`                                                                                 | —                                                                                                   | `issue`, `outcome`, `terminal`, `timedOut`, `waitMs`                                            | fixed 30-second wait; refuses wait fields                                            |
+| `issue-state-wait`                   | forge read     | `number`                                                                                 | —                                                                                                   | `issue`, `outcome`, `terminal`, `timedOut`, `waitMs`                                            | fixed 30-second wait; refuses wait fields; see list                                  |
 | `issue-comments-read`                | forge read     | `number`                                                                                 | —                                                                                                   | comment list                                                                                    | —                                                                                    |
 | `issue-list`                         | forge read     | —                                                                                        | `state`, `labels`, `since`, `limit`, `maxPages`                                                     | issue list                                                                                      | `state` default `all`                                                                |
 | `issue-create`                       | forge mutation | `payload.title`, `payload.body`                                                          | `payload.labels`                                                                                    | issue record                                                                                    | —                                                                                    |
@@ -180,16 +180,21 @@ Notes that need more than a phrase:
   edit evidence); reviews carry their commit, and approval authors their current permission. The
   result also names the provider, `evidenceModel` (`provider-edit-history` on GitHub,
   `raw-timestamps` on Forgejo), the trust `reason` and `commitsComplete`.
+- `issue-state-wait`: a pull request fails before the wait with `INVALID_PAYLOAD` and
+  `details.reason` `pull-request` on both forges. On Forgejo it is a raw `tea api` read and requires
+  the probed `issueStateWait`.
 - `pr-issue-references`: the receipt-less issue association. Only a pull request that passes the
-  source-trust gate yields `items`: at most five same-repository forge issues, first sighting first,
-  in receipt item shape plus `source`. Closing references come from GitHub's native links for a
+  source-trust gate yields `items`: at most five same-repository references, first sighting first,
+  in receipt item shape plus `source`. A body-derived item is a number and may be a pull request. Closing references come from GitHub's native links for a
   default-branch base (`forge-link`), otherwise from the body's closing keywords without a directly
   preceding negation (`pr-body`); `closingSource` names which. `Refs`/`References` in the body add
-  `refs` items (`pr-body`), and outside hidden mode the `**Issue:**` header of a plan this pull
-  request archived adds one (`plan-issue-header`). Cross-repository and negated references are
-  `ignored` with their `reason`, a bare number is none, and items beyond five are named in
-  `truncated`. `digest` hashes only the ordered items' issue, relationship and source; it is `null`
-  for an untrusted pull request.
+  `refs` items (`pr-body`). A same-line list after a keyword (`#1, #2 and #3`) is read entry by
+  entry on every path: after a closing keyword only the keyword-led reference closes and each further
+  entry is a `refs` item, and a negated keyword negates its whole list. Outside hidden mode the
+  `**Issue:**` header of a plan this pull request archived adds one (`plan-issue-header`).
+  Cross-repository and negated references are `ignored` with their `reason`, a bare number is none,
+  and items beyond five are named in `truncated`. `digest` hashes only the ordered items' issue,
+  relationship and source; it is `null` for an untrusted pull request.
 - `pr-round-snapshot`: `parts` is a non-empty ordered array of distinct operation names from
   `pr-read`, `pr-status-read`, `review-threads-read`, `pr-comments-read`, `pr-reviews-read` and
   `viewer-read`. The helper resolves and probes the repository once, then runs the named reads

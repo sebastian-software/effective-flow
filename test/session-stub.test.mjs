@@ -24,6 +24,7 @@ import {
   SELF_REPORT_PROJECTION,
   STUB_PROTOCOL,
 } from '../evals/_scaffold/session-shapes.mjs';
+import { SKIP_UNLESS_WRITE_DENIED } from './support/permission-probe.mjs';
 
 // The focus session stub (`evals/_scaffold/session-stub.mjs`), as ordinary tests over ordinary files.
 // Nothing here runs a model, a host or a peer session: the stub is imported for in-process calls
@@ -1864,7 +1865,7 @@ test('a trace directory that cannot be created fails the call as trace-unavailab
 
 test(
   'a read-only trace directory fails the call as trace-unavailable at once, so a lock that can never be created is not retried until the deadline',
-  { skip: process.getuid?.() === 0 ? 'root ignores directory permissions' : false },
+  { skip: SKIP_UNLESS_WRITE_DENIED },
   async () => {
     const b = bench();
     const traceDir = dirname(b.log);

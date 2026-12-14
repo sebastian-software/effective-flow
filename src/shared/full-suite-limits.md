@@ -1,7 +1,8 @@
 **Full-suite limits.** This fragment owns the constraints Effective Flow adds around a run of the
 project's full test suite: where it may start, its timeout bound, the `not executed (time)` label
-and its evidence. `effective-delivery` owns command discovery, safe execution and terminal result
-states; nothing here is a second timeout protocol.
+and its evidence, including the admission wait of every execution-environment run.
+`effective-delivery` owns command discovery, safe execution and terminal result states; nothing
+here is a second timeout protocol.
 
 **Full-suite point.** A workflow's full-suite point is its one designated full validation of the
 complete candidate, usually the first; later repairs re-check targeted. The one rerun below is a
@@ -53,7 +54,9 @@ decide inspection first. A full run it ended is invalid and blocks the second sl
 the workflow's existing environment continuation and CI evidence.
 
 **Evidence.** Record a full suite's durations as `admission wait <duration>; run time <duration>`,
-the admission wait measured from the caller-recorded call start to the run start the execution
-environment reports. Without a reported run start, record `run time <call duration>; admission wait
-unknown`, never an estimate. Forge-bound text carries durations only, never the names of other runs
-from the environment's wait messages.
+the admission wait taken from the execution environment's own record of the run where it provides
+one, else measured from the caller-recorded call start to the run start the execution environment
+reports. Without either, record `run time <call duration>; admission wait unknown`, never an
+estimate. Any other execution-environment run may add `admission wait <duration>` from the same
+sources, else nothing. Forge-bound text carries durations only, never the names of other runs from
+the environment's wait messages.

@@ -7,10 +7,14 @@
 //   worktree, and stores the canonical root on the context.
 // - `guardTarget` runs from that root immediately before a mutation, in this order: containment
 //   below `.effective-flow/` and a symlink-free directory chain; `git ls-files -- .effective-flow/`
-//   must list nothing; `git check-ignore --no-index` must report `.effective-flow/config.json`
-//   and then the concrete target as ignored. Every predicate must pass, so the order never changes
-//   the outcome. `guardTargets` applies the same predicates to a batch of targets with one
-//   `ls-files` and one `check-ignore --stdin` call, for a caller that mutates many targets in a row.
+//   must list nothing; one `git check-ignore --no-index` call must report
+//   `.effective-flow/config.json` and the concrete target as ignored. Every predicate must pass, so
+//   the order only decides which refusal is named. `guardTargets` applies the same predicates to a
+//   batch of targets with one `ls-files` and one `check-ignore --stdin` call, for a caller that
+//   mutates many targets in a row.
+// - `unignoredProbes` and `splitRevParseOutput` read the output of one Git process that answers
+//   several guard questions. The private guards of other helpers share them; each keeps its own
+//   runner and error codes. Output they cannot attribute to the questions is never a verdict.
 // - `guardedMkdir`, `ensureGuardedDirectory`, `atomicWrite`, `createNoClobber`, `guardedUnlink`
 //   and `guardedRmdir` each run the guard on their exact target before touching the filesystem.
 // - Two exact-name classes outside `.effective-flow/` (legacy memory and harness settings, see
@@ -215,6 +219,25 @@ export async function gitText(context, cwd, args, options) {
   return (await git(context, cwd, args, options)).stdout.toString('utf8').trim();
 }
 
+// Reads the output of a successful `check-ignore --no-index -- <probes>`, which prints every ignored
+// probe as given, one per line. Returns the probes that are not ignored, in probe order, or null
+// when the output is unexpected: none at all, or a line that equals no probe, such as a quoted name.
+// Null is no verdict; the caller then asks for each probe separately.
+export function unignoredProbes(output, probes) {
+  const lines = asBuffer(output).toString('utf8').replace(/\n$/, '').split('\n');
+  if (!lines.every((line) => probes.includes(line))) return null;
+  const ignored = new Set(lines);
+  return probes.filter((probe) => !ignored.has(probe));
+}
+
+// Splits the output of a successful `rev-parse` call that asked `expected` questions into one
+// trimmed value per question, or returns null when the line count differs, for example because a
+// path contains a line break. The caller then asks each question separately.
+export function splitRevParseOutput(output, expected) {
+  const lines = asBuffer(output).toString('utf8').replace(/\n$/, '').split('\n');
+  return lines.length === expected ? lines.map((line) => line.trim()) : null;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Root resolution
 
@@ -230,11 +253,13 @@ export async function resolveDirectory(value, label) {
 }
 
 export async function commonDir(context, root) {
-  const value = await gitText(context, root, [
-    'rev-parse',
-    '--path-format=absolute',
-    '--git-common-dir',
-  ]);
+  return canonicalCommonDir(
+    await gitText(context, root, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+    root,
+  );
+}
+
+async function canonicalCommonDir(value, root) {
   try {
     return await realpath(value);
   } catch {
@@ -243,9 +268,17 @@ export async function commonDir(context, root) {
 }
 
 export async function requireToplevel(context, root, label) {
+  await assertToplevel(root, label, () => readToplevel(context, root));
+}
+
+function readToplevel(context, root) {
+  return gitText(context, root, ['rev-parse', '--show-toplevel']);
+}
+
+async function assertToplevel(root, label, read) {
   let top;
   try {
-    top = await realpath(await gitText(context, root, ['rev-parse', '--show-toplevel']));
+    top = await realpath(await read());
   } catch (error) {
     if (error instanceof RuntimeStateError && error.code === 'GIT_FAILED') {
       fail('UNSAFE_TARGET', `${label} is not inside a git working tree`);
@@ -257,17 +290,27 @@ export async function requireToplevel(context, root, label) {
 }
 
 // `cwd` must be the main checkout's toplevel: its git directory is the repository's common
-// directory, so it is never a linked worktree.
+// directory, so it is never a linked worktree. One `rev-parse` answers all three questions; its
+// failure is the toplevel refusal, and only unattributable output asks them separately.
 export async function resolveRuntimeRoot(context, value) {
   const cwd = await resolveDirectory(value, 'cwd');
   context.cwd = cwd;
-  await requireToplevel(context, cwd, 'cwd');
-  const common = await commonDir(context, cwd);
-  const gitDirValue = await gitText(context, cwd, [
-    'rev-parse',
-    '--path-format=absolute',
-    '--git-dir',
-  ]);
+  let values = null;
+  await assertToplevel(cwd, 'cwd', async () => {
+    const { stdout } = await git(context, cwd, [
+      'rev-parse',
+      '--show-toplevel',
+      '--path-format=absolute',
+      '--git-common-dir',
+      '--git-dir',
+    ]);
+    values = splitRevParseOutput(stdout, 3);
+    return values ? values[0] : readToplevel(context, cwd);
+  });
+  const common = values ? await canonicalCommonDir(values[1], cwd) : await commonDir(context, cwd);
+  const gitDirValue = values
+    ? values[2]
+    : await gitText(context, cwd, ['rev-parse', '--path-format=absolute', '--git-dir']);
   let gitDir;
   try {
     gitDir = await realpath(gitDirValue);
@@ -319,21 +362,49 @@ export async function assertDirectoryChain(root, target, { allowMissing = false 
 // probed as `.effective-flow/`, because a directory pattern matches a missing path only with its
 // trailing slash.
 export async function guardTarget(context, target) {
+  await guardTogether(context, [target]);
+}
+
+// One guard pass for the targets of one mutation, with no filesystem or Git change between their
+// checks. The probes are arguments, because a helper's own runner may not forward stdin.
+async function guardTogether(context, targets) {
   const { cwd } = context;
-  const relative = relativeToRoot(cwd, target);
-  if (relative !== RUNTIME_STATE_DIR && !relative.startsWith(`${RUNTIME_STATE_DIR}/`)) {
-    fail('UNSAFE_TARGET', `${target} is not below ${path.join(cwd, RUNTIME_STATE_DIR)}`);
+  const probes = [`${RUNTIME_STATE_DIR}/config.json`];
+  for (const target of targets) {
+    const relative = relativeToRoot(cwd, target);
+    if (relative !== RUNTIME_STATE_DIR && !relative.startsWith(`${RUNTIME_STATE_DIR}/`)) {
+      fail('UNSAFE_TARGET', `${target} is not below ${path.join(cwd, RUNTIME_STATE_DIR)}`);
+    }
+    await assertDirectoryChain(cwd, path.dirname(target));
+    probes.push(relative === RUNTIME_STATE_DIR ? `${RUNTIME_STATE_DIR}/` : relative);
   }
-  await assertDirectoryChain(cwd, path.dirname(target));
   const tracked = await git(context, cwd, ['ls-files', '-z', '--', `${RUNTIME_STATE_DIR}/`]);
   if (tracked.stdout.length !== 0) {
     fail('RUNTIME_STATE_UNSAFE', `${RUNTIME_STATE_DIR}/ contains tracked files`);
   }
-  const targetProbe = relative === RUNTIME_STATE_DIR ? `${RUNTIME_STATE_DIR}/` : relative;
-  for (const probe of [`${RUNTIME_STATE_DIR}/config.json`, targetProbe]) {
-    const result = await git(context, cwd, ['check-ignore', '--no-index', '-q', '--', probe], {
-      allowed: [0, 1],
-    });
+  await requireIgnored(context, probes);
+}
+
+// Every probe must be ignored; the refusal names the first one that is not. Exit 0 alone proves
+// nothing, because one ignored probe is enough for it, and exit 1 means that none is ignored. A
+// failed call refuses at once; only unattributable output of a successful call asks separately.
+async function requireIgnored(context, probes) {
+  const { cwd } = context;
+  const options = { allowed: [0, 1] };
+  const combined = await git(
+    context,
+    cwd,
+    ['check-ignore', '--no-index', '--', ...probes],
+    options,
+  );
+  const unignored = combined.status === 1 ? probes : unignoredProbes(combined.stdout, probes);
+  if (unignored !== null) {
+    if (unignored.length !== 0) fail('RUNTIME_STATE_UNSAFE', `${unignored[0]} is not ignored`);
+    return;
+  }
+  for (const probe of probes) {
+    const args = ['check-ignore', '--no-index', '-q', '--', probe];
+    const result = await git(context, cwd, args, options);
     if (result.status !== 0) fail('RUNTIME_STATE_UNSAFE', `${probe} is not ignored`);
   }
 }
@@ -559,8 +630,7 @@ const WRITE_FLAGS = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRO
 // A throw removes the temporary file and propagates. Otherwise the result is `{ written: true }`.
 export async function atomicWrite(context, target, content, { beforeRename } = {}) {
   const temporary = temporarySibling(target);
-  await guardTarget(context, temporary);
-  await guardTarget(context, target);
+  await guardTogether(context, [temporary, target]);
   return replaceAtomically(temporary, target, content, beforeRename);
 }
 

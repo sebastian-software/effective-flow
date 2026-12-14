@@ -13,6 +13,8 @@
 // `top-level`. `verify` returns the shared decision and its informational `Intent approval:` line;
 // with `commit` (refused in hidden mode) it reads the view from `<commit>:<file>`, never the working
 // tree, refuses a commit absent from the repository (`COMMIT_NOT_FOUND`) and echoes `commit`.
+// A `kind: concept` call always binds the local repository ID, and its `verify` refuses
+// `pullRequest` (`INVALID_INPUT`): a concept is confirmed only through the local receipt.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
 

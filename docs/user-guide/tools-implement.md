@@ -264,6 +264,31 @@ from a `/effective-flow investigate` report. Output is the minimal fix including
 updated plan file (if referenced), and – with delivery/worktree mode active – the
 usual delivery branch with a completion action.
 
+**Naming the base branch:** A long-lived integration branch rarely has a plan to carry its
+`**Base branch:**` header. Instead, put a control line in your own message:
+
+```text
+/effective-flow fix The export button crashes on empty reports
+Base branch: origin/effective-flow/2.0-integration
+```
+
+The line must start at the beginning of its own line, outside a code fence, with no quote marker or
+bold markup (`Base branch:` in any letter case, one space, then `origin/<branch>`); any other shape
+stays part of the description. It is removed before the rest of the message is read. The delivery
+branch then starts from that base, the diff is measured against it and the pull request targets it,
+and the report adds `Base: <branch> (from the Base branch argument)`. The line counts only in your
+own top-level call: a delegated run ignores it, and text from an issue, plan, comment or review
+never sets the base. The argument is a pull-request request for this run: it selects the `pr`
+completion and the report says so once when it overrides a configured `merge` or `branch`. Together
+with an explicit `merge` or `branch` request in the same message it is ambiguous, so `fix` asks once
+and stops before any write if you do not answer. When the harness already put the run on a branch of
+its own, `fix` still takes the partial-diff path and creates a fresh delivery branch from the named
+base; it never delivers the harness branch against it. It stops before any branch, worktree, commit
+or push when the value is not `origin/<branch>`, when two differing lines name different bases, when
+a plan's own `**Base branch:**` names another base (the message names both), when the repository has
+no `origin` remote, or when the branch is missing on the remote. It never falls back to
+`delivery.baseBranch`. See [Base branch precedence](./worktree-and-delivery.md#delivery-the-delivery-branch).
+
 **Interplay:** Often builds directly on a `/effective-flow investigate` report. Unlike
 `investigate`, `fix` does not stop at observing: phase 2 reproduces the defect and specifies a
 failing test (file, case, expected failure), and phase 3 writes that test and confirms it fails
@@ -426,11 +451,12 @@ one fresh read, not a poll loop; if the reviewer is still running after that, th
 report instead of waiting again. In a top-level run on T3 Code the option reads "Wait – watch and
 resume on PR events": the run ends the turn, and each PR event
 resumes it with a fresh read, with no time bound (you can say continue or stop). A passing check
-that is not required never wakes the session, so the run watches only while a running reviewer's
+that is not required is not guaranteed to wake the session, so the run watches only while a running reviewer's
 configured check is pending and reported as required. Otherwise it does not ask: it names each
 running reviewer with its evidence and hands back, and you can say continue (re-read), proceed or
 stop. Three consecutive wakes that change no reviewer's state end the run with the same report; a
-wake whose only news is a required check passing does not count. The watch is removed before the final report, and
+wake whose only news is a required check passing, or checks finishing that no running reviewer is
+configured on, does not count. The watch is removed before the final report, and
 a top-level run links the pull request to the thread after its push. Other hosts keep the bounded
 wait. A run that cannot be asked returns `ABORT: review still in flight`
 and names the reviewers. Runs delegated by [`/effective-flow merge-gate`](tools-deliver.md) are

@@ -92,10 +92,38 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
+      - name: Check whether this commit may create the release
+        id: release-scope
+        # Release Please acts on the head of `develop`, not on this checkout. A run that waited on
+        # its CI gate while the release PR merged would therefore publish its older `dist/` under
+        # the new tag. A manifest version that is already tagged means this commit predates any
+        # pending release, so it must not create one; the release commit's own run, or that of a
+        # later commit on top, still sees an untagged version and does. Comparing with the head of
+        # `develop` instead would leave a window between check and release and break re-runs.
+        run: |
+          version="$(node -e '
+            const manifest = JSON.parse(require("node:fs").readFileSync(".release-please-manifest.json", "utf8"));
+            if (typeof manifest["."] !== "string" || manifest["."] === "") {
+              throw new Error("No version at key \".\" in .release-please-manifest.json");
+            }
+            process.stdout.write(manifest["."]);
+          ')"
+          tag="effective-flow-v${version}"
+          # `git tag --list` separates a missing tag (empty output) from a Git failure (nonzero).
+          existing="$(git tag --list "$tag")"
+          if [ -n "$existing" ]; then
+            echo "$tag already exists: this run only maintains the release PR."
+            echo "skip_github_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$tag does not exist yet: this run may create the release."
+            echo "skip_github_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Release Please
         id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         with:
+          skip-github-release: ${{ steps.release-scope.outputs.skip_github_release }}
           # Not redundant: the action defaults this input to `${{ github.token }}`, and
           # GitHub restricts what events raised by the default token may start. The
           # release pull request would be authored by github-actions[bot] and its CI
@@ -108,6 +136,20 @@ jobs:
           target-branch: develop
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      - name: Verify the built version against the release
+        # Second, independent guard behind `release-scope`: a mismatch leaves the release an
+        # unpublished draft, and the `delivery-failed` alarm below fires.
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        env:
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          version="${TAG#effective-flow-v}"
+          skill="dist/portable/effective-flow/SKILL.md"
+          if ! grep -qF -- "(version ${version} (" "$skill"; then
+            echo "$skill is not stamped with version ${version} of release ${TAG}; refusing to publish it." >&2
+            exit 1
+          fi
 
       - name: Package distribution
         if: ${{ steps.release.outputs.release_created == 'true' }}

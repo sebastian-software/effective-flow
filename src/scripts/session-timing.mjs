@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Thin JSON CLI over session-timing-core.mjs:
-//   node session-timing.mjs measure (stdin: {"session": {...}, "includeSubagents": true})
+//   node session-timing.mjs measure (stdin: {"session": {...}, "includeSubagents": true,
+//   "admissionFile": "<absolute path>" | null}); `admissionFile` is optional.
 // `retro` calls it for content-free timing evidence of one admitted Claude Code session. It reads
-// stdin, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_SESSION_ID`, the home directory and the admitted session
-// files only, never its working directory; it writes nothing but one `{ ok, operation, data }` envelope line to stdout. Exit codes:
+// stdin, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_SESSION_ID`, the home directory, the admitted session
+// files and the optional admission records file only, never its working directory; the request
+// passes to the core unchanged. It writes nothing but one `{ ok, operation, data }` envelope line to stdout. Exit codes:
 // 0 success, 2 rejected input, 1 every other error. Any argv beyond the operation is refused.
 import { realpathSync } from 'node:fs';
 import os from 'node:os';

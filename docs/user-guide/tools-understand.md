@@ -56,6 +56,18 @@ open questions, and blocks nothing. The wording of the concept text is checked w
 data lives that the concept or the repository (verified context) already answers are applied
 without asking.
 
+**Intent approval:** A concept leads with a short `## Approval view` (German `## Freigabeansicht`)
+of at most 40 lines: the user outcome, first version and non-goals, decisions, risks and expected
+checks. At the end of an interactive `concept` run, and of `review <concept file>`, you can approve
+exactly that view, whatever the concept status. The approval is separate from `Elaborated` and from
+the review result, is never written into the concept and is shown as the
+`Intent approval: <state> (<source>, <digest prefix>)` line. It is a receipt on your machine only,
+bound to the local repository, so it works without a remote; there is no pull-request confirmation
+for a concept, and another machine sees it as `absent`. A changed view needs a new approval, and an
+older concept without the section cannot be approved until the deep review adds it. Details:
+[Intent approval](#intent-approval) for plans and
+[Human intent approval](../adr/human-intent-approval.md).
+
 **Interplay:** concept → deep concept review → `/effective-flow plan` per work package →
 `/effective-flow build`. The concept workflows never write a plan file themselves; the handoff is
 the ready-to-paste call in the roadmap.

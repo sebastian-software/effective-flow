@@ -338,6 +338,42 @@ top-level launches. A call the harness interrupts is no validation result. Befor
 repeating it, follow the execution environment's own documentation, which owns its flags, limits
 and recovery.
 
+### Local cost of the full suite
+
+The full suite is bound by its amount of work, not by its parallelism. Its two largest parts are Git
+processes, started mostly by the runtime-state and repository guards, and at least 168 runs of
+`node build.mjs`. A guard pass therefore asks Git several questions per process, and the build skips
+work that cannot change its result. Every mutation still runs its own fresh guard immediately before
+it; no verdict is reused across passes.
+
+Reference runs on the T3 host (6 cores, 12 threads, no other full suite running):
+
+| Measure               | Before (`7e530f03`) |   After | Change |
+| --------------------- | ------------------: | ------: | -----: |
+| Tests                 |               8,589 |   8,616 |    +27 |
+| Git processes         |             449,464 | 327,012 |  −27 % |
+| Wall time             |               726 s |   562 s |  −23 % |
+| CPU time              |             5,035 s | 3,964 s |  −21 % |
+| One build, CPU median |              4.83 s |  2.85 s |  −41 % |
+
+Wall and CPU time of the suite are single runs and therefore indicative; the one-minute host load
+during the later run had a median of 11.4, mostly from the suite itself. The build row is the median
+of five builds per version, alternating in one container on an otherwise idle host. Beside other
+runs both versions need about twice as much CPU time.
+
+To measure a change:
+
+- Count Git processes by setting `GIT_TRACE2_EVENT` to a file and counting the lines that contain
+  `"event":"start"`. The count does not depend on host load.
+- Read the CPU time of the run's container from `usage_usec` in `/sys/fs/cgroup/cpu.stat`.
+- CPU time per build varies with host load, so compare versions only interleaved in one run, with
+  `EFFECTIVE_FLOW_BUILD_OUTPUT_ROOT` isolating the output and `EFFECTIVE_FLOW_BUILD_GIT_HASH`
+  pinning the version stamp.
+
+Approaches measured as ineffective: 16 test files in parallel instead of 11 (753 s wall, 5,442 s
+CPU), `fsync` and `fdatasync` as no-ops (729 s, 5,094 s), and starting the heaviest files first
+(about 5 s in a simulation).
+
 ## Placeholder and directive syntax
 
 The sources use two kinds of placeholders that the build resolves – their expansion is never
@@ -1289,7 +1325,7 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   `test/setup-status-core.test.mjs` fails when the map and those exports diverge and proves
   byte-identical repositories, `.git/` included, after a run.
 - **Delegation-envelope.** Invoke it as `node <skill-root>/scripts/delegation-envelope.mjs
-<build|validate>` with one JSON object on standard input whose `cwd` is the verified
+<build|validate|check-return>` with one JSON object on standard input whose `cwd` is the verified
   `RUNTIME_STATE_ROOT`; input never travels as command-line arguments. `merge-gate` uses it for
   every delegation to `iterate`. `build` takes the control values, the ordered thread and body
   items, and an optional CI-repair instruction; `reviewId` and `threadId` may be JSON integers or
@@ -1302,7 +1338,8 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   manifest snapshot exclusively under `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/`. It
   returns the path, a `sha256:` digest, and the identifier → durable-key map. `validate` recomputes
   that digest before re-checking the structure against the snapshot, so text added to the file
-  after `build` fails. It never scans the region below the delimiter for keywords. Failures come
+  after `build` fails. `check-return` is the gate's receiver-side check of a returned `iterate`
+  round against the validated envelope snapshot. It never scans the region below the delimiter for keywords. Failures come
   back as stable error codes with a nonzero exit code. The canonical envelope shapes, and the
   rationale for the minting order, the absence-check scope, the token and the helper itself, live
   in the lazily loaded `delegation-envelope-examples` fragment.
@@ -1609,6 +1646,9 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   (`reason: approval-syntax`). The decision contract and the evidence model are in the
   [human intent approval ADR](../adr/human-intent-approval.md); the caller contract is
   `src/shared/plan-approval.md`, loaded lazily by `plan` Phase 7 and the plan-file branch of
+  `review`. A `kind: concept` call binds the local repository ID even with a remote, and its `verify`
+  refuses `pullRequest` with `INVALID_INPUT`; its offer sites and read contract are the "Concept
+  approval" section of that fragment, loaded lazily by `concept` Phase 6 and the concept branch of
   `review`. `publish` of `plan-publication.mjs` reports the plan's `approvalDigest`.
 - **System-state.** The reading layer is the compact description of a project's domain language and
   architecture that `plan`, `review`, `build`, `triage`, `backlog-audit` and `plan-review` read at

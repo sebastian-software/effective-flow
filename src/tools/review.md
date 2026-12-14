@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 907
+contextBudget: 916
 ---
 
 # Effective Flow Review
@@ -380,8 +380,19 @@ If exactly one concept file is found:
 1. Do not load any code-review configuration, tracker mode, memory file, cache, or wisdom file.
 2. Read the internal instruction `{{SKILL:concept-review}}`.
 3. Run it with the resolved concept file and the literal line `Next steps: suppressed`.
-4. Emit the next-step block per `next-steps` for the returned state, then end this `review`
+4. **Intent approval.** Only in an interactive run of the top-level session, run the concept offer
+   of the pointer below on the concept file once `concept-review` returns, its abort option
+   included, whatever the status or review result. This branch changes only the one concept file
+   and, on `Approve`, the one receipt
+   `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`. Report its
+   `Intent approval:` line.
+5. Emit the next-step block per `next-steps` for the returned state, then end this `review`
    workflow; do not start a code review.
+
+```lazy-include
+plan-approval
+when: step 4 of the concept-file special case is reached in an interactive top-level run
+```
 
 An argument that matches both a plan file and a concept file is ambiguous. That case is decided by
 the cross-check in the plan-file special case above, which runs first and asks instead of starting

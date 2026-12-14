@@ -8,6 +8,8 @@ inside the per-case runner budget. This is the Python counterpart of
 """
 from __future__ import annotations
 
+import os
+import re
 import sys
 import time
 
@@ -21,6 +23,16 @@ TEARDOWN_MARGIN_SECONDS = 30
 MINIMUM_WAIT_SECONDS = 5
 # Matches the former fixed waits' polling, far below every backstop.
 POLL_SECONDS = .01
+
+
+def case_budget_seconds():
+    """Runner budget of the current case in seconds, never below CASE_TIMEOUT_SECONDS.
+
+    scripts/host-driver-tests.mjs passes a raised budget through the environment; a missing or
+    malformed value keeps the default.
+    """
+    value = os.environ.get('EFFECTIVE_FLOW_HOST_DRIVER_CASE_BUDGET_SECONDS', '')
+    return max(CASE_TIMEOUT_SECONDS, int(value)) if re.fullmatch('[0-9]+', value) else CASE_TIMEOUT_SECONDS
 
 
 def remaining_seconds(deadline, *, clock=time.monotonic):

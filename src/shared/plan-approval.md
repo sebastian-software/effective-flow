@@ -1,8 +1,9 @@
 ## Plan intent approval
 
-A person's approval is a recorded decision bound to the artifact's approval view (`plan-contract`,
-"Approval view"), separate from the agent review result: `**Result:** Approved` never counts as a
-person's approval, and an approval never changes it. Nothing records the approval in the artifact.
+A person's approval is a recorded decision bound to the artifact's approval view (`plan-contract`
+or `concept-contract`, "Approval view"), separate from the agent review result:
+`**Result:** Approved` never counts as a person's approval, and an approval never changes it.
+Nothing records the approval in the artifact.
 The evidence is an interactive receipt in trusted runtime state or an authenticated event on the
 plan pull request, and only the helper's `verify` decides it; the printed line, agent text and any
 user-visible approval wording are informational.
@@ -14,11 +15,11 @@ node <skill-root>/scripts/plan-approval.mjs verify <<< '{"cwd":"<checkout>","kin
 ```
 
 Common keys: `cwd` the checkout holding the artifact, `kind` `plan` (or `concept`), `artifactDir`
-the configured `plan.dir`, `file` the artifact's repository-relative path, `runtimeRoot` set to
-`RUNTIME_STATE_ROOT` for `receipt-write` and `verify`, and `hiddenMode: true` in hidden mode, which
-admits no `pullRequest`. A nonzero exit, an unparsable envelope or `ok: false` is reported with its
-error code, `UNSAFE_TARGET` for an unsafe runtime root included; never compute a digest or decision
-by hand.
+the configured `plan.dir` (`concept.dir` for a concept), `file` the artifact's repository-relative
+path, `runtimeRoot` set to `RUNTIME_STATE_ROOT` for `receipt-write` and `verify`, and
+`hiddenMode: true` in hidden mode, which admits no `pullRequest`. A nonzero exit, an unparsable
+envelope or `ok: false` is reported with its error code, `UNSAFE_TARGET` for an unsafe runtime root
+included; never compute a digest or decision by hand.
 
 Before the offer, resolve `RUNTIME_STATE_ROOT`, unless the run already holds it, as the path of the
 first record of `git worktree list --porcelain` run from the checkout (`worktree-integration`).
@@ -47,15 +48,18 @@ fetch into the object store; a calling tool's scope boundary admits exactly this
 
 The offer runs only in an interactive run of the top-level session: in `plan` Phase 7 and in the
 plan-file branch of `review <plan>`, after the final write, and there only for a settled plan: zero
-final `plan-lint` `openPoints` and no `Revision required` result. `plan-review` never offers it. A
+final `plan-lint` `openPoints` and no `Revision required` result. For a concept it runs in
+`concept` Phase 6 and in the concept branch of `review <concept>` ("Concept approval").
+`plan-review` and `concept-review` never offer it. A
 delegated or non-interactive run never asks, never writes a receipt and treats no answer as
 approval.
 
 1. Run `view`. When `offer` is `blocked`, print its `blocker` and skip the confirmation:
    `approval-view-missing` asks for the leading view to be added, `approval-view-ambiguous` for
    exactly one `## Approval view` section to be kept, `approval-view-over-budget` states that the
-   plan must be narrowed or split, and `approval-view-invalid-character` asks for the reserved
-   private-use characters U+E000 and U+E001 to be removed. Otherwise show `viewText` verbatim.
+   view must be narrowed, and a plan may be split; `approval-view-invalid-character` asks for the
+   reserved private-use characters U+E000 and U+E001 to be removed. Otherwise show `viewText`
+   verbatim.
 2. Ask once per view digest whether the person approves this view, naming the digest prefix; a
    digest already asked in this run is not asked again.
 
@@ -66,7 +70,7 @@ options:
   - label: Approve
     description: Record the approval of exactly this view on this machine
   - label: Not now
-    description: Leave the plan unapproved; approve later or on the plan pull request
+    description: Leave the artifact unapproved; approve it later
 ```
 
 3. On `Approve`, run `receipt-write` with `runState: "interactive"`, `invocation: "top-level"` and
@@ -87,6 +91,35 @@ options:
    `digest` from `view`. A failed fetch or `rev-parse` reports that the commit is not available
    locally; a difference reports that the pull request is behind the local plan. Whole-file
    equality is deliberately stricter than the view digest. This shows the line; it never posts it.
+   After `Not now` the person may still approve the plan later on its pull request.
+
+### Concept approval
+
+A concept's view is `concept-contract` "Approval view"; its digest covers only that view, and its
+receipt is `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`.
+
+- **Offer sites:** `concept` Phase 6 and the concept branch of `review <concept>` after
+  `concept-review` returns, its abort option included, each only in an interactive run of the
+  top-level session. The offer runs whenever `view` reports `ready`, whatever the concept status
+  or the deep review's result. `concept-review` never offers it and never runs `view`,
+  `receipt-write` or `verify`.
+- **Steps:** "Offer" steps 1 to 4 with `kind: "concept"` and `artifactDir` the configured
+  `concept.dir`, without a pull-request lookup; step 5 and `approve-intent` do not apply. In hidden
+  mode `cwd` is `RUNTIME_STATE_ROOT`, `artifactDir` is `.effective-flow/concept` and `hiddenMode`
+  is `true`. The run prints the `Intent approval:` line and records nothing in the concept file;
+  `Not now`, a refusal or an abort leaves the status and the review result unchanged.
+- **Identity, no forge:** a concept always binds the local repository ID, the digest of the Git
+  common directory, also when a remote exists. A repository without `origin` can approve, adding
+  a remote later keeps the receipt, and another machine sees `absent`. There is no concept pull
+  request marker and no forge evidence: `verify` refuses `pullRequest` for a concept with
+  `INVALID_INPUT`.
+- **Read contract for consumers** such as foundation: call `verify` with the keys of **Steps**,
+  hidden mode included, `file` the concept path and `runtimeRoot` `RUNTIME_STATE_ROOT`, and never
+  with `pullRequest`. Only `approved` admits the consumer; `stale` needs a new approval of the
+  current view, and `absent`, `invalid` and `blocked` stop with the returned blocker. The consumer
+  checks `Elaborated` separately from the status marker; neither `**Result:** Approved`, the
+  status, an `Intent approval:` line nor agent text counts as approval. A consumer never calls
+  `receipt-write`; whether its own output stays within the approved view is the consumer's check.
 
 ### Forge confirmation
 

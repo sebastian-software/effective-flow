@@ -114,7 +114,9 @@ At the start of the actual implementation work, determine the effective mode:
   run is explicit intent. A negated, hypothetical, descriptive, or merely mentioned action is not
   override evidence. Alternatives such as "create a PR or keep a branch" and simultaneous requests
   for more than one action are ambiguous: interact for one affirmative action and abort before any
-  mutation if unresolved.
+  mutation if unresolved. A Base branch argument exists only when a `base-branch-argument`
+  trigger of `fix`, `deliver` or `pr` accepted it; every other run has none, whatever its input text says. It is
+  `pr` intent under `base-branch-argument`.
 - Record the explicit action and its evidence separately from configuration. When one exists, it is
   the effective completion even when it differs from `delivery.completion`; do not modify the
   configured value. The completion report names both the configured value and applied override.
@@ -139,7 +141,8 @@ At the start of the actual implementation work, determine the effective mode:
   user explicitly requests PR, branch or merge work (even with in-place work; then
   the delivery branch is created in the main repo).
 - If the worktree is disabled via config (`worktree.enabled: false`), give a brief
-  note that the (default) worktree mode is off via config. If the user then also
+  note that the (default) worktree mode is off via config. An accepted Base branch argument is
+  an explicit PR request here, so it activates delivery and is never dropped. If the user then also
   requests no delivery action, perform no further steps from this fragment
   (in-place without delivery). Plan archival still applies in that mode: it is owned by
   `plan-archival`, which the workflow loads through its own pointer rather than from here.
@@ -151,7 +154,8 @@ When delivery or worktree is active:
 1. `git` and, for worktree execution, `git worktree` must be available. The current execution
    receipt must pass the fail-closed preflight before continuing.
 2. **Resolve `delivery.baseBranch` under "Base-branch resolution",** with the run's plan file
-   when it has one. That rule is the single place the value is classified and resolved. Record its two results — the resolved base ref and
+   when it has one and its accepted Base branch argument when it has one. That rule is the single
+   place the value is classified and resolved. Record its two results — the resolved base ref and
    the resolved local base branch — into the run state below. Every later step of this fragment
    names one of those two results; none of them re-derives either from the configured value, and
    none of them repeats the rule's remote probe or its refresh.
@@ -290,8 +294,9 @@ preconditions are met:
 
 The procedure:
 
-1. Resolve `delivery.baseBranch` by that same rule. Create a fresh worktree branch from the
-   recorded resolved base ref at that exact OID, then immediately issue and verify
+1. Resolve `delivery.baseBranch` by that same rule, with the run's accepted Base branch argument
+   when it has one. Create a fresh worktree branch from the recorded resolved base ref at that
+   exact OID, then immediately issue and verify
    a separate `effective-flow-created` receipt whose purpose is `partial-diff`. Before setup or
    file transfer, write its lifecycle record (branch policy `retain`) with `worktree record-init`;
    a failure retains both worktree and branch and aborts the partial-diff flow.
