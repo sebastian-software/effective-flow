@@ -2619,25 +2619,30 @@ function draftCreateRunner(runner) {
 // `gt issue create` and `gt pr create` exit nonzero when the forge created the item but dropped
 // part of the request, for example its labels, and still print the created number and URL. That is
 // no success, but the item exists: a retry would create a second one. So a failed Forgejo create
-// whose stdout carries a valid URL of the requested kind in this repository fails non-retryably
-// and names what was created; every other outcome is left to `runChecked`.
+// whose stdout states a number or a URL fails non-retryably. It names the item only when the URL is
+// one of the requested kind in this repository; a URL that does not match, for example on an
+// instance under a sub-path or after a rename, still proves that something may have been created.
+// Every other outcome is left to `runChecked`.
 function forgejoCreateRunner(operation, runner, repository) {
   return async (call) => {
     const result = await runner(call);
     if (result?.status === 0) return result;
-    const created = createdReference(operation, result?.stdout, repository);
-    if (created === undefined) return result;
+    if (!reportsCreatedItem(result?.stdout)) return result;
+    const created = createdReference(operation, result.stdout, repository);
     fail(
       'COMMAND_FAILED',
-      `${operation} created ${created.url} but did not complete`,
+      created === undefined
+        ? `${operation} did not complete, but the item may have been created`
+        : `${operation} created ${created.url} but did not complete`,
       {
         executable: call.executable,
         args: redact(call.args),
         status: result.status,
         stderr: redact(result.stderr ?? ''),
         mutationMayHaveSucceeded: true,
-        number: created.number,
-        url: created.url,
+        ...(created === undefined
+          ? { stdout: redact(result.stdout) }
+          : { number: created.number, url: created.url }),
       },
       false,
     );
@@ -4262,6 +4267,16 @@ function selectCreatedUrl(output, expectedKind, repository) {
     }
   }
   return undefined;
+}
+
+// Whether the output of a Forgejo create states a created item at all, whatever it points to.
+function reportsCreatedItem(output) {
+  try {
+    const item = JSON.parse(output);
+    return Number.isInteger(item?.number) || (typeof item?.url === 'string' && item.url !== '');
+  } catch {
+    return false;
+  }
 }
 
 // The item a Forgejo create reports through `--json number,url`, or `undefined` when the output

@@ -773,6 +773,28 @@ test('issue-create failures never become success and flag an issue that may exis
   assert.equal(JSON.stringify(dropped.envelope.error.details).includes(createdIssue.url), true);
   assert.equal(dropped.runner.gt('issue', 'create').length, 1);
 
+  // The same partial create stays flagged when the URL does not validate against the repository: a
+  // sub-path instance, another public host, a renamed repository, or no URL at all.
+  for (const reported of [
+    { number: 5, url: 'https://git.example/git/team/flow/issues/5' },
+    { number: 5, url: 'https://public.example/team/flow/issues/5' },
+    { number: 5, url: 'https://git.example/team/renamed/issues/5' },
+    { number: 5 },
+  ]) {
+    const name = JSON.stringify(reported);
+    const unmatched = await issueCreate({
+      status: 1,
+      stdout: name,
+      stderr: 'Error: issue #5 was created without --label: bug\n',
+    });
+    assert.equal(unmatched.envelope.ok, false, name);
+    assert.equal(unmatched.envelope.error.code, 'COMMAND_FAILED', name);
+    assert.equal(unmatched.envelope.error.retryable, false, name);
+    assert.equal(unmatched.envelope.error.details.mutationMayHaveSucceeded, true, name);
+    // An unvalidated reference is shown as output, never stated as the created item.
+    assert.equal('url' in unmatched.envelope.error.details, false, name);
+  }
+
   // An unknown label creates nothing: exit 1 and an empty stdout.
   const nothing = await issueCreate({
     status: 1,
