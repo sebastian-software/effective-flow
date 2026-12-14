@@ -41,7 +41,8 @@ router, `maintain` runs recurring maintenance without plan input (see below), an
 - `build`, `fix`, `refactor`, and `maintain` run a **mandatory documentation sync gate** right
   after their implementation phase. It is not skippable: for every documentation surface the
   change could invalidate — in-code documentation and CLI help, user-facing documents, technical
-  documents, repository convention files — the run records one verdict. Either the surface was
+  documents, repository convention files, and the [system state](tools-understand.md#system-state)
+  when the project keeps one — the run records one verdict. Either the surface was
   updated, or it demonstrably has no impact (a bare "not relevant" does not count), or it is
   blocked. A blocked surface is current-scope and stops completion the same way an active-slice
   defect does. When the tool runs non-interactively — its caller announced a non-interactive run

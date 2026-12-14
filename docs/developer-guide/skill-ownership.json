@@ -94,7 +94,9 @@
         { "consumer": "issue-assessment", "classification": "route-when-relevant" },
         { "consumer": "triage", "classification": "route-when-relevant" },
         { "consumer": "concept", "classification": "route-when-relevant" },
-        { "consumer": "concept-review", "classification": "route-when-relevant" }
+        { "consumer": "concept-review", "classification": "route-when-relevant" },
+        { "consumer": "system-state", "classification": "delegate" },
+        { "consumer": "documentation-sync-contract", "classification": "route-when-relevant" }
       ]
     },
     {
@@ -127,7 +129,9 @@
         { "consumer": "outcome-continuation", "classification": "delegate" },
         { "consumer": "setup", "classification": "delegate" },
         { "consumer": "adr-convention", "classification": "delegate" },
-        { "consumer": "project-adr-convention", "classification": "delegate" }
+        { "consumer": "project-adr-convention", "classification": "delegate" },
+        { "consumer": "system-state", "classification": "delegate" },
+        { "consumer": "documentation-sync-contract", "classification": "route-when-relevant" }
       ]
     },
     {

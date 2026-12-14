@@ -13,10 +13,13 @@ schema in `{{SKILL:setup}}`, and the current config value or default as the pre-
 1. `review`: `review.profile` (full/focused/fast — depth of the review), `review.autoConfirmScope`, `review.designDecisionSources`, `review.validation`
 2. `applyReview`: `applyReview.defaultCommitStrategy`, `applyReview.finalValidation`, `applyReview.stashPolicy`, `applyReview.worktree.baseDir`, `applyReview.worktree.setup`
 3. `language`: the project language and seven overrides already asked in Step 4 — carry over
-4. `plan` (skipped in hidden mode, whose directories are forced): `plan.dir` (free text, default `docs/plan` — directory of the plan files) and
-   `concept.dir` (free text, default `docs/concept` — directory of the concept files). Both are
-   canonicalized before they are written; reject values that resolve to the same directory or nest
-   one inside the other instead of writing them.
+4. `plan` (skipped in hidden mode, whose directories are forced): `plan.dir` (free text, default `docs/plan` — directory of the plan files),
+   `concept.dir` (free text, default `docs/concept` — directory of the concept files) and
+   `system.dir` (free text, default `docs/system` — directory of the compact system state: entry,
+   glossary and architecture overview). All three are canonicalized before they are written; reject
+   values that resolve to the same directory or nest one inside another, and a `system.dir` that is
+   absolute, leaves the checkout, or lies inside `.git/` or `.effective-flow/`, instead of writing
+   them.
 5. `delivery`: `delivery.baseBranch`, `delivery.completion`, and `delivery.prReview` (already asked in Step 4 — carry over), `delivery.branchPrefix`, `delivery.returnBranch`, `delivery.mergeMethod` (squash/merge/rebase, default `squash` — how a pull request is integrated when the merge gate in block 9 merges it; with `squash` the pull-request title becomes the commit subject and therefore the release signal)
 6. `worktree`: `worktree.enabled` (already asked in Step 4 — carry over), `worktree.setup`, `worktree.baseDir` (when asking it or `applyReview.worktree.baseDir`, name the base precedence of `worktree path-resolve` in `shared/worktree-lifecycle.md`, where a machine-level `EFFECTIVE_FLOW_WORKTREE_BASE_DIR` comes first)
 7. `tracker` (skipped in hidden mode, whose tracker is forced to `local`): `tracker.mode` (already asked in Step 4 — carry over), `tracker.remoteToolOverride` (auto/github/forgejo, forge only), `tracker.externalTool` and `tracker.externalToolHint` (free text; required identifier plus optional connection hint for `mode: external`, carried over when already asked in Step 4), and the freshly verified nullable `tracker.externalStartedState` and `tracker.externalDoneState` (the latter terminal and writable, read by the merge gate's offered post-merge transition and by its post-merge observation of an already-terminal issue). Re-run state discovery before changing either; never accept arbitrary free text or a display-name-only match.

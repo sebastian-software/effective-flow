@@ -25,7 +25,9 @@ Enumerate the documentation surfaces the changed set can invalidate, expressed a
   documents — for changed user-visible behavior, commands, flags, installation or configuration;
 - technical documentation — developer guide, operations, runbooks — for changed architecture,
   interfaces, build or test commands, runtime or dependency requirements;
-- repository convention files such as `AGENTS.md` when the change alters the documented workflow.
+- repository convention files such as `AGENTS.md` when the change alters the documented workflow;
+- the system state (`system-state`): the entry, the glossary and the architecture overview as three
+  surfaces, under "System-state surfaces" below.
 
 Plan files and review reports are not documentation surfaces; they belong to other contracts.
 Whether an enumerated surface is genuinely stale is the owner's judgment, not a keyword match.
@@ -39,8 +41,8 @@ Whether an enumerated surface is genuinely stale is the owner's judgment, not a 
 - `{{AGENT:marketing-writer}}` — the root `README.md` in its marketing entry-point role
   <!-- spawn-site:documentation-sync-contract/marketing-writer -->
 
-Disjoint file sets may run in parallel with a batched `select` per "Executable model selection". The `Doc categories` write boundary and its conditional
-root-README follow-up-link rule apply unchanged.
+Disjoint file sets may run in parallel with a batched `select` per "Executable model selection". The `Doc categories` write boundary, its
+exceptions and its conditional root-README follow-up-link rule apply.
 
 ### Verdict
 
@@ -54,6 +56,38 @@ Every enumerated surface ends in exactly one state:
 
 A change with no documentation effect is expected to produce `no impact` verdicts. The gate
 records that outcome; it never manufactures documentation work to look busy.
+
+### System-state surfaces
+
+```lazy-include
+system-state
+when: the gate enumerates or judges a system-state surface
+```
+
+`system-state` owns the layout, forms and the `check` call. A surface absent at the base and at
+the head is not enumerated. One present at the base and absent at the head, all three after the
+entry's deletion included, is `blocked` unless the plan states its removal.
+
+- **Trigger:** the changed set touches domain terms, module boundaries, ADRs or the system-state
+  files themselves. Without a trigger each enumerated surface is `no impact`.
+- **Verdict:** judge only the delta. Run `check` once at the head and once with `baseOid` set to the
+  target base OID, which reads the configuration row, all three files, touched or not, and their
+  link targets at that commit; in hidden mode the base is each file's bytes as the gate finds them
+  before any write, with checkout links resolved at the base OID. A failure key present in the base
+  set is inherited debt: report it beside the verdict as a follow-up, never as `blocked`. Every other
+  key is the change's own and makes its surface `blocked` — a new key in an untouched file (a link
+  the change orphaned), a different violation in a file that already failed, and an over-budget key
+  whose head `lineCount` exceeds the base count. Never decide by a touched-file test or a pass/fail
+  flag. A misconfigured `system.dir` is inherited only when its configured value and the visibility
+  are unchanged from the base. A base call `unsafe-path` with reason `config-unprovable` leaves the
+  base set unknown: report each head key with that cause as inherited debt, never as `blocked`; the
+  surface verdict otherwise follows the judgment above.
+- **Writer:** in standard mode the routing above writes the files, applying `effective-product` for
+  the glossary and `effective-engineering` for the overview, within the `Doc categories`
+  `<system.dir>/` exception. In hidden mode the gate writes no system-state file: a surface that needs an update ends `blocked`, naming the file and the needed
+  change, and inherited debt is reported as a follow-up.
+
+Behavioral changes later get their own delta path; this class only reserves its place.
 
 ### Blocking rule
 

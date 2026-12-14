@@ -80,6 +80,7 @@ test('the shared module exports exactly the runtime-state surface', () => {
     'NON_LIVE_LOCATOR_STEPS',
     'NO_CLOBBER_TEMP_MAX_AGE_MS',
     'O_NOFOLLOW',
+    'RUNTIME_INPUT_FORMATS',
     'RUNTIME_STATE_DIR',
     'RuntimeStateError',
     'TRANSITIONAL_CONFIG_FILE',
@@ -158,6 +159,85 @@ test('the shared input reader reports fault kinds and guards both consumption mo
   assert.equal(existsSync(file), true);
   assert.deepEqual(await read(file, true), { value: 42 });
   assert.equal(existsSync(file), false);
+});
+
+// Invariant: the text format returns the guarded file's decoded bytes unparsed for a Markdown
+// reader (system-state-core.mjs), every guard predicate still applies to it, and a caller that
+// names no format keeps today's JSON parse.
+test('the shared input reader returns text only on request and keeps JSON as the default', async (context) => {
+  const segments = ['.effective-flow', 'system'];
+  const root = repository(context);
+  const directory = join(root, ...segments);
+  mkdirSync(directory, { recursive: true });
+  const file = join(directory, 'index.md');
+  writeFileSync(file, '# Project\n\n{"not":"parsed"}\n');
+  const errorFactory = (kind, message, cause) =>
+    Object.assign(new Error(message, { cause }), { kind });
+  const options = { namePattern: /^index\.md$/ };
+  const read = (extra) =>
+    guard.readRuntimeInputFile(file, segments, false, legacyContext(null), errorFactory, {
+      ...options,
+      ...extra,
+    });
+
+  assert.deepEqual([...guard.RUNTIME_INPUT_FORMATS], ['json', 'text']);
+  assert.equal(await read({ format: 'text' }), '# Project\n\n{"not":"parsed"}\n');
+  assert.equal(await read({ format: 'text', strict: true }), '# Project\n\n{"not":"parsed"}\n');
+  // A refused name is described in the requested format: no `.json` suffix for a text read.
+  await assert.rejects(
+    guard.readRuntimeInputFile(
+      join(directory, 'other.md'),
+      segments,
+      false,
+      legacyContext(null),
+      errorFactory,
+      { ...options, format: 'text' },
+    ),
+    { kind: 'path', message: 'inputFile must name <runtime root>/.effective-flow/system/<name>' },
+  );
+  await assert.rejects(read({}), { kind: 'path', message: /one JSON object/ });
+  await assert.rejects(read({ format: 'yaml' }), TypeError);
+  assert.equal(existsSync(file), true, 'a non-removing read never unlinks the file');
+
+  writeFileSync(join(root, '.gitignore'), '');
+  await assert.rejects(read({ format: 'text' }), (error) => {
+    assert.equal(error.kind, 'guard');
+    assert.equal(error.cause.code, 'RUNTIME_STATE_UNSAFE');
+    return true;
+  });
+});
+
+// Invariant: `maxBytes` bounds the opened file itself (system-state-core passes its layer cap), so a
+// file larger than the caller's cap is refused before it is read; callers naming no cap keep
+// MAX_INPUT_BYTES, and a cap outside 0..MAX_INPUT_BYTES is a programming error.
+test('the shared input reader refuses an opened file larger than the caller cap', async (context) => {
+  const segments = ['.effective-flow', 'system'];
+  const root = repository(context);
+  const directory = join(root, ...segments);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(root, '.gitignore'), '.effective-flow/\n');
+  const file = join(directory, 'index.md');
+  writeFileSync(file, 'x'.repeat(64));
+  const errorFactory = (kind, message, cause) =>
+    Object.assign(new Error(message, { cause }), { kind });
+  const read = (extra) =>
+    guard.readRuntimeInputFile(file, segments, false, legacyContext(null), errorFactory, {
+      namePattern: /^index\.md$/,
+      format: 'text',
+      ...extra,
+    });
+
+  for (const strict of [true, false]) {
+    assert.equal(await read({ strict, maxBytes: 64 }), 'x'.repeat(64));
+    await assert.rejects(read({ strict, maxBytes: 63 }), {
+      kind: 'path',
+      message: 'inputFile exceeds the input bound',
+    });
+  }
+  assert.equal(await read({ strict: true }), 'x'.repeat(64));
+  for (const maxBytes of [-1, 1.5, guard.MAX_INPUT_BYTES + 1, '64']) {
+    await assert.rejects(read({ maxBytes }), TypeError);
+  }
 });
 
 // Invariant: diff-baseline keeps one guard instead of a copy, and every symbol it exported before

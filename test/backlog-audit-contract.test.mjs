@@ -35,9 +35,24 @@ test('backlog-audit includes the shared architecture-context brief and keeps its
   assert.match(phase, /^```include\narchitecture-context\n```$/m);
   assert.match(
     flat(phase),
-    /start one read-only leaf with the architecture-context brief, naming that path as its new file\. <!-- spawn-site:backlog-audit\/architecture-context -->/,
+    /read the system state once per `system-state`, then start one read-only leaf with the architecture-context brief and that result, naming that path as its new file\. <!-- spawn-site:backlog-audit\/architecture-context -->/,
   );
   assert.doesNotMatch(prose, /writes one summary of the current architecture/);
+});
+
+// Invariant: the backlog audit reaches the system-state contract only through a lazy pointer at the
+// step that starts the architecture-context leaf, and the leaf reads the helper result from its
+// handoff before ADRs, README and module layout, so it never opens `.effective-flow/` itself.
+test('backlog-audit hands the system-state result to the architecture-context leaf through a lazy pointer', () => {
+  const phase = tool.slice(tool.indexOf('## Phase 2:'), tool.indexOf('## Phase 3:'));
+  assert.match(phase, /^```lazy-include\nsystem-state\nwhen: step 2 is about to start/m);
+  assert.doesNotMatch(tool, /^```include\nsystem-state\n/m);
+  const brief = flat(read('shared/architecture-context.md'));
+  assert.ok(
+    brief.indexOf('system-state result its handoff carries') <
+      brief.indexOf("the repository's ADRs"),
+    'the leaf reads the system-state result first',
+  );
 });
 
 // Invariant: the audit is interactive only. Any `Run state:` line, whatever its value, and a

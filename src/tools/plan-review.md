@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep interactive review of one planning artifact: checks a local plan file or a delegated canonical issue-planning comment and maintains decisions directly in that same artifact."
-contextBudget: 547
+contextBudget: 550
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -203,6 +203,16 @@ must agree with it and cover every material step. A body step that adds an exter
 data transfer or a behavioral change the view does not name, a missing view, and a view over its
 budget are each an Important finding, resolved by correcting the view or by narrowing or splitting
 the plan.
+
+```lazy-include
+system-state
+when: file mode checks the approval view's glossary change lines
+```
+
+Its glossary change lines must match the domain terms the body introduces or renames; a mismatch is
+an Important finding. Read the glossary sections those terms touch with one `system-state` `read`.
+For a plan with an `**Issue:**` header, read no working tree: say in one line that the
+`{{SKILL:plan}}` Phase 6 judgment, which held the base OID, already checked these lines.
 
 ```lazy-include
 new-required-dependency

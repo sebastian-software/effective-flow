@@ -92,7 +92,7 @@ The Effective Flow configuration is optional and controls the defaults of the fo
   `documentation.user`, `documentation.technical`, `workflow`, `forge`, `git`, `chat` overrides
   (`de`/`en`; a missing artifact-surface override inherits `language.project`, whose default is
   `en`, while a missing `language.chat` mirrors the user's language instead of inheriting)
-- **`plan`** (source: `{{SKILL:plan}}`): `dir` (string, default `docs/plan`) — directory of the plan files; beside it `concept.dir` (source: `{{SKILL:concept}}`, string, default `docs/concept`) — directory of the concept files
+- **`plan`** (source: `{{SKILL:plan}}`): `dir` (string, default `docs/plan`) — directory of the plan files; beside it `concept.dir` (source: `{{SKILL:concept}}`, string, default `docs/concept`) — directory of the concept files, and `system.dir` (source: the `system-state` reading layer, string, default `docs/system`) — directory of the compact system state (entry, glossary, architecture overview)
 - **`delivery`** (source: `{{SKILL:build}}`, section "Delivery and worktree integration" – likewise embedded in the other code-changing workflows): delivery is implied by worktree/branch (no separate `enabled` switch anymore) — `baseBranch` (default derived from `origin/HEAD`, else `origin/main`; proposed as the current local branch in a repository with no remote named `origin`), `branchPrefix` (default `effective-flow`), `completion` (pr/merge/branch, default `merge`), `returnBranch` (auto or local branch name), `prReview` (ask/always/off, default `ask` — automatic PR review publication after a delivery), `mergeMethod` (squash/merge/rebase, default `squash` — how a pull request is integrated when `{{SKILL:merge-gate}}` merges it)
 - **`mergeGate`** (source: `{{SKILL:merge-gate}}`): `completion` (ask/merge/report, default `ask` — may a gate run merge at the end or only report merge-readiness), `conflictResolution` (off/ask/auto, default `auto` — may a gate run resolve a conflict between the head branch and its base, verify the result, and push the merge commit), `conflictValidation` (full/quick, default `full` — how a gate run validates its conflict-resolution commit; set only on Step 5's proposal or an explicit request), `requireAllChecks` (bool, default `true`), `checkWaitMinutes` (positive integer, default `20`), `maxRounds` (positive integer, default `10`), `botWaitMinutes` (positive integer, default `10`), `bots` (comma list of automatic-reviewer logins, default empty), `bots.<login>.trigger` (the literal trigger comment text for one bot, unset by default), `bots.<login>.check` (the commit-status or check-run context that proves whether that bot has run, unset by default), `botAccounts` (comma list of non-reviewer bot logins, default empty — automated accounts whose comments the gate does not count as human), `noCiPolicy.bases` (comma list of exact, case-sensitive base branch names, unset by default — the declared no-CI policy for bases that run no CI) and `noCiPolicy.unattended` (bool, default `false` — lets a non-interactive gate run use that policy), recorded, changed or removed only on an explicit operator choice in Guided block 9 or a Targeted change; Profile and Express never enable it. This block was named `prReview.*` in an earlier generation; those names are retired and never read by other runs, and this skill migrates such rows in place (Step 6), as it does the retired `worktree.baseBranch`, `worktree.branchPrefix` and `worktree.completion` rows of the `delivery` block. **Not** the same thing as `delivery.prReview`: that key decides whether a run publishes **its own findings** onto a pull request it created and keeps its name, while `mergeGate.*` configures the merge gate.
 - **`iterate`** (source: `{{SKILL:iterate}}`, resolved by `{{SKILL:merge-gate}}`): `reviewFixValidation` (full/quick, default `full` — how the final validator of a review-fix round the gate delegates validates; set only on Step 5's proposal or an explicit request, in Guided block 9 or a Targeted change).
@@ -146,7 +146,7 @@ is set. The legacy `plan.markerLanguage` is never written as a current setting.
 `visibility` is not part of this base either: a standard setup writes no `visibility` row, whose
 absence means `standard`. Only the hidden local file carries `visibility | hidden`, together with the
 forced rows `plan.dir | .effective-flow/plan`, `concept.dir | .effective-flow/concept`,
-`tracker.mode | local` and `delivery.prReview | off`, and a `delivery.branchPrefix` row only when the
+`system.dir | .effective-flow/system`, `tracker.mode | local` and `delivery.prReview | off`, and a `delivery.branchPrefix` row only when the
 user chose a valid non-empty prefix.
 
 The `mergeGate.*` merge-gate keys and `delivery.mergeMethod` are deliberately **not** part of this
@@ -911,9 +911,9 @@ options:
 
 On `Delete`, apply "Runtime-state write safety" to that exact target and remove only that file. Keep
 the `.effective-flow/` line in `info/exclude` in every case: it is harmless and still ignores
-runtime state. Never move local plans or concepts: list every file below `.effective-flow/plan/` and
-`.effective-flow/concept/` by path so the user can decide whether to move them into the tracked
-`plan.dir` and `concept.dir`.
+runtime state. Never move local plans or concepts, nor system-state files: list every file below
+`.effective-flow/plan/`, `.effective-flow/concept/` and `.effective-flow/system/` by path so the
+user can decide whether to move them into the tracked `plan.dir`, `concept.dir` and `system.dir`.
 
 ### Allowlist step (Claude Code only)
 
@@ -1049,7 +1049,7 @@ Allowlist run only those of `setup-allowlist`):
   `language.project` and all explicit `language.*` overrides, `tracker.mode`, and, if applicable,
   `tracker.remoteToolOverride` or `tracker.externalTool` plus `tracker.externalToolHint` and the
   verified `tracker.externalStartedState`) as well
-  as `plan.dir` and `concept.dir`, if set or changed from the default
+  as `plan.dir`, `concept.dir` and `system.dir`, if set or changed from the default
 - if set or changed from the default: the merge-gate values `mergeGate.completion`,
   `mergeGate.conflictResolution`, `mergeGate.conflictValidation`,
   `mergeGate.requireAllChecks`, `mergeGate.checkWaitMinutes`, `mergeGate.maxRounds`,

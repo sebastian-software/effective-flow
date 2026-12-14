@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import {
+  LEGACY_PLAN_PLACEHOLDERS,
   PLAN_CONTRACT_MAPPING,
   PLAN_PLACEHOLDERS,
   classifyPlanText,
@@ -1871,27 +1872,32 @@ test('the Approval view row maps one English and one German heading', () => {
   const placeholder = PLAN_PLACEHOLDERS.find((entry) => entry.placeholder === 'Approval view');
   assert.equal(
     placeholder.en,
-    '[Intent, affected requirement IDs, non-goals, decisions, and risks]',
+    '[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]',
   );
   assert.equal(
     placeholder.de,
-    '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+    '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]',
   );
 });
 
 test('an unfilled Approval view placeholder is reported with its line in both languages', () => {
   const english = classifyPlanText(
-    '# T\n\n## Approval view\n\n[Intent, affected requirement IDs, non-goals, decisions, and risks]\n\n## Requirement\n\nReal.\n',
+    '# T\n\n## Approval view\n\n[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]\n\n## Requirement\n\nReal.\n',
   );
   assert.deepEqual(english.placeholders, [
-    { token: '[Intent, affected requirement IDs, non-goals, decisions, and risks]', line: 5 },
+    {
+      token:
+        '[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]',
+      line: 5,
+    },
   ]);
   const german = classifyPlanText(
-    '# T\n\n## Freigabeansicht\n\n[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]\n',
+    '# T\n\n## Freigabeansicht\n\n[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]\n',
   );
   assert.deepEqual(german.placeholders, [
     {
-      token: '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+      token:
+        '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]',
       line: 5,
     },
   ]);
@@ -1899,6 +1905,62 @@ test('an unfilled Approval view placeholder is reported with its line in both la
     '# T\n\n## Approval view\n\n**Intent:** Approve it.\n\n## Requirement\n\nReal.\n',
   );
   assert.deepEqual(filled.placeholders, []);
+});
+
+// Invariant: a draft from an older template still carries the old unfilled Approval view token;
+// it stays a placeholder with its line and blocks publication exactly like the current token.
+test('an unfilled old or new Approval view placeholder is reported and refused in both languages', () => {
+  const cases = [
+    {
+      base: ENGLISH_PLAN,
+      before: '## Requirement',
+      heading: '## Approval view',
+      tokens: [
+        LEGACY_PLAN_PLACEHOLDERS[0].en,
+        PLAN_PLACEHOLDERS.find((entry) => entry.placeholder === 'Approval view').en,
+      ],
+    },
+    {
+      base: DE_OPEN_PLAN,
+      before: '## Anforderung',
+      heading: '## Freigabeansicht',
+      tokens: [
+        LEGACY_PLAN_PLACEHOLDERS[0].de,
+        PLAN_PLACEHOLDERS.find((entry) => entry.placeholder === 'Approval view').de,
+      ],
+    },
+  ];
+  for (const { base, before, heading, tokens } of cases) {
+    assert.doesNotThrow(() => publicationMetadataFromText(base));
+    for (const token of tokens) {
+      const text = base.replace(before, `${heading}\n\n${token}\n\n${before}`);
+      assert.notEqual(text, base);
+      const line = text.split('\n').indexOf(token) + 1;
+      assert.deepEqual(classifyPlanText(text).placeholders, [{ token, line }], token);
+      assert.throws(
+        () => publicationMetadataFromText(text),
+        (error) => error.code === 'PUBLICATION_METADATA_INVALID',
+        token,
+      );
+    }
+  }
+});
+
+test('the legacy Approval view tokens stay outside the placeholder table', () => {
+  const current = new Set(PLAN_PLACEHOLDERS.flatMap(({ de, en }) => [de, en]));
+  assert.deepEqual(
+    LEGACY_PLAN_PLACEHOLDERS.map(({ de, en }) => [de, en]),
+    [
+      [
+        '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+        '[Intent, affected requirement IDs, non-goals, decisions, and risks]',
+      ],
+    ],
+  );
+  for (const { de, en } of LEGACY_PLAN_PLACEHOLDERS) {
+    assert.ok(!current.has(de) && !current.has(en));
+  }
+  assert.ok(Object.isFrozen(LEGACY_PLAN_PLACEHOLDERS));
 });
 
 test('a plan with an Approval view section lints like the same plan without it', () => {

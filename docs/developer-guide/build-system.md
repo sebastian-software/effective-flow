@@ -950,8 +950,13 @@ The build aborts with an error message if any of these guards is violated:
   `PLAN_PLACEHOLDERS` the same way, then checks it against the English template in `plan.md`
   Phase 3: that phase holds exactly one ` ```markdown ` fence, every bracketed template token
   is in the table and every table token is in the template, and the template's `**Result:**`
-  value equals the table's review-result value. Every failure message starts with
-  `plan-lint projection:`.
+  value equals the table's review-result value. Placeholder tokens that an earlier template carried,
+  such as the approval-view placeholder before it named glossary changes, move to the separate frozen
+  `LEGACY_PLAN_PLACEHOLDERS` list in `plan-lint-core.mjs`. That list stays outside the one-to-one
+  table projection and feeds the same bracket-placeholder detection as `PLAN_PLACEHOLDERS`, so
+  `classifyPlanText` and `publicationMetadataFromText` still reject an unfilled legacy token in an
+  older draft; `assertPlanPlaceholderProjection` fails on a legacy token in the placeholder table or
+  in the template. Every failure message starts with `plan-lint projection:`.
 - **Next-steps contract guard:** The pure `parseNextStepsTable`/`assertNextStepsContract` pair
   validates the marker-delimited edge table in `src/shared/next-steps.md`: exactly one start and
   end marker, the fixed `Tool | Condition | Then | Or` headers, a valid separator row, at most two
@@ -1151,7 +1156,9 @@ runtime-state helper's family (including `effective-flow-state-command-run-core.
 `command-run` operations, with the `long-check-host-qualification.json` table it reads), the remote
 tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
-`runtime-state-guard.mjs` and `dated-name-allocation.mjs`. Each entry
+`runtime-state-guard.mjs` and `dated-name-allocation.mjs`, with the `system-state` helper's pair
+among the pairs and its two CLI-less modules, `system-state-forms-core.mjs` and
+`system-state-links-core.mjs`, among the shared ones. Each entry
 point is an I/O boundary over testable core or protocol modules:
 
 - **Config-resolve.** Invoke it as `node <skill-root>/scripts/config-resolve.mjs resolve` with one
@@ -1603,6 +1610,39 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   [human intent approval ADR](../adr/human-intent-approval.md); the caller contract is
   `src/shared/plan-approval.md`, loaded lazily by `plan` Phase 7 and the plan-file branch of
   `review`. `publish` of `plan-publication.mjs` reports the plan's `approvalDigest`.
+- **System-state.** The reading layer is the compact description of a project's domain language and
+  architecture that `plan`, `review`, `build`, `triage`, `backlog-audit` and `plan-review` read at
+  orientation. `src/shared/system-state.md` is its single owning contract and is reached only
+  through `lazy-include` pointers; it holds the layout (`<system.dir>/index.md`, `glossary.md` and
+  `architecture.md`, with ADRs staying in place as one-line summaries in the entry), the file forms,
+  the line budgets, the trust rule, the read order, the hidden-mode handoff and the fallback, so none
+  of them is repeated here. The architecture overview is a file of this layer, not the `overview`
+  tool. Invoke the helper as `node <skill-root>/scripts/system-state.mjs <operation>` with one JSON
+  object on standard input; the pair `system-state.mjs` and `system-state-core.mjs` follows the
+  ordinary CLI/core pattern. The core delegates the Markdown helpers and form rules to
+  `system-state-forms-core.mjs` and link resolution to `system-state-links-core.mjs`, two modules
+  without a CLI of their own; all four files are in `RUNTIME_SCRIPT_FILES`. `read` is one composite
+  call: it resolves `system.dir` (default `docs/system`, applied in the core because the
+  configuration resolver applies no defaults; `.effective-flow/system` forced in hidden mode, where
+  reads go through the runtime-state guard against `RUNTIME_STATE_ROOT`), reads the entry, resolves
+  its links, and returns the sections named in `sections`; with `oid` it reads the configuration row
+  (through `locateConfigurationAtCommit` of `config-resolve-core.mjs`, the resolver's base locator),
+  the files and the link targets at that commit. `check` returns the same per-file records plus
+  comparable `failures[]` keys, with `baseOid` for the base comparison the documentation sync
+  verdicts use. `check` resolves the links of every line, also past the budget, while `read` stays
+  budget-limited. The call status is `unsafe-path` (with reason `config-unprovable` when an `oid`
+  read cannot prove the configuration's location) or `config-error`; each file gets one of
+  `unsafe-path`, `unreadable`, `absent`, `over-budget` or `ok`. Content always comes back in a
+  quoted-data envelope whose fixed preamble covers every field carrying layer text, never as bare
+  text, with hidden `root: system` paths relative to the hidden system directory, and a non-`ok`
+  status, a truncation or a dropped link leads to targeted discovery, never to a stop. Standard-mode
+  layer files are read through their own `O_NOFOLLOW` descriptor with a byte cap; for the hidden
+  Markdown reads, `readRuntimeInputFile` in `runtime-state-guard.mjs` gained a `format` option
+  (`json` by default, `text` for the decoded text) and a `maxBytes` option checked against the
+  opened file (default `MAX_INPUT_BYTES`; the layer passes its byte cap), so its JSON callers are
+  unchanged. The numeric line budgets
+  are the `LINE_BUDGETS` constants in `system-state-core.mjs`, stated in
+  `src/shared/system-state.md` and kept in step by the contract test.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an
   unknown one is rejected before stdin is read. The operations are `evidence-build`,
