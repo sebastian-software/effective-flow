@@ -182,16 +182,21 @@ const isResult = (value) =>
   OUTCOMES.includes(value.outcome) &&
   (value.settled === undefined ||
     (Array.isArray(value.settled) && value.settled.every(Number.isSafeInteger))) &&
-  (value.confirmed === undefined || typeof value.confirmed === 'boolean');
+  (value.confirmed === undefined || typeof value.confirmed === 'boolean') &&
+  (value.writable === undefined || typeof value.writable === 'boolean');
 
 // The unsettled entries `advance` stores. The issue of each is known, so none holds the mark; the
 // next discovery revisits each until it settles. A delivery, from `deliveries` or an evented entry
 // discovery reported, stays stored with its event while its results did not carry it out: none (as
 // when its group's call or its read failed), or a `blocked`, `partial` or `planned` one, or an
-// external `instructions` one not confirmed. A forge delivery handled but not in the result's
-// `settled`, as behind another open plan, is held by the record now, so only its issue is stored. A
-// skip is permanent. A bare reference the discovery reported stays unless its issue is gone or an
-// evented entry of it is stored; discovery reports it again only while its record is unsettled.
+// external `instructions` one not confirmed. A skip is permanent, and a delivery in a result's
+// `settled` is done. One carried out but not settled, as behind another open plan or with the
+// external done state unset, keeps its event when no readable record of the runner's own holds it:
+// on an external tracker, or beside a `writable: false` result, whose status comment a guard or
+// another login's comment kept from being written. Otherwise the record holds it, so only its issue
+// is stored. A kept event goes once a later result settles its delivery. A bare reference the
+// discovery reported stays unless its issue is gone or an evented entry of it is stored; discovery
+// reports it again only while its record is unsettled.
 export function storedEntries(results, deliveries, unsettled, external) {
   const key = (reference) => JSON.stringify(reference);
   const ownOf = (reference) => results.filter((result) => key(result.reference) === key(reference));
@@ -208,17 +213,11 @@ export function storedEntries(results, deliveries, unsettled, external) {
   ]);
   for (const entry of candidates) {
     const own = ownOf(entry.reference);
+    const settles = (result) => (result.settled ?? []).includes(entry.event.pullRequest);
     if (own.length === 0 || own.some(notCarried)) evented.push(entry);
-    else if (
-      !external &&
-      own.some(
-        (result) =>
-          ['applied', 'unchanged'].includes(result.outcome) &&
-          !(result.settled ?? []).includes(entry.event.pullRequest),
-      )
-    ) {
-      handled.push(entry.reference);
-    }
+    else if (own.some((result) => result.outcome === 'skipped' || settles(result))) continue;
+    else if (external || own.some((result) => result.writable === false)) evented.push(entry);
+    else handled.push(entry.reference);
   }
   const covered = new Set(evented.map((entry) => key(entry.reference)));
   const reported = [

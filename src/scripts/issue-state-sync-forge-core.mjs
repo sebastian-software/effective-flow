@@ -748,7 +748,7 @@ async function syncEntry(operation, session, entry) {
     reports: projection.reports,
   };
   if (entry.external !== null) {
-    const { instructions, reports } = externalInstructions(projection, {
+    const { instructions, reports, settled } = externalInstructions(projection, {
       ...entry.external,
       states: session.configuration.states,
     });
@@ -757,11 +757,13 @@ async function syncEntry(operation, session, entry) {
       outcome: instructions.length === 0 ? 'unchanged' : 'instructions',
       instructions,
       reports: [...shown.reports, ...reports],
+      settled,
     };
   }
   // The merges the record settles once every write succeeded: what an `unchanged` or `applied`
   // result's record holds, so a caller can tell a settled delivery from an issue that stays open.
-  const forge = { ...shown, settled: projection.closing.settled };
+  // `writable` false: no record of the runner's own holds the rest.
+  const forge = { ...shown, settled: projection.closing.settled, writable: projection.writable };
   const writes = issueWrites(projection);
   if (writes.length === 0) return { ...forge, outcome: 'unchanged', writes };
   if (operation === 'plan') return { ...forge, outcome: 'planned', writes };

@@ -1670,7 +1670,9 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   after cleanup applied what discovery found, only while the stored mark is still the `from` that
   discovery started from. It derives the stored delivery entries (pure `storedEntries`: a delivery
   with its pull request and commit, kept until it settles, its issue is closed and fully
-  delivered, or GitHub reports it `TARGET_NOT_FOUND`, surfaced as the `issue-not-found` skip) from
+  delivered, or GitHub reports it `TARGET_NOT_FOUND`, surfaced as the `issue-not-found` skip; a
+  carried-out but unsettled one keeps its event on an external tracker or beside a `writable: false`
+  result, else its issue alone stays) from
   the per-entry `results` and the discovered `deliveries` it is given, beside the caller's `hold`
   and `unsettled`; it writes runtime state only and is never allow-listed.
   `issue-state-sync-core.mjs` is the pure

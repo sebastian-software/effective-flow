@@ -1848,7 +1848,8 @@ async function advanceAfter(
   run,
   { hold = [], unsettled = [], replaceUnsettled = null, ...overrides } = {},
 ) {
-  // A handled delivery: a forge result settles its pull request, an external one is confirmed.
+  // A handled delivery: a forge result settles its pull request, an external one is confirmed and
+  // settles it too.
   const handled = run.deliveries.map((delivery) =>
     delivery.reference.externalIssue === undefined
       ? { reference: delivery.reference, outcome: 'applied', settled: [delivery.pullRequest] }
@@ -1856,6 +1857,7 @@ async function advanceAfter(
           reference: delivery.reference,
           outcome: 'instructions',
           instructions: [],
+          settled: [delivery.pullRequest],
           confirmed: true,
         },
   );
@@ -2036,6 +2038,7 @@ test('an advanced external delivery is neither read nor returned again', async (
     reference: { externalIssue: 'ABC-7' },
     outcome: 'instructions',
     instructions: [],
+    settled: [20],
     confirmed: true,
   };
   assert.equal((await advanceAfter(world, run, { results: [confirmed] })).ok, true);
@@ -2517,7 +2520,15 @@ test('an unreadable external delivery stays stored and reported on consecutive r
 
   const last = await sweep(world);
   const confirmed = await advanceAfter(world, last, {
-    results: [{ reference: EXTERNAL, outcome: 'instructions', instructions: [], confirmed: true }],
+    results: [
+      {
+        reference: EXTERNAL,
+        outcome: 'instructions',
+        instructions: [],
+        settled: [20],
+        confirmed: true,
+      },
+    ],
   });
   assert.equal(confirmed.ok, true, JSON.stringify(confirmed.error));
   assert.deepEqual(readState(world).unsettled, []);
@@ -2568,6 +2579,61 @@ test('an external blocked or unconfirmed result stores its delivery, a confirmed
   assert.equal(confirmed.data.mark, commit, 'confirmed instructions pass the commit');
   assert.deepEqual(readState(world).unsettled, []);
   assert.deepEqual((await sweep(world)).deliveries, []);
+});
+
+// Invariant: without a configured done state an external delivery is carried out but not settled,
+// so a confirmed comment-only `instructions` result and an `unchanged` one both keep its event; once
+// the state is set the next sweep returns the delivery and the plan closes the issue.
+test('an external delivery without a done state keeps its event until the state is set', async (t) => {
+  const world = createWorld(t, {
+    config: {
+      'tracker.mode': 'external',
+      'tracker.externalTool': 'linear',
+      'tracker.externalStartedState': 'S1',
+    },
+  });
+  const commit = deliver(world, 20, { external: 'ABC-7' });
+  const event = (entry) => [entry?.event?.pullRequest, entry?.event?.commit];
+  const first = await sweep(world);
+  assert.deepEqual(first.deliveries, [{ reference: EXTERNAL, pullRequest: 20, commit }]);
+  const planned = await world.call('plan', externalEntry);
+  const [commentOnly] = planned.data.results;
+  assert.deepEqual(
+    [commentOnly.outcome, commentOnly.instructions.map((entry) => entry.action)],
+    ['instructions', ['comment-create']],
+    JSON.stringify(commentOnly),
+  );
+  assert.ok(commentOnly.reports.some((report) => report.code === 'external-state-unset'));
+  assert.ok(!commentOnly.settled.includes(20), 'no close was requested, so nothing settles');
+  const carried = await advanceAfter(world, first, {
+    results: [{ ...commentOnly, confirmed: true }],
+  });
+  assert.equal(carried.data.mark, commit, JSON.stringify(carried.error));
+  assert.deepEqual(event(storedEntry(world, EXTERNAL)), [20, commit], 'confirmed keeps the event');
+
+  const comments = [{ id: 'c1', body: commentOnly.instructions[0].body, author: { login: 'bot' } }];
+  const withComment = { ...externalEntry, external: { ...externalEntry.external, comments } };
+  const second = await sweep(world);
+  assert.deepEqual(second.deliveries, [{ reference: EXTERNAL, pullRequest: 20, commit }]);
+  const [unchanged] = (await world.call('plan', withComment)).data.results;
+  assert.deepEqual([unchanged.outcome, unchanged.settled], ['unchanged', []]);
+  assert.equal((await advanceAfter(world, second, { results: [unchanged] })).ok, true);
+  assert.deepEqual(event(storedEntry(world, EXTERNAL)), [20, commit], 'unchanged keeps the event');
+
+  world.configure({ 'tracker.externalDoneState': 'D1' });
+  const third = await sweep(world);
+  assert.deepEqual(third.deliveries, [{ reference: EXTERNAL, pullRequest: 20, commit }]);
+  const [closing] = (await world.call('plan', withComment)).data.results;
+  assert.ok(
+    closing.instructions.some((entry) => entry.action === 'set-state' && entry.state === 'D1'),
+    JSON.stringify(closing),
+  );
+  assert.ok(closing.settled.includes(20));
+  assert.equal(
+    (await advanceAfter(world, third, { results: [{ ...closing, confirmed: true }] })).ok,
+    true,
+  );
+  assert.deepEqual(readState(world).unsettled, []);
 });
 
 // Invariant: a permanent skip (the plan targets another branch) is neither held nor stored, so it
@@ -2629,6 +2695,68 @@ test('a delivery behind another open plan passes the mark and leaves its issue u
   assert.deepEqual(next.deliveries, []);
   assert.deepEqual(next.entries, [{ reference: ISSUE }]);
   assert.ok(next.calls.includes('issue-comments-read'), 'the issue is visited again');
+});
+
+// Invariant: a guard that withholds the close and the record write settles nothing and reports the
+// result unwritable, so `advance` stores the delivery with its event and the next sweep returns it,
+// since no record of the runner's own could hold it.
+test('a delivery beside a newer or oversized status record keeps its event', async (t) => {
+  // Enough plans delivered by the same merge that their status comment exceeds the size bound.
+  const many = [
+    PLAN,
+    ...Array.from(
+      { length: 100 },
+      (_, index) => `docs/plan/2026-12-01-${'x'.repeat(200)}-${index}.md`,
+    ),
+  ];
+  for (const [name, code, paths] of [
+    ['newer', 'record-newer', [PLAN]],
+    ['oversized', 'comment-too-large', many],
+  ]) {
+    const world = createWorld(t);
+    world.target(Object.fromEntries(paths.map((path) => [path, planText()])));
+    if (name === 'newer') {
+      assert.equal((await world.apply()).outcome, 'applied');
+      const [status] = world.status();
+      status.body = status.body.replace(':v1 ', ':v2 ');
+    }
+    const files = Object.fromEntries(
+      paths.flatMap((path) => [
+        [path, null],
+        [archived(path), implemented()],
+      ]),
+    );
+    world.pull(20, { files });
+    world.merge(20, files, paths.map(archived));
+    const commit = world.pulls.get(20).mergeCommit;
+    const run = await sweep(world);
+    // A bulk archive commit is listed on each page it spans, always as the same delivery.
+    const delivery = { reference: ISSUE, pullRequest: 20, commit };
+    assert.deepEqual(
+      new Set(run.deliveries.map(JSON.stringify)),
+      new Set([JSON.stringify(delivery)]),
+    );
+    const result = await world.apply({ type: 'merged', pullRequest: 20 });
+    assert.deepEqual(
+      [result.outcome, result.settled.includes(20), result.writable],
+      ['unchanged', false, false],
+      name,
+    );
+    assert.ok(
+      result.reports.some((report) => report.code === code),
+      name,
+    );
+    assert.equal(world.issue.state, 'open', name);
+    const advanced = await advanceAfter(world, run, { results: [result] });
+    assert.equal(advanced.data.mark, commit, JSON.stringify(advanced.error));
+    const stored = storedEntry(world, ISSUE);
+    assert.deepEqual([stored?.event?.pullRequest, stored?.event?.commit], [20, commit], name);
+    const next = await sweep(world);
+    assert.deepEqual(
+      new Set(next.deliveries.map(JSON.stringify)),
+      new Set([JSON.stringify(delivery)]),
+    );
+  }
 });
 
 // Invariant: a plan pull request that becomes the delivery is found through the target's archive

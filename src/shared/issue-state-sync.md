@@ -74,8 +74,8 @@ issue changes first with the `delivery` event of its pull request.
 ### Results
 
 `data.results` holds one entry per issue, with its `plans` (each with its target `base`), `reports`,
-on the forge `settled` (the merges its record holds as settled once every write succeeded) and one
-`outcome`:
+`settled` (the merges its record holds as settled once every write succeeded, for an external issue
+once its instructions are confirmed carried out) and one `outcome`:
 
 | `outcome`              | Meaning                                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------- |

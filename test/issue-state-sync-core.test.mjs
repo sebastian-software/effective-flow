@@ -431,6 +431,16 @@ test('a missing, malformed, foreign-issue or newer record never grants ownership
   );
   assert.deepEqual(log(projection), []);
   assert.equal(projection.reports.at(-1).code, 'record-newer');
+  // The guard withholds the close and the record, so the merge it would close is not settled.
+  const closable = projectIssueState(
+    facts({
+      plans: [delivered()],
+      merges: [MERGE],
+      openLinks: [],
+      comments: [comment(`${STATUS_MARKER_LINE}\n${newer}`)],
+    }),
+  );
+  assert.deepEqual([closable.closing.close, closable.closing.settled], [null, []]);
 });
 
 // Invariant: a plan path, a branch or a label is data. It cannot close the HTML comment, leave its
@@ -924,6 +934,7 @@ test('an external issue gets only the two native states and a comment where both
   assert.deepEqual(actions(external, { phase: 'started', capabilities: { commentCreate: true } }), {
     instructions: [],
     reports: [{ code: 'external-comment-unavailable' }],
+    settled: [],
   });
   const done = actions(
     { ...external, event: null, plans: [delivered()], merges: [MERGE], openLinks: [] },
@@ -947,6 +958,7 @@ test('an external issue gets only the two native states and a comment where both
     silent.instructions.map(({ action, state }) => [action, state]),
     [['set-state', 'D1']],
   );
+  assert.deepEqual(silent.settled, [20]);
   const unset = actions(external, { phase: 'unstarted', states: { started: null, done: null } });
   assert.deepEqual(unset.reports, [{ code: 'external-state-unset', role: 'started' }]);
 });
@@ -1030,11 +1042,18 @@ test('an external merge without a configured done state stays unsettled until th
     const { body } = first.instructions[0];
     const { record } = parseRecord(body, reference);
     assert.deepEqual([record.settled, record.closing, record.failure], [[], null, null]);
-    assert.deepEqual(run([comment(body)], null), { instructions: [], reports: unset });
+    assert.deepEqual(first.settled, []);
+    assert.deepEqual(run([comment(body)], null), {
+      instructions: [],
+      reports: unset,
+      settled: [],
+    });
+    const closing = run([comment(body)], 'D1');
     assert.deepEqual(
-      run([comment(body)], 'D1').instructions.map((entry) => entry.state ?? entry.action),
+      closing.instructions.map((entry) => entry.state ?? entry.action),
       ['comment-update', 'D1', 'comment-update'],
     );
+    assert.deepEqual(closing.settled, [20]);
   }
 });
 
@@ -1057,6 +1076,18 @@ test('a comment that would exceed the size bound writes nothing and is reported'
   const projection = projectIssueState(facts({ plans }));
   assert.deepEqual(log(projection), []);
   assert.equal(projection.reports.at(-1).code, 'comment-too-large');
+  // The withheld close settles nothing beyond what the record already holds.
+  const record = serializeRecord({ ...emptyRecord(REFERENCE), settled: [7] });
+  const closable = projectIssueState(
+    facts({
+      plans: [...plans, delivered()],
+      merges: [MERGE],
+      openLinks: [],
+      comments: [comment(`${STATUS_MARKER_LINE}\n${record}`)],
+    }),
+  );
+  assert.equal(closable.reports.at(-1).code, 'comment-too-large');
+  assert.deepEqual([closable.closing.close, closable.closing.settled], [null, [7]]);
 });
 
 // ---------------------------------------------------------------------------------------------

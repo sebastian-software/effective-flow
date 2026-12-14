@@ -1279,7 +1279,10 @@ settles. On the forge that visit uses the stored merge as evidence. The stored e
 the delivery settles, the issue is closed and fully delivered, or, on GitHub, the issue no longer
 exists (reported as `issue-not-found`); Forgejo and external trackers give no such signal, so such a
 delivery stays stored and reported. A delivery the issue's status record has not settled yet, for
-example behind another open plan, is remembered the same way. The mark stops only where no issue is
+example behind another open plan, is remembered the same way. So is one the sync carried out without
+settling it, for example while `tracker.externalDoneState` is unset, and a forge delivery whose status
+comment could not be written (another login's comment, one written by a newer version, or one over
+the size bound): it stays stored with its pull request and commit. The mark stops only where no issue is
 known yet: a pull request that cannot be read for now, or a target that cannot be read. A permanent
 skip, such as a merge into a branch the plan does not target, is reported and not retried. A run that
 started from another mark than the stored one moves nothing.

@@ -692,11 +692,13 @@ export function projectIssueState(facts) {
     reports,
     ownComment: status.recordState === 'newer' ? null : status.comment,
   };
+  // Both guards below withhold the close and the record write, so they settle nothing the record does
+  // not already hold.
   if (status.recordState === 'newer') {
     reports.push({ code: 'record-newer', id: status.comment.id });
     return {
       ...projection,
-      closing: { ...closing, close: null },
+      closing: { ...closing, close: null, settled: [...record.settled] },
       owned: {},
       adds: [],
       removals: [],
@@ -737,7 +739,7 @@ export function projectIssueState(facts) {
     reports.push({ code: 'comment-too-large' });
     return {
       ...projection,
-      closing: { ...closing, close: null },
+      closing: { ...closing, close: null, settled: [...record.settled] },
       adds: [],
       removals: [],
       reasonBody: null,
@@ -827,6 +829,9 @@ export function issueWrites(projection) {
 //
 // Without a configured done state nothing closes the issue, so its merge is not recorded as settled
 // and closes it once the state is set.
+//
+// Returns `{ instructions, reports, settled }`; `settled` lists the merges the record holds as settled
+// once every instruction is carried out.
 export function externalInstructions(projection, { phase, capabilities, states }) {
   const instructions = [];
   const reports = [];
@@ -856,14 +861,18 @@ export function externalInstructions(projection, { phase, capabilities, states }
   ) {
     transition('started', states.started);
   }
+  const closeFailed = closes && !closable;
   if (!comments) reports.push({ code: 'external-comment-unavailable' });
   else if (comment !== null) {
-    const body = renderStatusComment(projection, { closeFailed: closes && !closable });
+    const body = renderStatusComment(projection, { closeFailed });
     if (announces) instructions.push(update(body));
     // The projection expected the close to settle, so without it the comment may be up to date.
     else if (comment.action === 'create' || !sameBody(comment.body, body)) {
       instructions.push(first(body));
     }
   }
-  return { instructions, reports };
+  const settled = closeFailed
+    ? projection.closing.settled.filter((number) => number !== projection.closing.close.number)
+    : [...projection.closing.settled];
+  return { instructions, reports, settled };
 }
