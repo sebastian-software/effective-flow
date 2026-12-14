@@ -49,6 +49,7 @@ import {
 } from '../src/scripts/effective-flow-state-core.mjs';
 import { RuntimeStateError } from '../src/scripts/runtime-state-guard.mjs';
 import { main } from '../src/scripts/effective-flow-state.mjs';
+import { ignoredEcho, toplevelAnswer } from './support/state-helper-fixtures.mjs';
 
 const CLI = fileURLToPath(new URL('../src/scripts/effective-flow-state.mjs', import.meta.url));
 const RUN_ID = 'iterate-0123456789abcdef';
@@ -94,14 +95,14 @@ function fakeGit(root, overrides = {}) {
     if (overrides[key]) return overrides[key](args);
     switch (key) {
       case 'toplevel':
-        return { status: 0, stdout: `${root}\n`, stderr: '' };
+        return { status: 0, stdout: toplevelAnswer(args, root), stderr: '' };
       case 'common':
       case 'gitdir':
         return { status: 0, stdout: `${join(root, '.git')}\n`, stderr: '' };
       case 'ls-files':
         return { status: 0, stdout: '', stderr: '' };
       case 'check-ignore':
-        return { status: 0, stdout: '', stderr: '' };
+        return { status: 0, stdout: ignoredEcho(args, call.stdin), stderr: '' };
       default:
         throw new Error(`unexpected git call: ${args.join(' ')}`);
     }
@@ -911,12 +912,15 @@ test('a guard refusal creates nothing and keeps its code', async (t) => {
 // never leaves a lock without an owner.
 test('a refusal while writing the owner removes the fresh lock directory', async (t) => {
   const root = fakeRoot(t);
+  let refused = 0;
   const deps = fakeGit(root, {
-    'check-ignore': (args) => ({
-      status: args.at(-1).endsWith('/owner.json') ? 1 : 0,
-      stdout: '',
-      stderr: '',
-    }),
+    // The combined call reports only the other probe when the owner file is not ignored.
+    'check-ignore': (args) => {
+      const echoed = ignoredEcho(args).split('\n');
+      const kept = echoed.filter((line) => !line.endsWith('/owner.json'));
+      if (kept.length !== echoed.length) refused += 1;
+      return { status: 0, stdout: kept.join('\n'), stderr: '' };
+    },
   });
   await expectError(
     'acquire',
@@ -924,6 +928,7 @@ test('a refusal while writing the owner removes the fresh lock directory', async
     'RUNTIME_STATE_UNSAFE',
     deps,
   );
+  assert.equal(refused, 1, 'the owner probe was answered as not ignored');
   assert.equal(existsSync(lockDir(root, 'memory')), false);
   assert.equal(existsSync(join(root, '.effective-flow')), true);
 });

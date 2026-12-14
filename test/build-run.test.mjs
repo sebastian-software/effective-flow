@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
@@ -922,4 +931,374 @@ test('planCompletionMismatch accepts equal or completed plans and names every re
     planCompletionMismatch(open, `${done}\n## Notes\n`, { fatalUtf8: true }),
     'not-preserved',
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Combined Git questions of the runtime and execution guards
+
+const FIXED_IGNORED = ['.effective-flow/config.json', '.effective-flow/build-runs'];
+const isRuntimeIdentity = (args) => args.includes('--is-bare-repository') && args.length > 2;
+const isExecutionIdentity = (args) => args.includes('--show-toplevel') && args.at(-1) === 'HEAD';
+const isCombinedIgnore = (args) => args[0] === 'check-ignore' && !args.includes('-q');
+const GIT_REFUSED = 'Git identity or evidence check failed';
+const refusal = (code, message) => (failure) => {
+  assert.equal(failure.code, code, String(failure));
+  assert.equal(failure.message, message);
+  return true;
+};
+
+// Records the Git arguments of `fx`; `override` may answer a call, undefined leaves it to Git.
+function recordGuards(fx, override = () => undefined) {
+  const original = fx.deps.runner;
+  const calls = [];
+  fx.deps.runner = (call) => {
+    const args = call.args.slice(2);
+    calls.push(args);
+    return override(args) ?? original(call);
+  };
+  return calls;
+}
+
+const buildRuns = (fx) => path.join(fx.root, '.effective-flow', 'build-runs');
+
+// Invariant: one pass of the runtime guard costs four Git processes with or without a target, one
+// pass of the execution guard three, and every mutation keeps its own fresh pass.
+test('runtime and execution guard passes start the fixed number of Git processes', async (t) => {
+  const fx = fixture(t);
+  const calls = recordGuards(fx);
+  await fx.call('create', fx.input);
+  const passes = calls.flatMap((args, index) => (isRuntimeIdentity(args) ? [index] : []));
+  const run = '.effective-flow/build-runs/fixture-run';
+  assert.deepEqual(
+    passes.map((index) => calls.slice(index, index + 4)),
+    [
+      [],
+      ['.effective-flow/build-runs'],
+      [run],
+      [`${run}/source.json`],
+      [`${run}/configuration-basis.txt`],
+      [`${run}/request.json`],
+    ].map((target) => [
+      [
+        'rev-parse',
+        '--show-toplevel',
+        '--is-bare-repository',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ],
+      ['worktree', 'list', '--porcelain', '-z'],
+      ['ls-files', '--', '.effective-flow/'],
+      ['check-ignore', '--no-index', '--', ...FIXED_IGNORED, ...target],
+    ]),
+  );
+  const execution = calls.findIndex(isExecutionIdentity);
+  assert.deepEqual(calls.slice(execution - 1, execution + 2), [
+    ['branch', '--show-current'],
+    ['rev-parse', '--show-toplevel', '--path-format=absolute', '--git-common-dir', 'HEAD'],
+    ['worktree', 'list', '--porcelain', '-z'],
+  ]);
+  // Beside these passes only the configuration resolver asks for toplevels and worktrees.
+  const count = (matches) => calls.filter(matches).length;
+  assert.equal(count(isExecutionIdentity), 1);
+  assert.equal(
+    count((args) => args[0] === 'check-ignore'),
+    passes.length,
+  );
+  assert.equal(
+    count((args) => args[0] === 'worktree'),
+    passes.length + 2,
+  );
+  assert.equal(
+    count((args) => args.includes('--show-toplevel')),
+    passes.length + 3,
+  );
+});
+
+// Invariant: every refusal of the runtime guard keeps its code and message.
+test('runtime guard refusals keep their code and message', async (t) => {
+  const refused = async (fx, code, message) => {
+    await assert.rejects(fx.call('create', fx.input), refusal(code, message));
+    assert.equal(existsSync(buildRuns(fx)), false);
+  };
+  const mismatch = 'runtime root does not match repository';
+  const main = 'runtime state must belong to the usable main worktree';
+
+  const nested = fixture(t);
+  nested.input.runtimeStateRoot = path.join(nested.root, 'nested');
+  mkdirSync(nested.input.runtimeStateRoot);
+  await refused(nested, 'REPOSITORY_MISMATCH', mismatch);
+
+  const foreign = fixture(t);
+  foreign.input.repositoryIdentity = nested.repositoryIdentity;
+  await refused(foreign, 'REPOSITORY_MISMATCH', mismatch);
+
+  const bare = fixture(t);
+  git(bare.root, 'config', 'core.bare', 'true');
+  await refused(bare, 'REPOSITORY_MISMATCH', GIT_REFUSED);
+  bare.input.runtimeStateRoot = bare.repositoryIdentity;
+  await refused(bare, 'REPOSITORY_MISMATCH', GIT_REFUSED);
+
+  const none = fixture(t);
+  rmSync(none.repositoryIdentity, { recursive: true });
+  none.input.repositoryIdentity = nested.repositoryIdentity;
+  await refused(none, 'REPOSITORY_MISMATCH', GIT_REFUSED);
+
+  const linked = fixture(t);
+  git(linked.root, 'worktree', 'add', '-q', '-b', 'linked', linked.targetExecutionRoot + '-linked');
+  t.after(() => rmSync(linked.targetExecutionRoot + '-linked', { recursive: true, force: true }));
+  linked.input.runtimeStateRoot = linked.targetExecutionRoot + '-linked';
+  await refused(linked, 'UNSAFE_RUNTIME_ROOT', main);
+
+  // Tracked state wins over a missing ignore rule.
+  const tracked = fixture(t);
+  git(tracked.root, 'add', '-f', '.effective-flow/memory.json');
+  writeFileSync(path.join(tracked.root, '.gitignore'), '');
+  await refused(tracked, 'UNSAFE_RUNTIME_ROOT', 'runtime state is tracked');
+
+  for (const ignore of ['', ...FIXED_IGNORED.map((name) => `${name}\n`)]) {
+    const unignored = fixture(t);
+    writeFileSync(path.join(unignored.root, '.gitignore'), ignore);
+    await refused(unignored, 'REPOSITORY_MISMATCH', GIT_REFUSED);
+  }
+
+  const symlinked = fixture(t);
+  const moved = path.join(symlinked.root, 'moved');
+  renameSync(path.join(symlinked.root, '.effective-flow'), moved);
+  symlinkSync(moved, path.join(symlinked.root, '.effective-flow'));
+  await refused(symlinked, 'REPOSITORY_MISMATCH', GIT_REFUSED);
+});
+
+// Invariant: the runtime guard judges the bare flag of its combined answer.
+test('a combined answer that reports a bare repository is refused', async (t) => {
+  const answeredBare = fixture(t);
+  let fired = 0;
+  recordGuards(answeredBare, (args) => {
+    if (!isRuntimeIdentity(args)) return undefined;
+    fired += 1;
+    const stdout = `${answeredBare.root}\ntrue\n${answeredBare.repositoryIdentity}\n`;
+    return { status: 0, stdout, stderr: '' };
+  });
+  await assert.rejects(
+    answeredBare.call('create', answeredBare.input),
+    refusal('UNSAFE_RUNTIME_ROOT', 'runtime state must belong to the usable main worktree'),
+  );
+  assert.equal(fired, 1);
+});
+
+// Invariant: every refusal of the execution guard keeps its code and message.
+test('execution guard refusals keep their code and message', async (t) => {
+  const refused = async (change, code, message) => {
+    const fx = fixture(t);
+    await change(fx, fx.input.execution);
+    const calls = recordGuards(fx);
+    await assert.rejects(fx.call('create', fx.input), refusal(code, message));
+    assert.equal(existsSync(buildRuns(fx)), false);
+    assert.equal(calls.filter(isExecutionIdentity).length, 1, 'the execution guard refused');
+  };
+  const identity = 'execution checkout identity changed';
+  const registration = 'checkout registration does not match receipt';
+  await refused(
+    (fx, execution) => {
+      execution.branch = 'other';
+    },
+    'REPOSITORY_MISMATCH',
+    identity,
+  );
+  await refused(
+    (fx) => {
+      git(fx.root, 'checkout', '-q', '--orphan', 'unborn');
+      fx.input.execution.branch = 'unborn';
+    },
+    'REPOSITORY_MISMATCH',
+    GIT_REFUSED,
+  );
+  await refused(
+    (fx, execution) => {
+      const locked = `${fx.targetExecutionRoot}-locked`;
+      t.after(() => rmSync(locked, { recursive: true, force: true }));
+      git(fx.root, 'worktree', 'add', '-q', '-b', 'locked', locked);
+      git(fx.root, 'worktree', 'lock', locked);
+      Object.assign(execution, { executionRoot: locked, branch: 'locked' });
+      fx.input.allowedRoots = [fx.root, locked];
+    },
+    'REPOSITORY_MISMATCH',
+    registration,
+  );
+  await refused(
+    (fx, execution) => {
+      git(fx.root, 'checkout', '-q', '--detach');
+      Object.assign(execution, { branch: null, head: 'a'.repeat(40) });
+    },
+    'REPOSITORY_MISMATCH',
+    registration,
+  );
+  await refused(
+    (fx, execution) => {
+      execution.head = 'a'.repeat(40);
+    },
+    'CONTENT_DRIFT',
+    'checkout HEAD changed',
+  );
+});
+
+// Invariant: a foreign toplevel or repository in the combined answer is an identity change. The
+// configuration resolver refuses a foreign execution root first, so only the guard's answer differs.
+test('a combined answer that names another checkout is refused', async (t) => {
+  const foreign = fixture(t);
+  for (const lines of [
+    (fx, head) => [foreign.root, fx.repositoryIdentity, head],
+    (fx, head) => [fx.root, foreign.repositoryIdentity, head],
+  ]) {
+    const fx = fixture(t);
+    let fired = 0;
+    recordGuards(fx, (args) => {
+      if (!isExecutionIdentity(args)) return undefined;
+      fired += 1;
+      return {
+        status: 0,
+        stdout: `${lines(fx, fx.input.execution.head).join('\n')}\n`,
+        stderr: '',
+      };
+    });
+    await assert.rejects(
+      fx.call('create', fx.input),
+      refusal('REPOSITORY_MISMATCH', 'execution checkout identity changed'),
+    );
+    assert.equal(fired, 1);
+  }
+});
+
+// Invariant: a combined call that fails refuses at once, although the separate calls would pass.
+test('a failed combined guard call refuses without asking again', async (t) => {
+  for (const matches of [isRuntimeIdentity, isExecutionIdentity, isCombinedIgnore]) {
+    for (const result of [
+      { error: new Error('spawn failed'), status: 0, stdout: '' },
+      { status: null, stdout: '', timedOut: true },
+      { stdout: '' },
+      { status: 128, stdout: '', stderr: 'fatal: injected' },
+    ]) {
+      const fx = fixture(t);
+      let fired = 0;
+      const calls = recordGuards(fx, (args) =>
+        matches(args) && ++fired === 1 ? result : undefined,
+      );
+      await assert.rejects(
+        fx.call('create', fx.input),
+        refusal('REPOSITORY_MISMATCH', GIT_REFUSED),
+      );
+      assert.equal(fired, 1);
+      assert.ok(matches(calls.at(-1)), 'no Git call follows the failed one');
+      assert.equal(existsSync(buildRuns(fx)), false);
+    }
+    const fx = fixture(t);
+    const thrown = new Error('runner rejected');
+    const calls = recordGuards(fx, (args) => {
+      if (matches(args)) throw thrown;
+    });
+    await assert.rejects(fx.call('create', fx.input), (failure) => failure === thrown);
+    assert.ok(matches(calls.at(-1)));
+  }
+});
+
+// Invariant: exit 1 and a missing line refuse, and unattributable output of a successful call is
+// decided by the separate calls alone, in both directions.
+test('partial ignore answers refuse and unattributable guard output asks separately', async (t) => {
+  const target = '.effective-flow/build-runs/fixture-run/source.json';
+  for (const answer of [
+    () => ({ status: 1, stdout: '' }),
+    (probes) => ({ status: 0, stdout: `${probes.slice(0, -1).join('\n')}\n` }),
+  ]) {
+    const fx = fixture(t);
+    let fired = 0;
+    const calls = recordGuards(fx, (args) => {
+      if (!isCombinedIgnore(args) || args.at(-1) !== target) return undefined;
+      fired += 1;
+      return answer(args.slice(3));
+    });
+    await assert.rejects(fx.call('create', fx.input), refusal('REPOSITORY_MISMATCH', GIT_REFUSED));
+    assert.equal(fired, 1);
+    assert.equal(calls.at(-1).at(-1), target);
+    assert.deepEqual(readdirSync(path.join(buildRuns(fx), 'fixture-run')), []);
+  }
+
+  const separateIgnore = (args) => args[0] === 'check-ignore' && args.includes('-q');
+  for (const stdout of ['', 'other\n']) {
+    const passes = fixture(t);
+    let fired = 0;
+    const answer = (args) => {
+      if (!isRuntimeIdentity(args) && !isExecutionIdentity(args) && !isCombinedIgnore(args))
+        return undefined;
+      fired += 1;
+      return { status: 0, stdout, stderr: '' };
+    };
+    const calls = recordGuards(passes, answer);
+    await passes.call('create', passes.input);
+    assert.equal(fired, 13);
+    assert.deepEqual(
+      calls.filter((args) => separateIgnore(args) && args.at(-1) === target),
+      [['check-ignore', '--no-index', '-q', '--', target]],
+    );
+    assert.equal(calls.filter(separateIgnore).length, 6 * 2 + 5);
+
+    const unignored = fixture(t);
+    writeFileSync(path.join(unignored.root, '.gitignore'), `${FIXED_IGNORED[0]}\n`);
+    recordGuards(unignored, answer);
+    await assert.rejects(
+      unignored.call('create', unignored.input),
+      refusal('REPOSITORY_MISMATCH', GIT_REFUSED),
+    );
+    const mismatched = fixture(t);
+    mismatched.input.repositoryIdentity = passes.repositoryIdentity;
+    recordGuards(mismatched, answer);
+    await assert.rejects(
+      mismatched.call('create', mismatched.input),
+      refusal('REPOSITORY_MISMATCH', 'runtime root does not match repository'),
+    );
+  }
+});
+
+// Invariant: a target outside the state directory never reaches Git. Its refusal follows the
+// verdict on the fixed paths, so a missing ignore rule still wins. The public operations validate
+// the run identity, so the escape comes from an input that changes after its validation.
+test('an escaping mutation target is refused after the fixed ignore checks', async (t) => {
+  for (const [ignored, code, message] of [
+    [true, 'UNSAFE_PATH', 'runtime mutation escapes verified state directory'],
+    [false, 'REPOSITORY_MISMATCH', GIT_REFUSED],
+  ]) {
+    const fx = fixture(t);
+    let namespaceGuards = 0;
+    let escaped = false;
+    const calls = recordGuards(fx, (args) => {
+      if (!isCombinedIgnore(args)) return undefined;
+      if (escaped) return ignored ? undefined : { status: 1, stdout: '', stderr: '' };
+      // The second pass guards the namespace; the next one guards the run directory.
+      if (++namespaceGuards === 2) escaped = true;
+      return undefined;
+    });
+    Object.defineProperty(fx.input, 'runId', {
+      enumerable: true,
+      get: () => (escaped ? '../../outside' : 'fixture-run'),
+    });
+    await assert.rejects(fx.call('create', fx.input), refusal(code, message));
+    assert.equal(escaped, true);
+    assert.deepEqual(calls.at(-1), ['check-ignore', '--no-index', '--', ...FIXED_IGNORED]);
+    assert.equal(existsSync(path.join(fx.root, 'outside')), false);
+  }
+});
+
+// Invariant: no verdict is reused: ignore rules removed after the first write of an operation
+// refuse its next write.
+test('ignore rules changed between two mutations refuse the second one', async (t) => {
+  const fx = fixture(t);
+  let changed = 0;
+  recordGuards(fx, (args) => {
+    if (!isRuntimeIdentity(args) || changed !== 0) return undefined;
+    if (!existsSync(path.join(buildRuns(fx), 'fixture-run', 'source.json'))) return undefined;
+    changed += 1;
+    writeFileSync(path.join(fx.root, '.gitignore'), '');
+    return undefined;
+  });
+  await assert.rejects(fx.call('create', fx.input), refusal('REPOSITORY_MISMATCH', GIT_REFUSED));
+  assert.equal(changed, 1);
+  assert.deepEqual(readdirSync(path.join(buildRuns(fx), 'fixture-run')), ['source.json']);
 });

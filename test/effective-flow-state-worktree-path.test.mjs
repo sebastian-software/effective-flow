@@ -33,6 +33,7 @@ import {
   publishMain,
   repository,
 } from './support/worktree-fixtures.mjs';
+import { SKIP_UNLESS_WRITE_DENIED } from './support/permission-probe.mjs';
 
 const VARIABLE = 'EFFECTIVE_FLOW_WORKTREE_BASE_DIR';
 
@@ -338,12 +339,24 @@ test('path-prepare: file base, existing leaf and foreign owner', async (t) => {
   symlinkSync(machineBase(t), join(linked, basename(root), SESSION));
   expectError(await call('worktree path-prepare', input, withBase(linked)), 'WORKTREE_PATH_EXISTS');
 
+  // Root-owned nodes are trusted, so the base itself reports an owner that is neither root nor the
+  // current user; the real ownership would be trusted in a run as root.
   const foreign = machineBase(t);
+  const foreignOwned = {
+    ...fsPromises,
+    lstat: async (target, ...rest) => {
+      const info = await fsPromises.lstat(target, ...rest);
+      if (target === foreign) info.uid = process.getuid() + 1;
+      return info;
+    },
+  };
   const refused = expectError(
-    await call('worktree path-prepare', input, withBase(foreign, { uid: process.getuid() + 1 })),
+    await call('worktree path-prepare', input, withBase(foreign, { fs: foreignOwned })),
     'WORKTREE_PATH_UNTRUSTED',
   );
+  assert.equal(refused.path, foreign);
   assert.equal(refused.reason, 'foreign-owner');
+  assert.deepEqual(readdirSync(foreign), []);
 });
 
 // Invariant: with `umask 002` the segments the helper creates itself stay private (mode 0700) and
@@ -509,7 +522,7 @@ test('path-prepare: a denied write below existing parents is named', async (t) =
 // reports as denied is WORKTREE_SANDBOX_DENIED too, not a bare WRITE_FAILED.
 test(
   'path-prepare: a denied runtime-state parent creation is named',
-  { skip: process.getuid?.() === 0 ? 'root ignores directory permissions' : false },
+  { skip: SKIP_UNLESS_WRITE_DENIED },
   async (t) => {
     const root = repository(t);
     const input = { cwd: root, purpose: 'delivery', sessionId: SESSION };

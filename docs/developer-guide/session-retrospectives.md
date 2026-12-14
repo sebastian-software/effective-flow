@@ -109,6 +109,30 @@ Claude JSONL export, owns the call shape, admission and output.
   reads its own working directory, so it runs correctly from a worktree; a request without
   `project` or `checkout` is rejected. The result echoes a caller-supplied project only, otherwise
   the scope label `checkout`.
+- **Admission records (optional):** `admissionFile` is `null` (the record command failed:
+  `admission-not-recorded`) or a literal absolute path without `..`; any other value is
+  `INVALID_INPUT`, and so is the key on a `claude-file` export. `claude-current` and
+  `claude-session` accept it. A symlink, a missing or non-regular file, a name not ending in
+  `.jsonl`, or malformed or over-cap content yields `admission-invalid` and the file is ignored
+  whole, never a request error. Skipping blank lines, the file holds a first line
+  `{"coveredFrom":<ISO>}`, then one `{requestedAt, admittedAt|null, endedAt}` line per
+  execution-environment run of that checkout, `admittedAt` null for a capacity refusal. The host
+  writes it with one bounded record command, named only by the current run's trusted host
+  instructions, that `retro` runs once before the helper with a fresh output path it names itself (an unsafe
+  checkout or path runs no record command; an unsafe path passes `null`); `retro` removes only a
+  file it passed to the command, and the helper never reads anything else from it. Matching
+  uses a two-second slack:
+  - A foreground run belongs to a shell call when its whole `[requestedAt, endedAt]` lies within
+    `[call start − 2 s, call end + 2 s]`, and a background run to the launch whose call start lies
+    within 2 s of its `requestedAt`. A record fitting several candidates goes to the single
+    foreground call whose tool result lies within 2 s of the run's `endedAt` (a background launch
+    never meets that); otherwise it stays unmatched.
+  - A foreground call's latest-ending run must end within 2 s of its tool result, otherwise all of
+    that call's records stay unmatched. Its matched records must form one sequential chain, kept
+    from the latest backwards; a record conflicting with that chain stays unmatched.
+
+  Without the key, the helper emits no admission codes and its output is unchanged.
+
 - **Request continuity:** Claude Code writes one content block per entry and starts tools while a
   response still streams, so entries of one response (same opaque message id) continue its
   request even after an earlier tool result; pending tool calls survive. Request starts are
@@ -117,10 +141,12 @@ Claude JSONL export, owns the call shape, admission and output.
   command's numeric timeout. It classifies a command in memory into a fixed class (for example
   `pnpm test`, `node --test`, `build`, `other-shell`) and returns only that class: no message text,
   thinking, tool input or output, command text, `cwd`, branch or task text. It writes nothing and
-  starts no process.
+  starts no process; the only file it reads beyond the session is the admission records file.
 - **Rows:** one `main` row and one row per subagent. Each splits its wall span into disjoint
-  segments by precedence: `shell`, `otherTool`, `model`, `awaitingAsync`, `awaitingUser`,
-  `awaitingAgent`, `gap`.
+  segments by precedence: `shell`, `otherTool`, `model`, `awaitingAdmission`, `awaitingAsync`,
+  `awaitingUser`, `awaitingAgent`, `gap`.
+  `awaitingAdmission` is a matched run's wait for execution-environment capacity, split out of its
+  shell call or, for a background run, out of `awaitingAsync` time only, and counts as active time.
   `awaitingAsync` covers waits for a background command or agent until its task notification
   (`origin.kind` `task-notification` or `turnOrigin` `task_notification`). A pending
   `AskUserQuestion` or `ExitPlanMode` counts as `awaitingUser` and stays out of `topCalls` and the
@@ -132,16 +158,19 @@ Claude JSONL export, owns the call shape, admission and output.
   time excludes `awaitingUser` and `awaitingAgent`; tool and model shares are taken over active
   time. The contract owner is `src/shared/retro-session-timing.md`.
 - **Calls and limits:** `toolCalls` and `topCalls` carry counts and durations per tool and command
-  class. A shell call ending within five seconds on either side of its effective timeout is marked `atLimit`; a
+  class, plus `admissionSeconds` per class. A shell call ending within five seconds on either side of its effective timeout is marked `atLimit`; a
   background shell call (`run_in_background`) never is.
 - **Coverage and failures:** per-row coverage codes (estimated model time, open-at-read-time,
   unpaired tool use, malformed lines, compaction, unobserved background runs, possible approval
-  waits) are reported in plain words. An `ok: false` result or a row error makes timing
+  waits, matched capacity refusals, rows starting before the records' `coveredFrom`) are reported
+  in plain words; the result's own coverage adds `admission-not-recorded`, `admission-invalid` and
+  `admission-unmatched` (sessions sharing a checkout share its records, and runs from worktrees
+  outside it are missing). An `ok: false` result or a row error makes timing
   unavailable for the source or the row; no number is estimated.
 - **Scope:** Claude Code sessions only. Codex sessions and T3 delegate children report timing
   unavailable until a follow-up adds them.
 
-The helper is the only script a `retro` run may execute and, as the timing fragment states, the only
+The helper is the only script a `retro` run may execute (the host's one admission record command aside) and, as the timing fragment states, the only
 exemption from the native-source ban on private on-disk logs; it admits timing numbers, never content.
 Elapsed time alone yields no recommendation.
 

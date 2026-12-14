@@ -3,7 +3,9 @@
 // admitted session file, plus that session's own subagent files, and returns numbers, tool names
 // and fixed command classes only. Message text, thinking, tool inputs and outputs, `cwd`, branch
 // and task text never leave this module; a Bash command string is classified in memory and
-// discarded. It writes nothing and starts no process.
+// discarded. An optional admission records file, written by the execution environment's host
+// command, contributes only three timestamps per run plus its header's coverage start; they split
+// capacity waiting out of shell and background-wait time. It writes nothing and starts no process.
 import { constants } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import os from 'node:os';
@@ -19,6 +21,11 @@ export const TOP_CALLS = 10;
 // Claude Code Bash limits: the default when a call names no `timeout`, and the largest allowed.
 export const SHELL_LIMITS_MS = Object.freeze({ default: 120_000, max: 600_000 });
 export const MAX_SUBAGENT_FILES = 256;
+// The admission records file: its caps, independent of the stdin bound, and the slack that absorbs
+// timestamp precision and process-start latency when a record is matched to a Bash call.
+export const MAX_ADMISSION_BYTES = 8 * 1024 * 1024;
+export const MAX_ADMISSION_LINES = 50_000;
+export const ADMISSION_SLACK_S = 2;
 export const SESSION_TIMING_ERROR_CODES = Object.freeze([
   'INVALID_INPUT',
   'UNSAFE_PATH',
@@ -33,6 +40,7 @@ export const SEGMENT_CATEGORIES = Object.freeze([
   'shell',
   'otherTool',
   'model',
+  'awaitingAdmission',
   'awaitingAsync',
   'awaitingUser',
   'awaitingAgent',
@@ -103,17 +111,39 @@ function literalPath(value, field) {
   return value;
 }
 
+// `admissionFile`: absent (undefined), `null` when no records were obtained, or a literal absolute
+// path. Every malformed value is a request error, never a path error, with its own message.
+function admissionFileValue(input) {
+  if (!Object.hasOwn(input, 'admissionFile')) return undefined;
+  const value = input.admissionFile;
+  if (value === null) return null;
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > MAX_PATH_CHARS ||
+    value.includes('\0') ||
+    value.split(/[\\/]/).includes('..') ||
+    !path.isAbsolute(value)
+  )
+    fail('INVALID_INPUT', 'admissionFile must be null or a literal absolute path');
+  return value;
+}
+
 export function validateRequest(input) {
-  if (!onlyKeys(input, ['session', 'includeSubagents']))
-    fail('INVALID_INPUT', 'The request supports only session and includeSubagents');
+  if (!onlyKeys(input, ['session', 'includeSubagents', 'admissionFile']))
+    fail('INVALID_INPUT', 'The request supports only session, includeSubagents and admissionFile');
   const session = input.session;
   if (!object(session) || !Object.hasOwn(SESSION_KEYS, session.kind))
     fail('INVALID_INPUT', 'session.kind must be claude-current, claude-session or claude-file');
   if (!onlyKeys(session, SESSION_KEYS[session.kind]))
     fail('INVALID_INPUT', 'session holds a field its kind does not support');
+  const admissionFile = admissionFileValue(input);
   if (session.kind === 'claude-file') {
     if (Object.hasOwn(input, 'includeSubagents'))
       fail('INVALID_INPUT', 'includeSubagents applies only to a Claude session kind');
+    // An export has no trusted checkout, so no records file can be scoped to it.
+    if (admissionFile !== undefined)
+      fail('INVALID_INPUT', 'admissionFile applies only to a Claude session kind');
     const file = literalPath(session.path, 'session.path');
     if (path.extname(file) !== '.jsonl')
       fail('UNSAFE_PATH', 'session.path must name a .jsonl file');
@@ -140,6 +170,7 @@ export function validateRequest(input) {
     project,
     checkout,
     includeSubagents: input.includeSubagents ?? true,
+    admissionFile,
   };
 }
 
@@ -650,6 +681,8 @@ function createTimeline(identity, adoptIdentity) {
       unpairedToolUse: 0,
       compaction: 0,
       backgroundRuns: 0,
+      admissionRefused: 0,
+      admissionNotCovered: false,
     },
   };
 
@@ -676,7 +709,10 @@ function createTimeline(identity, adoptIdentity) {
   };
 
   const push = (category, start, end) => {
-    if (end > start) state.intervals.push({ category, start, end });
+    if (!(end > start)) return null;
+    const interval = { category, start, end };
+    state.intervals.push(interval);
+    return interval;
   };
 
   // A request's model time runs from its start to its last assistant entry; one that never got
@@ -794,13 +830,20 @@ function createTimeline(identity, adoptIdentity) {
       if (!call) continue;
       state.pending.delete(block.tool_use_id);
       const category = call.shell ? 'shell' : call.userWait ? 'awaitingUser' : 'otherTool';
-      push(category, call.start, ms);
+      const interval = push(category, call.start, ms);
       const durationMs = Math.max(0, ms - call.start);
       if (call.background) state.notes.backgroundRuns += 1;
       state.calls.push({
         tool: call.tool,
         commandClass: call.commandClass,
         userWait: call.userWait,
+        // Kept for admission matching only; never returned.
+        shell: call.shell,
+        background: call.background,
+        start: call.start,
+        end: ms,
+        interval,
+        admissionMs: 0,
         durationMs,
         // Within the tolerance on either side of the effective limit, never far past it.
         atLimit:
@@ -873,15 +916,20 @@ function createTimeline(identity, adoptIdentity) {
   return { onLine, finish, state };
 }
 
+// `asyncAdmission` is a background run's admission wait, cut out of `awaitingAsync` time only: it
+// takes that category's place and is reported as `awaitingAdmission`.
 const PRECEDENCE = [
   'shell',
   'otherTool',
   'model',
+  'awaitingAdmission',
+  'asyncAdmission',
   'awaitingAsync',
   'awaitingUser',
   'awaitingAgent',
   'open',
 ];
+const REPORTED_CATEGORY = Object.freeze({ asyncAdmission: 'awaitingAdmission' });
 
 // Splits the wall span into disjoint segments by precedence; open intervals count as gap.
 export function segmentIntervals(intervals, first, last) {
@@ -906,7 +954,7 @@ export function segmentIntervals(intervals, first, last) {
     else if (top === 'open') {
       segments.gap += span;
       openMs += span;
-    } else segments[top] += span;
+    } else segments[REPORTED_CATEGORY[top] ?? top] += span;
     previous = until;
   };
   for (let index = 0; index < points.length;) {
@@ -939,13 +987,21 @@ function summarize(label, state) {
   const wallMs = state.first === null ? 0 : state.last - state.first;
   const activeMs = wallMs - segments.awaitingUser - segments.awaitingAgent;
   const busy = Object.fromEntries(
-    ['model', 'shell', 'otherTool', 'awaitingAsync', 'awaitingUser', 'awaitingAgent'].map(
-      (category) => [category, 0],
-    ),
+    [
+      'model',
+      'shell',
+      'otherTool',
+      'awaitingAdmission',
+      'awaitingAsync',
+      'awaitingUser',
+      'awaitingAgent',
+    ].map((category) => [category, 0]),
   );
+  // A foreground call's shell interval holds its run time only once admission is split out, so
+  // no second counts twice.
   for (const interval of state.intervals) {
-    if (Object.hasOwn(busy, interval.category))
-      busy[interval.category] += interval.end - interval.start;
+    const category = REPORTED_CATEGORY[interval.category] ?? interval.category;
+    if (Object.hasOwn(busy, category)) busy[category] += interval.end - interval.start;
   }
   const groups = new Map();
   for (const call of state.calls) {
@@ -956,10 +1012,12 @@ function summarize(label, state) {
       count: 0,
       totalMs: 0,
       maxMs: 0,
+      admissionMs: 0,
       atLimitCount: 0,
     };
     group.count += 1;
     group.totalMs += call.durationMs;
+    group.admissionMs += call.admissionMs;
     group.maxMs = Math.max(group.maxMs, call.durationMs);
     if (call.atLimit) group.atLimitCount += 1;
     groups.set(key, group);
@@ -985,6 +1043,8 @@ function summarize(label, state) {
   note('model-time-estimated', estimated);
   note('background-run-not-observed', state.notes.backgroundRuns);
   note('approval-waits-possible', toolCalls.length);
+  note('admission-refused', state.notes.admissionRefused);
+  if (state.notes.admissionNotCovered) coverage.push({ code: 'admission-not-covered' });
   return {
     label,
     sessionId: state.sessionId,
@@ -997,7 +1057,10 @@ function summarize(label, state) {
       Object.entries(segments).map(([category, ms]) => [category, seconds(ms)]),
     ),
     busy: Object.fromEntries(Object.entries(busy).map(([category, ms]) => [category, seconds(ms)])),
-    toolShare: ratio(segments.shell + segments.otherTool + segments.awaitingAsync, activeMs),
+    toolShare: ratio(
+      segments.shell + segments.otherTool + segments.awaitingAdmission + segments.awaitingAsync,
+      activeMs,
+    ),
     modelShare: ratio(segments.model, activeMs),
     requests: {
       count: markerFile ? state.requests.markers : state.requests.inferred,
@@ -1007,10 +1070,11 @@ function summarize(label, state) {
     },
     toolCalls: [...groups.values()]
       .sort((a, b) => b.totalMs - a.totalMs || (a.tool < b.tool ? -1 : 1))
-      .map(({ totalMs, maxMs, ...group }) => ({
+      .map(({ totalMs, maxMs, admissionMs, ...group }) => ({
         ...group,
         totalSeconds: seconds(totalMs),
         maxSeconds: seconds(maxMs),
+        admissionSeconds: seconds(admissionMs),
       })),
     topCalls: toolCalls
       .sort((a, b) => b.durationMs - a.durationMs)
@@ -1023,6 +1087,216 @@ function summarize(label, state) {
       })),
     coverage,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Admission records: an optional JSON Lines file whose first line is `{"coveredFrom": <ISO>}` and
+// whose every later line is `{"requestedAt", "admittedAt", "endedAt"}` (`admittedAt` null for a
+// capacity refusal). Only these timestamps are read; the file is used whole or not at all.
+
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const ADMISSION_RECORD_KEYS = Object.freeze(['admittedAt', 'endedAt', 'requestedAt']);
+
+function isoMs(value) {
+  return typeof value === 'string' && ISO_TIMESTAMP_RE.test(value) ? timestampMs(value) : null;
+}
+
+// One parsed line, or null when it breaks the record form.
+function admissionLine(line, header) {
+  let value;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!object(value)) return null;
+  const keys = Object.keys(value).sort();
+  if (header)
+    return keys.length === 1 && keys[0] === 'coveredFrom' ? isoMs(value.coveredFrom) : null;
+  if (keys.join() !== ADMISSION_RECORD_KEYS.join()) return null;
+  const requested = isoMs(value.requestedAt);
+  const ended = isoMs(value.endedAt);
+  const admitted = value.admittedAt === null ? null : isoMs(value.admittedAt);
+  if (requested === null || ended === null || requested > ended) return null;
+  if (value.admittedAt !== null && (admitted === null || admitted < requested || admitted > ended))
+    return null;
+  return { requested, admitted, ended };
+}
+
+// Reads the records file: `not-recorded` for null, `invalid` for any unreadable, unsafe, over-cap
+// or malformed file, else the header's coverage start and every record. Whitespace-only lines are
+// skipped like the session reader's blank lines, but still count against the line cap.
+async function readAdmission(file, deps) {
+  if (file === null) return { status: 'not-recorded' };
+  const maxLines = deps.maxAdmissionLines ?? MAX_ADMISSION_LINES;
+  let lines = 0;
+  let valid = true;
+  let coveredFrom = null;
+  const records = [];
+  try {
+    const stat = await lstatOrNull(fsDeps(deps), file);
+    if (stat === null || stat.isSymbolicLink() || !stat.isFile()) return { status: 'invalid' };
+    await readLines(file, deps.maxAdmissionBytes ?? MAX_ADMISSION_BYTES, deps, (line) => {
+      lines += 1;
+      if (!valid) return;
+      if (lines > maxLines) {
+        valid = false;
+        return;
+      }
+      if (line.trim() === '') return;
+      const header = coveredFrom === null;
+      const parsed = admissionLine(line, header);
+      if (parsed === null) valid = false;
+      else if (header) coveredFrom = parsed;
+      else records.push(parsed);
+    });
+  } catch (error) {
+    if (error instanceof SessionTimingError) return { status: 'invalid' };
+    throw error;
+  }
+  if (!valid || coveredFrom === null) return { status: 'invalid' };
+  return { status: 'valid', coveredFrom, records };
+}
+
+// Sorted, merged union of [start, end] pairs, clipped to [from, to].
+function unionWithin(pairs, from, to) {
+  const clipped = pairs
+    .map(([start, end]) => [Math.max(start, from), Math.min(end, to)])
+    .filter(([start, end]) => end > start)
+    .sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [start, end] of clipped) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+// Splits one interval by a sorted, merged union: the covered parts and the remaining parts.
+function splitInterval(start, end, union) {
+  const covered = unionWithin(union, start, end);
+  const rest = [];
+  let cursor = start;
+  for (const [from, to] of covered) {
+    if (from > cursor) rest.push([cursor, from]);
+    cursor = to;
+  }
+  if (end > cursor) rest.push([cursor, end]);
+  return { covered, rest };
+}
+
+const spanMs = (pairs) => pairs.reduce((total, [start, end]) => total + end - start, 0);
+const waitOf = (record) => [record.requested, record.admitted ?? record.ended];
+
+// A foreground call's wait is carved out of its own shell interval.
+function applyForeground(state, call, chain) {
+  const union = unionWithin(chain.map(waitOf), call.start, call.end);
+  if (union.length === 0 || call.interval === null) return;
+  const { covered, rest } = splitInterval(call.interval.start, call.interval.end, union);
+  call.interval.end = call.interval.start;
+  for (const [start, end] of rest) state.intervals.push({ category: 'shell', start, end });
+  for (const [start, end] of covered)
+    state.intervals.push({ category: 'awaitingAdmission', start, end });
+  call.admissionMs += spanMs(covered);
+}
+
+// A state's background runs reclassify only time the row already books as `awaitingAsync`. Each
+// call's own wait is measured against the original async spans, so overlapping calls each report
+// their full wait; the union of all their waits is then reclassified once for the row totals.
+function applyBackground(state, entries) {
+  const original = state.intervals
+    .filter((item) => item.category === 'awaitingAsync')
+    .map(({ start, end }) => ({ start, end }));
+  for (const { call, records } of entries) {
+    const own = unionWithin(records.map(waitOf), -Infinity, Infinity);
+    for (const { start, end } of original)
+      call.admissionMs += spanMs(splitInterval(start, end, own).covered);
+  }
+  const union = unionWithin(
+    entries.flatMap(({ records }) => records.map(waitOf)),
+    -Infinity,
+    Infinity,
+  );
+  for (const interval of state.intervals.filter((item) => item.category === 'awaitingAsync')) {
+    const { covered, rest } = splitInterval(interval.start, interval.end, union);
+    if (covered.length === 0) continue;
+    interval.end = interval.start;
+    for (const [start, end] of rest)
+      state.intervals.push({ category: 'awaitingAsync', start, end });
+    for (const [start, end] of covered)
+      state.intervals.push({ category: 'asyncAdmission', start, end });
+  }
+}
+
+// Matches every record to at most one Bash call across the measured rows and splits the matched
+// waits out. Returns the request-level coverage entries.
+function attributeAdmission(states, admission) {
+  if (admission.status === 'not-recorded') return [{ code: 'admission-not-recorded' }];
+  if (admission.status === 'invalid') return [{ code: 'admission-invalid' }];
+  const slack = ADMISSION_SLACK_S * 1000;
+  const foreground = [];
+  const background = [];
+  for (const state of states) {
+    if (state.first !== null && state.first < admission.coveredFrom)
+      state.notes.admissionNotCovered = true;
+    for (const call of state.calls) {
+      if (call.shell)
+        (call.background ? background : foreground).push({ state, call, records: [] });
+    }
+  }
+  let unmatched = 0;
+  for (const record of admission.records) {
+    // A record outside every row's span belongs to another session or time and is ignored.
+    const inSpan = states.some(
+      (state) =>
+        state.first !== null &&
+        record.requested <= state.last + slack &&
+        record.ended >= state.first - slack,
+    );
+    if (!inSpan) continue;
+    const spans = foreground.filter(
+      ({ call }) => record.requested >= call.start - slack && record.ended <= call.end + slack,
+    );
+    const launches = background.filter(
+      ({ call }) => Math.abs(record.requested - call.start) <= slack,
+    );
+    // Among several candidates, a foreground call whose result lies within the slack of the run's
+    // end wins; a background launch returns at once and cannot meet that test.
+    const near = spans.filter(({ call }) => Math.abs(call.end - record.ended) <= slack);
+    let target = null;
+    if (spans.length === 1 && launches.length === 0) target = spans[0];
+    else if (near.length === 1) target = near[0];
+    else if (spans.length === 0 && launches.length === 1) target = launches[0];
+    if (target) target.records.push(record);
+    else unmatched += 1;
+  }
+  for (const { state, call, records } of foreground) {
+    if (records.length === 0) continue;
+    // The call's latest run must end at its result; otherwise none of its records is its own.
+    const ordered = [...records].sort((a, b) => b.ended - a.ended);
+    if (ordered[0].ended < call.end - slack) {
+      unmatched += records.length;
+      continue;
+    }
+    // One sequential chain, kept from the latest-ending record backwards.
+    const chain = [];
+    for (const record of ordered) {
+      if (chain.length === 0 || record.ended <= chain.at(-1).requested + slack) chain.push(record);
+      else unmatched += 1;
+    }
+    state.notes.admissionRefused += chain.filter((record) => record.admitted === null).length;
+    applyForeground(state, call, chain);
+  }
+  const byState = new Map();
+  for (const { state, call, records } of background) {
+    if (records.length === 0) continue;
+    state.notes.admissionRefused += records.filter((record) => record.admitted === null).length;
+    byState.set(state, [...(byState.get(state) ?? []), { call, records }]);
+  }
+  for (const [state, entries] of byState) applyBackground(state, entries);
+  return unmatched > 0 ? [{ code: 'admission-unmatched', count: unmatched }] : [];
 }
 
 async function measureFile(file, identity, deps, adoptIdentity = false) {
@@ -1056,7 +1330,9 @@ async function measureClaudeSession(request, deps) {
   const sessionId = request.kind === 'claude-current' ? currentSessionId(deps) : request.sessionId;
   const { file, projectDir } = await resolveClaudeSession(request, sessionId, deps);
   const main = await measureFile(file, { sessionId, agentId: null }, deps);
-  const rows = [summarize('main', main)];
+  // Each entry is a measured state or a finished error row; rows are summarized only after the
+  // admission records, which span rows, are attributed.
+  const measured = [{ label: 'main', state: main }];
   const coverage = [];
   if (request.includeSubagents) {
     const { files, truncated } = await listSubagentFiles(projectDir, sessionId, deps);
@@ -1067,14 +1343,21 @@ async function measureClaudeSession(request, deps) {
         if (!(await plainEntry(fsDeps(deps), subagentFile, 'file')))
           fail('NOT_FOUND', 'The subagent file disappeared');
         const state = await measureFile(subagentFile, { sessionId, agentId }, deps);
-        rows.push(summarize(label, state));
+        measured.push({ label, state });
       } catch (error) {
         if (!(error instanceof SessionTimingError)) throw error;
         // One bad subagent file never fails the request; no partial number is guessed.
-        rows.push({ label, sessionId, agentId, error: { code: error.code } });
+        measured.push({ row: { label, sessionId, agentId, error: { code: error.code } } });
       }
     }
   }
+  // Without the key no admission code appears; the file is read only after the transcripts.
+  if (request.admissionFile !== undefined) {
+    const admission = await readAdmission(request.admissionFile, deps);
+    const states = measured.filter((entry) => entry.state).map((entry) => entry.state);
+    coverage.push(...attributeAdmission(states, admission));
+  }
+  const rows = measured.map((entry) => entry.row ?? summarize(entry.label, entry.state));
   return {
     // Only a caller-supplied project is echoed; a checkout scope stays a label.
     session:

@@ -166,6 +166,7 @@ test('the CLI is thin and maps every failure to one non-echoing envelope and std
 // `unlink` and `rmdir` alone, never by a recursive `rm`.
 test('mutations route through the Git/runtime guard and deletion remains generation-scoped', () => {
   assert.match(core, /gitCall\(deps\.runner, root, \['ls-files', '--', '\.effective-flow\/'\]\)/);
+  assert.match(core, /\['check-ignore', '--no-index', '--', \.\.\.probes\]/);
   assert.match(core, /\['check-ignore', '--no-index', '-q', '--', target\]/);
   assert.match(core, /runtimeMigration\?\.directory\?\.version !== 1/);
   assert.match(core, /await repositoryGuard\(context\.input, deps, \{ mutation: true \}\);/);

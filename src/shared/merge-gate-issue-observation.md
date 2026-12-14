@@ -39,7 +39,12 @@ recorded outcome and reported guidance, never in a stop.
    literally: no shell variable, no pipe, no trailing command, no compound command, and every `'`
    inside the JSON, untrusted text included, spelled as `'\''`. For an external issue use one
    connection-native monitor with the same bound, or exactly one 30-second wait and one fresh read.
-   Never model-poll. Record each issue as terminal, open, timed out, or unobservable.
+   Never model-poll. Record each issue as terminal, open, timed out, unobservable, or **not an issue
+   (pull request)**. A forge item is `not an issue (pull request)` only when its `issue-state-wait`
+   call failed with `error.code` `INVALID_PAYLOAD` **and** `error.details.reason` exactly
+   `pull-request`; every other failed call, and every result that cannot be parsed, is
+   `unobservable`. External issues never take this outcome. It gets no assessment, closure guidance,
+   lifecycle write or container update below.
 
    **A terminal outcome additionally records _how_ the issue became terminal, because terminal is
    not the same as done.** Steps 5 and 6 are the writes that record delivery — they strip the
@@ -91,7 +96,7 @@ recorded outcome and reported guidance, never in a stop.
 3. **Assess completion, without asking.** This assessment is not gated: it runs without asking, for
    every issue whose step-2 outcome is `open` or `timed out`. It does not run for a terminal outcome
    in any of its three forms, where nothing is left to do, nor for an `unobservable` one, where there
-   is no state to reason from. Its inputs, per issue, are one fresh read of the issue itself for its body and its
+   is no state to reason from, nor for `not an issue (pull request)`. Its inputs, per issue, are one fresh read of the issue itself for its body and its
    classifications and one read of that issue's **direct children**, wherever the resolved target
    supports a native sub-issue relation at all. Split the two targets the way steps 1, 2, 4 and 6 do:
    a forge issue uses the `issue-read` and `issue-sub-issues-read` helper operations, an external
@@ -425,7 +430,8 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    the legacy `firmo-` prefix and has no legacy spelling, so there is no second variant to remove here. Keep the marker
    for every other outcome, `terminal (cancelled)` included: the marker states that an Effective Flow
    run is implementing this issue, and a withdrawal this run neither caused nor assessed is exactly
-   the state an operator should still be able to see. Never
+   the state an operator should still be able to see. A `not an issue (pull request)` item gets no
+   label write at all. Never
    force-close an issue and never write a fallback classification to a different target. An
    operator-confirmed transition after a `complete` assessment verdict is not a forced close and is
    the one authorized path.
@@ -439,14 +445,15 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    observation by normalized issue identity, report the diagnostic, and never substitute marker
    matching for the receipted child number. For an external `native` container, use only the connection's previously proven
    completion operation. A `checklist` update uses a fresh container body and exact hash-guarded
-   patch. An open, timed-out, unobservable, `terminal (cancelled)`, or
+   patch. An open, timed-out, unobservable, `not an issue (pull request)`, `terminal (cancelled)`, or
    `terminal (reconciliation unavailable)` issue leaves its container
    entry open — ticking a cancelled child's row is the false delivery record the split exists to
    prevent, and ticking one whose done state never resolved would file the same record on a guess.
    A missing or
    parent-mismatched child likewise leaves its container unchanged. Mixed or invalid mechanisms
    perform no write.
-7. For every result that is not `terminal (done)` derive the exact closure guidance in the contract's
+7. For every result that is neither `terminal (done)` nor `not an issue (pull request)`, which
+   gets none, derive the exact closure guidance in the contract's
    evidence order:
    non-closing `refs`, observed open sub-items/checklist entries, a needs-planning classification in
    either spelling on the forge, still-started external state, or otherwise only the terminal tracker
@@ -486,12 +493,13 @@ After a confirmed merge, Phase 6 step 2 of `{{SKILL:merge-gate}}` reports these 
 summary, directly after the lifecycle receipt result, for the linked issues this phase observed:
 
 - one row per linked issue with its
-  observed terminal-done/terminal-cancelled/terminal-reconciliation-unavailable/open/timed-out/unobservable
-  state — a cancelled terminal issue naming the stated state reason, or the external state, that
+  observed terminal-done/terminal-cancelled/terminal-reconciliation-unavailable/open/timed-out/unobservable/not-an-issue
+  state — a not-an-issue item reported as "pull request, not an issue" with the requested reference,
+  never counted toward the `next-steps` row's open-or-unobservable condition; a cancelled terminal issue naming the stated state reason, or the external state, that
   established it, and a reconciliation-unavailable one naming the missing capability or
   configuration value that left `tracker.externalDoneState` unresolved. An already-terminal
   external issue whose done state cannot be resolved is neither done nor withdrawn, so the other
-  five outcomes have no row for it and a report forced to pick one of them would file it as
+  outcomes have no row for it and a report forced to pick one of them would file it as
   something it is not — the
   evidence-based closure action, whether
   the forge in-progress label was removed, and the optional container result — checklist or
@@ -507,8 +515,9 @@ summary, directly after the lifecycle receipt result, for the linked issues this
   that produced it: per criterion its ordinal within the criteria section and the source of its
   covering evidence — the merged pull request's title, its body, or an archived plan named by the
   path and section heading of the helper's record. Step 3 assesses only an `open` or
-  `timed out` issue, so a `terminal` or `unobservable` one carries no verdict at all: report why
-  it was not assessed instead of a verdict. An `undetermined` verdict reached because the issue
+  `timed out` issue, so a `terminal`, `unobservable` or `not an issue (pull request)` one carries no
+  verdict at all: report why it was not assessed instead of a verdict, for the last because it is
+  a pull request. An `undetermined` verdict reached because the issue
   states no criteria carries no locators either, and says so, with any judgment reason; a `judged`
   verdict carries its label and its requirement ordinals with their calls and file paths, and a
   fallback item its source. Report the locators and never the criterion text or any
@@ -547,7 +556,7 @@ summary, directly after the lifecycle receipt result, for the linked issues this
   or the issue carries no canonical comment at all; or that the open points are **unobserved**,
   because the comment read failed or was unsupported. An unobserved record and a recorded absence
   are different facts and are never reported as one. Step 3 assesses only an `open` or `timed out` issue, so a
-  `terminal` or `unobservable` one carries no such item at all: report why it was not assessed,
+  `terminal`, `unobservable` or `not an issue (pull request)` one carries no such item at all: report why it was not assessed,
   exactly as the verdict item above does. This is the **one** item of this summary that quotes
   issue text, under the exception step 3 states and for the reason step 3 gives — these open
   points are report-only, so nothing the quoted text says can move a verdict, an offer, or a

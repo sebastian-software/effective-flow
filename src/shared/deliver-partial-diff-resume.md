@@ -14,9 +14,18 @@ the partial-diff recovery contract of `worktree-lifecycle`.
    never resumable here. It is a release candidate when it is `releasable` through the `clean` or
    `gone` route; otherwise report only its record ID and `source.root`, the checkout where
    `{{SKILL:deliver}}` can resume or release it. A record without a ledger is a candidate for
-   release only, whatever its source.
+   release only, whatever its source. With an accepted Base branch argument, a record that is
+   `resumable` and resumable here has a Base branch conflict when its `baseArgument` differs from
+   that argument or the result carries no `baseArgument`. Such a record is left out of the Resume
+   and the Release question and stays retained, so a run without the line or with the
+   recorded value can still resume it. Without an accepted Base branch argument, no record
+   conflicts.
 3. Report every candidate: record ID, branch, worktree path, status, committed and remaining group
    counts, and whether it is resumable or releasable, naming the failed proofs otherwise. A record
+   with a Base branch conflict is reported once as neither resumable nor releasable in this run,
+   also when it is `releasable`, naming both values, the recorded `baseArgument` or that none was
+   recorded and the line's value, and the remedy: run again without the line or with the recorded
+   value. A record
    whose lock another actor holds fails `condition-9`; it is reported, offered nothing, and its lock
    is never broken. A release refused as `residual`, `index` or `source` also names
    `details.release.residualPaths`: it stays refused until the user restores the source checkout or
@@ -26,10 +35,11 @@ the partial-diff recovery contract of `worktree-lifecycle`.
    hand), `ignored` or `hidden` (naming `details.release.ignoredPaths` or `hiddenPaths` when they
    could be established; the user removes or fixes those paths by hand).
 
-When at least one candidate is `resumable`, list those numbered and ask once:
+When at least one candidate is `resumable` without a Base branch conflict, list those numbered and
+ask once:
 
 ```ask
-when: at least one candidate is resumable
+when: at least one candidate is resumable without a Base branch conflict
 header: Resume
 question: Resume one of the retained deliveries listed above instead of starting a new one?
 options:
@@ -44,13 +54,13 @@ when it does not. An unanswered or skipped question, or a non-interactive run, r
 delivery**.
 
 The Release question comes only after the Resume question resolved to **New delivery** or was not
-asked, so a resumed run releases nothing. When at least one candidate is not resumable but
-`releasable`, report its `releaseRoute` and, for the `ledger` route, exactly its `releasePaths`
-(with `releasePathCount` when that is larger): the paths a release discards. Never run `git status`
-in a delivery worktree for them. Then ask:
+asked, so a resumed run releases nothing. When at least one candidate without a Base branch
+conflict is not resumable but `releasable`, report its `releaseRoute` and, for the `ledger` route,
+exactly its `releasePaths` (with `releasePathCount` when that is larger): the paths a release
+discards. Never run `git status` in a delivery worktree for them. Then ask:
 
 ```ask
-when: at least one candidate is not resumable but releasable
+when: at least one candidate without a Base branch conflict is not resumable but releasable
 header: Release
 question: Release the retained deliveries listed above for cleanup? A release through a ledger discards its proven residual changes from that worktree; they are still in this checkout.
 options:
@@ -71,6 +81,11 @@ Without a Resume answer, continue step 1.1 as a new delivery from the completion
 (`Unless a record was resumed …`); every record not released stays retained.
 
 ### Resume
+
+First compare the chosen record's `resume-check` `baseArgument` with this invocation's Base branch
+argument: a different value, or a line when the result carries no `baseArgument`, stops the run
+before the adoption, naming both values. A recorded `baseArgument` counts as the run's Base branch
+argument from here on, also when the invocation carries no line.
 
 Adopt the chosen record with one `worktree transition` (`adoption: "partial-diff-resume"`), its
 stored status as `from`, this run's `SESSION_ID`, its branch, `workflow` `deliver` and the current
@@ -115,9 +130,11 @@ From the `resume` result the run continues without asking for the selection agai
   9. Step 5 from group `resume.next` over `resume.remainingGroups` in order, with `ledger append`
      after each verified commit.
   10. Step 6, its committed-handoff evidence covering every group: the ledger's commits and this
-      run's. It hands off to `{{SKILL:pr}}` or to the local merge by `resume.completion`. A record
-      with every group committed commits nothing in step 5, and its local merge asks the base-moved
-      question again when it applies.
+      run's. It hands off to `{{SKILL:pr}}` or to the local merge by `resume.completion`; with
+      `resume.baseRef`, `pr` gets the recorded pair, `resume.baseRef` as the resolved base ref and
+      `resume.base.branch` as the resolved local base branch. A record with every group committed
+      commits nothing in step 5, and its local merge asks the base-moved question again when it
+      applies.
   11. Step 7, naming the resumed record.
 - **From the ledger:** the local merge's manifest through the `ledger` reference
   `deliver-local-merge` names, `resume.language` for both languages, `resume.base` for the base, and for

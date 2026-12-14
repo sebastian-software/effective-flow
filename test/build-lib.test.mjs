@@ -6073,6 +6073,94 @@ test('findRuntimeDirMigrationViolations preserves nested shared-writer ordering'
   assert.deepEqual(findRuntimeDirMigrationViolations(earlySources), []);
 });
 
+// The three runtime-state guards share one line classification, which skips lines without a
+// runtime-state path and judges a repeated line once per walk. Neither may change a verdict.
+test('runtime-state guards judge a line by its path and its operational text', () => {
+  const targetsOf = (body) =>
+    findRuntimeDirMigrationViolations({ 'tools/writer.md': body }).map(({ line, target }) => ({
+      line,
+      target,
+    }));
+
+  const cases = [
+    // A path with a mutation: the first path of the line is the target.
+    ['Write `.effective-flow/a.json`.', [{ line: 1, target: '.effective-flow/a.json' }]],
+    [
+      'Copy `.effective-flow/a.json` to `.effective-flow/b.json`.',
+      [{ line: 1, target: '.effective-flow/a.json' }],
+    ],
+    ['Run `mkdir -p .effective-flow/`.', [{ line: 1, target: '.effective-flow/' }]],
+    // A path without a mutation, or with a passive, negated or read-only one.
+    ['Read `.effective-flow/a.json`.', []],
+    ['The file `.effective-flow/a.json` was written earlier.', []],
+    ['Never write `.effective-flow/a.json`.', []],
+    ['The read-only `.effective-flow/a.json` stays.', []],
+    // A mutation without a runtime-state path.
+    ['Write `docs/plan/a.md` and create a branch.', []],
+    ['Write the `.effective-flow` directory name.', []],
+    ['', []],
+    // A mutation word in a code span without an operation is no instruction.
+    ['Read `delete` from `.effective-flow/a.json`.', []],
+    // A wrapped operation belongs to the line that names its target.
+    [
+      'Write the report to\n`.effective-flow/a.json`.',
+      [{ line: 2, target: '.effective-flow/a.json' }],
+    ],
+    ['Write it, then run\n`git ls-files -- .effective-flow/`.', []],
+  ];
+  for (const [body, expected] of cases) {
+    assert.deepEqual(targetsOf(body), expected, body);
+  }
+});
+
+test('runtime-state guards judge a repeated line by its own preceding line', () => {
+  const body = [
+    'Write the report to',
+    '`.effective-flow/a.json`.',
+    'Read the report from',
+    '`.effective-flow/a.json`.',
+    'Write the report to',
+    '`.effective-flow/a.json`.',
+  ].join('\n');
+
+  assert.deepEqual(
+    findRuntimeDirMigrationViolations({ 'tools/writer.md': body }).map(({ line }) => line),
+    [2, 6],
+  );
+});
+
+test('runtime-state guards report a line repeated across files once per occurrence, in order', () => {
+  const write = 'Write `.effective-flow/memory.json` now.';
+  const sources = {
+    'tools/b.md': ['Intro.', write, write].join('\n'),
+    'tools/a.md': [write, '```include', 'writer', '```'].join('\n'),
+    'agents/c.md': ['```include', 'writer', '```'].join('\n'),
+    'shared/writer.md': ['Intro.', '', write].join('\n'),
+  };
+  const expected = [
+    ['shared/writer.md', 3, ['agents/c.md', 'shared/writer.md']],
+    ['shared/writer.md', 3, ['tools/a.md', 'shared/writer.md']],
+    ['tools/a.md', 1, ['tools/a.md']],
+    ['tools/b.md', 2, ['tools/b.md']],
+    ['tools/b.md', 3, ['tools/b.md']],
+  ];
+
+  for (const findViolations of [
+    findRuntimeStateSafetyViolations,
+    findRuntimeDirMigrationViolations,
+    findMemoryStateContractViolations,
+  ]) {
+    const violations = findViolations(sources);
+    assert.deepEqual(
+      violations.map(({ context, line, includeChain }) => [context, line, includeChain]),
+      expected,
+      findViolations.name,
+    );
+    assert.ok(violations.every(({ target }) => target === '.effective-flow/memory.json'));
+    assert.deepEqual(findViolations(sources), violations, `${findViolations.name} repeats`);
+  }
+});
+
 test('findRuntimeDirMigrationViolations exempts the migration fragment itself', () => {
   const sources = {
     'tools/writer.md': [

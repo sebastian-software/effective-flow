@@ -165,6 +165,7 @@
   "test/support/merge-gate-round-helpers.mjs": 0.1,
   "test/support/merge-gate-source.mjs": 0,
   "test/support/native-profile-config.mjs": 0.1,
+  "test/support/permission-probe.mjs": 0.1,
   "test/support/pilot-helper-contract.mjs": 0.1,
   "test/support/repository-copy.mjs": 0.1,
   "test/support/state-helper-fixtures.mjs": 0.1,

@@ -480,6 +480,8 @@ export const OPERATION_KEYS = Object.freeze({
     'visibility',
     'language',
     'completion',
+    'baseArgument',
+    'baseRef',
   ]),
   'ledger append': Object.freeze(['cwd', 'executionRoot', 'recordId', 'sessionId', 'commitOid']),
   'ledger reconcile': Object.freeze(['cwd', 'executionRoot', 'recordId', 'sessionId']),

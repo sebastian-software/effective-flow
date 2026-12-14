@@ -86,6 +86,11 @@ function assertChildGone(directory) {
 const recoveryIdentity =
   'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_six_worker_recovery_preserves_original_closures_and_next_batch_gate';
 
+const unknownIdentity =
+  'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_unknown_start_blocks_next_batch_without_refunding_admission';
+const priorSealIdentity =
+  'test_remaining_stage_worker.RemainingStageWorkerContracts.test_changed_prior_seal_or_future_batch_artifact_stops_next_batch';
+
 const nativeFindingsIdentity =
   'test_first_stage.FirstStageAuthentication.test_seal_native_findings_and_unknown_cleanup_block_the_next_submit';
 const stageFiveIdentity =
@@ -96,6 +101,14 @@ test('only the exact calibrated case identities receive longer owner budgets', (
     pythonTimeout: 330_000,
     nodeTimeout: 360_000,
   });
+  assert.deepEqual(pythonCaseBudgets(unknownIdentity), {
+    pythonTimeout: 340_000,
+    nodeTimeout: 370_000,
+  });
+  assert.deepEqual(pythonCaseBudgets(priorSealIdentity), {
+    pythonTimeout: 360_000,
+    nodeTimeout: 390_000,
+  });
   assert.deepEqual(pythonCaseBudgets(nativeFindingsIdentity), {
     pythonTimeout: 340_000,
     nodeTimeout: 370_000,
@@ -104,7 +117,13 @@ test('only the exact calibrated case identities receive longer owner budgets', (
     pythonTimeout: 210_000,
     nodeTimeout: 240_000,
   });
-  for (const identity of [recoveryIdentity, nativeFindingsIdentity, stageFiveIdentity]) {
+  for (const identity of [
+    recoveryIdentity,
+    unknownIdentity,
+    priorSealIdentity,
+    nativeFindingsIdentity,
+    stageFiveIdentity,
+  ]) {
     const { pythonTimeout, nodeTimeout } = pythonCaseBudgets(identity);
     assert.equal(nodeTimeout - pythonTimeout, 30_000, identity);
   }
@@ -115,7 +134,6 @@ test('only the exact calibrated case identities receive longer owner budgets', (
     'test_remaining_stage_composed',
     'test_remaining_stage_composed.ComposedRemainingStageContracts',
     'test_remaining_stage_composed.ComposedRemainingStageContracts.test_composed_runtime_pins_copy_shared_executable_inputs',
-    'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_unknown_start_blocks_next_batch_without_refunding_admission',
     recoveryIdentity + '_extra',
     'prefix.' + recoveryIdentity,
     recoveryIdentity.replace('ComposedRemainingStageContracts', 'OtherContracts'),
@@ -125,14 +143,16 @@ test('only the exact calibrated case identities receive longer owner budgets', (
     'test_first_stage',
     'test_first_stage.FirstStageAuthentication',
     'test_first_stage.FirstStageAuthentication.test_valid_worker_uses_real_d2_reservation_before_inert_model',
-    ...[nativeFindingsIdentity, stageFiveIdentity].flatMap((identity) => [
-      identity + '_extra',
-      'prefix.' + identity,
-      identity.replace('FirstStageAuthentication', 'OtherContracts'),
-      identity.replace('test_first_stage.', 'test_other.'),
-      identity.toUpperCase(),
-      identity + '\n',
-    ]),
+    ...[unknownIdentity, priorSealIdentity, nativeFindingsIdentity, stageFiveIdentity].flatMap(
+      (identity) => [
+        identity + '_extra',
+        'prefix.' + identity,
+        identity.replace(/\.[A-Za-z]+\./, '.OtherContracts.'),
+        identity.replace(/^[a-z_]+\./, 'test_other.'),
+        identity.toUpperCase(),
+        identity + '\n',
+      ],
+    ),
   ]) {
     assert.deepEqual(
       pythonCaseBudgets(identity),
@@ -166,13 +186,10 @@ print(json.dumps([ast.literal_eval(timeout.orelse), ast.literal_eval(timeout.bod
     );
     const [recovery, unknown] = JSON.parse(result.stdout);
     assert.equal(recovery, 300);
-    assert.equal(unknown, 120);
+    assert.equal(unknown, 310);
     for (const [identity, interpreter] of [
       [recoveryIdentity, recovery],
-      [
-        'test_remaining_stage_composed.ComposedRemainingStageContracts.test_real_unknown_start_blocks_next_batch_without_refunding_admission',
-        unknown,
-      ],
+      [unknownIdentity, unknown],
     ]) {
       const { pythonTimeout, nodeTimeout } = pythonCaseBudgets(identity);
       assert.equal(pythonTimeout - interpreter * 1_000, 30_000);
@@ -185,6 +202,45 @@ const [share, shareModules] = Object.entries(HOST_DRIVER_PARTITION).find(([, mod
   modules.includes('test_remaining_stage_composed'),
 );
 const siblings = shareModules.filter((module) => module !== 'test_remaining_stage_composed');
+const budgetEnvironment = (name, seconds) => `    def ${name}(self):
+        self.assertEqual(os.environ.get('EFFECTIVE_FLOW_HOST_DRIVER_CASE_BUDGET_SECONDS'), '${seconds}')
+`;
+for (const [module, className, identities] of [
+  [
+    'test_remaining_stage_composed',
+    'ComposedRemainingStageContracts',
+    [
+      [recoveryIdentity, 330],
+      [unknownIdentity, 340],
+    ],
+  ],
+  ['test_remaining_stage_worker', 'RemainingStageWorkerContracts', [[priorSealIdentity, 360]]],
+]) {
+  test(
+    `${module} cases receive their Python owner budget in whole seconds through the environment`,
+    posix,
+    async (context) => {
+      const [wrapper, wrapperModules] = Object.entries(HOST_DRIVER_PARTITION).find(([, modules]) =>
+        modules.includes(module),
+      );
+      const modules = Object.fromEntries(
+        wrapperModules.map((name) => [
+          `${name}.py`,
+          `import os, unittest
+class Cases(unittest.TestCase):
+${budgetEnvironment('test_default_budget', 150)}`,
+        ]),
+      );
+      modules[`${module}.py`] = `import os, unittest
+class ${className}(unittest.TestCase):
+${identities.map(([identity, seconds]) => budgetEnvironment(identity.split('.').pop(), seconds)).join('')}`;
+      const result = await runDriver(fixture(context, modules), `test/${wrapper}.test.mjs`);
+      assert.equal(result.code, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /# fail 0\b/);
+    },
+  );
+}
+
 for (const owner of ['Python', 'Node']) {
   test(
     `the selected ${owner} owner timeout propagates through the Node driver`,

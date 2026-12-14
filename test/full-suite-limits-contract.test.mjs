@@ -119,6 +119,33 @@ test('the fragment owns the point, rerun rule, bound, label and evidence', () =>
   );
 });
 
+// Invariant: admission wait is reported for every execution-environment run, not only full suites:
+// the environment's own record is preferred over the caller-computed rule, a run other than a full
+// suite may add `admission wait <duration>` and never an estimate, and the neutral wording names no
+// runner-specific field or command.
+test('the evidence rule prefers the environment record and allows an optional admission figure for other runs', () => {
+  assert.ok(
+    fragment.includes('including the admission wait of every execution-environment run'),
+    'the scope sentence covers every run',
+  );
+  const evidence = fragment.slice(fragment.indexOf('**Evidence.**'));
+  for (const needle of [
+    "the admission wait taken from the execution environment's own record of the run where it provides one",
+    'else measured from the caller-recorded call start to the run start the execution environment reports',
+    'Without either, record `run time <call duration>; admission wait unknown`, never an estimate.',
+    'Any other execution-environment run may add `admission wait <duration>` from the same sources, else nothing.',
+    'Forge-bound text carries durations only',
+  ]) {
+    assert.ok(evidence.includes(needle), `evidence: missing ${JSON.stringify(needle)}`);
+  }
+  assert.ok(
+    evidence.indexOf("execution environment's own record") <
+      evidence.indexOf('caller-recorded call start'),
+    'the record is preferred before the caller-computed fallback',
+  );
+  assert.doesNotMatch(evidence, /t3-project|admissionFile|requestedAt/);
+});
+
 // Invariant: condition (b) is a closed list whose manifest names are exactly the root files of
 // `MANIFEST_FILES` in conflict-validation-core.mjs plus the workspace manifest, and that list has
 // no second copy anywhere under `src/`.

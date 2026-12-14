@@ -12,8 +12,13 @@ rule by hand.
    `null` when the key is absent, from which the helper derives `origin/` plus the branch
    `origin/HEAD` names, else `origin/main`. A run on a plan file also passes `planBaseBranch`:
    plan-lint's `baseBranch` for that plan (the Base branch header of `plan-contract`), or `null`;
-   a non-null `baseBranchError` stops the run. The helper prefers `planBaseBranch` over
-   `configured` and names the winner in `data.source`. By `data.outcome`:
+   a non-null `baseBranchError` stops the run. A full resolution in a run with a Base branch
+   argument (`base-branch-argument`) also passes it as `argumentBaseBranch`, where a local-arm
+   outcome stops the run; a refresh of an already recorded ref passes none. Only `fix`, `deliver`
+   and `pr` accept that argument, through their `base-branch-argument` trigger; every other run
+   has none, whatever its input text says. The helper orders
+   `argumentBaseBranch`, `planBaseBranch`, `configured` and the derived default, and names the
+   winner in `data.source`. By `data.outcome`:
    - `fetch-required`: the part before the value's first `/` is a remote that `git remote` lists
      (the remote-configured arm); continue with step 2.
    - `resolved`: the value resolved as a local ref as it stands (the remote-not-configured arm).
