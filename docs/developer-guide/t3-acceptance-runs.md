@@ -125,8 +125,9 @@ When the native wait is unavailable, report the blocker instead of improvising o
 
 That a passing measurement job that is not required is not guaranteed to wake a watching session,
 and the hand-back for such a wait, are stated in the T3 section of
-[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md); this section covers only the
-setup that is specific to this repository.
+[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md), which stays the governing
+contract; this section holds the setup that is specific to this repository and the host events
+observed so far.
 
 To make the required gate wait for the job, use this workaround on a throwaway branch only, never
 on a branch meant to merge:
@@ -142,8 +143,49 @@ on a branch meant to merge:
   failed-check wake, which usually has nothing to act on. The wake that matters is the later
   failure of the required "Format, test and build". The gate does not read the measurement job's
   result, so read the outcome from that job's own log.
+- Because the failing `unit-tests` shard makes the required `build` job fail (it has
+  `if: always()`), the required checks never all pass in this setup. Expect no "required checks
+  passed" wake.
 - A wake for the first required check to pass (for example `Shellcheck`, which usually finishes
-  first) is an ordinary no-op wake in such runs.
+  first), if one arrives, is an ordinary no-op wake in such runs.
+
+### Observed watch events
+
+These are observations from December 2026, not guarantees. The host build is attributed per
+source: only the fixture run below read one (T3 Code 0.1.15, taken from the `_meta` serverInfo of
+the watch tool result by the launching thread; the executing thread's tool result did not show it,
+which that run records as a deviation). The other two sources recorded no host version. The Claude
+driver and the portable install were recorded for the first source only.
+
+- **No required checks, the only check passes:** a wake, "All 1 check passed" (`slow` on
+  `sebastian-software/sf-test-repo#18`, Claude driver, portable install; a background wake ran in
+  parallel, so this was not a dedicated run). Source:
+  [#991 comment](https://github.com/sebastian-software/effective-flow/issues/991#issuecomment-7660572077).
+- **A non-required check passes while a required check is pending:** no wake. Seen in three
+  merge-gate episodes (#1011 at heads `09d6581d` and `d2c1f165`, #1010 at head `ffdeda24`) and in
+  the fixture run (`opt-early`). A wake followed the required pass; the episodes show only the
+  activity summary "checks passed". Source:
+  [#1009 comment, episodes](https://github.com/sebastian-software/effective-flow/issues/1009#issuecomment-7691203937).
+- **The required checks have passed:** a wake, "All 1 required check passed on dd01764." In that
+  fixture run (`sebastian-software/sf-test-repo#19`, head `dd017640`, required check `req`) the
+  non-required `opt-late` then passed last and turned the rollup green, and a second wake followed,
+  "All 3 checks passed on dd01764."; no further wakes came. Source:
+  [#1009 comment, fixture run](https://github.com/sebastian-software/effective-flow/issues/1009#issuecomment-7691585775).
+- **Latency:** the observed wakes arrived 14–88 s after the completion.
+
+Unresolved: the rollup wake was seen once, on an idle thread. On #1011 at head `41cd41cc`, a
+thread in a busy turn received only "new comments" and no checks event, so whether a busy thread
+drops or coalesces that event is open. At head `09d6581d`, `recensor/review` passed just before a
+switched background wait started; the thread was busy throughout and no watch notification arrived
+before the unwatch, which is inconclusive.
+
+Not observed: a failing non-required check, and a non-required pass while only other non-required
+checks are pending.
+
+None of this is a guarantee; the contract in
+[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md) still governs. Narrowing the
+no-wake stop and switch is tracked in
+[#1024](https://github.com/sebastian-software/effective-flow/issues/1024).
 
 ## Long-gate acceptance per host row
 

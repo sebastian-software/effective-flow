@@ -100,10 +100,15 @@ The delegated `merge-gate` run and any sub-agent never probe, watch or start a w
   that arises or resolves during the wait does not wake the run by itself. The wait still ends on its timeout, and the
   fresh read after that timeout sees the conflict. GitHub resolves the state and wakes.
 - Under `background-wake` every check completion wakes the run, required or not; under
-  `host-watch` such completions may wake it too (#1009). The neutral-wake rule applies under both
-  transports and keeps those wakes from consuming rounds or the unchanged-wake budget. Each
-  neutral wake needs a new completion, so neutral wakes cannot loop without external events such
-  as re-runs.
+  `host-watch` such completions may wake it too (#1009). On real T3 installations the watch was
+  observed not to wake for a non-required pass while a required check was pending, to wake once
+  the required checks had passed, in one run to wake again when the whole rollup turned green
+  (while a busy-thread observation on that wake is unresolved), and, with no required checks, to
+  wake when the only check passed
+  ([observed watch events](../developer-guide/t3-acceptance-runs.md#observed-watch-events)). The
+  neutral-wake rule applies under both transports and keeps those wakes from consuming rounds or
+  the unchanged-wake budget. Each neutral wake needs a new completion, so neutral wakes cannot loop
+  without external events such as re-runs.
 - **Accepted comment-baseline gap.** Under `host-watch` the wait record keeps no comment, review
   or thread baseline, so a comment wake that also sees an earlier completion outside the recorded
   wait can be classified neutral instead of unchanged. Neutral only re-suspends in the same round
