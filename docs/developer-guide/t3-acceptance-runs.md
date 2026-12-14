@@ -74,7 +74,10 @@ during a run. Launched T3 threads keep `t3_thread_wait`, and PR waits keep the r
 needs its own thread"; `Monitor` and background waits are not PR waits, with one exception: where
 the host rejects `watch_pull_request`, or a `merge-gate` wait takes the no-wake switch because only
 non-required checks or bots are pending, the owning thread's bounded `pr-wake-wait` background wake
-is the one sanctioned PR wake ([ADR](../adr/t3-background-pr-wake.md)).
+is the sanctioned PR wake. A further exception applies to the no-wake stop, not to background
+waits: on a build and driver the qualification record admits, a `merge-gate` wait of case N1 or N2
+suspends under the ordinary host watch and starts no background wake
+([ADR](../adr/t3-background-pr-wake.md)).
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -229,8 +232,24 @@ in success or failure. For the busy-turn validity condition, the decision counte
 comment. N1 relies on the assumption that failure and busy-turn delivery do not depend on whether
 required checks exist. Any narrowing is tracked as a host-build- and driver-gated proposal in
 [#1032](https://github.com/sebastian-software/effective-flow/issues/1032) (N1) and
-[#1033](https://github.com/sebastian-software/effective-flow/issues/1033) (N2); nothing in the
-contract changes yet.
+[#1033](https://github.com/sebastian-software/effective-flow/issues/1033) (N2). The contract
+and the record now carry the qualified wake: `src/scripts/t3-pr-watch-qualification.json` holds one
+row, T3 Code `0.1` from `0.1.15` with the Claude driver, listing N1 and N2, and its `acceptance`
+entry points at this section; the build checks that the document and anchor resolve. One
+`/effective-flow merge-gate` acceptance pass per candidate on T3 Code 0.1.15 with the Claude driver
+is required before the merge and is recorded next to the #1024 passes; this section does not yet
+claim that either passed. The no-guarantee sentence
+above stands: the wake is still unbounded and unguaranteed, and only a pending check that later
+concludes in success or failure was observed to wake the session.
+
+Adding a build line takes an acceptance pass with the production probe (`watch_pull_request` with
+`until: "merged"`) on that build and driver, recorded here, and then a row in the record; removing a
+line is deleting its row, which restores the no-wake switch. The reach is narrow on purpose: the
+wake needs a verified required-policy read, which only active required-check rulesets with
+explicitly empty bypass actors and classic protection with `enforce_admins` and explicit check
+identities give, and proving that no protection exists needs admin rights. A repository with bypass
+actors, classic protection without `enforce_admins`, or a gate account without admin rights on an
+unprotected repository gets `unavailable`, and the switch stays.
 
 Sources for #1024, all comments on
 [issue 1024](https://github.com/sebastian-software/effective-flow/issues/1024):

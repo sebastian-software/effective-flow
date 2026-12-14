@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateLongCheckHostQualification } from '../src/scripts/effective-flow-state-command-run-core.mjs';
+import { validateT3PrWatchQualification } from '../src/scripts/effective-flow-state-pr-watch-qualification-core.mjs';
 import {
   docAnchorResolves,
   escapeRegex,
@@ -8500,5 +8501,52 @@ test('docAnchorResolves resolves only an existing doc and anchor below docs/', (
     () =>
       validateLongCheckHostQualification(table({ ...accepted, releasedVersion: '1.3.0' }), options),
     /newer than 1\.2\.0/,
+  );
+});
+
+// Invariant: the build guard of the T3 PR-watch qualification record validates the shipped record
+// with the doc resolver, so an invalid record, a missing doc or an unresolvable anchor fails the
+// build, while the shipped record, its doc and its anchor pass; the build ships the core and the
+// record as runtime scripts.
+test('the T3 PR-watch qualification guard refuses an invalid record and an unresolvable anchor', (t) => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  const shipped = JSON.parse(
+    readFileSync(join(repoRoot, 'src', 'scripts', 't3-pr-watch-qualification.json'), 'utf8'),
+  );
+  const guard = (table, root) =>
+    validateT3PrWatchQualification(table, {
+      resolveAcceptance: (doc, anchor) => docAnchorResolves(root, doc, anchor),
+    });
+  assert.equal(guard(shipped, repoRoot).length, 1, 'the shipped record passes the build guard');
+
+  const root = mkdtempSync(join(tmpdir(), 'effective-flow-pr-watch-anchor-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs', 'developer-guide'), { recursive: true });
+  const [row] = shipped.records;
+  const docPath = join(root, row.acceptance.doc);
+  assert.throws(() => guard(shipped, root), /does not resolve/, 'missing doc');
+  writeFileSync(docPath, '# Runs\n\n## Other heading\n');
+  assert.throws(() => guard(shipped, root), /does not resolve/, 'unresolvable anchor');
+  writeFileSync(docPath, '# Runs\n\n### Observed watch events\n');
+  assert.equal(guard(shipped, root).length, 1, 'doc and anchor resolve');
+
+  assert.throws(() => guard({ ...shipped, schemaVersion: 2 }, root), /schemaVersion must be 1/);
+  assert.throws(
+    () => guard({ ...shipped, records: [row, structuredClone(row)] }, root),
+    /repeats t3-code\/claude\/0\.1/,
+  );
+  assert.throws(
+    () => guard({ ...shipped, records: [{ ...row, candidates: [] }] }, root),
+    /candidates must be a nonempty subset/,
+  );
+
+  const buildSource = readFileSync(join(repoRoot, 'build.mjs'), 'utf8');
+  const registration = buildSource.match(/const RUNTIME_SCRIPT_FILES = \[([\s\S]*?)\n\];/)[1];
+  assert.match(registration, /'effective-flow-state-pr-watch-qualification-core\.mjs'/);
+  assert.match(registration, /'t3-pr-watch-qualification\.json'/);
+  assert.match(
+    buildSource,
+    /validateT3PrWatchQualification\(\s*JSON\.parse\(readFileSync\(join\(RUNTIME_SCRIPTS_DIR, T3_PR_WATCH_QUALIFICATION_FILE\), 'utf8'\)\),\s*\{ resolveAcceptance: docAnchorResolves \},/,
+    'the build validates the shipped record with the doc resolver',
   );
 });

@@ -30907,8 +30907,10 @@ test('host-pr-watch T3 section hands a wait on a non-required job back to the us
   );
 });
 
-// Invariant (#848): on T3 no merge-gate suspension waits on a pending set whose only completion
-// signal is not guaranteed to wake the session. One "No-wake stop" paragraph between "Bot order" and "Suspend"
+// Invariant (#848, amended for #1032/#1033): on T3 no merge-gate suspension waits on a pending set
+// whose only completion signal is not guaranteed to wake the session, except the "Qualified wake",
+// which follows the stop and its policy exception and relies on such a wake only for a recorded,
+// observed host build and driver. One "No-wake stop" paragraph between "Bot order" and "Suspend"
 // applies before every suspension, first or resumed, and for kind `checks` after `## Early entry`;
 // the stop is stated once ("Bounds" keeps no `required: false` copy); the caller's Watch warning
 // covers only the cases that can still stall.
@@ -30918,7 +30920,12 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
   assert.notEqual(stopAt, -1, 'the T3 section must carry the "No-wake stop" paragraph');
   assert.ok(raw.indexOf('**Bot order**') < stopAt, 'the "No-wake stop" follows "Bot order"');
   assert.ok(stopAt < raw.indexOf('**Suspend.**'), 'the "No-wake stop" precedes "Suspend"');
-  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**No-wake switch.**'));
+  const qualifiedAt = raw.indexOf('**Qualified wake.**');
+  assert.ok(
+    stopAt < qualifiedAt && qualifiedAt < raw.indexOf('**No-wake switch.**'),
+    'the only exception to the stop, the "Qualified wake", follows it and precedes the switch',
+  );
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Qualified wake.**'));
   assert.match(stop, /Before any suspension, first or resumed/, 'applies to every suspension');
   assert.match(
     stop,
@@ -31033,7 +31040,7 @@ test('host-pr-watch T3 merge-gate path stops instead of suspending when no pendi
 // that aggregate is absent; without that policy evidence, the conservative fallback remains.
 test('host-pr-watch T3 permits a checks suspension for a missing required aggregate behind optional pending shards', () => {
   const raw = hostPrWatchT3Section();
-  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**No-wake switch.**'));
+  const stop = prose(boundedSlice(raw, '**No-wake stop.**', '**Qualified wake.**'));
 
   assert.match(stop, /For case \(a\) only, read `pr-required-policy-read`/);
   for (const field of ['number', 'headSha', 'baseRef']) assert.ok(stop.includes('`' + field + '`'));
@@ -35184,8 +35191,9 @@ const nearText = (first, second, span) => near(escapeForNear(first), escapeForNe
 // Invariant: the transport is fixed once per run by one probe before the first wait decision; the
 // owning merge-gate caller probes in Phase 0 after step 1 and its link call, the inline gate run at
 // the same point, and top-level iterate in Phase 1.5 before its wake gate; a rejected or unloadable
-// probe yields `background-wake`, an absent `Wait transport:` line means `host-watch`, and a
-// delegated caller or transport orchestrator probes nothing and keeps report-and-stop.
+// probe yields `background-wake`, an absent `Wait transport:` line means `host-watch`, the
+// merge-gate probe passes `until: "merged"`, and a delegated caller or transport orchestrator probes
+// nothing and keeps report-and-stop.
 test('host-pr-watch probe placement fixes the wait transport once, and delegated callers probe nothing', () => {
   const text = hostPrWatchSource();
   const core = prose(
@@ -35214,6 +35222,11 @@ test('host-pr-watch probe placement fixes the wait transport once, and delegated
     'the owning caller probes in Phase 0 after step 1 and the link call',
   );
   assert.match(caller, /passes `Wait transport: <host-watch\|background-wake>` on every dispatch/);
+  assert.match(
+    caller,
+    /Its `watch_pull_request` call passes `until: "merged"` beside `url`/,
+    'the merge-gate probe watches in the mode the acceptance passes observed',
+  );
   assert.match(caller, /A caller that is itself delegated probes nothing and passes no such line/);
   const inline = prose(boundedSlice(text, '**Inline run.**', '### iterate: top-level wait'));
   assert.match(inline, /A top-level inline gate run probes at the caller's Phase 0 point/);
@@ -35415,7 +35428,7 @@ test('host-pr-watch No-wake switch suspends on a background wake for an owning h
   );
   assert.match(
     accept,
-    /the "No-wake stop" ends the run before one where no "No-wake switch" applies/,
+    /the "No-wake stop" ends the run before one where neither the "Qualified wake" nor the "No-wake switch" applies/,
   );
 
   const watch = prose(boundedSlice(text, '**Watch.**', '**Wakes and requests.**'));
@@ -35451,6 +35464,195 @@ test('host-pr-watch No-wake switch suspends on a background wake for an owning h
     delegated,
     /`Wait transport: host-watch` marks an owning caller and alone permits the "No-wake switch" of `host-pr-watch`/,
   );
+});
+
+// Invariant (#1032, #1033): the "Qualified wake" is the only exception to the "No-wake stop" and
+// applies only where all of its conditions hold, in order: a `Wait transport: host-watch` dispatch
+// with a `Host build:` line or a top-level inline run with its own build read; a candidate N1 or N2
+// from the verified policy read; the helper's qualified answer; one deciding `pr-status-read` with
+// `includeCheckIdentity: true` and a fresh verified policy read; every completed check concluded
+// `SUCCESS`; and every pending check a GitHub Actions check run with `providerStatus` `QUEUED` or
+// `IN_PROGRESS`. It sits after the policy exception and before the "No-wake switch", returns
+// `Wait reason: qualified-wake; candidate=<N1|N2>` without `Wake baseline:`, and the caller's Watch
+// line warns that other conclusions may not wake the gate and that a busy-turn wake arrives late.
+// Everything else keeps the switch or the stop. The test also pins the "Host build" caller
+// paragraph (environment-less read, 1-4 digit grammar, re-read before re-dispatch, version string
+// only), the step 3 fallback, the step 4 re-ask, the N2 definition, the snapshot discard, the inline
+// run's own build read on each wake and the Watch upgrade clause.
+// It also pins the fresh-`missing` handoff to the policy exception's Suspend with
+// `missing-required-context` and the No-wake switch's "latest one" policy read.
+test('host-pr-watch Qualified wake applies only to an observed host build, success-only checks and queued or running Actions runs', () => {
+  const raw = hostPrWatchT3Section();
+  const policyAt = raw.indexOf('For case (a) only, read `pr-required-policy-read`');
+  const qualifiedAt = raw.indexOf('**Qualified wake.**');
+  const switchAt = raw.indexOf('**No-wake switch.**');
+  assert.ok(policyAt !== -1 && qualifiedAt !== -1 && switchAt !== -1, 'all three markers exist');
+  assert.ok(
+    policyAt < qualifiedAt && qualifiedAt < switchAt,
+    'the "Qualified wake" follows the policy-read exception and precedes the "No-wake switch"',
+  );
+  const qualified = prose(boundedSlice(raw, '**Qualified wake.**', '**No-wake switch.**'));
+
+  assert.match(
+    qualified,
+    /Where case \(a\) still holds after that policy read, a dispatch with `Wait transport: host-watch` and a `Host build:` line, or a top-level inline run with its own build read per "Host build", suspends under `host-watch` instead of taking the switch or the stop/,
+    'applies only with host-watch and a Host build line or an inline read, after the policy read',
+  );
+  assert.match(qualified, /checked in this order/);
+  assert.match(
+    qualified,
+    near(
+      '`N1` for `availability: verified` with an empty `required` list',
+      '`N2` for `verified` with a nonempty `required` and an empty `missing` list',
+      120,
+    ),
+    'the policy result implies the candidate',
+  );
+  assert.match(
+    qualified,
+    /Before any further forge read, the helper operation `pr-watch qualification` with `cwd`, `host: "t3-code"`, `build` and `driver` from the line or read, and that `candidate` answers `qualified: true`/,
+    'requires the helper qualified answer before any further forge read',
+  );
+  assert.match(qualified, /A failed call[^.]*counts as not qualified/);
+  assert.match(
+    qualified,
+    /One `pr-status-read` with `includeCheckIdentity: true`[^.]*replaces the pending read as the deciding read/,
+    'classifies from one deciding read with check identity',
+  );
+  assert.match(qualified, /binds a fresh `pr-required-policy-read` to its `headSha` and `baseRef`/);
+  assert.match(qualified, /That fresh policy result is `verified` and classifies the wait as N1/);
+  assert.match(
+    qualified,
+    /Every completed check of the deciding read, required or not, concluded `SUCCESS`/,
+    'every completed check, required or not, must have concluded SUCCESS',
+  );
+  assert.match(
+    qualified,
+    /Every pending check is a GitHub Actions check run \(`typename: CheckRun`, `workflowRunId` present, `appSlug: github-actions`\) with `providerStatus` `QUEUED` or `IN_PROGRESS`/,
+    'every pending check is a queued or running Actions run',
+  );
+  assert.match(qualified, /A `WAITING` or `REQUESTED` run[^.]*finishes only on human action/);
+  assert.match(
+    qualified,
+    /returns `Wait reason: qualified-wake; candidate=<N1\|N2>` on its own line, with no `Wake baseline:` line/,
+    'returns the typed reason without a baseline',
+  );
+  assert.match(
+    qualified,
+    /Otherwise the "No-wake switch" or the stop applies unchanged[\s\S]*changes suspension only, never merge eligibility/,
+    'everything else keeps the switch or the stop',
+  );
+  assert.doesNotMatch(
+    qualified.replace('with no `Wake baseline:` line', ''),
+    /Wake baseline/,
+    'the paragraph adds no baseline',
+  );
+
+  const text = hostPrWatchSource();
+  const accept = prose(boundedSlice(text, '**Accept** `SUSPENDED host-pr-watch`', '**Watch.**'));
+  assert.match(
+    accept,
+    /`qualified-wake; candidate=<N1\|N2>` only from a dispatch that carried `Wait transport: host-watch` and a `Host build:` line, and without a `Wake baseline:` line\. Any other `qualified-wake` return is invalid/,
+    'the caller accepts the reason only from a host-watch dispatch with a Host build line',
+  );
+
+  const watch = prose(
+    boundedSlice(text, '**Watch.**', 'Under `background-wake`, and for an accepted'),
+  );
+  assert.match(
+    watch,
+    /On an accepted `qualified-wake` return, the line names the pending checks and the candidate from the typed return and states that the wait has no time bound; it warns that a pending check ending other than in success or failure may not wake the gate, that a wake during a busy turn arrives only after that turn ends/,
+    'the Watch line carries the other-conclusions warning and the busy-turn delay',
+  );
+
+  assert.match(
+    watch,
+    /a T3 Code upgrade during the wait is noticed only after the new build delivers a wake/,
+    'the Watch line carries the upgrade clause',
+  );
+
+  const build = prose(
+    boundedSlice(text, '**Host build.**', '**Accept** `SUSPENDED host-pr-watch`'),
+  );
+  assert.match(
+    build,
+    /reads `serverVersion` with one `t3_environment_read` call without `environmentId`, so it reads its own thread's server/,
+    'the Host build read names no environment',
+  );
+  assert.match(
+    build,
+    /Every re-dispatch of the gate run[^.]*first reads it again and sets `Host build:` from that read or drops it/,
+    'the build is re-read before every re-dispatch, and the line replaced or dropped',
+  );
+  assert.match(
+    build,
+    /exactly `<major>\.<minor>\.<patch>`, each component one to four digits/,
+    'the one-to-four-digit grammar',
+  );
+  assert.match(
+    build,
+    /Only the version string is kept: nothing else of the read result enters the wisdom file, a wait record, a report or forge text/,
+    'only the version string is retained',
+  );
+  assert.match(build, /A delegated caller passes no `Host build:` line/);
+
+  assert.match(
+    qualified,
+    /Where it no longer shows case \(a\), it replaces the pending read for the ordinary rules: an empty set continues to Phase 2 steps 3 and 4, a pending required check takes "Suspend", and the wait record takes its head from it/,
+    'step 3 falls back to the ordinary rules when case (a) no longer holds',
+  );
+  assert.match(
+    qualified,
+    /Where it implies the other candidate, ask the helper again for that one: the returned candidate is always one it answered `qualified` for/,
+    'step 4 re-asks the helper for the other candidate',
+  );
+  assert.match(
+    qualified,
+    /A fresh `verified` result with a nonempty `missing` list instead takes the policy exception's "Suspend" with `Wait reason: missing-required-context`/,
+    'a fresh verified nonempty missing list takes the policy exception Suspend',
+  );
+  assert.match(
+    prose(boundedSlice(raw, '**No-wake switch.**', 'transport `background-wake`')),
+    /Where the "No-wake stop" would still apply after that policy read, the latest one, which is the fresh read of the "Qualified wake" where one ran, and the "Qualified wake" did not suspend/,
+    'the switch decides on the latest policy read, the fresh Qualified wake read where one ran',
+  );
+  assert.match(
+    qualified,
+    /nonempty `required`, empty `missing`, and every check of the deciding read with `required: true` `COMPLETED` with conclusion `SUCCESS`; a required `NEUTRAL` or `SKIPPED` check is not N2/,
+    'the N2 definition',
+  );
+  assert.match(
+    qualified,
+    /suspends per "Suspend", discards the switch's snapshot unused/,
+    'a qualified suspension discards the switch snapshot',
+  );
+  assert.match(
+    prose(boundedSlice(text, '**Inline run.**', '### iterate: top-level wait')),
+    /reads its build per "Host build" in place of the line and again on every wake/,
+    'the inline run reads its own build and re-reads it on each wake',
+  );
+
+  const record = JSON.parse(source('src/scripts/t3-pr-watch-qualification.json'));
+  assert.match(
+    record.records[0].assumptions.join(' '),
+    /success or failure[\s\S]*cancelled, skipped, timed out/,
+    'the record states the success-and-failure restriction',
+  );
+
+  const gateTool = prose(source(MERGE_GATE_PATH));
+  assert.match(
+    gateTool,
+    /`Host build: <major>\.<minor>\.<patch>; driver=<claude\|codex>`/,
+    'the merge-gate caller sends the Host build grammar',
+  );
+  assert.match(gateTool, /qualified-wake/, 'the merge-gate return contract names qualified-wake');
+  const delegated = prose(source('src/shared/merge-gate-delegated-run.md'));
+  assert.match(
+    delegated,
+    /`Host build:` is accepted only together with `Host: t3-code` and a `Wait transport:` line, and only as `<major>\.<minor>\.<patch>; driver=<claude\|codex>`/,
+    'the delegated run accepts the Host build grammar only with Host and Wait transport lines',
+  );
+  assert.match(delegated, /"Qualified wake" of `host-pr-watch`/);
 });
 
 // Invariant: a background wake is race-free and fail-closed: the snapshot precedes the deciding fresh read and the run returns `Wake baseline:`, which Accept

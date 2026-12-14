@@ -59,6 +59,30 @@ The delegated `merge-gate` run and any sub-agent never probe, watch or start a w
   the switched wait has a time bound, the per-kind timeout with the cap of three unchanged wakes.
   A caller that is itself delegated passes no `Wait transport:` line and can start no wake, so its
   run keeps the no-wake stop; a failed snapshot also keeps it.
+- **Qualified wake (amendment, #1032, #1033).** The no-wake stop rests on the missing guarantee,
+  except where an acceptance record qualifies a host build line and driver for a named case on
+  observed evidence. Two cases are named: N1, a wait whose pending checks are non-required GitHub
+  Actions check runs and where no check is required, and N2, the same where every required check
+  has already passed with conclusion `SUCCESS` and none is missing. The record
+  `src/scripts/t3-pr-watch-qualification.json` holds one row, T3 Code major.minor `0.1` with floor
+  `0.1.15` and the Claude driver, listing N1 and N2 and pointing at the
+  [observed watch events](../developer-guide/t3-acceptance-runs.md#observed-watch-events). The
+  owning caller probes with `watch_pull_request` and `until: "merged"`, reads `serverVersion` and
+  passes `Host build:`; the helper operation `pr-watch qualification` answers per candidate. The
+  wait then suspends under `host-watch` instead of taking the switch, only while every completed
+  check concluded `SUCCESS` and every pending check is a GitHub Actions check run whose
+  `providerStatus` is `QUEUED` or `IN_PROGRESS`. The restriction to success and failure is part of
+  the qualification: a check ending in any other conclusion is not known to wake the session. N1
+  also assumes that failure and busy-turn wake delivery do not depend on whether required checks
+  exist, because those passes ran with one required check. The verified policy read behind both
+  cases reaches little: it answers `verified` only for active required-check rulesets with explicitly
+  empty bypass actors, or classic branch protection with admin enforcement (`enforce_admins`) and
+  explicit check identities, and proving that no protection exists needs admin rights. A
+  repository with bypass actors, classic protection without `enforce_admins`, or a gate account
+  without admin rights on an unprotected repository answers
+  `unavailable` and keeps the switch. The accepted risk is an unbounded wait: there is still no
+  guarantee, no time bound, and a T3 Code upgrade during the wait is noticed only after the new
+  build delivers a wake. Any other build, driver or case keeps the switch or the stop unchanged.
 - **The owning top-level thread is the only waiter.** Only it starts, awaits and stops the
   command. A completion counts only when its wait id, path, pull-request number and baseline match
   the current unconsumed wait record; every other one is ignored like a foreign wake.
@@ -120,6 +144,13 @@ The delegated `merge-gate` run and any sub-agent never probe, watch or start a w
   re-dispatch, a fresh read plus a new sub-agent. With wakes on every completion and many
   non-required shards, the gate re-dispatches once per shard instead of wrongly stopping after
   three unchanged wakes.
+- **Qualified wake consequences.** On the one qualified build line a `merge-gate` wait of the two
+  named cases no longer needs a bounded background wake and no second gate run; the cost is the
+  unbounded suspension and the narrow reach described above. Qualifying another build line or
+  driver takes an acceptance pass with the production probe (`until: "merged"`) and a new row;
+  removing the row restores the switch. The helper's `pr-watch qualification` operation joins the
+  allowlisted read-only operations. `pr-status-read` with `includeCheckIdentity: true` also
+  returns `providerStatus` for the wait's pending-check condition.
 - A wake result file whose run ended before consuming it stays on disk until a confirmed `cleanup`
   run removes it: it is orphaned once no wisdom file names its wait id, the proof the pilot gate
   observations use, and age never decides.

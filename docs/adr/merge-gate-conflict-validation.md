@@ -185,7 +185,8 @@ steps this allowlist reads. A check run's head SHA names
 the pull request whose event started the workflow, not the tree its job tested, so a job that
 checks out another ref or repository would otherwise pass as evidence for a conflict commit it
 never tested.
-`pr-status-read` adds typename, app slug, event, workflow file path and head SHA per entry only on
+`pr-status-read` adds typename, the check run's own upper-cased status as `providerStatus` (`null` for a status
+context and on Forgejo), app slug, event, workflow file path and head SHA per entry only on
 `includeCheckIdentity: true`, so existing envelopes stay unchanged (AD4a).
 
 **The combined gate runs once under `quick` (AD5).** Under effective `quick` the resolver runs

@@ -54,7 +54,11 @@ In this order, before any other write:
    whose answer the digest rule of "Answers and returns" consumes or discards; it never sets
    `report` mode itself. `Wait transport:` accepts `host-watch` or `background-wake`, only together
    with `Host: t3-code`; without the line the run uses `host-watch`. `Wait transport: host-watch`
-   marks an owning caller and alone permits the "No-wake switch" of `host-pr-watch`.
+   marks an owning caller and alone permits the "No-wake switch" of `host-pr-watch`. `Host build:`
+   is accepted only together with `Host: t3-code` and a `Wait transport:` line, and only as
+   `<major>.<minor>.<patch>; driver=<claude|codex>` with each component one to four digits;
+   otherwise it returns `ABORT unparseable input line`. With `Wait transport: host-watch` it lets
+   a T3 checks wait apply the "Qualified wake" of `host-pr-watch`.
    Optional `Progress context:` is the sole additional line: read `shared/subagent-progress.md`
    on demand and validate it before any authority-bearing work; missing context is valid legacy
    input with progress disabled. Unknown/malformed/duplicate/injected context returns

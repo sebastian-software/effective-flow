@@ -184,6 +184,7 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
     'command-run show',
     'command-run list',
     'pr-wake list',
+    'pr-watch qualification',
   ]);
   assert.equal(STATE_OPERATION_CLASSES['lock break'], 'not-allowlisted');
   assert.equal(STATE_OPERATION_CLASSES['harness allow-rules'], 'not-allowlisted');
