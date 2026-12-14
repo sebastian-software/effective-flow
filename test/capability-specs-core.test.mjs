@@ -1134,3 +1134,13 @@ test('a tab-indented continuation stays in its list item and its bullet step', (
   assert.deepEqual(tabbed.scenarios[0].then, ['its status becomes ARCHIVED AND STAYS so']);
   assert.deepEqual(hashes(spec('\t')), hashes(spec('   ')));
 });
+
+// Invariant: a `Tests:` evidence paragraph ends at the next blank line, so a formatter-wrapped
+// reference list stays out of the scenario and the requirement hash.
+test('a wrapped Tests paragraph is evidence, not stray scenario text', () => {
+  const head = '# T\n\n## T-001: R\n\n### Scenario: S\n\nWHEN a happens\nTHEN b follows\n';
+  const single = parseSpec(`${head}Tests: test/a.mjs, test/b.mjs\n`);
+  const wrapped = parseSpec(`${head}Tests: test/a.mjs,\ntest/b.mjs\n`);
+  assert.deepEqual(wrapped.diagnostics, []);
+  assert.deepEqual(wrapped.requirements[0].scenarios, single.requirements[0].scenarios);
+});

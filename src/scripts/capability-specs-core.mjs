@@ -645,10 +645,14 @@ export function parseSpec(text) {
       }
       return;
     }
+    // A `Tests:` paragraph is evidence prose, not a step: it runs to the next blank line, so a
+    // wrapped continuation line is absorbed instead of becoming stray scenario text. A bullet
+    // line interrupts it and is read normally.
     if (TESTS_LINE.test(trimmed)) {
-      step = null;
+      step = { kind: 'tests', lines: [], indent: null };
       return;
     }
+    if (step !== null && step.kind === 'tests' && !/^[-*+]\s/.test(trimmed)) return;
     // A step written as a bullet item continues on every unbulleted line indented to its content
     // indent, even one that starts with a step keyword (a wrapped `… CREATED` / `AND …`).
     if (
