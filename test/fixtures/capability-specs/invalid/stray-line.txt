@@ -1,0 +1,9 @@
+# Notes
+
+## NOTE-002: Scenarios hold only steps
+
+### Scenario: Prose inside
+
+This sentence explains the scenario instead of stating a step, which is not allowed here.
+WHEN the file is checked
+THEN the stray line is named

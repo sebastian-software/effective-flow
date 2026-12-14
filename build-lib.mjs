@@ -3,7 +3,11 @@ import {
   PILOT_MEASUREMENT_POLICY_PROJECTION,
   canonicalizeJson,
 } from './src/scripts/pilot-measurement-protocol.mjs';
-import { PLAN_CONTRACT_MAPPING, PLAN_PLACEHOLDERS } from './src/scripts/plan-lint-core.mjs';
+import {
+  LEGACY_PLAN_PLACEHOLDERS,
+  PLAN_CONTRACT_MAPPING,
+  PLAN_PLACEHOLDERS,
+} from './src/scripts/plan-lint-core.mjs';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix, resolve, sep } from 'node:path';
 
@@ -3785,7 +3789,9 @@ export function assertPilotMeasurementDocumentationProjection(
 // `scripts/plan-lint-core.mjs` owns the bilingual plan contract mapping and the template
 // placeholder list as frozen constants. `shared/plan-contract.md` carries both as marked tables
 // for readers; these guards fail the build on any drift between the two, and on a bracketed
-// token of the English `plan` Phase 3 template that the placeholder table does not cover.
+// token of the English `plan` Phase 3 template that the placeholder table does not cover. A
+// legacy placeholder token stays detectable in older drafts but must appear in neither the table
+// nor the template.
 
 export const PLAN_CONTRACT_MAPPING_START = '<!-- plan-contract-mapping:start -->';
 export const PLAN_CONTRACT_MAPPING_END = '<!-- plan-contract-mapping:end -->';
@@ -3957,10 +3963,27 @@ export function extractPlanTemplateTokens(planSource, { context } = {}) {
 
 export function assertPlanPlaceholderProjection(
   rows,
-  { placeholders = PLAN_PLACEHOLDERS, context, planTemplateSource, planTemplateContext } = {},
+  {
+    placeholders = PLAN_PLACEHOLDERS,
+    legacyPlaceholders = LEGACY_PLAN_PLACEHOLDERS,
+    context,
+    planTemplateSource,
+    planTemplateContext,
+  } = {},
 ) {
   assertPlanTableHeaders(rows, PLAN_CONTRACT_PLACEHOLDER_HEADERS, 'placeholder', context);
   const data = rows.slice(1);
+  const legacyTokens = legacyPlaceholders.flatMap(({ de, en }) => [de, en]);
+  const legacyIn = (text) => legacyTokens.find((token) => text.includes(token));
+  for (const row of data) {
+    const token = row.map(legacyIn).find(Boolean);
+    if (token) {
+      throw planLintProjectionError(
+        `placeholder table carries the legacy token "${token}"`,
+        context,
+      );
+    }
+  }
   planProjectionRowCount(
     'placeholder',
     placeholders.map(({ placeholder }) => placeholder),
@@ -3998,6 +4021,15 @@ export function assertPlanPlaceholderProjection(
   const pairContext = planTemplateContext
     ? `${planTemplateContext} ↔ ${context ?? 'placeholder table'}`
     : context;
+  const legacyTemplateToken = planTemplateFenceLines(planTemplateSource, planTemplateContext)
+    .map(legacyIn)
+    .find(Boolean);
+  if (legacyTemplateToken) {
+    throw planLintProjectionError(
+      `plan template carries the legacy token "${legacyTemplateToken}"`,
+      planTemplateContext,
+    );
+  }
   const templateTokens = extractPlanTemplateTokens(planTemplateSource, {
     context: planTemplateContext,
   });

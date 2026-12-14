@@ -348,7 +348,7 @@ duties, the no-trace rule and the tracker-bound stops, stay in the prose of
   `tracked-hidden-ignored`, ignored, and never activates hidden mode. The envelope's `visibility`
   field carries the result, never a `values` entry.
 - **Forced values.** The resolver, not each tool, applies `HIDDEN_FORCED_VALUES`: it pins
-  `plan.dir`, `concept.dir`, `tracker.mode` and `delivery.prReview` to their hidden values and
+  `plan.dir`, `concept.dir`, `system.dir`, `tracker.mode` and `delivery.prReview` to their hidden values and
   defaults `delivery.branchPrefix` to empty, rejecting a prefix that contains `effective-flow` in
   any letter case. A forced value carries `source: "forced"`, a contradicting row is reported once
   as `forced-value-override`, and a missing row takes the forced value silently. The tracker target is
@@ -646,6 +646,24 @@ into `scripts/structure-gate-activation.json` of every target. No configuration 
 variable or argument changes it, so users have no opt-out. While it is `false`, every entry still
 computes its outcome (reported as `wouldBlock`) and every decision is `proceed`; the build's wiring
 guard is described in the [build system guide](./build-system.md#guards).
+
+### System-state directory (`system.dir`)
+
+`system.dir` is a string row, default `docs/system`, that locates the system-state reading layer
+(entry `index.md`, `glossary.md` and `architecture.md`; layout, forms and budgets are owned by
+[`src/shared/system-state.md`](../../src/shared/system-state.md)). The resolver applies no defaults:
+it only forces `.effective-flow/system` in hidden mode, so the default is applied by the
+[`system-state` helper](build-system.md#runtime-scripts), as `build-run-core.mjs` does for
+`plan.dir`. Setup asks for it in advanced block 4 beside `plan.dir` and `concept.dir`
+(`src/shared/setup-advanced-settings.md`), canonicalizes it, and rejects a value that equals or
+nests with either of them, is absolute, leaves the checkout, or lies inside `.git/` or
+`.effective-flow/`. The helper independently returns `unsafe-path` for an absolute or escaping
+value, the checkout root, a reserved directory (`.git/`, `.effective-flow/`) or an invalid value;
+the no-overlap check with `plan.dir` and `concept.dir` is setup-only. The
+hidden-to-standard transition lists `.effective-flow/system/` beside the plan and concept runtime
+directories for the user to decide and never moves it. The user guide describes the
+[block](../user-guide/configuration.md#block-system) and the
+[layer](../user-guide/tools-understand.md#system-state).
 
 ### Plan integration target (`**Base branch:**`)
 

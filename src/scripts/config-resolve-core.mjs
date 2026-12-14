@@ -291,6 +291,7 @@ export function toolAliasDivergence(declared) {
 export const HIDDEN_FORCED_VALUES = Object.freeze({
   'plan.dir': '.effective-flow/plan',
   'concept.dir': '.effective-flow/concept',
+  'system.dir': '.effective-flow/system',
   'tracker.mode': 'local',
   'delivery.prReview': 'off',
   'delivery.branchPrefix': '',
@@ -1799,6 +1800,7 @@ class BaseSourceUnprovable extends Error {}
 // would follow or reject it and the base side cannot tell which.
 function baseCommitReader(context, root, commit) {
   const listings = new Map();
+  const blobs = new Map();
   const listing = async (oid) => {
     if (listings.has(oid)) return listings.get(oid);
     const output = baseOutcome(
@@ -1829,10 +1831,17 @@ function baseCommitReader(context, root, commit) {
     async blobText(relative) {
       const found = await entry(relative);
       if (!found || found.kind !== 'file') return null;
-      return baseOutcome(
-        [...catBlobArgs, found.oid],
-        await runGit(context, root, [...catBlobArgs, found.oid]),
-      );
+      // A located source is read again for its rows; one object id is fetched once per reader.
+      if (!blobs.has(found.oid)) {
+        blobs.set(
+          found.oid,
+          baseOutcome(
+            [...catBlobArgs, found.oid],
+            await runGit(context, root, [...catBlobArgs, found.oid]),
+          ),
+        );
+      }
+      return blobs.get(found.oid);
     },
     async treeNames(relative) {
       const found = await entry(relative);
@@ -1886,6 +1895,27 @@ async function locateInBase(reader, checkoutRoot) {
     return top.length === 1 ? top[0].path : null;
   }
   return null;
+}
+
+// Locator steps 1 and 2 at one commit of the repository `root` (the checkout root of the call),
+// through the same reader and locator the base comparison uses, for a caller that reads a
+// configuration row at a commit (`system-state-core.mjs`). Returns `{ state: 'located', path,
+// rows }` with the checkout-relative source path and its decoded rows, `{ state: 'none' }` when
+// the commit locates no source through those steps (step 3 is never in a commit), or
+// `{ state: 'unprovable' }` when a symlink or submodule on a path the locator consults leaves the
+// selection unprovable. A Git failure throws GIT_FAILED.
+export async function locateConfigurationAtCommit({ root, commit }, deps = {}) {
+  const context = makeContext(deps);
+  const reader = baseCommitReader(context, root, commit);
+  try {
+    const relative = await locateInBase(reader, root);
+    if (relative === null) return { state: 'none' };
+    const rows = decodeSourceText({ source: 'adr' }, await reader.blobText(relative));
+    return { state: 'located', path: relative, rows: rows ?? [] };
+  } catch (error) {
+    if (error instanceof BaseSourceUnprovable) return { state: 'unprovable' };
+    throw error;
+  }
 }
 
 // Whether the base selects the step-3 file at `relative`: it locates nothing through steps 1 and 2,

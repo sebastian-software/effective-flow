@@ -1,0 +1,12 @@
+# Accounts
+
+## ACC-002: A retired ID comes back
+
+### Scenario: Reuse
+
+WHEN a removed ID is defined again
+THEN the check refuses it
+
+## Retired
+
+- ACC-002

@@ -1137,6 +1137,22 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         }),
       ]),
     }),
+    // The embedded doc-categories write boundary admits the three system-state files under
+    // `<system.dir>/` when the documentation sync gate assigns them (compact system-state layer).
+    Object.freeze({
+      id: 'doc-categories-system-state-exception',
+      edits: Object.freeze([
+        Object.freeze({
+          from:
+            '(analogous to the collision rule for existing target paths).\n' +
+            '- Every **other** existing file outside these directories',
+          to:
+            '(analogous to the collision rule for existing target paths).\n' +
+            '- **Exception `<system.dir>/`:** its three system-state files are write targets when the documentation sync gate assigns them.\n' +
+            '- Every **other** existing file outside these directories',
+        }),
+      ]),
+    }),
   ]),
 });
 

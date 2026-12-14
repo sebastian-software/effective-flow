@@ -134,7 +134,7 @@ In hidden mode:
 - The configuration lives in `.effective-flow/project-setup.md` in the main checkout. It uses the
   same envelope and table encoding as the project-setup ADR and carries the row
   `visibility | hidden`. Plans and concepts live under `.effective-flow/plan` and
-  `.effective-flow/concept`.
+  `.effective-flow/concept`, and the system state under `.effective-flow/system`.
 - `.effective-flow/` is ignored through one `.effective-flow/` line in the Git common directory's
   `info/exclude` (`git rev-parse --git-common-dir`), which every linked worktree reads.
   `.gitignore` is not written.
@@ -150,6 +150,7 @@ once per run as overridden and never honoured. A missing row takes the forced va
 | ----------------------- | ------------------------------------------------------------------------------------ |
 | `plan.dir`              | `.effective-flow/plan`                                                               |
 | `concept.dir`           | `.effective-flow/concept`                                                            |
+| `system.dir`            | `.effective-flow/system`                                                             |
 | `tracker.mode`          | `local`                                                                              |
 | `delivery.prReview`     | `off`                                                                                |
 | `delivery.branchPrefix` | empty by default; a value containing `effective-flow` in any letter case is rejected |
@@ -248,6 +249,7 @@ per-agent and per-tool skill rows demonstrate optional overrides.
 | executionProfiles.fast.enabled       | false                      |
 | plan.dir                             | docs/plan                  |
 | concept.dir                          | docs/concept               |
+| system.dir                           | docs/system                |
 | delivery.baseBranch                  | origin/main                |
 | delivery.branchPrefix                | effective-flow             |
 | delivery.completion                  | merge                      |
@@ -741,6 +743,24 @@ reference and a concept reference could no longer be told apart. Concept files f
 one-language rule as plans and use their own status marker
 (`**Concept status:** Draft`/`Elaborated` or `**Konzeptstatus:** Entwurf`/`Ausgearbeitet`).
 
+## Block `system`
+
+Controls where the compact [system state](tools-understand.md#system-state) lives: the entry
+file, the glossary and the architecture overview that `plan`, `review`, `build`, `triage` and
+`backlog-audit` read at orientation, and the optional `specs/` directory of
+[capability specs](tools-understand.md#system-state). Setup asks for it beside `plan.dir` and `concept.dir`
+(advanced settings, block 4).
+
+| Key   | Values | Default       | Meaning                                                         |
+| ----- | ------ | ------------- | --------------------------------------------------------------- |
+| `dir` | String | `docs/system` | Directory in which the system-state files live (`<system.dir>`) |
+
+`system.dir` must differ from `plan.dir` and `concept.dir` and may not nest with either; setup
+rejects such a value. It is relative to the checkout root and must stay inside it: an absolute
+path, a path that leaves the checkout, and a path inside `.git/` or `.effective-flow/` are
+rejected. In hidden mode the value is forced to `.effective-flow/system`, so the files stay local
+and are never committed.
+
 ## Block `delivery`
 
 Describes the delivery branch, its base, its generated name, and its completion action. There is
@@ -954,7 +974,7 @@ default-off form and selects Quality; only setup block 10 writes it, from Guided
 
 `visibility` is absent too: a standard setup writes no `visibility` row, and absence means
 `standard`. Only the hidden local file carries `visibility | hidden`. That file also gets the forced
-rows `plan.dir`, `concept.dir`, `tracker.mode`, and `delivery.prReview`, plus a
+rows `plan.dir`, `concept.dir`, `system.dir`, `tracker.mode`, and `delivery.prReview`, plus a
 `delivery.branchPrefix` row when you chose a valid non-empty prefix (see
 [Hidden mode](#hidden-mode)).
 
@@ -985,6 +1005,7 @@ rows `plan.dir`, `concept.dir`, `tracker.mode`, and `delivery.prReview`, plus a
 | `tracker.mode`                      | `local`                      |
 | `plan.dir`                          | `docs/plan`                  |
 | `concept.dir`                       | `docs/concept`               |
+| `system.dir`                        | `docs/system`                |
 
 `delivery.baseBranch` is the one row whose safe value depends on the repository: `origin/main`
 holds where a remote named `origin` is configured and `origin/HEAD` names `main` or is missing;

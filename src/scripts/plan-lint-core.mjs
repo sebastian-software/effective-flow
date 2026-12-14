@@ -126,8 +126,8 @@ export const PLAN_PLACEHOLDERS = deepFreeze([
   { placeholder: 'Title', de: '[Titel]', en: '[Title]' },
   {
     placeholder: 'Approval view',
-    de: '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
-    en: '[Intent, affected requirement IDs, non-goals, decisions, and risks]',
+    de: '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]',
+    en: '[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]',
   },
   {
     placeholder: 'Requirement',
@@ -175,6 +175,18 @@ export const PLAN_PLACEHOLDERS = deepFreeze([
     placeholder: 'Review result',
     de: 'Freigegeben / Überarbeitung nötig',
     en: 'Approved / Revision required',
+  },
+]);
+
+// Former template placeholder tokens that a draft from an older template or installed skill can
+// still carry unfilled. They feed the same bracket-placeholder detection as `PLAN_PLACEHOLDERS`
+// but stay outside its one-to-one table projection; the build guard rejects them in the
+// placeholder table and the template, so writers never produce them again.
+export const LEGACY_PLAN_PLACEHOLDERS = deepFreeze([
+  {
+    placeholder: 'Approval view',
+    de: '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+    en: '[Intent, affected requirement IDs, non-goals, decisions, and risks]',
   },
 ]);
 
@@ -318,9 +330,9 @@ const HEADER_FIELD_LABELS = Object.freeze({
 });
 
 const isBracketToken = (token) => token.startsWith('[') && token.endsWith(']');
-const BRACKET_PLACEHOLDERS = PLAN_PLACEHOLDERS.flatMap(({ de, en }) => [de, en]).filter(
-  isBracketToken,
-);
+const BRACKET_PLACEHOLDERS = [...PLAN_PLACEHOLDERS, ...LEGACY_PLAN_PLACEHOLDERS]
+  .flatMap(({ de, en }) => [de, en])
+  .filter(isBracketToken);
 const VALUE_PLACEHOLDERS = PLAN_PLACEHOLDERS.flatMap(({ de, en }) => [de, en]).filter(
   (token) => !isBracketToken(token),
 );

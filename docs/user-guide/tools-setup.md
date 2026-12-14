@@ -346,7 +346,7 @@ A hidden setup run:
 
 It never writes or edits `.gitignore`, a tracked ADR, `AGENTS.md`, or `CLAUDE.md`, and it skips the
 ADR-convention resolution, the marker, the legacy JSON migration, and the `CLAUDE.md` offer. It asks
-no question whose key is forced, such as the plan and concept directories, PR review, or tracker. A
+no question whose key is forced, such as the plan, concept and system-state directories, PR review, or tracker. A
 `delivery.branchPrefix` containing `effective-flow` is rejected. Among the profiles, Fully local is
 unchanged and Forge issues and development keeps its pull-request delivery while issue tracking
 stays local. External issues and forge development is incompatible with hidden mode, so setup stops
@@ -361,8 +361,9 @@ you. Hidden to standard: answer `Standard` while the local file exists. Setup ru
 standard path, seeded from the local values without `visibility` and the forced rows. After the
 tracked write succeeds, it asks whether to delete `.effective-flow/project-setup.md`. Keeping the
 file keeps hidden mode active. The `info/exclude` line stays in either case, because it still
-ignores runtime state. Local plans and concepts are never moved; setup lists their paths so you can
-move them into the tracked `plan.dir` and `concept.dir` yourself.
+ignores runtime state. Local plans, concepts and system-state files are never moved; setup lists
+their paths so you can move them into the tracked `plan.dir`, `concept.dir` and `system.dir`
+yourself.
 
 Setup follows an ADR file-naming convention your project has already decided on instead of
 imposing its own. Before writing, it looks for a naming rule stated in `AGENTS.md`, `CLAUDE.md`,

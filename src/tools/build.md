@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the complete feature workflow: clarified plan, bounded build runner, guarded question relay and verified completion."
 catalogHint: "Fully implements a new feature – plan, code, tests, review, completion."
-contextBudget: 226
+contextBudget: 230
 ---
 
 # Effective Flow Build
@@ -127,6 +127,13 @@ Derive one explicit measurable completion condition from the acceptance criteria
 post-merge-criteria
 when: an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived
 ```
+
+```lazy-include
+system-state
+when: the approved plan reaches this seam, before Phase 2 handoffs are built
+```
+
+Read the system state once per `system-state` here; its anchors join every Phase 2 handoff.
 
 ```lazy-include
 build-delegated-run

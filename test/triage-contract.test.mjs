@@ -51,6 +51,25 @@ test('triage spawn sites carry their markers and model-tier rows', () => {
   assert.match(phase('Phase 3:', 'Phase 4:'), /^```include\narchitecture-context\n```$/m);
 });
 
+// Invariant: triage reads the system state once, through a lazy pointer at Phase 3, and hands the
+// result to the architecture-context leaf, which keeps its "never `.effective-flow/`" rule and so
+// receives hidden-mode system state only inline through that handoff.
+test('triage hands the system-state result to the architecture-context leaf through a lazy pointer', () => {
+  const architecture = phase('Phase 3:', 'Phase 4:');
+  assert.match(architecture, /^```lazy-include\nsystem-state\nwhen: Phase 3 /m);
+  assert.doesNotMatch(tool, /^```include\nsystem-state\n/m);
+  assert.match(
+    flat(architecture),
+    /read the system state once per `system-state`, then start one read-only leaf with the architecture-context brief and that result/,
+  );
+  const brief = flat(read('src/shared/architecture-context.md'));
+  assert.match(
+    brief,
+    /first reads the system-state result its handoff carries, then the repository's ADRs/,
+  );
+  assert.match(brief, /never `\.effective-flow\/`/);
+});
+
 // Invariant: the rubric reaches only the assessment leaf: the three fragments are lazy at Phase 4,
 // never eager in the tool, and the leaf is handed their shipped paths instead of pasted text.
 // The leaf runs elsewhere than the orchestrator's working directory, so every file it reads is

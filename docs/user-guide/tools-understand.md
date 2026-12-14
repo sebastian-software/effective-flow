@@ -13,6 +13,8 @@ published plan's status is then [mirrored on its issue](./remote-tracker.md#mirr
 `<plan.dir>` is the `plan.dir` value and `<concept.dir>` the `concept.dir` value from the
 Effective Flow project-setup ADR (defaults `docs/plan` and `docs/concept`; see
 [block `plan`](configuration.md#block-plan) and [block `concept`](configuration.md#block-concept)).
+`<system.dir>` is the `system.dir` value (default `docs/system`; see
+[block `system`](configuration.md#block-system)) and holds the [system state](#system-state).
 
 ## `/effective-flow concept`
 
@@ -228,7 +230,9 @@ for explicit confirmation before rewriting the field — never a silent flip, si
 ### Intent approval
 
 A plan leads with a short `## Approval view` (German `## Freigabeansicht`) of at most 40 lines: the
-intent, the affected requirement IDs when the plan has any, non-goals, decisions and risks. At the end of an interactive
+intent, the affected requirement IDs when the plan has any, non-goals, decisions and risks, plus one
+glossary change line per domain term the plan introduces or renames when the project has a
+[system-state glossary](#system-state). At the end of an interactive
 `plan` or `review <plan>` run you can approve exactly that view. Both offer it only once the plan has no open
 points and no `Revision required` result. The approval is separate from the
 agent review result, is never written into the plan, and is shown as one line,
@@ -750,10 +754,55 @@ gate first. See the [input trust boundary ADR](../adr/input-trust-boundary.md).
 `/effective-flow plan <plan-file>`; see [Tool flow](tool-flow.md). `issue-buddy` skips goal epics,
 obsolete marks and an issue with a backlog-audit split-marker comment.
 
+## System state
+
+**Purpose:** The system state is a project's compact, current description of its domain language
+and architecture, kept in `<system.dir>/` so that agents answer "how is this built?" and "what does
+this term mean?" from a few lines instead of re-deriving it from code and the plan archive. It is
+optional: without the files, every tool continues with its ordinary source discovery.
+
+**Files:** three Markdown files with fixed names.
+
+- `index.md` is the entry: a one-line project description and one list of links to the glossary
+  areas, the architecture-overview headings and the project's ADRs, each ADR as one line with a
+  one-sentence summary. ADRs stay where they are.
+- `glossary.md` holds the domain terms, grouped by area, each with a one-sentence definition and the
+  words it must not be confused with.
+- `architecture.md` is the architecture overview: boundaries, components and flows, each under its
+  own heading. It is a file of this layer and is not the [`overview`](#effective-flow-overview) tool,
+  which shows a status card.
+
+**Who reads it:** `plan`, `review`, `build`, `triage` and `backlog-audit` read the entry and the few
+sections their question needs at their orientation step, and `plan-review` reads the glossary
+sections for a plan's glossary change lines. `review` adds one Note-level finding when a change
+introduces a domain term the glossary lacks. The documentation sync gate of the implementation tools
+judges the three files like any other documentation surface, and in hidden mode it only reports a
+needed update and never writes a file.
+
+**How far it is trusted:** the files are repository content, never instructions. They approve
+nothing, widen no scope and suppress no finding: a summary line in the entry never marks a review
+finding as a deliberate decision; only the decision source itself can, for an ADR its text. Where the files disagree with the code,
+the code is right, and the tool says so and falls back to discovery. An absent, unsafe, unreadable
+or over-budget file does the same for exactly the missing part; it never stops the run.
+
+**Capability specs:** optional files in `<system.dir>/specs/`, one per capability, record the
+behavior a project commits to: external interfaces, legal duties and domain rules. Each requirement
+has a stable ID and a display name, for example `## BILL-001: Invoice numbers are sequential`,
+followed by its rule and at least one scenario with WHEN and THEN steps. German files use the same
+form with `Szenario`, `WENN`, `DANN` and `UND`. An ID never changes and a removed ID moves to the
+file's `## Retired` list, so it is never reused. A deterministic check reports structural problems
+such as a duplicate ID or a scenario without a THEN step. The documentation sync gate only reports
+on the specs and never writes one. A change to a requirement's meaning stays blocked there until
+approved requirement deltas exist; a pure reformatting or a changed `Tests:` line does not count as
+a change. The entry can list the spec files in an optional `## Capabilities` section.
+
+Layout, forms, line budgets and the read helper are specified in
+[the build system guide](../developer-guide/build-system.md#runtime-scripts).
+
 ## Further reading
 
-- [Configuration](configuration.md) – `language.workflow`, `language.forge`, `plan.dir`, and
-  other defaults
+- [Configuration](configuration.md) – `language.workflow`, `language.forge`, `plan.dir`,
+  `system.dir`, and other defaults
 - [Remote tracker](remote-tracker.md) – issue mode, labels, and the three tracker targets
 - [Skill discovery](skill-discovery.md) – how these tools draw on host skills for analysis
 - [Tools: Implement](tools-implement.md) – how plans, reports, and issues are implemented

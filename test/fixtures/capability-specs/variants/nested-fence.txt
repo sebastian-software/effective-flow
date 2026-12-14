@@ -1,0 +1,25 @@
+# Examples
+
+## EXA-001: Examples may nest fences
+
+An example spec follows.
+
+````markdown
+# Example
+
+## EX-001: A requirement inside an example
+
+```text
+inner block
+```
+
+### Scenario: Ignored
+
+WHEN this example is read
+THEN it yields no ID
+````
+
+### Scenario: Outer
+
+WHEN the file is checked
+THEN only EXA-001 is listed

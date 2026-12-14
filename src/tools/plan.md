@@ -297,7 +297,12 @@ On a revision run:
   field, so it never flips silently.
 - Offer Phase 6b again, as on any other run.
 
-5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception:
+```lazy-include
+system-state
+when: Phase 1 step 5 is about to orient on the codebase, or Phase 3, 4 or 6 handles glossary terms
+```
+
+5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception. First read the system state once per `system-state` (for an `issue` source with `oid: <base OID>`), and hand its entry and section anchors, inline in hidden mode, to the leaf to read before wider reads:
    <!-- spawn-site:plan/codebase-examination -->
    For an `issue` or `external-issue` source use only the retained base OID, with `git ls-tree`,
    `git show '<oid>:<path>'` and `git grep <pattern> <oid>`; never examine the working tree as code context.
@@ -369,7 +374,7 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 
 ## Approval view
 
-[Intent, affected requirement IDs, non-goals, decisions, and risks]
+[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]
 
 ## Requirement
 
@@ -470,7 +475,8 @@ Rules:
   under the `new-required-dependency` trigger.
 - Use concrete file references as soon as they can be derived from the codebase.
 - Write the approval view per `plan-contract` "Approval view" last, from the finished body, and
-  keep it in agreement with every later revision.
+  keep it in agreement with every later revision, including its glossary change lines when Phase 1
+  found a glossary.
 - Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check. Start a criterion only verifiable after the merge with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`) exactly per `shared/post-merge-criteria.md`, so executing workflows carry it as pending.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
   repair is one exact line (German `Erwarteter Fehlschlag:`):
@@ -523,7 +529,7 @@ when: the current plan makes a toolchain, runtime, CLI or external service newly
 Under it, an undecided new required dependency is a blocking open point. Re-check the trigger on each batch answer and in the ladder re-judgment.
 
 The gap judgment rests with `effective-delivery` (see "Delegating the domain judgment to
-central skills"). Apply the skill to the plan and let it assess the generic gaps —
+central skills"). Apply the skill to the plan, with the glossary sections its terms touch, and let it assess the generic gaps —
 over-engineering, scope creep, unspoken assumptions, missing or non-measurable acceptance
 criteria, edge cases, hidden intentions, implementation risks, evidence vs. guessing. If the
 concrete plan crosses a declared specialist boundary (product, design, browser/accessibility,
@@ -596,7 +602,7 @@ Classify the findings reported by the skill into the Effective Flow severity (ar
 
 Approach:
 
-1. Obtain the review judgment via `effective-delivery` (plus relevant specialists); it receives the pending points as known open points and does not report them again.
+1. Obtain the review judgment via `effective-delivery` (plus relevant specialists); it receives the pending points as known open points and does not report them again, plus the glossary sections the plan's terms touch, and checks that the glossary change lines match the body.
 2. Incorporate all critical findings directly into the plan.
 3. A decision-requiring important finding joins the batch; incorporate the other important findings or document in the matching `## Plan-Review` / `## Plan review` section why they are deliberately not implemented.
 4. Update that language-matching review section with the result, summary, and findings.

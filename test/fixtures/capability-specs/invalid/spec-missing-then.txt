@@ -1,0 +1,8 @@
+# Exports
+
+## EXP-003: Exports are compressed
+
+### Scenario: Only a trigger
+
+WHEN an export exceeds ten megabytes
+AND compression is enabled

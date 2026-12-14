@@ -15,7 +15,7 @@ Give a genuinely new project a reviewed foundation and first vertical-slice plan
 **Original outcome:** Give a genuinely new project a reviewed foundation and first vertical-slice plan while marking proposed behavior as future work.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
-**Cumulative approach:** Planning baseline only. Prerequisite packages: [3](2026-12-08-add-human-approval-to-concepts.md), [6](2026-12-08-build-the-compact-system-state-reading-layer.md), [7](2026-12-08-define-stable-capability-specs-and-structural-validation.md), [8](2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
+**Cumulative approach:** Planning baseline only. Prerequisite packages: [3](2026-12-08-add-human-approval-to-concepts.md), [6](2026-12-08-build-the-compact-system-state-reading-layer.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md), [8](2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
 **Continuation decision:** None.
 
 ## Architecture decisions
@@ -43,7 +43,7 @@ Give a genuinely new project a reviewed foundation and first vertical-slice plan
 
 ### Dependencies and handoff
 
-- Prerequisite packages: [3](2026-12-08-add-human-approval-to-concepts.md), [6](2026-12-08-build-the-compact-system-state-reading-layer.md), [7](2026-12-08-define-stable-capability-specs-and-structural-validation.md), [8](2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
+- Prerequisite packages: [3](2026-12-08-add-human-approval-to-concepts.md), [6](2026-12-08-build-the-compact-system-state-reading-layer.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md), [8](2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
 - Verify prerequisite interfaces on the integration target before starting. Resolve an archived prerequisite by the same filename under `docs/plan/archive/`. The cited PR revision fixes the planning scope. Before implementation, compare it with the accepted concept if that revision changed.
 - Preserve the shared interfaces named here for dependent packages.
 

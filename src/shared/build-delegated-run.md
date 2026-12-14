@@ -218,7 +218,7 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
    - Other clearly identified product code: emit the contract’s reduced-depth notice, then use `Use the {{AGENT:generic-product-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-product-implementer:fast}}.
    - Tooling/CI/configuration/repository metadata: `Use the {{AGENT:generic-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-implementer:fast}}.
    - Fullstack: both in parallel with a batched Quality `select` per "Executable model selection", or in clearly separated subphases
-   - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found
+   - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found, plus the system-state anchors from the dispatch seam (inline excerpts in hidden mode)
 
 2. Check for the done protocol when delegating internally, and check the result against the
    requirements and its `Material change:` line under `material-change-gate`.
