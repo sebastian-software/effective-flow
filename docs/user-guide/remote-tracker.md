@@ -83,7 +83,7 @@ missing:
 
 | Capability                    | `gt` command and flags                                                                    |
 | ----------------------------- | ----------------------------------------------------------------------------------------- |
-| issue create                  | `issue create --title --body --label --json`                                              |
+| issue create                  | the `gt api` transport, plus label list                                                   |
 | issue body edit               | `issue edit --body`, plus the `gt api` transport                                          |
 | issue labels                  | `issue edit --add-label` / `--remove-label`                                               |
 | pull request create           | `pr create --title --body --head --base --json`; drafts also `--draft`                    |
@@ -98,10 +98,10 @@ missing:
 account of that host that has a usable credential (`gt auth status`). With several accounts on a host,
 switch with `gt auth switch`.
 
-A create that failed but left the item behind – for example `gt issue create` exiting nonzero after
-the forge stored the issue without its labels – reports `mutationMayHaveSucceeded: true`, is not
-retryable, and carries the created `number` and `url`. Do not repeat the create; check that item
-first.
+A create that failed but may have left the item behind – for example because the forge stored the
+issue without its labels – reports `mutationMayHaveSucceeded: true` and is not retryable. It carries
+the created `number` and `url` when the reported URL belongs to this repository, otherwise at most the
+raw output. Do not repeat the create; check the forge for that item first.
 
 ### Labels
 
@@ -135,8 +135,9 @@ external target.
 Flow lists the repository's labels and only then creates the ones that are missing. That read is
 what makes repeated runs safe. Neither forge offers an idempotent create, and Forgejo in
 particular accepts a second label with the same name, so an unconditional create used to add
-another copy of every lifecycle label on each run – and because labels are attached to issues by
-name, one "add label" then attached all the copies. The read costs one extra `gh` call on GitHub
+another copy of every lifecycle label on each run. When a name exists more than once, an issue gets
+one label: the repository's own before one of your organization, which is used only for a name the
+repository does not have. The read costs one extra `gh` call on GitHub
 and two extra `gt` calls on Forgejo per label, which is the price of not producing duplicates.
 
 The consequence to know about: if that read cannot run, Effective Flow **aborts instead of

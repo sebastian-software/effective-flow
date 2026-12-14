@@ -250,21 +250,15 @@ export function buildForgejoCommandPlan(operation, input, repository) {
           input.limit ?? FORGEJO_PAGE_LIMIT,
         ),
       );
+    // The labels are ids, which `executeForgejoIssueCreate` resolves; without them the plan is the
+    // dry-run preview, which names the labels.
     case 'issue-create': {
-      const args = [
-        'issue',
-        'create',
-        ...gtTarget,
-        '--title',
-        assertPublishable(payload.title, 'payload.title'),
-        '--body',
-        assertPublishable(payload.body, 'payload.body'),
-      ];
-      if (payload.labels?.length) args.push('--label', payload.labels.join(','));
-      args.push('--json', 'number,url');
-      // `expectsJson: false` hands the output on unparsed: `normalizeForgejoCreate` reads it, so an
-      // unreadable result of a create that may have been applied is reported as exactly that.
-      return mutationPlan('gt', args, undefined, { expectsJson: false });
+      const labels = input.labelIds ?? payload.labels ?? [];
+      return gtApiWritePlan(apiEndpoint('issues'), 'POST', {
+        title: assertPublishable(payload.title, 'payload.title'),
+        body: assertPublishable(payload.body, 'payload.body'),
+        ...(labels.length > 0 ? { labels } : {}),
+      });
     }
     case 'issue-sub-issues-read':
     case 'issue-sub-issue-create':

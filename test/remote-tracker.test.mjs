@@ -196,7 +196,6 @@ function gtProbeResults(overrides = {}) {
     gtVersion(),
     { status: 0, stdout: JSON.stringify(overrides.accounts ?? [gtAccount()]), stderr: '' },
     help('api', '--include --input --method'),
-    help('issueCreate', '--title --body --label --json'),
     help('issueEdit', '--body --add-label --remove-label'),
     help('pullCreate', '--title --body --head --base --draft --json'),
     help('pullEdit', '--body --title'),
@@ -814,8 +813,12 @@ test('Forgejo command plans use supported gt forms and filter PR heads after rea
     { payload: { title: 'Title', body: 'Body', labels: ['one', 'two'] } },
     forgejoRepository,
   );
-  assert.deepEqual(create.args.slice(0, 2), ['issue', 'create']);
-  assert.deepEqual(create.args.slice(-4), ['--label', 'one,two', '--json', 'number,url']);
+  assert.deepEqual(create.args.slice(0, 4), ['api', 'repos/team/flow/issues', '--method', 'POST']);
+  assert.deepEqual(JSON.parse(create.stdin), {
+    title: 'Title',
+    body: 'Body',
+    labels: ['one', 'two'],
+  });
 
   // The review-thread read is a raw-API walk now, and the builder answers with its first call.
   const reviewThreads = buildCommandPlan(
@@ -948,6 +951,29 @@ async function forgejoCreate(operation, stdout, payload = { title: 'Title', body
   );
 }
 
+test('a failed GitHub issue-create stays retryable and unflagged', async () => {
+  const { error } = await executeOperation(
+    'issue-create',
+    { repository: githubRepository, payload: { title: 'Title', body: 'Body' } },
+    {
+      runner: fakeRunner([{ status: 1, stdout: '', stderr: 'connection reset' }]),
+      skipProbe: true,
+      apply: true,
+    },
+  );
+  assert.equal(error.code, 'COMMAND_FAILED');
+  assert.equal(error.retryable, true);
+  assert.equal('mutationMayHaveSucceeded' in error.details, false);
+});
+
+test('a Forgejo issue-create needs the label list its names are resolved through', async () => {
+  const probe = await probeProvider(
+    forgejoRepository,
+    fakeRunner(gtProbeResults({ labelList: { status: 0, stdout: '--json', stderr: '' } })),
+  );
+  assert.equal(probe.capabilities.issueCreate, false);
+});
+
 test('gt create reports the result URL of its JSON, for this repository and kind only', async () => {
   const prUrl = 'https://code.example.test/team/flow/pulls/2';
   const prPayload = { title: 'Title', body: 'Body', head: 'topic', base: 'main' };
@@ -960,21 +986,16 @@ test('gt create reports the result URL of its JSON, for this repository and kind
   assert.equal(created.data.result.url, prUrl);
   assert.equal(created.data.result.number, 2);
 
-  const issueUrl = 'https://code.example.test/team/flow/issues/17';
-  const issue = await forgejoCreate('issue-create', JSON.stringify({ number: 17, url: issueUrl }));
-  assert.equal(issue.data.result.url, issueUrl);
-  assert.equal(issue.data.result.number, 17);
-
   // A URL of the wrong kind is never reported as the created object.
-  for (const [operation, url, payload] of [
-    ['pr-create', issueUrl, prPayload],
-    ['issue-create', prUrl, undefined],
-  ]) {
-    const wrongKind = await forgejoCreate(operation, JSON.stringify({ number: 2, url }), payload);
-    assert.equal(wrongKind.ok, false);
-    assert.equal(wrongKind.error.code, 'INVALID_PAYLOAD');
-    assert.equal(wrongKind.error.details.mutationMayHaveSucceeded, true);
-  }
+  const issueUrl = 'https://code.example.test/team/flow/issues/17';
+  const wrongKind = await forgejoCreate(
+    'pr-create',
+    JSON.stringify({ number: 2, url: issueUrl }),
+    prPayload,
+  );
+  assert.equal(wrongKind.ok, false);
+  assert.equal(wrongKind.error.code, 'INVALID_PAYLOAD');
+  assert.equal(wrongKind.error.details.mutationMayHaveSucceeded, true);
 });
 
 test('gt create keeps failing closed when no valid result URL is present', async () => {
@@ -3474,7 +3495,6 @@ test('the Forgejo probe asks for each help page once, in a fixed order', async (
       ['gt', '--version'],
       ['gt', 'auth', 'status', '--json', 'host,user,active,credential_available'],
       ['gt', 'api', '--help'],
-      ['gt', 'issue', 'create', '--help'],
       ['gt', 'issue', 'edit', '--help'],
       ['gt', 'pr', 'create', '--help'],
       ['gt', 'pr', 'edit', '--help'],
@@ -4859,7 +4879,6 @@ test('Forgejo probes keep the raw reads independent from the porcelain subcomman
     forgejoRepository,
     fakeRunner(
       gtProbeResults({
-        issueCreate: GT_HELP_FAILURE,
         issueEdit: GT_HELP_FAILURE,
         pullCreate: GT_HELP_FAILURE,
         pullEdit: GT_HELP_FAILURE,
@@ -4876,11 +4895,11 @@ test('Forgejo probes keep the raw reads independent from the porcelain subcomman
     'pullRequestList',
     'prCommentsRead',
     'prComment',
+    'issueCreate',
   ]) {
     assert.equal(probe.capabilities[capability], true, capability);
   }
   for (const capability of [
-    'issueCreate',
     'issueUpdate',
     'issueLabelAdd',
     'issueLabelRemove',

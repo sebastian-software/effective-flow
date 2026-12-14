@@ -726,99 +726,183 @@ test('issue-close, reads, auth and permission failures keep their status-based c
 
 // --- creates -----------------------------------------------------------------------------------
 
-const createdIssue = { number: 5, url: 'https://git.example/team/flow/issues/5' };
+const ISSUES = 'POST repos/team/flow/issues';
 
-function issueCreate(result, payload = { title: 'Fix it', body: 'Body text' }) {
-  const runner = createGt({ commands: { 'issue create': () => result } });
-  return executeOperation('issue-create', { repository, payload }, apply(runner)).then(
-    (envelope) => ({ envelope, runner }),
-  );
+// The two label reads: `own` is the repository's list, `shared` the organization's, where
+// `undefined` is a repository owned by a user. Repository ids start at 1, organization ids at 900.
+function labelReads(own, shared) {
+  const entries = (names, base) => names.map((name, index) => ({ id: base + index, name }));
+  return {
+    commands: {
+      'label list': ({ args }) => ({
+        status: 0,
+        stdout: JSON.stringify(flagValue(args, '--page') === '1' ? entries(own, 1) : []),
+        stderr: '',
+      }),
+    },
+    routes: {
+      'GET orgs/team/labels':
+        shared === undefined
+          ? gtApi(404, { message: 'not found' })
+          : gtApi(200, entries(shared, 900), { 'X-Total-Count': String(shared.length) }),
+    },
+  };
 }
 
-test('issue-create parses --json number,url and sends one labelled create', async () => {
-  const { envelope, runner } = await issueCreate(
-    { status: 0, stdout: JSON.stringify(createdIssue), stderr: '' },
-    { title: 'Fix it', body: 'Body text', labels: ['bug', 'triage'] },
-  );
+// The forge's answer to a create: the issue with exactly the labels the request named.
+const createsIssue = (request) =>
+  gtApi(
+    201,
+    issueBody({ labels: (JSON.parse(request.plan.stdin).labels ?? []).map((id) => ({ id })) }),
+  )(request);
+
+async function issueCreate({
+  labels,
+  reads = labelReads(['bug', 'triage']),
+  answer = createsIssue,
+} = {}) {
+  const runner = createGt({
+    commands: reads.commands,
+    routes: { ...reads.routes, [ISSUES]: answer },
+  });
+  const payload = { title: 'Fix it', body: 'Body text', ...(labels && { labels }) };
+  const envelope = await executeOperation('issue-create', { repository, payload }, apply(runner));
+  const writes = runner
+    .gt('api', 'repos/team/flow/issues')
+    .map((call) => ({ call, body: JSON.parse(call.stdin) }));
+  return { envelope, runner, writes };
+}
+
+test('issue-create sends one raw create with resolved label ids', async () => {
+  const { envelope, writes } = await issueCreate({ labels: ['bug', 'triage'] });
   assertOk(envelope);
   assert.equal(envelope.data.result.number, 5);
-  assert.equal(envelope.data.result.url, createdIssue.url);
-  const [call] = runner.gt('issue', 'create');
-  assert.equal(runner.gt('issue', 'create').length, 1);
-  assert.equal(flagValue(call.args, '--host'), INSTANCE);
-  assert.equal(flagValue(call.args, '--repo'), 'team/flow');
-  assert.equal(flagValue(call.args, '--title'), 'Fix it');
-  assert.equal(flagValue(call.args, '--body'), 'Body text');
-  assert.deepEqual(labelValues(call.args, '--label'), ['bug', 'triage']);
-  assert.deepEqual(flagValue(call.args, '--json').split(',').sort(), ['number', 'url']);
+  assert.equal(envelope.data.result.url, 'https://git.example/team/flow/issues/5');
+  assert.deepEqual(envelope.data.result.labels, ['bug', 'triage']);
+  assert.equal(writes.length, 1);
+  assert.equal(flagValue(writes[0].call.args, '--host'), INSTANCE);
+  assert.equal(flagValue(writes[0].call.args, '--method'), 'POST');
+  assert.deepEqual(writes[0].body, { title: 'Fix it', body: 'Body text', labels: [1, 2] });
 
-  const plain = await issueCreate({ status: 0, stdout: JSON.stringify(createdIssue), stderr: '' });
-  assert.equal(plain.runner.gt('issue', 'create')[0].args.includes('--label'), false);
+  // Without labels nothing is resolved and the field stays out of the request.
+  const plain = await issueCreate();
+  assertOk(plain.envelope);
+  assert.deepEqual(plain.writes[0].body, { title: 'Fix it', body: 'Body text' });
+  assert.equal(plain.runner.gt('label', 'list').length, 0);
+});
+
+test('issue-create resolves every label name to one label, whoever else owns the name', async () => {
+  const cases = [
+    ['the organization owns the same name', ['dup'], labelReads(['dup'], ['dup']), [1]],
+    ['only the organization has it', ['shared'], labelReads(['bug'], ['x', 'shared']), [901]],
+    ['the repository holds copies', ['twice'], labelReads(['twice', 'twice']), [1]],
+    ['another case', ['Bug'], labelReads(['x', 'bug']), [2]],
+    ['exact before another case', ['Bug'], labelReads(['bug', 'Bug']), [2]],
+    ['a comma in the name', ['a,b'], labelReads(['a', 'b', 'a,b']), [3]],
+  ];
+  for (const [name, labels, reads, ids] of cases) {
+    const { envelope, writes } = await issueCreate({ labels, reads });
+    assert.equal(envelope.ok, true, `${name}: ${JSON.stringify(envelope.error)}`);
+    assert.deepEqual(writes[0].body.labels, ids, name);
+  }
+
+  // The organization is asked only for a name the repository does not have.
+  const own = await issueCreate({ labels: ['dup'], reads: labelReads(['dup'], ['dup']) });
+  assert.equal(
+    own.runner.gt('api').some(({ args }) => args[1].startsWith('orgs/')),
+    false,
+  );
+
+  // An unknown label creates nothing and is not worth a retry, also without an organization.
+  for (const shared of [['other'], undefined]) {
+    const unknown = await issueCreate({ labels: ['nope'], reads: labelReads(['bug'], shared) });
+    assert.equal(unknown.envelope.error.code, 'COMMAND_FAILED');
+    assert.equal(unknown.envelope.error.retryable, false);
+    assert.equal(unknown.writes.length, 0);
+  }
 });
 
 test('issue-create failures never become success and flag an issue that may exist', async () => {
-  // The forge created the issue but dropped the labels: gt exits 1 and still prints the result.
-  const dropped = await issueCreate(
-    {
-      status: 1,
-      stdout: JSON.stringify(createdIssue),
-      stderr: 'Error: issue #5 was created without --label: bug\n',
-    },
-    { title: 'Fix it', body: 'Body text', labels: ['bug'] },
-  );
-  assert.equal(dropped.envelope.ok, false);
-  assert.equal(dropped.envelope.error.code, 'COMMAND_FAILED');
-  assert.equal(dropped.envelope.error.retryable, false);
-  assert.equal(dropped.envelope.error.details.mutationMayHaveSucceeded, true);
-  assert.equal(JSON.stringify(dropped.envelope.error.details).includes(createdIssue.url), true);
-  assert.equal(dropped.runner.gt('issue', 'create').length, 1);
-
-  // The same partial create stays flagged when the URL does not validate against the repository: a
-  // sub-path instance, another public host, a renamed repository, or no URL at all.
-  for (const reported of [
-    { number: 5, url: 'https://git.example/git/team/flow/issues/5' },
-    { number: 5, url: 'https://public.example/team/flow/issues/5' },
-    { number: 5, url: 'https://git.example/team/renamed/issues/5' },
-    { number: 5 },
-  ]) {
-    const name = JSON.stringify(reported);
-    const unmatched = await issueCreate({
-      status: 1,
-      stdout: name,
-      stderr: 'Error: issue #5 was created without --label: bug\n',
-    });
-    assert.equal(unmatched.envelope.ok, false, name);
-    assert.equal(unmatched.envelope.error.code, 'COMMAND_FAILED', name);
-    assert.equal(unmatched.envelope.error.retryable, false, name);
-    assert.equal(unmatched.envelope.error.details.mutationMayHaveSucceeded, true, name);
-    // An unvalidated reference is shown as output, never stated as the created item.
-    assert.equal('url' in unmatched.envelope.error.details, false, name);
-  }
-
-  // An unknown label creates nothing: exit 1 and an empty stdout.
-  const nothing = await issueCreate({
-    status: 1,
-    stdout: '',
-    stderr: 'Error: label "nope" not found\n',
+  const possiblyCreated = async (name, code, options) => {
+    const { envelope, writes } = await issueCreate(options);
+    assert.equal(envelope.ok, false, name);
+    assert.equal(envelope.error.code, code, name);
+    assert.equal(envelope.error.retryable, false, name);
+    assert.equal(envelope.error.details.mutationMayHaveSucceeded, true, name);
+    assert.equal(writes.length, 1, name);
+    return envelope.error;
+  };
+  // The forge drops the labels of an account that may not set them and still answers 201.
+  const dropped = await possiblyCreated('dropped labels', 'COMMAND_FAILED', {
+    labels: ['bug'],
+    answer: gtApi(201, issueBody({ labels: [] })),
   });
-  assert.equal(nothing.envelope.ok, false);
-  assert.equal(nothing.envelope.error.code, 'COMMAND_FAILED');
-  assert.notEqual(nothing.envelope.error.details.mutationMayHaveSucceeded, true);
+  assert.equal(dropped.details.number, 5);
+  assert.deepEqual(dropped.details.missing, ['bug']);
 
-  // The reported URL must name this repository and the issue kind.
+  await possiblyCreated('5xx', 'COMMAND_FAILED', { answer: gtApi(502, '<html>Bad Gateway') });
+  await possiblyCreated('no answer', 'COMMAND_FAILED', {
+    answer: () => ({ status: 1, stdout: '', stderr: 'Error: unexpected EOF\n' }),
+  });
+  await possiblyCreated('unreadable 2xx', 'INVALID_PAYLOAD', { answer: gtApi(201, '{"numb') });
+  // The URL must name this repository and the issue kind: not another repository, a pull request, a
+  // sub-path or another public host.
   for (const url of [
     'https://git.example/other/repo/issues/5',
     'https://git.example/team/flow/pulls/5',
+    'https://git.example/git/team/flow/issues/5',
+    'https://public.example/team/flow/issues/5',
   ]) {
-    const foreign = await issueCreate({
-      status: 0,
-      stdout: JSON.stringify({ number: 5, url }),
-      stderr: '',
+    await possiblyCreated(url, 'INVALID_PAYLOAD', {
+      answer: gtApi(201, issueBody({ html_url: url })),
     });
-    assert.equal(foreign.envelope.ok, false, url);
-    assert.equal(foreign.envelope.error.code, 'INVALID_PAYLOAD', url);
-    assert.equal(foreign.envelope.error.details.mutationMayHaveSucceeded, true, url);
   }
+
+  // A stated refusal created nothing.
+  const refused = await issueCreate({ answer: gtApi(403, { message: 'locked' }) });
+  assert.equal(refused.envelope.error.code, 'COMMAND_FAILED');
+  assert.equal(refused.envelope.error.retryable, false);
+  assert.notEqual(refused.envelope.error.details.mutationMayHaveSucceeded, true);
+});
+
+test('a pr-create that fails but states a pull request is never retryable', async () => {
+  const prCreate = (stdout) =>
+    executeOperation(
+      'pr-create',
+      { repository, payload: { title: 'T', body: 'B', head: 'topic', base: 'main' } },
+      apply(
+        createGt({
+          commands: {
+            'pr create': () => ({
+              status: 1,
+              stdout,
+              stderr: 'Error: created without reviewers\n',
+            }),
+          },
+        }),
+      ),
+    );
+  const url = 'https://git.example/team/flow/pulls/5';
+  const stated = await prCreate(JSON.stringify({ number: 5, url }));
+  assert.equal(stated.error.code, 'COMMAND_FAILED');
+  assert.equal(stated.error.details.url, url);
+
+  for (const reported of [
+    { number: 5, url },
+    { number: 5, url: 'https://git.example/git/team/flow/pulls/5' },
+    { number: 5, url: 'https://public.example/team/flow/pulls/5' },
+    { number: 5 },
+  ]) {
+    const name = JSON.stringify(reported);
+    const { error } = await prCreate(name);
+    assert.equal(error.code, 'COMMAND_FAILED', name);
+    assert.equal(error.retryable, false, name);
+    assert.equal(error.details.mutationMayHaveSucceeded, true, name);
+  }
+
+  const nothing = await prCreate('');
+  assert.equal(nothing.error.code, 'COMMAND_FAILED');
+  assert.notEqual(nothing.error.details.mutationMayHaveSucceeded, true);
 });
 
 test('pr-create sends --draft once the probe attests it and reports the draft', async () => {

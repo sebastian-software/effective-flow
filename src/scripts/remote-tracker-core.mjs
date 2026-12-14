@@ -2445,8 +2445,10 @@ const POSSIBLY_APPLIED_MUTATIONS = new Set([
   'review-create',
 ]);
 
-function mutationMayHaveApplied(label) {
-  return POSSIBLY_APPLIED_MUTATIONS.has(label);
+// `issue-create` belongs to them on the `gt` transport only, where a lost response leaves an issue
+// nobody was told about; `gh` keeps its own classification of that operation.
+function mutationMayHaveApplied(label, executable) {
+  return POSSIBLY_APPLIED_MUTATIONS.has(label) || (executable === 'gt' && label === 'issue-create');
 }
 
 const PR_WRITE_MUTATIONS = new Set(['review-thread-reply', 'pr-comment', 'review-create']);
@@ -2479,7 +2481,7 @@ function gtApiSuccess(result, label) {
     // answers a 502 with that proxy's HTML error page, and a strict parse of it would raise
     // `INVALID_PAYLOAD` and take the flag below with it.
     const message = gtApiMessage(gtApiDiagnosticBody(result));
-    const mayHaveApplied = response.status >= 500 && mutationMayHaveApplied(label);
+    const mayHaveApplied = response.status >= 500 && mutationMayHaveApplied(label, 'gt');
     fail(
       'COMMAND_FAILED',
       mayHaveApplied ? `${label} left its outcome unstated` : `${label} was refused by the forge`,
@@ -2616,8 +2618,8 @@ function draftCreateRunner(runner) {
   };
 }
 
-// `gt issue create` and `gt pr create` exit nonzero when the forge created the item but dropped
-// part of the request, for example its labels, and still print the created number and URL. That is
+// `gt pr create` exits nonzero when the forge created the pull request but dropped part of the
+// request, for example its reviewers, and still prints the created number and URL. That is
 // no success, but the item exists: a retry would create a second one. So a failed Forgejo create
 // whose stdout states a number or a URL fails non-retryably. It names the item only when the URL is
 // one of the requested kind in this repository; a URL that does not match, for example on an
@@ -2734,7 +2736,7 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     // beside `gtApiSuccess`, which applies the same set to a 5xx the forge did state: on the
     // `gt api` transport an answered call never reaches this exit-code path at all. A PR
     // write that gh reports as a stated 4xx is a refusal like `gtApiSuccess`'s and stays unflagged.
-    const member = mutationMayHaveApplied(label);
+    const member = mutationMayHaveApplied(label, plan.executable);
     const mayHaveApplied = member && !ghStatedPrWriteRefusal(plan, label, result);
     fail(
       'COMMAND_FAILED',
@@ -2988,7 +2990,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
   }
   const [
     api,
-    issueCreateHelp,
     issueEdit,
     pullCreateHelp,
     pullEdit,
@@ -2998,7 +2999,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     // A bounded probe must await every sibling's termination before returning its one envelope.
   ] = await Promise.allSettled([
     probeGtHelp(runner, ['api']),
-    probeGtHelp(runner, ['issue', 'create']),
     probeGtHelp(runner, ['issue', 'edit']),
     probeGtHelp(runner, ['pr', 'create']),
     probeGtHelp(runner, ['pr', 'edit']),
@@ -3015,7 +3015,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
   // `--method` and `--input` on top of it. It attests transport only — a request-body field such as
   // `head_commit_id` cannot be probed at all.
   const gtApiTransport = api('--include', '--method', '--input');
-  const issueCreate = issueCreateHelp('--title', '--body', '--label', '--json');
   const issueLabelAdd = issueEdit('--add-label');
   const issueLabelRemove = issueEdit('--remove-label');
   const pullCreate = pullCreateHelp('--title', '--body', '--head', '--base', '--json');
@@ -3025,6 +3024,8 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
   // of them would otherwise fail the pre-check with an unstructured COMMAND_FAILED on an unknown
   // flag instead of reporting an unsupported capability.
   const labelList = labelListHelp('--json', '--page', '--limit');
+  // A create resolves its label names through the list.
+  const issueCreate = gtApiTransport && labelList;
   const labelCreateSupported = labelCreateHelp('--json', '--color', '--description') && labelList;
   // Requested by `probe` and the two thread writes only, because the description is a large
   // download. Gated on the transport, because the two writes it attests ride on it.
@@ -4279,7 +4280,7 @@ function reportsCreatedItem(output) {
   }
 }
 
-// The item a Forgejo create reports through `--json number,url`, or `undefined` when the output
+// The item a Forgejo create reports as `{ number, url }`, or `undefined` when the output
 // names none of the requested kind in this repository. The URL is the evidence, and its number the
 // one reported, because only the URL states the repository and the kind.
 function createdReference(operation, output, repository) {
@@ -4394,9 +4395,7 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         ? { ...flattened, repository: repository.slug }
         : normalizeIssue(flattened, repository, metadata);
     case 'issue-create':
-      return repository.provider === 'forgejo'
-        ? normalizeForgejoCreate(operation, flattened, repository, input)
-        : normalizeIssue(flattened, repository, metadata);
+      return normalizeIssue(flattened, repository, metadata);
     case 'issue-sub-issue-create':
       return normalizeSubIssueCreate(flattened, repository, input);
     case 'issue-sub-issues-read': {
@@ -6685,6 +6684,89 @@ async function readRepositoryLabels(input, repository, runner, step = 'label-cre
     fail('INVALID_PAYLOAD', `${step} returned a non-list payload`);
   }
   return { labels, steps: [{ step: 'list', command: redact(plan) }] };
+}
+
+// A Forgejo label name is resolved to its id here and never left to `gt`, which looks a name up
+// among the repository and organization labels together, refuses one that exists twice and splits
+// one that holds a comma. Both duplicates are ordinary: `label-create` creates a repository label
+// next to an organization label of the same name, and repositories still carry the copies earlier
+// versions created. The repository label wins, the organization label is the fallback, and within
+// each an exact name precedes one that differs in case only, because `gt label create` treats both
+// as the same. The organization labels are read only for a name the repository does not have; a
+// repository owned by a user answers that read with 404.
+async function resolveForgejoLabels(names, repository, runner, step) {
+  const pick = (labels, name) =>
+    labels.find((label) => label.name === name) ??
+    labels.find((label) => label.name.toLowerCase() === name.toLowerCase());
+  const normalize = (labels) => labels.map(normalizeRepositoryLabel).filter(Boolean);
+  const own = normalize(
+    (await readRepositoryLabels({}, repository, runner, `${step} label read`)).labels,
+  );
+  let shared;
+  const resolved = [];
+  for (const name of names) {
+    requireString(name, 'payload label');
+    let label = pick(own, name);
+    if (label === undefined) {
+      shared ??= normalize(await readOrganizationLabels(repository, runner, step));
+      label = pick(shared, name);
+    }
+    if (label === undefined) {
+      fail('COMMAND_FAILED', `${step} found no label named ${name}`, { label: name }, false);
+    }
+    resolved.push(label);
+  }
+  return resolved;
+}
+
+async function readOrganizationLabels(repository, runner, step) {
+  try {
+    const { items } = await readForgejoPaginated(
+      repository,
+      `orgs/${encodeURIComponent(repository.owner)}/labels`,
+      runner,
+      `${step} organization label read`,
+    );
+    return items;
+  } catch (error) {
+    if (error instanceof RemoteTrackerError && error.details?.status === 404) return [];
+    throw error;
+  }
+}
+
+// A Forgejo issue is created through the raw API, because only there do labels travel as ids. The
+// forge drops the labels of an account that may not set them and still answers 201, so the labels of
+// the response are compared: the issue exists then, and a retry would create a second one.
+async function executeForgejoIssueCreate(input, repository, runner) {
+  const operation = 'issue-create';
+  const names = (input.payload ?? input).labels ?? [];
+  const labels =
+    names.length === 0 ? [] : await resolveForgejoLabels(names, repository, runner, operation);
+  const labelIds = [...new Set(labels.map(({ id }) => id))];
+  const plan = buildCommandPlan(operation, { ...input, labelIds }, repository);
+  const result = await runChecked(runner, plan, operation);
+  let issue;
+  try {
+    issue = gtApiSuccess(result, operation).body;
+  } catch (error) {
+    if (error.code !== 'INVALID_PAYLOAD') throw error;
+    // A 2xx whose body nobody can read: the normalizer below reports it as possibly applied.
+  }
+  const output = issue
+    ? JSON.stringify({ number: issue.number, url: issue.html_url })
+    : result.stdout;
+  const created = normalizeForgejoCreate(operation, { output }, repository, input);
+  const applied = new Set((issue?.labels ?? []).map((label) => label?.id));
+  const missing = labels.filter(({ id }) => !applied.has(id)).map(({ name }) => name);
+  if (missing.length > 0) {
+    fail(
+      'COMMAND_FAILED',
+      `${operation} created ${created.url} without its labels`,
+      { mutationMayHaveSucceeded: true, number: created.number, url: created.url, missing },
+      false,
+    );
+  }
+  return { created, command: redact(plan) };
 }
 
 // Creating a label is a read-then-write, because neither provider offers an idempotent create. The
@@ -11281,11 +11363,22 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
+    if (activeRepository.provider === 'forgejo' && operation === 'issue-create') {
+      const { created, command } = await executeForgejoIssueCreate(input, activeRepository, runner);
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: {
+          result: created,
+          command,
+          conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
+        },
+        dryRun: false,
+      };
+    }
     let operationRunner = runner;
-    if (
-      activeRepository.provider === 'forgejo' &&
-      (operation === 'issue-create' || operation === 'pr-create')
-    ) {
+    if (activeRepository.provider === 'forgejo' && operation === 'pr-create') {
       operationRunner = forgejoCreateRunner(operation, runner, activeRepository);
     } else if (
       operation === 'pr-create' &&

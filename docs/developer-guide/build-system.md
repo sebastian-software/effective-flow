@@ -2004,9 +2004,10 @@ HTTPS from the selected account's instance URL because `gt api` refuses URLs out
 and one route alone enables neither. Absent commands or routes become `UNSUPPORTED_CAPABILITY` before mutation. GitHub reads
 retain ETags for diagnostics, but body writes are reported as non-atomic because GitHub does not
 support conditional requests for these unsafe endpoints. Forgejo list reads page until an empty
-page, and create results are parsed from `gt ... --json number,url` and still validated as a
-reference of this repository and kind; a failed create whose stdout carries a valid created URL
-fails as non-retryable with `mutationMayHaveSucceeded: true` and the created number and URL. Every
+page. Issues are created through `gt api` with resolved label ids, pull requests through
+`gt pr create --json number,url`; both results are validated as a reference of this repository and
+kind, and a create that may have landed – any stated number or URL, a response without the sent
+labels, a 5xx – fails as non-retryable with `mutationMayHaveSucceeded: true`. Every
 `gt api --include` outcome is decided by the HTTP status on stderr, with the exit code used only
 when no status line was printed. CLI-level tests spawn the real entry points; the build and distribution
 checks prove that all three installed payloads contain every allowlisted script, identical and usable,
