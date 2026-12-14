@@ -2951,10 +2951,40 @@ test('transformRefs rejects legacy sf- refs for exposed, internal, and agent nam
 
 // --- invocationGuidanceForHarness ---
 
-test('invocationGuidanceForHarness pins the single native prefix for claude and codex', () => {
-  assert.equal(invocationGuidanceForHarness('claude'), '`/effective-flow <tool> [arguments]`');
+test('invocationGuidanceForHarness pins the single native prefix for codex', () => {
   assert.equal(invocationGuidanceForHarness('codex'), '`$effective-flow <tool> [arguments]`');
 });
+
+// Protects the invariant that chat text the model writes itself uses `/effective-flow` only
+// when the session context identifies Claude Code itself with no wrapping host, and
+// `$effective-flow` for T3 Code (any provider), any other wrapping host, or no clear signal:
+// the dollar prefix is the default in doubt, for the native Claude and the portable target.
+// Each marker is the smallest stable phrase of one property, so rewording stays free.
+for (const harness of ['claude', 'portable']) {
+  test(`invocationGuidanceForHarness ${harness} defaults to the dollar prefix in doubt`, () => {
+    const text = invocationGuidanceForHarness(harness);
+    const prose = text.replace(/\s+/g, ' ');
+    assert.ok(text.includes('`/effective-flow'), `${harness}: slash prefix is named`);
+    assert.ok(text.includes('`$effective-flow'), `${harness}: dollar prefix is named`);
+    assert.match(
+      text,
+      /^- T3 Code[^\n]*`\$effective-flow/m,
+      `${harness}: T3 Code takes the dollar prefix`,
+    );
+    assert.match(prose, /no wrapping host/, `${harness}: slash only without a wrapping host`);
+    assert.match(
+      prose,
+      /no clear signal[^.]*`\$effective-flow`/,
+      `${harness}: dollar is the default without a clear signal`,
+    );
+    assert.match(
+      prose,
+      /shell or environment check/,
+      `${harness}: no shell or environment check identifies the surface`,
+    );
+    assert.doesNotMatch(prose, /native syntax/, `${harness}: the native-syntax fallback is gone`);
+  });
+}
 
 // Protects the invariant that the portable router, the only target without a baked-in
 // prefix, tells the model to pick the chat prefix from the client surface, not the
