@@ -476,7 +476,8 @@ issue comes from the archived plan's `**Issue:** #<N>` header, never from pull-r
 head branch of the form `plan/issue-<M>` must agree with it. The pull request then carries one
 receipt with the non-closing relationship `refs`, plus `Refs #<N>` when the plan pull request's
 reference was dropped, so [`merge-gate`](./tools-deliver.md) can observe the issue after the merge.
-No in-progress label and no pull-request link comment are added. Without a valid header, with a
+The issue's labels and status comment come from the
+[plan mirror](./remote-tracker.md#mirrored-plan-status) instead. Without a valid header, with a
 different `Refs` already supplied, on a local or external tracker, without a configured tracker, or
 in hidden mode, the run adds neither and reports why, without asking for a tracker mode; the pull
 request stays legacy. Under autopilot the continuation adds nothing itself: autopilot is the only

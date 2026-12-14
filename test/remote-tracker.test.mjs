@@ -354,6 +354,9 @@ test('German finding writes localize display fields while preserving stable help
   );
 });
 
+const CLARIFICATION =
+  '## Clarification\n\n### Clarified\n\n- Sort by name.\n\n### Open questions\n\n- No open questions.';
+
 test('planning, apply, and PR comment builders emit canonical markers and reject attribution', () => {
   assert.match(
     buildCommentPayload('planning', { body: 'Plan' }).body,
@@ -364,6 +367,10 @@ test('planning, apply, and PR comment builders emit canonical markers and reject
     /effective-flow-apply-issues/,
   );
   assert.match(buildCommentPayload('pr', { body: 'Summary' }).body, /effective-flow-iterate/);
+  assert.match(
+    buildCommentPayload('clarification', { body: CLARIFICATION }).body,
+    /^<!-- effective-flow-clarification -->\n/,
+  );
   assert.throws(
     () => buildCommentPayload('pr', { body: 'Generated with Codex' }),
     (error) => error.code === 'INVALID_PAYLOAD',
@@ -380,8 +387,54 @@ test('planning, apply, and PR comment builders emit canonical markers and reject
     () => buildCommentPayload('release', { body: 'Shipped' }),
     (error) =>
       error.code === 'INVALID_PAYLOAD' &&
-      error.message === 'comment kind must be one of planning, apply, pr, pr-review',
+      error.message ===
+        'comment kind must be one of planning, clarification, decomposition, issue-state, apply, pr, pr-review',
   );
+});
+
+// Invariant: a clarification comment holds exactly its clarified decisions and open questions in one
+// language, reports whether a question is open, and passes the secret boundary of child bodies.
+test('the clarification builder accepts only its sections and reports open questions', () => {
+  const build = (body) => buildCommentPayload('clarification', { body });
+  const plain = build(CLARIFICATION);
+  assert.equal(plain.openQuestions, false);
+  assert.equal(plain.marker, 'effective-flow-clarification');
+  assert.deepEqual(build(plain.body), plain, 'a rebuild of the stamped body is stable');
+
+  const open = CLARIFICATION.replace('- No open questions.', '- Ascending or descending?');
+  assert.equal(build(open).openQuestions, true);
+  const german = [
+    '## Klärung',
+    '### Geklärt',
+    '- Nach Name sortieren.',
+    '### Offene Fragen',
+    '- Keine offenen Fragen.',
+  ].join('\n\n');
+  assert.equal(build(german).openQuestions, false);
+
+  for (const body of [
+    '## Clarification',
+    `Intro\n\n${CLARIFICATION}`,
+    `${CLARIFICATION}\n\n### Acceptance criteria\n\n- [ ] x`,
+    `${CLARIFICATION}\n- Another question?`,
+    CLARIFICATION.replace('- No open questions.', ''),
+    CLARIFICATION.replace('### Open questions', '### Offene Fragen'),
+  ]) {
+    assert.throws(
+      () => build(body),
+      (error) =>
+        error.code === 'INVALID_PAYLOAD' && error.details.reason === 'clarification-sections',
+      body,
+    );
+  }
+  assert.throws(
+    () => build(CLARIFICATION.replace('Sort by name.', 'x'.repeat(65_536))),
+    (error) => error.code === 'INVALID_PAYLOAD' && error.details.unit === 'utf8-bytes',
+  );
+
+  const token = `ghp_${'a'.repeat(36)}`;
+  const guarded = build(CLARIFICATION.replace('Sort by name.', `Use token ${token} here.`));
+  assert.doesNotMatch(guarded.body, new RegExp(token), 'a credential never reaches the comment');
 });
 
 test('dedup unions issue numbers before comparing canonical and legacy signatures', () => {
@@ -3219,6 +3272,36 @@ test('planning comments validate decomposition markers while legacy prose remain
   );
 });
 
+// Invariant: plan-issue's decomposition comment holds only the split approval and the child
+// references, so its builder stamps its own marker and refuses any prose beside the one canonical
+// section; the parser still reads the stored records.
+test('the decomposition comment builder accepts exactly one canonical section and nothing else', async () => {
+  const { section } = buildGithubDecomposition([
+    {
+      key: 'child-01',
+      title: 'Child',
+      workflow: 'Feature',
+      body: '**Recommended workflow:** Feature\n\nRequirement',
+      status: 'proposed',
+      issue: null,
+    },
+  ]);
+  const envelope = await executeOperation('decomposition-comment-build', { body: section });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(envelope.data.body, `<!-- effective-flow-decomposition -->\n${section}`);
+  assert.equal(parseDecompositionRecords(envelope.data.body).records[0].key, 'child-01');
+  for (const body of [`Planning prose\n\n${section}`, `${section}\n\nTrailing prose`, 'x']) {
+    assert.throws(
+      () => buildCommentPayload('decomposition', { body }),
+      (error) =>
+        error.code === 'INVALID_PAYLOAD' && error.details.reason === 'decomposition-section-only',
+    );
+  }
+  const removed = await executeOperation('planning-comment-build', { body: 'Plan' });
+  assert.equal(removed.ok, false);
+  assert.equal(removed.error.message, 'unknown operation: planning-comment-build');
+});
+
 test('body mutation previews require a caller-supplied fresh body hash', async () => {
   const envelope = await executeOperation(
     'issue-update-body',
@@ -5490,8 +5573,12 @@ test('hidden mode refuses a body that names the tool, a hand-written marker incl
   assert.equal(plain.ok, true);
 });
 
-test('hidden mode fails closed for the two issue-tracker comment kinds', async () => {
-  for (const operation of ['planning-comment-build', 'apply-comment-build']) {
+test('hidden mode fails closed for the issue-tracker comment kinds', async () => {
+  for (const operation of [
+    'clarification-comment-build',
+    'decomposition-comment-build',
+    'apply-comment-build',
+  ]) {
     const envelope = await executeOperation(operation, { body: 'x', visibility: 'hidden' });
     assert.equal(envelope.ok, false, operation);
     assert.equal(envelope.error.details.reason, 'hidden-mode-tracker-write');
@@ -22583,7 +22670,7 @@ test("pr-approval-evidence-read (Forgejo) reads only the runner login's permissi
 });
 
 test('a comment built by an Effective Flow builder can never carry approval syntax, so the verifier never sees one it wrote', () => {
-  for (const kind of ['planning', 'apply', 'pr', 'pr-review']) {
+  for (const kind of ['planning', 'clarification', 'decomposition', 'apply', 'pr', 'pr-review']) {
     assert.throws(
       () => buildCommentPayload(kind, { body: AE_APPROVE }),
       (error) => error.code === 'INVALID_PAYLOAD' && error.details.reason === 'approval-syntax',

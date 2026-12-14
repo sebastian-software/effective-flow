@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  carriesCommentMarker,
   createIssueIntake,
   forgeLogin,
   resolveAuthor,
+  runnerAuthored,
+  RUNNER_RECORD_KINDS,
+  partitionRunnerRecords,
+  selectRunnerRecord,
   trustedAuthor,
 } from '../src/scripts/issue-intake-core.mjs';
 
@@ -54,6 +59,66 @@ test('trustedAuthor trusts a stated write permission or the runner login only', 
   assert.equal(trustedAuthor({ login: 'someone', write: false }, 'runner'), false);
   assert.equal(trustedAuthor({ login: 'runner', write: null }, null), false);
   assert.equal(trustedAuthor(undefined, 'runner'), false);
+});
+
+// Invariant: a marked record counts only when the authenticated runner login wrote it. Foreign ones
+// are returned apart so a caller reports them, and write permission never makes one trusted.
+test('selectRunnerRecord takes the newest own record and separates foreign ones', () => {
+  const comment = (id, login, body, write) => ({ id, body, author: { login, write } });
+  const stamped = '<!-- effective-flow-clarification -->\n## Clarification';
+  const comments = [
+    comment(1, 'Runner', stamped),
+    comment(2, 'runner', stamped),
+    comment(3, 'writer', stamped, true),
+    comment(4, 'runner', `> ${stamped}`),
+    comment(5, 'runner', '<!-- effective-flow-decomposition -->'),
+  ];
+  const ids = ({ record, foreign }) => [record?.id ?? null, foreign.map(({ id }) => id)];
+  assert.deepEqual(ids(selectRunnerRecord(comments, 'clarification', 'RUNNER')), [2, [3]]);
+  assert.deepEqual(ids(selectRunnerRecord(comments, 'decomposition', 'runner')), [5, []]);
+  assert.deepEqual(ids(selectRunnerRecord([comments[2]], 'clarification', 'runner')), [null, [3]]);
+  for (const login of [null, undefined, '']) {
+    assert.deepEqual(ids(selectRunnerRecord(comments, 'clarification', login)), [null, [1, 2, 3]]);
+  }
+  assert.equal(runnerAuthored({ login: null }, 'runner'), false);
+  assert.equal(carriesCommentMarker(undefined, 'clarification'), false);
+  assert.equal(carriesCommentMarker(`text\n${stamped}`, 'clarification'), false);
+});
+
+// Invariant: a planning reader keeps the runner's clarification record and every unmarked comment;
+// the runner's bookkeeping and every foreign marked comment never reach planning input.
+test('partitionRunnerRecords keeps only the clarification record in planning input', () => {
+  const comment = (id, login, body) => ({ id, body, author: { login } });
+  const comments = [
+    comment(1, 'runner', '<!-- effective-flow-clarification -->\nOld'),
+    comment(2, 'runner', '<!-- effective-flow-clarification -->\nNew'),
+    comment(3, 'runner', '<!-- effective-flow-decomposition -->\nSplit'),
+    comment(4, 'runner', '<!-- effective-flow-issue-state -->\nStatus'),
+    comment(5, 'writer', '<!-- effective-flow-issue-state -->\nForged'),
+    comment(6, 'writer', 'Quoted:\n<!-- effective-flow-issue-state -->'),
+    comment(7, 'runner', '<!-- effective-flow-plan-issues -->\nLegacy'),
+  ];
+  const own = partitionRunnerRecords(comments, 'Runner');
+  assert.deepEqual(
+    RUNNER_RECORD_KINDS.map((kind) => own.records[kind]?.id),
+    [2, 3, 4],
+  );
+  assert.deepEqual(
+    own.planning.map(({ id }) => id),
+    [2, 6, 7],
+  );
+  assert.deepEqual(
+    own.foreign.map(({ kind, comment: { id } }) => [kind, id]),
+    [['issue-state', 5]],
+  );
+  // Without a proven login no comment is a record, and none of the marked ones is planning input.
+  const unknown = partitionRunnerRecords(comments, null);
+  assert.deepEqual(Object.values(unknown.records), [null, null, null]);
+  assert.deepEqual(
+    unknown.planning.map(({ id }) => id),
+    [6, 7],
+  );
+  assert.equal(unknown.foreign.length, 5);
 });
 
 test('forgeLogin lowercases a valid login and rejects anything else', () => {

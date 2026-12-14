@@ -95,11 +95,6 @@ completed: its resume hint asks for the checked scope plus `DONE`/`ABORT`, then 
 escalation and user options follow. `ABORT` is terminal for the step.
 
 ```lazy-include
-judgment-draft-snapshot
-when: issue mode – the judged artifact is a remote planning comment
-```
-
-```lazy-include
 judgment-inline-fallback
 when: the judgment spawn is unavailable, declined, aborted, or escalated past Retry 1, or the judged artifact already holds a `Record (` / `Vermerk (` line or a `not performed` / `nicht durchgeführt` open point
 ```

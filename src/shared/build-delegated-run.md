@@ -181,6 +181,15 @@ when: a review report is written or an existing one is augmented
    For delegated execution, record the already-resolved mode with `authorize-execution` before setup creates/switches artifacts; after actual setup/lifecycle proof, append `transition-execution` before baseline capture or any worker. Use this build-run ID as the owned lifecycle session ID. Follow `build-run-contract`; every subsequent snapshot uses that active receipt. Last, capture the diff baseline per "Diff baseline".
 
 ```lazy-include
+issue-state-sync
+when: step 0 is complete, the source is a plan file with an issue header, and no caller has sent the `started` event
+```
+
+**Start mirror.** After step 0, for a plan file whose header names an issue, mirror the start once
+with the `started` event, the plan path, the delivery branch and, on a plan pull request, its number.
+Under `Commit: caller-owned` or `Decision mode: scored` the caller has sent it: send nothing.
+
+```lazy-include
 execution-profiles
 when: step 0 is complete and the initial packets are about to be classified, or a Fast fallback is handled
 ```

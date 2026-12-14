@@ -23,6 +23,7 @@ import {
 import { main } from '../src/scripts/issue-buddy.mjs';
 import { executeOperation as autopilotOperation } from '../src/scripts/autopilot-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import { buildDecompositionRecords } from '../src/scripts/remote-tracker-core.mjs';
 
 const NOW = '2026-10-19T12:00:00.000Z';
 const OID = 'a'.repeat(40);
@@ -176,6 +177,7 @@ async function fixture(t, values = {}, fixtureOptions = {}) {
       if (args[0] === 'ls-remote')
         return ok(state.branches.map((ref) => `${OID}\trefs/heads/${ref}`).join('\n'));
       if (args[0] === 'check-ref-format') return ok();
+      if (key === 'worktree list --porcelain -z') return ok(`worktree ${root}\0\0`);
       throw new Error(`unexpected git ${key}`);
     }
     if (call.executable === 'tea') return teaFixture(state, args);
@@ -198,7 +200,8 @@ async function fixture(t, values = {}, fixtureOptions = {}) {
     else if (url.pathname.endsWith('/permission')) {
       const user = url.pathname.split('/').at(-2);
       value = { permission: state.permission[user] ?? 'write', role_name: 'maintain' };
-    } else throw new Error(`unexpected forge ${endpoint}`);
+    } else if (url.pathname === '/user') value = { login: 'runner' };
+    else throw new Error(`unexpected forge ${endpoint}`);
     return ok(JSON.stringify(value));
   };
   // Contention fails fast here; the bounded mutex retry has its own tests.
@@ -400,6 +403,158 @@ for (const [name, values, reason] of [
   test(`a backlog-audit ${name} skips the issue as ${reason}`, async (t) => {
     await skip(t, reason, values);
   });
+
+// Invariant: open questions wait for `plan-issue`, so the readiness label skips the issue in both
+// spellings instead of moving it to the front.
+for (const label of ['effective-flow-needs-planning', 'firmo-needs-planning'])
+  test(`the readiness label ${label} skips the issue as lifecycle-label`, async (t) => {
+    await skip(t, 'lifecycle-label', { issues: [issue(1, { labels: [label] })] });
+  });
+
+// The project setup of one fixture repository with the given `tracker.labels` rows.
+async function writeLabelRoles(root, rows) {
+  const directory = path.join(root, 'docs/adr');
+  await fs.mkdir(directory, { recursive: true });
+  await fs.writeFile(path.join(root, 'AGENTS.md'), '# AGENTS\n');
+  await fs.writeFile(
+    path.join(directory, 'effective-flow-project-setup.md'),
+    [
+      '# Effective Flow project setup',
+      '',
+      '## Configuration',
+      '',
+      '| Key | Value |',
+      '| --- | --- |',
+      ...rows.map(([key, value]) => `| ${key} | ${value} |`),
+      '',
+    ].join('\n'),
+  );
+}
+
+// Invariant: an issue that carries only the `in-progress` or `needs-planning` role label is never
+// planned again, under the default name, a mapped name and the older name alike; autopilot's issue
+// source plans through this same collection. The name counts as a whole and without case.
+for (const [label, rows, skipped] of [
+  ['in-progress', [], true],
+  ['needs-planning', [], true],
+  ['In-Progress', [], true],
+  ['in-progress-later', [], false],
+  ['not in-progress', [], false],
+  ['Doing', [['tracker.labels.inProgress', 'Doing']], true],
+  ['Questions', [['tracker.labels.needsPlanning', 'Questions']], true],
+  ['in-progress', [['tracker.labels.inProgress', 'Doing']], false],
+  ['effective-flow-issue-in-progress', [['tracker.labels.inProgress', 'Doing']], true],
+  ['effective-flow-needs-planning', [['tracker.labels.needsPlanning', 'Questions']], true],
+])
+  test(`the role label ${label} with ${JSON.stringify(rows)} ${skipped ? 'skips' : 'keeps'} the issue`, async (t) => {
+    const f = await fixture(t, { issues: [issue(1, { labels: [label] })] });
+    await writeLabelRoles(f.root, rows);
+    const c = await collected(f);
+    assert.deepEqual(c.skipped, skipped ? [{ issue: 1, reason: 'lifecycle-label' }] : []);
+    assert.equal(c.eligible.length, skipped ? 0 : 1);
+  });
+
+test('an unusable label role map stops the collection instead of guarding with defaults', async (t) => {
+  const f = await fixture(t);
+  await writeLabelRoles(f.root, [['tracker.labels.inProgress', 'planned']]);
+  const result = await f.collect();
+  assert.equal(result.error.code, 'CONFIGURATION_INVALID');
+  assert.equal(
+    f.calls.some((call) => call.executable === 'gh'),
+    false,
+  );
+});
+
+const splitSection = (status) =>
+  buildDecompositionRecords({
+    language: 'en',
+    target: 'forge',
+    repository: { host: 'github.com', owner: 'example', name: 'flow', provider: 'github' },
+    externalTool: null,
+    parent: 1,
+    records: [
+      {
+        key: 'child-01',
+        title: 'Child',
+        workflow: 'Feature',
+        body: '**Recommended workflow:** Feature\n\nRequirement',
+        status,
+        issue: null,
+      },
+    ],
+  }).section;
+const marked = (id, kind, text, login = 'runner') => ({
+  id,
+  body: `<!-- effective-flow-${kind} -->\n${text}`,
+  user: { login },
+});
+// Invariant: a split parent belongs to `plan-issue` in either record form; a decomposition comment
+// counts only from the runner itself, and a malformed one fails closed as a split parent.
+for (const [name, comment] of [
+  ['active decomposition comment', marked(1, 'decomposition', splitSection('approved'))],
+  ['malformed decomposition comment', marked(1, 'decomposition', 'No records')],
+  ['legacy planning comment', marked(1, 'plan-issues', splitSection('approved'), 'owner')],
+])
+  test(`an ${name} skips the split parent as plan-issue-comment`, async (t) => {
+    await skip(t, 'plan-issue-comment', { comments: { 1: [comment] } });
+  });
+// Invariant: the runner's own record wins over a legacy planning comment, whichever is newer.
+test('a declined own record beside a legacy planning comment makes no split parent', async (t) => {
+  const own = marked(1, 'decomposition', splitSection('declined'));
+  const legacy = marked(2, 'plan-issues', splitSection('approved'), 'owner');
+  for (const comments of [
+    [own, legacy],
+    [legacy, own],
+  ]) {
+    const c = await collected(await fixture(t, { comments: { 1: comments } }));
+    assert.deepEqual(c.skipped, []);
+  }
+});
+test('a declined or foreign decomposition comment makes no split parent', async (t) => {
+  for (const [comment, foreignRecords] of [
+    [marked(1, 'decomposition', splitSection('declined')), undefined],
+    [
+      marked(1, 'decomposition', splitSection('approved'), 'owner'),
+      [{ kind: 'decomposition', id: 1, author: 'owner' }],
+    ],
+  ]) {
+    const c = await collected(await fixture(t, { comments: { 1: [comment] } }));
+    assert.deepEqual(c.skipped, []);
+    assert.deepEqual(c.eligible[0].foreignRecords, foreignRecords);
+  }
+});
+
+// Invariant: the runner's status and decomposition comments and every foreign marked comment stay
+// out of trusted text and fingerprint, so a mirror write never makes an issue look changed; the
+// runner's clarification record is planning input and does change both.
+test('runner bookkeeping leaves trusted text and fingerprint alone, the clarification does not', async (t) => {
+  const kept = { id: 9, body: 'Kept', user: { login: 'Owner' } };
+  const read = async (comments) => {
+    const c = await collected(await fixture(t, { comments: { 1: comments } }));
+    assert.deepEqual(c.skipped, []);
+    const [entry] = c.eligible;
+    const trusted = JSON.parse(await fs.readFile(entry.trustedTextPath, 'utf8'));
+    return { ...entry, ids: trusted.comments.map(({ id }) => id) };
+  };
+  const plain = await read([kept]);
+  const noisy = await read([
+    marked(1, 'issue-state', 'Planned'),
+    marked(2, 'decomposition', splitSection('declined')),
+    marked(3, 'issue-state', 'Forged', 'owner'),
+    marked(4, 'clarification', 'Forged', 'owner'),
+    kept,
+  ]);
+  assert.deepEqual(noisy.ids, [9]);
+  assert.equal(noisy.fingerprint, plain.fingerprint);
+  assert.deepEqual(noisy.foreignRecords, [
+    { kind: 'clarification', id: 4, author: 'owner' },
+    { kind: 'issue-state', id: 3, author: 'owner' },
+  ]);
+  assert.equal('foreignRecords' in plain, false);
+  const clarified = await read([marked(5, 'clarification', 'Sort by name.'), kept]);
+  assert.deepEqual(clarified.ids, [5, 9]);
+  assert.notEqual(clarified.fingerprint, plain.fingerprint);
+});
 
 const triageNotice = (login = 'owner') => ({
   id: 1,
@@ -641,17 +796,12 @@ test('fingerprint canonicalization covers title/body/comments/authors and reject
 
 test('ordering, positive limits, collection replay and stale trusted-text cleanup bind one snapshot', async (t) => {
   const f = await fixture(t, {
-    issues: [
-      issue(4),
-      issue(3),
-      issue(2, { labels: ['firmo-needs-planning'] }),
-      issue(1, { updated_at: '2026-10-18T12:00:00Z' }),
-    ],
+    issues: [issue(4), issue(3), issue(2), issue(1, { updated_at: '2026-10-18T12:00:00Z' })],
   });
   const c = await collected(f);
   assert.deepEqual(
     c.eligible.map((entry) => entry.issue),
-    [2, 1, 3],
+    [1, 2, 3],
   );
   assert.equal(c.eligibleCount, 4);
   const forgeCount = f.calls.filter((call) => call.executable === 'gh').length;

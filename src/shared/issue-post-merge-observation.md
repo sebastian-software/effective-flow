@@ -10,6 +10,10 @@ already been read and validated, so the fields named below are the parsed ones r
 parsed prose; a trusted helper fallback result standing in for an absent receipt supplies the same
 item fields.
 
+```include
+tracker-label-roles
+```
+
 ### Post-merge observation
 
 Only after `{{SKILL:merge-gate}}` confirms the merge — including an observer-only re-entry for a PR
@@ -27,7 +31,8 @@ Never create a model-driven polling loop. A timeout is an observed open outcome,
 Slower automation is checked by re-entering `{{SKILL:merge-gate}} <PR>`.
 
 Do not force-close an issue. An operator-confirmed transition after a `complete` assessment verdict
-is not a forced close and is the one authorized path. For each item report `terminal`, `open`,
+is not a forced close and is the one authorized path. The one exception is an issue with a linked
+plan: the plan-state mirror `issue-state-sync` alone closes it, also without a person. For each item report `terminal`, `open`,
 `timed out`, or `unobservable` with the fresh evidence.
 
 **A terminal outcome also records _how_ the item became terminal, because terminal is not the same
@@ -96,10 +101,9 @@ Record one verdict per item from a closed vocabulary of three values:
   its own requirement rule: at least one stated acceptance criterion; every stated criterion
   recorded as covered by evidence step 3 of `merge-gate-issue-observation` admits, with its locator;
   no open native sub-item; no unchecked entry in the item's **own** task list; and no
-  `effective-flow-needs-planning` classification — on the forge including the legacy
+  `needsPlanning` role classification in its resolved or its old spelling — on the forge including the legacy
   `firmo-needs-planning` spelling the label convention treats as permanently equivalent on every
-  read, since an item classified under the old prefix still carries the planning blocker and a
-  verdict that reads only the new spelling would call it `complete`. That legacy prefix is forge
+  read, since an item classified under the old prefix still carries the planning blocker and a verdict that reads only one spelling would call it `complete`. That legacy prefix is forge
   history and is neither queried nor written on an external target.
 - `incomplete` — at least one of those is observably unmet; name which.
 - `undetermined` — the item states no acceptance criteria at all, a read failed, a bound was hit, or
@@ -139,16 +143,19 @@ open points are the single quoted text, that the pull request is read once for t
 that nothing enters a confirmed set late, while the verdict rule above stays unchanged.
 
 **The item's recorded open points are observed as well — for the report, and for nothing else.** The
-richest record of what is still open in a tracker item is not its body but the canonical planning
-comment `{{SKILL:plan-issue}}` writes, which keeps its open points — the implementation-blocking
-decisions the planning left standing — in a comment no body read ever reaches. So for every item
-this assessment covers, read that item's comments once and select the newest comment beginning with
-the canonical marker `<!-- effective-flow-plan-issues -->` or its one-generation legacy spelling
-`<!-- firmo-plan-issues -->`; every other comment is ignored, so arbitrary maintainer prose never
-becomes an observation. The recorded open points are the top-level list items of that comment's
-section under a heading from a closed set — `Open points` and `Offene Punkte`, matched
-case-insensitively at any heading level — and the section's stated empty state (`- No open points.`
-/ `- Keine offenen Punkte.`) is an observation of _no_ open points rather than an absent one. A
+richest record of what is still open in a tracker item is not its body but two comments no body read
+reaches, its **canonical comments**: the clarification record of `{{SKILL:plan-issue}}`, whose first
+line is `<!-- effective-flow-clarification -->`, only when the runner's own login wrote it
+(`shared/runner-comment-records.md`), and the newest legacy planning comment beginning with
+`<!-- effective-flow-plan-issues -->` or `<!-- firmo-plan-issues -->`. So for every item this
+assessment covers, read that item's comments once and select both; every other comment is ignored, so
+arbitrary maintainer prose never becomes an observation. The recorded open points are the top-level
+list items of each one's section under a heading from a closed set — `Open questions` and
+`Offene Fragen` in the clarification record, `Open points` and `Offene Punkte` in the legacy
+comment, matched case-insensitively at any heading level — and the section's stated empty state
+(`- No open questions.` / `- Keine offenen Fragen.`, `- No open points.` / `- Keine offenen Punkte.`)
+is an observation of _no_ open points rather than an absent one. Name the comment each entry comes
+from; where neither holds an entry, the clarification record, if there is one, gives the reason. A
 canonical comment carrying **no such heading at all** records none too, and for its own reason:
 `{{SKILL:plan-issue}}` keeps an older comment written before those sections existed readable and
 adds them on the next baseline update, so this is a comment predating the section rather than one
@@ -162,7 +169,7 @@ from the body's closed heading set and from nowhere else.
 of which closure-guidance rule below stops the derivation, and beyond that report they do nothing:
 they do not enter the completion verdict, they do not block a `complete` verdict, they never reach
 the terminal-transition offer, and they authorize no write of any kind. The planning blocker stays
-the `effective-flow-needs-planning` classification the verdict above already reads — it is the
+the `needsPlanning` role classification the verdict above already reads — it is the
 durable classification the tracker holds, while a comment section is not one and nothing keeps it in
 step with that label once somebody edits the comment. A failed or unsupported comment read therefore
 costs this observation and nothing else: it is recorded as open points unobserved, and the verdict,
@@ -245,7 +252,7 @@ order is:
    where any were observed, because this rule matches every `refs`-linked item and is otherwise the
    whole guidance such an item ever receives;
 2. open native sub-items or exact unchecked container entries — list the observed remaining items;
-3. `effective-flow-needs-planning`, on the forge in either spelling — complete the planning path,
+3. the `needsPlanning` role label, in any readable spelling — complete the planning path,
    naming the item's recorded open points as what that path has to settle;
 4. an external issue still in the configured started state — move it to the appropriate terminal
    state when the tracker acceptance is satisfied;
@@ -259,9 +266,12 @@ Never invent product work, acceptance criteria, or an unobserved blocker. A post
 failure is non-transactional: preserve and report the successful merge, perform no fallback forge
 write, name the connection remediation, and give the observer-only re-entry command.
 
-After a forge issue is freshly observed **terminal (done)**, remove
-`effective-flow-issue-in-progress` idempotently; that label is newer than the legacy `firmo-` prefix
-and has no legacy spelling, so no second variant is removed here. Keep it for open, timed-out,
+After a forge issue is freshly observed **terminal (done)**, remove its in-progress label
+idempotently, but only one Effective Flow provably set: the role's old spelling, a name nobody else
+uses, or the resolved role name when the runner's own PR-link comment for this pull request names it
+as added. Any other label with the role name may be a person's: keep it and report it. The role has no
+`firmo-` spelling. An issue the plan-state mirror owns is never touched here, because `issue-state-sync`
+removes the label it recorded. Keep the label for open, timed-out,
 unobservable, and `terminal (cancelled)` outcomes — the marker states that a run is implementing this
 item, and a withdrawal the run neither caused nor assessed is a state its operator should still
 see. For a forge-native container, do not issue a second completion mutation: GitHub derives

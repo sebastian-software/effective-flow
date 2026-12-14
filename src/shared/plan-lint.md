@@ -36,6 +36,9 @@ keep the order of `files`. Every file entry carries all of these keys:
 - `title` (first H1), `workflow`, `docCategory`, `targetPath`: header values as strings, or `null`.
 - `baseBranch`: the Base branch header value, or `null`; `baseBranchError` is `invalid` (not
   `origin/<branch>`) or `ambiguous` (repeated), else `null`. A non-null error is a lint finding.
+- `issue` (a number) or `externalIssue` (a string): the value of the plan's one issue header, else
+  `null`; `issueHeaderError` is `invalid` (a malformed header of either kind) or `ambiguous` (more
+  than one, both kinds counted), else `null`. A non-null error is a lint finding.
 
 Lines inside fenced code blocks never count, except in the open-points section, where every
 non-blank line counts; an unclosed code fence never hides the content after it. Besides the contract labels, the script owns the legacy headings `## Open Points` and

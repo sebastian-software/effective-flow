@@ -373,6 +373,11 @@ test('parseIssueHeader reads the header block only', () => {
   assert.equal(parseIssueHeader('# T\n\n## Req\n\n**Issue:** #7\n'), null);
   assert.equal(parseIssueHeader('# T\n'), null);
   assert.throws(() => parseIssueHeader('# T\n**Issue:** #07\n'), /header/);
+  assert.equal(parseIssueHeader('# T\n**External issue:** ABC-1\n'), null);
+  assert.throws(
+    () => parseIssueHeader('# T\n**Issue:** #7\n**External issue:** ABC-1\n'),
+    /header/,
+  );
 });
 
 // ---------------------------------------------------------------------------------------------

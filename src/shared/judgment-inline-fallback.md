@@ -9,8 +9,7 @@ artifact that already holds one of their records or open points.
   and write the inline record.
 - **Skip:** when the user picks "continue with the next phase", or the spawn returns `ABORT`, which
   is terminal for the step and starts no retry, write the skip record and one
-  implementation-blocking open point that names the re-entry invocation:
-  `{{SKILL:plan-issue}} <issue>` for a planning comment, otherwise
+  implementation-blocking open point that names the re-entry invocation
   `{{SKILL:review}} <artifact file>`; an investigation writes none (see Location). The skip open
   point counts as deliberately deferred; only its replacement clears it.
 - **Reduced scope:** a Retry 2 or Retry 3 result is accepted and gets the reduced-scope record.
@@ -38,8 +37,8 @@ contract reading, and they name no harness, model, or session ID.
 
 ### Location and lifetime
 
-- **Plans and planning comments:** directly below the result line of `## Plan review` /
-  `## Plan-Review` (`###` in a comment); the open point goes into the open-points section.
+- **Plans:** directly below the result line of `## Plan review` /
+  `## Plan-Review`; the open point goes into the open-points section.
 - **Concepts:** in `## Risks and open questions` / `## Risiken und offene Fragen`; the open point
   goes into the open-points section.
 - **Investigation:** in "Independent challenge" when the Phase 5 report is written. There the

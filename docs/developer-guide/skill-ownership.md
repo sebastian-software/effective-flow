@@ -328,9 +328,8 @@ itself, its eager and lazy include closure, the named worker roles of the spawn-
 its source or that closure with their own include closures, and every tool behind a
 declared `WORKFLOW_EDGES` entry in `build.mjs`, transitively, whatever the edge's mode (the edges
 into exposed tools include `merge-gate → iterate`, mode `pr`; `apply-plan`, `apply-issues`,
-`apply-review` and `iterate` → `build`, `fix`, `refactor`, `docs`; and `plan → plan-issue` for
-the gateway's handoff cases). Choosing a local plan for a single forge issue stays in `plan`;
-the [shared issue-input fragment](../../src/shared/issue-planning-input.md) adds no domain-skill
+`apply-review` and `iterate` → `build`, `fix`, `refactor`, `docs`). Planning an issue reference
+stays in `plan`; the [shared issue-input fragment](../../src/shared/issue-planning-input.md) adds no domain-skill
 or workflow edge.
 
 The `commit` and `pr` handoffs are also declared for `build`, `fix`, `refactor`, `docs`, `maintain`,
@@ -395,13 +394,13 @@ reachable for portable Issue Buddy, Autopilot issue-source preflight and cleanup
 projections omit both this consumer and its manifest entry. No planning playbook is copied.
 
 The lazy `standard-workflow-fit` fragment delegates the standard-workflow fit judgment of `plan`,
-`plan-issue`, `plan-review` and Issue Buddy flat planning to `effective-delivery`. That reusable
+`plan-review` and Issue Buddy flat planning to `effective-delivery`. That reusable
 fit-assessment guidance is pending upstream in the skills repository; until it ships, `src/` keeps
 only the operational criteria the judgment handoff carries and a minimal fallback, and cuts the
 criteria back to artifact and decision routing once the skill covers them.
 
 The lazy `new-required-dependency` fragment delegates the necessity judgment for a toolchain, runtime or
 service that a plan makes newly required for an existing check to `effective-delivery`, from `plan`,
-`plan-issue`, `plan-review` and Issue Buddy flat planning. That reusable guidance is pending upstream;
+`plan-review` and Issue Buddy flat planning. That reusable guidance is pending upstream;
 until it ships, `src/` keeps only the operational trigger, the four recorded fields, the necessity rule
 and the decision rule, and cuts them back to artifact and decision routing once the skill covers them.

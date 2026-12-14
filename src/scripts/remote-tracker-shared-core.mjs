@@ -329,8 +329,13 @@ export function parseReference(reference, options = {}) {
   return { kind, number: Number(match[4]), repository };
 }
 
+// `planning` is the legacy planning-comment marker: no operation writes it any more, and it stays
+// for the legacy readers and their fixtures.
 const COMMENT_MARKERS = Object.freeze({
   planning: 'effective-flow-plan-issues',
+  clarification: 'effective-flow-clarification',
+  decomposition: 'effective-flow-decomposition',
+  'issue-state': 'effective-flow-issue-state',
   apply: 'effective-flow-apply-issues',
   pr: 'effective-flow-iterate',
   'pr-review': 'effective-flow-pr-review',

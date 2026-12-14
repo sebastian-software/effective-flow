@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1055
+contextBudget: 1067
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -229,15 +229,15 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
      (Phase 1). That blocks a merge rather than
      stopping the run, and the missing identity is reported as the reason.
    - Without `issueCommentsRead` the run **continues**, and loses exactly one observation. The gate
-     then cannot read a forge issue's canonical planning comment, so Phase 5.5 records that issue's
+     then cannot read a forge issue's canonical comments, so Phase 5.5 records that issue's
      open points as unobserved and reports them that way instead of listing them. Nothing else
      degrades, because those open points are **report-only**: no completion verdict, no
      terminal-transition offer and no write of this run reads them, so an issue whose open points
      went unobserved reaches exactly the verdict, offer and writes it would have reached with the
-     comment in hand. An unobserved record is also not the same result as a planning comment that
+     comment in hand. An unobserved record is also not the same result as a canonical comment that
      recorded no open points, and the report keeps the two apart. On **Forgejo** this capability
      rides the issue and issue-comment support rather than the `tea api` transport `issueClose`
-     needs, so a `tea` built without `--include` still reads the canonical planning comment.
+     needs, so a `tea` built without `--include` still reads the canonical comments.
    - Without `issueClose` the run **continues**. Like `viewerRead`, this is a capability whose
      absence ends nothing: the gate then holds no proven transition path for a forge issue, so the
      Phase-5.5 completion offer is unavailable for every forge issue of this run and that is reported
@@ -255,11 +255,12 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
      without `--include` reports `issue-close` unsupported, which makes the Phase-5.5 offer
      unavailable for forge issues and changes nothing else about the run. `issueCommentsRead` rides
      no part of that transport — it follows `tea`'s own issue and issue-comment support — so the
-     same build still reads a forge issue's canonical planning comment.
+     same build still reads a forge issue's canonical comments.
      In observer-only mode require only the forge **reads** needed to prove the PR/repository/merge
      and the receipt target's observation capabilities. `issueCommentsRead` is **not** among the
      required ones: it degrades exactly as its paragraph above states, costing the open-points
-     observation and never rejecting the run. Beyond those reads this path uses exactly one
+     observation and never rejecting the run. Beyond those reads and the writes
+     of Phase 5.5's plan-state mirror (`issue-state-sync`) this path uses exactly one
      **optional mutation** — `issueClose`, and only where the Phase-5.5 offer is both eligible and
      confirmed. It is a mutation and is never counted among the required reads; its absence makes
      that offer unavailable for forge issues and never degrades or rejects the run, and neither do

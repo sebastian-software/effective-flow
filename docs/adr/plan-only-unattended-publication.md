@@ -16,6 +16,10 @@ files, merge, close issues, or write issue comments or labels, and it keeps the 
 and the loopback TCP mutation mutex. An operator removes prior leftovers, including leftovers after
 a push, before retrying.
 
+**Superseded in part:** after a confirmed publication the pass now mirrors that plan's status on its
+issue, one label and one status comment
+([plans only in files](file-only-plans-issue-state-sync.md)); it writes nothing else there.
+
 **Superseded in part:** this decision originally required the primary checkout, forbade a
 worktree and serialized passes with a whole-pass lock. [Parallel issue planning](parallel-issue-planning.md)
 replaces those three points with per-issue planning claims, a per-pass `issue-planning` worktree

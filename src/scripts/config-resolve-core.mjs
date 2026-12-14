@@ -160,6 +160,17 @@ export const STRUCTURE_VERSION_KEY = 'structure.version';
 export const MAX_STRUCTURE_VERSION = 999999;
 const STRUCTURE_VERSION_FORMAT = /^[1-9]\d{0,5}$/;
 const VISIBILITY_VALUES = Object.freeze(['hidden', 'standard']);
+// The plan-status label roles of `tracker.labels.<role>`: the default name and the older name this
+// role replaces. New writes use only the resolved name; every guard also reads the older one.
+export const TRACKER_LABEL_ROLES = deepFreeze({
+  needsPlanning: { fallback: 'needs-planning', legacy: 'effective-flow-needs-planning' },
+  planned: { fallback: 'planned', legacy: null },
+  approved: { fallback: 'approved', legacy: null },
+  inProgress: { fallback: 'in-progress', legacy: 'effective-flow-issue-in-progress' },
+});
+const TRACKER_LABELS_PREFIX = 'tracker.labels.';
+// GitHub's bound of a label name.
+const MAX_LABEL_LENGTH = 50;
 
 // ---------------------------------------------------------------------------------------------
 // Retired rows and successor sets
@@ -1271,6 +1282,71 @@ function structureVersionOf(entry) {
   return Number(entry.raw);
 }
 
+// One role's label name, or null when it is none. A comma separates labels in `tea` and in the
+// table's list form, and the prefixed names belong to Effective Flow's other labels, so a role may
+// take only its own older name among them.
+function roleLabelName(entry, legacy) {
+  const name = typeof entry.value === 'string' ? entry.value.trim() : '';
+  if (name === '' || name.length > MAX_LABEL_LENGTH || /[,\p{Cc}\p{Cf}]/u.test(name)) return null;
+  return /^(?:effective-flow|firmo|sf)-/i.test(name) && name !== legacy ? null : name;
+}
+
+// The resolved names of the four label roles, or null when any of them is unusable: two roles that
+// share a name would claim each other's label, so no caller writes or guards with part of a map. An
+// unset or `null` row takes the default. GitHub compares label names without case, so a duplicate
+// is judged without case too.
+function resolveTrackerLabels(values, diagnostics) {
+  const labels = {};
+  let usable = !Object.hasOwn(values, 'tracker.labels');
+  const reject = (key, reason) => {
+    const entry = values[key];
+    if (entry.state === 'set') {
+      diagnostics.push({ code: 'invalid-value', key, raw: entry.raw, reason });
+      Object.assign(entry, { state: 'invalid', value: null, items: [] });
+    }
+    usable = false;
+  };
+  for (const key of Object.keys(values)) {
+    const role = key.startsWith(TRACKER_LABELS_PREFIX) && key.slice(TRACKER_LABELS_PREFIX.length);
+    if (key === 'tracker.labels') reject(key, 'not-a-role');
+    else if (role !== false && !Object.hasOwn(TRACKER_LABEL_ROLES, role)) reject(key, 'not-a-role');
+  }
+  for (const [role, { fallback, legacy }] of Object.entries(TRACKER_LABEL_ROLES)) {
+    const key = `${TRACKER_LABELS_PREFIX}${role}`;
+    const entry = values[key];
+    if (entry === undefined || (entry.state === 'set' && entry.value === null)) {
+      labels[role] = fallback;
+      continue;
+    }
+    labels[role] = entry.state === 'set' ? roleLabelName(entry, legacy) : null;
+    if (labels[role] === null) reject(key, 'label-name');
+  }
+  const names = Object.entries(labels).filter(([, name]) => name !== null);
+  for (const [role, name] of names) {
+    const shared = names.some(
+      ([other, value]) => other !== role && value.toLowerCase() === name.toLowerCase(),
+    );
+    if (!shared) continue;
+    usable = false;
+    if (values[`${TRACKER_LABELS_PREFIX}${role}`]?.state === 'set') {
+      reject(`${TRACKER_LABELS_PREFIX}${role}`, 'duplicate-label');
+    }
+  }
+  return usable ? labels : null;
+}
+
+// Every name a guard accepts for one role: the resolved one and the older one it replaced.
+export function roleLabelNames(labels, role) {
+  return [labels[role], TRACKER_LABEL_ROLES[role].legacy].filter((name) => name !== null);
+}
+
+// Whether a label list carries one of `names`: the whole name, never a part of it, without case,
+// because GitHub attaches an existing `In-Progress` label for the name `in-progress`.
+export function carriesLabel(labels, names) {
+  const wanted = names.map((name) => name.toLowerCase());
+  return labels.some((label) => wanted.includes(label.toLowerCase()));
+}
+
 // The keys whose rules this resolver owns. No other key is validated here.
 function validateOwnedKeys(values, rows, diagnostics) {
   const fast = values[FAST_PROFILE_KEY];
@@ -1502,6 +1578,7 @@ async function resolveValidated({ cwd: cwdInput, tool, mode }, deps) {
   }
   const { values, retired: retiredKeys } = buildValues(rows, located?.source ?? null, diagnostics);
   validateOwnedKeys(values, rows, diagnostics);
+  const trackerLabels = resolveTrackerLabels(values, diagnostics);
   if (hidden) applyForcedValues(values, diagnostics);
   const retired = classifyRetiredRows(rows, retiredKeys, tool, mode, diagnostics);
 
@@ -1520,6 +1597,7 @@ async function resolveValidated({ cwd: cwdInput, tool, mode }, deps) {
       rows: located?.document ? allRows.map((row) => ({ key: row.key, line: row.line })) : null,
     },
     values,
+    trackerLabels,
     retired,
     diagnostics,
   };

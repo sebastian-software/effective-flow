@@ -178,7 +178,11 @@ const QUESTION_INVENTORY = Object.freeze(
     'shared/next-steps.md': [
       [
         'not-a-site: selects the terminal open-points recommendation without asking a question',
-        'If `plan` Phase 7 or a returned file-mode plan review requires clarification, select its',
+        'If `plan` Phase 7 or a returned plan review requires clarification, select its',
+      ],
+      [
+        'not-a-site: names the own clarification record as next-step evidence; it asks nothing',
+        'its clarification and decomposition records under the author rule of',
       ],
       [
         'not-a-site: describes when the terminal open-points recommendation applies',
@@ -200,13 +204,73 @@ const QUESTION_INVENTORY = Object.freeze(
       ['P-TRK', '```ask'],
       ['P-TRK', 'header: Tracker'],
     ],
-    'shared/plan-input-gateway.md': [
-      ['P-GW', '```ask'],
+    'shared/issue-planning-input.md': [
       [
-        'P-GW',
-        '3. If Stage A returns `issue-reference`, ask below only for exactly one parsed forge reference',
+        'not-a-site: describes reading the plan-issue clarification record; it asks nothing',
+        '- **Clarification record:** take its clarified decisions as maintainer input and its open questions',
       ],
-      ['P-GW', 'header: Plan target'],
+      [
+        'not-a-site: the update basis of plan-issue, which planning never runs',
+        'clarification and the decomposition record as their update basis and never creates a second one',
+      ],
+    ],
+    'shared/runner-comment-records.md': [
+      [
+        'not-a-site: a table row naming the clarification comment marker; it asks nothing',
+        '| `<!-- effective-flow-clarification -->` | clarified decisions and open questions |',
+      ],
+    ],
+    'shared/remote-tracker-operations.md': [
+      [
+        'not-a-site: an operation-reference row for the plan-issue clarification comment builder',
+        '| `clarification-comment-build`        | local          | `comment.body` or `body`                                                                 | `visibility`                                                                                        | `kind`, `marker`, `body`, `openQuestions`                                                       | refuses `hidden`; exactly the two sections; secret boundary                          |',
+      ],
+    ],
+    'shared/tracker-target.md': [
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        '- **Byte-identical identity keys.** `<!-- effective-flow-clarification -->`,',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        '| create a comment                  | status, clarification and decomposition comments                                            |',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        '| update a comment by its ID        | the idempotent update of one own clarification or decomposition comment                     |',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'capability, and leaves clarification available. It never falls back',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'clarification comment cannot stay single, and one without description search, where',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'display name and stable value. A gated run may use that value for this run only after confirmation;',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'heuristically: ask the user to split the call by target.',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'leftover forge issue or a shorthand of the external tool. Ask instead of guessing.',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'run may use that value for this run only after confirmation; only `{{SKILL:setup}}` persists it. A',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'to enable a write an operator is about to authorize, and observation asks nothing and writes nothing;',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'two systems, and degrading to a local report would hide work the user asked to publish. Ask the',
+      ],
     ],
     'shared/plan-issue-local-source.md': [
       [
@@ -466,33 +530,22 @@ const QUESTION_INVENTORY = Object.freeze(
     'tools/plan-review.md': [
       [
         'R-IN',
-        'If the mode or reference is missing or ambiguous, ask for the specific plan file or return to the',
+        'If the reference is missing or ambiguous, ask for the specific plan file. Never heuristically pick',
       ],
-      [
-        'R-LNG',
-        'In issue mode, confirm it agrees with the concrete language in the delegation receipt. If the',
-      ],
-      [
-        'R-LNG',
-        'artifact is mixed or unclear, clarify before editing; do not infer language from the marker.',
-      ],
+      ['R-LNG', 'the artifact is mixed or unclear, clarify before editing.'],
       [
         'R-STA',
         'implemented, ask whether it should be reviewed retrospectively, reopened for a follow-up',
       ],
       [
         'R-DEC',
-        'risk, or later implementation. Clarify it in Phase 3. In file mode, reopen a qualifying deferral',
+        'risk, or later implementation. Clarify it in Phase 3. Reopen a qualifying deferral only if the',
       ],
       ['R-DEC', '### Phase 3: Clarify decisions'],
       ['R-DEC', '5. If a harness ask format supports only three choice options, the'],
       ['R-RUL', '- Ask instead of guessing when a decision significantly affects the later'],
     ],
     'tools/plan.md': [
-      [
-        'P-GW',
-        'description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."',
-      ],
       [
         'P-RUL',
         'Recognize the unattended envelope before the gateway; its contract overrides interactive asks and the ordinary argument path.',
@@ -767,7 +820,7 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
   );
   assert.match(
     entry,
-    /Never load `plan-input-gateway` or delegate to `\{\{SKILL:plan-issue\}\}`.*even when it is malformed/,
+    /Never load `plan-input-gateway` for a recognized envelope, even when it is malformed/,
   );
   assert.match(
     entry,
@@ -892,7 +945,7 @@ test('readiness requires all R1-R4, treats doubt and labels correctly, and tags 
     'R3:',
     'R4:',
     'Doubt counts as `not-ready`',
-    'label `effective-flow-needs-planning`',
+    '`needsPlanning` role label',
     'Verdict: ready|not-ready',
     'Failed: <R-ids or none>',
     'Reason: <one line, at most 160 characters, in language.workflow>',
@@ -900,7 +953,7 @@ test('readiness requires all R1-R4, treats doubt and labels correctly, and tags 
     includesLiteral(readiness, literal);
   assert.match(
     readiness.replace(/\s+/g, ' '),
-    /ordering only and never satisfies a criterion or proves readiness/,
+    /`needsPlanning` role label never satisfies a criterion or proves readiness/,
   );
   const examples = [...readiness.matchAll(/^\|\s*(ready|not-ready)\s*\|([^|]+)\|([^|]+)\|/gm)];
   for (const verdict of ['ready', 'not-ready']) {
@@ -918,7 +971,11 @@ test('Issue metadata is bilingual-neutral, conditional and the last header field
   assert.match(plan, /\*\*Issue:\*\* #<N>/);
   assert.match(
     plan,
-    /<!-- For the local issue source or the unattended single-issue path: -->\n\*\*Issue:\*\* #<N>/,
+    /<!-- For the local issue source or the unattended single-issue path, or `\*\*External issue:\*\* <id>`: -->\n\*\*Issue:\*\* #<N>/,
+  );
+  assert.match(
+    shared('plan-contract'),
+    /^\| External issue\s*\| `\*\*External issue:\*\*`\s*\| `\*\*External issue:\*\*`\s*\|$/m,
   );
   assert.match(
     shared('plan-contract'),

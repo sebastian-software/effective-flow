@@ -133,7 +133,7 @@ each non-destructive or bounded helper operation: the runtime-state helper opera
 `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
 `planning-claim release`, `planning-claim list`, `command-run eligibility`, `command-run register`,
 `command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
-`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`,
+`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`, the read-only `issue-plan.mjs lookup` and `gate`, the read-only `issue-state-sync.mjs discover` and `plan` (never `apply`),
 and the read-only `remote-tracker.mjs` operations (never a mutation or `thread-ledger-record`;
 `pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`,
 `pr-wake-wait` one digest-only wake result below `.effective-flow/pr-wake/`, which `pr-wake-result` removes after it matched its wait; an
@@ -157,7 +157,7 @@ it commits only the listed paths and answers `HOOKS_UNTRUSTED` for a fork head o
 configuration, which falls back to a prompting commit. Users must not accept Claude Code's "don't ask again" suggestion for a helper call,
 since it widens the rule to `node <helper> *` or `node *`. The rules live below the main checkout;
 whether Claude Code applies them in a session started inside a linked worktree is unverified.
-The step writes 116 rules in all. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
+The step writes 121 rules in all. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md); the full rule list
 (`RULE_ENTRIES`) is in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs).
@@ -587,6 +587,25 @@ or starts its own clock. The contract is
 [`capacity-refusal-retry`](../../src/shared/capacity-refusal-retry.md); the helper is described under
 "Capacity-wait" in the [build system guide](./build-system.md). Setup asks the key in Guided advanced
 block 11 and accepts it as a Targeted change.
+
+### Plan-status label roles (`tracker.labels.*`)
+
+Four dotted string rows map a role to a label name: `tracker.labels.needsPlanning` (default
+`needs-planning`), `tracker.labels.planned` (`planned`), `tracker.labels.approved` (`approved`) and
+`tracker.labels.inProgress` (`in-progress`). An unset or `null` row takes the default.
+The caller contract is [`src/shared/tracker-label-roles.md`](../../src/shared/tracker-label-roles.md),
+included only where labels are used.
+`config-resolve` returns the resolved names as `data.trackerLabels`; every writer uses that name,
+and every guard matches it as a whole name, without letter case, beside the role's older name
+(`effective-flow-needs-planning`, `effective-flow-issue-in-progress`). The older names are never
+written unless a row names them.
+
+`config-resolve` rejects a name that is empty, longer than 50 characters or contains a comma or a
+control character, one that starts with `effective-flow-`, `firmo-` or `sf-` (except the role's own
+older name), a name two roles share, defaults included, and an unknown role. The row is then
+`state: invalid` with an `invalid-value` diagnostic whose `reason` is `label-name`,
+`duplicate-label` or `not-a-role`, and `data.trackerLabels` is `null`: no caller guards or writes
+with part of a map. Setup asks for the names in advanced block 7.
 
 ### Structure version (`structure.version`)
 

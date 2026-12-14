@@ -925,9 +925,10 @@ test('shared delivery and plan publication handoffs propagate commit exclusions 
     'worktree.baseBranch',
   );
   assert.ok(base.stop.includes('plan'), 'plan publication runs pr and stops on the retired base');
+  // An issue reference is planned as a local file, so plan never executes plan-issue.
   assert.ok(
-    workflowEdges.some(({ from, to }) => from === 'plan' && to === 'plan-issue'),
-    'explicit issue references execute plan-issue',
+    !workflowEdges.some(({ from, to }) => from === 'plan' && to === 'plan-issue'),
+    'issue references no longer execute plan-issue',
   );
 });
 
@@ -1880,6 +1881,8 @@ function skillInstall(t) {
     'tool-name-suggest.mjs',
     'structure-gate.mjs',
     'overview.mjs',
+    'issue-plan.mjs',
+    'issue-state-sync.mjs',
   ]) {
     write(base, `real/effective-flow/scripts/${name}`, '// helper\n');
   }

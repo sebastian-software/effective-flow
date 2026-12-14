@@ -20,11 +20,13 @@ import {
   classifyPlanText,
   executeOperation,
   exitCodeFor,
+  externalIssueValueValid,
   lintPlans,
   planForgeFields,
   planSectionsByMeaning,
   publicationMetadataFromText,
   readBaseBranchHeader,
+  readIssueHeaders,
   readIssueHeader,
 } from '../src/scripts/plan-lint-core.mjs';
 import { main } from '../src/scripts/plan-lint.mjs';
@@ -580,6 +582,65 @@ test('the Base branch header is optional, bilingual and linted as origin/<branch
   );
 });
 
+// Invariant: a plan names at most one issue, forge and external headers counted together; a second,
+// malformed or cross-form header is a lint finding that also blocks publication metadata.
+test('a plan carries at most one issue header, forge or external', () => {
+  const withHeader = (plan, line) =>
+    plan.replace(/(\*\*(?:Recommended workflow|Empfohlener Workflow):\*\*[^\n]*\n)/, `$1${line}\n`);
+  const read = (plan, line) => {
+    const { issue, externalIssue, issueHeaderError } = classifyPlanText(withHeader(plan, line));
+    return [issue, externalIssue, issueHeaderError];
+  };
+  for (const plan of [ENGLISH_PLAN, GERMAN_PLAN]) {
+    assert.deepEqual(read(plan, ''), [null, null, null]);
+    assert.deepEqual(read(plan, '**Issue:** #12'), [12, null, null]);
+    assert.deepEqual(read(plan, '**External issue:** ABC-123'), [null, 'ABC-123', null]);
+    for (const line of [
+      '**Issue:** #12\n**External issue:** ABC-123',
+      '**External issue:** ABC-123\n**Issue:** #12',
+      '**Issue:** #12\n**Issue:** #12',
+      '**External issue:** ABC-123\n**External issue:** ABC-124',
+    ]) {
+      assert.deepEqual(read(plan, line), [null, null, 'ambiguous'], line);
+      assert.throws(() => publicationMetadataFromText(withHeader(plan, line)), {
+        code: 'PUBLICATION_METADATA_INVALID',
+      });
+    }
+    for (const line of ['**Issue:** ABC-123', '**Issue:** #0', '**External issue:**']) {
+      assert.deepEqual(read(plan, line), [null, null, 'invalid'], line);
+    }
+  }
+  // The external header keeps the plan language, and a line below the header block is prose.
+  assert.equal(
+    classifyPlanText(withHeader(GERMAN_PLAN, '**External issue:** ABC-123')).language,
+    'de',
+  );
+  assert.deepEqual(readIssueHeaders(`${ENGLISH_PLAN}\n**External issue:** ABC-123\n`), {
+    issue: null,
+    externalIssue: null,
+    error: null,
+  });
+});
+
+// Invariant: an external identifier ends up in commands, comments and file names, so it is one bare
+// token: the forms trackers really use stay valid, whitespace and shell syntax never do.
+test('an external issue identifier is one token without shell characters', () => {
+  for (const value of [
+    'ABC-123',
+    '6f9619ff-8b86-4d01-b42d-00cf4fc964ff',
+    'PROJ/123',
+    'owner/repo/issues/12',
+    'https://linear.app/acme/issue/ABC-123',
+  ]) {
+    assert.equal(externalIssueValueValid(value), true, value);
+  }
+  for (const character of [...'"\'$`;|&<>\\ \t\n\r\u0000\u200b']) {
+    for (const value of [`ABC${character}1`, `${character}ABC-1`, `ABC-1${character}`]) {
+      assert.equal(externalIssueValueValid(value), false, JSON.stringify(value));
+    }
+  }
+});
+
 // Invariant: the Base branch header block is read outside fenced code (`inventoryLines`), like the
 // other classifier header fields, so a fenced example line never becomes the Base branch and a
 // fenced heading never ends the header block early; an unclosed fence stays ordinary content.
@@ -711,6 +772,9 @@ test('lintPlans lints top-level plans in name order and reports archive duplicat
       'targetPath',
       'baseBranch',
       'baseBranchError',
+      'issue',
+      'externalIssue',
+      'issueHeaderError',
     ]);
     const archived = lintPlans({
       cwd: root,
@@ -762,6 +826,9 @@ test('directory mode lints a legacy-numbered plan and a non-plan README like any
       targetPath: null,
       baseBranch: null,
       baseBranchError: null,
+      issue: null,
+      externalIssue: null,
+      issueHeaderError: null,
     });
   });
 });
@@ -1585,6 +1652,9 @@ test('checkpoint-bearing plans use the unchanged closed lint CLI input and outpu
       'targetPath',
       'baseBranch',
       'baseBranchError',
+      'issue',
+      'externalIssue',
+      'issueHeaderError',
     ]);
     for (const state of [
       { checkpoint: { noProgressCount: 2 } },
