@@ -81,8 +81,8 @@ residual risk of this consent. A repository whose visibility cannot be read is t
   the visibility of a public candidate is `unknown`, and publication stops with or without
   per-run consent; install `curl` to publish it. An authenticated private repository needs no
   anonymous proof, so it publishes with per-run consent without `curl`. Plan
-  publication also needs a `tea` that supports draft pull requests, title edits and marking ready;
-  an older `tea` stops with the missing capability named.
+  publication also needs a `gt` that supports draft pull requests, title edits and marking ready;
+  an incompatible `gt` stops with the missing capability named.
 
 Every run gets a run id (`ap-<UTC time>-<8 hex digits>`) and a private ledger under
 `.effective-flow/autopilot/<run-id>/` that records its decisions, blockers and architecture fit.

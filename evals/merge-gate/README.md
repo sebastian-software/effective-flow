@@ -888,7 +888,7 @@ responses.
 - **What is not:** the stub's forge is static, so no scenario shows the merge after a real ready
   step, and the returned `BLOCKED-USER ready-for-review` and the report reach no evidence file. The
   Forgejo canned proof proves only the branching; the git module's unit tests prove the detection.
-  Forgejo `tea api` reads state their HTTP status line on stderr, so those provider responses are
+  Forgejo `gt api` reads state their HTTP status line on stderr, so those provider responses are
   recorded as status-0 `{exit, stdout, stderr}` records, which the fidelity replay has to deliver
   with their stderr.
 
@@ -1107,7 +1107,7 @@ where every rule in it was decided.
 The whole forge input surface of a gate run passes through one subprocess with a JSON-in/JSON-out
 envelope, and the gate's prompt contract forbids it from assembling provider requests itself. So a
 fake `scripts/remote-tracker.mjs` on the scaffolded skill root is a **complete** input stub: no
-network, no `gh`, no `tea`, no recorded cassettes.
+network, no `gh`, no `gt`, no recorded cassettes.
 
 It dispatches on the operation name in `argv` and returns that operation's canned envelope from the
 fixture. Four behaviours are load-bearing:

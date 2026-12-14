@@ -13,11 +13,11 @@ from the tool's name.
 
 ### Target vocabulary
 
-| Target     | Selected by              | Issue identity lives in                                                       |
-| ---------- | ------------------------ | ----------------------------------------------------------------------------- |
-| `local`    | `tracker.mode: local`    | the Markdown report below `.effective-flow/review/`                           |
-| `forge`    | `tracker.mode: remote`   | the issue tracker of the `origin` remote (GitHub via `gh`, Forgejo via `tea`) |
-| `external` | `tracker.mode: external` | the tool named by `tracker.externalTool`                                      |
+| Target     | Selected by              | Issue identity lives in                                                      |
+| ---------- | ------------------------ | ---------------------------------------------------------------------------- |
+| `local`    | `tracker.mode: local`    | the Markdown report below `.effective-flow/review/`                          |
+| `forge`    | `tracker.mode: remote`   | the issue tracker of the `origin` remote (GitHub via `gh`, Forgejo via `gt`) |
+| `external` | `tracker.mode: external` | the tool named by `tracker.externalTool`                                     |
 
 The `forge` target keeps every mechanism described in `issue-tracker-forge.md`: the shipped helper and
 its dry-run envelope, the label convention including `firmo-` read compatibility and the one-time

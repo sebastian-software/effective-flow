@@ -120,12 +120,12 @@ options:
   - label: Local
     description: tracker.mode = local (default) — Markdown report under .effective-flow/review/
   - label: Remote
-    description: tracker.mode = remote — findings as issues, tool automatically from origin (gh/tea)
+    description: tracker.mode = remote — findings as issues, tool automatically from origin (gh/gt)
   - label: External tool
     description: tracker.mode = external — issues live in the project-management tool named by tracker.externalTool
 ```
 
-For "Remote", ask for the tool override only if needed: the default `tracker.remoteToolOverride = auto` lets the shipped remote helper classify exact `github.com` origins and hosts that match a configured Forgejo `tea` login. Any other host returns `AMBIGUOUS_HOST` instead of guessing; then capture `github` or `forgejo` as free text. Otherwise leave `auto`.
+For "Remote", ask for the tool override only if needed: the default `tracker.remoteToolOverride = auto` lets the shipped remote helper classify exact `github.com` origins and hosts that match a configured Forgejo `gt` login. Any other host returns `AMBIGUOUS_HOST` instead of guessing; then capture `github` or `forgejo` as free text. Otherwise leave `auto`.
 
 For "External tool", ask the connection follow-ups and explain each before asking:
 

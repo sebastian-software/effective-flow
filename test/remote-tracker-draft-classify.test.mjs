@@ -1,6 +1,6 @@
 // `pr-draft-classify` through the core with an injected runner: the five draft classes, the
 // decision-record appendix with its trust level, the Forgejo ready title and the fail-closed
-// behaviour. The runner is one fake for the forge (`gh`/`tea`) and for Git, so no process is spawned.
+// behaviour. The runner is one fake for the forge (`gh`/`gt`) and for Git, so no process is spawned.
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -35,7 +35,7 @@ const forgejoRepository = {
   login: 'work',
 };
 
-const TEA_OK = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n';
+const GT_OK = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n';
 const PLAN_PATH = 'docs/plan/2026-08-20-plan-publication-before-implementation.md';
 const ARCHIVE_PATH = 'docs/plan/archive/2026-08-20-plan-publication-before-implementation.md';
 const HEAD = 'a'.repeat(40);
@@ -91,7 +91,7 @@ function pullRunner({
       throw new Error(`unexpected git call: ${args.join(' ')}`);
     }
     const joined = call.args.join(' ');
-    const stderr = provider === 'forgejo' ? TEA_OK : '';
+    const stderr = provider === 'forgejo' ? GT_OK : '';
     if (joined.includes('/collaborators/')) {
       if (permission.status !== undefined) return permission;
       return { status: 0, stdout: JSON.stringify(permission), stderr };

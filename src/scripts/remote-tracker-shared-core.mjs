@@ -799,31 +799,27 @@ export function mutationPlan(executable, args, stdin, metadata = {}) {
   return { executable, args, ...(stdin === undefined ? {} : { stdin }), ...metadata };
 }
 
-// One builder for every Forgejo `tea api` read. `--include` is not a convenience here: `tea api`
-// does not use the Gitea SDK and never inspects `resp.StatusCode` — it copies the response body to
-// stdout and returns `nil` (`cmd/api.go` `runApi`, `modules/api/client.go` `Client.Do`, identical at
-// `main` and `v0.15.1`) — so it exits 0 on every 4xx and 5xx alike. Without the status line a 401,
-// 403 or 404 on the combined-status read arrives as a body with no `statuses` key, which is exactly
-// the shape "this repository has no CI" has, and an operator told that would wave through a head
-// whose checks were never read. The same mechanism yields `X-Total-Count`, which is the only sound
+// The flags that select the instance of a `gt api` call: `--host` takes the instance URL, which is
+// what a matched login is named after. A bare host name means `https`.
+export function gtHostArgs(repository) {
+  return ['--host', repository.login ?? repository.host];
+}
+
+// One builder for every Forgejo `gt api` read. `--include` is not a convenience here: gt exits 1 on
+// every status outside 2xx and prints the response body either way, so only the status line the flag
+// writes to stderr tells a 404 from a 502 or from a connection that never answered. Without it a
+// refused combined-status read could not be told from a lost one, and neither may read as "this
+// repository has no CI". The same header block yields `X-Total-Count`, which is the only sound
 // truncation guard this endpoint offers.
 //
 // The flag is a transport attestation and nothing more. `head_commit_id` is a request-body field
 // and cannot be probed at all, so a server older than the Gitea 1.16 API surface would ignore it
 // silently and leave the merge race unguarded — see `mergeHeadGuard` in `remote-tracker-core.mjs`,
 // which closes no race of its own. `metadata` (for example `{ timeoutMs }`) is spread onto the plan.
-export function teaApiReadPlan(repository, endpoint, metadata = {}) {
+export function gtApiReadPlan(repository, endpoint, metadata = {}) {
   return mutationPlan(
-    'tea',
-    [
-      'api',
-      endpoint,
-      '--include',
-      '--login',
-      repository.login ?? repository.host,
-      '--repo',
-      repository.slug ?? `${repository.owner}/${repository.repository}`,
-    ],
+    'gt',
+    ['api', endpoint, '--include', ...gtHostArgs(repository)],
     undefined,
     metadata,
   );
@@ -866,7 +862,7 @@ export function forgejoIssueListEndpoint(input, repository) {
   const query = new URLSearchParams({ state: input.state ?? 'all', type: 'issues' });
   const since = issueListSince(input);
   if (since) query.set('since', since);
-  // One single-label query per variant, exactly as the renderer path passed. `/issues?labels=`
+  // One single-label query per variant. `/issues?labels=`
   // resolves label **names** and means **AND** — `count(*) = len(includedLabelIDs)` — so a
   // multi-label value would intersect rather than union. `labelQueryVariants` in
   // `remote-tracker-core.mjs` exists to express OR across label *spellings* (`effective-flow-fix` ∪

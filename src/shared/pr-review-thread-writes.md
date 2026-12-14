@@ -44,7 +44,7 @@ comment body from its own marker table, idempotently. Never write that marker by
 and the `{{SKILL:iterate}}` separation are exact string matches, so a hand-written variant silently
 defeats both.
 
-On `UNSUPPORTED_CAPABILITY` – every `tea`-backed forge refuses review submission (`review-create`)
+On `UNSUPPORTED_CAPABILITY` – every `gt`-backed forge refuses review submission (`review-create`)
 and serves `review-thread-reply` and `review-thread-resolve` only where its API description
 declares both routes, never one alone (Gitea declares both, Forgejo today neither) – fall
 back to exactly one structured PR comment carrying the `file:line`

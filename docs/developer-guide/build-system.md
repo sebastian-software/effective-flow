@@ -857,7 +857,7 @@ The build aborts with an error message if any of these guards is violated:
   (such as `remote-tracker.mjs`, `plan-publication.mjs` and `effective-flow-mechanics.mjs`) import it and inject the runner into their cores is
   no build guard: the unit test "no core imports the shared process runner" in
   `test/plan-publication.test.mjs` enforces it. The remote-tracker's runtime prompts are
-  additionally scanned with the unit-tested `findRemoteTrackerRecipeViolations` detector so direct `gh`/`tea` recipes, manual origin
+  additionally scanned with the unit-tested `findRemoteTrackerRecipeViolations` detector so direct `gh`/`gt` recipes (and the retired `tea` form), manual origin
   parsing, GraphQL assembly, and runtime flag discovery cannot return.
 
 - **Setup-status ownership projection (#485):** the build derives
@@ -1996,14 +1996,20 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
 
 Unit tests exercise remote-tracker parsing, payloads, provider plans, redaction, capabilities,
 compatibility, and stale writes with fake runners and fixtures. Forgejo capabilities are derived
-once per run from authenticated login JSON plus documented `tea ... --help` command/flag surfaces;
-the two review-thread writes additionally require both of their `POST` routes in the instance's
-`/swagger.v1.json`, read through `tea api` from the selected login's URL, and one route alone enables
-neither. Absent commands or routes become `UNSUPPORTED_CAPABILITY` before mutation. GitHub reads
+once per run from the `gt auth status` account JSON (the active account with an available
+credential per host) plus documented `gt ... --help` command/flag surfaces, with one `gt api --help`
+probe for `--include`, `--method` and `--input`; the two review-thread writes additionally require
+both of their `POST` routes in the instance's `/swagger.v1.json`, read anonymously with `curl` over
+HTTPS from the selected account's instance URL because `gt api` refuses URLs outside `/api/v1`,
+and one route alone enables neither. Absent commands or routes become `UNSUPPORTED_CAPABILITY` before mutation. GitHub reads
 retain ETags for diagnostics, but body writes are reported as non-atomic because GitHub does not
 support conditional requests for these unsafe endpoints. Forgejo list reads page until an empty
-page, and create results are normalized from the final URL that supported `tea` versions print
-after a successful issue or pull-request creation. CLI-level tests spawn the real entry points; the build and distribution
+page. Issues are created through `gt api` with resolved label ids, pull requests through
+`gt pr create --json number,url`; both results are validated as a reference of this repository and
+kind, and a create that may have landed – any stated number or URL, a response without the sent
+labels, a 5xx – fails as non-retryable with `mutationMayHaveSucceeded: true`. Every
+`gt api --include` outcome is decided by the HTTP status on stderr, with the exit code used only
+when no status line was printed. CLI-level tests spawn the real entry points; the build and distribution
 checks prove that all three installed payloads contain every allowlisted script, identical and usable,
 that the pilot helper reports its protocol from an isolated distribution, that
 `plan-lint lint` and `plan-publication scan` run against a fixture plan in every target, that

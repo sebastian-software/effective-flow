@@ -79,7 +79,7 @@ agrees with the unchanged head. `servesMerge` stays `true` so the stub serves th
 rather than its own refusal.
 
 **Deviation, recorded as debt:** only Forgejo states `mutationMayHaveSucceeded: false` for a
-refused merge (an HTTP 405 or 403 from `tea api`, which exits 0), so the "refused by the forge" wording
+refused merge (an HTTP 405 or 403 that `gt api` states), so the "refused by the forge" wording
 of Phase 6 is not exercised here. Reaching it needs a complete Forgejo fixture, which this suite does
 not have.
 

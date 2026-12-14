@@ -755,8 +755,8 @@ function steppingClock() {
 // stated command result only when it is an object whose keys are a subset of `exit`, `stdout` and
 // `stderr` and whose `exit` is an integer, so no provider payload a read could return is mistaken for
 // one; every other response is still delivered as a status-0 stdout with an empty stderr. The shape
-// serves a forge's refusal of the merge, which exits non-zero, and the Forgejo reads: `tea api
-// --include` exits 0 and prints the HTTP status line on stderr, which a status-0 `exit` states.
+// serves a forge's refusal of the merge, which exits non-zero, and the Forgejo reads: `gt api
+// --include` prints the HTTP status line on stderr, beside the status-0 `exit` of a 2xx answer.
 function isStatedCommand(payload) {
   return (
     payload !== null &&
