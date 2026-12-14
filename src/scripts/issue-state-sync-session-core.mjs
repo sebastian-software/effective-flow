@@ -148,3 +148,37 @@ export async function readInventory(input, references, reader, deps) {
   if (inventory.blocker !== undefined) throw new ReadFailure(inventory.blocker, inventory.detail);
   return inventory;
 }
+
+// Rejections of `pr-merged-plan-evidence` that concern only the plan's recorded test results or an
+// issue header this module checks itself, so the merge still carries the plan.
+export const STILL_CARRIED = Object.freeze([
+  'no-test-results',
+  'test-results-ambiguous',
+  'section-oversized',
+  'issue-header-missing',
+  'other-issue',
+]);
+
+// What a merged pull request delivered for one issue, and the commit it left on its base.
+export async function readMerge(reader, input, reference, number) {
+  const evidence = await reader.read('pr-merged-plan-evidence', {
+    number,
+    // An external plan names no forge issue; its header is checked on the target copy.
+    issues: [reference.issue ?? 1],
+    planDir: input.planDir,
+  });
+  const archive = `${input.planDir}/archive/`;
+  const paths = [
+    ...evidence.issues.flatMap((issue) => issue.plans.map((plan) => plan.path)),
+    ...evidence.rejected
+      .filter((entry) => STILL_CARRIED.includes(entry.reason))
+      .map((entry) => entry.path),
+  ];
+  return {
+    number,
+    outcome: evidence.outcome,
+    onTarget: evidence.pullRequest?.base === input.baseBranch,
+    commit: evidence.pullRequest?.mergeCommit ?? null,
+    candidates: paths.map((file) => `${input.planDir}/${file.slice(archive.length)}`),
+  };
+}

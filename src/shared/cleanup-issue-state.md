@@ -11,8 +11,10 @@ when: the Phase 1 issue-state inventory is about to run
 
 - **Inventory (Phase 1 step 4):** call
   `node <skill-root>/scripts/issue-state-sync.mjs discover <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runtimeRoot":"<RUNTIME_STATE_ROOT>","planDir":"<plan.dir>","baseBranch":"<target branch>"}'`.
-  It lists, read-only, every issue with a linked open plan or the runner's own status record as
-  `groups`, each a ready `baseBranch` and `entries`. `skipped` (hidden mode, no tracker) ends this
+  It lists, read-only, every issue with a linked open plan, the runner's own status record or a plan
+  carried by a merged delivery pull request without a plan marker as `groups`, each a ready
+  `baseBranch` and `entries` (a delivery entry carries its `merged` event; `unreadDeliveries` counts
+  older delivery pull requests this call left unread). `skipped` (hidden mode, no tracker) ends this
   class silently; a `blocker` leaves it unchecked, never empty, and is reported. With `truncated`,
   repeat the call with the returned number as `"cursor"` until it is `false`; where a later call fails,
   report that the issues after that cursor stay unchecked. An issue with plans for

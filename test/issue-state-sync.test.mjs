@@ -1554,6 +1554,38 @@ test('discovery finds a recorded issue independently of its labels and state', a
   assert.ok(world.trackerCalls.includes('issue-comments-read'));
 });
 
+// Invariant: a delivery whose pull request carries no plan marker is found, whether or not its first
+// status comment ever persisted, and goes quiet once its merge is settled.
+test('discovery finds an unmarked delivery pull request with or without a record', async (t) => {
+  const world = createWorld(t);
+  const delivered = { [archived(PLAN)]: implemented() };
+  world.pull(20, { files: delivered });
+  await world.apply({ type: 'delivery', plan: PLAN, pullRequest: 20 });
+  const here = [{ baseBranch: 'develop', entries: [{ reference: ISSUE }] }];
+  // The record names an implemented plan whose delivery is open: no label, no marker.
+  assert.deepEqual(world.record().owned, {});
+  assert.deepEqual((await discover(world)).data.groups, here);
+  world.merge(20, delivered, [archived(PLAN)]);
+  assert.equal((await discover(world)).data.groups.length, 1);
+  await world.apply({ type: 'merged', pullRequest: 20 });
+  assert.deepEqual((await discover(world)).data.groups, []);
+
+  // No record at all: the merged delivery alone leads to the issue, as a `merged` event.
+  const unrecorded = createWorld(t);
+  unrecorded.pull(20, { files: delivered });
+  unrecorded.merge(20, delivered, [archived(PLAN)]);
+  const { data } = await discover(unrecorded);
+  assert.deepEqual(data.groups, [
+    {
+      baseBranch: 'develop',
+      entries: [{ reference: ISSUE, event: { type: 'merged', pullRequest: 20 } }],
+    },
+  ]);
+  assert.equal(data.unreadDeliveries, 0);
+  const result = await unrecorded.apply({ type: 'merged', pullRequest: 20 });
+  assert.equal(result.close, 20, JSON.stringify(result));
+});
+
 // Invariant: one discovery reads a bounded number of issues, says so, and its cursor reaches the rest
 // exactly once.
 test('a truncated discovery continues at its cursor', async (t) => {
