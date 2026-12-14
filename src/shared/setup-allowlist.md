@@ -30,7 +30,8 @@ install's absolute path, so later runs call the helpers without a permission pro
   the checkout, plans, concepts and runtime-state records and never write;
 - one per `issue-plan.mjs` operation, `lookup` and `gate`, and one each for the `issue-state-sync.mjs`
   operations `discover` and `plan`; all four read the forge and only fetch Git objects and the target
-  branch's remote-tracking ref. `apply`, which writes to issues, never gets one.
+  branch's remote-tracking ref. `apply`, which writes to issues, and `advance`, which writes runtime
+  state, never get one.
 
 `commit create` writes Git history and runs the repository's hooks without a prompt; it commits
 only the listed paths, refuses paths below `.effective-flow/`, paths outside a scoped `iterate`

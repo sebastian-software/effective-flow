@@ -113,6 +113,12 @@ export function trackerReader(input, configuration, deps) {
   };
 }
 
+// Whether `error` is the definitive answer that the issue is gone: only GitHub reports a 404 or 410
+// of its issue reads as `TARGET_NOT_FOUND`; any other failed read may still succeed later.
+export const issueNotFound = (error) =>
+  ['issue-read-failed', 'issue-comments-read-failed'].includes(error.blocker) &&
+  error.detail === 'TARGET_NOT_FOUND';
+
 // The branch a plan without a `**Base branch:**` header targets: the configured delivery base, else
 // the default branch the forge states. Never the branch a caller happens to pass.
 export async function readDefaultBase(configuration, reader) {

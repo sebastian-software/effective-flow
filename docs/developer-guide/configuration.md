@@ -133,7 +133,7 @@ each non-destructive or bounded helper operation: the runtime-state helper opera
 `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
 `planning-claim release`, `planning-claim list`, `command-run eligibility`, `command-run register`,
 `command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
-`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`, the read-only `issue-plan.mjs lookup` and `gate`, the read-only `issue-state-sync.mjs discover` and `plan` (never `apply`),
+`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`, the read-only `issue-plan.mjs lookup` and `gate`, the read-only `issue-state-sync.mjs discover` and `plan` (never `apply` or `advance`),
 and the read-only `remote-tracker.mjs` operations (never a mutation or `thread-ledger-record`;
 `pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`,
 `pr-wake-wait` one digest-only wake result below `.effective-flow/pr-wake/`, which `pr-wake-result` removes after it matched its wait; an

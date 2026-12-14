@@ -1262,13 +1262,35 @@ next transition repeats it. [`cleanup`](./tools-setup.md#effective-flow-cleanup)
 or a status comment: it lists every pending write first and asks once; without someone to answer it
 lists the same writes and applies them.
 
+Cleanup remembers how far it has reconciled, per repository, target branch and plan directory, in
+local runtime state that is never tracked. The next run looks only at merges after that mark, at
+issues changed since the last scan and at those still unsettled; without a mark, or after the target
+branch was rewritten, it scans the whole history once, over several calls. A merge counts as a
+delivery only when its commit subject names its pull request (GitHub's `Merge pull request #N`,
+Forgejo's `Merge pull request '<title>' (#N) from <branch> into <base>`, or a trailing `(#N)`), the
+forge confirms that pull request was merged as that very commit, and its source is trusted; a merge
+without a pull request number in its subject, such as a rebase merge, is not found, and a number that
+names no pull request is skipped. The mark advances only after the listed writes were applied, or when
+there was nothing to write, never after "Keep all". A delivery tied to a known issue never holds
+it back: when its write failed or was not carried out, its issue could not be read, or, on an external
+tracker, its instructions were blocked or not confirmed carried out, the delivery is stored in local
+runtime state with its pull request and commit, reported, and visited again on every run until it
+settles. On the forge that visit uses the stored merge as evidence. The stored entry is dropped when
+the delivery settles, the issue is closed and fully delivered, or, on GitHub, the issue no longer
+exists (reported as `issue-not-found`); Forgejo and external trackers give no such signal, so such a
+delivery stays stored and reported. A delivery the issue's status record has not settled yet, for
+example behind another open plan, is remembered the same way. The mark stops only where no issue is
+known yet: a pull request that cannot be read for now, or a target that cannot be read. A permanent
+skip, such as a merge into a branch the plan does not target, is reported and not retried. A run that
+started from another mark than the stored one moves nothing.
+
 **Not mirrored:** a local draft, an approval given only on your machine, a delivery by local merge or
 a kept branch, the start of a direct `fix`, `refactor` or `docs` run (its pull request is shown), and
 everything in hidden mode. On an external tracker the configured
 `tracker.externalStartedState` and `tracker.externalDoneState` are set and, when the connection can
 write comments, the status comment is kept; no label and no other state is written. Without that
-comment Effective Flow cannot remember a close: an issue you reopen can be closed again when the same
-merge is mirrored once more.
+comment Effective Flow cannot remember a close itself. Cleanup does not mirror a merge it already
+reconciled again, so an issue you reopen stays open for that merge; the merge gate behaves as before.
 
 ## Interplay with issue-driven tools
 

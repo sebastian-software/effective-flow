@@ -73,19 +73,21 @@ issue changes first with the `delivery` event of its pull request.
 
 ### Results
 
-`data.results` holds one entry per issue, with its `plans` (each with its target `base`), `reports`
-and one `outcome`:
+`data.results` holds one entry per issue, with its `plans` (each with its target `base`), `reports`,
+on the forge `settled` (the merges its record holds as settled once every write succeeded) and one
+`outcome`:
 
-| `outcome`              | Meaning                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------- |
-| `applied`, `unchanged` | the issue shows the expected state                                                             |
-| `planned`              | `plan` only: `writes` lists what `apply` would do                                              |
-| `partial`              | `failed` names failed writes, `notAttempted` the ones that depended on them                    |
-| `blocked`              | a read failed (`blocker`, `detail`); nothing was written, and the state is unknown, not empty  |
-| `skipped`              | `hidden-mode`, `no-tracker`, `reference-of-other-tracker` or `plan-targets-other-branch`       |
-| `instructions`         | external issue: carry out `instructions` in order over the connection, stop at the first error |
+| `outcome`              | Meaning                                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `applied`, `unchanged` | the issue shows the expected state                                                                          |
+| `planned`              | `plan` only: `writes` lists what `apply` would do                                                           |
+| `partial`              | `failed` names failed writes, `notAttempted` the ones that depended on them                                 |
+| `blocked`              | a read failed (`blocker`, `detail`); nothing was written, and the state is unknown, not empty               |
+| `skipped`              | `hidden-mode`, `no-tracker`, `reference-of-other-tracker`, `plan-targets-other-branch` or `issue-not-found` |
+| `instructions`         | external issue: carry out `instructions` in order over the connection, stop at the first error              |
 
-Report every outcome but `applied`, `unchanged` and `skipped`, a `plan-targets-other-branch` skip and
+Report every outcome but `applied`, `unchanged` and `skipped`, a `plan-targets-other-branch` or
+`issue-not-found` skip (GitHub reports the issue deleted) and
 every `reports` entry in the completion report, with every `data.unreadable` plan, whose issue header
 links to nothing, and every `data.ignoredPullRequests` entry, a plan pull request from another
 repository. A `plan-targets-other-branch` skip carries `planLinked: true`, the `plan` and its target

@@ -15545,6 +15545,7 @@ test('the issue state sync fragment matches its helper', () => {
     'no-tracker',
     'reference-of-other-tracker',
     'plan-targets-other-branch',
+    'issue-not-found',
   ]) {
     assert.ok(fragment.includes(`\`${outcome}\``), outcome);
     assert.ok(core.includes(`'${outcome}'`), outcome);
@@ -15744,7 +15745,7 @@ test('the external abort and the confirmed close exempt an issue with a linked p
 test('cleanup follows the discovery cursor to its end or names the unchecked rest', () => {
   assert.match(
     prose(source('src/shared/cleanup-issue-state.md')),
-    /repeat the call with the returned number as `"cursor"` until it is `false`; where a later call fails, report that the issues after that cursor stay unchecked/,
+    /repeat the call with each returned non-null `"cursor"` and `"deliveryCursor"` until it is `false`; where a later call fails, report that the issues after that cursor stay unchecked, and advance nothing/,
   );
 });
 
@@ -36485,4 +36486,49 @@ test('fix, deliver and pr report the Base line of the Base branch argument', () 
     prose(source('src/tools/pr.md')),
     /A direct invocation with a Base branch argument adds the `Base:` line of `base-branch-argument`\./,
   );
+});
+
+// Invariant: a completed final discovery page whose dry run lists no issue-state write counts as a
+// vacuously applied run, so cleanup still calls `advance` (distinct from "Keep all" and from the dry
+// run itself), and the Phase 4 no-op path does not skip that call on its way to Phase 6; otherwise a
+// repository that is merely quiet would rescan the same history on every run.
+test('cleanup advances the delivery mark when the dry run lists no issue-state write', () => {
+  const fragment = prose(source('src/shared/cleanup-issue-state.md'));
+  const advance = boundedSlice(fragment, '- Advance (', '- Report (');
+  assert.match(advance, /\badvance\b/);
+  assert.match(
+    advance,
+    /(?:dry run|it) lists no (?:issue-state )?write|no issue-state write|(?:vacuous|nothing to apply|nothing was listed)/i,
+    'the advance step names the empty dry run as a case that still advances',
+  );
+  assert.match(advance, /never after[^.]*"?Keep all"?/i, 'Keep all still never advances');
+  const noop = prose(
+    boundedSlice(source('src/tools/cleanup.md'), '9. If there are no deletable', '### Phase 5'),
+  );
+  assert.match(noop, /no-op/);
+  assert.match(
+    noop,
+    /`?advance`?|delivery mark/i,
+    'the no-op path still reaches the issue-state advance step',
+  );
+});
+
+// Invariant: cleanup states no hold rule of its own; it hands `advance` every discovered entry's last
+// result (`apply`, else `plan`, so no unlisted entry drops out) and the discovered deliveries, which
+// derives the holds in code, and on an external tracker only an explicit
+// confirmation marks instructions as carried out. An issue that merely stays open is no hold.
+test('cleanup passes results and deliveries to advance instead of deriving holds itself', () => {
+  const advance = boundedSlice(
+    prose(source('src/shared/cleanup-issue-state.md')),
+    '- Advance (',
+    '- Report (',
+  );
+  assert.doesNotMatch(advance, /whose issue stays open/i);
+  assert.match(advance, /`deliveries`/, 'the pages’ deliveries reach `advance`');
+  assert.match(
+    advance,
+    /as `results` each discovered entry's last result: its `apply` result where `apply` ran for it, else its `plan` result/,
+    'an entry `apply` never ran for still reaches `advance` with its `plan` result',
+  );
+  assert.match(advance, /`confirmed: true`/, 'external instructions count only when confirmed');
 });

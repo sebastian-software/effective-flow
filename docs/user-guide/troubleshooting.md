@@ -102,7 +102,7 @@ why, for example another open plan. The gate report names the two cases the comm
 `close-undecided`, where you decide whether to close it: Effective Flow may already have closed it
 before you reopened it, or, on GitHub, the issue was reopened at some point and the merged pull
 request was never recorded as its delivery. Run `/effective-flow cleanup` when the merge had no gate run or a
-write failed. For any other issue a still-open state does not make the merge fail, and Effective Flow
+write failed; it revisits every delivery it left unsettled until it settles, but does not find a merge whose commit subject names no pull request number, such as a rebase merge. For any other issue a still-open state does not make the merge fail, and Effective Flow
 never closes it forcibly. Read the issue row in the report: it names the first observed next action—an
 intentional non-closing `Refs` relationship, open sub-items or checklist entries, the
 `needs-planning` path, a still-started external state, or only the terminal tracker

@@ -210,8 +210,8 @@ export const OVERVIEW_ALLOWLISTED_OPERATIONS = Object.freeze([
 ]);
 // Both operations of `issue-plan.mjs` read the forge and fetch.
 export const ISSUE_PLAN_ALLOWLISTED_OPERATIONS = Object.freeze(['lookup', 'gate']);
-// So do `discover` and `plan` of `issue-state-sync.mjs`; `apply` writes to issues and never gets a
-// rule.
+// So do `discover` and `plan` of `issue-state-sync.mjs`; `apply` writes to issues and `advance`
+// writes runtime state, so neither gets a rule.
 export const ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS = Object.freeze(['discover', 'plan']);
 
 // The `remote-tracker.mjs` operations that get one allow rule each: the forge reads, the pure local
@@ -357,7 +357,7 @@ const NEVER_ADMITTED_CALLS = Object.freeze({
   'structure-gate': [],
   overview: [],
   'issue-plan': [],
-  'issue-state-sync': ["apply <<< '{}'", "apply <<'EOF'"],
+  'issue-state-sync': ["apply <<< '{}'", "apply <<'EOF'", "advance <<< '{}'", "advance <<'EOF'"],
 });
 
 export const MAX_SETTINGS_BYTES = 1024 * 1024;

@@ -303,11 +303,12 @@ export async function planBlobs(git, commit, directory, blocker) {
 // The branch a plan without a `**Base branch:**` header targets.
 const defaultBaseOf = (input) => input.defaultBase ?? input.baseBranch;
 
-// Fetches one branch of `origin` into its remote-tracking ref and returns the commit it names.
+// Fetches one branch of `origin` into its remote-tracking ref and returns the commit it names. The
+// ref follows a rewritten branch too, as git's default refspec does.
 async function fetchBranch(git, branch) {
   const blocker = 'target-read-failed';
   const ref = `refs/remotes/origin/${branch}`;
-  await git(['fetch', '--quiet', '--no-tags', 'origin', `refs/heads/${branch}:${ref}`], blocker, {
+  await git(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:${ref}`], blocker, {
     timeoutMs: FETCH_TIMEOUT_MS,
     processGroup: true,
   });

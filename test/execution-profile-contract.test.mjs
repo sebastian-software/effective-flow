@@ -186,6 +186,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'issue-state-sync-core.mjs',
   'issue-state-sync-discover-core.mjs',
   'issue-state-sync-forge-core.mjs',
+  'issue-state-sync-mark-core.mjs',
   'issue-state-sync-session-core.mjs',
   'issue-state-sync.mjs',
   'merge-gate-report-render.mjs',

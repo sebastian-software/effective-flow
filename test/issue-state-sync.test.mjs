@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -81,7 +90,7 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
   const repo = join(container, 'repo');
   git(container, 'init', '--quiet', '--bare', '-b', 'main', bare);
   git(container, 'init', '--quiet', '-b', 'develop', author);
-  const commit = (files) => {
+  const commit = (files, message = 'docs: change') => {
     for (const [file, text] of Object.entries(files)) {
       if (text === null) git(author, 'rm', '--quiet', '--', file);
       else {
@@ -90,7 +99,7 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
         git(author, 'add', '--', file);
       }
     }
-    git(author, 'commit', '--quiet', '--allow-empty', '-m', 'docs: change');
+    git(author, 'commit', '--quiet', '--allow-empty', '-m', message);
     return git(author, 'rev-parse', 'HEAD');
   };
   commit({ 'README.md': 'demo\n' });
@@ -128,6 +137,7 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
     login: 'runner',
     fail: () => false,
     trackerCalls: [],
+    trackerInputs: [],
     writes: [],
   };
   world.issues = new Map([[12, world.issue]]);
@@ -137,10 +147,10 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
     return added;
   };
   // Commits to a branch of `origin`; a new one starts from `develop`.
-  world.target = (files, branch = 'develop') => {
+  world.target = (files, branch = 'develop', message = 'docs: change') => {
     const exists = git(author, 'branch', '--list', branch) !== '';
     git(author, 'checkout', '--quiet', ...(exists ? [branch] : ['-b', branch, 'develop']));
-    const oid = commit(files);
+    const oid = commit(files, message);
     git(author, 'push', '--quiet', bare, branch);
     return oid;
   };
@@ -163,9 +173,45 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
   // Merges a pull request: its files arrive on the branch it targets.
   world.merge = (number, files, plans = []) => {
     const pull = world.pulls.get(number);
-    const mergeCommit = world.target(files, pull.base);
+    // A squash merge: its subject ends in the pull request number, as the forge writes it.
+    const mergeCommit = world.target(files, pull.base, `docs: deliver (#${number})`);
     Object.assign(pull, { state: 'closed', merged: true, files, mergeCommit });
     world.evidence.set(number, plans);
+  };
+  // A merge commit: its subject is `Merge pull request #N from …` and its files arrive on the
+  // second parent, so only the first-parent diff shows them.
+  world.mergeCommit = (
+    number,
+    files,
+    plans = [],
+    message = `Merge pull request #${number} from acme/side-${number}`,
+  ) => {
+    const pull = world.pulls.get(number);
+    git(author, 'checkout', '--quiet', 'develop');
+    git(author, 'checkout', '--quiet', '-b', `side-${number}`, 'develop');
+    commit(files);
+    git(author, 'checkout', '--quiet', 'develop');
+    git(author, 'merge', '--quiet', '--no-ff', '-m', message, `side-${number}`);
+    git(author, 'push', '--quiet', bare, 'develop');
+    const mergeCommit = git(author, 'rev-parse', 'HEAD');
+    Object.assign(pull, { state: 'closed', merged: true, files, mergeCommit });
+    world.evidence.set(number, plans);
+    return mergeCommit;
+  };
+  // Rewrites the history of `develop`: it restarts at its first commit, so no later commit stays an
+  // ancestor of the new head.
+  world.rewriteTarget = (files, message = 'docs: rewritten') => {
+    git(author, 'checkout', '--quiet', 'develop');
+    git(
+      author,
+      'reset',
+      '--quiet',
+      '--hard',
+      git(author, 'rev-list', '--max-parents=0', 'develop'),
+    );
+    const oid = commit(files, message);
+    git(author, 'push', '--quiet', '--force', bare, 'develop');
+    return oid;
   };
   world.approve = (number) => {
     world.approvals.push({
@@ -300,10 +346,12 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
       return { number, state, labels: [...labels], ...(stateReason ? { stateReason } : {}) };
     },
     'issue-comments-read': (input) => structuredClone(issueOf(input).comments),
-    'issue-list': ({ state, labels }) =>
+    'issue-list': ({ state, labels, since }) =>
       [...world.issues.values()].filter(
         (entry) =>
           (state === 'all' || entry.state === state) &&
+          // A forge lists only the issues updated since then; an issue is old unless a test says not.
+          (since === undefined || (entry.updatedAt ?? '2000-01-01T00:00:00Z') >= since) &&
           // A forge that ignores an unknown label filter lists every issue.
           (world.ignoresFilter || (labels ?? []).every((label) => entry.labels.includes(label))),
       ),
@@ -325,6 +373,7 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
   };
   world.tracker = async (operation, input, options) => {
     world.trackerCalls.push(operation);
+    world.trackerInputs.push([operation, input]);
     const mutation = mutations[operation];
     if (mutation) {
       assert.equal(options.apply, true, `${operation} is applied, never previewed`);
@@ -333,7 +382,13 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
     const mode = world.fail(operation, input);
     // `lost` is a write the forge took although the call reported a failure.
     if (mode === 'lost') mutation(input);
-    if (mode) return { ok: false, error: { code: 'COMMAND_FAILED' } };
+    // `not-found` is the code a forge gives for a number that names no pull request.
+    if (mode) {
+      return {
+        ok: false,
+        error: { code: mode === 'not-found' ? 'TARGET_NOT_FOUND' : 'COMMAND_FAILED' },
+      };
+    }
     const evidence = operation === 'pr-merged-plan-evidence' && world.realEvidence;
     if (operation === 'pr-list' || operation === 'pr-read' || evidence) {
       return realTracker(operation, input, options);
@@ -1495,7 +1550,13 @@ const discover = async (world, overrides = {}) => {
   world.writes.length = 0;
   return executeOperation(
     'discover',
-    { cwd: world.repo, planDir: 'docs/plan', baseBranch: 'develop', ...overrides },
+    {
+      cwd: world.repo,
+      runtimeRoot: world.repo,
+      planDir: 'docs/plan',
+      baseBranch: 'develop',
+      ...overrides,
+    },
     { runner: world.runner, tracker: world.tracker },
   );
 };
@@ -1560,8 +1621,6 @@ test('discovery groups a plan pull request by its own base branch', async (t) =>
   ]);
 });
 
-// Invariant: a forge that ignores a label filter never makes every issue a candidate, so comments
-// are read only of issues that carry a mirrored label.
 // Invariant: the runner's own status record finds an issue whatever its labels and state are, so a
 // renamed or removed label, or a closed issue left with a stale mirror, is still reconciled.
 test('discovery finds a recorded issue independently of its labels and state', async (t) => {
@@ -1601,7 +1660,11 @@ test('discovery finds an unmarked delivery pull request with or without a record
       entries: [{ reference: ISSUE, event: { type: 'merged', pullRequest: 20 } }],
     },
   ]);
-  assert.equal(data.unreadDeliveries, 0);
+  assert.equal(data.unreadDeliveries, undefined, 'the delivery cursor pages deliveries instead');
+  assert.deepEqual(data.deliveries, [
+    { reference: ISSUE, pullRequest: 20, commit: unrecorded.pulls.get(20).mergeCommit },
+  ]);
+  assert.equal(data.failed, 0);
   const result = await unrecorded.apply({ type: 'merged', pullRequest: 20 });
   assert.equal(result.close, 20, JSON.stringify(result));
 });
@@ -1622,13 +1685,17 @@ test('a truncated discovery continues at its cursor', async (t) => {
     world.trackerCalls.filter((name) => name === 'issue-comments-read').length;
   const first = (await discover(world)).data;
   assert.deepEqual(first.groups, [{ baseBranch: 'develop', entries: [{ reference: ISSUE }] }]);
-  assert.deepEqual([first.truncated, first.cursor, commentReads()], [true, 298, 100]);
+  assert.deepEqual([first.truncated, typeof first.cursor, commentReads()], [true, 'string', 100]);
   const rest = (await discover(world, { cursor: first.cursor })).data;
   assert.deepEqual(rest.groups, [
     { baseBranch: 'develop', entries: [{ reference: { issue: 299 } }] },
   ]);
   assert.deepEqual([rest.truncated, rest.cursor, commentReads()], [false, null, 1]);
-  assert.equal((await discover(world, { cursor: 'x' })).error.code, 'INVALID_INPUT');
+  // A cursor is opaque: only a returned one is accepted.
+  for (const bad of ['x', 298, { issue: 298 }]) {
+    assert.equal((await discover(world, { cursor: bad })).error.code, 'INVALID_INPUT');
+    assert.equal((await discover(world, { deliveryCursor: bad })).error.code, 'INVALID_INPUT');
+  }
 });
 
 // Invariant: the first page returns every issue with an open plan, so a later page never repeats one
@@ -1661,8 +1728,8 @@ test('a truncated external discovery continues at its cursor', async (t) => {
   }
   const first = (await discover(world)).data;
   assert.equal(first.groups[0].entries.length, 20);
-  assert.deepEqual([first.truncated, first.cursor], [true, 2]);
-  const rest = (await discover(world, { cursor: 2 })).data;
+  assert.deepEqual([first.truncated, typeof first.cursor], [true, 'string']);
+  const rest = (await discover(world, { cursor: first.cursor })).data;
   assert.deepEqual(rest.groups, [
     { baseBranch: 'develop', entries: [{ reference: { externalIssue: 'ABC-1' } }] },
   ]);
@@ -1701,6 +1768,1167 @@ test('discovery of an external tracker reads open plans and closed plan pull req
     },
   ]);
   assert.ok(!world.trackerCalls.some((name) => name.startsWith('issue-')));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Bounded, resumable delivery discovery: the stored mark, the pages and the failures
+
+const stateDirectory = (world) => join(world.repo, '.effective-flow', 'issue-state-sync');
+const stateFiles = (world) =>
+  existsSync(stateDirectory(world))
+    ? readdirSync(stateDirectory(world)).filter((name) => name.endsWith('.json'))
+    : [];
+const readState = (world) => {
+  assert.equal(stateFiles(world).length, 1, 'exactly one state file');
+  return JSON.parse(readFileSync(join(stateDirectory(world), stateFiles(world)[0]), 'utf8'));
+};
+// An unsettled entry is `{ reference, event }` (a failed delivery keeps its event) or, for a recorded
+// issue no delivery is known for, a bare reference; assertions that do not care about the event read
+// the reference alone.
+const refOf = (entry) => entry.reference ?? entry;
+const referencesOf = (entries) => entries.map(refOf);
+const storedReferences = (world) => referencesOf(readState(world).unsettled);
+const storedEntry = (world, reference) =>
+  readState(world).unsettled.find(
+    (entry) => JSON.stringify(refOf(entry)) === JSON.stringify(reference),
+  );
+const hasReference = (entries, reference) =>
+  referencesOf(entries).some((entry) => JSON.stringify(entry) === JSON.stringify(reference));
+const dependencies = (world) => ({ runner: world.runner, tracker: world.tracker });
+const archivedOf = (number) => `docs/plan/archive/2026-12-08-plan-${number}.md`;
+const parentOf = (world, oid) => git(world.repo, 'rev-parse', `${oid}^`);
+
+// One archived plan delivered by pull request `number`: a squash commit ending in `(#N)`, or a merge
+// commit. Returns the commit that landed on the target.
+function deliver(world, number, { issue = number, how = 'squash', external = null } = {}) {
+  const header = external === null ? `**Issue:** #${issue}` : `**External issue:** ${external}`;
+  const files = { [archivedOf(number)]: implemented({ issue: header }) };
+  world.pull(number, { files });
+  if (how === 'merge') world.mergeCommit(number, files, [archivedOf(number)]);
+  else world.merge(number, files, [archivedOf(number)]);
+  return world.pulls.get(number).mergeCommit;
+}
+
+// Runs a discovery to its end the way the consumer does: each call continues with the cursors the
+// previous one returned.
+async function sweep(world, overrides = {}) {
+  const pages = [];
+  const calls = [];
+  let continuation = {};
+  for (let guard = 0; guard < 30; guard += 1) {
+    const envelope = await discover(world, { ...overrides, ...continuation });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    pages.push(envelope.data);
+    calls.push(...world.trackerCalls);
+    if (envelope.data.truncated === false) break;
+    continuation = {};
+    if (envelope.data.cursor != null) continuation.cursor = envelope.data.cursor;
+    if (envelope.data.deliveryCursor != null) {
+      continuation.deliveryCursor = envelope.data.deliveryCursor;
+    }
+  }
+  const flat = (key) => pages.flatMap((page) => page[key] ?? []);
+  return {
+    pages,
+    calls,
+    last: pages.at(-1),
+    entries: pages.flatMap((page) => page.groups.flatMap((group) => group.entries)),
+    deliveries: flat('deliveries'),
+    hold: flat('hold'),
+    failures: flat('failures'),
+    unsettled: flat('unsettled'),
+  };
+}
+
+// What the consumer does after a successful `apply`: the final page's `advance` values, the pages'
+// deliveries and the per-entry `results` of the `apply` (or the final `plan`), plus the commits and
+// references it holds back itself.
+async function advanceAfter(
+  world,
+  run,
+  { hold = [], unsettled = [], replaceUnsettled = null, ...overrides } = {},
+) {
+  // A handled delivery: a forge result settles its pull request, an external one is confirmed.
+  const handled = run.deliveries.map((delivery) =>
+    delivery.reference.externalIssue === undefined
+      ? { reference: delivery.reference, outcome: 'applied', settled: [delivery.pullRequest] }
+      : {
+          reference: delivery.reference,
+          outcome: 'instructions',
+          instructions: [],
+          confirmed: true,
+        },
+  );
+  return executeOperation(
+    'advance',
+    {
+      cwd: world.repo,
+      runtimeRoot: world.repo,
+      planDir: 'docs/plan',
+      baseBranch: 'develop',
+      ...run.last.advance,
+      deliveries: run.deliveries,
+      results: handled,
+      hold: [...new Set([...run.hold, ...hold])],
+      unsettled: replaceUnsettled ?? [...run.unsettled, ...unsettled],
+      ...overrides,
+    },
+    dependencies(world),
+  );
+}
+
+// Invariant: a discovery is read-only; only `advance` stores the mark, and it stores the target the
+// whole discovery was pinned to. After it the next discovery is incremental and returns nothing that
+// was already advanced past.
+test('a paged discovery pins its target, advance stores the mark, and the next scan is incremental', async (t) => {
+  const world = createWorld(t);
+  for (let number = 101; number <= 125; number += 1) {
+    world.addIssue(number);
+    deliver(world, number);
+  }
+  const target = world.pulls.get(125).mergeCommit;
+  const run = await sweep(world);
+  assert.ok(run.pages.length >= 2, 'more than 20 entries need more than one page');
+  assert.ok(run.pages.slice(0, -1).some((page) => typeof page.deliveryCursor === 'string'));
+  for (const page of run.pages) {
+    assert.equal(page.scan, 'full', 'no mark yet');
+    assert.equal(page.truncated, page.cursor !== null || page.deliveryCursor !== null);
+    assert.deepEqual(page.failures, []);
+    assert.equal(page.failed, 0);
+  }
+  assert.deepEqual(
+    run.pages.slice(0, -1).map((page) => page.advance),
+    run.pages.slice(0, -1).map(() => null),
+  );
+  assert.equal(run.last.advance.through, target);
+  assert.match(run.last.advance.scannedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.deepEqual(
+    run.deliveries.map((delivery) => delivery.pullRequest).sort((a, b) => a - b),
+    Array.from({ length: 25 }, (_, index) => 101 + index),
+  );
+  assert.deepEqual(stateFiles(world), [], 'discovery never writes the mark');
+
+  const advanced = await advanceAfter(world, run);
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, target);
+  assert.deepEqual(stateFiles(world).length, 1);
+  assert.match(stateFiles(world)[0], /^[0-9a-f]{32}\.json$/);
+  const state = readState(world);
+  assert.deepEqual(
+    [state.version, state.baseBranch, state.planDir, state.mark, state.scannedAt, state.unsettled],
+    [1, 'develop', 'docs/plan', target, run.last.advance.scannedAt, []],
+  );
+  assert.equal(typeof state.repository, 'string');
+
+  const again = await sweep(world);
+  assert.deepEqual([again.pages[0].scan, again.deliveries, again.entries], ['incremental', [], []]);
+});
+
+// Invariant: a held commit keeps the mark before it, so a delivery whose status update failed is
+// visited again, while everything before it stays advanced past.
+test('advance with a held commit stops the mark at its first parent', async (t) => {
+  const world = createWorld(t);
+  const commits = [101, 102, 103].map((number) => {
+    world.addIssue(number);
+    return deliver(world, number);
+  });
+  const run = await sweep(world);
+  const outside = await advanceAfter(world, run, { hold: [world.pulls.get(101).sha] });
+  assert.equal(outside.error?.code, 'INVALID_INPUT', 'a held commit off the target is refused');
+  assert.deepEqual(stateFiles(world), []);
+
+  const advanced = await advanceAfter(world, run, { hold: [commits[2], commits[1]] });
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commits[0], 'the first parent of the oldest held commit');
+  assert.equal(readState(world).mark, commits[0]);
+  const next = await sweep(world);
+  assert.equal(next.pages[0].scan, 'incremental');
+  assert.deepEqual(
+    next.deliveries.map((delivery) => delivery.commit),
+    [commits[1], commits[2]],
+  );
+  // Holding what the mark already stands before changes nothing.
+  const same = await advanceAfter(world, next, { hold: [commits[1]] });
+  assert.equal(same.data.mark, commits[0]);
+});
+
+// Invariant: without a usable mark the whole target history is scanned, and a mark the target no
+// longer contains is no mark.
+test('a missing, unusable or rewritten mark makes the scan full again', async (t) => {
+  const world = createWorld(t);
+  world.addIssue(101);
+  deliver(world, 101);
+  const first = await sweep(world);
+  assert.equal(first.pages[0].scan, 'full');
+  assert.equal((await advanceAfter(world, first)).ok, true);
+  assert.equal((await sweep(world)).pages[0].scan, 'incremental');
+
+  const file = join(stateDirectory(world), stateFiles(world)[0]);
+  const stored = readFileSync(file, 'utf8');
+  for (const unusable of ['', '{', '[]', JSON.stringify({ ...JSON.parse(stored), version: 2 })]) {
+    writeFileSync(file, unusable);
+    const run = await sweep(world);
+    assert.equal(run.pages[0].scan, 'full', JSON.stringify(unusable));
+    assert.deepEqual(
+      run.deliveries.map((delivery) => delivery.pullRequest),
+      [101],
+    );
+  }
+  writeFileSync(file, stored);
+  assert.equal((await sweep(world)).pages[0].scan, 'incremental');
+
+  world.rewriteTarget({ 'README.md': 'rewritten\n' });
+  world.addIssue(105);
+  deliver(world, 105);
+  const rewritten = await sweep(world);
+  assert.equal(rewritten.pages[0].scan, 'full', 'the stored mark is no ancestor of the target');
+  assert.deepEqual(
+    rewritten.deliveries.map((delivery) => delivery.pullRequest),
+    [105],
+  );
+  assert.equal((await advanceAfter(world, rewritten)).ok, true);
+  assert.equal((await sweep(world)).pages[0].scan, 'incremental');
+});
+
+// Invariant: one page reads at most 20 delivery entries, so a commit that archives many plans is
+// spread over pages through the delivery cursor, and every entry is returned exactly once.
+test('a bulk archive commit is spread over pages of at most 20 entries', async (t) => {
+  const world = createWorld(t);
+  const files = {};
+  for (let issue = 300; issue < 325; issue += 1) {
+    world.addIssue(issue);
+    files[`docs/plan/archive/2026-12-08-bulk-${issue}.md`] = implemented({
+      issue: `**Issue:** #${issue}`,
+    });
+  }
+  world.pull(50, { files });
+  world.merge(50, files, Object.keys(files));
+  const commit = world.pulls.get(50).mergeCommit;
+  const run = await sweep(world);
+  assert.ok(run.pages.length >= 2);
+  for (const page of run.pages) assert.ok(page.deliveries.length <= 20, 'at most 20 per page');
+  for (const page of run.pages.slice(0, -1)) assert.equal(typeof page.deliveryCursor, 'string');
+  assert.equal(run.last.deliveryCursor, null);
+  assert.equal(run.deliveries.length, 25);
+  assert.ok(run.deliveries.every((delivery) => delivery.commit === commit));
+  const issues = run.entries.map((entry) => entry.reference.issue).sort((a, b) => a - b);
+  assert.deepEqual(
+    issues,
+    Array.from({ length: 25 }, (_, index) => 300 + index),
+  );
+});
+
+// Invariant: an external tracker reads no comments, so what was delivered stays delivered through
+// the mark alone: after `advance` neither the merge is read again nor its entry returned.
+test('an advanced external delivery is neither read nor returned again', async (t) => {
+  const world = createWorld(t, {
+    config: { 'tracker.mode': 'external', 'tracker.externalTool': 'linear' },
+  });
+  const commit = deliver(world, 20, { external: 'ABC-7' });
+  const run = await sweep(world);
+  assert.deepEqual(run.entries, [
+    { reference: { externalIssue: 'ABC-7' }, event: { type: 'merged', pullRequest: 20 } },
+  ]);
+  assert.deepEqual(run.deliveries, [
+    { reference: { externalIssue: 'ABC-7' }, pullRequest: 20, commit },
+  ]);
+  const confirmed = {
+    reference: { externalIssue: 'ABC-7' },
+    outcome: 'instructions',
+    instructions: [],
+    confirmed: true,
+  };
+  assert.equal((await advanceAfter(world, run, { results: [confirmed] })).ok, true);
+  const again = await sweep(world);
+  assert.deepEqual([again.entries, again.deliveries], [[], []]);
+  assert.ok(!again.calls.includes('pr-merged-plan-evidence'), 'the delivered merge is not re-read');
+  assert.ok(!again.calls.some((name) => name.startsWith('issue-')));
+});
+
+// Invariant: a delivery no result names was never handled, yet its issue is known, so `advance`
+// never holds the mark for it: the mark passes both commits, each delivery is stored with its event,
+// and the next sweep revisits them from the stored entries although the mark is past them.
+test('deliveries advanced without any result are stored with their events and the mark passes', async (t) => {
+  const world = createWorld(t);
+  const commits = [101, 102].map((number) => {
+    world.addIssue(number);
+    return deliver(world, number);
+  });
+  const run = await sweep(world);
+  assert.equal(run.deliveries.length, 2);
+  const advanced = await advanceAfter(world, run, { results: [] });
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commits[1], 'the mark passes the unhandled deliveries');
+  assert.equal(advanced.data.unsettled, 2);
+  for (const [index, number] of [101, 102].entries()) {
+    const stored = storedEntry(world, { issue: number });
+    assert.deepEqual(
+      [stored?.event?.pullRequest, stored?.event?.commit],
+      [number, commits[index]],
+      JSON.stringify(readState(world).unsettled),
+    );
+  }
+  const next = await sweep(world);
+  assert.equal(next.pages[0].scan, 'incremental');
+  assert.deepEqual(next.hold, []);
+  assert.deepEqual(
+    next.entries.map((entry) => [entry.reference.issue, entry.event?.pullRequest]),
+    [
+      [101, 101],
+      [102, 102],
+    ],
+    'the stored events come back as deliveries',
+  );
+  assert.deepEqual(
+    next.deliveries.map((delivery) => delivery.commit),
+    commits,
+  );
+});
+
+// Invariant: the same holds on an external tracker, where no comments exist to rediscover a lost
+// delivery: an unhandled delivery is stored with its event, never held, and comes back.
+test('an external delivery advanced without any result is stored and returned again without a hold', async (t) => {
+  const world = createWorld(t, {
+    config: { 'tracker.mode': 'external', 'tracker.externalTool': 'linear' },
+  });
+  const commit = deliver(world, 20, { external: 'ABC-7' });
+  const run = await sweep(world);
+  assert.equal(run.deliveries.length, 1);
+  const advanced = await advanceAfter(world, run, { results: [] });
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commit, 'the mark passes the unhandled delivery');
+  const stored = storedEntry(world, { externalIssue: 'ABC-7' });
+  assert.deepEqual([stored?.event?.pullRequest, stored?.event?.commit], [20, commit]);
+  const next = await sweep(world);
+  assert.equal(next.pages[0].scan, 'incremental');
+  assert.deepEqual(next.hold, []);
+  assert.deepEqual(
+    next.deliveries.map((delivery) => delivery.commit),
+    [commit],
+  );
+});
+
+// Invariant: a candidate whose read fails is counted and held, never a blocker for the page: the
+// other deliveries are still returned, and a commit that names no pull request is no failure.
+test('an unreadable pull request names no issue yet, so it is one failure and a hold while the other deliveries are returned', async (t) => {
+  const world = createWorld(t);
+  for (const number of [101, 102]) world.addIssue(number) && deliver(world, number);
+  world.target({ [archivedOf(998)]: implemented() }, 'develop', 'docs: archive a plan');
+  const bad = world.target({ [archivedOf(999)]: implemented() }, 'develop', 'docs: deliver (#999)');
+  world.fail = (operation, input) =>
+    operation === 'pr-merged-plan-evidence' && input.number === 999;
+  const run = await sweep(world);
+  assert.ok(run.pages.every((page) => page.blocker === undefined));
+  assert.deepEqual(
+    run.deliveries.map((delivery) => delivery.pullRequest),
+    [101, 102],
+  );
+  assert.equal(run.failures.length, 1);
+  const [failure] = run.failures;
+  assert.deepEqual(
+    [failure.kind, failure.number, failure.commit, typeof failure.blocker, typeof failure.detail],
+    ['pull-request', 999, bad, 'string', 'string'],
+  );
+  assert.equal(
+    run.pages.reduce((sum, page) => sum + page.failed, 0),
+    1,
+  );
+  assert.deepEqual(run.hold, [bad], 'the unnamed commit is neither held nor a failure');
+  const advanced = await advanceAfter(world, run);
+  assert.equal(advanced.data.mark, parentOf(world, bad));
+  assert.deepEqual(
+    readState(world).unsettled,
+    [],
+    'no issue reference is known, so none is stored',
+  );
+});
+
+// Invariant: a failed read tied to a known issue never holds the mark: the issue reference is known,
+// so the delivery is stored with its event and revisited until it settles, while the other
+// deliveries are handled and passed as usual.
+test('unreadable comments of an issue are a failure that stores its delivery and holds nothing', async (t) => {
+  const world = createWorld(t);
+  world.addIssue(13);
+  const good = deliver(world, 101, { issue: 12 });
+  const stored = deliver(world, 102, { issue: 13 });
+  world.fail = (operation, input) => operation === 'issue-comments-read' && input.number === 13;
+  const run = await sweep(world);
+  assert.ok(run.pages.every((page) => page.blocker === undefined));
+  assert.ok(
+    run.failures.some((entry) => entry.kind === 'issue' && entry.reference?.issue === 13),
+    JSON.stringify(run.failures),
+  );
+  assert.deepEqual(run.hold, [], 'a failure tied to an issue holds no commit');
+  assert.ok(!run.hold.includes(good));
+  assert.deepEqual(
+    run.deliveries.map((delivery) => delivery.pullRequest),
+    [101],
+  );
+  assert.ok(hasReference(run.unsettled, { issue: 13 }));
+  const advanced = await advanceAfter(world, run);
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, stored, 'the mark passes the failed delivery');
+  const entry = storedEntry(world, { issue: 13 });
+  assert.deepEqual(
+    [entry?.event?.pullRequest, entry?.event?.commit],
+    [102, stored],
+    JSON.stringify(readState(world).unsettled),
+  );
+});
+
+// Invariant: a transient failed issue read in discovery stores the delivery with its event and passes
+// the mark. The delivery is not recorded in the status record, so only the stored event can lead the
+// following runs to it: they revisit it while the read keeps failing, keep its event, and the run
+// that reads again closes the issue from that stored event; settling drops the entry.
+test('a transient issue read failure stores the delivery event, and a later run closes the issue from it', async (t) => {
+  const world = createWorld(t);
+  const commit = deliver(world, 20, { issue: 12 });
+  world.fail = (operation, input) =>
+    ['issue-read', 'issue-comments-read'].includes(operation) && input.number === 12;
+  const run = await sweep(world);
+  assert.ok(run.failures.some((entry) => entry.kind === 'issue' && entry.reference?.issue === 12));
+  assert.deepEqual(run.hold, []);
+  const advanced = await advanceAfter(world, run);
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commit, 'the transient failure does not hold the mark');
+  const entry = storedEntry(world, ISSUE);
+  assert.deepEqual([entry?.event?.pullRequest, entry?.event?.commit], [20, commit]);
+  assert.equal(world.issue.state, 'open');
+
+  // Still failing: the delivery is no longer found through the mark, only through the stored entry,
+  // which reports again with its event and is stored again.
+  const still = await sweep(world);
+  assert.equal(still.pages[0].scan, 'incremental');
+  assert.deepEqual(still.hold, []);
+  assert.ok(hasReference(still.unsettled, ISSUE), 'reported again on every run');
+  assert.equal((await advanceAfter(world, still)).ok, true);
+  const kept = storedEntry(world, ISSUE);
+  assert.deepEqual([kept?.event?.pullRequest, kept?.event?.commit], [20, commit]);
+
+  // The read works again: the stored event is revisited as a delivery and closes the issue.
+  world.fail = () => false;
+  const next = await sweep(world);
+  assert.equal(next.pages[0].scan, 'incremental');
+  assert.deepEqual(
+    next.entries.map((item) => [item.reference, item.event?.pullRequest]),
+    [[ISSUE, 20]],
+  );
+  assert.deepEqual(next.deliveries, [{ reference: ISSUE, pullRequest: 20, commit }]);
+  const result = await world.call('apply', next.entries[0]);
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.data.results[0].close, 20, JSON.stringify(result.data.results[0]));
+  assert.equal(world.issue.state, 'closed');
+  const settled = await advanceAfter(world, next, { results: result.data.results });
+  assert.equal(settled.data.mark, commit);
+  assert.deepEqual(readState(world).unsettled, [], 'a settled delivery is dropped');
+  assert.deepEqual((await sweep(world)).entries, []);
+});
+
+// Invariant: a plan pull request that becomes the delivery with its marker still on it and a failed
+// delivery-status write is found through the target's archive history; when the issue read fails at
+// that discovery, the delivery is stored with its event instead of holding the mark, and the run that
+// reads again closes the issue.
+test('a finalized plan pull request whose status write failed is stored on a failed read and closes the issue', async (t) => {
+  const world = createWorld(t);
+  world.pull(9, { marker: PLAN, files: { [PLAN]: planText() } });
+  assert.equal((await world.apply()).outcome, 'applied');
+  const files = { [archived(PLAN)]: implemented() };
+  world.pull(9, { marker: PLAN, files });
+  world.fail = (operation) => operation === 'issue-comment-update';
+  const blocked = await world.call('apply', {
+    event: { type: 'delivery', plan: PLAN, pullRequest: 9 },
+  });
+  assert.notEqual(blocked.data?.results?.[0]?.outcome, 'applied', JSON.stringify(blocked));
+  world.merge(9, files, [archived(PLAN)]);
+  const commit = world.pulls.get(9).mergeCommit;
+  const [plan] = world.record().plans;
+  assert.deepEqual([plan.planPullRequest, plan.delivery], [9, null]);
+
+  world.fail = (operation, input) => operation === 'issue-comments-read' && input.number === 12;
+  const run = await sweep(world);
+  assert.ok(run.failures.some((entry) => entry.kind === 'issue' && entry.reference?.issue === 12));
+  assert.deepEqual(run.hold, []);
+  assert.equal((await advanceAfter(world, run)).data.mark, commit);
+  const entry = storedEntry(world, ISSUE);
+  assert.deepEqual([entry?.event?.pullRequest, entry?.event?.commit], [9, commit]);
+
+  world.fail = () => false;
+  const next = await sweep(world);
+  assert.deepEqual(
+    next.entries.map((item) => [item.reference, item.event?.pullRequest]),
+    [[ISSUE, 9]],
+  );
+  const result = await world.call('apply', next.entries[0]);
+  assert.equal(result.data.results[0].close, 9, JSON.stringify(result.data.results[0]));
+  assert.equal(world.issue.state, 'closed');
+  assert.equal(
+    (await advanceAfter(world, next, { results: result.data.results })).data.mark,
+    commit,
+  );
+  // The apply closed the issue, but the stored reference drops out only at the next run that finds
+  // its record settled.
+  const settled = await sweep(world);
+  assert.equal((await advanceAfter(world, settled)).ok, true);
+  assert.deepEqual(readState(world).unsettled, []);
+});
+
+// Invariant: on GitHub a deleted issue (HTTP 404 or 410, `TARGET_NOT_FOUND`) is the one definitive
+// answer: discovery reports it as a failure with blocker `issue-not-found`, but it neither holds the
+// mark nor stays stored, since no later run could ever read it.
+test('discovery reports a deleted issue as issue-not-found without a hold or a stored entry', async (t) => {
+  for (const read of ['issue-comments-read', 'issue-read']) {
+    const world = createWorld(t);
+    world.addIssue(13);
+    deliver(world, 101, { issue: 12 });
+    const gone = deliver(world, 102, { issue: 13 });
+    world.fail = (operation, input) =>
+      (operation === 'issue-comments-read' || operation === read) &&
+      input.number === 13 &&
+      'not-found';
+    const run = await sweep(world);
+    const failures = run.failures.filter((entry) => entry.reference?.issue === 13);
+    assert.ok(failures.length > 0, `${read}: ${JSON.stringify(run.failures)}`);
+    for (const failure of failures) {
+      assert.deepEqual([failure.kind, failure.blocker], ['issue', 'issue-not-found'], read);
+    }
+    assert.deepEqual(run.hold, [], read);
+    assert.equal(hasReference(run.unsettled, { issue: 13 }), false, read);
+    assert.deepEqual(
+      run.deliveries.map((delivery) => delivery.pullRequest),
+      [101],
+      read,
+    );
+    const advanced = await advanceAfter(world, run);
+    assert.equal(advanced.data.mark, gone, `${read}: the mark passes the commit`);
+    assert.equal(hasReference(readState(world).unsettled, { issue: 13 }), false, read);
+  }
+});
+
+// Invariant: an entry stored after a transient failure is dropped by the definitive not-found a later
+// run reads for its issue, for both reads that can state it.
+test('a stored delivery is dropped once its issue is definitively not found', async (t) => {
+  const world = createWorld(t);
+  const commit = deliver(world, 20, { issue: 12 });
+  world.fail = (operation, input) => operation === 'issue-comments-read' && input.number === 12;
+  const run = await sweep(world);
+  assert.equal((await advanceAfter(world, run)).data.mark, commit);
+  assert.ok(storedEntry(world, ISSUE));
+
+  world.fail = (operation, input) =>
+    ['issue-read', 'issue-comments-read'].includes(operation) && input.number === 12 && 'not-found';
+  const next = await sweep(world);
+  assert.ok(
+    next.failures.some(
+      (entry) => entry.reference?.issue === 12 && entry.blocker === 'issue-not-found',
+    ),
+    JSON.stringify(next.failures),
+  );
+  assert.deepEqual(next.hold, []);
+  assert.equal(hasReference(next.unsettled, ISSUE), false);
+  assert.equal((await advanceAfter(world, next)).ok, true);
+  assert.equal(hasReference(readState(world).unsettled, ISSUE), false);
+  assert.equal(world.issue.state, 'open');
+});
+
+// Invariant: `plan` and `apply` give a deleted issue the same definitive answer as discovery: a
+// reported skip with reason `issue-not-found`, no writes, and a result that neither holds the mark
+// nor is stored. A transient failure of the same read stays a blocked result.
+test('plan and apply skip a deleted issue as issue-not-found while a transient read stays blocked', async (t) => {
+  for (const read of ['issue-read', 'issue-comments-read']) {
+    for (const operation of ['plan', 'apply']) {
+      const world = createWorld(t);
+      const commit = deliver(world, 20, { issue: 12 });
+      const run = await sweep(world);
+      world.fail = (name, input) => name === read && input.number === 12 && 'not-found';
+      const envelope = await world.call(operation, { event: { type: 'merged', pullRequest: 20 } });
+      assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+      assert.deepEqual(
+        envelope.data.results,
+        [{ reference: ISSUE, outcome: 'skipped', reason: 'issue-not-found' }],
+        `${operation} ${read}`,
+      );
+      assert.deepEqual(world.writes, [], `${operation} ${read}`);
+      const advanced = await advanceAfter(world, run, { results: envelope.data.results });
+      assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+      assert.equal(advanced.data.mark, commit, `${operation} ${read}`);
+      assert.deepEqual(readState(world).unsettled, [], `${operation} ${read}`);
+    }
+  }
+  const world = createWorld(t);
+  deliver(world, 20, { issue: 12 });
+  world.fail = (name, input) => name === 'issue-read' && input.number === 12;
+  const transient = await world.call('apply', { event: { type: 'merged', pullRequest: 20 } });
+  assert.equal(transient.data.results[0].outcome, 'blocked', JSON.stringify(transient.data));
+});
+
+// Invariant: the runner's status record is the evidence of an issue to reconcile, so one whose
+// mirrored label was renamed is still found, and it stays visited through the stored unsettled
+// references after the mark moved on, although the forge no longer lists it as changed.
+test('an issue with a renamed label is found by its record and kept in the unsettled list', async (t) => {
+  const world = await published(t);
+  world.close(9);
+  world.issue.labels = ['bug'];
+  const run = await sweep(world);
+  assert.deepEqual(run.entries, [{ reference: ISSUE }]);
+  assert.ok(hasReference(run.unsettled, ISSUE));
+  assert.equal((await advanceAfter(world, run)).ok, true);
+  assert.deepEqual(storedReferences(world), [ISSUE]);
+  const later = await sweep(world);
+  assert.equal(later.pages[0].scan, 'incremental');
+  assert.deepEqual(later.entries, [{ reference: ISSUE }]);
+});
+
+// Invariant: an `applied` result does not drop a stored unsettled reference. A forge need not bump an
+// issue's `updated_at` for a write such as a status-comment edit, so the next incremental listing
+// may not return it; an issue whose record stays unsettled after the apply (its plan still open) is
+// revisited through the stored reference, and a plan discarded on the target afterwards is mirrored.
+test('an apply that leaves the record unsettled keeps the issue visited until a later run mirrors a discarded plan', async (t) => {
+  const world = await published(t);
+  world.issue.labels = ['bug'];
+  const run = await sweep(world);
+  assert.deepEqual(run.entries, [{ reference: ISSUE }]);
+  assert.ok(hasReference(run.unsettled, ISSUE), 'the open plan leaves the issue unsettled');
+  const applied = await world.call('apply', run.entries[0]);
+  assert.equal(applied.ok, true, JSON.stringify(applied.error));
+  assert.equal(applied.data.results[0].outcome, 'applied', JSON.stringify(applied.data));
+  assert.equal(world.record().plans[0].state, 'open');
+  assert.equal((await advanceAfter(world, run, { results: applied.data.results })).ok, true);
+  assert.deepEqual(storedReferences(world), [ISSUE], 'the unsettled issue stays stored');
+
+  // The plan is discarded; the forge reports no change of the issue, so only the stored reference
+  // can lead the next incremental run to it.
+  world.close(9);
+  const later = await sweep(world);
+  assert.equal(later.pages[0].scan, 'incremental');
+  assert.deepEqual(later.entries, [{ reference: ISSUE }]);
+  const discarded = await world.call('apply', later.entries[0]);
+  assert.equal(discarded.ok, true, JSON.stringify(discarded.error));
+  assert.equal(world.record().plans[0].state, 'discarded');
+  const settled = await advanceAfter(world, later, { results: discarded.data.results });
+  assert.equal(settled.ok, true, JSON.stringify(settled.error));
+  // The advance stores what that run's discovery reported; the settled record is reported no more,
+  // so the next run's advance drops the reference.
+  const done = await sweep(world);
+  assert.deepEqual([done.entries, done.unsettled], [[], []]);
+  assert.equal((await advanceAfter(world, done)).ok, true);
+  assert.deepEqual(
+    readState(world).unsettled,
+    [],
+    'the settled record drops out of the stored set',
+  );
+});
+
+// Invariant: a status update that failed never holds the mark: `advance` derives from the real
+// `apply` result alone that the delivery was not carried out, passes its commit and stores the
+// delivery with its event, so the next discovery revisits it from the stored entry until `apply`
+// settles it.
+test('a blocked apply stores its delivery with the event, passes the mark and the delivery comes back', async (t) => {
+  const world = createWorld(t);
+  const commit = deliver(world, 20, { issue: 12 });
+  const run = await sweep(world);
+  assert.deepEqual(run.deliveries, [{ reference: ISSUE, pullRequest: 20, commit }]);
+  world.fail = (operation) => operation === 'issue-comment';
+  const blocked = await world.call('apply', { event: { type: 'merged', pullRequest: 20 } });
+  assert.notEqual(blocked.data?.results?.[0]?.outcome, 'applied', JSON.stringify(blocked));
+  assert.ok(['blocked', 'partial'].includes(blocked.data.results[0].outcome));
+  assert.equal(world.issue.state, 'open');
+  const advanced = await advanceAfter(world, run, { results: blocked.data.results });
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commit, 'a blocked result no longer holds the mark');
+  assert.equal(advanced.data.unsettled, 1, 'the delivery is stored unsettled');
+  const entry = storedEntry(world, ISSUE);
+  assert.deepEqual([entry?.event?.pullRequest, entry?.event?.commit], [20, commit]);
+
+  world.fail = () => false;
+  const next = await sweep(world);
+  assert.equal(next.pages[0].scan, 'incremental');
+  assert.deepEqual(next.hold, []);
+  assert.deepEqual(
+    next.entries.map((item) => [item.reference, item.event?.pullRequest]),
+    [[ISSUE, 20]],
+  );
+  assert.deepEqual(next.deliveries, [{ reference: ISSUE, pullRequest: 20, commit }]);
+  const result = await world.call('apply', next.entries[0]);
+  assert.equal(result.data.results[0].close, 20, JSON.stringify(result.data.results[0]));
+  assert.equal(
+    (await advanceAfter(world, next, { results: result.data.results })).data.mark,
+    commit,
+  );
+  assert.deepEqual(readState(world).unsettled, [], 'the settled delivery is dropped');
+  const done = await sweep(world);
+  assert.deepEqual([done.deliveries, done.entries], [[], []]);
+});
+
+// The input of an external issue the workflow reads from its tracker tool.
+const EXTERNAL = { externalIssue: 'ABC-7' };
+const externalWorld = (t) =>
+  createWorld(t, {
+    config: {
+      'tracker.mode': 'external',
+      'tracker.externalTool': 'linear',
+      'tracker.externalStartedState': 'S1',
+      'tracker.externalDoneState': 'D1',
+    },
+  });
+const externalEntry = {
+  reference: EXTERNAL,
+  external: {
+    login: 'bot',
+    phase: 'unstarted',
+    comments: [],
+    capabilities: { commentCreate: true, commentUpdateById: true },
+  },
+  event: { type: 'merged', pullRequest: 20 },
+};
+
+// Invariant: an external delivery whose entry could not be read or built, so it has no result, is
+// stored and reported on every run until its instructions are confirmed; it never holds the mark
+// and survives a second run without a result, since an external tracker has no comments to
+// rediscover it from.
+test('an unreadable external delivery stays stored and reported on consecutive runs without holding the mark', async (t) => {
+  const world = externalWorld(t);
+  const commit = deliver(world, 20, { external: 'ABC-7' });
+  const first = await sweep(world);
+  assert.deepEqual(first.deliveries, [{ reference: EXTERNAL, pullRequest: 20, commit }]);
+  const one = await advanceAfter(world, first, { results: [] });
+  assert.equal(one.ok, true, JSON.stringify(one.error));
+  assert.equal(one.data.mark, commit);
+  assert.deepEqual(storedReferences(world), [EXTERNAL]);
+
+  for (const round of [2, 3]) {
+    const again = await sweep(world);
+    assert.equal(again.pages[0].scan, 'incremental', `run ${round}`);
+    assert.deepEqual(again.hold, [], `run ${round}`);
+    assert.ok(hasReference(again.unsettled, EXTERNAL), `run ${round} reports it`);
+    assert.deepEqual(
+      again.entries.map((entry) => entry.reference),
+      [EXTERNAL],
+      `run ${round} returns it`,
+    );
+    const kept = await advanceAfter(world, again, { results: [] });
+    assert.equal(kept.data.mark, commit, `run ${round} keeps the mark past the commit`);
+    const stored = storedEntry(world, EXTERNAL);
+    assert.deepEqual(
+      [stored?.event?.pullRequest, stored?.event?.commit],
+      [20, commit],
+      `run ${round} keeps the event`,
+    );
+  }
+
+  const last = await sweep(world);
+  const confirmed = await advanceAfter(world, last, {
+    results: [{ reference: EXTERNAL, outcome: 'instructions', instructions: [], confirmed: true }],
+  });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed.error));
+  assert.deepEqual(readState(world).unsettled, []);
+  const done = await sweep(world);
+  assert.deepEqual([done.entries, done.deliveries, done.unsettled], [[], [], []]);
+});
+
+// Invariant: on an external tracker `advance` derives from the per-entry results alone that a
+// blocked result and an `instructions` result the workflow did not confirm carried out are not
+// done: the mark passes the commit, the delivery is stored with its event and comes back on every
+// run until the workflow confirms it; a confirmed result drops it.
+test('an external blocked or unconfirmed result stores its delivery, a confirmed one drops it', async (t) => {
+  const world = externalWorld(t);
+  const commit = deliver(world, 20, { external: 'ABC-7' });
+  const run = await sweep(world);
+  assert.deepEqual(run.deliveries, [{ reference: EXTERNAL, pullRequest: 20, commit }]);
+
+  world.fail = (operation) => operation === 'pr-merged-plan-evidence';
+  const blocked = await world.call('plan', externalEntry);
+  assert.equal(blocked.ok, true, JSON.stringify(blocked.error));
+  assert.equal(blocked.data.results[0].outcome, 'blocked', JSON.stringify(blocked.data));
+  const held = await advanceAfter(world, run, { results: blocked.data.results });
+  assert.equal(held.ok, true, JSON.stringify(held.error));
+  assert.equal(held.data.mark, commit, 'a blocked result no longer holds the mark');
+  const stored = storedEntry(world, EXTERNAL);
+  assert.deepEqual([stored?.event?.pullRequest, stored?.event?.commit], [20, commit]);
+  world.fail = () => false;
+  const again = await sweep(world);
+  assert.equal(again.pages[0].scan, 'incremental');
+  assert.deepEqual(again.hold, []);
+  assert.deepEqual(again.deliveries, [{ reference: EXTERNAL, pullRequest: 20, commit }]);
+
+  const planned = await world.call('plan', externalEntry);
+  const [instructions] = planned.data.results;
+  assert.equal(instructions.outcome, 'instructions', JSON.stringify(instructions));
+  assert.equal(instructions.confirmed, undefined);
+  const unconfirmed = await advanceAfter(world, again, { results: [instructions] });
+  assert.equal(unconfirmed.data.mark, commit, 'instructions nobody confirmed do not hold the mark');
+  const kept = storedEntry(world, EXTERNAL);
+  assert.deepEqual([kept?.event?.pullRequest, kept?.event?.commit], [20, commit]);
+  const next = await sweep(world);
+  assert.deepEqual(next.deliveries, [{ reference: EXTERNAL, pullRequest: 20, commit }]);
+
+  const confirmed = await advanceAfter(world, next, {
+    results: [{ ...instructions, confirmed: true }],
+  });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed.error));
+  assert.equal(confirmed.data.mark, commit, 'confirmed instructions pass the commit');
+  assert.deepEqual(readState(world).unsettled, []);
+  assert.deepEqual((await sweep(world)).deliveries, []);
+});
+
+// Invariant: a permanent skip (the plan targets another branch) is neither held nor stored, so it
+// never pins the mark or the unsettled list for ever.
+test('a skipped result neither holds its delivery nor stays unsettled', async (t) => {
+  const world = createWorld(t);
+  world.addIssue(30);
+  const files = {
+    [archivedOf(30)]: implemented({ issue: '**Issue:** #30', base: 'origin/release' }),
+  };
+  world.pull(30, { files });
+  world.merge(30, files, [archivedOf(30)]);
+  const commit = world.pulls.get(30).mergeCommit;
+  const reference = { issue: 30 };
+  const run = await sweep(world);
+  assert.deepEqual(run.deliveries, [{ reference, pullRequest: 30, commit }]);
+  const applied = await world.call('apply', {
+    reference,
+    event: { type: 'merged', pullRequest: 30 },
+  });
+  const [result] = applied.data.results;
+  assert.deepEqual(
+    [result.outcome, result.reason],
+    ['skipped', 'plan-targets-other-branch'],
+    JSON.stringify(result),
+  );
+  const advanced = await advanceAfter(world, run, { results: [result] });
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commit);
+  assert.deepEqual(readState(world).unsettled, []);
+});
+
+// Invariant: an issue that stays open behind a second open plan is no hold, since its merge was
+// handled, but it stays unsettled: `advance` stores the reference, so the next discovery no longer
+// returns the delivery yet still visits the issue and reads its comments.
+test('a delivery behind another open plan passes the mark and leaves its issue unsettled', async (t) => {
+  const world = createWorld(t);
+  world.target({ [PLAN]: planText(), [SECOND]: planText() });
+  await world.apply();
+  const files = { [PLAN]: null, [archived(PLAN)]: implemented() };
+  world.pull(20, { files });
+  world.merge(20, files, [archived(PLAN)]);
+  const commit = world.pulls.get(20).mergeCommit;
+  const run = await sweep(world);
+  assert.deepEqual(run.deliveries, [{ reference: ISSUE, pullRequest: 20, commit }]);
+  const result = await world.apply({ type: 'merged', pullRequest: 20 });
+  assert.deepEqual(result.note, { pullRequest: 20, reason: 'other-plan-open' });
+  assert.ok(['applied', 'unchanged'].includes(result.outcome), JSON.stringify(result));
+  assert.ok(!result.settled.includes(20), 'the merge is not settled while the other plan is open');
+  assert.equal(world.issue.state, 'open');
+
+  const advanced = await advanceAfter(world, run, { results: [result], replaceUnsettled: [] });
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commit, 'the mark passes the handled delivery');
+  assert.deepEqual(advanced.data.unsettled, 1);
+  assert.deepEqual(storedReferences(world), [ISSUE]);
+  const next = await sweep(world);
+  assert.equal(next.pages[0].scan, 'incremental');
+  assert.deepEqual(next.deliveries, []);
+  assert.deepEqual(next.entries, [{ reference: ISSUE }]);
+  assert.ok(next.calls.includes('issue-comments-read'), 'the issue is visited again');
+});
+
+// Invariant: a plan pull request that becomes the delivery is found through the target's archive
+// history even when its delivery-status write failed, so the record names only the plan pull
+// request, and the following `apply` closes the issue.
+test('a finalized plan pull request is discovered as a delivery without a recorded delivery', async (t) => {
+  const world = createWorld(t);
+  world.pull(9, { marker: PLAN, files: { [PLAN]: planText() } });
+  assert.equal((await world.apply()).outcome, 'applied');
+  // The same pull request now carries the archived plan; its delivery status never got written.
+  const files = { [archived(PLAN)]: implemented() };
+  world.pull(9, { marker: PLAN, files });
+  world.fail = (operation) => operation === 'issue-comment-update';
+  const blocked = await world.call('apply', {
+    event: { type: 'delivery', plan: PLAN, pullRequest: 9 },
+  });
+  assert.notEqual(blocked.data?.results?.[0]?.outcome, 'applied', JSON.stringify(blocked));
+  world.fail = () => false;
+  world.merge(9, files, [archived(PLAN)]);
+  const commit = world.pulls.get(9).mergeCommit;
+  const [plan] = world.record().plans;
+  assert.deepEqual([plan.planPullRequest, plan.delivery], [9, null]);
+
+  const run = await sweep(world);
+  assert.deepEqual(run.deliveries, [{ reference: ISSUE, pullRequest: 9, commit }]);
+  const result = await world.apply({ type: 'merged', pullRequest: 9 });
+  assert.equal(result.close, 9, JSON.stringify(result));
+  assert.equal(world.issue.state, 'closed');
+  const advanced = await advanceAfter(world, run, { results: [result] });
+  assert.equal(advanced.data.mark, commit);
+});
+
+// Invariant: a settled issue costs nothing again: a closed issue that never had a record and a
+// closed one whose every plan is delivered and settled are not returned, and the next incremental
+// scan does not read their comments.
+test('settled closed issues are not returned and not read again', async (t) => {
+  const world = createWorld(t);
+  // A direct delivery leaves a record that owns no label, so its settled merge closes it for good.
+  const direct = { [archived(PLAN)]: implemented() };
+  world.pull(20, { files: direct });
+  await world.apply({ type: 'delivery', plan: PLAN, pullRequest: 20 });
+  world.merge(20, direct, [archived(PLAN)]);
+  await world.apply({ type: 'merged', pullRequest: 20 });
+  assert.equal(world.issue.state, 'closed');
+  assert.deepEqual(world.record().owned, {});
+  world.addIssue(40).state = 'closed';
+  const run = await sweep(world);
+  assert.deepEqual([run.entries, run.unsettled], [[], []]);
+  assert.ok(run.calls.includes('issue-comments-read'), 'a full scan reads them once');
+  assert.equal((await advanceAfter(world, run)).ok, true);
+  const again = await sweep(world);
+  assert.equal(again.pages[0].scan, 'incremental');
+  assert.deepEqual([again.entries, again.unsettled], [[], []]);
+  assert.ok(!again.calls.includes('issue-comments-read'), 'no settled issue is read again');
+});
+
+// Invariant: the merge commit of a real merge and the squash commit of a real subject both lead to
+// their pull request, but only a trusted pull request whose recorded merge commit is the archiving
+// commit counts; any other is skipped without a failure.
+test('real merge and squash commits are discovered only for trusted, matching pull requests', async (t) => {
+  const world = createWorld(t);
+  world.realEvidence = true;
+  for (const number of [51, 52, 53, 54]) world.addIssue(number);
+  const merged = deliver(world, 51, { how: 'merge' });
+  const squashed = deliver(world, 52);
+  world.pull(53, {
+    files: { [archivedOf(53)]: implemented({ issue: '**Issue:** #53' }) },
+    sameRepository: false,
+  });
+  world.merge(53, { [archivedOf(53)]: implemented({ issue: '**Issue:** #53' }) }, [archivedOf(53)]);
+  deliver(world, 54);
+  world.pulls.get(54).mergeCommit = world.pulls.get(54).sha;
+  const run = await sweep(world);
+  assert.match(git(world.repo, 'log', '-1', '--format=%s', merged), /^Merge pull request #51 /);
+  assert.ok(run.pages.every((page) => page.blocker === undefined));
+  assert.deepEqual(run.failures, []);
+  assert.deepEqual(run.hold, []);
+  assert.deepEqual(
+    run.deliveries.map((delivery) => [delivery.pullRequest, delivery.commit]),
+    [
+      [51, merged],
+      [52, squashed],
+    ],
+  );
+  assert.deepEqual(run.entries.map((entry) => entry.reference.issue).sort(), [51, 52]);
+});
+
+// Invariant: hidden mode reads nothing and writes nothing, the mark included.
+test('hidden mode skips discover and advance without touching the state file', async (t) => {
+  const world = createWorld(t, { hidden: true });
+  const { data } = await discover(world);
+  assert.deepEqual([data.skipped, data.groups], ['hidden-mode', []]);
+  const advanced = await executeOperation(
+    'advance',
+    {
+      cwd: world.repo,
+      runtimeRoot: world.repo,
+      planDir: 'docs/plan',
+      baseBranch: 'develop',
+      through: 'a'.repeat(40),
+      scannedAt: '2026-12-14T10:00:00Z',
+      deliveries: [],
+      results: [],
+      hold: [],
+      unsettled: [],
+    },
+    dependencies(world),
+  );
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.skipped, 'hidden-mode');
+  assert.deepEqual(world.trackerCalls, []);
+  assert.equal(existsSync(stateDirectory(world)), false);
+});
+
+// A merge commit as Forgejo writes it, with `subject` for its message; the archived plan arrives on
+// the second parent.
+function deliverForgejoMerge(world, number, subject, { sameRepository = true } = {}) {
+  const files = { [archivedOf(number)]: implemented({ issue: `**Issue:** #${number}` }) };
+  world.pull(number, { files, sameRepository });
+  world.mergeCommit(number, files, [archivedOf(number)], subject);
+  return world.pulls.get(number).mergeCommit;
+}
+const forgejoSubject = (number, tail = 'into develop') =>
+  `Merge pull request 'docs: deliver plan ${number}' (#${number}) from acme/side-${number} ${tail}`.trim();
+
+// Invariant: the merge commit Forgejo writes (`Merge pull request '<title>' (#N) from <branch> into
+// <base>`) leads to its pull request exactly like a squash commit does, but only that exact shape
+// does, and the trusted evidence still has to state this very commit on the target.
+test('a Forgejo merge commit subject is discovered as the delivery of its pull request', async (t) => {
+  const world = createWorld(t);
+  world.provider = 'forgejo';
+  world.realEvidence = true;
+  for (const number of [61, 62, 63, 64, 65, 66]) world.addIssue(number);
+  const exact = deliverForgejoMerge(world, 61, forgejoSubject(61));
+  // Subjects that only resemble the shape: text after the base, no base, a different verb.
+  deliverForgejoMerge(world, 62, forgejoSubject(62, 'into develop and more'));
+  deliverForgejoMerge(world, 63, forgejoSubject(63, '').replace(/ into .*$/, ''));
+  deliverForgejoMerge(
+    world,
+    64,
+    `Revert pull request 'docs: deliver plan 64' (#64) from acme/side-64 into develop`,
+  );
+  // The shape alone is no evidence: another commit on record, or an untrusted source.
+  deliverForgejoMerge(world, 65, forgejoSubject(65));
+  world.pulls.get(65).mergeCommit = world.pulls.get(65).sha;
+  deliverForgejoMerge(world, 66, forgejoSubject(66), { sameRepository: false });
+  const run = await sweep(world);
+  assert.match(
+    git(world.repo, 'log', '-1', '--format=%s', exact),
+    /^Merge pull request 'docs: deliver plan 61' \(#61\) from acme\/side-61 into develop$/,
+  );
+  assert.ok(run.pages.every((page) => page.blocker === undefined));
+  assert.deepEqual(run.failures, []);
+  assert.deepEqual(run.hold, []);
+  assert.deepEqual(
+    run.deliveries.map((delivery) => [delivery.pullRequest, delivery.commit]),
+    [[61, exact]],
+  );
+});
+
+// Invariant: a number in a subject that names an issue, not a pull request, is a permanent
+// not-found and never a failure: it would otherwise hold the mark before its commit for ever. A
+// transient read failure of a real pull request still is a failure and a hold.
+test('a subject number that names no pull request is skipped, a transient read failure holds', async (t) => {
+  const world = createWorld(t);
+  world.addIssue(101);
+  deliver(world, 101);
+  world.target({ [archivedOf(998)]: implemented() }, 'develop', 'docs: archive a plan');
+  world.target({ [archivedOf(997)]: implemented() }, 'develop', 'docs: deliver (#997)');
+  const flaky = world.target(
+    { [archivedOf(996)]: implemented() },
+    'develop',
+    'docs: deliver (#996)',
+  );
+  world.fail = (operation, input) => {
+    if (operation !== 'pr-merged-plan-evidence') return false;
+    if (input.number === 997) return 'not-found';
+    return input.number === 996;
+  };
+  const run = await sweep(world);
+  assert.ok(run.pages.every((page) => page.blocker === undefined));
+  assert.deepEqual(
+    run.deliveries.map((delivery) => delivery.pullRequest),
+    [101],
+  );
+  assert.deepEqual(
+    run.failures.map((failure) => failure.number),
+    [996],
+    'only the transient failure is reported',
+  );
+  assert.deepEqual(run.hold, [flaky], 'the number that names no pull request holds nothing');
+  assert.equal(
+    run.pages.reduce((sum, page) => sum + page.failed, 0),
+    1,
+  );
+});
+
+// Invariant: a delivery whose merge the record settled is passed by the mark even though its issue
+// stays open (an issue that was ever reopened): `advance` derives from the real `apply` result,
+// whose `settled` names the merge, that nothing is held, so the next discovery returns nothing.
+test('a reopened issue that stays open does not pin the mark once its merge is settled', async (t) => {
+  const world = createWorld(t);
+  world.target({ [PLAN]: planText() });
+  await world.apply(startPlan);
+  world.pull(20, { files: delivered });
+  world.merge(20, delivered, [archived(PLAN)]);
+  const commit = world.pulls.get(20).mergeCommit;
+  Object.assign(world.issue, { state: 'open', stateReason: 'reopened' });
+  const run = await sweep(world);
+  assert.deepEqual(run.deliveries, [{ reference: ISSUE, pullRequest: 20, commit }]);
+  const result = await world.apply({ type: 'merged', pullRequest: 20 });
+  assert.equal(result.close, null);
+  assert.equal(world.issue.state, 'open');
+  assert.deepEqual(world.record().settled, [20]);
+  assert.deepEqual(result.settled, [20]);
+  const advanced = await advanceAfter(world, run, { results: [result] });
+  assert.equal(advanced.ok, true, JSON.stringify(advanced.error));
+  assert.equal(advanced.data.mark, commit, 'the mark passes the open issue’s settled delivery');
+  const next = await sweep(world);
+  assert.equal(next.pages[0].scan, 'incremental');
+  assert.deepEqual(next.deliveries, []);
+  assert.deepEqual(next.failures, []);
+});
+
+// Invariant: `advance` is a compare-and-swap on the mark the discovery started from: the final page
+// names it as `advance.from` (null without a usable mark), and `advance` stores nothing unless the
+// stored usable mark still equals it, so a concurrent or stale discovery never moves the mark.
+test('advance refuses to move a mark that changed since its discovery started', async (t) => {
+  const world = createWorld(t);
+  for (const number of [101, 102, 103]) world.addIssue(number);
+  const first = deliver(world, 101);
+  const initial = await sweep(world);
+  assert.equal(initial.last.advance.from, null, 'no mark yet');
+  assert.equal((await advanceAfter(world, initial)).data.mark, first);
+
+  const second = deliver(world, 102);
+  const stale = await sweep(world);
+  const racing = await sweep(world);
+  assert.equal(stale.last.advance.from, first);
+  assert.equal(racing.last.advance.from, first);
+  const winner = await advanceAfter(world, stale);
+  assert.equal(winner.ok, true, JSON.stringify(winner.error));
+  assert.equal(winner.data.mark, second);
+
+  const lost = await advanceAfter(world, racing, { hold: [second] });
+  assert.equal(lost.data?.blocker, 'mark-changed', JSON.stringify(lost));
+  assert.equal(readState(world).mark, second, 'the first advance keeps its mark');
+
+  // A forged `from`: a later commit than the stored mark, no mark at all, or none given.
+  const third = deliver(world, 103);
+  const fresh = await sweep(world);
+  assert.equal(fresh.last.advance.from, second);
+  for (const from of [third, null, first]) {
+    const forged = await advanceAfter(world, fresh, { from });
+    assert.equal(forged.data?.blocker, 'mark-changed', JSON.stringify(from));
+    assert.equal(readState(world).mark, second);
+  }
+  const missing = await advanceAfter(world, fresh, { from: undefined });
+  assert.equal(missing.error?.code, 'INVALID_INPUT', 'from is required');
+  assert.equal(readState(world).mark, second);
+  for (const key of ['results', 'deliveries']) {
+    const without = await advanceAfter(world, fresh, { [key]: undefined });
+    assert.equal(without.error?.code, 'INVALID_INPUT', `${key} is required`);
+    assert.equal(readState(world).mark, second);
+  }
+
+  // The hold range starts at `from`: a commit at or before it is outside, a later one holds.
+  const outside = await advanceAfter(world, fresh, { hold: [second] });
+  assert.equal(outside.error?.code, 'INVALID_INPUT');
+  const held = await advanceAfter(world, fresh, { hold: [third] });
+  assert.equal(held.ok, true, JSON.stringify(held.error));
+  assert.equal(held.data.mark, second, 'the first parent of the held commit');
+  assert.equal(readState(world).mark, second);
+  assert.equal((await advanceAfter(world, fresh)).data.mark, third);
+});
+
+// Invariant: a merged plan (publishing-only) pull request whose plan is still open on the target is
+// no delivery: neither `plan` nor `apply` reads its merge evidence, so a failing read of it never
+// blocks an issue whose plan has not been delivered.
+test('a merged plan pull request with a still open plan is read as no delivery', async (t) => {
+  const world = await published(t);
+  world.merge(9, { [PLAN]: planText() }, []);
+  const evidenceReads = () =>
+    world.trackerCalls.filter((operation) => operation === 'pr-merged-plan-evidence').length;
+  for (const operation of ['plan', 'apply', 'plan', 'apply']) {
+    const result = await world.call(operation);
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    assert.equal(
+      evidenceReads(),
+      0,
+      `${operation} reads no merge evidence of the plan pull request`,
+    );
+  }
+  const before = await world.call('plan');
+  world.fail = (operation) => operation === 'pr-merged-plan-evidence';
+  const after = await world.call('plan');
+  assert.equal(after.ok, true, JSON.stringify(after.error));
+  assert.equal(after.data.results[0].blocker, before.data.results[0].blocker);
+  assert.equal(after.data.results[0].blocker, undefined);
+  assert.deepEqual(after.data.results[0].writes ?? [], before.data.results[0].writes ?? []);
 });
 
 // ---------------------------------------------------------------------------------------------

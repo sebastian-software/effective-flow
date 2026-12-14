@@ -451,8 +451,8 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
 9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included), no `branch:` item and no issue-state write, call the
-   action set a no-op, but continue to Phase 6 so the mandatory retained-worktree report is
-   still produced.
+   action set a no-op, still run the issue-state advance step, and continue to Phase 6 so the
+   mandatory retained-worktree report is still produced.
 
 ### Phase 5: Confirm deletion and execute git-aware
 
@@ -594,7 +594,7 @@ Execute per class:
   matching record whose wisdom file remains absent.
 - **Autopilot ledgers:** confirm and prune as `cleanup-autopilot-ledgers` defines.
 - **Triage reports:** confirm and prune as `cleanup-triage-reports` defines.
-- **Issue state:** confirm and apply as `cleanup-issue-state` defines.
+- **Issue state:** confirm, apply and advance as `cleanup-issue-state` defines.
 - **Pass records and planning claims:**{{PORTABLE_ROUTE:flat-planning-cleanup}} ask "Claim" above once per listed item, never for all at
   once. First prune each confirmed pass record with
   `node <skill-root>/scripts/issue-buddy.mjs pass-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","passId":"<passId>","acquiredAt":"<acquiredAt from pass-list>","proof":"process-dead"}'`,

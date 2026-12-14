@@ -2714,6 +2714,15 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     ) {
       fail('TARGET_NOT_FOUND', 'collaborator permission was not found');
     }
+    // A deleted or gone issue is definitive on GitHub, which states the status on stderr; 403, 429
+    // and 5xx stay transient. `tea` reports no status here, so Forgejo keeps COMMAND_FAILED.
+    if (
+      ['issue-read', 'issue-comments-read'].includes(label) &&
+      plan.executable === 'gh' &&
+      /\bHTTP[ /](?:404|410)\b/i.test(`${result?.stderr ?? ''}`)
+    ) {
+      fail('TARGET_NOT_FOUND', 'issue was not found');
+    }
     // The tolerance is keyed on the plan's own metadata rather than on the step label, because a
     // label is display text: the moment a caller renames its step — which `label-create` now does,
     // since it runs two commands — a string comparison would silently stop tolerating the race it
@@ -9884,7 +9893,17 @@ async function executePrMergedPlanEvidence(input, repository, runner, probe) {
   };
   const result = mergedPlanEvidenceResult('evaluated', observed, { truncated: context.truncated });
 
-  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  // A 404 means the number names no pull request (an issue number, say), which a caller tells apart
+  // from a failed read: gh states it on stderr, `tea api` as the response status.
+  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number }).catch(
+    (error) => {
+      const missing =
+        error?.code === 'COMMAND_FAILED' &&
+        (error.details?.status === 404 || /\bHTTP[ /]404\b/i.test(error.details?.stderr ?? ''));
+      if (missing) fail('TARGET_NOT_FOUND', 'pull request was not found', { number });
+      throw error;
+    },
+  );
   const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
   const author = record.author?.login ?? null;
   result.pullRequest = {

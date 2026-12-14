@@ -87,6 +87,7 @@ const RUNTIME_SCRIPT_FILES = [
   'issue-state-sync-core.mjs',
   'issue-state-sync-discover-core.mjs',
   'issue-state-sync-forge-core.mjs',
+  'issue-state-sync-mark-core.mjs',
   'issue-state-sync-session-core.mjs',
   'model-selection.mjs',
   'model-selection-core.mjs',

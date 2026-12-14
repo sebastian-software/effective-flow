@@ -1,5 +1,6 @@
 // `discover` of `issue-state-sync.mjs`: the issues a reconciliation has to visit, grouped by the
-// branch their plans target. It reads only. The prose contract is `shared/issue-state-sync.md`.
+// branch their plans target. It reads only, the stored delivery mark of
+// `issue-state-sync-mark-core.mjs` included. The prose contract is `shared/issue-state-sync.md`.
 
 import path from 'node:path';
 import {
@@ -13,10 +14,24 @@ import {
 } from './issue-plan-core.mjs';
 import { readStatusComment } from './issue-state-sync-core.mjs';
 import {
+  OBJECT_ID,
+  UTC_SECOND,
+  isAncestor,
+  isReference,
+  readMark,
+  readRepository,
+  referenceOf,
+  uniqueReferences,
+  unsettledEntry,
+  utcSecond,
+} from './issue-state-sync-mark-core.mjs';
+import {
   MAX_ENTRIES,
   closedKeys,
   invalid,
   isNumber,
+  isObject,
+  issueNotFound,
   readConfiguration,
   readDefaultBase,
   readInventory,
@@ -27,24 +42,69 @@ import {
   trackerReader,
 } from './issue-state-sync-session-core.mjs';
 
-// The labelled issues whose comments one call reads, and the closed plan pull requests it reads for
+// The listed issues whose comments one call reads, and the closed plan pull requests it reads for
 // an external tracker. What is left is named by `cursor`.
 const MAX_RECORDED_ISSUES = 100;
 const MAX_CLOSED_PLAN_PULLS = 20;
-// The merged pull requests without a plan marker one call reads for the plans they delivered.
-const MAX_DELIVERY_PULLS = 20;
+// The archived plans of target commits one call reads. What is left is named by `deliveryCursor`.
+export const MAX_DELIVERY_ENTRIES = 20;
+
+// ---------------------------------------------------------------------------------------------
+// Cursors
+
+// Both cursors carry what the whole discovery is pinned to: the target commit, the stored mark the
+// delivery scan starts after (null for a full scan), the time the first issue page started, the
+// time the issue scan lists changes since, and whether a failed read without an issue reference
+// keeps that time for the next run. `at` is the position of one scan.
+const CURSOR_KEYS = ['v', 'kind', 'target', 'from', 'startedAt', 'since', 'keep', 'at'];
+const COMMON_KEYS = ['target', 'from', 'startedAt', 'since', 'keep'];
+
+const encodeCursor = (kind, common, at) =>
+  Buffer.from(JSON.stringify({ v: 1, kind, ...common, at })).toString('base64url');
+
+function decodeCursor(field, value, kind) {
+  if (value === null) return null;
+  const refuse = () => invalid(`${field} must be a cursor a previous call returned`, field);
+  if (typeof value !== 'string' || value.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(value)) refuse();
+  let data;
+  try {
+    data = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+  } catch {
+    refuse();
+  }
+  const valid =
+    isObject(data) &&
+    Object.keys(data).sort().join() === [...CURSOR_KEYS].sort().join() &&
+    data.v === 1 &&
+    data.kind === kind &&
+    typeof data.target === 'string' &&
+    OBJECT_ID.test(data.target) &&
+    (data.from === null || (typeof data.from === 'string' && OBJECT_ID.test(data.from))) &&
+    typeof data.startedAt === 'string' &&
+    UTC_SECOND.test(data.startedAt) &&
+    (data.since === null || (typeof data.since === 'string' && UTC_SECOND.test(data.since))) &&
+    typeof data.keep === 'boolean' &&
+    (kind === 'deliveries' ? Number.isSafeInteger(data.at) && data.at > 0 : isNumber(data.at));
+  if (!valid) refuse();
+  return data;
+}
+
+const commonOf = (data) => Object.fromEntries(COMMON_KEYS.map((key) => [key, data[key]]));
+
+// ---------------------------------------------------------------------------------------------
+// Collecting
 
 // Collects each issue once per branch its plans target. `returned` leaves one out that an earlier
-// call of the same discovery already returned for that branch.
+// call of the same discovery already returned for that branch, unless it carries an event.
 function collector() {
   const groups = new Map();
   const before = new Set();
   return {
     returned: (reference, baseBranch) => before.add(JSON.stringify([reference, baseBranch])),
     // `event` names the merged delivery pull request that carried the plan, for an issue no record
-    // or marked plan pull request leads to.
+    // or marked plan pull request may lead to; an issue returned earlier still needs that event.
     add(reference, baseBranch, event) {
-      if (before.has(JSON.stringify([reference, baseBranch]))) return;
+      if (event === undefined && before.has(JSON.stringify([reference, baseBranch]))) return;
       if (!groups.has(baseBranch)) groups.set(baseBranch, new Map());
       const key = JSON.stringify(reference);
       const known = groups.get(baseBranch).get(key);
@@ -64,17 +124,79 @@ function collector() {
   };
 }
 
+// What one page could not read, never a blocker of the others: `failures`, the commits held back
+// (`hold`), the unsettled entries and the issues definitively gone.
+function ledger() {
+  const failures = [];
+  const hold = new Set();
+  const unsettled = [];
+  const gone = new Set();
+  const record = (kind, blocker, detail, fields) =>
+    failures.push({ kind, ...fields, blocker, detail: detail ?? `${kind} read failed` });
+  return {
+    failures,
+    hold,
+    unsettled,
+    gone,
+    // A failed read before any issue reference is known holds its commit back.
+    fail(kind, error, { number, commit } = {}) {
+      record(kind, error.blocker, error.detail, {
+        ...(number === undefined ? {} : { number }),
+        ...(commit === undefined ? {} : { commit }),
+      });
+      if (commit !== undefined) hold.add(commit);
+    },
+    // A failed read of a known issue holds nothing: `entries` stay unsettled and are revisited, unless
+    // the issue is definitively gone, which keeps nothing of it.
+    failIssue(error, reference, entries) {
+      const missing = issueNotFound(error);
+      record('issue', missing ? 'issue-not-found' : error.blocker, error.detail, { reference });
+      if (missing) gone.add(JSON.stringify(reference));
+      else unsettled.push(...entries);
+    },
+  };
+}
+
+// A ReadFailure of `read` is recorded through `onFailure` and returns `undefined`.
+async function attempt(read, onFailure) {
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof ReadFailure)) throw error;
+    onFailure(error);
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Judging a record
+
+const deliverySettled = (record, plan) =>
+  plan.state === 'discarded' ||
+  (plan.state === 'implemented' &&
+    (plan.delivery === null || (record.settled ?? []).includes(plan.delivery)));
+
 // Whether a record still has something to reconcile: a label it owns or has still to write, a plan
 // not yet delivered or discarded, a running marker, an announced close or a failed write. A plan
 // whose delivery is not settled counts although nothing else is owned: a delivery pull request
-// without a plan marker leaves no label or marker behind. A record of a settled issue stays on its
-// comment and is no reason to visit it again.
-function unsettled(record) {
-  return (
-    Object.keys(record.owned ?? {}).length > 0 ||
+// without a plan marker leaves no label or marker behind. On a closed issue an owned label counts
+// only where the closed projection would still remove it, so a closed issue whose every plan is
+// delivered and settled, or discarded, is settled and is not visited, nor read, again.
+function unsettled(record, closed) {
+  if (record === null) return false;
+  const running =
     (record.pending ?? []).length > 0 ||
     (record.closing ?? null) !== null ||
-    (record.failure ?? null) !== null ||
+    (record.failure ?? null) !== null;
+  if (closed) {
+    if (running || !record.plans.every((plan) => deliverySettled(record, plan))) return true;
+    if (record.plans.length === 0) return false;
+    const delivered = record.plans.some((plan) => plan.state === 'implemented');
+    return Object.keys(record.owned ?? {}).some((role) => role === 'inProgress' || !delivered);
+  }
+  return (
+    Object.keys(record.owned ?? {}).length > 0 ||
+    running ||
     record.plans.some(
       (plan) =>
         plan.state === 'open' ||
@@ -86,113 +208,259 @@ function unsettled(record) {
   );
 }
 
-// The issues that carry the runner's own status record, each in the group of every branch the
-// record names. The record is the evidence, never a label or an issue state: a renamed or removed
-// label, a failed status update or a closed issue still leaves a record to reconcile. Returns the
-// last issue read when more are left, else null.
-async function recordedIssues({ reader, input, cursor }, found) {
-  const login = await readLogin(reader);
-  const numbers = new Set(
-    (await reader.read('issue-list', { state: 'all' })).map((issue) => issue.number),
+// ---------------------------------------------------------------------------------------------
+// Issue scan
+
+// The issues that carry the runner's own unsettled status record, each in the group of every branch
+// the record names. The record is the evidence, never a label: a renamed or removed label, a failed
+// status update or a closed issue still leaves a record to reconcile. Reads the issues the forge
+// lists as changed since the last scan (all of them on a full scan) and the stored unsettled ones,
+// ascending. A stored delivery comes back as its `merged` event, whatever the record says, until the
+// record settles it or the closed issue is settled; a failed read keeps the stored entries as they
+// are. Returns the last issue read when more are left, else null.
+async function recordedIssues(page, at) {
+  const { reader, common, stored, found, book } = page;
+  const listed = new Map(
+    (
+      await reader.read('issue-list', {
+        state: 'all',
+        ...(common.since === null ? {} : { since: common.since }),
+      })
+    ).map((issue) => [issue.number, issue]),
   );
-  const left = [...numbers]
-    .sort((one, other) => one - other)
-    .filter((number) => number > (cursor ?? 0));
+  const numbers = new Set([
+    ...listed.keys(),
+    ...stored.map(referenceOf).flatMap(({ issue }) => (issue === undefined ? [] : [issue])),
+  ]);
+  const left = [...numbers].sort((one, other) => one - other).filter((number) => number > at);
   const read = left.slice(0, MAX_RECORDED_ISSUES);
   for (const number of read) {
     const reference = { issue: number };
-    const comments = await reader.read('issue-comments-read', { number });
-    const { record } = readStatusComment(comments, login, reference);
-    if (record === null || !unsettled(record)) continue;
+    const own = stored.filter((entry) => referenceOf(entry).issue === number);
+    const failed = (error) => book.failIssue(error, reference, own.length > 0 ? own : [reference]);
+    const state =
+      listed.get(number)?.state ??
+      (await attempt(async () => (await reader.read('issue-read', { number })).state, failed));
+    if (state === undefined) continue;
+    const comments = await attempt(() => page.comments(number), failed);
+    if (comments === undefined) continue;
+    const { record } = readStatusComment(comments, await page.login(), reference);
+    for (const entry of own) {
+      if (isReference(entry) || record?.settled.includes(entry.event.pullRequest)) continue;
+      if (state !== 'open' && record !== null && !unsettled(record, true)) continue;
+      page.revisit(entry);
+    }
+    if (!unsettled(record, state !== 'open')) continue;
+    book.unsettled.push(reference);
     const bases = new Set(record.plans.map((plan) => plan.base));
-    for (const base of bases.size === 0 ? [input.baseBranch] : bases) found.add(reference, base);
+    for (const base of bases.size === 0 ? [page.input.baseBranch] : bases)
+      found.add(reference, base);
   }
   return left.length > read.length ? read.at(-1) : null;
 }
 
 // The external issues whose plan a closed plan pull request carried, newest first: no helper reads
-// an external tracker's comments. Returns the last pull request read when more are left, else null.
-async function closedPlanPulls({ reader, deps, input, cursor }, addPlan) {
+// an external tracker's comments. An incremental scan reads only those closed since the last scan,
+// where the listing states when. Returns the last pull request read when more are left, else null.
+async function closedPlanPulls(page, at, addPlan) {
+  const { reader, deps, input, common, book } = page;
+  const since = common.since === null ? null : Date.parse(common.since);
   const left = (await reader.read('pr-list', { state: 'closed', planMarker: true }))
     .filter((pull) => pull.sameRepository === true && typeof pull.planPrMarker === 'string')
-    .filter((pull) => cursor === null || pull.number < cursor)
+    .filter((pull) => {
+      const closedAt = Date.parse(pull.mergedAt ?? pull.closedAt ?? '');
+      return since === null || !Number.isFinite(closedAt) || closedAt >= since;
+    })
+    .filter((pull) => at === null || pull.number < at)
     .sort((one, other) => other.number - one.number);
   const read = left.slice(0, MAX_CLOSED_PLAN_PULLS);
   const blocker = 'forge-read-failed';
   const git = gitReader(deps.runner, input.cwd);
-  const heads = await fetchHeads(
-    git,
-    read.map((pull) => pull.number),
-    blocker,
-  );
+  // One fetch for the page; only when it fails is each head fetched alone, so one gone head is one
+  // failure.
+  const heads =
+    (await attempt(
+      () =>
+        fetchHeads(
+          git,
+          read.map((pull) => pull.number),
+          blocker,
+        ),
+      () => {},
+    )) ?? new Map();
   for (const { number, planPrMarker } of read) {
-    const planPath = `${input.planDir}/${path.posix.basename(planPrMarker)}`;
-    const blob = await planBlobAt(git, heads.get(number), planPath, blocker);
-    if (blob === null) continue;
-    const facts = planFacts(await git(['cat-file', 'blob', blob.oid], blocker), input.defaultBase);
-    if (facts !== null) addPlan(facts);
+    const facts = await attempt(
+      async () => {
+        const head = heads.get(number) ?? (await fetchHeads(git, [number], blocker)).get(number);
+        const planPath = `${input.planDir}/${path.posix.basename(planPrMarker)}`;
+        const blob = await planBlobAt(git, head, planPath, blocker);
+        if (blob === null) return null;
+        return planFacts(await git(['cat-file', 'blob', blob.oid], blocker), input.defaultBase);
+      },
+      (error) => {
+        book.fail('plan', error, { number });
+        // No reference to keep unsettled: the next run lists changes from the last scan's time.
+        page.keep = true;
+      },
+    );
+    if (facts) addPlan(facts);
   }
   return left.length > read.length ? read.at(-1).number : null;
 }
 
-// The issues whose plan a merged delivery pull request carried although it has no plan marker, and
-// so no record, label or marked pull request leads to it: a direct `fix`, `refactor` or `docs` run
-// publishes its archived plan in the delivery itself, and a failed first status write leaves no
-// record. Newest first, on the target branch; each entry names the pull request as a `merged` event.
-// Returns how many such pull requests are left unread.
-async function deliveryPulls({ reader, deps, input, targetOid }, found, external) {
-  const left = (await reader.read('pr-list', { state: 'closed', omitBody: true }))
-    .filter(
-      (pull) =>
-        pull.sameRepository === true &&
-        typeof pull.planPrMarker !== 'string' &&
-        pull.base === input.baseBranch &&
-        (pull.state === 'merged' || typeof pull.mergedAt === 'string'),
-    )
-    .sort((one, other) => other.number - one.number);
-  const git = gitReader(deps.runner, input.cwd);
-  let login = null;
-  for (const { number } of left.slice(0, MAX_DELIVERY_PULLS)) {
-    const merge = await readMerge(reader, input, { issue: 1 }, number);
-    if (merge.outcome !== 'evaluated' || !merge.onTarget) continue;
-    for (const planPath of merge.candidates) {
-      const blob = await planBlobAt(git, targetOid, planPath, 'target-read-failed');
-      if (blob === null) continue;
-      const bytes = await git(['cat-file', 'blob', blob.oid], 'target-read-failed');
-      const facts = planFacts(bytes, input.defaultBase);
-      const named = external ? facts?.externalIssue : facts?.issue;
-      if (facts?.status !== 'implemented' || named === null || named === undefined) continue;
-      const reference = external ? { externalIssue: named } : { issue: named };
-      // An external tracker's comments are no read of discovery; a forge record tells a settled merge.
-      if (!external) {
-        login ??= await readLogin(reader);
-        const comments = await reader.read('issue-comments-read', { number: named });
-        const { record } = readStatusComment(comments, login, reference);
-        if (record?.settled.includes(number)) continue;
-      }
-      found.add(reference, facts.base ?? input.baseBranch, { type: 'merged', pullRequest: number });
-    }
-  }
-  return Math.max(0, left.length - MAX_DELIVERY_PULLS);
+// ---------------------------------------------------------------------------------------------
+// Delivery scan
+
+// The pull request a target commit's subject names: GitHub's merge commit starts with `Merge pull
+// request #N`, Forgejo's reads `Merge pull request '<title>' (#N) from <branch> into <base>`, a
+// squash merge ends with `(#N)`. Null when it names none.
+function mergedPullRequest(subject) {
+  const match =
+    subject.match(/^Merge pull request #(\d+)\b/) ??
+    subject.match(/^Merge pull request '.*' \(#(\d+)\) from \S+ into \S+$/) ??
+    subject.match(/\(#(\d+)\)\s*$/);
+  const number = Number(match?.[1]);
+  return isNumber(number) ? number : null;
 }
 
-// `{ groups: [{ baseBranch, entries: [{ reference, event? }] }], truncated, cursor, unreadable,
-// ignoredPullRequests }`, each group a ready `plan` or `apply` input beside the common keys. An
-// issue is visited when
+// Every plan a first-parent commit of `from..target` (the whole history without `from`) adds
+// directly in `<planDir>/archive/`, oldest first, as `{ commit, subject, archived }`. `--no-renames`
+// keeps an archive move an add; `-m` with `--first-parent` shows a merge commit's own diff.
+async function archivedEntries(git, { planDir }, { from, target }) {
+  const archive = `${planDir}/archive`;
+  const listing = await git(
+    [
+      'log',
+      '--first-parent',
+      '-m',
+      '--no-renames',
+      '--diff-filter=A',
+      '--name-only',
+      '-z',
+      '--reverse',
+      '--format=%x1e%H%x00%s',
+      from === null ? target : `${from}..${target}`,
+      '--',
+      `:(literal)${archive}/`,
+    ],
+    'target-read-failed',
+  );
+  // `\x1e<commit>\0<subject>\0\n<path>\0<path>\0…`; no subject or path holds a NUL.
+  return listing
+    .toString('utf8')
+    .replace(/^\x1e/, '')
+    .split('\0\x1e')
+    .flatMap((record) => {
+      const [commit, subject, ...names] = record.split('\0');
+      if (!OBJECT_ID.test(commit ?? '') || subject === undefined) return [];
+      return names
+        .map((name) => name.replace(/^\n/, ''))
+        .filter((name) => path.posix.dirname(name) === archive && name.endsWith('.md'))
+        .map((archived) => ({ commit, subject, archived }));
+    });
+}
+
+// The issues whose archived plan a merge on the target delivered, marked plan pull request or not:
+// a direct `fix`, `refactor` or `docs` run publishes its archived plan in the delivery itself, a
+// plan pull request can become the delivery, and a failed status write leaves no record. A commit
+// counts only when its subject names the pull request and the trusted evidence of that pull request
+// states this very merge commit on the target and carries the plan; any other is skipped. On the
+// forge a delivery the issue's record already settled is skipped; an external tracker's deliveries
+// are left behind by the mark alone. Each entry names the pull request as a `merged` event, and
+// `page.commits` its merge commit. Returns the next position when entries are left, else null.
+async function deliveryMerges(page, at, external) {
+  const { input, common, found, book, git } = page;
+  const entries = await archivedEntries(git, input, common);
+  const merges = new Map();
+  const failed = new Set();
+  for (const { commit, subject, archived } of entries.slice(at, at + MAX_DELIVERY_ENTRIES)) {
+    const number = mergedPullRequest(subject);
+    if (number === null || failed.has(commit)) continue;
+    if (!merges.has(commit)) {
+      // A number the forge knows no pull request for, as an issue number, never reads otherwise:
+      // skipped like a subject naming none, never held.
+      const merge = await attempt(
+        () => page.merge(number),
+        (error) =>
+          error.detail !== 'TARGET_NOT_FOUND' &&
+          book.fail('pull-request', error, { number, commit }),
+      );
+      merges.set(commit, merge ?? null);
+      if (merge === undefined) failed.add(commit);
+    }
+    const merge = merges.get(commit);
+    if (
+      merge === null ||
+      merge.outcome !== 'evaluated' ||
+      !merge.onTarget ||
+      merge.commit !== commit ||
+      !merge.candidates.includes(`${input.planDir}/${path.posix.basename(archived)}`)
+    ) {
+      continue;
+    }
+    const facts = await attempt(
+      async () => {
+        const blob = await planBlobAt(git, common.target, archived, 'target-read-failed');
+        if (blob === null) return null;
+        const bytes = await git(['cat-file', 'blob', blob.oid], 'target-read-failed');
+        return planFacts(bytes, input.defaultBase);
+      },
+      (error) => book.fail('plan', error, { number, commit }),
+    );
+    const named = external ? facts?.externalIssue : facts?.issue;
+    if (facts?.status !== 'implemented' || named === null || named === undefined) continue;
+    const reference = external ? { externalIssue: named } : { issue: named };
+    if (!external) {
+      const entry = unsettledEntry(reference, { pullRequest: number, commit });
+      const comments = await attempt(
+        () => page.comments(named),
+        (error) => book.failIssue(error, reference, [entry]),
+      );
+      if (comments === undefined) continue;
+      const { record } = readStatusComment(comments, await page.login(), reference);
+      if (record?.settled.includes(number)) continue;
+    }
+    page.commits.set(number, commit);
+    found.add(reference, facts.base ?? input.baseBranch, { type: 'merged', pullRequest: number });
+  }
+  return at + MAX_DELIVERY_ENTRIES < entries.length ? at + MAX_DELIVERY_ENTRIES : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Discovery
+
+// `{ groups: [{ baseBranch, entries: [{ reference, event? }] }], truncated, cursor, deliveryCursor,
+// scan, deliveries, failures, failed, hold, unsettled, advance, unreadable, ignoredPullRequests }`,
+// each group a ready `plan` or `apply` input beside the common keys. An issue is visited when
 // - an open plan on the target or in an open plan pull request names it, or
-// - on the forge, it carries the runner's own status record, whatever its labels and state, or
-// - on an external tracker, a closed plan pull request carried its plan, or
-// - a merged pull request without a plan marker delivered its archived plan; its entry then carries
-//   the `merged` event, and `unreadDeliveries` counts the older ones a call leaves unread.
+// - on the forge, it carries the runner's own unsettled status record, whatever its labels, or
+// - on an external tracker, a closed plan pull request carried its plan, or it is stored unsettled,
+// - a merge on the target after the stored mark delivered its archived plan; its entry then carries
+//   the `merged` event and `deliveries` names it as `{ reference, pullRequest, commit }`, as for a
+//   stored unsettled delivery, which `unsettled` reports again as `{ reference, event }`.
 // The group is the branch the plan itself targets; an issue with plans for two branches is in both.
-// With `truncated` the same call plus `cursor` continues after the last issue or pull request read.
+// With `truncated` the same call plus each non-null `cursor` and `deliveryCursor` continues; a
+// continuation runs only the scans whose cursor it carries. The final page returns `advance`.
 export async function discoverIssues(rawInput, deps) {
-  const { cursor = null, ...repository } = closedKeys(
+  const {
+    cursor: rawCursor = null,
+    deliveryCursor: rawDeliveryCursor = null,
+    ...repository
+  } = closedKeys(
     rawInput,
-    ['cwd', 'runtimeRoot', 'planDir', 'baseBranch', 'cursor'],
+    ['cwd', 'runtimeRoot', 'planDir', 'baseBranch', 'cursor', 'deliveryCursor'],
     'input',
   );
-  if (cursor !== null && !isNumber(cursor)) invalid('cursor must be a returned cursor', 'cursor');
+  const cursor = decodeCursor('cursor', rawCursor, 'issues');
+  const deliveryCursor = decodeCursor('deliveryCursor', rawDeliveryCursor, 'deliveries');
+  if (
+    cursor !== null &&
+    deliveryCursor !== null &&
+    JSON.stringify(commonOf(cursor)) !== JSON.stringify(commonOf(deliveryCursor))
+  ) {
+    invalid('cursor and deliveryCursor belong to different discoveries', 'deliveryCursor');
+  }
+  const continued = cursor !== null || deliveryCursor !== null;
   // The shared check requires a reference; discovery has none yet.
   const checked = await validateRepositoryInput(
     { ...repository, references: [{ issue: 1 }] },
@@ -214,27 +482,121 @@ export async function discoverIssues(rawInput, deps) {
   const addPlan = takePlan(found.add);
   try {
     input.defaultBase = await readDefaultBase(configuration, reader);
+    const identity = {
+      repository: await readRepository(reader),
+      baseBranch: input.baseBranch,
+      planDir: input.planDir,
+    };
     const inventory = await readInventory(input, [], reader, deps);
     // A continued call was preceded by one that returned every open plan.
-    inventory.plans.forEach(cursor === null ? addPlan : takePlan(found.returned));
-    const context = { reader, configuration, input, cursor, deps };
-    const next = external
-      ? await closedPlanPulls(context, addPlan)
-      : await recordedIssues(context, found);
-    // The delivery pull requests are read once, with the first call.
-    const unreadDeliveries =
-      cursor === null
-        ? await deliveryPulls({ ...context, targetOid: inventory.targetOid }, found, external)
-        : 0;
+    inventory.plans.forEach(continued ? takePlan(found.returned) : addPlan);
+    const git = gitReader(deps.runner, input.cwd);
+    const stored = await readMark(identity, input.runtimeRoot, deps);
+    let common = commonOf(cursor ?? deliveryCursor ?? {});
+    if (!continued) {
+      const target = inventory.targetOid;
+      // A mark the target no longer contains, as after a rewrite, is no mark.
+      const from =
+        stored !== null && (await isAncestor(git, stored.mark, target)) ? stored.mark : null;
+      common = {
+        target,
+        from,
+        startedAt: utcSecond(),
+        since: from === null ? null : stored.scannedAt,
+        keep: false,
+      };
+    }
+    let login = null;
+    const comments = new Map();
+    const book = ledger();
+    const page = {
+      reader,
+      deps,
+      input,
+      git,
+      common,
+      found,
+      book,
+      keep: false,
+      stored: stored?.unsettled ?? [],
+      // The merge commit of each delivery pull request an entry names.
+      commits: new Map(),
+      // A stored delivery visited again: returned with its event and reported unsettled, so
+      // `advance` stores it again unless its result settles it.
+      revisit(entry) {
+        const { pullRequest, commit } = entry.event;
+        found.add(entry.reference, input.baseBranch, { type: 'merged', pullRequest });
+        page.commits.set(pullRequest, commit);
+        book.unsettled.push(entry);
+      },
+      login: async () => (login ??= await readLogin(reader)),
+      // A successful read serves the rest of the page; a failed one is tried again where needed.
+      comments: async (number) => {
+        if (!comments.has(number)) {
+          comments.set(number, await reader.read('issue-comments-read', { number }));
+        }
+        return comments.get(number);
+      },
+      merge: (number) => readMerge(reader, input, { issue: 1 }, number),
+    };
+    let next = null;
+    if (!continued || cursor !== null) {
+      if (external) {
+        // The stored entries are visited again with the first page; no read can settle a stored
+        // delivery here, so each stays until its result does.
+        if (!continued) {
+          for (const entry of page.stored) {
+            if (isReference(entry)) found.add(entry, input.baseBranch);
+            else page.revisit(entry);
+          }
+        }
+        next = await closedPlanPulls(page, cursor?.at ?? null, addPlan);
+      } else {
+        next = await recordedIssues(page, cursor?.at ?? 0);
+      }
+    }
+    const deliveryNext =
+      !continued || deliveryCursor !== null
+        ? await deliveryMerges(page, deliveryCursor?.at ?? 0, external)
+        : null;
+    common = { ...common, keep: common.keep || page.keep };
+    const groups = found.groups();
+    const deliveries = groups.flatMap((group) =>
+      group.entries
+        .filter((entry) => page.commits.has(entry.event?.pullRequest))
+        .map(({ reference, event }) => ({
+          reference,
+          pullRequest: event.pullRequest,
+          commit: page.commits.get(event.pullRequest),
+        })),
+    );
+    const done = next === null && deliveryNext === null;
     return {
-      groups: found.groups(),
-      truncated: next !== null,
-      cursor: next,
-      unreadDeliveries,
+      groups,
+      truncated: !done,
+      cursor: next === null ? null : encodeCursor('issues', common, next),
+      deliveryCursor:
+        deliveryNext === null ? null : encodeCursor('deliveries', common, deliveryNext),
+      scan: common.from === null ? 'full' : 'incremental',
+      deliveries,
+      failures: book.failures,
+      failed: book.failures.length,
+      hold: [...book.hold],
+      // A gone issue keeps no entry, whichever read found it.
+      unsettled: uniqueReferences(book.unsettled).filter(
+        (entry) => !book.gone.has(JSON.stringify(referenceOf(entry))),
+      ),
+      advance: done
+        ? {
+            through: common.target,
+            from: common.from,
+            scannedAt: common.keep ? common.since : common.startedAt,
+          }
+        : null,
       ...inventoryReport(inventory),
     };
   } catch (error) {
     if (!(error instanceof ReadFailure)) throw error;
-    return { ...nothing, blocker: error.blocker, detail: error.detail };
+    return { ...nothing, deliveryCursor: null, blocker: error.blocker, detail: error.detail };
   }
 }

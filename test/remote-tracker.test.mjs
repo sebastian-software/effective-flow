@@ -15417,6 +15417,49 @@ test('collaborator-permission-read is a read-only capability with normalized per
   assert.equal(unsupported.error.code, 'UNSUPPORTED_CAPABILITY');
 });
 
+// Invariant: on GitHub a deleted or gone issue is a definitive answer, so `issue-read` and
+// `issue-comments-read` report HTTP 404 and 410 as `TARGET_NOT_FOUND`, which a caller tells apart
+// from a transient failure; a refusal (403), a rate limit (429) and a server error stay
+// `COMMAND_FAILED` and keep being retried.
+test('GitHub issue-read and issue-comments-read map HTTP 404 and 410 to TARGET_NOT_FOUND and keep other failures transient', async () => {
+  const expectations = [
+    ['gh: Not Found (HTTP 404)', 'TARGET_NOT_FOUND'],
+    ['gh: Gone (HTTP 410)', 'TARGET_NOT_FOUND'],
+    ['gh: Forbidden (HTTP 403)', 'COMMAND_FAILED'],
+    ['gh: API rate limit exceeded (HTTP 429)', 'COMMAND_FAILED'],
+    ['gh: Bad Gateway (HTTP 502)', 'COMMAND_FAILED'],
+    ['gh: Internal Server Error (HTTP 500)', 'COMMAND_FAILED'],
+  ];
+  for (const operation of ['issue-read', 'issue-comments-read']) {
+    for (const [stderr, code] of expectations) {
+      const result = await executeOperation(
+        operation,
+        { repository: githubRepository, number: 7 },
+        { runner: fakeRunner([{ status: 1, stdout: '', stderr }]), skipProbe: true },
+      );
+      assert.equal(result.ok, false, `${operation} ${stderr}`);
+      assert.equal(result.error.code, code, `${operation} ${stderr}`);
+    }
+  }
+});
+
+// Invariant: Forgejo has no such definitive signal here, so a 404 on its issue reads stays a failed
+// command and its caller keeps the delivery stored for another try.
+test('Forgejo issue-read and issue-comments-read keep a 404 as a failed command', async () => {
+  for (const operation of ['issue-read', 'issue-comments-read']) {
+    const result = await executeOperation(
+      operation,
+      { repository: forgejoRepository, number: 7 },
+      {
+        runner: fakeRunner([{ status: 1, stdout: '', stderr: 'HTTP/1.1 404 Not Found\r\n' }]),
+        skipProbe: true,
+      },
+    );
+    assert.equal(result.ok, false, operation);
+    assert.equal(result.error.code, 'COMMAND_FAILED', operation);
+  }
+});
+
 // Invariant: Forgejo answers the same permission question over `tea api --include`, with the same
 // normalized result, a 404 as `TARGET_NOT_FOUND`, and a refusal that is never read as a permission.
 test('Forgejo collaborator-permission-read reads the raw API and normalizes like GitHub', async () => {
@@ -16358,8 +16401,9 @@ test('issue-acceptance-criteria: a missing issue or a pull-request number is unr
   const [missing, kept] = result.issues;
   assert.equal(missing.number, 404);
   assert.equal(missing.trust, 'unreadable');
-  // The fake forge answers a missing issue with a failed `gh api` call (`HTTP 404`).
-  assert.equal(missing.code, 'COMMAND_FAILED');
+  // The fake forge answers a missing issue with a failed `gh api` call (`HTTP 404`), which the
+  // issue read reports as `TARGET_NOT_FOUND`; the entry stays unreadable either way.
+  assert.equal(missing.code, 'TARGET_NOT_FOUND');
   assert.deepEqual(missing.criteria, []);
   assert.equal(missing.headingFound, false);
   assert.equal(kept.trust, 'trusted');
@@ -19255,7 +19299,7 @@ function mpeRunner(world = {}) {
     if ((match = key.match(/\/pulls\/7\/files\?(\S+)/))) {
       return JSON.stringify(page(Number(new URLSearchParams(match[1]).get('page'))));
     }
-    if (/\/pulls\/7(?:\s|$)/.test(key)) return JSON.stringify(pull);
+    if (/\/pulls\/7(?:\s|$)/.test(key)) return w.missingPull ? null : JSON.stringify(pull);
     if ((match = key.match(/collaborators\/([^/\s]+)\/permission/))) {
       const permission = w.permissions[match[1].toLowerCase()];
       return permission === undefined ? null : JSON.stringify({ permission });
@@ -19602,6 +19646,18 @@ test('pr-merged-plan-evidence: a pull request that is not merged returns not-mer
   assert.equal(result.outcome, 'not-merged');
   assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
   assert.equal(runner.calls.length, 1);
+});
+
+// Invariant: a number the forge knows no pull request for (an issue number, say) is
+// TARGET_NOT_FOUND on both transports, so a caller can tell it from a failed read, which stays
+// COMMAND_FAILED.
+test('pr-merged-plan-evidence: a missing pull request is TARGET_NOT_FOUND, a failed read is not', async () => {
+  for (const provider of ['github', 'forgejo']) {
+    const { envelope } = await mpeRun({ ...mpeOne(mpePlan()), provider, missingPull: true });
+    assert.equal(envelope.error?.code, 'TARGET_NOT_FOUND', provider);
+  }
+  const { envelope } = await mpeRun({ ...mpeOne(mpePlan()), failOn: /\/pulls\/7(?:\s|$)/ });
+  assert.equal(envelope.error?.code, 'COMMAND_FAILED');
 });
 
 test('pr-merged-plan-evidence: an untrusted pull request admits nothing and lists no file', async () => {

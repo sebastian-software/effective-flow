@@ -5,7 +5,7 @@
 // reads again and performs them. Both read every fact fresh: the target branch and the plan pull
 // requests through `readPlanInventory`, approvals through `plan-approval verify` without this
 // machine's receipt, and a merged delivery through `pr-merged-plan-evidence`. `discover` is
-// `issue-state-sync-discover-core.mjs`.
+// `issue-state-sync-discover-core.mjs`, `advance` `issue-state-sync-mark-core.mjs`.
 //
 // One call judges the plans of one target branch, `baseBranch`. A plan targets the branch of its
 // `**Base branch:**` header, else `delivery.baseBranch`, else the repository default branch. A plan
@@ -41,6 +41,7 @@ import {
   renderStatusComment,
 } from './issue-state-sync-core.mjs';
 import { discoverIssues } from './issue-state-sync-discover-core.mjs';
+import { advanceMark } from './issue-state-sync-mark-core.mjs';
 import {
   IssueStateSyncError,
   MAX_ENTRIES,
@@ -48,6 +49,7 @@ import {
   invalid,
   isNumber,
   isObject,
+  issueNotFound,
   STILL_CARRIED,
   readConfiguration,
   readDefaultBase,
@@ -60,7 +62,7 @@ import {
 } from './issue-state-sync-session-core.mjs';
 
 export { IssueStateSyncError, STILL_CARRIED };
-export const ISSUE_STATE_SYNC_OPERATIONS = Object.freeze(['discover', 'plan', 'apply']);
+export const ISSUE_STATE_SYNC_OPERATIONS = Object.freeze(['discover', 'plan', 'apply', 'advance']);
 const EXTERNAL_PHASES = Object.freeze(['unstarted', 'started', 'terminal']);
 const READABLE_STATUSES = Object.freeze(['open', 'implemented']);
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -371,8 +373,21 @@ async function gatherFacts(session, entry) {
   for (const number of numbers) {
     carriers.set(number, await readCarrier(reader, number, input.baseBranch));
   }
+  const inventory = await session.inventory(entry);
+  const { targetOid } = inventory;
+  // A plan pull request can itself merge as the delivery, with no `delivery` in the record; while
+  // the target still holds its plan as open, its merge only published it and is not read.
+  const openOnTarget = new Set(
+    inventory.plans
+      .filter((plan) => plan.location === 'target' && plan.status === 'open')
+      .map((plan) => plan.path),
+  );
   const deliveries = new Set(
-    judged.flatMap((plan) => (plan.delivery === null ? [] : [plan.delivery])),
+    judged.flatMap((plan) =>
+      [plan.delivery, openOnTarget.has(plan.path) ? null : plan.planPullRequest].filter(
+        (number) => number !== null && !record.settled.includes(number),
+      ),
+    ),
   );
   if (event?.pullRequest !== undefined) deliveries.add(event.pullRequest);
   const merges = [];
@@ -381,8 +396,6 @@ async function gatherFacts(session, entry) {
     merges.push(await readMerge(reader, input, reference, number));
   }
 
-  const inventory = await session.inventory(entry);
-  const { targetOid } = inventory;
   const linked = linkedPlans(inventory, reference);
   const git = gitReader(deps.runner, input.cwd);
   const heads = await fetchHeads(
@@ -746,12 +759,15 @@ async function syncEntry(operation, session, entry) {
       reports: [...shown.reports, ...reports],
     };
   }
+  // The merges the record settles once every write succeeded: what an `unchanged` or `applied`
+  // result's record holds, so a caller can tell a settled delivery from an issue that stays open.
+  const forge = { ...shown, settled: projection.closing.settled };
   const writes = issueWrites(projection);
-  if (writes.length === 0) return { ...shown, outcome: 'unchanged', writes };
-  if (operation === 'plan') return { ...shown, outcome: 'planned', writes };
+  if (writes.length === 0) return { ...forge, outcome: 'unchanged', writes };
+  if (operation === 'plan') return { ...forge, outcome: 'planned', writes };
   const performed = await performWrites(projection, session.reader);
   return {
-    ...shown,
+    ...forge,
     outcome: performed.failed.length === 0 ? 'applied' : 'partial',
     ...performed,
     reports: [...shown.reports, ...performed.reports],
@@ -769,6 +785,9 @@ export async function executeOperation(operation, rawInput = {}, deps = {}) {
     if (typeof deps.runner !== 'function') invalid('issue-state-sync requires a process runner');
     if (operation === 'discover') {
       return { ok: true, operation, data: await discoverIssues(rawInput, deps) };
+    }
+    if (operation === 'advance') {
+      return { ok: true, operation, data: await advanceMark(rawInput, deps) };
     }
     const input = await validateInput(rawInput, deps.runner);
     const configuration = await readConfiguration(input, deps);
@@ -814,6 +833,10 @@ export async function executeOperation(operation, rawInput = {}, deps = {}) {
           continue;
         }
         if (!(error instanceof ReadFailure)) throw error;
+        if (issueNotFound(error)) {
+          results.push({ reference, outcome: 'skipped', reason: 'issue-not-found' });
+          continue;
+        }
         const { blocker, detail } = error;
         results.push({ reference, outcome: 'blocked', blocker, detail });
       }

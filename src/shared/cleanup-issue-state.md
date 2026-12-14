@@ -11,15 +11,17 @@ when: the Phase 1 issue-state inventory is about to run
 
 - **Inventory (Phase 1 step 4):** call
   `node <skill-root>/scripts/issue-state-sync.mjs discover <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runtimeRoot":"<RUNTIME_STATE_ROOT>","planDir":"<plan.dir>","baseBranch":"<target branch>"}'`.
-  It lists, read-only, every issue with a linked open plan, the runner's own status record or a plan
-  carried by a merged delivery pull request without a plan marker as `groups`, each a ready
-  `baseBranch` and `entries` (a delivery entry carries its `merged` event; `unreadDeliveries` counts
-  older delivery pull requests this call left unread). `skipped` (hidden mode, no tracker) ends this
-  class silently; a `blocker` leaves it unchecked, never empty, and is reported. With `truncated`,
-  repeat the call with the returned number as `"cursor"` until it is `false`; where a later call fails,
-  report that the issues after that cursor stay unchecked. An issue with plans for
-  several target branches is in several groups. Report `unreadable` and `ignoredPullRequests`.
-  Then run `plan` once per group, on an external target with each entry's `external` object.
+  It lists, read-only, every issue with a linked open plan, the runner's own unsettled status record
+  or a plan delivered by a merge on the target after the stored mark as `groups`, each a ready
+  `baseBranch` and `entries` (a delivery entry carries its `merged` event, `deliveries` its commit).
+  `skipped` (hidden mode, no tracker) ends this class silently; a `blocker` leaves it unchecked, never
+  empty, and is reported. With `truncated`, repeat the call with each returned non-null `"cursor"` and
+  `"deliveryCursor"` until it is `false`; where a later call fails, report that the issues after that
+  cursor stay unchecked, and advance nothing. Report every page's `failures`; they stay for the next
+  run, an issue-tied one as a stored entry revisited each run, an `issue-not-found` one (deleted on
+  GitHub) never. An issue with plans for several target branches is in several groups. Report `unreadable` and
+  `ignoredPullRequests`. Then run `plan` once per group, on an external target with each entry's
+  `external` object.
 - **Dry run (Phase 4 step 7):** per issue its plan states and the writes of `plan` by operation and
   label, or its external instructions: a close with its pull request, and a discarded plan, named as
   such. Issues without writes are only counted; every `blocked` result and `reports` entry is listed.
@@ -40,5 +42,13 @@ options:
 
 - **Execution (Phase 5):** run `apply` per group with exactly the listed entries. It reads every fact
   again, so it can write less than listed.
+- **Advance (Phase 5, after `apply`, never after "Keep all"):** a final page that succeeded while the
+  dry run lists no issue-state write counts as applied. Call `advance` with the same `cwd`,
+  `runtimeRoot`, `planDir` and `baseBranch`, the final page's `advance` values (`through`, `from`,
+  `scannedAt`), every page's `hold`, `unsettled` and `deliveries`, and as `results` each discovered
+  entry's last result: its `apply` result where `apply` ran for it, else its `plan` result; on an
+  external tracker add `confirmed: true` to each `instructions` result confirmed carried out.
+  Report a `blocker` (`mark-changed`: another run moved the mark); the next run then scans from the
+  stored mark again.
 - **Report (Phase 6):** issues written with what changed, issues closed, plans mirrored as discarded,
-  and every failed, blocked or kept one with its reason.
+  and every failed, blocked, kept or skipped one with its reason.

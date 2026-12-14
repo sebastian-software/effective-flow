@@ -1650,12 +1650,23 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   `readPlanInventory` with `linkedPlans` for consumers that need every linked plan, whatever its
   status. The caller contract is `src/shared/issue-plan-gate.md`, used by `apply-issues` and
   autopilot's issue source.
-- **Issue state sync.** Invoke it as `node <skill-root>/scripts/issue-state-sync.mjs <discover|plan|apply>`
+- **Issue state sync.** Invoke it as `node <skill-root>/scripts/issue-state-sync.mjs <discover|plan|apply|advance>`
   with one closed-schema JSON object on standard input (`cwd`, `planDir`, `baseBranch`, `entries`,
   optional `runtimeRoot`). `plan` only reads and returns the ordered writes that mirror each issue's
   published plans; `apply` reads again and performs them. `discover` takes no `entries` and lists the
-  issues a reconciliation visits, grouped by the branch their plans target; a truncated result
-  continues at its `cursor`. `issue-state-sync-core.mjs` is the pure
+  issues a reconciliation visits, grouped by the branch their plans target, read-only; a truncated
+  result continues at its opaque `cursor` and `deliveryCursor`. It reads the merges after a mark kept
+  per repository, target branch and plan directory in runtime state under
+  `.effective-flow/issue-state-sync/` by `issue-state-sync-mark-core.mjs`, and reports a failed read
+  of one candidate as `failures` instead of blocking; a failure tied to a known issue holds no
+  mark, while `hold` is kept for a failure before any issue is known. `advance` moves that mark
+  after cleanup applied what discovery found, only while the stored mark is still the `from` that
+  discovery started from. It derives the stored delivery entries (pure `storedEntries`: a delivery
+  with its pull request and commit, kept until it settles, its issue is closed and fully
+  delivered, or GitHub reports it `TARGET_NOT_FOUND`, surfaced as the `issue-not-found` skip) from
+  the per-entry `results` and the discovered `deliveries` it is given, beside the caller's `hold`
+  and `unsettled`; it writes runtime state only and is never allow-listed.
+  `issue-state-sync-core.mjs` is the pure
   projection (record, labels, closing, rendering, write order), `issue-state-sync-forge-core.mjs`
   gathers its facts and runs the writes through the remote-tracker core,
   `issue-state-sync-discover-core.mjs` is `discover`, and `issue-state-sync-session-core.mjs` holds the
