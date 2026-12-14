@@ -1,11 +1,15 @@
 """Liveness-aware waits replayed on an injected clock, without real time or subprocesses."""
 from __future__ import annotations
 
+import ast
 import io
+import os
 from pathlib import Path
 import re
 import unittest
+from unittest import mock
 
+import liveness_wait
 from liveness_wait import (
     CASE_TIMEOUT_SECONDS, MINIMUM_WAIT_SECONDS, POLL_SECONDS, TEARDOWN_MARGIN_SECONDS,
     remaining_seconds, report_failure, wait_until,
@@ -113,6 +117,26 @@ class CaseBudgetContracts(unittest.TestCase):
         match, = re.findall(r'^const DEFAULT_PYTHON_TIMEOUT = ([0-9_]+);$', source, re.MULTILINE)
         self.assertEqual(int(match.replace('_', '')), CASE_TIMEOUT_SECONDS * 1000)
         self.assertGreater(CASE_TIMEOUT_SECONDS - TEARDOWN_MARGIN_SECONDS, MINIMUM_WAIT_SECONDS)
+
+    def test_case_budget_follows_a_valid_raised_environment_value_only(self):
+        variable = 'EFFECTIVE_FLOW_HOST_DRIVER_CASE_BUDGET_SECONDS'
+        base = {key: value for key, value in os.environ.items() if key != variable}
+        for value, expected in [(None, 150), ('360', 360), ('10', 150), ('150', 150), ('', 150),
+                                ('abc', 150), ('-5', 150), ('0', 150), ('1.5', 150)]:
+            environment = dict(base) if value is None else {**base, variable: value}
+            with self.subTest(value=value), mock.patch.dict(os.environ, environment, clear=True):
+                self.assertEqual(liveness_wait.case_budget_seconds(), expected)
+
+    def test_fixture_case_deadline_is_derived_from_the_case_budget(self):
+        source = (Path(__file__).with_name('remaining_stage_support.py')).read_text()
+        tree = ast.parse(source)
+        mixin, = [node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == 'RemainingStageFixtureMixin']
+        setup, = [node for node in mixin.body if isinstance(node, ast.FunctionDef) and node.name == 'setUp']
+        assignment, = [node for node in ast.walk(setup)
+                       if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == 'self.case_deadline']
+        self.assertEqual(ast.unparse(assignment.value),
+                         'time.monotonic() + case_budget_seconds() - TEARDOWN_MARGIN_SECONDS')
 
 
 if __name__ == '__main__':

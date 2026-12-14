@@ -217,8 +217,9 @@ export function reconcileAddedBaseWorkers(
 const FULL_SUITE_LIMITS =
   '**Full-suite limits.** This fragment owns the constraints Effective Flow adds around a run of the\n' +
   "project's full test suite: where it may start, its timeout bound, the `not executed (time)` label\n" +
-  'and its evidence. `effective-delivery` owns command discovery, safe execution and terminal result\n' +
-  'states; nothing here is a second timeout protocol.\n' +
+  'and its evidence, including the admission wait of every execution-environment run.\n' +
+  '`effective-delivery` owns command discovery, safe execution and terminal result states; nothing\n' +
+  'here is a second timeout protocol.\n' +
   '\n' +
   "**Full-suite point.** A workflow's full-suite point is its one designated full validation of the\n" +
   'complete candidate, usually the first; later repairs re-check targeted. The one rerun below is a\n' +
@@ -270,10 +271,12 @@ const FULL_SUITE_LIMITS =
   "the workflow's existing environment continuation and CI evidence.\n" +
   '\n' +
   "**Evidence.** Record a full suite's durations as `admission wait <duration>; run time <duration>`,\n" +
-  'the admission wait measured from the caller-recorded call start to the run start the execution\n' +
-  'environment reports. Without a reported run start, record `run time <call duration>; admission wait\n' +
-  'unknown`, never an estimate. Forge-bound text carries durations only, never the names of other runs\n' +
-  "from the environment's wait messages.\n";
+  "the admission wait taken from the execution environment's own record of the run where it provides\n" +
+  'one, else measured from the caller-recorded call start to the run start the execution environment\n' +
+  'reports. Without either, record `run time <call duration>; admission wait unknown`, never an\n' +
+  'estimate. Any other execution-environment run may add `admission wait <duration>` from the same\n' +
+  'sources, else nothing. Forge-bound text carries durations only, never the names of other runs from\n' +
+  "the environment's wait messages.\n";
 // The pointer the environment-signature classes fragment gained to the time label (issue #979).
 const ENVIRONMENT_SIGNATURE_TIME_LABEL_FROM =
   'counts as not executed. A timeout of your own host tool, or one you cannot attribute, is none of\n' +
@@ -1092,7 +1095,7 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
           to:
             '  `Capacity wait:` line;\n' +
             "- each `not executed (time)` check with its cause, and each full suite's admission wait and run\n" +
-            '  time;\n' +
+            "  time, and any other command's admission wait when known;\n" +
             '- one honest overall result',
         }),
       ]),

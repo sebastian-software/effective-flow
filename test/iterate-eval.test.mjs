@@ -72,6 +72,7 @@ import {
   REVIEWER_ROWS,
 } from '../evals/iterate/_scaffold/scenario-setup.mjs';
 import suite from '../evals/iterate/suite.config.mjs';
+import { SKIP_UNLESS_WRITE_DENIED } from './support/permission-probe.mjs';
 
 // The `iterate` behavioural eval suite, as ordinary tests over ordinary files. Nothing here runs a
 // model or an `iterate` run: the exit channel is driven directly, the evaluator is handed built
@@ -294,7 +295,7 @@ test(
   'the exit channel fails visibly when its lock cannot be created instead of spinning',
   {
     timeout: 30_000,
-    skip: process.getuid?.() === 0 ? 'root ignores directory permissions' : false,
+    skip: SKIP_UNLESS_WRITE_DENIED,
   },
   () => {
     const sandbox = channelSandbox();

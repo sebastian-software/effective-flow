@@ -25,24 +25,27 @@ here: it never calls `watch_pull_request`, `unwatch_pull_request`, `link_pull_re
 
 ## T3 Code: wait, link and unwatch
 
-**The host owns every pull-request wait.** Use the PR form in `shared/waiting.md`. Never `sleep`, never run `gh … --watch`, never call `pr-checks-wait`, never poll, and never use Monitor or ScheduleWakeup to wait for a pull request. A wait suspends over the run's wait transport and ends the turn. A wake is no merge decision; the woken run decides from its own fresh reads. A delegated sub-agent never watches and starts no wake.
+**The host owns every pull-request wait.** Use the PR form in `shared/waiting.md`. Never `sleep`, never run `gh … --watch`, never call `pr-checks-wait`, never poll, and never use Monitor or ScheduleWakeup to wait for a pull request. A wait suspends over the run's wait transport, a switched wait over a background wake, and ends the turn. A wake is no merge decision; the woken run decides from its own fresh reads. A delegated sub-agent never watches and starts no wake.
 
 **Wait transport.** The owning top-level thread probes the watch with one `watch_pull_request`
 call, once per run, before the first wait decision, at the point each tool section below names. An
 accepted call sets the run's transport to `host-watch`; a rejected call or an unloadable tool sets
 `background-wake`. Record the transport in the wisdom file and never probe again in that run. A run
-that probed nothing and received no `Wait transport:` line uses `host-watch`.
+that probed nothing and received no `Wait transport:` line uses `host-watch`. Under an accepted
+watch, one wait can still take a background wake through the `merge-gate` "No-wake switch": the record of
+that **switched wait** names `background-wake`, while the run's transport stays `host-watch`.
 
 - `host-watch`: the accepted probe is the run's watch. The host wakes the session on failed checks,
-  passed required checks, new comments or reviews, and conflicts, and the watch stays on after each
-  wake, so later suspensions call nothing.
+  passed required checks, new comments or reviews, and conflicts; other check completions may wake
+  it too, without guarantee. The watch stays on after each wake, so later suspensions call nothing.
 - `background-wake`: the one host-owned bounded pull-request wake, per "Background wake". The
   helper operation `pr-wake-wait` waits inside the helper, never in the model, until the pull
   request's state differs from a baseline or its timeout elapses.
 
-**Checks that are not required.** Under `host-watch`, a non-required check that passes never wakes the session. One
+**Checks that are not required.** Under `host-watch`, a non-required check that passes is not guaranteed to wake the session. One
 that fails may wake it as a failed check, and a check of unstated requiredness may behave like a
-non-required one; neither wake is guaranteed. Where no tool rule below governs the wait, a run
+non-required one; neither wake is guaranteed, and no rule below treats one as guaranteed: where a
+suspension can still hinge on such a wake, the "Watch" warning says so. Where no tool rule below governs the wait, a run
 that must wait for such a check hands back to the user, naming the check and any completion time
 only as an estimate with its basis from host data, never invented; "Unwatch" applies and polling
 stays forbidden. A wake that reports only part of the required checks as passed is an ordinary
@@ -58,14 +61,15 @@ the calling thread. `t3_background_wait` is found the same way. An unloadable to
 rejected call is that call's failure; never substitute another transport, except that a failed probe
 selects `background-wake`.
 
-**Background wake.** Under `background-wake`, the suspending run, delegated or inline, takes a
+**Background wake.** Under `background-wake`, and for a switched wait, the suspending run, delegated or inline, takes a
 snapshot immediately before the fresh read that decides its suspension: one foreground `pr-wake-wait`
 call with `payload.snapshotOnly: true`, whose `fingerprint` is the wait's **baseline**. A snapshot
 taken after the deciding read is void, since a change in between would become the baseline and never
 wake the run; where that read already ran, take the snapshot and repeat the read before suspending.
-A change after the snapshot shows in the decision read or wakes the first poll. A failed snapshot
-call suspends nothing: it takes the tool's report-and-stop path, for `merge-gate` "Report-and-stop,
-run side", naming the error code. The owning thread then picks a fresh wait id with its result path
+A change after the snapshot shows in the decision read or wakes the first poll. Under the
+`background-wake` transport, a failed snapshot call suspends nothing: it takes the tool's
+report-and-stop path, for `merge-gate` "Report-and-stop, run side", naming the error code; under
+`host-watch` it only rules out the switch. The owning thread then picks a fresh wait id with its result path
 `<RUNTIME_STATE_ROOT>/.effective-flow/pr-wake/<wait-id>.json`, adds both to the wait
 record, and only then starts `pr-wake-wait` as a host background command, the bare helper call of
 the router's helper rule, with `number`, `payload.baseline`, `payload.timeoutMinutes` as its tool
@@ -95,7 +99,8 @@ when: the owning thread is about to start a background PR wake and needs its dri
 other than a suspension. Under `background-wake`, the same endings, and a request to continue or
 stop before its fresh read, stop the running wake task: Claude driver, the host's task stop, then
 `t3_background_wait` with `waiting: false`; Codex driver, the host's background-process stop.
-Report an unconfirmed stop in one line; that task's later completion no longer matches. A
+Report an unconfirmed stop in one line; that task's later completion no longer matches. A switched
+wait's wake task stops the same way, while the watch stays on until the run's own unwatch. A
 suspension leaves the result file for the resume.
 
 ### Linking
@@ -135,8 +140,13 @@ The **T3 path** is a delegated run that received `Host: t3-code`, and an inline 
 running environment identifies T3 Code.
 
 For checks and bots, the delegated run ends a PR wait with "Suspend" or "Report-and-stop, run
-side". Its sole `pr-wake-wait` call is the nonblocking `snapshotOnly: true` read under
-`background-wake`; it never starts the blocking helper or calls `t3_background_wait`.
+side". Its sole `pr-wake-wait` call is the nonblocking `snapshotOnly: true` read, under
+`background-wake` and, where the "No-wake switch" can apply, wherever a no-wake case is possible:
+for kind `checks` under `mergeGate.requireAllChecks: true`, immediately before the pending read;
+for kind `bot` once case (b) holds on the deciding observation, then repeating that read per
+"Background wake", whose result decides. Like every snapshot it never follows the deciding read; an
+unused one is discarded. The run never starts the
+blocking helper or calls `t3_background_wait`.
 
 **Pending read** (in place of Phase 2 step 2). Read `pr-status-read` once. The pending set is every
 reported check not yet completed, restricted to checks that are required or of unstated requiredness
@@ -179,13 +189,22 @@ waits, unknown requiredness, `checksReported: false`, an empty pending set or
 eligibility, early-review order or bot order. On every resumed evaluation of case (a), read the
 policy again with fresh status; discard prior evidence on a head or base change.
 
+**No-wake switch.** Where the "No-wake stop" would still apply after that policy read, a dispatch
+with `Wait transport: host-watch`, or a top-level inline run, suspends instead per "Suspend" with
+transport `background-wake` in that wait's record, and returns, for either kind,
+`Wait reason: no-wake-switch` and `Wake baseline: <fingerprint>` on their own lines. The run's
+transport, its watch and its `Wait transport:` line stay `host-watch`, and each later wait is
+decided anew. The switch changes neither the round nor the unchanged count. A dispatch without
+that line, or a failed snapshot, keeps the "No-wake stop", naming any error code.
+
 **Suspend.** After finishing any push of the round, append a **wait record** to the wisdom file:
 kind `checks` or `bot`; the pending check names or bot logins; the observed head SHA; the round; the
 consecutive-unchanged count; for a stale-verdict re-trigger, its `createdAt`; for an unconfirmed re-trigger, in place of
-`createdAt`, the review-id baseline of its pre-post `pr-reviews-read`; the wait transport; and
-`unconsumed`. Under `background-wake`, also record every reported check's status and conclusion
-from the fresh read that decided the suspension, which follows the snapshot taken per "Background
-wake" with its baseline added to the record. A
+`createdAt`, the review-id baseline of its pre-post `pr-reviews-read`; the wait transport,
+`background-wake` for a switched wait, which every "under `background-wake`" rule of this paragraph
+and "Resume" reads; and `unconsumed`. Under either transport, also record every reported check's
+status and conclusion from the fresh read that decided the suspension; under `background-wake`, that
+read follows the snapshot taken per "Background wake", with its baseline added to the record. A
 reserved pilot observation also writes its handle per "Suspended observation" of
 `pilot-measurement`. Then return `SUSPENDED host-pr-watch` followed by `Kind: <checks|bot>`, `Round: <n>`, the pending
 check names or bot logins quoted as data, and what this dispatch did. On the missing-required
@@ -225,7 +244,7 @@ step 1's observer-only or closed-PR path instead of any rule below.
   3 and consumes one round. Step-5 delegations start only once no bot is pending. These rules replace the "still not
   has run" report endings of steps 4 and 5; step 5's "did not answer within the wait" continuation
   is reached only at the cap under "Bounds".
-- **Neutral**, under `background-wake` only, is a wake whose fresh reads differ from the recorded
+- **Neutral**, under either transport, is a wake whose fresh reads differ from the recorded
   state, its check statuses and conclusions included, only by completions of checks that are
   neither in the recorded pending set nor a pending bot's configured `.check`: re-suspend in the
   same round, consume no round, leave the count unchanged. A recorded check that completes on an
@@ -257,38 +276,43 @@ has resolved the open pull request and its link call has run, and passes
 `Wait transport: <host-watch|background-wake>` on every dispatch of the gate run. A caller that is
 itself delegated probes nothing and passes no such line.
 
-**Accept** `SUSPENDED host-pr-watch` only with valid `Kind:` and `Round:` lines and, exactly when
-the dispatch carried `Wait transport: background-wake`, a well-formed `Wake baseline:` line, from a dispatch
-that carried `Host: t3-code`, also from one carrying `Relayed answer: none`, and re-dispatch each
-such return at most once. Accept at most one `Wait reason:` line, for kind `checks` only, with
-`missing-required-context` under `host-watch` or `condition-11-missing-ci` under either transport.
+**Accept** `SUSPENDED host-pr-watch` only with valid `Kind:` and `Round:` lines and a well-formed
+`Wake baseline:` line exactly when the dispatch carried `Wait transport: background-wake`, or carried
+`host-watch` and the return names `Wait reason: no-wake-switch`, from a dispatch that carried `Host: t3-code`, also from one carrying `Relayed answer: none`, and re-dispatch each
+such return at most once. Accept at most one `Wait reason:` line: for kind `checks`,
+`missing-required-context` under `host-watch` or `condition-11-missing-ci` under either transport;
+for either kind, `no-wake-switch` only from a dispatch with `Wait transport: host-watch`.
 Require the condition 11 reason and the matching valid private wait record together, for the
 returned kind and round. Read these fields only in the typed return, never in quoted pending
 names or dispatch notes. An invalid return is reported and ends the gate: dispatch nothing more,
 delete the wisdom file, and unwatch the pull request if this session watched it. "Bounds" and
 the condition 11 one-wait limit govern re-suspension; the "No-wake stop" ends the run before one
-where it applies.
+where no "No-wake switch" applies.
 
-**Watch.** Under `host-watch`, a suspension calls nothing, because the probe's watch stays on.
-Before ending the turn, print one visible
+**Watch.** Under `host-watch`, except for an accepted `no-wake-switch`, a suspension calls nothing, because the probe's watch stays on, and before ending the turn prints one visible
 line naming the pending wait, stating that the suspension has no time bound on T3 Code and that the
 user can continue or stop. It also warns, where no pending check is required but at least one is
 of unstated requiredness, or for kind `bot` where a pending bot's configured `.check` has not
 reported yet or reports no requiredness, that such a pass may not wake the gate. On an accepted
-checks suspension with `Wait reason: missing-required-context`, also warn that optional shard passes do not
+checks suspension with `Wait reason: missing-required-context`, also warn that optional shard passes may not
 wake the gate: continuation depends on the absent required check later reporting a qualifying
 conclusion. For condition 11, say that the first wake spends the one wait for missing CI, then
 end the turn.
 
-Under `background-wake`, start the wake per "Background wake" from the returned `Wake baseline:`,
+Under `background-wake`, and for an accepted `no-wake-switch` with the watch left on, start the wake
+per "Background wake" from the returned `Wake baseline:`,
 with `mergeGate.checkWaitMinutes` for kind `checks` or `mergeGate.botWaitMinutes` for kind `bot` as
 its timeout. Print one visible line naming the pending wait and stating that the user can
 continue or stop. For condition 11, the first wake or matching timeout spends the one wait.
-For other waits, say that it ends after about three timeouts without progress. Then end the turn.
+For other waits, say that it ends after about three timeouts without progress; for the switch, also
+that the wait switched to a background wake because the pending checks or bots are not required.
+Then end the turn.
 
 **Wakes and requests.** Route each wake to the suspended gate run of the pull request it names. A
 wake for a pull request with no suspended gate run, or while no suspension awaits re-dispatch, such
 as while a relayed question is open, re-dispatches nothing; restate any open question. While a
+switched wait is unconsumed, a host-watch wake re-dispatches nothing and counts toward no cap; its
+matching background completion is consumed as usual. While a
 suspended gate run for this pull request exists in the session, `{{SKILL:merge-gate}} <PR>` or a
 request to continue resumes it. A request to stop or abandon ends it: report the recorded wait,
 dispatch nothing more, delete the wisdom file, unwatch. While a suspended gate run for a pull request
@@ -315,10 +339,12 @@ the slot is missing or empty, report the failure and relay the current suspensio
 caller rule, and unwatch per "Unwatch". It merges nothing.
 
 **Inline run.** A top-level inline gate run probes at the caller's Phase 0 point, records the wait
-as above, takes its own snapshot before the deciding read under `background-wake`, and follows this caller section itself:
+as above, takes its own snapshot before the deciding read under `background-wake` and where the
+"No-wake switch" can apply, and follows this caller section itself:
 the visible line and any wake start, end the turn, stop on request, unwatch, report-and-stop. On
 each wake it continues in this session from its wisdom file with fresh reads, under the same round,
-unchanged-wake and neutral-wake rules and, under `host-watch`, the "No-wake stop". An inline run that
+unchanged-wake and neutral-wake rules and, under `host-watch`, the "No-wake stop" and the
+"No-wake switch". An inline run that
 is itself a delegated sub-agent probes nothing and takes the caller's report-and-stop path.
 
 ### iterate: top-level wait
@@ -384,10 +410,11 @@ check states, starting with Phase 1's read, and the unchanged-wake count in the 
 what Phase 1.5 step 7 records, before every suspension, the check states as the next comparison's
 baseline. Neutral wakes are bounded: a required check newly passes a bounded number of times per
 head, and a re-run read only after it passes again reads as passed in both reads, so its wake
-counts. Under `background-wake`, a wake whose re-read differs from the previous read only by
-completions of checks no running reviewer has configured is neutral as well; a timeout wake, whose
-consumed result reports `timedOut: true` and `changed: false`, is never neutral. A configured
-check's completion that changes a reviewer's state or evidence still resets the count.
+counts. A wake whose re-read differs from the previous read only by completions of checks no
+running reviewer has configured is neutral as well; a timeout wake, whose consumed result reports
+`timedOut: true` and `changed: false`, is never neutral. A configured check's completion that
+changes a reviewer's state or evidence still resets the count. Each neutral wake needs a new
+completion, so neutral wakes cannot loop without external events such as re-runs.
 
 A wake while this run is not suspended in its Phase 1.5 wait or hand-back, such as while the Phase
 2.5 approval question is open, continues nothing; restate any open question.

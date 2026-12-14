@@ -1280,6 +1280,7 @@ test('normalizeIssue rejects a pull request by truthiness, not by key presence',
   });
   assert.equal(pull.ok, false);
   assert.equal(pull.error.code, 'INVALID_PAYLOAD');
+  assert.equal(pull.error.details.reason, 'pull-request');
 });
 
 test('a truncated Forgejo issue listing fails closed instead of reporting a prefix', async () => {
@@ -12454,9 +12455,46 @@ test('issue-state-wait rejects a GitHub pull request before sleeping or reconcil
   );
   assert.equal(envelope.ok, false);
   assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
-  assert.match(envelope.error.message, /pull request where an issue was required/);
+  assert.equal(envelope.error.details.reason, 'pull-request');
   assert.equal(runner.calls.length, 1);
   assert.equal(sleeps, 0);
+});
+
+test('issue-state-wait rejects a Forgejo pull request before sleeping or reconciling', async () => {
+  let sleeps = 0;
+  const runner = fakeRunner([
+    teaApiResult(200, forgejoRawIssue('open', { pull_request: { merged: false } })),
+  ]);
+  const envelope = await executeOperation(
+    'issue-state-wait',
+    { repository: forgejoRepository, number: 17 },
+    {
+      runner,
+      skipProbe: true,
+      sleeper: async () => {
+        sleeps += 1;
+      },
+    },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  assert.equal(envelope.error.details.reason, 'pull-request');
+  assert.equal(runner.calls.length, 1);
+  assert.equal(sleeps, 0);
+});
+
+test('issue-state-wait reads a Forgejo issue whose pull_request is null as an issue', async () => {
+  const runner = fakeRunner([teaApiResult(200, forgejoRawIssue('closed'))]);
+  const envelope = await executeOperation(
+    'issue-state-wait',
+    { repository: forgejoRepository, number: 17 },
+    { runner, skipProbe: true, sleeper: async () => {} },
+  );
+  assert.equal(envelope.ok, true);
+  assert.equal(envelope.data.result.issue.number, 17);
+  assert.equal(envelope.data.result.issue.state, 'closed');
+  assert.equal(envelope.data.result.outcome, 'terminal');
+  assert.equal(runner.calls.length, 1);
 });
 
 test('receipt append preserves body bytes and adds only the required line separator', () => {
@@ -12523,19 +12561,21 @@ function githubIssueResult(state) {
   };
 }
 
-function forgejoIssueResult(state) {
+function forgejoRawIssue(state, overrides = {}) {
   return {
-    status: 0,
-    stdout: JSON.stringify({
-      index: 17,
-      title: 'Lifecycle',
-      description: '',
-      state,
-      labels: [],
-      url: 'https://code.example.test/team/flow/issues/17',
-    }),
-    stderr: '',
+    number: 17,
+    title: 'Lifecycle',
+    body: '',
+    state,
+    labels: [],
+    html_url: 'https://code.example.test/team/flow/issues/17',
+    pull_request: null,
+    ...overrides,
   };
+}
+
+function forgejoIssueResult(state) {
+  return teaApiResult(200, forgejoRawIssue(state));
 }
 
 test('issue-state-wait builds provider-specific single-issue read plans', () => {
@@ -12547,11 +12587,12 @@ test('issue-state-wait builds provider-specific single-issue read plans', () => 
 
   const forgejo = buildCommandPlan('issue-state-wait', { number: 17 }, forgejoRepository);
   assert.equal(forgejo.executable, 'tea');
-  assert.deepEqual(forgejo.args.slice(0, 2), ['issues', '17']);
-  assert.equal(
-    forgejo.args.at(forgejo.args.indexOf('--fields') + 1),
-    'index,title,state,body,labels,url',
-  );
+  assert.equal(forgejo.args[0], 'api');
+  assert.match(forgejo.args[1], /(^|\/)issues\/17$/);
+  assert.ok(forgejo.args.includes('--include'));
+  assert.equal(forgejo.args.at(forgejo.args.indexOf('--login') + 1), 'work');
+  assert.equal(forgejo.args.at(forgejo.args.indexOf('--repo') + 1), 'team/flow');
+  assert.equal(forgejo.args.includes('--fields'), false);
   assert.equal(forgejo.timeoutMs, ISSUE_STATE_READ_TIMEOUT_MS);
 
   assert.equal(
@@ -12659,7 +12700,39 @@ test('issue-state-wait rejects timing overrides and malformed or unknown provide
     assert.equal(envelope.ok, false);
     assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
     assert.match(envelope.error.message, /unsupported issue lifecycle state/);
+    assert.notEqual(envelope.error.details?.reason, 'pull-request');
   }
+});
+
+test('issue-state-wait gates on the issueStateWait capability', async () => {
+  const unsupported = await probeProvider(
+    forgejoRepository,
+    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+  );
+  assert.equal(unsupported.capabilities.issueStateWait, false);
+
+  const runner = fakeRunner([]);
+  const envelope = await executeOperation(
+    'issue-state-wait',
+    { repository: forgejoRepository, number: 17, probe: unsupported },
+    { runner, skipProbe: true, sleeper: async () => {} },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(envelope.error.details.capability, 'issueStateWait');
+  assert.equal(runner.calls.length, 0);
+
+  const supported = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  assert.equal(supported.capabilities.issueStateWait, true);
+
+  const github = await probeProvider(
+    githubRepository,
+    fakeRunner([
+      { status: 0, stdout: 'gh version 2.70.0\n', stderr: '' },
+      { status: 0, stdout: '', stderr: '' },
+    ]),
+  );
+  assert.equal(github.capabilities.issueStateWait, true);
 });
 
 // --- issue-close ------------------------------------------------------------
@@ -19952,7 +20025,9 @@ test('required policy is a registered read, rejects apply and preserves unsuppor
 // pr-issue-references: the merge gate's receipt-less issue association. Invariants protected: only
 // a trusted pull request yields items; GitHub's native closing links are used only for a
 // default-branch base and only for this repository, while any other base and Forgejo use the
-// closing-keyword grammar with its negation rule; `Refs` adds `refs` items; a plan header counts
+// closing-keyword grammar with its negation rule; `Refs` adds `refs` items; a same-line list after
+// a keyword is read entry by entry, its entries after a closing keyword are `refs` items on every
+// path, and a negated keyword negates its whole list; a plan header counts
 // only when this pull request archived the plan and never in hidden mode; cross-repository
 // references and bare numbers never become items; at most five items are returned; and the digest
 // covers only the ordered items, so an unrelated body edit keeps it.
@@ -20117,7 +20192,8 @@ test('pr-issue-references: a default-branch base uses GitHub closing links of th
   assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
   assert.equal(result.trusted, true);
   assert.equal(result.closingSource, 'forge-link');
-  // `Fixes #99` is not a native link, so the native path never reads the body's closing keywords.
+  // `Fixes #99` is not a native link: the native path reads the body's closing keywords only for
+  // their list entries, and `#99` has none.
   assert.deepEqual(pirItems(result), [
     '#12 closes forge-link',
     '#14 closes forge-link',
@@ -20221,6 +20297,223 @@ test('pr-issue-references: Refs and References add refs items, including a same-
     '#3 refs pr-body',
     '#4 refs pr-body',
   ]);
+});
+
+const pirIgnored = (result) =>
+  result.ignored.map((entry) => `${entry.reference} ${entry.source} ${entry.reason}`);
+
+test('pr-issue-references: a same-line list after Refs or References yields every entry as a refs item', async () => {
+  // Invariant: every same-repository entry of a comma or `and` separated list after a Refs keyword
+  // is visible as a refs item, in order of appearance.
+  const refs = (...issues) => issues.map((issue) => `#${issue} refs pr-body`);
+  const cases = [
+    ['Refs #1, #2, #3', refs(1, 2, 3)],
+    ['Refs #1 and #2', refs(1, 2)],
+    ['Refs #1, #2, and #3', refs(1, 2, 3)],
+    ['REFS #1 AND #2', refs(1, 2)],
+    ['Refs #1,#2', refs(1, 2)],
+    ['References: #1, #2', refs(1, 2)],
+  ];
+  for (const [body, expected] of cases) {
+    const { result } = await pirRun({ body });
+    assert.deepEqual(pirItems(result), expected, body);
+    assert.deepEqual(result.ignored, [], body);
+  }
+});
+
+test('pr-issue-references: a list ends at prose, a bare number, a sentence end or a line break', async () => {
+  // Invariant: only a same-line separator followed by a reference continues a list, so prose never
+  // chains into a list and nothing after the end of a list becomes an item.
+  const cases = [
+    'Refs #1 for context, see #2',
+    'Refs #1, 2, #3',
+    'Refs #1.\n#2',
+    'Refs #1. And #2',
+    'Refs #1\n#2',
+    'Refs #1; #2',
+  ];
+  for (const body of cases) {
+    const { result } = await pirRun({ body });
+    assert.deepEqual(pirItems(result), ['#1 refs pr-body'], JSON.stringify(body));
+  }
+  // A bare-number lead starts no list.
+  const bare = await pirRun({ defaultBranch: 'main', body: 'Closes 7, #8' });
+  assert.deepEqual(bare.result.items, []);
+  assert.deepEqual(bare.result.ignored, []);
+});
+
+test('pr-issue-references: a cross-repository list entry is ignored and the list goes on, also after a foreign lead', async () => {
+  // Invariant: a cross-repository entry never ends a list and never becomes an item; it is named
+  // in ignored with its own reason.
+  const middle = await pirRun({ body: 'Refs #1, other/repo#2, #3' });
+  assert.deepEqual(pirItems(middle.result), ['#1 refs pr-body', '#3 refs pr-body']);
+  assert.deepEqual(middle.result.ignored, [
+    { reference: 'other/repo#2', source: 'pr-body', reason: 'cross-repository' },
+  ]);
+  const lead = await pirRun({ body: 'Refs other/repo#1, #2' });
+  assert.deepEqual(pirItems(lead.result), ['#2 refs pr-body']);
+  assert.deepEqual(lead.result.ignored, [
+    { reference: 'other/repo#1', source: 'pr-body', reason: 'cross-repository' },
+  ]);
+});
+
+test('pr-issue-references: a new keyword inside a list picks up its own reference', async () => {
+  // Invariant: a keyword after a separator is a lead of its own, not a list entry of the previous
+  // keyword, so each keyword keeps its own relationship.
+  const refs = await pirRun({ body: 'Refs #1, refs #2' });
+  assert.deepEqual(pirItems(refs.result), ['#1 refs pr-body', '#2 refs pr-body']);
+  const closes = await pirRun({ provider: 'forgejo', body: 'Closes #1, fixes #2' });
+  assert.deepEqual(pirItems(closes.result), ['#1 closes pr-body', '#2 closes pr-body']);
+});
+
+test('pr-issue-references: after a closing keyword only the keyword-led reference closes, list entries are refs (body-scan path)', async () => {
+  // Invariant: the keyword must precede each reference it closes, so continuations of a closing
+  // list are refs items on every body-scan path.
+  const forgejo = await pirRun({ provider: 'forgejo', body: 'Closes #1, #2' });
+  assert.deepEqual(pirItems(forgejo.result), ['#1 closes pr-body', '#2 refs pr-body']);
+  const nonDefault = await pirRun({ defaultBranch: 'main', body: 'Closes #1, #2' });
+  assert.equal(nonDefault.result.closingSource, 'pr-body');
+  assert.deepEqual(pirItems(nonDefault.result), ['#1 closes pr-body', '#2 refs pr-body']);
+  const three = await pirRun({ provider: 'forgejo', body: 'Fixes #1, #2 and #3' });
+  assert.deepEqual(pirItems(three.result), [
+    '#1 closes pr-body',
+    '#2 refs pr-body',
+    '#3 refs pr-body',
+  ]);
+});
+
+test('pr-issue-references: on the native-link path the body list entries after a closing keyword are refs items', async () => {
+  // Invariant: no list entry is dropped silently when GitHub links the closing references, and a
+  // native closing link keeps precedence over a refs item for the same issue.
+  const native = await pirRun({
+    defaultBranch: 'main',
+    base: 'main',
+    body: 'Closes #1, #2',
+    closing: [[1]],
+  });
+  assert.equal(native.result.closingSource, 'forge-link');
+  assert.deepEqual(pirItems(native.result), ['#1 closes forge-link', '#2 refs pr-body']);
+  // First sighting wins by group order: a native link for #2 keeps it closing.
+  const both = await pirRun({
+    defaultBranch: 'main',
+    base: 'main',
+    body: 'Closes #1, #2',
+    closing: [[1], [2]],
+  });
+  assert.deepEqual(pirItems(both.result), ['#1 closes forge-link', '#2 closes forge-link']);
+  // Without a native link for the lead, only the continuation is reported.
+  const unlinked = await pirRun({
+    defaultBranch: 'main',
+    base: 'main',
+    body: 'Fixes #99, #100',
+    closing: [],
+  });
+  assert.deepEqual(pirItems(unlinked.result), ['#100 refs pr-body']);
+  // A foreign continuation that GitHub also linked is named twice, forge-link entries first.
+  const foreign = await pirRun({
+    defaultBranch: 'main',
+    base: 'main',
+    body: 'Closes #1, other/x#3\nRefs other/y#4, #5',
+    closing: [[1], [3, 'other/x']],
+  });
+  assert.deepEqual(pirItems(foreign.result), ['#1 closes forge-link', '#5 refs pr-body']);
+  assert.deepEqual(pirIgnored(foreign.result), [
+    'other/x#3 forge-link cross-repository',
+    'other/x#3 pr-body cross-repository',
+    'other/y#4 pr-body cross-repository',
+  ]);
+});
+
+test('pr-issue-references: a negated closing keyword negates its whole list', async () => {
+  // Invariant: negation governs the whole phrase, so no entry of a negated list becomes an item
+  // from the body, while native links stay authoritative for the lead on the native path.
+  for (const options of [{ provider: 'forgejo' }, { defaultBranch: 'main' }]) {
+    const { result } = await pirRun({ ...options, body: 'does not close #1, #2' });
+    assert.deepEqual(result.items, []);
+    assert.deepEqual(pirIgnored(result), ['#1 pr-body negated', '#2 pr-body negated']);
+  }
+  const native = await pirRun({
+    defaultBranch: 'main',
+    base: 'main',
+    body: 'does not close #1, #2',
+    closing: [[1]],
+  });
+  assert.deepEqual(pirItems(native.result), ['#1 closes forge-link']);
+  assert.ok(pirIgnored(native.result).includes('#2 pr-body negated'));
+});
+
+test('pr-issue-references: list entries fill the five-item bound and a plan header behind them is named in truncated', async () => {
+  // Invariant: list entries obey the same five-item bound as any item; the overflow is named in
+  // truncated, never dropped, and the archived-plan header (last in order) is overflowed first.
+  const { result } = await pirRun({ body: 'Refs #1, #2, #3, #4, #5, #6' });
+  assert.deepEqual(
+    result.items.map((item) => item.issue),
+    ['#1', '#2', '#3', '#4', '#5'],
+  );
+  assert.deepEqual(result.truncated, [
+    {
+      source: 'items',
+      bound: 'items',
+      limit: 5,
+      omitted: [{ issue: '#6', relationship: 'refs', source: 'pr-body' }],
+    },
+  ]);
+  const withPlan = await pirRun({
+    body: 'Refs #1, #2, #3, #4, #5',
+    files: [{ filename: PIR_ARCHIVE, status: 'added' }],
+    blobs: { [PIR_ARCHIVE]: pirPlan(842) },
+  });
+  assert.deepEqual(
+    pirItems(withPlan.result),
+    [1, 2, 3, 4, 5].map((n) => `#${n} refs pr-body`),
+  );
+  assert.deepEqual(withPlan.result.truncated, [
+    {
+      source: 'items',
+      bound: 'items',
+      limit: 5,
+      omitted: [{ issue: '#842', relationship: 'refs', source: 'plan-issue-header' }],
+    },
+  ]);
+});
+
+test('pr-issue-references: a long separator run and a very long list are read in linear time', async () => {
+  // Invariant: the list continuation never backtracks over untrusted body text, so a huge
+  // whitespace run or a huge list returns the expected result within the default test timeout.
+  const spaced = await pirRun({ body: `Refs #1${' '.repeat(10000)}, #2` });
+  assert.deepEqual(pirItems(spaced.result), ['#1 refs pr-body', '#2 refs pr-body']);
+  const tabbed = await pirRun({ body: `Refs #1${'\t '.repeat(5000)}and${' \t'.repeat(5000)}#2` });
+  assert.deepEqual(pirItems(tabbed.result), ['#1 refs pr-body', '#2 refs pr-body']);
+  const noEnd = await pirRun({ body: `Refs #1${' '.repeat(10000)}x` });
+  assert.deepEqual(pirItems(noEnd.result), ['#1 refs pr-body']);
+  const entries = Array.from({ length: 1000 }, (_, index) => `#${index + 1}`);
+  const long = await pirRun({ body: `Refs ${entries.join(', ')}` });
+  assert.deepEqual(
+    long.result.items.map((item) => item.issue),
+    entries.slice(0, 5),
+  );
+  assert.equal(long.result.truncated.length, 1);
+  assert.equal(long.result.truncated[0].bound, 'items');
+  assert.deepEqual(
+    long.result.truncated[0].omitted.map((entry) => entry.issue),
+    entries.slice(5),
+  );
+  assert.equal(long.result.truncated[0].omitted.length, 995);
+});
+
+test('pr-issue-references: a list inside a code span, fenced block or HTML comment is never read', async () => {
+  // Invariant: lists are read from the same stripped scan text as single references, so literal
+  // code and comments never contribute entries.
+  for (const body of [
+    'Inline `Refs #1, #2` code.',
+    '```\nRefs #1, #2\n```',
+    '<!-- Refs #1, #2 -->',
+    '<!-- Closes #1, #2 -->',
+  ]) {
+    const { result } = await pirRun({ body });
+    assert.deepEqual(result.items, [], JSON.stringify(body));
+    assert.deepEqual(result.ignored, [], JSON.stringify(body));
+  }
 });
 
 test('pr-issue-references: cross-repository references, bare numbers and code or comment text never become items', async () => {

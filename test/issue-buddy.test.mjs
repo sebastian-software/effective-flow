@@ -24,6 +24,7 @@ import { main } from '../src/scripts/issue-buddy.mjs';
 import { executeOperation as autopilotOperation } from '../src/scripts/autopilot-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import { buildDecompositionRecords } from '../src/scripts/remote-tracker-core.mjs';
+import { ignoredEcho, toplevelAnswer } from './support/state-helper-fixtures.mjs';
 
 const NOW = '2026-10-19T12:00:00.000Z';
 const OID = 'a'.repeat(40);
@@ -145,7 +146,7 @@ async function fixture(t, values = {}, fixtureOptions = {}) {
     const key = args.join(' ');
     const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
     if (call.executable === 'git') {
-      if (args.includes('--show-toplevel')) return ok(root);
+      if (args.includes('--show-toplevel')) return ok(toplevelAnswer(args, root));
       if (args.includes('--git-common-dir') || args.includes('--git-dir'))
         return ok(path.join(root, '.git'));
       if (args.includes('--is-inside-work-tree')) return ok('true');
@@ -157,7 +158,9 @@ async function fixture(t, values = {}, fixtureOptions = {}) {
           ? { status: 1, stdout: '', stderr: '' }
           : ok(String(call.stdin ?? ''));
       if (args[0] === 'check-ignore')
-        return { status: state.ignored === false ? 1 : 0, stdout: '', stderr: '' };
+        return state.ignored === false
+          ? { status: 1, stdout: '', stderr: '' }
+          : ok(ignoredEcho(args));
       if (args[0] === 'ls-files') return ok(state.tracked ?? '');
       if (args[0] === 'fetch')
         return { status: state.fetchFailure ? 1 : 0, stdout: '', stderr: '' };
@@ -2748,15 +2751,17 @@ const mutationChildSource = `
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { executeOperation } from ${JSON.stringify(new URL('../src/scripts/issue-buddy-core.mjs', import.meta.url).href)};
+import { ignoredEcho, toplevelAnswer } from ${JSON.stringify(new URL('./support/state-helper-fixtures.mjs', import.meta.url).href)};
 process.once('message', async ({ root, operation, input, boundary, crashExit, mutexWaitMs = 0 }) => {
   const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
   const runner = async ({ executable, args: raw, stdin }) => {
     const args = raw[0] === '-C' ? raw.slice(2) : raw;
     if (executable !== 'git') throw Error('unexpected non-Git call');
-    if (args.includes('--show-toplevel')) return ok(root);
+    if (args.includes('--show-toplevel')) return ok(toplevelAnswer(args, root));
     if (args.includes('--git-common-dir') || args.includes('--git-dir')) return ok(path.join(root, '.git'));
     if (args[0] === 'check-ignore' && args.includes('--stdin')) return ok(String(stdin ?? ''));
-    if (args[0] === 'check-ignore' || args[0] === 'ls-files') return ok();
+    if (args[0] === 'check-ignore') return ok(ignoredEcho(args));
+    if (args[0] === 'ls-files') return ok();
     throw Error('unexpected Git call ' + args.join(' '));
   };
   const observed = { ...fs };

@@ -299,6 +299,47 @@ test('resume after a failure following group 1 of 2, reconcile, and group 2', as
   assert.equal(status(fixture.worktree.worktreePath), '');
 });
 
+// Invariant (#986, recorded base argument): `resume-check` and the resume adoption hand back the
+// ledger's `baseArgument` and `baseRef` exactly as recorded, and for a ledger that never recorded
+// them both keys are absent from the result, not null, so older summaries are unchanged.
+test('resume and resume-check return the recorded base argument pair and omit it otherwise', async (t) => {
+  const recorded = await delivery(t);
+  expectOk(
+    await call(
+      'ledger init',
+      initInput(recorded, { baseArgument: 'origin/main', baseRef: 'origin/main' }),
+    ),
+  );
+  commitGroup(recorded, ['a.txt']);
+  await failRecord(recorded);
+  const check = expectOk(await resumeCheck(recorded));
+  assert.equal(check.resumable, true, JSON.stringify(check));
+  assert.deepEqual([check.baseArgument, check.baseRef], ['origin/main', 'origin/main']);
+  const resumed = expectOk(await resume(recorded));
+  assert.deepEqual(
+    [resumed.resume.baseArgument, resumed.resume.baseRef],
+    ['origin/main', 'origin/main'],
+  );
+
+  const plain = await delivery(t);
+  expectOk(await call('ledger init', initInput(plain)));
+  commitGroup(plain, ['a.txt']);
+  await failRecord(plain);
+  const plainCheck = expectOk(await resumeCheck(plain));
+  assert.equal(plainCheck.resumable, true, JSON.stringify(plainCheck));
+  assert.equal(Object.hasOwn(plainCheck, 'baseArgument'), false);
+  assert.equal(Object.hasOwn(plainCheck, 'baseRef'), false);
+  const plainResumed = expectOk(await resume(plain));
+  assert.equal(Object.hasOwn(plainResumed.resume, 'baseArgument'), false);
+  assert.equal(Object.hasOwn(plainResumed.resume, 'baseRef'), false);
+
+  const noLedger = await delivery(t);
+  await failRecord(noLedger);
+  const none = expectOk(await resumeCheck(noLedger));
+  assert.equal(none.hasLedger, false);
+  assert.equal(Object.hasOwn(none, 'baseArgument'), false, 'no ledger, no keys');
+});
+
 // Invariant (tip recovery): a group commit the failed run created but never recorded (zero ledger
 // entries) is proven by the tip-recovery checks and appended to the ledger before the record is
 // written; the next reconcile is exact and a repeated `ledger append` of it is idempotent.

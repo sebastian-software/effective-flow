@@ -223,6 +223,7 @@ test('packet timing is capability-bound and parallel packets keep independent re
       controlledDeps(clock(1_000_000, 500, 10_000_000_000n), synchronizedRunner()),
     ),
   ]);
+  assert.equal(reached, 2, 'both starts met at their second namespace ignore check');
   assert.deepEqual(
     starts.map((result) => result.status),
     ['fulfilled', 'fulfilled'],

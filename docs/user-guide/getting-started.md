@@ -121,6 +121,11 @@ run at `standard`, while the code changes it lands are reviewed at `deep`. If th
 a blocking open point that names the command to rerun it. Questions of a delegated run reach you
 through your session as usual.
 
+After an interactive `concept` run, or a `review` of a concept file, you can approve the concept's
+short `## Approval view` once it is ready. The approval is a receipt on your machine only, is
+separate from the concept's `Elaborated` status, and goes stale when the view changes; see
+[Intent approval for concepts](tools-understand.md#effective-flow-concept).
+
 **Quality** and **Fast** are a separate, provider-neutral implementation policy. Quality means the
 strongest available configured implementation capability and is always the safe default. Fast
 means a distinct lower-cost, lower-latency implementation capability for a bounded packet

@@ -309,7 +309,7 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
       [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
-        'plan must be narrowed or split, and `approval-view-invalid-character` asks for the reserved',
+        'view must be narrowed, and a plan may be split; `approval-view-invalid-character` asks for the',
       ],
       [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',

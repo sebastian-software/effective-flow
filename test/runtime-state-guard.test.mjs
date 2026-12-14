@@ -117,6 +117,8 @@ test('the shared module exports exactly the runtime-state surface', () => {
     'resolveRuntimeRoot',
     'runGit',
     'selectLegacySource',
+    'splitRevParseOutput',
+    'unignoredProbes',
     'walkLegacySource',
   ]);
   assert.equal(guard.RUNTIME_STATE_DIR, '.effective-flow');
@@ -780,4 +782,371 @@ test('checkLegacyConfigFile refuses a live configuration and a missing decision'
     guard.checkLegacyConfigFile(context, join(root, 'config.json'), { locatorStep: 1 }),
     { code: 'UNSAFE_TARGET' },
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Combined Git questions of one guard pass
+
+// Runs real Git through `createRunner`, records the Git arguments, and lets `override` answer a
+// call; an override returning undefined leaves the call to Git.
+function recordingContext(cwd, { createRunner = createSharedRunner, override = () => {} } = {}) {
+  const calls = [];
+  const real = createRunner();
+  const context = {
+    cwd,
+    env: gitBaseEnv({ ...process.env, ...GIT_ENV }),
+    runner: async (call) => {
+      const args = call.args.slice(2);
+      calls.push(args);
+      return override(args) ?? real(call);
+    },
+  };
+  return { context, calls };
+}
+
+const CONFIG = '.effective-flow/config.json';
+const isCombinedIgnore = (args) => args[0] === 'check-ignore' && !args.includes('-q');
+const isCombinedRoot = (args) => args.includes('--show-toplevel') && args.includes('--git-dir');
+const refusal = (code, message) => (error) => {
+  assert.ok(error instanceof RuntimeStateError, String(error));
+  assert.equal(error.code, code);
+  if (typeof message === 'string') assert.equal(error.message, message);
+  else assert.match(error.message, message);
+  return true;
+};
+
+function stateRepository(t, options) {
+  const root = repository(t, options);
+  mkdirSync(join(root, '.effective-flow'));
+  return root;
+}
+
+// Invariant: the output of a successful `check-ignore` is a verdict only when every line is a
+// probe; anything else is null, never "ignored".
+test('unignoredProbes attributes every line or gives no verdict', () => {
+  const probes = ['.effective-flow/config.json', '.effective-flow/a b', '.effective-flow/'];
+  const all = `${probes.join('\n')}\n`;
+  assert.deepEqual(guard.unignoredProbes(all, probes), []);
+  assert.deepEqual(guard.unignoredProbes(Buffer.from(all), probes), []);
+  assert.deepEqual(guard.unignoredProbes(`${probes[1]}\n`, probes), [probes[0], probes[2]]);
+  assert.deepEqual(guard.unignoredProbes(`${probes[0]}\n`, [probes[0], probes[0]]), []);
+  for (const output of [
+    '',
+    '\n',
+    undefined,
+    `${all}\n`,
+    `${all}other\n`,
+    '"\\303\\244"\n',
+    '.effective-flow\n',
+    `${probes[0]} \n`,
+  ]) {
+    assert.equal(guard.unignoredProbes(output, probes), null, JSON.stringify(output));
+  }
+});
+
+// Invariant: a `rev-parse` answer is split only when it has exactly one line per question.
+test('splitRevParseOutput trims one line per question or gives no answer', () => {
+  assert.deepEqual(guard.splitRevParseOutput(Buffer.from('/a\n/a/.git \n'), 2), ['/a', '/a/.git']);
+  assert.deepEqual(guard.splitRevParseOutput('/a\n/b', 2), ['/a', '/b']);
+  for (const output of ['', '/a\n', '/a\n/b\n/c\n', '/a\n/b\n\n']) {
+    assert.equal(guard.splitRevParseOutput(output, 2), null, JSON.stringify(output));
+  }
+});
+
+// Invariant: one successful pass costs the fixed number of Git processes, through either runner.
+for (const [name, createRunner] of [
+  ['diff-baseline runner', diffBaseline.createProcessRunner],
+  ['shared process-runner', createSharedRunner],
+]) {
+  test(`guard passes start the fixed number of Git processes through the ${name}`, async (t) => {
+    const root = stateRepository(t);
+    const { context, calls } = recordingContext(null, { createRunner });
+    const counted = async (action) => {
+      calls.length = 0;
+      await action();
+      return calls.map((args) => args[0]);
+    };
+    assert.deepEqual(await counted(() => resolveRuntimeRoot(context, root)), ['rev-parse']);
+    const target = join(root, '.effective-flow', 'record.json');
+    const pass = ['ls-files', 'check-ignore'];
+    assert.deepEqual(await counted(() => guardTarget(context, target)), pass);
+    assert.deepEqual(calls[1], [
+      'check-ignore',
+      '--no-index',
+      '--',
+      CONFIG,
+      '.effective-flow/record.json',
+    ]);
+    assert.deepEqual(
+      await counted(() => guardTarget(context, join(root, '.effective-flow'))),
+      pass,
+    );
+    assert.equal(calls[1].at(-1), '.effective-flow/');
+    assert.deepEqual(await counted(() => guard.atomicWrite(context, target, 'one\n')), pass);
+    assert.match(calls[1][4], /^\.effective-flow\/\.record\.json\.[0-9a-f]{16}\.tmp$/);
+    assert.deepEqual([calls[1][3], calls[1][5]], [CONFIG, '.effective-flow/record.json']);
+    assert.equal(readFileSync(target, 'utf8'), 'one\n');
+  });
+}
+
+// Invariant: every refusal of the guard keeps its code, message and precedence, for a single
+// target and for an atomic write, and a refused write leaves nothing behind.
+test('guard refusals keep their code, message and precedence', async (t) => {
+  const both = async (root, name, code, message) => {
+    const target = join(root, name);
+    const { context } = recordingContext(root);
+    await assert.rejects(guardTarget(context, target), refusal(code, message));
+    await assert.rejects(guard.atomicWrite(context, target, 'x'), refusal(code, message));
+  };
+  const root = stateRepository(t);
+  await both(root, 'outside.json', 'UNSAFE_TARGET', /is not below .*\.effective-flow$/);
+  await both(root, '../foreign.json', 'UNSAFE_TARGET', /is not below /);
+  await both(root, '.effective-flow/missing/x.json', 'UNSAFE_TARGET', /missing does not exist$/);
+  writeFileSync(join(root, '.effective-flow', 'file'), '');
+  await both(root, '.effective-flow/file/x.json', 'UNSAFE_TARGET', /file is not a directory$/);
+
+  const linked = repository(t);
+  symlinkSync(join(root, '.effective-flow'), join(linked, '.effective-flow'));
+  await both(linked, '.effective-flow/x.json', 'UNSAFE_TARGET', /\.effective-flow is a symlink$/);
+  // The state directory itself has no checked parent, so Git refuses the probe beyond the symlink.
+  await assert.rejects(
+    guardTarget(recordingContext(linked).context, join(linked, '.effective-flow')),
+    refusal('GIT_FAILED', /^git check-ignore failed: fatal: .*beyond a symbolic link$/),
+  );
+
+  // A tracked file wins over a missing ignore rule.
+  const tracked = stateRepository(t, { ignore: '' });
+  writeFileSync(join(tracked, '.effective-flow', 'seen'), '');
+  assert.equal(
+    spawnSync('git', ['-C', tracked, 'add', '-f', '.effective-flow/seen'], { env: GIT_ENV }).status,
+    0,
+  );
+  const trackedMessage = '.effective-flow/ contains tracked files';
+  await both(tracked, '.effective-flow/x.json', 'RUNTIME_STATE_UNSAFE', trackedMessage);
+
+  const configMessage = `${CONFIG} is not ignored`;
+  const none = stateRepository(t, { ignore: '' });
+  await both(none, '.effective-flow/x.json', 'RUNTIME_STATE_UNSAFE', configMessage);
+  const onlyTarget = stateRepository(t, { ignore: '.effective-flow/*x.json*\n' });
+  await both(onlyTarget, '.effective-flow/x.json', 'RUNTIME_STATE_UNSAFE', configMessage);
+
+  const onlyConfig = stateRepository(t, { ignore: `${CONFIG}\n` });
+  const x = join(onlyConfig, '.effective-flow', 'x.json');
+  const { context } = recordingContext(onlyConfig);
+  await assert.rejects(
+    guardTarget(context, x),
+    refusal('RUNTIME_STATE_UNSAFE', '.effective-flow/x.json is not ignored'),
+  );
+  // The temporary file comes first, as in two separate passes.
+  await assert.rejects(
+    guard.atomicWrite(context, x, 'x'),
+    refusal(
+      'RUNTIME_STATE_UNSAFE',
+      /^\.effective-flow\/\.x\.json\.[0-9a-f]{16}\.tmp is not ignored$/,
+    ),
+  );
+  writeFileSync(join(onlyConfig, '.gitignore'), `${CONFIG}\n.effective-flow/.x.json.*\n`);
+  await assert.rejects(
+    guard.atomicWrite(context, x, 'x'),
+    refusal('RUNTIME_STATE_UNSAFE', '.effective-flow/x.json is not ignored'),
+  );
+  for (const directory of [root, tracked, none, onlyTarget, onlyConfig]) {
+    const names = readdirSync(join(directory, '.effective-flow'));
+    assert.deepEqual(
+      names.filter((name) => !['file', 'seen'].includes(name)),
+      [],
+      directory,
+    );
+  }
+});
+
+// Invariant: every refusal of the root check keeps its code and message.
+test('root check refusals keep their code and message', async (t) => {
+  const refused = async (root, message) =>
+    assert.rejects(
+      resolveRuntimeRoot(recordingContext(null).context, root),
+      refusal('UNSAFE_TARGET', message),
+    );
+  const outside = 'cwd is not inside a git working tree';
+  const plain = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-runtime-plain-')));
+  t.after(() => rmSync(plain, { recursive: true, force: true }));
+  await refused(plain, outside);
+  const bare = join(plain, 'bare.git');
+  assert.equal(spawnSync('git', ['init', '-q', '--bare', bare], { env: GIT_ENV }).status, 0);
+  await refused(bare, outside);
+  const root = repository(t);
+  await refused(join(root, '.git'), outside);
+  mkdirSync(join(root, 'nested'));
+  await refused(join(root, 'nested'), 'cwd is not the toplevel of its working tree');
+});
+
+// Invariant: each value of the combined root answer is judged with its own refusal.
+test('a combined root answer is judged value by value', async (t) => {
+  const root = repository(t);
+  const refused = async (message, override) => {
+    const { context, calls } = recordingContext(null, { override });
+    await assert.rejects(resolveRuntimeRoot(context, root), refusal('UNSAFE_TARGET', message));
+    assert.equal(calls.length, 1);
+  };
+  const answer =
+    (...lines) =>
+    (args) =>
+      isCombinedRoot(args) ? { status: 0, stdout: `${lines.join('\n')}\n`, stderr: '' } : undefined;
+  const gitDir = join(root, '.git');
+  const missing = join(root, 'missing');
+  await refused('cannot resolve the toplevel of cwd', answer(missing, gitDir, gitDir));
+  await refused(
+    `cannot resolve the git common directory of ${root}`,
+    answer(root, missing, gitDir),
+  );
+  await refused('cannot resolve the git directory of cwd', answer(root, gitDir, missing));
+  await refused('cwd must be the main checkout, not a linked worktree', answer(root, gitDir, root));
+});
+
+// Invariant: a combined call that fails refuses at once, although the separate calls would pass; it
+// is never retried.
+test('a failed combined call refuses without asking again', async (t) => {
+  const root = stateRepository(t);
+  const target = join(root, '.effective-flow', 'record.json');
+  const failures = [
+    ['spawn error', { error: new Error('spawn failed'), status: 0, stdout: '' }, /spawn failed$/],
+    ['no exit status', { status: null, stdout: '', timedOut: true }, / failed$/],
+    ['missing result', { stdout: '' }, / failed$/],
+    ['fatal exit', { status: 128, stdout: '', stderr: 'fatal: injected\n' }, /fatal: injected$/],
+  ];
+  for (const [label, result, message] of failures) {
+    for (const operation of ['guardTarget', 'atomicWrite']) {
+      let fired = 0;
+      const { context, calls } = recordingContext(root, {
+        override: (args) => (isCombinedIgnore(args) && ++fired === 1 ? result : undefined),
+      });
+      await assert.rejects(guard[operation](context, target, 'x'), refusal('GIT_FAILED', message));
+      assert.equal(fired, 1, label);
+      assert.deepEqual(
+        calls.map((args) => args[0]),
+        ['ls-files', 'check-ignore'],
+        label,
+      );
+      assert.equal(existsSync(target), false, label);
+    }
+    let fired = 0;
+    const { context, calls } = recordingContext(null, {
+      override: (args) => (isCombinedRoot(args) && ++fired === 1 ? result : undefined),
+    });
+    await assert.rejects(
+      resolveRuntimeRoot(context, root),
+      refusal('UNSAFE_TARGET', 'cwd is not inside a git working tree'),
+    );
+    assert.equal(fired, 1, label);
+    assert.equal(calls.length, 1, label);
+  }
+
+  const thrown = new Error('runner rejected');
+  const rejecting = (matches) =>
+    recordingContext(root, {
+      override: (args) => {
+        if (matches(args)) throw thrown;
+      },
+    });
+  const ignore = rejecting(isCombinedIgnore);
+  await assert.rejects(guardTarget(ignore.context, target), (error) => error === thrown);
+  assert.equal(ignore.calls.length, 2);
+  const toplevel = rejecting(isCombinedRoot);
+  await assert.rejects(
+    resolveRuntimeRoot(toplevel.context, root),
+    refusal('UNSAFE_TARGET', 'cannot resolve the toplevel of cwd'),
+  );
+  assert.equal(toplevel.calls.length, 1);
+});
+
+// Invariant: exit 1 refuses at the first probe, and unattributable output of a successful call is
+// decided by the separate calls alone, in both directions.
+test('exit 1 refuses and unattributable output asks each question separately', async (t) => {
+  const root = stateRepository(t);
+  const target = join(root, '.effective-flow', 'record.json');
+  let fired = 0;
+  const answering = (matches, result) => ({
+    override: (args) => {
+      if (!matches(args)) return undefined;
+      fired += 1;
+      return result;
+    },
+  });
+  const none = recordingContext(
+    root,
+    answering(isCombinedIgnore, { status: 1, stdout: '', stderr: '' }),
+  );
+  await assert.rejects(
+    guardTarget(none.context, target),
+    refusal('RUNTIME_STATE_UNSAFE', `${CONFIG} is not ignored`),
+  );
+  assert.equal(fired, 1);
+  assert.equal(none.calls.length, 2);
+
+  const unignored = stateRepository(t, { ignore: `${CONFIG}\n` });
+  for (const stdout of ['', 'other\n', `${CONFIG}\nother\n`]) {
+    fired = 0;
+    const result = { status: 0, stdout, stderr: '' };
+    const passes = recordingContext(root, answering(isCombinedIgnore, result));
+    await guardTarget(passes.context, target);
+    assert.deepEqual(passes.calls.slice(2), [
+      ['check-ignore', '--no-index', '-q', '--', CONFIG],
+      ['check-ignore', '--no-index', '-q', '--', '.effective-flow/record.json'],
+    ]);
+    const refuses = recordingContext(unignored, answering(isCombinedIgnore, result));
+    await assert.rejects(
+      guardTarget(refuses.context, join(unignored, '.effective-flow', 'record.json')),
+      refusal('RUNTIME_STATE_UNSAFE', '.effective-flow/record.json is not ignored'),
+    );
+    assert.equal(fired, 2);
+  }
+
+  // Git quotes this name, so its line equals no probe.
+  const quoted = recordingContext(root);
+  const written = join(root, '.effective-flow', 'ä "x".json');
+  await guard.atomicWrite(quoted.context, written, 'x');
+  assert.equal(readFileSync(written, 'utf8'), 'x');
+  assert.equal(quoted.calls.length, 5);
+
+  for (const stdout of ['', `${root}\n`, `${root}\nx\ny\nz\n`]) {
+    fired = 0;
+    const result = { status: 0, stdout, stderr: '' };
+    const passes = recordingContext(null, answering(isCombinedRoot, result));
+    assert.equal((await resolveRuntimeRoot(passes.context, root)).common, join(root, '.git'));
+    assert.equal(fired, 1);
+    assert.equal(passes.calls.length, 4);
+  }
+});
+
+// Invariant: a root whose path contains a line break is judged by the separate calls.
+test('resolveRuntimeRoot accepts a root path with a line break', async (t) => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-runtime-line-')));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const root = join(parent, 'a\nb');
+  mkdirSync(root);
+  assert.equal(spawnSync('git', ['-C', root, 'init', '-q'], { env: GIT_ENV }).status, 0);
+  const { context, calls } = recordingContext(null);
+  assert.deepEqual(await resolveRuntimeRoot(context, root), {
+    cwd: root,
+    common: join(root, '.git'),
+  });
+  assert.equal(calls.length, 4);
+});
+
+// Invariant: no verdict is reused: each mutation asks Git again, so ignore rules removed after the
+// first write refuse the second one on the same context.
+test('changed ignore rules refuse the next mutation', async (t) => {
+  const root = stateRepository(t);
+  const { context } = recordingContext(null);
+  await resolveRuntimeRoot(context, root);
+  const target = join(root, '.effective-flow', 'record.json');
+  await guard.atomicWrite(context, target, 'one\n');
+  writeFileSync(join(root, '.gitignore'), '');
+  await assert.rejects(
+    guard.atomicWrite(context, target, 'two\n'),
+    refusal('RUNTIME_STATE_UNSAFE', `${CONFIG} is not ignored`),
+  );
+  await assert.rejects(guard.guardedUnlink(context, target), { code: 'RUNTIME_STATE_UNSAFE' });
+  assert.equal(readFileSync(target, 'utf8'), 'one\n');
+  assert.deepEqual(readdirSync(join(root, '.effective-flow')), ['record.json']);
 });

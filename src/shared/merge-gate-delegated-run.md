@@ -53,7 +53,8 @@ In this order, before any other write:
    together with `Host: t3-code`, under every run state, alone or with one `Relayed answer:` line,
    whose answer the digest rule of "Answers and returns" consumes or discards; it never sets
    `report` mode itself. `Wait transport:` accepts `host-watch` or `background-wake`, only together
-   with `Host: t3-code`; without the line the run uses `host-watch`.
+   with `Host: t3-code`; without the line the run uses `host-watch`. `Wait transport: host-watch`
+   marks an owning caller and alone permits the "No-wake switch" of `host-pr-watch`.
    Optional `Progress context:` is the sole additional line: read `shared/subagent-progress.md`
    on demand and validate it before any authority-bearing work; missing context is valid legacy
    input with progress disabled. Unknown/malformed/duplicate/injected context returns
@@ -146,6 +147,9 @@ when: this dispatch carries `Deferred gate: eligible` or `Deferred gate result:`
   instance. Under `Relayed answer: none` every gate takes its unanswered branch and the run never
   returns `BLOCKED-USER`. A once-per-run record of a relayed gate is written when its answer is
   consumed, never when the question is returned.
+- **`ABORT: approval-missing`** is the return of a run that the delegation contract's
+  `check-return` verdict stopped; it wins over a `BLOCKED-USER` return and over
+  `Relayed answer: none`, and is no "Repair stop".
 - **Every return ends the run once.** An `ABORT` from Entry steps 1 to 3 writes and deletes
   nothing; one from Entry steps 1 to 5 is an Entry abort of the return contract. Every other return finalizes a pilot reservation per Phase 6 and `pilot-measurement`, and
   `DONE` and `ABORT` run Phase 6 exactly once. `BLOCKED-USER` first ends an in-progress merge as
@@ -1602,7 +1606,15 @@ only `wait` for the report-and-stop path and retains its existing structured ret
    instead. The merge itself is visible on the pull request anyway. Report:
    - the resolved pull request, the resolved mode with its source, and every caller limit in force;
    - one line per retrospective-slot fact of `next-steps` this run observed, by signal class, on
-     `ABORT` too; T3 counts the consumed exceptional relayed answers the wisdom file records;
+     `ABORT` too; T3 counts the consumed exceptional relayed answers the wisdom file records, and
+     an `approval-missing` stop is the T1 fact line `approval-missing`;
+   - on an `approval-missing` stop: the unapproved commits from the attributed range and the
+     returned list, a returned but unpushed one included; each identifier with a stated outcome,
+     with its thread or review URL; each changed thread; that nothing was reverted; and the user's
+     two options – revert the round, or accept it by running this gate again on the new head;
+   - one line per `unattributed-movement` verdict naming the head movement as unattributed – after
+     a `BLOCKED-USER` return in the relayed question's evidence instead – and a head left unread
+     after a `BLOCKED-USER` return as unread;
    - every entry-notice line the wisdom file records about another run's presence marker;
    - every carried dropped `Associated plan:` line with its path and reason, stating that the
      dispatch that dropped it continued without an associated plan;

@@ -82,6 +82,19 @@ rejects outgoing text that carries the approval or withdrawal syntax, reusing th
 check, and the verifier never admits a comment written through Effective Flow's write path. A run
 never asks an agent to post the syntax or offers to post it for the person.
 
+**Concept approval.** A concept leads with the same `## Approval view` (German `## Freigabeansicht`)
+under the 40-line budget, and the digest covers only that view. `concept` Phase 6 and the concept
+branch of `review <concept>` offer the confirmation in an interactive top-level run; `concept-review`
+never does. A concept is confirmed through the local receipt only: there is no concept pull request
+marker and no forge evidence, and `verify` refuses `pullRequest` for a concept (`INVALID_INPUT`). It
+always binds the local repository ID, the digest of the Git common directory, also when a remote
+exists, so a repository without `origin` can approve and a later remote keeps the receipt; another
+machine sees `absent`. The approval is independent of the agent's `Elaborated` status and of
+`**Result:**`: the offer runs whenever the view is `ready`, a changed view makes the approval
+`stale`, and a consumer checks `Elaborated` itself. A legacy concept without the section stays valid
+but cannot be approved until `concept-review` adds it. Package 10 (foundation) reads the decision
+through `verify` with `kind: "concept"` and admits only `approved`.
+
 ## Consequences
 
 - **Documented limit.** An agent that calls a forge CLI directly with the maintainer's credential

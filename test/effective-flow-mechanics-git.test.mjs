@@ -184,6 +184,126 @@ test('base-branch-resolve: a plan Base branch precedes delivery.baseBranch, abse
   }
 });
 
+test('base-branch-resolve: a Base branch argument precedes the plan, configuration and the derived default', async (t) => {
+  // base-branch-resolution.md: the user's argument is the highest-precedence source and is
+  // `origin/<branch>` like the plan value; `source` names which of the four supplied the value.
+  const { local } = fixture(t);
+  const integration = 'origin/effective-flow/2.0-integration';
+  const alone = await data('base-branch-resolve', {
+    cwd: local,
+    configured: null,
+    argumentBaseBranch: integration,
+  });
+  assert.equal(alone.outcome, 'fetch-required');
+  assert.deepEqual(
+    [alone.value, alone.remote, alone.branch, alone.derived, alone.source],
+    [integration, 'origin', 'effective-flow/2.0-integration', false, 'argument'],
+  );
+  const overConfigured = await data('base-branch-resolve', {
+    cwd: local,
+    configured: 'origin/develop',
+    argumentBaseBranch: integration,
+  });
+  assert.deepEqual(
+    [overConfigured.branch, overConfigured.source],
+    ['effective-flow/2.0-integration', 'argument'],
+  );
+  const overDerived = await data('base-branch-resolve', {
+    cwd: local,
+    configured: null,
+    argumentBaseBranch: 'origin/develop',
+  });
+  assert.deepEqual([overDerived.branch, overDerived.derived], ['develop', false]);
+  assert.equal(overDerived.source, 'argument');
+  const equalToPlan = await data('base-branch-resolve', {
+    cwd: local,
+    configured: 'origin/develop',
+    planBaseBranch: integration,
+    argumentBaseBranch: integration,
+  });
+  assert.deepEqual(
+    [equalToPlan.branch, equalToPlan.source],
+    ['effective-flow/2.0-integration', 'argument'],
+  );
+});
+
+test('base-branch-resolve: an argument differing from the plan Base branch is a conflict that names both', async (t) => {
+  // The argument never silently overrides a plan: INVALID_INPUT with both values in the details.
+  const { local } = fixture(t);
+  const envelope = await executeOperation(
+    'base-branch-resolve',
+    {
+      cwd: local,
+      configured: 'origin/develop',
+      planBaseBranch: 'origin/effective-flow/2.0-integration',
+      argumentBaseBranch: 'origin/develop',
+    },
+    { runner, env: {} },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_INPUT');
+  assert.deepEqual(envelope.error.details, {
+    field: 'argumentBaseBranch',
+    argument: 'origin/develop',
+    plan: 'origin/effective-flow/2.0-integration',
+  });
+});
+
+test('base-branch-resolve: an invalid argumentBaseBranch is refused like an invalid plan value', async (t) => {
+  const { local } = fixture(t);
+  for (const argumentBaseBranch of [
+    'develop',
+    'upstream/develop',
+    'origin/',
+    'origin/-x',
+    'origin/a..b',
+    'origin/@{-1}',
+    'origin/HEAD',
+    'origin/release/HEAD',
+    '',
+    7,
+    {},
+  ]) {
+    const envelope = await executeOperation(
+      'base-branch-resolve',
+      { cwd: local, configured: 'origin/develop', argumentBaseBranch },
+      { runner, env: {} },
+    );
+    assert.equal(envelope.ok, false, String(argumentBaseBranch));
+    assert.equal(envelope.error.code, 'INVALID_INPUT', String(argumentBaseBranch));
+    assert.equal(envelope.error.details.field, 'argumentBaseBranch', String(argumentBaseBranch));
+  }
+});
+
+test('base-branch-resolve: calls without argumentBaseBranch resolve exactly as before', async (t) => {
+  // An absent or null argument changes nothing: plan, configuration and derived sources stand.
+  const { local } = fixture(t);
+  for (const argument of [{}, { argumentBaseBranch: null }]) {
+    const fromPlan = await data('base-branch-resolve', {
+      cwd: local,
+      configured: 'origin/develop',
+      planBaseBranch: 'origin/effective-flow/2.0-integration',
+      ...argument,
+    });
+    assert.deepEqual(
+      [fromPlan.branch, fromPlan.source],
+      ['effective-flow/2.0-integration', 'plan'],
+    );
+    const configured = await data('base-branch-resolve', {
+      cwd: local,
+      configured: 'origin/develop',
+      ...argument,
+    });
+    assert.deepEqual([configured.branch, configured.source], ['develop', 'configuration']);
+    const derived = await data('base-branch-resolve', {
+      cwd: local,
+      configured: null,
+      ...argument,
+    });
+    assert.deepEqual([derived.branch, derived.source], ['main', 'derived']);
+  }
+});
+
 test('base-branch-fetch resolves the fetched ref and names an origin/HEAD divergence', async (t) => {
   // base-branch-resolution.md "Remote configured" and its origin/HEAD comparison.
   const { seed, local } = fixture(t);

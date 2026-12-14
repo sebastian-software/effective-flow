@@ -859,17 +859,22 @@ export function mutationPlan(executable, args, stdin, metadata = {}) {
 // The flag is a transport attestation and nothing more. `head_commit_id` is a request-body field
 // and cannot be probed at all, so a server older than the Gitea 1.16 API surface would ignore it
 // silently and leave the merge race unguarded — see `mergeHeadGuard` in `remote-tracker-core.mjs`,
-// which closes no race of its own.
-export function teaApiReadPlan(repository, endpoint) {
-  return mutationPlan('tea', [
-    'api',
-    endpoint,
-    '--include',
-    '--login',
-    repository.login ?? repository.host,
-    '--repo',
-    repository.slug ?? `${repository.owner}/${repository.repository}`,
-  ]);
+// which closes no race of its own. `metadata` (for example `{ timeoutMs }`) is spread onto the plan.
+export function teaApiReadPlan(repository, endpoint, metadata = {}) {
+  return mutationPlan(
+    'tea',
+    [
+      'api',
+      endpoint,
+      '--include',
+      '--login',
+      repository.login ?? repository.host,
+      '--repo',
+      repository.slug ?? `${repository.owner}/${repository.repository}`,
+    ],
+    undefined,
+    metadata,
+  );
 }
 
 // Forgejo clamps `limit` to `MAX_RESPONSE_ITEMS` (default 50, operator-configurable) and pages at

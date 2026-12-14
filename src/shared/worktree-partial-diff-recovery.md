@@ -14,7 +14,7 @@ Location, one per record and addressed only by its record ID:
 Its subdirectory and suffix keep it out of every scan for `*.json` records and `*.lock` locks. Only
 the helper operations below touch it, through the runtime-state guard; no operation takes ledger
 content as input. Schema version 1 is compact JSON with exactly these keys at every level, plus
-one optional top-level key:
+the optional top-level keys named below:
 
 - `schemaVersion` `1`; `recordId`, `creationOid`, `worktreePath` and `branch` from the record;
   `receiptDigest`, the SHA-256 of the record's receipt;
@@ -32,15 +32,20 @@ one optional top-level key:
   `ledger init` received it; a ledger without it counts as `pr`, and readers return the effective
   value. An installed helper that predates the key refuses a ledger carrying it, so resume and the
   ledger release are unavailable there and fail closed.
+- optional `baseArgument`, an `origin/<branch>` value, and `baseRef`, the resolved base ref equal
+  to it: `deliver`'s Base branch argument and what it resolved to, written together and only when
+  `ledger init` received both. Readers return both only when the ledger records them and omit
+  both otherwise; an older helper refuses a ledger carrying them and fails closed as for
+  `completion`.
 
 The ledger holds no file content, credential or session token. Its bound is 256 KiB
 (`LEDGER_MAX_BYTES`), checked once by `ledger init` against the worst case (every group committed,
 64-hex OIDs), so no later append can outgrow it.
 
-**Trust assumption.** `ledger init` binds the manifest, group plan, base, visibility, languages and
-completion its caller supplies. The manifest is accepted only when the helper's own reconcile of it
-against the delivery worktree and the source is exact; the visibility is the caller's assertion.
-Descriptors and digests are never caller input.
+**Trust assumption.** `ledger init` binds the manifest, group plan, base, visibility, languages,
+completion and base argument pair its caller supplies. The manifest is accepted only when the
+helper's own reconcile of it against the delivery worktree and the source is exact; the visibility
+is the caller's assertion. Descriptors and digests are never caller input.
 
 **Lifecycle.** `deliver` initializes the ledger once, after its exact reconcile and before its first
 group is staged, and appends after each verified group commit; a resume adoption appends at most one
@@ -140,7 +145,7 @@ follows the proof that its common directory is this repository's, with `core.fsm
 ### Operations
 
 ```text
-node <skill-root>/scripts/effective-flow-state.mjs ledger init <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>","manifest":<bound manifest>,"groups":[["<endpoint>",…],…],"base":{"branch":"<BASE_BRANCH>","oid":"<CREATION_OID>"},"visibility":"<standard|hidden>","language":{"git":"<de|en>","forge":"<de|en>"},"completion":"<pr|local-merge>"}'
+node <skill-root>/scripts/effective-flow-state.mjs ledger init <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>","manifest":<bound manifest>,"groups":[["<endpoint>",…],…],"base":{"branch":"<BASE_BRANCH>","oid":"<CREATION_OID>"},"visibility":"<standard|hidden>","language":{"git":"<de|en>","forge":"<de|en>"},"completion":"<pr|local-merge>","baseArgument":"<origin/BRANCH>","baseRef":"<BASE_REF>"}'
 node <skill-root>/scripts/effective-flow-state.mjs ledger append <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>","commitOid":"<COMMIT_OID>"}'
 node <skill-root>/scripts/effective-flow-state.mjs ledger reconcile <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","sessionId":"<SESSION_ID>"}'
 node <skill-root>/scripts/effective-flow-state.mjs worktree resume-check <<< '{"cwd":"<RUNTIME_STATE_ROOT>","executionRoot":"<EXECUTION_ROOT>","recordId":"<RECORD_ID>","visibility":"<standard|hidden>"}'
@@ -157,10 +162,13 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree transition <<< '{"cw
 - **`ledger init`**, by the session owning the `active` record, writes once, no-clobber, under the
   record lock. Beyond the record's proofs it refuses `creation-tip` (the branch moved),
   `base`, `source-root` and `reconcile` (with `mismatches`); a `completion` outside `pr` and
-  `local-merge` is `INVALID_INPUT`. It returns `written: true` with `bytes`, `maxBytes` and the
-  effective `completion`, or above the bound `written: false`, `reason: "size-bound"` with the
-  worst case as `bytes` and `limitBytes`, writing nothing; standard input above the bound up to
-  1 MiB gets that result too, larger is `INPUT_TOO_LARGE`. A second init is `LEDGER_EXISTS`.
+  `local-merge` is `INVALID_INPUT`, and so is `baseArgument` or `baseRef` without the other, an
+  invalid one, or a `baseRef` other than `baseArgument` and `origin/<base.branch>`; both are
+  optional and omitted without a Base branch argument. It returns `written: true` with `bytes`,
+  `maxBytes` and the effective `completion`, or above the bound `written: false`,
+  `reason: "size-bound"` with the worst case as `bytes` and `limitBytes`, writing nothing; standard
+  input above the bound up to 1 MiB gets that result too, larger is `INPUT_TOO_LARGE`. A second
+  init is `LEDGER_EXISTS`.
 - **`ledger append`** adds the next group's commit under the lock when `ledger`, `complete` (a
   group is still open), `tip` (it is the branch tip), `parent` (the previous ledger commit or
   `creationOid`), `paths` (exactly that group's endpoints) and `blobs` (each descriptor's blob and
@@ -180,12 +188,14 @@ node <skill-root>/scripts/effective-flow-state.mjs worktree transition <<< '{"cw
   `resumeProofs`, `unevaluated`, `releasable`, `releaseRoute`, `releaseProofs`, `releasePaths` and
   `releasePathCount` (for an eligible `ledger` route the bounded dirty residual paths a release
   discards and their count, otherwise `[]` and 0), `hasLedger`, `completion` (the ledger's
-  effective value, or `null` without one), `source` (`{root}` of the ledger's manifest, or `null`),
+  effective value, or `null` without one), `baseArgument` and `baseRef` (present only when
+  the ledger records them), `source` (`{root}` of the ledger's manifest, or `null`),
   `committed`, `remaining`, `next`, `recoveredTip`, `hookStaged`, `lock` and the bounded refusal
   `details`.
 - **Resume adoption** returns `resume` with `recovered`, `committed`, `next`, `remaining`,
   `remainingGroups`, `tip`, `hookStaged`, `hookStagedEntries`, `base`, `language`, `visibility`,
-  `completion`, `sourceRoot`, `sourceHeadOid`, `sourceAdvanced`, `groups` and `selection`:
+  `completion`, `baseArgument` and `baseRef` (present only when the ledger records them),
+  `sourceRoot`, `sourceHeadOid`, `sourceAdvanced`, `groups` and `selection`:
   `sourceHeadOid` is the source `HEAD` the `source` proof accepted, and `sourceAdvanced` is true
   only for an accepted `local-merge` advance; `groups`, every group with its `paths` and
   commit `oid` (`null` while open), is canonical, `committed` and `remainingGroups` are views of

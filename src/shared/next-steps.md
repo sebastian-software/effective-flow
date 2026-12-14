@@ -175,7 +175,8 @@ stays a non-emitter.
   pause never counts:
   - **T1:** a delegated `{{SKILL:iterate}}` round ended with a whole-run `ABORT` other than
     `nested-spawn-unavailable`, a refused CI-repair instruction, a second keyword-less return, or a
-    reviewer cause still open after its second repair attempt. A round ended by
+    reviewer cause still open after its second repair attempt, or a merge-gate run stopped with
+    `approval-missing`. Except under `approval-missing`, a round ended by
     `BLOCKED-USER iterate-approval`, and every successful round, never count.
   - **T2:** a delegation needed its one keyword-less recovery resume, or a completion-protocol
     retry (Retry 1 or higher) occurred.

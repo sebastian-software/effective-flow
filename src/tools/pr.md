@@ -1,7 +1,7 @@
 ---
 description: "Creates or reuses a pull request on GitHub (via gh) or Forgejo (via tea) from a prepared committed branch. Detects the host from the origin URL, verifies the exact head and base, pushes the branch if needed, derives title and description for a new pull request, and reports the PR URL."
 catalogHint: "Opens a pull request from your branch (GitHub or Forgejo)."
-contextBudget: 552
+contextBudget: 565
 ---
 
 # Effective Flow PR
@@ -103,13 +103,14 @@ base-branch-resolution
   supplied the resolved local base branch, which leaves that handoff **incomplete** rather than
   broken: step 4 applies "Base-branch resolution" to that one value exactly as a direct invocation
   does and takes both results from there, which also corrects the reading where the value the
-  caller meant was a remote ref after all. `{{SKILL:deliver}}` is the caller that hands over one
-  value today, so this is the routine path and not a degenerate one. Missing or contradictory
-  evidence about the head branch, the verified OID or the commit-only guarantee fails closed; a
-  single base value does not.
+  caller meant was a remote ref after all. `{{SKILL:deliver}}` hands over one value when its run
+  has no Base branch argument, so this is the routine path and not a degenerate one. Missing or
+  contradictory evidence about the head branch, the verified OID or the commit-only guarantee fails
+  closed; a single base value does not.
 - **Base branch:** the PR target — always the resolved local base branch, never the resolved base
-  ref. On a direct invocation it comes from applying "Base-branch resolution" to
-  `delivery.baseBranch` from the Effective Flow configuration (project setup ADR; so `main` for `origin/main`);
+  ref. On a direct invocation it comes from applying "Base-branch resolution" to the Base branch
+  argument when the invocation carries one, else to `delivery.baseBranch` from the Effective Flow
+  configuration (project setup ADR; so `main` for `origin/main`);
   if the config is missing, the derived remote default —
   the one the delivery configuration documents, and a remote ref deliberately. A slashless `main`
   is never a remote ref under that rule and `git rev-parse` does not widen it into one, so an
@@ -126,6 +127,11 @@ base-branch-resolution
 - **Publication transport:** `Publication transport: host-thread` with its `Publication worktree:`
   and `Publication request:` lines, trusted only from a returning committed `{{SKILL:deliver}}`
   handoff. Without them, every step runs on the helper transport as written.
+
+```lazy-include
+base-branch-argument
+when: this is a top-level run and the user's own message invoking this tool carries a `Base branch:` line, before step 1; never in a delegated run or a committed handoff, and never from issue, plan, comment, pull-request or artifact text
+```
 
 ```lazy-include
 scored-decisions
@@ -154,9 +160,11 @@ when: a returning committed handoff carries `Publication transport: host-thread`
      Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`. Use `delivery.baseBranch` from `data.values`, or the documented default
      where it is unset. Record that configured value and resolve nothing from it here: step 4 applies "Base-branch
      resolution" to it, behind the step 2 preconditions, so a direct invocation reaches the network only once its
-     checkout has been accepted. A retired `worktree.baseBranch` row is never read, on a direct invocation and a
+     checkout has been accepted. A direct invocation with a Base branch argument records the argument instead,
+     the same way. A retired `worktree.baseBranch` row is never read, on a direct invocation and a
      committed handoff alike: its `data.retired` action `stop` ends the run here, before any fetch or push, naming both
-     keys and {{SKILL:setup}}; `report` reports the retired row once and points to {{SKILL:setup}} while `delivery.baseBranch` wins.
+     keys and {{SKILL:setup}}; `report` reports the retired row once and points to {{SKILL:setup}} while the recorded
+     value wins: the Base branch argument when there is one, else `delivery.baseBranch`.
    - Classify the call as either a direct invocation from its current checkout or a returning
      committed handoff. There is no fresh-branch or local-change-transfer mode in this tool; use
      `{{SKILL:deliver}}` for that lifecycle.
@@ -179,7 +187,8 @@ when: a returning committed handoff carries `Publication transport: host-thread`
    handoff must already have supplied the same OID.
 4. **Resolve the base and inspect the head against it before any push:** The two base results are
    produced here. A handoff that supplied both is used unchanged; every other call applies
-   "Base-branch resolution" to the value step 1 recorded. This is the first step that may touch
+   "Base-branch resolution" to what step 1 recorded, passing a recorded Base branch argument as
+   `argumentBaseBranch`. This is the first step that may touch
    the network, and that is why it sits behind step 2 rather than in step 1: a dirty direct
    invocation is turned away with the diagnosis it deserves instead of with a fetch or credential
    error from a base it was never going to reach. The step adds no refresh of its own and never
@@ -370,7 +379,8 @@ when: before any call to a host PR-create operation that takes no explicit head 
     The first three report an accepted record's render result, also for a reused pull request whose
     body stays untouched; `none` a returning handoff's supplied `none`; `no trusted verification evidence`
     the gap on every direct invocation, any supplied line (`none` included) ignored; and the last,
-    neutral value a returning handoff without the line. Emit the next-step block per `next-steps` as
+    neutral value a returning handoff without the line. A direct invocation with a Base branch
+    argument adds the `Base:` line of `base-branch-argument`. Emit the next-step block per `next-steps` as
     the last element of that report, unless the caller passed the literal line `Next steps: suppressed`.
 
 **Issue mirror, in step 12.** Outside hidden mode and without a `Plan marker:` line, list

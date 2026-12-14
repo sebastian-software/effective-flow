@@ -36,19 +36,14 @@ export function fakeGit(root, overrides = {}) {
     if (overridden) return overridden;
     switch (key) {
       case 'toplevel':
-        return { status: 0, stdout: `${root}\n`, stderr: '' };
+        return { status: 0, stdout: toplevelAnswer(args, root), stderr: '' };
       case 'common':
       case 'gitdir':
         return { status: 0, stdout: `${join(root, '.git')}\n`, stderr: '' };
       case 'ls-files':
         return { status: 0, stdout: '', stderr: '' };
       case 'check-ignore':
-        // A batched `--stdin` probe reports every input path as ignored by echoing it back.
-        return {
-          status: 0,
-          stdout: args.includes('--stdin') ? String(call.stdin ?? '') : '',
-          stderr: '',
-        };
+        return { status: 0, stdout: ignoredEcho(args, call.stdin), stderr: '' };
       case 'worktree':
         return { status: 0, stdout: `worktree ${root}\0HEAD 0000\0branch refs/heads/main\0\0` };
       default:
@@ -56,6 +51,21 @@ export function fakeGit(root, overrides = {}) {
     }
   };
   return { runner, calls };
+}
+
+// The stdout of a `rev-parse --show-toplevel` that may ask for the common and the Git directory of
+// the main checkout in the same call: one line per question.
+export function toplevelAnswer(args, root) {
+  const directories = args.filter((arg) => arg === '--git-common-dir' || arg === '--git-dir');
+  return `${[root, ...directories.map(() => join(root, '.git'))].join('\n')}\n`;
+}
+
+// The stdout of a `check-ignore` that finds every probe ignored: a batched `--stdin` call and a
+// call with path arguments echo their probes, `-q` prints nothing.
+export function ignoredEcho(args, stdin) {
+  if (args.includes('--stdin')) return String(stdin ?? '');
+  if (args.includes('-q')) return '';
+  return `${args.slice(args.indexOf('--') + 1).join('\n')}\n`;
 }
 
 // A runner that must never be reached: these inputs fail before any git call.
