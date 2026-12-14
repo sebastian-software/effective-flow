@@ -2449,10 +2449,12 @@ Legacy reads do not authorize schema-1 or schema-2 generation or omit `standardW
 Portable tool references use the harness-neutral notation `effective-flow <tool>`. Its router
 also states the executable forms `/effective-flow` (Claude Code) and `$effective-flow` (Codex,
 and T3 Code with any provider), so both managers install the same bytes instead of selecting by
-traversal order. The router tells the model to pick the
-prefix by the client surface the user types into, identified only from context signals (never a
-shell or environment check); `invocationGuidanceForHarness` in `build-lib.mjs` owns the rule and
-its wording.
+traversal order. The portable and the native Claude router tell the model to pick the prefix for
+chat text by the client surface the user types into, identified only from context signals (never a
+shell or environment check): `/effective-flow` only for Claude Code itself with no wrapping host,
+`$effective-flow` for T3 Code, any other wrapping host and whenever the signal is unclear. Only the
+Codex router bakes its prefix in. `invocationGuidanceForHarness` in `build-lib.mjs` owns the rule
+and its wording.
 
 **Context budget.** The always-loaded core of every tool is measured and enforced during the
 build (see "Guards"), each against its own per-tool budget: the `contextBudget: <n>` line that ends
