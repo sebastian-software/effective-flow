@@ -338,12 +338,24 @@ test('path-prepare: file base, existing leaf and foreign owner', async (t) => {
   symlinkSync(machineBase(t), join(linked, basename(root), SESSION));
   expectError(await call('worktree path-prepare', input, withBase(linked)), 'WORKTREE_PATH_EXISTS');
 
+  // Root-owned nodes are trusted, so the base itself reports an owner that is neither root nor the
+  // current user; the real ownership would be trusted in a run as root.
   const foreign = machineBase(t);
+  const foreignOwned = {
+    ...fsPromises,
+    lstat: async (target, ...rest) => {
+      const info = await fsPromises.lstat(target, ...rest);
+      if (target === foreign) info.uid = process.getuid() + 1;
+      return info;
+    },
+  };
   const refused = expectError(
-    await call('worktree path-prepare', input, withBase(foreign, { uid: process.getuid() + 1 })),
+    await call('worktree path-prepare', input, withBase(foreign, { fs: foreignOwned })),
     'WORKTREE_PATH_UNTRUSTED',
   );
+  assert.equal(refused.path, foreign);
   assert.equal(refused.reason, 'foreign-owner');
+  assert.deepEqual(readdirSync(foreign), []);
 });
 
 // Invariant: with `umask 002` the segments the helper creates itself stay private (mode 0700) and
