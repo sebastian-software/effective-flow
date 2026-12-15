@@ -5978,6 +5978,17 @@ test('remote admission closure preserves helper cwd, preview, freshness, and ter
     remote,
     /Only this invocation with the acknowledged new comment may preview and apply `issue-close-not-planned`/,
   );
+  ordered(
+    remote,
+    'obtain explicit confirmation',
+    'Reread the issue and comments after confirmation',
+    '`follow-up-admission-build`',
+    'preview its exact comment payload',
+    '`follow-up-admission-claim`',
+    'Apply the previewed comment once only if `ok` and `data.claimed` are both `true`',
+    'Verify the new runner-authored comment ID',
+    'preview and apply `issue-close-not-planned`',
+  );
   assert.match(remote, /an existing reason on a retry never authorizes another close/);
 });
 

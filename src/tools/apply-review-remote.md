@@ -95,8 +95,13 @@ stable labels, IDs, action values, references, and markers are never translated.
   reason and obtain explicit confirmation before publishing the reason or closing. A non-interactive
   run reports the required decision and leaves the finding alone.
   Reread the issue and comments after confirmation. Stop on changed evidence, a terminal issue,
-  or an existing active closure receipt. Build the canonical reason with `follow-up-admission-build`;
-  include the same reason as visible comment text. Preview and apply the exact payload once.
+  or an existing active closure receipt. Build the canonical reason with `follow-up-admission-build`
+  and preview its exact comment payload with the same reason as visible text. Before publishing, call
+  `follow-up-admission-claim` with `{cwd: RUNTIME_STATE_ROOT, scope, reference, viewer, issue, comments, receipt}`.
+  Use the finding classifier's normalized context, fresh comments, and the builder's `data.receipt`.
+  Supply the fresh issue with `state: "open"` only when the tracker proves it is open.
+  Apply the previewed comment once only if `ok` and `data.claimed` are both `true`. Otherwise report
+  the refusal or failure and leave the finding untouched. The claim survives a reopen and a deleted reason.
   Verify the new runner-authored comment ID and full body hash and confirm the issue still matches
   the open snapshot except for that comment. Only this invocation with the acknowledged new
   comment may preview and apply `issue-close-not-planned` on the forge. On an external target use
