@@ -102,7 +102,7 @@ test('file and inline envelopes match, and only the named input is consumed', as
   const sibling = writeInput(root, { cwd: root, body: 'untouched' }, 2);
   for (const [operation, input] of [
     ['body-hash', { cwd: root, body: BODY }],
-    ['planning-comment-build', { cwd: root, body: BODY }],
+    ['apply-comment-build', { cwd: root, body: BODY }],
     ['issue-comment', comment(root)],
   ]) {
     const reference = writeInput(root, input);

@@ -1,7 +1,7 @@
 ---
 description: "Creates or reuses a pull request on GitHub (via gh) or Forgejo (via tea) from a prepared committed branch. Detects the host from the origin URL, verifies the exact head and base, pushes the branch if needed, derives title and description for a new pull request, and reports the PR URL."
 catalogHint: "Opens a pull request from your branch (GitHub or Forgejo)."
-contextBudget: 551
+contextBudget: 565
 ---
 
 # Effective Flow PR
@@ -118,7 +118,7 @@ base-branch-resolution
   branch deleted after its merge — would resolve no base at all.
 - **Title/description:** optionally provided; a provided title without a valid Conventional Commit type is normalized in step 9. If they are missing, derive them from the commits and the workflow/change type.
 - **Title type hint:** an optional workflow/change type from a delivery handback (e.g. `feat`, `fix`, `refactor`, `docs`) that feeds the type choice in step 9.
-- **Issue references and machine lines:** optional caller-supplied issue references with their keywords (e.g. `Closes #<issue>`), which step 9 requires in the body, and machine lines — the `effective-flow-issue-lifecycle:v1` lifecycle receipt and the marker line of the creation-only `Plan marker:` input below. Machine lines never reach the body draft; the orchestrator appends them verbatim after the step 9 body check, exempt from its ID check.
+- **Issue references and machine lines:** optional caller-supplied issue references with their keywords (e.g. `Closes #<issue>`), which step 9 requires in the body, and machine lines — the `effective-flow-issue-lifecycle:v1` lifecycle receipt, the marker line of the creation-only `Plan marker:` input below, and a handback's `Requirement deltas:` blocked or unplaced lines, copied verbatim into the description (step 12 reports them for a reused pull request). Machine lines never reach the body draft; the orchestrator appends them verbatim after the step 9 body check, exempt from its ID check.
 - **Creation-only lines,** applied only when step 8 finds no match: `Draft: requested` sets `draft: true` on `pr-create`, and step 6 aborts when the probe lacks `pullRequestDraftCreate`; `Plan marker: <marker line>` places that exact line as its own body line after the prose.
 - **Finalize plan draft:** `Finalize plan draft: <PR number>`, the verified plan pull request whose draft step 8's plan draft finish completes.
 - **Verification evidence:** an optional `Verification evidence: <record>` or `Verification evidence: none` line, trusted only from a returning committed handoff that passed step 2; a direct invocation ignores it.
@@ -382,6 +382,23 @@ when: before any call to a host PR-create operation that takes no explicit head 
     neutral value a returning handoff without the line. A direct invocation with a Base branch
     argument adds the `Base:` line of `base-branch-argument`. Emit the next-step block per `next-steps` as
     the last element of that report, unless the caller passed the literal line `Next steps: suppressed`.
+
+**Issue mirror, in step 12.** Outside hidden mode and without a `Plan marker:` line, list
+`git -C <execution root> diff --name-status -z --find-renames --diff-filter=AMR <resolved base ref>...<verified head OID> -- ':(literal)<plan.dir>/'`,
+so neither a deleted plan nor the old half of an archive move counts. Exactly one `.md` file directly in
+`<plan.dir>/` or its `archive/` is the plan this pull request delivers: an archived one only as `A`, or
+as `R` from a path directly in `<plan.dir>/`, because any other change edits a plan delivered
+earlier; an open one directly in `<plan.dir>/` only when the same range also changes something
+outside: `diff --quiet` with `-- . ':(exclude,literal)<plan.dir>/'` exits `1`. Mirror its issue once
+with the `delivery` event, that path and this pull request, created, reused or finished from a plan
+draft. This tool is the only sender of that event, also for autopilot and the plan-PR continuation;
+only `{{SKILL:apply-issues}}` sends it itself when it pushes to an existing pull request. None or
+several send nothing; several are reported.
+
+```lazy-include
+issue-state-sync
+when: step 12 found exactly one delivered plan and its header names an issue
+```
 
 ## Rules
 

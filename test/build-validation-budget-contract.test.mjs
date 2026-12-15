@@ -45,7 +45,6 @@ const diffBaseline = prose(readSource('shared', 'diff-baseline.md'));
 const modelTiers = readSource('shared', 'model-tiers.md');
 const buildTool = prose(readSource('tools', 'build.md'));
 const planTool = prose(readSource('tools', 'plan.md'));
-const planIssueTool = prose(readSource('tools', 'plan-issue.md'));
 const continuation = prose(readSource('shared', 'validation-environment-continuation.md'));
 const lifecycle = prose(readSource('shared', 'worktree-lifecycle.md'));
 
@@ -481,8 +480,9 @@ test('pre-existing and approved expected failures start no correction round', ()
 });
 
 // Invariant: a failure is expected only on an exact match of one of two line forms; a passing
-// expected failure is a note; unexposed identity means no match; the lines are defined in plan.md,
-// allowed in plan-issue.md and approved in build Phase 1, else they count as real.
+// expected failure is a note; unexposed identity means no match; the lines are defined in plan.md
+// and approved in build Phase 1, else they count as real. plan-issue writes no planning comment, so
+// it carries no such lines any more.
 test('expected failures need an exact match and Phase 1 approval', () => {
   includesAll(
     attribution,
@@ -501,13 +501,6 @@ test('expected failures need an exact match and Phase 1 approval', () => {
     /Under `## Validation plan` \(`## Validierungsplan`\), a known failure the implementing run must not repair is one exact line \(German `Erwarteter Fehlschlag:`\): `Expected failure: <test file path> › <title path>`/,
   );
   assert.ok(planTool.includes('`Expected failure: <check command> › <diagnostic>`'));
-  assert.ok(
-    planIssueTool.includes(
-      'Under `### Acceptance criteria` (`### Akzeptanzkriterien`) the comment may carry',
-    ),
-  );
-  assert.ok(planIssueTool.includes('`Expected failure: <test file path> › <title path>`'));
-  assert.ok(planIssueTool.includes('Phase 1 approves them'));
   assert.match(
     buildTool,
     /Show `Expected failure:` \/ `Erwarteter Fehlschlag:` lines carried over from an issue as their own list in the approval question and write only approved ones verbatim into `## Validation plan` \(`## Validierungsplan`\); without approval, also in a non-interactive run, they count as real failures\./,

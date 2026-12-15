@@ -19,7 +19,14 @@ import {
 } from './remote-tracker-core.mjs';
 import { inspectDecompositionKey } from './remote-tracker-decomposition-core.mjs';
 import { normalizeExternalLifecycleReference } from './remote-tracker-shared-core.mjs';
-import { createIssueIntake, resolveAuthor, trustedAuthor } from './issue-intake-core.mjs';
+import {
+  carriesCommentMarker,
+  createIssueIntake,
+  resolveAuthor,
+  runnerAuthored,
+  trustedAuthor,
+} from './issue-intake-core.mjs';
+import { carriesLabel, resolveConfiguration, roleLabelNames } from './config-resolve-core.mjs';
 import { slugify } from './dated-name-allocation.mjs';
 import { classifyPlanText, listTopLevel, readPlanFile, resolveRoots } from './plan-lint-core.mjs';
 import {
@@ -71,7 +78,6 @@ export const WRITE_ACTIONS = Object.freeze([
 export const LABELS = Object.freeze({
   epic: 'effective-flow-goal-epic',
   obsolete: 'effective-flow-goal-obsolete',
-  needsPlanning: 'effective-flow-needs-planning',
 });
 const LABEL_DEFINITIONS = Object.freeze({
   [LABELS.epic]: { color: '5319e7', description: 'Effective Flow goal epic (backlog-audit)' },
@@ -79,7 +85,11 @@ const LABEL_DEFINITIONS = Object.freeze({
     color: 'cfd3d7',
     description: 'Contradicts the current architecture (backlog-audit); stays open',
   },
-  [LABELS.needsPlanning]: { color: 'fbca04', description: 'Needs planning before implementation' },
+});
+// The readiness label takes its name from the `tracker.labels` role the inventory recorded.
+const NEEDS_PLANNING_DEFINITION = Object.freeze({
+  color: 'fbca04',
+  description: 'Needs planning before implementation',
 });
 export const DEFAULT_MAX_ITEMS = 80;
 export const DEFAULT_MAX_SNAPSHOT_KIB = 400;
@@ -87,7 +97,10 @@ export const NARROWING_OPTIONS = Object.freeze(['--label', '--issues-only', '--p
 
 export const EPIC_END_MARKER = '<!-- /effective-flow-backlog-audit -->';
 export const OBSOLETE_MARKER = '<!-- effective-flow-backlog-audit-obsolete -->';
-const PLAN_ISSUES_MARKER = '<!-- effective-flow-plan-issues -->';
+const LEGACY_PLANNING_MARKERS = [
+  '<!-- effective-flow-plan-issues -->',
+  '<!-- firmo-plan-issues -->',
+];
 const SLUG = '[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?';
 const EPIC_BEGIN_LINE = new RegExp(`^<!-- effective-flow-backlog-audit goal=(${SLUG}) -->$`);
 const EPIC_BEGIN_ANY = /^<!-- effective-flow-backlog-audit goal=/;
@@ -108,16 +121,11 @@ const EXCLUSION_LABELS = Object.freeze([
   ['follow-up-closed', ['effective-flow-follow-up-closed']],
   ['goal-obsolete', [LABELS.obsolete]],
 ]);
-const IN_FLIGHT_LABELS = Object.freeze([
-  'effective-flow-issue-in-progress',
-  'effective-flow-issue-done',
-  'firmo-issue-done',
-]);
+const DELIVERED_LABELS = Object.freeze(['effective-flow-issue-done', 'firmo-issue-done']);
 const REVIEW_FINDING_LABELS = Object.freeze([
   'effective-flow-review-finding',
   'firmo-review-finding',
 ]);
-const NEEDS_PLANNING_LABELS = Object.freeze([LABELS.needsPlanning, 'firmo-needs-planning']);
 const TARGET_KINDS = Object.freeze(['forge', 'external', 'local', 'unset']);
 const RUN_ID = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/;
 const SNAPSHOT_SEGMENTS = Object.freeze([RUNTIME_STATE_DIR, 'backlog-audit', 'snapshots']);
@@ -875,13 +883,13 @@ function splitMarkerOf(comments, runnerLogin) {
   return found;
 }
 
-// The one split-resolution rule of `backlog-audit-split.md`: a split is resolved once a planning
-// comment was created after its marker, or once the canonical planning comment's decomposition is
-// active or all `declined`, wherever that comment stands, since plan-issue edits it in place.
+// The one split-resolution rule of `backlog-audit-split.md`: a split is resolved once a
+// split record was created after its marker, or once that record's decomposition is active or all
+// `declined`, wherever the comment stands, since plan-issue edits it in place.
 function splitResolved(split, decomposition) {
-  const { planIssuesIndex, records } = decomposition;
+  const { recordIndex, records } = decomposition;
   return (
-    planIssuesIndex > split.index ||
+    recordIndex > split.index ||
     records?.active === true ||
     (records?.found === true &&
       records.records.length > 0 &&
@@ -889,19 +897,42 @@ function splitResolved(split, decomposition) {
   );
 }
 
-function decompositionOf(comments) {
-  let planIssuesIndex = -1;
+const isLegacyPlanning = (body) =>
+  LEGACY_PLANNING_MARKERS.some((marker) => body.startsWith(marker));
+
+// The split record of `runner-comment-records.md`: the runner's own newest decomposition comment
+// wins whatever else the thread holds. Only without one do the records of the newest legacy planning
+// comment count, and only from an author this run trusts. `own` and `trusted` judge one comment.
+function splitRecordComment(comments, { own, trusted }) {
+  return (
+    comments.findLast(
+      (comment) => carriesCommentMarker(comment.body, 'decomposition') && own(comment),
+    ) ??
+    comments.findLast((comment) => isLegacyPlanning(comment.body) && trusted(comment)) ??
+    null
+  );
+}
+
+function decompositionOf(comments, runnerLogin) {
+  const own = (comment) => runnerAuthored(comment.author, runnerLogin);
+  const trusted = (comment) => trustedAuthor(comment.author, runnerLogin);
+  const comment = splitRecordComment(comments, { own, trusted });
   let records = null;
-  comments.forEach((comment, index) => {
-    if (!comment.body.startsWith(PLAN_ISSUES_MARKER)) return;
-    planIssuesIndex = index;
+  if (comment !== null) {
     try {
       records = parseDecompositionRecords(comment.body);
     } catch {
       records = { found: false, active: false, records: [], malformed: true };
     }
-  });
-  return { planIssuesIndex, records };
+  }
+  return {
+    planIssues: comments.some((entry) => isLegacyPlanning(entry.body) && trusted(entry)),
+    recordIndex: comments.indexOf(comment),
+    records,
+    foreign: comments.filter(
+      (entry) => carriesCommentMarker(entry.body, 'decomposition') && !own(entry),
+    ).length,
+  };
 }
 
 function childOf(body, targetKind) {
@@ -917,7 +948,7 @@ function childOf(body, targetKind) {
 
 async function classifyIssues(
   rawIssues,
-  { session, targetKind, permissionOf, runnerLogin, epicReferences },
+  { session, targetKind, permissionOf, runnerLogin, epicReferences, trackerLabels },
 ) {
   const issues = [];
   for (const raw of rawIssues) {
@@ -950,7 +981,7 @@ async function classifyIssues(
       if (write === null) commentFlags.unknown += 1;
     }
     const split = splitMarkerOf(comments, runnerLogin);
-    const decomposition = decompositionOf(comments);
+    const decomposition = decompositionOf(comments, runnerLogin);
     const records = decomposition.records;
     const active = records?.active === true;
     const currentHash = bodyHash(raw.body);
@@ -961,11 +992,13 @@ async function classifyIssues(
         kind: 'issue',
         reference: raw.reference,
         ...(raw.number ? { number: raw.number } : {}),
-        state: hasLabel(raw.labels, IN_FLIGHT_LABELS)
-          ? 'in-flight'
-          : active
-            ? 'container'
-            : 'assessed',
+        state:
+          hasLabel(raw.labels, DELIVERED_LABELS) ||
+          carriesLabel(raw.labels, roleLabelNames(trackerLabels, 'inProgress'))
+            ? 'in-flight'
+            : active
+              ? 'container'
+              : 'assessed',
         labels: [...raw.labels],
         bodyHash: currentHash,
         authorWrite: authorWrite ?? null,
@@ -992,10 +1025,14 @@ async function classifyIssues(
               firstLine(comment.body) === OBSOLETE_MARKER &&
               trustedAuthor(comment.author, runnerLogin),
           ),
-          planIssues: decomposition.planIssuesIndex >= 0,
+          planIssues: decomposition.planIssues,
+          ...(decomposition.foreign > 0 ? { foreignDecomposition: decomposition.foreign } : {}),
         },
         flags: {
-          needsPlanning: hasLabel(raw.labels, NEEDS_PLANNING_LABELS),
+          needsPlanning: carriesLabel(raw.labels, [
+            ...roleLabelNames(trackerLabels, 'needsPlanning'),
+            'firmo-needs-planning',
+          ]),
           obsoleteLabel: raw.labels.includes(LABELS.obsolete),
         },
       },
@@ -1422,6 +1459,18 @@ function normalizeScope(value = {}) {
   return { ...(label ? { label } : {}), issuesOnly, plansOnly };
 }
 
+// The label roles as `config-resolve` states them, so a mapped name guards and is written here
+// without the caller copying it. An unusable map stops the run instead of guarding with defaults.
+async function configuredLabels(cwd, deps) {
+  const { trackerLabels } = await resolveConfiguration(
+    { cwd, tool: 'backlog-audit' },
+    { runner: deps.runner },
+  );
+  if (trackerLabels === null)
+    invalid('tracker.labels holds an invalid or duplicate label name', { key: 'tracker.labels' });
+  return trackerLabels;
+}
+
 async function inventoryBuild(input, deps) {
   exactKeys(
     input,
@@ -1442,6 +1491,7 @@ async function inventoryBuild(input, deps) {
   const checkoutRoot = nodeFs.realpathSync(cwd);
   const scope = normalizeScope(input.scope);
   const config = validateConfig(input.config);
+  const trackerLabels = await configuredLabels(cwd, deps);
   const trackerMode = permission.mode === 'tracker' && permission.proven === true;
   if (scope.issuesOnly && !trackerMode)
     fail('ISSUES_ONLY_UNAVAILABLE', '--issues-only needs tracker access, which this run lacks', {
@@ -1518,6 +1568,7 @@ async function inventoryBuild(input, deps) {
     permissionOf,
     runnerLogin: permission.login,
     epicReferences,
+    trackerLabels,
   });
   const assessedIssues = classified.filter(({ item }) => item);
   const items = [...assessedIssues.map(({ item }) => item), ...plansResult.plans];
@@ -1566,6 +1617,7 @@ async function inventoryBuild(input, deps) {
       scope,
       target,
       config,
+      trackerLabels,
       capabilities: trackerMode ? permission.capabilities : null,
       items,
       excluded,
@@ -2314,6 +2366,7 @@ async function writeSetBuild(input, deps) {
   }
 
   // --- Split hand-offs ---
+  const needsPlanningLabel = inventory.trackerLabels.needsPlanning;
   const splitDrafts = new Map();
   for (const [index, draft] of (drafts.splits ?? []).entries()) {
     exactKeys(draft, ['item', 'body'], [], `drafts.splits[${index}]`);
@@ -2328,17 +2381,17 @@ async function writeSetBuild(input, deps) {
     const hasLabelAlready = item.flags.needsPlanning;
     if (marker && marker.current) {
       if (!hasLabelAlready) {
-        labelsNeeded.add(LABELS.needsPlanning);
+        labelsNeeded.add(needsPlanningLabel);
         splitEntries.push(
           entryWithHash({
             id: `split-label:${item.id}`,
             action: 'issue-label-add',
             target: { kind: 'issue', reference: item.id },
-            payload: { labels: [LABELS.needsPlanning] },
+            payload: { labels: [needsPlanningLabel] },
             precondition: {
               open: true,
               bodyHash: item.bodyHash,
-              labelAbsent: LABELS.needsPlanning,
+              labelAbsent: needsPlanningLabel,
               markerPresent: 'split',
             },
             status: unavailable('issue-label-add') ? 'unavailable' : 'available',
@@ -2369,15 +2422,15 @@ async function writeSetBuild(input, deps) {
       ...(reason ? { reason } : {}),
     });
     splitEntries.push(comment);
-    if (!reason) labelsNeeded.add(LABELS.needsPlanning);
+    if (!reason) labelsNeeded.add(needsPlanningLabel);
     splitEntries.push(
       entryWithHash({
         id: `split-label:${item.id}`,
         action: 'issue-label-add',
         target: { kind: 'issue', reference: item.id },
-        payload: { labels: [LABELS.needsPlanning] },
+        payload: { labels: [needsPlanningLabel] },
         dependsOn: comment.id,
-        precondition: { open: true, bodyHash: item.bodyHash, labelAbsent: LABELS.needsPlanning },
+        precondition: { open: true, bodyHash: item.bodyHash, labelAbsent: needsPlanningLabel },
         status: reason ? 'unavailable' : 'available',
         ...(reason ? { reason } : {}),
       }),
@@ -2454,14 +2507,14 @@ async function writeSetBuild(input, deps) {
   }
 
   // --- Fixed order: labels, epic, splits, obsolete marks ---
-  for (const name of [LABELS.epic, LABELS.needsPlanning, LABELS.obsolete]) {
+  for (const name of [LABELS.epic, needsPlanningLabel, LABELS.obsolete]) {
     if (!labelsNeeded.has(name)) continue;
     entries.push(
       entryWithHash({
         id: `label-create:${name}`,
         action: 'label-create',
         target: { kind: 'label', name },
-        payload: { name, ...LABEL_DEFINITIONS[name] },
+        payload: { name, ...(LABEL_DEFINITIONS[name] ?? NEEDS_PLANNING_DEFINITION) },
         precondition: {},
         status: unavailable('label-create') ? 'unavailable' : 'available',
         ...(unavailable('label-create') ? { reason: unavailable('label-create') } : {}),
@@ -2514,24 +2567,31 @@ function authorTrust(permissionOf, runnerLogin) {
   return async (author) => trustedAuthor(await resolveAuthor(author, permissionOf), runnerLogin);
 }
 
-async function readTarget(session, number, trusted) {
+async function readTarget(session, number, trusted, runnerLogin) {
   const issue = (await session.call('issue-read', { number })).result;
   const listed = (await session.call('issue-comments-read', { number })).result;
   if (!Array.isArray(listed)) fail('FORGE_READ_FAILED', 'incomplete comment listing');
   const comments = [];
   for (const comment of listed) {
     const body = comment.body ?? '';
-    // Only a marker comment needs its author's permission; every other comment is never trusted.
-    const trust = isAuditMarker(firstLine(body))
-      ? await trusted({ login: comment.author?.login ?? null, write: undefined })
-      : false;
-    comments.push({ body, trusted: trust });
+    // Only a marker or legacy planning comment needs its author's permission; every other comment is
+    // never trusted.
+    const trust =
+      isAuditMarker(firstLine(body)) || isLegacyPlanning(body)
+        ? await trusted({ login: comment.author?.login ?? null, write: undefined })
+        : false;
+    comments.push({
+      body,
+      trusted: trust,
+      own: runnerAuthored(comment.author, runnerLogin),
+    });
   }
   return { issue, comments };
 }
 
 // Re-reads the target immediately before its write; any change since the gate skips the entry.
-// Split and obsolete markers count only from trusted authors (`comment.trusted`).
+// Split, obsolete and legacy planning markers count only from trusted authors (`comment.trusted`), a
+// decomposition comment only from the runner itself (`comment.own`).
 function preconditionSkip(entry, current) {
   const { issue, comments } = current;
   const pre = entry.precondition;
@@ -2553,10 +2613,11 @@ function preconditionSkip(entry, current) {
   if (pre.markerPresent === 'split' && !hasSplit) return 'marker-missing';
   if (pre.markerPresent === 'obsolete' && !hasObsolete) return 'marker-missing';
   if (pre.decompositionInactive) {
-    const planning = comments
-      .filter((comment) => comment.body.startsWith(PLAN_ISSUES_MARKER))
-      .at(-1);
-    if (planning) {
+    const planning = splitRecordComment(comments, {
+      own: (comment) => comment.own,
+      trusted: (comment) => comment.trusted,
+    });
+    if (planning !== null) {
       let active = false;
       try {
         active = parseDecompositionRecords(planning.body).active;
@@ -2669,7 +2730,7 @@ async function writeSetApply(input, deps) {
         const number = entry.target.from
           ? created.get(entry.target.from)
           : issueNumberOf(entry.target.reference);
-        const current = await readTarget(session, number, trusted);
+        const current = await readTarget(session, number, trusted, permission.login);
         const skip = preconditionSkip(entry, current);
         if (skip) {
           result.skipped.push({ id: entry.id, reason: skip });
@@ -2793,7 +2854,11 @@ function externalCurrent(value, action, runnerLogin) {
         raw: true,
       });
       const author = externalAuthor(comment.author, `${where}.author`);
-      return { body, trusted: trustedAuthor(author, runnerLogin) };
+      return {
+        body,
+        trusted: trustedAuthor(author, runnerLogin),
+        own: runnerAuthored(author, runnerLogin),
+      };
     }),
   };
 }

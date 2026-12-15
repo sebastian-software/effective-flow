@@ -755,8 +755,10 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    `undetermined`. Only a `complete` verdict, and only in an interactive run, produces an **offer**:
    one question covering every eligible issue, which on your confirmation
    sets those issues to their terminal tracker state. A decline transitions nothing, and neither
-   does a non-interactive run. A terminal forge issue loses the `effective-flow-issue-in-progress`
-   label, and a recorded native sub-item or checklist entry is
+   does a non-interactive run. An issue with a linked plan never reaches that question: the
+   [plan mirror](./remote-tracker.md#mirrored-plan-status) closes it when the merge delivered its
+   plan, also in a non-interactive run. A terminal forge issue loses the `in-progress`
+   label where Effective Flow provably set it, and a recorded native sub-item or checklist entry is
    completed only after its linked issue is observed terminal – which an issue transitioned here now
    is.
 
@@ -824,8 +826,9 @@ observation. In an interactive run the gate offers to close the issue only when 
 criterion of the issue is covered in the merged pull request's title or body, or by a recorded result in the
 `## Test results` section of an archived plan that the merged pull request carries for that issue;
 otherwise it reports `incomplete` or `undetermined` and offers nothing. A recorded result that
-contradicts a criterion makes the issue `incomplete`, whatever the title or body says. Nothing is closed automatically, and these pull
-requests never added an in-progress label, so none is removed. A pull request without any receipt
+contradicts a criterion makes the issue `incomplete`, whatever the title or body says. That offer is
+for issues without a linked plan; an issue whose plan the pull request delivered is closed by the
+[plan mirror](./remote-tracker.md#mirrored-plan-status). A pull request without any receipt
 is observed through the helper's receipt-less reference read instead: it finds the issues the pull
 request closes or references (`Closes #N`, `Refs #N`, GitHub's own links for a default-branch base,
 or an archived plan's `**Issue:**` header) when the author has write permission, and an
@@ -864,8 +867,10 @@ pushes it.
 
 It also never force-closes a linked issue and never treats PR prose as a substitute for a valid
 lifecycle receipt. A transition you confirmed after a `complete` assessment verdict, or after the
-`Tick & close` question, is not a forced close and is the one authorized path: the gate closes nothing on its own authority, nothing at all in
-a non-interactive run, and nothing for an issue whose verdict was `incomplete` or `undetermined`. A
+`Tick & close` question, is not a forced close. Apart from the
+[plan mirror](./remote-tracker.md#mirrored-plan-status), which closes an issue whose plan was
+delivered, that is the one authorized path: the gate closes nothing else on its own authority, nothing else in
+a non-interactive run, and nothing else for an issue whose verdict was `incomplete` or `undetermined`. A
 missing, malformed, duplicated, or mismatched receipt leaves the merge result unchanged and
 authorizes no tracker access. Post-merge tracker failure likewise cannot roll back a
 successful merge.
@@ -1610,10 +1615,10 @@ Two further things worth knowing about what the gate writes:
   of how it was resolved. After a confirmed merge, the report also gives each receipted issue's
   observed state and an evidence-based closure step when it remains nonterminal. It checks, in
   order, for an intentional non-closing `Refs` relationship, open sub-items or checklist entries,
-  `effective-flow-needs-planning`, a still-started external state, and finally a remaining terminal
+  `needs-planning`, a still-started external state, and finally a remaining terminal
   tracker transition. Where that check stops at the non-closing `Refs` relationship or at
-  `effective-flow-needs-planning`, the step also names the open points recorded for that issue – at
-  `effective-flow-needs-planning` because settling them is what the planning path has to do, and at
+  `needs-planning`, the step also names the open points recorded for that issue – at
+  `needs-planning` because settling them is what the planning path has to do, and at
   the non-closing `Refs` relationship because that check matches every `Refs`-linked issue and is
   otherwise the whole guidance such an issue ever gets. It does not invent unobserved work.
 - The report also names, per linked issue, the completion verdict – `complete`, `incomplete`, or
@@ -1630,8 +1635,8 @@ Two further things worth knowing about what the gate writes:
   truncated the listing, a rejected candidate's reason, or a helper error. A failed or empty lookup
   leaves only the title and body as evidence. The lookup is made once per run, only for up to three
   forge issues, never in hidden mode and never for an external issue.
-- Per assessed issue the report then names the **open points** recorded in that issue's canonical
-  planning comment – the implementation-blocking decisions
+- Per assessed issue the report then names the **open points** recorded in that issue's clarification
+  comment and in a planning comment of an earlier version – the implementation-blocking decisions
   [`/effective-flow plan-issue`](tools-understand.md) left standing in the comment rather than in the
   issue body, which is why no other read of the gate ever sees them. You get it for every issue the
   run assessed, whichever closure step that issue was given, and it keeps three results apart: the
@@ -1690,7 +1695,7 @@ canonical issue-planning record with the observed merge outcome. Unfinished deli
 actual post-merge reconciliation takes priority over a later package. Observer-only
 `/effective-flow merge-gate <PR>` re-entry is recommended only when it can address that unfinished
 reconciliation; a parent intentionally open for later packages is insufficient by itself. A stale
-planning record can instead lead to `plan` or `plan-issue` preparation through its known reference.
+planning record can instead lead to `plan` preparation through its known reference.
 A merged run also considers the review report of its associated plan: when the caller holds a
 verified association and passes it as `Associated plan:`, the gate recommends
 `/effective-flow apply <report>` if that plan's open review report still has an open finding. It

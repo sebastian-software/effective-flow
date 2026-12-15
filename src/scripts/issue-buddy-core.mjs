@@ -28,7 +28,12 @@ import * as filesystem from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
-import { executeOperation as trackerOperation } from './remote-tracker-core.mjs';
+import {
+  executeOperation as trackerOperation,
+  parseDecompositionRecords,
+} from './remote-tracker-core.mjs';
+import { carriesLabel, resolveConfiguration, roleLabelNames } from './config-resolve-core.mjs';
+import { partitionRunnerRecords, runnerRecordKind } from './issue-intake-core.mjs';
 import { ledgerRepository } from './remote-tracker-ledger-core.mjs';
 import { isWritePermission } from './remote-tracker-shared-core.mjs';
 import {
@@ -76,7 +81,7 @@ export const SKIP_REASONS = Object.freeze([
   'already-published',
   'unchanged-would-publish',
   // Another run (Issue Buddy pass, autopilot run or `plan-issue`) holds the issue's planning claim.
-  // Distinct from the lifecycle label `effective-flow-issue-in-progress` (`lifecycle-label`).
+  // Distinct from the in-progress lifecycle label (`lifecycle-label`).
   'issue-in-progress',
   // The forge refused (HTTP 403) to state the issue author's permission to this runner, as Forgejo
   // and Gitea do for a non-admin reading another user. Never trusted, but told apart from a proven
@@ -116,12 +121,10 @@ const PASS_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const REPOSITORY = /^[a-z0-9.-]+\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
 const NAME = /^[a-z][a-z0-9-]{0,47}$/;
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const LIFECYCLE = [
-  'effective-flow-issue-in-progress',
-  'effective-flow-issue-done',
-  'firmo-issue-done',
-];
-const NEEDS_PLANNING = ['effective-flow-needs-planning', 'firmo-needs-planning'];
+const LIFECYCLE = ['effective-flow-issue-done', 'firmo-issue-done', 'firmo-needs-planning'];
+// The `tracker.labels` roles that skip an issue beside them: started implementation, and the
+// readiness label, whose open questions wait for `plan-issue`, so a pass never plans around them.
+const LIFECYCLE_ROLES = ['inProgress', 'needsPlanning'];
 // Backlog-audit artifacts carry text derived from authors this pass never vetted, so they are
 // excluded by consumer: a goal epic or an obsolete mark is reported under `lifecycle-label`, and a
 // split hand-off, which belongs to `plan-issue`, under `plan-issue-comment`.
@@ -1520,6 +1523,17 @@ function validOrdering(issue) {
     fail('FORGE_READ_FAILED', 'invalid issue identity or ordering metadata');
   }
 }
+// Whether the runner's own decomposition record makes the issue a split parent. An all-`declined`
+// record set is inactive; a malformed record still belongs to `plan-issue`, so it counts.
+function splitParent(record) {
+  if (record === null) return false;
+  try {
+    const parsed = parseDecompositionRecords(record.body);
+    return !parsed.found || parsed.active === true;
+  } catch {
+    return true;
+  }
+}
 // Coverage rule for `open-pull-request`: see the collection section of tools/issue-buddy.md.
 function prReference(pr, issue, repository, headRef) {
   if (pr.head === headRef) return true;
@@ -1646,8 +1660,25 @@ async function openPulls(context, repository) {
   }
   return pulls;
 }
+// The label names of the skipping roles as `config-resolve` states them, so a mapped name guards
+// without the caller passing it. An unusable map stops the pass instead of guarding with defaults.
+async function lifecycleRoleLabels(context) {
+  let labels;
+  try {
+    ({ trackerLabels: labels } = await resolveConfiguration(
+      { cwd: context.root, tool: 'issue-buddy' },
+      { runner: context.runner },
+    ));
+  } catch {
+    fail('CONFIGURATION_INVALID', 'the project configuration could not be resolved');
+  }
+  if (labels === null)
+    fail('CONFIGURATION_INVALID', 'tracker.labels holds an invalid or duplicate label name');
+  return LIFECYCLE_ROLES.flatMap((role) => roleLabelNames(labels, role));
+}
 async function currentReads(context, input, repository) {
   const branch = baseBranch(input.baseBranch);
+  const roleLabels = await lifecycleRoleLabels(context);
   await git(
     context,
     [
@@ -1698,6 +1729,12 @@ async function currentReads(context, input, repository) {
     }
     return permissions.get(name);
   }
+  // The authenticated runner login, read once and only for a thread that carries a marked record.
+  let viewer;
+  async function runnerLogin() {
+    viewer ??= remote(context, 'viewer-read', {}, repository);
+    return requiredLogin((await viewer)?.login);
+  }
   const candidates = [];
   const numbers = new Set();
   for (const issue of issues) {
@@ -1722,9 +1759,18 @@ async function currentReads(context, input, repository) {
     // Comments whose author's permission the forge refused to state are dropped like every
     // untrusted comment, but counted, so the pass report can say that trusted text may be missing.
     let unreadableCommentCount = 0;
-    for (const comment of array(
+    const thread = array(
       await remote(context, 'issue-comments-read', { number: issue.number }, repository),
-    )) {
+    );
+    // Runner-written status and decomposition comments, and every foreign comment carrying a record
+    // marker, never enter trusted text or the fingerprint (`shared/runner-comment-records.md`).
+    const { records, planning, foreign } = partitionRunnerRecords(
+      thread,
+      thread.some((comment) => runnerRecordKind(comment.body) !== null)
+        ? await runnerLogin()
+        : null,
+    );
+    for (const comment of planning) {
       const commentTrust = await trust(comment.author);
       if (commentTrust === 'unreadable') unreadableCommentCount += 1;
       if (commentTrust !== 'writer') continue;
@@ -1757,8 +1803,12 @@ async function currentReads(context, input, repository) {
       headRef,
       text: value,
       unreadableCommentCount,
+      foreignRecords: foreign.map(({ kind, comment }) => ({
+        kind,
+        id: positive(comment.id),
+        author: login(comment.author?.login),
+      })),
       updatedAt: issue.updatedAt,
-      priority: issue.labels.some((label) => NEEDS_PLANNING.includes(label)),
       history: [],
     };
     const matching = pulls.filter(
@@ -1766,6 +1816,7 @@ async function currentReads(context, input, repository) {
     );
     if (
       securityNotice ||
+      carriesLabel(issue.labels, roleLabels) ||
       issue.labels.some(
         (label) =>
           LIFECYCLE.includes(label) ||
@@ -1775,11 +1826,11 @@ async function currentReads(context, input, repository) {
     )
       candidate.skip = 'lifecycle-label';
     else if (
-      comments.some(
-        (comment) =>
-          comment.body.startsWith('<!-- effective-flow-plan-issues -->') ||
-          comment.body.startsWith(BACKLOG_AUDIT_SPLIT_MARKER),
-      )
+      // The own split record wins; a legacy planning comment counts only where there is none.
+      (records.decomposition === null
+        ? comments.some((comment) => comment.body.startsWith('<!-- effective-flow-plan-issues -->'))
+        : splitParent(records.decomposition)) ||
+      comments.some((comment) => comment.body.startsWith(BACKLOG_AUDIT_SPLIT_MARKER))
     )
       candidate.skip = 'plan-issue-comment';
     else if (matching.length) {
@@ -2083,12 +2134,7 @@ async function claimCandidates(context, input, state, reads) {
     } else if (cachedSkip) reasons.set(candidate.issue, cachedSkip);
     else if (!excluded.has(candidate.issue)) pool.push(candidate);
   }
-  pool.sort(
-    (a, b) =>
-      Number(b.priority) - Number(a.priority) ||
-      a.updatedAt.localeCompare(b.updatedAt) ||
-      a.issue - b.issue,
-  );
+  pool.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.issue - b.issue);
   const selected = [];
   const settled = [];
   let unclaimed = 0;
@@ -2189,6 +2235,7 @@ async function finalizeCollection(context, input, state, reads, claimed, dropped
       headRef: candidate.headRef,
       trustedTextPath,
       unreadableCommentCount: candidate.unreadableCommentCount,
+      ...(candidate.foreignRecords.length ? { foreignRecords: candidate.foreignRecords } : {}),
     });
   }
   const skipped = reads.candidates

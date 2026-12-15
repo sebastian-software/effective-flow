@@ -29,6 +29,21 @@ recorded outcome and reported guidance, never in a stop.
    outcome, not a reason to roll back or hide the merge. Without a receipt, the fallback result of
    the loaded `merge-gate-issue-references` supplies the items, all forge items, each with its
    `source`; every bound below counts per observed issue, whichever supplied it.
+
+   **Mirror the merge.** Before the wait, mirror every item of the declared target once with the
+   `merged` event and this pull request's base branch, also in observer-only, relayed and
+   **non-interactive** runs: `issue-state-sync` closes an issue whose plan this merge delivered, and
+   that close is the one exception to "non-interactive transitions nothing". An item whose result
+   lists at least one plan in `plans` (an empty list is a planless issue, which stays on its normal
+   post-merge flow), carries `planLinked: true` or is `blocked` belongs to the mirror: steps 2 to 7 still
+   observe it, but it enters neither `Tick & close` nor `Issue done`, whatever its verdict, and step 5
+   leaves its labels alone. Every other item goes on as below.
+
+```lazy-include
+issue-state-sync
+when: step 1 resolved the receipt's or the fallback's items, and before step 2 waits
+```
+
 2. Give auto-close automation the fixed 30-second grace period from "Post-merge observation" in the
    loaded `issue-post-merge-observation` fragment. For a forge issue make exactly one call
    `node <skill-root>/scripts/remote-tracker.mjs issue-state-wait <<< '{"cwd":"<RUNTIME_STATE_ROOT>","issue":<issue number>}'`,
@@ -150,15 +165,15 @@ recorded outcome and reported guidance, never in a stop.
      recorded as covered, with the locator of its covering evidence: a statement in the merged pull
      request's title or body, or a recorded result in a test-results section that the helper
      admitted for this issue; no open native sub-issue; no unchecked entry in the issue's **own** task list;
-     and no `effective-flow-needs-planning` classification — on the forge including its legacy
+     and no `needsPlanning` role classification in its resolved or its old spelling — on the forge including its legacy
      `firmo-needs-planning` spelling, which the label convention treats as permanently equivalent on
      every read. This gate does not load that convention, so the equivalence is stated here: an issue
      classified under the old prefix still carries the planning blocker, and a verdict that reads
-     only the new spelling would call it `complete` and close it with its planning unfinished. That
+     only one spelling would call it `complete` and close it with its planning unfinished. That
      legacy prefix is forge history and is neither queried nor written on an external target, whose
-     classification primitive has never held one. `effective-flow-issue-in-progress`, the only other
-     Effective Flow label this phase reads or writes, is newer than that prefix and has no legacy
-     spelling at all, so step 5's removal needs no second variant.
+     classification primitive has never held one. The `inProgress` role label, the only other
+     Effective Flow label this phase reads or writes, has no `firmo-` spelling, so step 5 knows
+     only its resolved and its old name.
    - `incomplete` — at least one of those is observably unmet. Name which. A recorded result in an
      admitted test-results section that contradicts a criterion makes that criterion observably
      unmet, whatever the title or body says.
@@ -211,25 +226,26 @@ recorded outcome and reported guidance, never in a stop.
    and on a `tea`-backed forge "tick offer unavailable on this forge".
 
    **Observe the issue's recorded open points as well — for the report, and for nothing else.** The
-   richest record of what is still open in an issue is not its body but the canonical planning
-   comment `{{SKILL:plan-issue}}` writes, which keeps its open points — the implementation-blocking
-   decisions the planning left standing — in a comment no body read ever reaches. So for every issue
+   richest record of what is still open in an issue is not its body but its canonical comments, which
+   no body read ever reaches: the clarification record and the legacy planning comment. So for every issue
    this step assesses, read that issue's comments once, splitting the two targets the way every
    other read of this step does: a forge issue uses the `issue-comments-read` helper operation, an
    external issue uses the resolved connection's own "read comments" capability, and neither
-   target's operations are ever invoked against the other. Select the newest comment beginning with
-   `<!-- effective-flow-plan-issues -->` or its one-generation legacy spelling
-   `<!-- firmo-plan-issues -->`, exactly as `{{SKILL:plan-issue}}` selects it; every other comment
-   is ignored, so arbitrary maintainer prose never becomes an observation. Retain the complete fresh
+   target's operations are ever invoked against the other. Select the runner's own clarification
+   record (`<!-- effective-flow-clarification -->`, author login equal to `viewer-read`, or to the
+   external connection's account) and the newest legacy planning comment, as the loaded
+   "Post-merge observation" defines both; without that login there is no clarification record. Every
+   other comment is ignored, so arbitrary maintainer prose never becomes an observation. Retain the complete fresh
    issue/comment results and canonical comment identity as ordinary source context for Phase 6's
    read-only `next-steps` selection, including other comments for newer maintainer clarification;
    reuse this read without changing the one-comment-read bound. That selection does not consume
    the quoted open-points observation and changes no verdict, offer or write of this phase.
    The open points are the
-   top-level list items of that comment's section under the closed heading set the loaded
-   "Post-merge observation" defines — `Open points` and `Offene Punkte`, matched case-insensitively
-   at any heading level — and the section's stated empty state (`- No open points.` /
-   `- Keine offenen Punkte.`) is an observation of _no_ open points, never of an unobserved one. A
+   top-level list items of their sections under the closed heading set the loaded
+   "Post-merge observation" defines — `Open questions` and `Offene Fragen` in the clarification
+   record, `Open points` and `Offene Punkte` in the legacy comment, matched case-insensitively at any
+   heading level — and a section's stated empty state (`- No open questions.` /
+   `- Keine offenen Fragen.`, `- No open points.` / `- Keine offenen Punkte.`) is an observation of _no_ open points, never of an unobserved one. A
    canonical comment that carries **no such heading at all** records none too, and for its own
    reason: `{{SKILL:plan-issue}}` keeps an older comment written before those sections existed
    readable and adds them on the next baseline update, so this is a comment predating the section
@@ -245,7 +261,7 @@ recorded outcome and reported guidance, never in a stop.
    the verdict; nothing here decides anything, so nothing here fails closed. The recorded open
    points are **report-only**: they do not enter the completion verdict, they do not block a
    `complete` verdict, they never reach step 4's terminal-transition offer, and they authorize no
-   write of any kind. `effective-flow-needs-planning` stays the planning blocker by contract,
+   write of any kind. The `needsPlanning` role classification stays the planning blocker by contract,
    because it is the durable classification the tracker holds while a comment section is not, and
    nothing keeps that section in step with the label once somebody edits the comment. Phase 6
    reports the observation once per assessed issue, independent of which closure-guidance rule
@@ -278,7 +294,8 @@ merge-gate-issue-tick-offer
 when: step 3 has recorded at least one linked issue `tick-eligible`, before step 4 lists or poses anything
 ```
 
-4. **Offer the terminal transition, then perform it.** Where step 3 recorded an issue
+4. **Offer the terminal transition, then perform it.** This step never covers an issue step 1's mirror
+   owns. Where step 3 recorded an issue
    `tick-eligible`, the loaded `merge-gate-issue-tick-offer` fragment's `Tick & close` question and
    loop run first, before this step lists or poses `Issue done`. An issue is eligible when it carries a
    `complete` verdict **and** a proven transition path: on the forge a probed `issueClose`; on an
@@ -306,7 +323,7 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    and the Phase-6 summary names each issue so that stays a two-minute job.
 
    One confirmation authorizes **three classes of write**, and the option text says so: the
-   transition itself, the `effective-flow-issue-in-progress` removal step 5 then performs, and the
+   transition itself, the in-progress label removal step 5 then performs, and the
    container completion of step 6 — which on an external `native` container is a completion write and
    on a `checklist` container a hash-guarded body patch.
 
@@ -317,7 +334,7 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    still being processed — and the `complete` verdict rests on the issue's body, its classifications,
    its direct children and the pull-request text just as much as on its state. A state-only recheck
    would let this run close an issue whose own task-list entry was unticked in the meantime, which
-   acquired the `effective-flow-needs-planning` classification, or under which a native sub-issue was
+   acquired the `needsPlanning` role classification, or under which a native sub-issue was
    just opened — and step 5 would then strip its in-progress label and step 6 tick its container
    entry, with the newly raised work signalled nowhere. So, immediately before **each** issue's
    mutation, re-read that issue's whole basis — **the pull-request text included, per issue rather
@@ -355,7 +372,7 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    fixed literals carrying no configuration key: at most one `pr-read`, one issue read and one
    sub-issue read per confirmed issue. Step 3's comment read has **no** counterpart here and this
    budget does not grow by one to match it: this revalidation re-derives the **verdict**, the
-   verdict never depended on the canonical planning comment, and re-reading a comment nothing here
+   verdict never depended on the canonical comments, and re-reading a comment nothing here
    consults would buy no fresher evidence for anything this step decides. The two budgets stay the
    separate literals they are.
 
@@ -367,7 +384,7 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    re-read below does — and it replaces it with the **split** outcome step 2 defines, never with a
    bare "terminal". Steps 5, 6 and 7 fire on the recorded outcome and never on how it became
    terminal, so leaving step 2's `open` or `timed out` outcome standing here would keep the
-   `effective-flow-issue-in-progress` label on a closed issue, leave its container entry open, and
+   in-progress label on a closed issue, leave its container entry open, and
    send step 7 deriving closure guidance for work that is already done — the same stale cleanup this
    phase exists to prevent, reached through the one branch that observes the terminal state without
    having caused it. Recording the **split** is what keeps that repair from overshooting into the
@@ -378,7 +395,7 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    resolves is `terminal (reconciliation unavailable)` for the same reason one step further out:
    the promotion is real, what it means is not readable, and steps 5 and 6 write nothing on an
    unreadable record. Where the fresh verdict is **no longer `complete`**, transition nothing for that issue,
-   name the dimension that changed, keep its `effective-flow-issue-in-progress` label and its
+   name the dimension that changed, keep its in-progress label and its
    container entry open, and continue with the remaining confirmed issues. Where a revalidation read
    **fails or cannot be performed**, treat it exactly as a verdict that is no longer `complete`: an
    unverifiable basis is not a verified one, which mirrors step 3's own rule that a target unable to
@@ -422,12 +439,15 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    connection blocker. A failed issue keeps its in-progress label and its container entry, nothing is
    retried blindly, and no fallback write goes to a different target.
 
-5. For every forge issue freshly observed **terminal (done)**, remove
-   `effective-flow-issue-in-progress` idempotently, and only when the issue's most recent fresh read
+5. For every forge issue freshly observed **terminal (done)** that step 1 did not leave to the mirror,
+   remove its in-progress label idempotently, and only when the issue's most recent fresh read
    lists it: step 4's last re-read when step 4 read the issue again, otherwise step 2's
    `issue-state-wait` result, which carries `labels`. When that read does not list the label, skip
-   the removal without a failure: a receipt-only producer never added it. That label is newer than
-   the legacy `firmo-` prefix and has no legacy spelling, so there is no second variant to remove here. Keep the marker
+   the removal without a failure: a receipt-only producer never added it. A listed label goes only
+   with the proof "Post-merge observation" requires: the role's old spelling, or the runner's own
+   PR-link comment naming the role label as added, read through step 3's one comment read or, where
+   step 3 made none, one `issue-comments-read`. Without it, or when that read fails, keep the label
+   and report it. Keep the marker
    for every other outcome, `terminal (cancelled)` included: the marker states that an Effective Flow
    run is implementing this issue, and a withdrawal this run neither caused nor assessed is exactly
    the state an operator should still be able to see. A `not an issue (pull request)` item gets no
@@ -456,7 +476,7 @@ when: step 3 has recorded at least one linked issue `tick-eligible`, before step
    gets none, derive the exact closure guidance in the contract's
    evidence order:
    non-closing `refs`, observed open sub-items/checklist entries, a needs-planning classification in
-   either spelling on the forge, still-started external state, or otherwise only the terminal tracker
+   any readable spelling, still-started external state, or otherwise only the terminal tracker
    transition, counting every fallback item as `refs`. Where that derivation stops at the non-closing `refs` rule or at the needs-planning
    one, name that issue's recorded open points from step 3 with it, as the contract's rules 1 and 3
    state. That naming is guidance text and is not what reports them: Phase 6 reports the open points
@@ -482,7 +502,7 @@ header: Issue done
 question: The linked issues listed above are fully implemented by this merged pull request. May this run set them to their terminal tracker state?
 options:
   - label: Set to done
-    description: Transition every issue listed above to its terminal state, remove the effective-flow-issue-in-progress label from each forge issue, and complete each recorded container entry; read each criterion and its covering statement at the issue and pull-request URLs first, because this question quotes no criterion and no pull-request text
+    description: Transition every issue listed above to its terminal state, remove the in-progress label from each forge issue where Effective Flow set it, and complete each recorded container entry; read each criterion and its covering statement at the issue and pull-request URLs first, because this question quotes no criterion and no pull-request text
   - label: Leave open
     description: Transition nothing; every listed issue keeps its state, its in-progress label and its container entry, and the summary carries the recommended transition
 ```
@@ -505,6 +525,8 @@ summary, directly after the lifecycle receipt result, for the linked issues this
   the forge in-progress label was removed, and the optional container result — checklist or
   external-native completion, or for forge-native containment the freshly observed remaining
   child count and references;
+- **per mirrored issue, the plan-state result** of step 1: closed, left open with its note, or the
+  outcome and `reports` `issue-state-sync` names for the report;
 - **every issue whose terminal transition succeeded while its container completion then failed** –
   the transition capability and the container-completion capability are proven separately, so
   this is reachable. The issue stays terminal and is **never reverted**, its container entry stays
@@ -546,7 +568,7 @@ summary, directly after the lifecycle receipt result, for the linked issues this
   reason, or the helper error. It quotes no section text, and it lets an operator see why a
   criterion stayed `undetermined`;
 - **per linked issue, the open points** Phase 5.5 step 3 observed in that issue's canonical
-  planning comment, for **every** issue that step assessed and independent of which
+  comments, for **every** issue that step assessed and independent of which
   closure-guidance rule step 7 stopped at. That independence is the point: the guidance is
   stop-at-first-match and its first rule matches every `refs`-linked issue, so an item conditioned
   on the matched rule would never be reached for exactly the issues this observation exists for.

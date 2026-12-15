@@ -59,6 +59,26 @@ stopped attempt never authorizes `run-init` or Issue Buddy; only a fresh invocat
 preflight.
 <!-- spawn-site:autopilot-issue-source/issue-classification -->
 
+### Issue plan gate at the start
+
+```lazy-include
+issue-plan-gate
+when: the classification leaf returned `plain-issue`
+```
+
+After a `plain-issue` result and before `run-init`, run the gate for this one issue and map its
+result:
+
+- `route: true` with `location: target`: continue. Issue Buddy still decides first whether the issue
+  itself is eligible; then "Plan on the base" applies.
+- `no-linked-plan`: continue. This run plans and publishes the issue, implements nothing and ends
+  under "Awaiting approval".
+- Every other result stops before `run-init`, plans and implements nothing, and names the reason
+  with its recommendation. A linked plan with `location: pull-request` stops in every state, because
+  only `{{SKILL:autopilot}} --plan-pr <plan.pullRequest>` continues it: name that command, and while
+  the plan is not approved the gate's recommendation for a plan in its pull request before it. With
+  `retarget`, `retry` or `resolve` name that recommendation alone: the command would stop as well.
+
 ### Planning claim
 
 `run-init` takes the issue's planning claim before it creates the ledger, and the run holds it until
@@ -158,7 +178,9 @@ step 7; each step is a stop before `run-init` that names its cause, a usage erro
    `{cwd, state: "open", planMarker: true}`; only without an item numbered `<N>` repeat it with
    `state: "all"`. Without such an item there either, the usage error is "no plan marker". The item
    must be `sameRepository: true` (foreign), open (closed or merged) and `draft: true` (not a
-   draft), and its `base` must be the resolved local base branch.
+   draft), and its `base` must be the resolved local base branch. Resolve that branch under
+   "Base-branch resolution" with the Base branch header of the plan at the head step 3 fetches, the
+   gate's `plan.base`; the comparison waits for that read.
 3. **Head.** Validate and fetch `<head-branch>` and the base as `plan-pr-continuation` check 5
    does, and read the fetched head OID. An entry of its merge-base diff naming another Markdown file
    directly under `<plan.dir>/` is the usage error "more than one plan".
@@ -246,24 +268,21 @@ reported with its path.
 
 ### Plan on the base
 
-Issue Buddy skipped the issue because its plan is already on the base. Resolve the base as Issue
-Buddy does (the configured `delivery.baseBranch`, else `origin/HEAD`, else `origin/main`), fetch it
-with `git -C <RUNTIME_STATE_ROOT> fetch origin 'refs/heads/<base>:refs/remotes/origin/<base>'` and
-create this run's own worktree at the fetched base OID: purpose `issue-planning`, branch
+Issue Buddy skipped the issue because its plan is already on the base. Run the issue plan gate
+again, which fetches the base. Only `route: true` with `location: target` continues; any other
+result stops with its reason and no pull request. Create this run's own worktree at `plan.commit`:
+purpose `issue-planning`, branch
 `issue-planning/<run-id>`, path from the `worktree path-resolve` and `worktree path-prepare` of
 "Worktree execution" step 2 with `sessionId` `<run-id>` (`<base>/<repo>/<run-id>-issue-planning`)
 and `worktree-conflict-stop` between them,
 with its receipt and
-`worktree record-init` (workflow `autopilot`). Find the open plans directly under `<plan.dir>/` of
-that worktree whose header carries exactly one `**Issue:** #<N>` line and a canonical open status.
-Exactly one match first takes the plan's implementation claim with the literal
-`autopilot.mjs implementation-claim-acquire` call `{cwd, runId, planPath: "<repository-relative plan path>"}`;
-`acquired: false` is the recorded `implementation-claimed` gate stop and names `holder`. Then it
-continues on the plan-source path with that file's absolute path in the worktree (review check,
+`worktree record-init` (workflow `autopilot`). Then take the plan's implementation claim with the
+literal `autopilot.mjs implementation-claim-acquire` call `{cwd, runId, planPath: "<plan.path>"}`;
+`acquired: false` is the recorded `implementation-claimed` gate stop and names `holder`. Then
+continue on the plan-source path with that file's absolute path in the worktree (review check,
 entry gate, extraction, implementation), keeping the issue source in the ledger and `Refs #<N>`
-as reference. Without a receipt on this machine its entry gate stops `absent`, and no plan-only
-draft pull request is published. No match, several matches, or a match only under `<plan.dir>/archive/` stops with no
-pull request. On this path a blocker follows the plan-source handling of `autopilot-blockers`. With
+as reference. The implementing workflow resolves its delivery base with the plan's Base branch header,
+so it branches from and targets the gate's `plan.base`. No plan-only draft pull request is published. On this path a blocker follows the plan-source handling of `autopilot-blockers`. With
 the issue source recorded, it skips `plan-reviewed` and `delivery-record` (`autopilot` Phases 3 and
 4). At run end withdraw the worktree with one `worktree remove` call, which deletes its unadvanced
 branch.

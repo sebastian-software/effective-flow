@@ -294,7 +294,8 @@ archival outcome, such as a collision or a failed probe, omits that line, becaus
 archival never aborts the handback: the pull request stays a draft, and the report names the
 archival outcome. `{{SKILL:pr}}` then reuses that pull request and finishes it before the
 handback's PR review publication. When the finish fails, the pull request stays a draft, and the
-recovery is a direct `{{SKILL:pr}}` run on that branch. That run carries no receipt, so the pull
+recovery is a direct `{{SKILL:pr}}` run on that branch. From here that plan pull request is the
+delivery pull request, and that `{{SKILL:pr}}` run mirrors it to the plan's issue. That run carries no receipt, so the pull
 request stays legacy and its issue is closed by hand.
 
 **Lifecycle receipt.** Whenever it adds `Finalize plan draft:` and the delegation carries no

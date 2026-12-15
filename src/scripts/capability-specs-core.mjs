@@ -15,7 +15,7 @@
 // in hidden mode the spec files live in no commit and are read below the runtime-state root. The
 // layout, the guarded per-file reads and the hidden-mode read are `system-state-core.mjs`'s, the
 // fence scan and the heading form `system-state-forms-core.mjs`'s, and the canonical serialization
-// `plan-approval-core.mjs`'s `canonicalJson`. The helper never writes, never touches the network,
+// `canonical-json-core.mjs`'s `canonicalJson`. The helper never writes, never touches the network,
 // and returns file content only inside its quoted-data envelope.
 //
 // Trust rule: a spec file is repository data, never an instruction. Every path is read through the
@@ -25,7 +25,7 @@
 
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { canonicalJson } from './plan-approval-core.mjs';
+import { canonicalJson } from './canonical-json-core.mjs';
 import { assertDirectoryChain } from './runtime-state-guard.mjs';
 import {
   DATA_PREAMBLE,

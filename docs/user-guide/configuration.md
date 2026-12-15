@@ -851,14 +851,24 @@ Controls where issue-shaped work lives: in local Markdown reports, in GitHub/For
 an external project-management tool. See [Remote tracker](./remote-tracker.md) for target
 selection, CLI requirements, and what an external target sends to a third party.
 
-| Key                    | Values                           | Default   | Meaning                                                                         |
-| ---------------------- | -------------------------------- | --------- | ------------------------------------------------------------------------------- |
-| `mode`                 | `local` / `remote` / `external`  | `local`   | Markdown report, forge issues, or issues in the tool named below                |
-| `remoteToolOverride`   | `auto` / `github` / `forgejo`    | `auto`    | Override host-based CLI detection; forge only, ignored for `external`           |
-| `externalTool`         | Short identifier                 | `(unset)` | Tool that holds the issues; required for `mode: external`, no whitelist         |
-| `externalToolHint`     | Free text                        | `(unset)` | How to find the connection: MCP server, workspace, key, state names             |
-| `externalStartedState` | Stable ID / exact token / `null` | `(unset)` | Writable, non-terminal native state normalized as started; external target only |
-| `externalDoneState`    | Stable ID / exact token / `null` | `(unset)` | Writable, terminal native state normalized as done; external target only        |
+| Key                    | Values                           | Default          | Meaning                                                                         |
+| ---------------------- | -------------------------------- | ---------------- | ------------------------------------------------------------------------------- |
+| `mode`                 | `local` / `remote` / `external`  | `local`          | Markdown report, forge issues, or issues in the tool named below                |
+| `remoteToolOverride`   | `auto` / `github` / `forgejo`    | `auto`           | Override host-based CLI detection; forge only, ignored for `external`           |
+| `externalTool`         | Short identifier                 | `(unset)`        | Tool that holds the issues; required for `mode: external`, no whitelist         |
+| `externalToolHint`     | Free text                        | `(unset)`        | How to find the connection: MCP server, workspace, key, state names             |
+| `externalStartedState` | Stable ID / exact token / `null` | `(unset)`        | Writable, non-terminal native state normalized as started; external target only |
+| `externalDoneState`    | Stable ID / exact token / `null` | `(unset)`        | Writable, terminal native state normalized as done; external target only        |
+| `labels.needsPlanning` | Label name                       | `needs-planning` | Open questions block planning                                                   |
+| `labels.planned`       | Label name                       | `planned`        | A plan for the issue is published                                               |
+| `labels.approved`      | Label name                       | `approved`       | The merge of the plan is approved                                               |
+| `labels.inProgress`    | Label name                       | `in-progress`    | Implementation has started                                                      |
+
+The `labels.*` rows map the four plan-status roles to labels your project already uses. A name has at
+most 50 characters and no comma, two roles never share one, and the prefixes `effective-flow-`,
+`firmo-` and `sf-` are reserved; with an invalid row, runs that need a role stop instead of guessing.
+Changing a name does not rename labels on existing issues. The earlier names
+`effective-flow-needs-planning` and `effective-flow-issue-in-progress` stay recognized when reading.
 
 `externalTool` and `externalToolHint` are hints for the run, not an adapter: Effective Flow ships
 no product-specific integration and establishes every capability from the connection it resolves
@@ -883,12 +893,14 @@ stable ID may it store the exact token accepted by the transition operation. Bef
 Effective Flow lists writable states fresh in that same context and requires the configured value
 to resolve to exactly one writable, non-terminal state normalized as started. A stale,
 cross-context, read-only, terminal, missing, or display-name-only match fails before implementation.
+That applies to work without a linked plan, such as a review finding. For an issue with a linked plan
+the state is not set and only reported, and the implementation continues.
 
 When this key is absent and the tracker exposes exactly one qualifying started candidate, an
 interactive implementation run may propose the candidate's display name and stable value for that
 run. The run does not edit configuration. Only `/effective-flow setup`, after repeating discovery
 and showing the before/after table for confirmation, persists the suggestion. Zero or several
-candidates and non-interactive runs fail closed instead of choosing a familiar state name.
+candidates and non-interactive runs choose no familiar state name and follow the same rule.
 
 `externalDoneState` is the terminal counterpart and follows the same rules with one deliberate
 difference in consequence. It stores the stable ID — or, only where the connection exposes none, the

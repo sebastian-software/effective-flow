@@ -200,6 +200,7 @@
             "base": "develop",
             "draft": false,
             "mergedAt": "2026-09-08T11:20:00.000Z",
+            "mergeCommit": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
             "headRepository": "example/flow",
             "sameRepository": true,
             "bodySha256": "954c159cf1f0ae0f2880fd19edd92bc9fec254962275e56ba425bc0290d72eca",

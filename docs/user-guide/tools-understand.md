@@ -7,7 +7,8 @@ approved native sub-issues, or `backlog-audit`'s goal epic); none changes source
 configuration. The one write
 beyond those surfaces is `plan`'s optional
 [publication as a draft pull request](#publishing-the-plan-as-a-draft-pull-request), which commits
-the plan file alone onto a new branch from a temporary worktree and never touches your checkout.
+the plan file alone onto a new branch from a temporary worktree and never touches your checkout. A
+published plan's status is then [mirrored on its issue](./remote-tracker.md#mirrored-plan-status).
 
 `<plan.dir>` is the `plan.dir` value and `<concept.dir>` the `concept.dir` value from the
 Effective Flow project-setup ADR (defaults `docs/plan` and `docs/concept`; see
@@ -113,13 +114,16 @@ credible risk gets one bounded evidence/containment check and otherwise stops.
 
 ## `/effective-flow plan`
 
-**Purpose:** Acts as the planning gateway. For a single forge issue reference outside hidden mode,
-it asks `Plan on the issue`, `Local plan file` or `Abort`; the first hands off to
-`/effective-flow plan-issue`. Multiple or external-tracker references are handed to `plan-issue`
-unchanged. In hidden mode, one forge issue reference writes a local plan directly from the issue,
-read-only, under the hidden plan directory. Every other input creates an implementable, validated
-implementation plan in `<plan.dir>/`, without generating code or changing existing implementation
-files. The local path clarifies open questions interactively with the user until a solid basis
+**Purpose:** Creates an implementable, validated implementation plan in `<plan.dir>/`, without
+generating code or changing existing implementation files. Plans live only in files: a single issue
+reference is always planned as one local plan file with `**Issue:** #<N>` in its header, and an
+existing open plan for that issue, in the working tree, on the base branch or in an open plan pull
+request, is reused instead of creating a second one. A single reference of a
+configured external tracker is read once, read-only, and planned the same way, with
+`**External issue:** <id>` in the header instead. Several issue
+references in one call stop with the reason `several-issue-references`; plan each issue in its own
+call. In hidden mode, one forge issue reference writes the local plan read-only under the hidden
+plan directory. The local path clarifies open questions interactively with the user until a solid basis
 exists, and recommends the appropriate implementation workflow (feature, bugfix, refactoring, or
 documentation).
 
@@ -134,8 +138,8 @@ acceptance criteria, or architecture decisions are not yet settled.
 /effective-flow plan https://github.com/acme/product/issues/123
 ```
 
-The first call starts local planning. The other two calls ask the question above, or in hidden mode
-write the local plan without asking; `plan` itself never changes tracker state or labels. Natural-language
+The first call starts local planning. The other two plan issue #123 as a local file without
+asking where to plan; `plan` itself never changes tracker state or labels. Natural-language
 requirements remain local planning input. A bare four-digit value such as `1234` retains precedence as a legacy
 plan reference; use `#1234` or an issue URL for a four-digit issue.
 
@@ -149,9 +153,8 @@ plan review section. For documentation plans, the header adds `**Doc category:**
 throughout—header fields, sections, plan review, open points, and status marker are all German or
 all English. A known failure the implementing run must not repair goes under the validation plan as
 one exact line, `Expected failure: <test file path> › <title path>` (German `Erwarteter
-Fehlschlag:`); `build` counts it only after you approve it. An existing plan retains its recognizable language when edited or completed. Explicit
-issue input instead produces the canonical issue-planning comment described under `plan-issue`.
-New local plans and canonical planning comments also retain a compact Outcome checkpoint for
+Fehlschlag:`); `build` counts it only after you approve it. An existing plan retains its recognizable language when edited or completed.
+New local plans also retain a compact Outcome checkpoint for
 [continuation toward the original outcome](tool-flow.md#continuing-toward-the-original-outcome);
 legacy sources remain usable without a bulk migration.
 
@@ -184,8 +187,7 @@ required to run an existing check, build, test or documented workflow, the plan 
 affected check, what the dependency enables, the dependency-free alternative and your decision. You
 decide in the decision round; a dependency left undecided stays a blocking open point. Unattended runs
 ask nothing and choose only dependency-free alternatives; when none exists, they stop with a blocking
-open point. `plan-issue` writes the same subsection into its planning comment, and the deep review
-reports a missing subsection or an undecided dependency.
+open point. The deep review reports a missing subsection or an undecided dependency.
 
 **Post-merge criteria:** An acceptance criterion that can only be verified after the merge starts
 with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`). `build`, `fix` and
@@ -199,9 +201,8 @@ that documented workflow, cites a source for every coverage claim, and names the
 for each gap. An optional addition that would materially expand the scope is offered to you in the
 decision round and defaults to staying outside the required scope; if you leave it undecided, or
 the run is unattended, it is recorded as excluded with a re-entry note under that subsection and
-never becomes an open point. Plans without such a tool carry no subsection. `plan-issue` writes the
-same subsection into its planning comment, and the deep review reports a missing subsection or an
-unsourced coverage claim.
+never becomes an open point. Plans without such a tool carry no subsection. The deep review reports
+a missing subsection or an unsourced coverage claim.
 
 **Interplay:** A finished local plan is implemented later with `/effective-flow apply <plan file>`,
 which reads the plan's own `**Recommended workflow:**` field and routes to the matching
@@ -411,19 +412,20 @@ or `concept`.
 
 ## `/effective-flow plan-issue`
 
-**Purpose:** Collects issues that `/effective-flow apply` (more precisely: the internal
-issue implementation workflow) skipped due to missing information and marked with the label
-`effective-flow-needs-planning`. Completes the planning per issue interactively following
-the same clarification methodology as `/effective-flow plan` and writes the result as a structured
-comment back to the issue. It then runs the full automatic baseline—gap analysis, validation, and
-internal plan review—before offering the same optional deep interactive review as local planning.
-Routine technical decomposition and independently implementable outcomes stay in the parent
-planning comment. Only an independently admitted material-harm or irreversible-commitment root
-cause can be proposed as a native child. The tool produces neither code nor a plan file – the
-parent issue and its planning comment remain the source for the overall scope.
+**Purpose:** Clarifies issues before they are planned. It collects issues whose open questions
+block planning, marked with the label `needs-planning`, asks you the open
+questions per issue, and records the answers and every remaining question in one marked
+clarification comment on the issue. It can also split an issue into real native child issues. It
+plans nothing: an issue is planned as a local plan file with `/effective-flow plan #<N>`, which
+reads the clarification comment as issue input. A call that asks `plan-issue` for a plan,
+acceptance criteria, a workflow recommendation or a plan review stops with the reason
+`planning-moved-to-plan` and recommends `plan #<N>`; other text beside the issue numbers steers the
+clarification. The tool produces neither code nor
+a plan file, and it never writes a planning comment; an existing one from an earlier version stays
+unchanged and is still read.
 
 **When to use:** When your issues live in a tracker – the Git forge or an external tool – and
-some of them still contain too little information for an autonomous implementation.
+some of them still contain too little information to be planned.
 
 **Typical calls:**
 
@@ -433,30 +435,32 @@ some of them still contain too little information for an autonomous implementati
 /effective-flow plan-issue https://github.com/acme/product/issues/123
 ```
 
-**Input/output:** Without an argument, all open `effective-flow-needs-planning` issues are listed for
+**Input/output:** Without an argument, all open `needs-planning` issues are listed for
 selection; with an argument, the handed-over issue references (number, `#123`, URL)
-are used. Output is one canonical comment per issue with the completed requirement, acceptance
-criteria, affected areas, assumptions, baseline review result, and open points. The comment follows
-`language.forge`; its marker, label, and other machine-facing tokens remain stable. Multiple issues
-are processed separately and completely, so one blocked issue does not prevent the others from
-being planned.
+are used. Output is one clarification comment per issue with the clarified points and the open
+questions, shown to you before it is first posted; it carries no acceptance criteria, workflow
+recommendation or plan review. Only a comment written by the account that runs Effective Flow counts;
+one by another account is ignored and reported. The comment
+follows `language.forge`; its marker, label, and other machine-facing tokens remain stable. Multiple
+issues are processed separately and completely, so one blocked issue does not prevent the others
+from being clarified.
 
-**One run per issue:** `plan-issue` claims each issue when its planning starts, clarification
-included, and releases the claim once that issue's comment and label writes are done, or when the
+**One run per issue:** `plan-issue` claims each issue when its clarification starts, and releases the claim once that issue's comment and label writes are done, or when the
 run stops. While another `plan-issue` run, an Issue Buddy pass or an autopilot run holds the
 claim, a run for that single issue stops and names the holder; a run over several issues skips it
-and continues with the rest. Different issues can be planned in parallel. The codebase is read at
+and continues with the rest. Different issues can be clarified in parallel. The codebase is read at
 the fetched tip of the resolved remote base branch (the configured `delivery.baseBranch`, else
 `origin/HEAD`, else `origin/main`, normalized the same way as for Issue Buddy) without a
 worktree, so it does not matter which checkout or branch you run it from. If that base cannot be
-fetched, the run stops planning that issue and releases its claim. An abandoned session leaves only its claim, which
+fetched, the run stops clarifying that issue and releases its claim. An abandoned session leaves only its claim, which
 `/effective-flow cleanup` shows as stale after 2 hours and releases after you confirm it.
 
-**Splitting a broad issue:** routine technical decomposition stays inside the parent planning
-comment. `plan-issue` proposes a child only for an independently admitted material-harm or
+**Splitting a broad issue:** routine technical decomposition stays in the later plan file.
+`plan-issue` proposes a child only for an independently admitted material-harm or
 irreversible-commitment root cause; being broad or independently implementable is insufficient.
-The canonical planning comment shows the exact title, workflow, admission fields, and
-self-contained body for every proposed child before anything is created. The tracker helper builds
+The split is recorded in its own decomposition comment, which holds only the split approval and the
+child references. It shows the exact title, workflow, admission fields, and self-contained body for
+every proposed child before anything is created. The tracker helper builds
 this as one canonical v2 section bound to the exact target and parent; the workflow inserts
 that complete section without assembling its markers or visible entries itself. Each proposal also
 gets a stable parent-scoped key and a draft hash that binds that key to its exact title, workflow,
@@ -471,8 +475,8 @@ different parent or an earlier draft does not carry over. The tool creates each 
 as a native child of the active parent; it never substitutes a standalone issue, a create-then-link
 sequence, a sibling issue, or a checklist. GitHub must support native child listing and
 create-under-parent; an external tracker must additionally support native sub-item completion so
-the downstream container can converge. If the applicable guarantees are unavailable, ordinary
-single-issue planning remains available but the split is not.
+the downstream container can converge. If the applicable guarantees are unavailable, clarification
+remains available but the split is not.
 
 Before the proposal can be persisted, every child body must already contain exactly one
 language-appropriate workflow field matching its canonical record. That field must be top-level;
@@ -487,11 +491,9 @@ otherwise ambiguous credential form that cannot be transformed safely blocks per
 creation. This is a fail-closed safety boundary, not a promise to detect every possible secret.
 Labels containing secret material are rejected rather than rewritten.
 
-For a GitHub decomposition, the complete canonical planning comment—not only its child section—must
-fit within 65,536 UTF-8 bytes. The helper validates the section while building it and validates the
-assembled comment again before persistence; it reports size contributions instead of truncating a
-child. This decomposition-specific guard does not change ordinary planning comments that contain no
-decomposition.
+For a GitHub decomposition, the complete decomposition comment must fit within 65,536 UTF-8 bytes.
+The helper validates the section while building it and validates the assembled comment again before
+persistence; it reports size contributions instead of truncating a child.
 
 The stable keys make interrupted runs resumable. For every approved child, `plan-issue` reads the
 parent's native children immediately before it previews creation and reads them again immediately
@@ -499,9 +501,9 @@ before it applies that unchanged preview. A unique child that appears between th
 recovered instead of duplicated. If a create outcome is unknown, another fresh read replaces the
 local state before any decision; it is never retried blindly. A missing or ambiguous match, or a
 later child failure, keeps already created children, records the unresolved proposals in the
-planning comment, retains `effective-flow-needs-planning`, and points back to `plan-issue` for a
-fresh run. After a reported success or recovery, a third child read must show exactly one valid
-same-parent match before the planning comment records it as created.
+decomposition comment, retains `needs-planning`, and points back to `plan-issue` for
+a fresh run. After a reported success or recovery, a third child read must show exactly one valid
+same-parent match before the decomposition comment records it as created.
 
 These checks reduce duplicate creation during sequential and resumed runs, but they are not a
 cross-process lock. A provider may not offer an atomic conditional write for this mutation, so two
@@ -509,26 +511,19 @@ simultaneous runs can still race after the last read. A duplicate that becomes v
 and fails closed for reconciliation; Effective Flow does not claim globally unique creation under
 concurrent writers.
 
-Points that need your decision are not asked one by one and nothing is written to the tracker
-beforehand. Per issue, they are collected and asked in one round between the internal review and
-persisting the planning comment, in the same decision format and with the same follow-up review
-rules as in `/effective-flow plan`. Unanswered points become open points in the comment, and the
-issue keeps `effective-flow-needs-planning`.
-
-After the automatic baseline, answer **Yes** to continue with the shared plan-review method as a
-deep interactive review or **No** to release the ready baseline. A skipped review can be resumed later with
-`/effective-flow plan-issue #123`. The label `effective-flow-needs-planning` is removed only when
-the issue plan is ready and every approved child is accounted for. Unresolved
-implementation-blocking points or an incomplete decomposition keep the label, and the canonical
-comment records the re-entry state.
+The label `needs-planning` is removed only when the clarification comment lists no
+open question and every approved child is accounted for. An open question or an incomplete
+decomposition keeps the label, and the comment records the re-entry state; continue later with
+`/effective-flow plan-issue #123`.
 
 **Interplay:** This tool is inherently tracker-bound: it always works against the resolved tracker
 target – the issue tracker of the `origin` remote, or the external tool named in the project setup
 (see [Native sub-issues](remote-tracker.md#native-sub-issues-created-during-planning)). The
-local/remote distinction does not apply here. Once complete, `/effective-flow apply` implements a
-normal planned issue directly; for an approved decomposition, it treats the parent as a container
-and expands its open native children without implementing the parent a second time. The workflow
-stored in each canonical parent record is authoritative and must match exactly one
+local/remote distinction does not apply here. A ready issue continues with
+`/effective-flow plan #<N>`; split children are planned the same way. For an approved
+decomposition, `/effective-flow apply` treats the parent as a container and expands its open native
+children without implementing the parent a second time. The workflow stored in each decomposition
+record is authoritative and must match exactly one
 language-appropriate workflow field in the child body. `apply` does not reclassify it: `Feature`
 routes to `build`, `Bugfix` to `fix`, `Refactoring` to `refactor`, and `Documentation` to `docs`.
 
@@ -538,7 +533,8 @@ routes to `build`, `Bugfix` to `fix`, `Refactoring` to `refactor`, and `Document
 maintainers, contributors or external reporters – are assessed in the context of this project, and
 each gets exactly one verdict: `reject` (declined, with a cited ground), `implement` (should be
 done) or `needs-work` (cannot be decided yet; the open questions are listed). It is no planner and
-writes no code; `implement` hands over to `plan-issue` or `apply`, whose own gates still apply.
+writes no code; `implement` hands over to `plan` for the plan file, or to `plan-issue` when questions
+remain, whose own gates still apply.
 
 **Typical calls:**
 
@@ -575,7 +571,7 @@ becomes `needs-work` with at least one question.
    as stale. A re-run updates the one managed comment in place and swaps the one triage label
    (`effective-flow-triage-reject`, `-implement` or `-needs-work`).
 
-The tool never closes, deletes or reassigns an issue and never sets `effective-flow-needs-planning`.
+The tool never closes, deletes or reassigns an issue and never sets `needs-planning`.
 A security-relevant issue gets no verdict label (the gate offers to remove an earlier one) and only a
 fixed neutral notice, which names a private reporting channel only when `SECURITY.md` or
 `.github/SECURITY.md` states one. Its verdict stays in the local report and chat, which also name
@@ -598,7 +594,7 @@ against one goal and shares the architecture, size and overlap criteria with it.
 goal-relative `effective-flow-goal-obsolete` mark. `issue-buddy` skips rejected and `needs-work`
 issues and drops triage comments from the text it plans from; `plan-issue` and `apply` act on a
 rejected issue only after your explicit override. An `implement` verdict continues with
-`/effective-flow plan-issue #<issue>` or `/effective-flow apply #<issue>`; see
+`/effective-flow plan #<issue>`, or with `/effective-flow plan-issue #<issue>` while questions remain; see
 [Tool flow](tool-flow.md).
 
 ## `/effective-flow issue-buddy`
@@ -640,6 +636,10 @@ An issue counts as trusted when its author has write access (`write`, `maintain`
 another user: that issue is skipped as `author-permission-unreadable` and never trusted, so run the
 pass as a repository admin. A comment whose author's permission is refused is dropped like an
 untrusted one, and the report states how many comments were dropped (`unreadable-comments`).
+An issue labelled `needs-planning` is skipped as `lifecycle-label` until `plan-issue`
+has cleared its open questions, and a parent with an active split as `plan-issue-comment`. The
+clarification comment is part of the planning input; Effective Flow's own split and status comments
+are not. A comment that copies one of these markers under another account is ignored and reported.
 Publication is allowed only for a public repository. On Forgejo and Gitea, `public` needs an
 anonymous check through the optional `curl` ([details](remote-tracker.md#issue-buddy-and-repository-visibility)).
 Private and unknown repositories remain
@@ -647,8 +647,9 @@ dry-run-only; the one exception is a run that you start with
 [`autopilot`](tools-automation.md#trust-model) on a single issue, which is your consent to publish
 that plan pull request. The pass stops when configuration, the repository root, the
 visibility read, the Git state, or the required built-in subagent mechanism cannot be verified.
-It never asks a question during the pass and never implements code itself, changes configuration,
-closes issues or writes issue comments or labels. The one extension is the operator's own
+It never asks a question during the pass and never implements code itself, changes configuration or
+closes issues. Its only issue writes mirror a plan it just published
+([mirrored plan status](remote-tracker.md#mirrored-plan-status)); a dry run writes none. The one extension is the operator's own
 `Scheduled implementation: approved-plan-prs` line (plus `Scheduled private implementation:
 approved-plan-prs` on a private repository) in a top-level invocation: a completed pass then ends by
 starting `/effective-flow autopilot --plan-pr <N>` for one plan-only draft pull request it did not
@@ -660,7 +661,7 @@ passes for different issues run side by side while one issue is planned by at mo
 autopilot run or `plan-issue` included. A batch pass skips an issue another run is planning as
 `issue-in-progress` and takes the next eligible one; `--issue <N>` on such an issue stops and names
 the holder. `issue-in-progress` is this local claim, not the lifecycle label
-`effective-flow-issue-in-progress`, which skips an issue as `lifecycle-label`. A pass that is
+`in-progress`, which skips an issue as `lifecycle-label`. A pass that is
 killed leaves its claims and its pass record behind; they block only their own issues until
 `/effective-flow cleanup` releases them after confirmation. With `--issue <N>` from an
 [`autopilot`](tools-automation.md) run, the pass adopts that run's claim; only one pass can adopt
@@ -792,8 +793,24 @@ form with `Szenario`, `WENN`, `DANN` and `UND`. An ID never changes and a remove
 file's `## Retired` list, so it is never reused. A deterministic check reports structural problems
 such as a duplicate ID or a scenario without a THEN step. The documentation sync gate only reports
 on the specs and never writes one. A change to a requirement's meaning stays blocked there until
-approved requirement deltas exist; a pure reformatting or a changed `Tests:` line does not count as
-a change. The entry can list the spec files in an optional `## Capabilities` section.
+an approved requirement delta of the plan covers it (see below); a pure reformatting or a changed
+`Tests:` line does not count as a change. The entry can list the spec files in an optional `## Capabilities` section.
+
+**Requirement deltas:** a plan that changes what a capability spec commits to says so in a
+`## Requirement deltas` section (German `## Anforderungsdeltas`), one block per change:
+`### add|modify|remove|rename <ID>`, plus the complete new requirement in a fenced `markdown`
+block and, for a change to an existing requirement, the `Base:` hash of the requirement you start
+from. The deltas are part of the plan text, so approving the plan's [intent](#intent-approval)
+approves them, and editing one needs a new approval. Before it offers the approval, `plan` checks
+the deltas against the specs on the plan's base branch; a stale `Base:`, an ID already in use or a
+retired ID blocks the offer with a code and a repair, usually to rebase the delta and approve again.
+When the plan is archived, the deltas are written into the spec files, but only under the plan's
+approved digest; if that fails, the pull request still opens and its description says
+`Requirement deltas: blocked — <code>`; a branch-only or local merge completion still completes
+and names the line in its report.
+In a hidden-mode project the specs are only checked, not written. A change to a
+requirement's meaning without a covering delta stays blocked at the documentation sync gate, also
+for runs without a plan such as `fix` or `refactor`.
 
 Layout, forms, line budgets and the read helper are specified in
 [the build system guide](../developer-guide/build-system.md#runtime-scripts).

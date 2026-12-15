@@ -4,7 +4,7 @@
 // neither of those imports the other. This module reads only and imports no script but the
 // dependency-free `runtime-file-primitives.mjs`.
 //
-// One rule shape per allowlisted operation of seven JSON helpers (see RULE_ENTRIES):
+// One rule shape per allowlisted operation of nine JSON helpers (see RULE_ENTRIES):
 //
 //   Bash(node <skillRoot>/scripts/effective-flow-state.mjs <group> <operation> *)
 //   Bash(node <skillRoot>/scripts/config-resolve.mjs <operation> *)
@@ -13,6 +13,8 @@
 //   Bash(node <skillRoot>/scripts/tool-name-suggest.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/structure-gate.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/overview.mjs <operation> *)
+//   Bash(node <skillRoot>/scripts/issue-plan.mjs <operation> *)
+//   Bash(node <skillRoot>/scripts/issue-state-sync.mjs <operation> *)
 //
 // `<skillRoot>` is the loaded skill's directory in its symlinked install form. The trailing `*`
 // admits the here-string; each helper itself rejects any argv beyond its operation tokens, and
@@ -32,9 +34,11 @@ export const CONFLICT_VALIDATION_RELATIVE_PATH = 'scripts/conflict-validation.mj
 export const TOOL_NAME_SUGGEST_RELATIVE_PATH = 'scripts/tool-name-suggest.mjs';
 export const STRUCTURE_GATE_RELATIVE_PATH = 'scripts/structure-gate.mjs';
 export const OVERVIEW_RELATIVE_PATH = 'scripts/overview.mjs';
+export const ISSUE_PLAN_RELATIVE_PATH = 'scripts/issue-plan.mjs';
+export const ISSUE_STATE_SYNC_RELATIVE_PATH = 'scripts/issue-state-sync.mjs';
 export const SETTINGS_RELATIVE_PATH = '.claude/settings.local.json';
 
-// The seven helpers an allow rule may name, by script name.
+// The nine helpers an allow rule may name, by script name.
 export const RULE_SCRIPTS = Object.freeze({
   'effective-flow-state': HELPER_RELATIVE_PATH,
   'config-resolve': CONFIG_RESOLVE_RELATIVE_PATH,
@@ -43,6 +47,8 @@ export const RULE_SCRIPTS = Object.freeze({
   'tool-name-suggest': TOOL_NAME_SUGGEST_RELATIVE_PATH,
   'structure-gate': STRUCTURE_GATE_RELATIVE_PATH,
   overview: OVERVIEW_RELATIVE_PATH,
+  'issue-plan': ISSUE_PLAN_RELATIVE_PATH,
+  'issue-state-sync': ISSUE_STATE_SYNC_RELATIVE_PATH,
 });
 export const RULE_SCRIPT_NAMES = Object.freeze(Object.keys(RULE_SCRIPTS));
 
@@ -202,6 +208,11 @@ export const OVERVIEW_ALLOWLISTED_OPERATIONS = Object.freeze([
   'next-step',
   'render-html',
 ]);
+// Both operations of `issue-plan.mjs` read the forge and fetch.
+export const ISSUE_PLAN_ALLOWLISTED_OPERATIONS = Object.freeze(['lookup', 'gate']);
+// So do `discover` and `plan` of `issue-state-sync.mjs`; `apply` writes to issues and `advance`
+// writes runtime state, so neither gets a rule.
+export const ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS = Object.freeze(['discover', 'plan']);
 
 // The `remote-tracker.mjs` operations that get one allow rule each: the forge reads, the pure local
 // computations, `thread-ledger-lookup`, a local read of runtime state, `merge-proof-local`, a
@@ -254,7 +265,8 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'follow-up-admission-parse',
   'follow-up-admission-supersede',
   'epic-build',
-  'planning-comment-build',
+  'clarification-comment-build',
+  'decomposition-comment-build',
   'decomposition-records-build',
   'decomposition-records-parse',
   'decomposition-key-build',
@@ -315,6 +327,8 @@ export const ALLOWLISTED_BY_SCRIPT = Object.freeze({
   'tool-name-suggest': TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
   'structure-gate': STRUCTURE_GATE_ALLOWLISTED_OPERATIONS,
   overview: OVERVIEW_ALLOWLISTED_OPERATIONS,
+  'issue-plan': ISSUE_PLAN_ALLOWLISTED_OPERATIONS,
+  'issue-state-sync': ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS,
 });
 
 // Every rule `harness allow-rules` writes, in write order: `{ script, operation }`.
@@ -342,6 +356,8 @@ const NEVER_ADMITTED_CALLS = Object.freeze({
   'tool-name-suggest': [],
   'structure-gate': [],
   overview: [],
+  'issue-plan': [],
+  'issue-state-sync': ["apply <<< '{}'", "apply <<'EOF'", "advance <<< '{}'", "advance <<'EOF'"],
 });
 
 export const MAX_SETTINGS_BYTES = 1024 * 1024;
@@ -374,6 +390,12 @@ const RULE_PATTERNS = Object.freeze({
   ),
   overview: new RegExp(
     `^Bash\\(node ${ROOT_GROUP}/scripts/overview\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
+  ),
+  'issue-plan': new RegExp(
+    `^Bash\\(node ${ROOT_GROUP}/scripts/issue-plan\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
+  ),
+  'issue-state-sync': new RegExp(
+    `^Bash\\(node ${ROOT_GROUP}/scripts/issue-state-sync\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
   ),
 });
 // A rule naming one of the helper files in any other form than its exact shape is widened.
@@ -424,7 +446,7 @@ export function parseHelperRule(rule) {
 // null. The widened rules are warned about and never removed: the user may have chosen them.
 //   any-command        `Bash` or `Bash(*)`
 //   any-node-command   `Bash(node *)`, `Bash(node:*)` or another bare `node` prefix
-//   helper-wildcard    a rule naming one of the seven helper files that is not of its exact shape,
+//   helper-wildcard    a rule naming one of the nine helper files that is not of its exact shape,
 //                      or any pattern that matches a never-admitted call (NEVER_ADMITTED_CALLS) of
 //                      a helper beside one of `helperPaths`, such as
 //                      `Bash(node <skillRoot>/scripts/*)` or `Bash(node ~/.claude/skills/*)`

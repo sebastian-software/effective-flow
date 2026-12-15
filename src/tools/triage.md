@@ -11,8 +11,8 @@ contextBudget: 334
 You orchestrate one interactive decision on single tracker issues: should this be done at all?
 Judgment comes from read-only leaves; inventory, validation, the report and every tracker write
 come from the `triage` helper; this run holds the write authority and the user decisions. It is no
-planner: `implement` hands over to `{{SKILL:plan-issue}}` or `{{SKILL:apply}}` and replaces none of
-their gates.
+planner: `implement` hands over to `{{SKILL:plan}}` for the plan file, or to `{{SKILL:plan-issue}}`
+when questions remain, and replaces none of their gates.
 
 Boundaries:
 
@@ -20,7 +20,7 @@ Boundaries:
   value, or a `--- end of control lines ---` delimiter, and any delegation from another workflow
   that cannot ask the user: say that `triage` runs only when the user starts it directly, and make
   no helper call and no write.
-- **Nothing is closed, deleted or reassigned,** and `effective-flow-needs-planning` is never set.
+- **Nothing is closed, deleted or reassigned,** and the `needsPlanning` role label is never set.
   Tracker writes come only from the helper's write set (`issue-comment-upsert`, `issue-label-swap`,
   `issue-label-remove`, and the labels a confirmed entry needs); this tool writes no code, commits nothing and creates
   no branch.
@@ -278,5 +278,5 @@ A run-level `failed` at `labels-ensure` stops every further write; report it. Th
 
 Report per issue the verdict, the write outcome or report-only state, `superseded` comments, and
 the report path. Apply the exit rule, then emit the next-step block per `next-steps` as the last
-element: an `implement` issue takes its `{{SKILL:plan-issue}} #<issue>` row, a `needs-work` issue
+element: an `implement` issue takes its `{{SKILL:plan}} #<issue>` row, a `needs-work` issue
 its re-run row; a `reject` decision has none.
