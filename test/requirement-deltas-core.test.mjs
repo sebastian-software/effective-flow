@@ -1498,6 +1498,34 @@ test('apply: a concurrent edit is neither overwritten nor reverted by a restore'
   assert.match(readFileSync(lateFile, 'utf8'), /with no gap, edited\./);
 });
 
+// Invariant: a retry after a first add that wrote its capability file but not the entry link
+// writes the missing link, and a complete re-apply still writes nothing.
+test('apply: a retry after an interrupted first add restores the missing entry link', async (t) => {
+  const { root } = repository(t);
+  const indexFile = join(root, 'docs/system/index.md');
+  const deltas = block('add EXP-001', ['Capability: export'], NEW_EXPORT);
+  assert.equal((await operate('apply', root, deltas)).data.status, 'applied');
+  const linked = readFileSync(indexFile, 'utf8');
+  assert.match(linked, /\(specs\/export\.md\)/);
+  const exportBefore = readFileSync(join(root, SPECS, 'export.md'), 'utf8');
+
+  // The interruption: the capability file stays, the entry loses its link again.
+  writeFileSync(indexFile, linked.replace(/^- \[Export\]\(specs\/export\.md\)\n/m, ''));
+  assert.doesNotMatch(readFileSync(indexFile, 'utf8'), /export\.md/);
+  const retry = await operate('apply', root, deltas);
+  assert.equal(retry.data.status, 'applied', JSON.stringify(retry.data));
+  assert.deepEqual(retry.data.touched, ['docs/system/index.md']);
+  assert.equal(retry.data.entry, 'updated');
+  assert.deepEqual(retry.data.realized, ['EXP-001']);
+  assert.match(readFileSync(indexFile, 'utf8'), /- \[Export\]\(specs\/export\.md\)\n$/);
+  assert.equal(readFileSync(join(root, SPECS, 'export.md'), 'utf8'), exportBefore);
+
+  const settled = await operate('apply', root, deltas);
+  assert.equal(settled.data.status, 'unchanged', JSON.stringify(settled.data));
+  assert.deepEqual(settled.data.touched, []);
+  assert.equal(settled.data.entry, null);
+});
+
 // Invariant: apply writes the record rendered in the target file's marker language (a new file in
 // the block's language), never the block's own lines, so a German block lands in English in an
 // English file, an English block in German in a German file, and a `Tests:` line inside the block,

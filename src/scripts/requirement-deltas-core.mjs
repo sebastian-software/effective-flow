@@ -937,10 +937,19 @@ async function applyOperation(input, deps) {
     return state;
   };
   const entryAdds = [];
+  const reconciled = [];
+  let entryStatus = null;
   const unplaced = [];
   try {
     for (const delta of parsed.deltas) {
-      if (pre.realized.includes(delta.id)) continue;
+      if (pre.realized.includes(delta.id)) {
+        // A first add interrupted after its capability file was written but before the entry was,
+        // leaves the requirement realized and its link missing: queue the link again.
+        if (delta.operation === 'add') {
+          reconciled.push(beforeIndex.live.get(delta.id)?.capability ?? delta.capability);
+        }
+        continue;
+      }
       const slug =
         delta.operation === 'add' ? delta.capability : beforeIndex.live.get(delta.id).capability;
       const relative = `${relativeDir}/${slug}.md`;
@@ -954,21 +963,24 @@ async function applyOperation(input, deps) {
       state.lines = editLines(state.lines, delta, language, relative, unplaced);
       state.dirty = true;
     }
-    if (entryAdds.length > 0) {
+    const linked = [...new Set([...entryAdds, ...reconciled])];
+    if (linked.length > 0) {
       const entry = await loadFile(
         `${layout.systemRelative}/index.md`,
         path.join(layout.systemAbsolute, 'index.md'),
       );
       if (entry.create) {
         files.delete(entry.relative);
+        entryStatus = 'entry-absent';
       } else {
-        for (const slug of entryAdds) {
+        for (const slug of linked) {
           const next = entryWithCapability(entry.lines, slug);
           if (next !== null) {
             entry.lines = next;
             entry.dirty = true;
           }
         }
+        if (entryAdds.length > 0 || entry.dirty === true) entryStatus = 'updated';
       }
     }
   } catch (error) {
@@ -1028,12 +1040,7 @@ async function applyOperation(input, deps) {
     status: written.length > 0 ? 'applied' : 'unchanged',
     touched: written.map((state) => state.relative),
     realized: pre.realized,
-    entry:
-      entryAdds.length === 0
-        ? null
-        : files.has(`${layout.systemRelative}/index.md`)
-          ? 'updated'
-          : 'entry-absent',
+    entry: entryStatus,
     changes: comparison.changes,
     unplaced,
     inherited: inheritedOf(after.data),
