@@ -192,7 +192,7 @@ function createSession({ input, configuration, reader, deps, references }) {
     async inventory(entry) {
       if (inventory === null) {
         readFor = entry;
-        inventory = readInventory(input, references, reader, deps);
+        inventory = readInventory(input, references, reader, { ...deps, revisions: true });
       }
       const current = await inventory;
       report = inventoryReport(current);
@@ -413,7 +413,14 @@ async function gatherFacts(session, entry) {
   const plans = [];
   const openLinks = new Set(linked.map((plan) => plan.path));
   // A revision of a linked plan in an open pull request, marked or not, is still pending work.
-  for (const { path: revised } of inventory.revisions ?? []) {
+  // A plan archived on the target changes under its archive path; its open path names it elsewhere.
+  const archiveDirectory = `${input.planDir}/archive/`;
+  for (const { path: changed } of inventory.revisions ?? []) {
+    const archived =
+      changed.startsWith(archiveDirectory) && !changed.slice(archiveDirectory.length).includes('/');
+    const revised = archived
+      ? `${input.planDir}/${changed.slice(archiveDirectory.length)}`
+      : changed;
     if (candidates.has(revised) || linked.some((plan) => plan.path === revised)) {
       openLinks.add(revised);
     }

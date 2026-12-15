@@ -1357,6 +1357,24 @@ test('a note held by an open revision survives the call for a discarded plan of 
   assert.deepEqual(world.record().note, note);
 });
 
+// Invariant: a revision of a plan the target already archived is still pending work, whether or not
+// its pull request carries a plan marker: it changes the archive path, and the issue stays open.
+test('an unmarked open revision of an archived plan holds the issue open', async (t) => {
+  const world = createWorld(t);
+  world.target({ [PLAN]: planText() });
+  await world.apply();
+  world.pull(20, { files: delivered });
+  world.merge(20, delivered, [archived(PLAN)]);
+  world.pull(21, { files: { [archived(PLAN)]: implemented({ view: `${VIEW}\n\nRevised` }) } });
+  const held = await world.apply({ type: 'merged', pullRequest: 20 });
+  assert.deepEqual(
+    held.note,
+    { pullRequest: 20, reason: 'plan-revision-open' },
+    JSON.stringify(held),
+  );
+  assert.equal(world.issue.state, 'open');
+});
+
 // ---------------------------------------------------------------------------------------------
 // Several issues in one call
 
