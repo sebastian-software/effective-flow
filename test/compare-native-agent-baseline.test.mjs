@@ -181,6 +181,7 @@ test('the lean-orchestrator body delta composes with the model-tiers delta', () 
       'code-validator-full-suite-limits',
       'test-writer-full-suite-limits',
       'merge-conflict-resolver-time-label',
+      'merge-conflict-resolver-requirement-deltas',
       'doc-categories-system-state-exception',
     ],
   );

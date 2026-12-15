@@ -15,6 +15,10 @@
 //                                                   approvalDigest?, planCwd?, mode? })
 //   compares the spec set at `base` with `candidate` (default: the working tree) against the plan's
 //   deltas (its three plan fields together), or against none without a plan.
+//   node requirement-deltas.mjs merge-check
+//     (stdin: { cwd, tool, base, candidate, route, artifactDir, mode?, runtimeRoot? })
+//   checks approved requirement deltas at two pinned commits for the chosen delivery route.
+//   Forge results report forgeSystemState: absent, present or unproven for merge routing.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure: 2 for invalid
 // input, 1 otherwise. A delta failure is a successful envelope with `status` or `verdict` blocked.
 // Input never travels as command-line arguments; only the operation name does.

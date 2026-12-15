@@ -55,6 +55,7 @@ import {
 } from './requirement-deltas-parse-core.mjs';
 import {
   executeOperation as executeTrackerOperation,
+  listPlanApprovalPullRequests,
   parseRemoteLocation,
 } from './remote-tracker-core.mjs';
 import {
@@ -70,6 +71,11 @@ import {
   runGit,
 } from './runtime-state-guard.mjs';
 import { readBoundedFile } from './runtime-file-primitives.mjs';
+import {
+  commitReader,
+  makeContext as makeSystemContext,
+  readCommitText,
+} from './system-state-core.mjs';
 
 export const PLAN_APPROVAL_OPERATIONS = Object.freeze(['view', 'receipt-write', 'verify']);
 export const APPROVAL_KINDS = Object.freeze(['plan', 'concept']);
@@ -689,7 +695,7 @@ function gitContext(runner) {
 // confirmed only through the local receipt, so it always binds the local ID: a repository without a
 // remote can approve one, adding a remote later keeps the receipt valid, and linked worktrees of one
 // repository share the ID.
-async function repositoryIdentity(context, cwdReal, { kind, hiddenMode, remote }) {
+async function repositoryIdentity(context, cwdReal, { kind, hiddenMode, remote, remoteUrl }) {
   try {
     if (hiddenMode || kind === 'concept') {
       const common = await gitText(context, cwdReal, [
@@ -700,7 +706,7 @@ async function repositoryIdentity(context, cwdReal, { kind, hiddenMode, remote }
       const real = await fsPromises.realpath(common);
       return `local:${createHash('sha256').update(real, 'utf8').digest('hex').slice(0, 32)}`;
     }
-    const url = await gitText(context, cwdReal, ['remote', 'get-url', remote]);
+    const url = remoteUrl ?? (await gitText(context, cwdReal, ['remote', 'get-url', remote]));
     const parsed = parseRemoteLocation(url);
     return `${parsed.host}/${parsed.owner}/${parsed.repository}`.toLowerCase();
   } catch (error) {
@@ -1044,7 +1050,10 @@ async function artifactBlobAt(gitCtx, cwdReal, commit, file, failCode) {
 async function readArtifactAtCommit(input, commit, deps) {
   let roots;
   try {
-    roots = resolveRoots({ cwd: input.cwd, planDir: input.artifactDir }, deps.fs);
+    roots =
+      deps.mergeEvidence === undefined
+        ? resolveRoots({ cwd: input.cwd, planDir: input.artifactDir }, deps.fs)
+        : { cwdReal: deps.fs.realpathSync(input.cwd), planDirPosix: input.artifactDir };
   } catch (error) {
     if (error instanceof PlanLintError) fail(error.code, error.message);
     throw error;
@@ -1068,6 +1077,17 @@ async function readArtifactAtCommit(input, commit, deps) {
     fail('UNSAFE_PATH', `file is not directly in artifactDir or its archive: ${entry}`, {
       field: 'file',
     });
+  }
+  if (deps.mergeEvidence !== undefined) {
+    const text = await mergePlanTextAt(deps.runner, roots.cwdReal, commit, posix);
+    if (text === null) fail('NOT_FOUND', 'the pinned plan file is absent');
+    return {
+      cwdReal: roots.cwdReal,
+      artifactDir: roots.planDirPosix,
+      file: { path: posix },
+      artifactId: artifactIdOf({ path: posix }),
+      text,
+    };
   }
   const blob = await artifactBlobAt(
     gitContext(deps.runner),
@@ -1106,6 +1126,49 @@ async function readArtifactAtCommit(input, commit, deps) {
   };
 }
 
+async function mergePlanTextAt(runner, cwd, commit, file) {
+  const context = makeSystemContext({ runner, strictCommitReads: true });
+  const reader = commitReader(context, cwd, commit);
+  try {
+    const result = await readCommitText(reader, file, MAX_PLAN_BYTES);
+    if (result.status === 'absent') return null;
+    if (result.status === 'ok') return result.text;
+  } catch {
+    fail('FORGE_READ_FAILED', 'the pinned plan could not be read');
+  }
+  fail('FORGE_READ_FAILED', 'the pinned plan is unsafe or incomplete');
+}
+
+function mergePlanDigestReader(gitCtx, cwd, planPath, kind, fetchHead) {
+  let fetched;
+  const cache = new Map();
+  return async (commit) => {
+    if (!cache.has(commit)) {
+      const read = async () => {
+        const typeOf = () =>
+          runGit(gitCtx, cwd, ['cat-file', '-t', commit], {
+            timeoutMs: GIT_TIMEOUT_MS,
+          });
+        let type = await typeOf();
+        if (type?.status === 1 || type?.status === 128) {
+          fetched ??= fetchHead();
+          await fetched;
+          type = await typeOf();
+        }
+        if (type?.error || type?.status !== 0 || String(type.stdout).trim() !== 'commit') {
+          fail('FORGE_READ_FAILED', 'the approval commit is unreadable');
+        }
+        const text = await mergePlanTextAt(gitCtx.runner, cwd, commit, planPath);
+        if (text === null) return null;
+        const view = approvalViewFromText(text, { kind });
+        return view.offer === 'ready' ? view.digest : null;
+      };
+      cache.set(commit, read());
+    }
+    return cache.get(commit);
+  };
+}
+
 // The receipt and forge decisions combined in the candidate precedence of `decideForgeEvidence`:
 // approved, then stale, then blocked, then invalid; of two absent decisions the one naming a reason,
 // the forge's first.
@@ -1120,7 +1183,7 @@ export function mergeDecisions(receiptDecision, forgeDecision) {
     : forgeDecision;
 }
 
-async function forgeDecision(input, artifact, identity, view, runner) {
+async function forgeDecision(input, artifact, identity, view, runner, mergeEvidence) {
   const base = {
     kind: input.kind,
     repository: identity,
@@ -1134,17 +1197,20 @@ async function forgeDecision(input, artifact, identity, view, runner) {
   const number = requirePullRequest(input.pullRequest);
   const gitCtx = gitContext(runner);
   const remote = requireRemote(input.remote);
+  const mergePlanPath = mergeEvidence?.planPath;
   // The tracker reads the same remote the identity came from, not whatever `origin` is.
   let remoteUrl;
   try {
-    remoteUrl = await gitText(gitCtx, artifact.cwdReal, ['remote', 'get-url', remote]);
+    remoteUrl =
+      mergeEvidence?.remoteUrl ??
+      (await gitText(gitCtx, artifact.cwdReal, ['remote', 'get-url', remote]));
   } catch {
     return blocked('forge-read-failed');
   }
   const envelope = await executeTrackerOperation(
     'pr-approval-evidence-read',
     { cwd: artifact.cwdReal, number, remote: remoteUrl },
-    { runner },
+    { runner, strictApprovalEvidence: mergePlanPath !== undefined },
   );
   if (envelope?.ok !== true) {
     // The provider's refusal of the evidence read itself is unsupported, an exceeded page or author
@@ -1159,6 +1225,14 @@ async function forgeDecision(input, artifact, identity, view, runner) {
     return blocked(unsupported ? 'forge-approval-unsupported' : 'forge-read-failed');
   }
   const evidence = envelope.data.result;
+  if (
+    mergePlanPath !== undefined &&
+    (evidence.pullRequest?.sameRepository !== true ||
+      evidence.pullRequest?.number !== number ||
+      evidence.pullRequest?.planPrMarker !== mergePlanPath)
+  ) {
+    return blocked('pull-request-identity-unproven');
+  }
   const fetchHead = async () => {
     const fetched = await runGit(
       gitCtx,
@@ -1169,7 +1243,10 @@ async function forgeDecision(input, artifact, identity, view, runner) {
         '--no-tags',
         '--no-write-fetch-head',
         '--no-recurse-submodules',
-        remote,
+        ...(mergePlanPath === undefined
+          ? []
+          : ['--refmap=', '--no-auto-maintenance', '--no-write-commit-graph', '--']),
+        mergeEvidence?.remoteUrl ?? remote,
         `refs/pull/${number}/head`,
       ],
       { timeoutMs: FETCH_TIMEOUT_MS, processGroup: true },
@@ -1184,9 +1261,11 @@ async function forgeDecision(input, artifact, identity, view, runner) {
     artifactDir: artifact.artifactDir,
     digest: view.digest,
     planDigestAt:
-      typeof marker === 'string'
-        ? planDigestReader(gitCtx, artifact.cwdReal, marker, input.kind, fetchHead)
-        : async () => null,
+      mergePlanPath !== undefined
+        ? mergePlanDigestReader(gitCtx, artifact.cwdReal, mergePlanPath, input.kind, fetchHead)
+        : typeof marker === 'string'
+          ? planDigestReader(gitCtx, artifact.cwdReal, marker, input.kind, fetchHead)
+          : async () => null,
   });
   return { ...outcome, evidence };
 }
@@ -1380,6 +1459,7 @@ async function verifyOperation(input, deps) {
     kind,
     hiddenMode,
     remote: requireRemote(input.remote),
+    remoteUrl: deps.mergeEvidence?.remoteUrl,
   });
   const identity = { kind, repository, artifactId: artifact.artifactId, digest: view.digest };
   // The commit the view digest was read at, echoed so a gate binds its push to the verified head.
@@ -1421,7 +1501,14 @@ async function verifyOperation(input, deps) {
     // The receipt is this machine's own evidence and never stands in for an unread forge: with a
     // pull request the forge is always read, a withdrawal there revokes an approved receipt, and a
     // forge failure never yields approval. Hidden mode never reaches here.
-    const forge = await forgeDecision(input, artifact, repository, view, deps.runner);
+    const forge = await forgeDecision(
+      input,
+      artifact,
+      repository,
+      view,
+      deps.runner,
+      deps.mergeEvidence,
+    );
     diagnostics = [...diagnostics, ...forge.diagnostics];
     if (receiptDecision.state === 'approved') {
       const withdrawal =
@@ -1473,11 +1560,79 @@ export async function executeOperation(operation, input = {}, deps = {}) {
       now: deps.now ?? (() => Date.now()),
       precheckDeltas: deps.precheckDeltas,
       forgeOnly: deps.forgeOnly === true,
+      mergeEvidence: deps.mergeEvidence,
     });
     return { ok: true, operation, data };
   } catch (error) {
     return errorEnvelope(operation, error);
   }
+}
+
+export function resolveMergeApprovalRemote(input, { runner }) {
+  return gitText(
+    gitContext(runner),
+    input.cwd,
+    ['remote', 'get-url', requireRemote(input.remote)],
+    { timeoutMs: GIT_TIMEOUT_MS },
+  );
+}
+
+// Verify the exact archived view, first against an offline receipt on the local route, then
+// against each matching PR independently. A read that could hide a second approval blocks.
+export async function verifyMergePlanApproval(input, { route, planPath, digest }, deps) {
+  const runner = (call) => deps.runner({ ...call, timeoutMs: call.timeoutMs ?? GIT_TIMEOUT_MS });
+  let remoteUrl;
+  try {
+    remoteUrl = await (deps.resolveRemoteUrl?.() ?? resolveMergeApprovalRemote(input, { runner }));
+  } catch {
+    return { approved: false, blocker: 'plan-marker-lookup-failed' };
+  }
+  const options = { ...deps, runner, forgeOnly: true, mergeEvidence: { planPath, remoteUrl } };
+  const verify = (fields, extra = {}) =>
+    executeOperation(
+      'verify',
+      { ...input, ...fields },
+      {
+        ...options,
+        ...extra,
+      },
+    );
+  const exact = (data) => data?.digest === digest && data.commit === input.commit;
+  if (route === 'local') {
+    const receipt = await verify({}, { forgeOnly: false });
+    if (
+      exact(receipt.data) &&
+      receipt.data.state === 'approved' &&
+      receipt.data.source === 'receipt'
+    ) {
+      return { approved: true, source: 'receipt' };
+    }
+  }
+  const lookup = await listPlanApprovalPullRequests(
+    { cwd: input.cwd, remote: remoteUrl, planPath },
+    { runner },
+  );
+  if (!lookup.ok) return { approved: false, blocker: 'plan-marker-lookup-failed' };
+  let match = null;
+  for (const { number } of lookup.data.result) {
+    const reply = await verify({ pullRequest: number });
+    const data = reply.data;
+    if (
+      !exact(data) ||
+      data.state === 'blocked' ||
+      data.blocker === 'pull-request-identity-unproven' ||
+      FOREIGN_PULL_REQUEST.includes(data.blocker)
+    ) {
+      return { approved: false, blocker: data?.blocker ?? 'plan-approval-read-failed' };
+    }
+    if (data.state === 'approved' && ['native-review', 'approval-comment'].includes(data.source)) {
+      if (match !== null) return { approved: false, blocker: 'plan-approval-ambiguous' };
+      match = { approved: true, source: data.source, pullRequest: number };
+    } else if (data.diagnostics.some((entry) => entry.state === 'blocked')) {
+      return { approved: false, blocker: 'plan-approval-read-failed' };
+    }
+  }
+  return match ?? { approved: false, blocker: 'plan-approval-missing' };
 }
 
 export function errorEnvelope(operation, error) {

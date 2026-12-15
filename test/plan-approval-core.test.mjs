@@ -37,6 +37,7 @@ import {
   intentApprovalLine,
   mergeDecisions,
   normativePayloadFromText,
+  verifyMergePlanApproval,
 } from '../src/scripts/plan-approval-core.mjs';
 import {
   canonicalRecord,
@@ -1106,16 +1107,33 @@ function createWorld(t, { view = VIEW } = {}) {
     if (args.includes('--help')) return ok('');
     if (args.includes('graphql')) {
       if (world.forge.graphqlFails) return { status: 1, stdout: '', stderr: 'HTTP 403 rate limit' };
-      const { query } = JSON.parse(call.stdin);
+      const { query, variables } = JSON.parse(call.stdin);
+      if (query.includes('pullRequests(first:') && world.planMarkerNodes) {
+        return ok(
+          JSON.stringify({
+            data: {
+              repository: {
+                id: 'same-repo',
+                pullRequests: {
+                  totalCount: world.planMarkerNodes.length,
+                  nodes: world.planMarkerNodes,
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
+              },
+            },
+          }),
+        );
+      }
+      const forge = world.planRequests?.get(variables.number) ?? world.forge;
       const connection = ['comments', 'reviews', 'commits'].find((name) =>
         query.includes(`${name}(first:100`),
       );
       const nodes =
         connection === 'comments'
-          ? world.forge.comments
+          ? forge.comments
           : connection === 'reviews'
-            ? world.forge.reviews
-            : world.forge.commits.map((oid) => ({ commit: { oid } }));
+            ? forge.reviews
+            : forge.commits.map((oid) => ({ commit: { oid } }));
       return ok(
         JSON.stringify({
           data: {
@@ -1123,9 +1141,7 @@ function createWorld(t, { view = VIEW } = {}) {
               pullRequest: {
                 [connection]: {
                   totalCount:
-                    connection === 'commits'
-                      ? (world.forge.commitTotal ?? nodes.length)
-                      : nodes.length,
+                    connection === 'commits' ? (forge.commitTotal ?? nodes.length) : nodes.length,
                   nodes,
                   pageInfo: { hasNextPage: false, endCursor: null },
                 },
@@ -1142,15 +1158,18 @@ function createWorld(t, { view = VIEW } = {}) {
         ? { status: 1, stdout: '', stderr: 'HTTP 404' }
         : ok(JSON.stringify({ permission }));
     }
-    if (/\/pulls\/9(?:\s|$)/.test(key)) {
+    const request = key.match(/\/pulls\/(9|10)(?:\s|$)/);
+    if (request) {
+      const number = Number(request[1]);
+      const forge = world.planRequests?.get(number) ?? world.forge;
       const pull = {
-        number: 9,
+        number,
         title: 'plan',
         body: world.forge.marker === null ? '' : buildPlanPrMarkerLine(world.forge.marker),
-        state: 'open',
+        state: forge.state ?? 'open',
         merged: false,
         user: { login: world.forge.prAuthor },
-        head: { ref: 'plan', sha: world.forge.commits.at(-1) ?? first, repo: { id: 1 } },
+        head: { ref: 'plan', sha: forge.commits.at(-1) ?? first, repo: { id: 1 } },
         base: { ref: 'main', repo: { id: world.forge.sameRepository ? 1 : 2 } },
         changed_files: 1,
       };
@@ -1341,6 +1360,97 @@ test('receipt-write then verify: a trusted local confirmation approves; the rece
   assert.equal(after.digest, DIGEST);
   assert.equal(after.line, `Intent approval: approved (receipt, ${DIGEST.slice(0, 12)})`);
   assert.equal(world.ghCalls().length, 0, 'an approved receipt needs no forge read');
+});
+
+test('merge approval accepts an exact local receipt but never uses it for the forge route', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  const input = { ...world.input(), commit: world.first };
+  const evidence = { planPath: PLAN_FILE, digest: DIGEST };
+  const local = await verifyMergePlanApproval(input, { ...evidence, route: 'local' }, world.deps());
+  assert.deepEqual(local, { approved: true, source: 'receipt' });
+  assert.equal(world.ghCalls().length, 0);
+  const forge = await verifyMergePlanApproval(input, { ...evidence, route: 'forge' }, world.deps());
+  assert.equal(forge.approved, false);
+  const stale = await verifyMergePlanApproval(
+    input,
+    { ...evidence, digest: OTHER_DIGEST, route: 'local' },
+    world.deps(),
+  );
+  assert.equal(stale.approved, false);
+});
+
+test('merge approval finds the unique same-repository proof after a plan is republished', async (t) => {
+  const world = createWorld(t);
+  const second = world.commit(VIEW.replace('R-2', 'R-3'));
+  const marker = buildPlanPrMarkerLine(PLAN_FILE);
+  world.planMarkerNodes = [
+    { number: 9, body: marker, headRepository: { id: 'same-repo' } },
+    { number: 10, body: marker, headRepository: { id: 'same-repo' } },
+    { number: 11, body: marker, headRepository: { id: 'fork' } },
+  ];
+  world.planRequests = new Map([
+    [
+      9,
+      {
+        ...world.forge,
+        state: 'closed',
+        comments: [ghComment(9, 'alice', approveBody(DIGEST, world.first), { id: 'comment-9' })],
+      },
+    ],
+    [
+      10,
+      {
+        ...world.forge,
+        commits: [second],
+        comments: [ghComment(10, 'alice', approveBody(OTHER_DIGEST, second), { id: 'comment-10' })],
+      },
+    ],
+  ]);
+  const input = { ...world.input(), commit: second };
+  const evidence = { planPath: PLAN_FILE, digest: OTHER_DIGEST, route: 'forge' };
+  let fetched = false;
+  const runner = async (call) => {
+    if (call.executable === 'gh' && call.stdin?.includes('pullRequests(first:')) {
+      world.git('remote', 'set-url', 'origin', 'https://github.com/acme/other.git');
+    }
+    if (
+      !fetched &&
+      call.executable === 'git' &&
+      call.args.slice(2).join(' ') === `cat-file -t ${second}`
+    ) {
+      return { status: 128, stdout: '', stderr: 'missing commit before fetch' };
+    }
+    if (isFetch(call)) {
+      assert.deepEqual(call.args.slice(-2), [REMOTE_URL, 'refs/pull/10/head']);
+      fetched = true;
+    }
+    return world.runner(call);
+  };
+  assert.deepEqual(await verifyMergePlanApproval(input, evidence, { ...world.deps(), runner }), {
+    approved: true,
+    source: 'approval-comment',
+    pullRequest: 10,
+  });
+  assert.equal(fetched, true);
+  assert.equal(
+    world.calls.filter(
+      (call) => call.executable === 'git' && call.args.slice(2, 4).join(' ') === 'remote get-url',
+    ).length,
+    1,
+  );
+  assert.ok(
+    world
+      .ghCalls()
+      .filter((call) => call.args.includes('graphql'))
+      .every((call) => JSON.parse(call.stdin).variables.repo === 'widgets'),
+  );
+  world.git('remote', 'set-url', 'origin', REMOTE_URL);
+  world.planRequests.set(9, { ...world.planRequests.get(10), state: 'closed' });
+  assert.deepEqual(await verifyMergePlanApproval(input, evidence, world.deps()), {
+    approved: false,
+    blocker: 'plan-approval-ambiguous',
+  });
 });
 
 test('receipt: no token, environment or profile data is written, and nothing enters the plan', async (t) => {
