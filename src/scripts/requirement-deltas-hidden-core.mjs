@@ -54,6 +54,8 @@ const BRANCH =
   /^(?![-/.]|@$|.*(?:\.\.|\/\/|@\{|\.lock(?:\/|$)|\/\.))[^\x00-\x20\x7f~^:?*\[\\]+(?<![./])$/;
 const ROUTES = ['pr', 'local-merge', 'keep', 'in-place'];
 const STATE_NAME = /^(?:pending-[0-9a-f]{64}|receipt-[0-9a-f]{64}|lock|recovery)\.json$/;
+const LOCK_TEMP_PREFIX = '.hidden-delta-lock-';
+const LOCK_TEMP_NAME = /^\.hidden-delta-lock-[0-9a-f]{16}\.tmp$/;
 const SPEC_PATH = /^(?:index\.md|specs\/[a-z0-9]+(?:-[a-z0-9]+)*\.md)$/;
 const STALE_CODES = new Set([
   'delta-base-stale',
@@ -212,6 +214,33 @@ async function privateStorageExists(runtime) {
   return true;
 }
 
+async function privateStateFile(runtime, name, info) {
+  if (
+    !info.isFile() ||
+    (info.mode & 0o077) !== 0 ||
+    (process.getuid && info.uid !== process.getuid())
+  )
+    return false;
+  if (info.nlink === 1) return true;
+  // A killed no-clobber create can leave the verified lock and its temporary sibling linked.
+  if (info.nlink !== 2 || !['lock.json', 'recovery.json'].includes(name)) return false;
+  for (const entry of await fs.readdir(runtime.directory)) {
+    if (!LOCK_TEMP_NAME.test(entry)) continue;
+    const sibling = storagePath(runtime, entry);
+    const link = await fs.lstat(sibling).catch((error) => {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (link?.isFile() && link.dev === info.dev && link.ino === info.ino) {
+      await guardTarget(runtime.guard, sibling);
+      return true;
+    }
+  }
+  // The creator may have completed its unlink while we looked for the sibling.
+  const current = await fs.lstat(storagePath(runtime, name));
+  return current.dev === info.dev && current.ino === info.ino && current.nlink === 1;
+}
+
 async function readState(runtime, name, remove = false, removeVersion) {
   const target = storagePath(runtime, name);
   if (!(await privateStorageExists(runtime))) return null;
@@ -221,12 +250,7 @@ async function readState(runtime, name, remove = false, removeVersion) {
     throw error;
   });
   if (info === null) return null;
-  if (
-    !info.isFile() ||
-    info.nlink !== 1 ||
-    (info.mode & 0o077) !== 0 ||
-    (process.getuid && info.uid !== process.getuid())
-  )
+  if (!(await privateStateFile(runtime, name, info)))
     fail('unsafe-record', 'The pending state contains a non-private file');
   const state = await readRuntimeInputFile(
     target,
@@ -238,7 +262,16 @@ async function readState(runtime, name, remove = false, removeVersion) {
     {
       namePattern: STATE_NAME,
       strict: true,
-      verifyBytes(bytes) {
+      async verifyBytes(bytes) {
+        if (name === 'lock.json' || name === 'recovery.json') {
+          const current = await fs.lstat(target);
+          if (
+            current.dev !== info.dev ||
+            current.ino !== info.ino ||
+            !(await privateStateFile(runtime, name, current))
+          )
+            fail('unsafe-record', 'The pending state file changed or is not private');
+        }
         let decoded;
         try {
           decoded = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -295,7 +328,7 @@ async function takeLock(runtime, name) {
     runtime.guard,
     storagePath(runtime, name),
     storedBytes(runtime, value),
-    { tempPrefix: '.hidden-delta-lock-' },
+    { tempPrefix: LOCK_TEMP_PREFIX, requireHardLink: true },
   );
   if (!created) fail('busy', 'The hidden requirement-delta runtime is locked');
   return value;

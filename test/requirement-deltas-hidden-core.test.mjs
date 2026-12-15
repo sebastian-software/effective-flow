@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  link,
   mkdtemp,
   mkdir,
   readFile,
@@ -959,9 +960,23 @@ for (const primaryRemains of [false, true]) {
       await writeFile(join(directory, name), canonicalJson({ value, version }), { mode: 0o600 });
       return version;
     };
-    if (primaryRemains) await lockFile('lock.json', deadPid, 'primary');
+    if (primaryRemains) {
+      await lockFile('lock.json', deadPid, 'primary');
+      await link(
+        join(directory, 'lock.json'),
+        join(directory, '.hidden-delta-lock-0000000000000001.tmp'),
+      );
+    }
     await lockFile('recovery.json', process.pid, 'live');
     const run = command(f);
+    const alias = join(directory, 'foreign-alias');
+    await link(join(directory, 'recovery.json'), alias);
+    assert.equal((await run('pending-unlock')).error?.code, 'unsafe-record');
+    await rm(alias);
+    await link(
+      join(directory, 'recovery.json'),
+      join(directory, '.hidden-delta-lock-0000000000000002.tmp'),
+    );
     assert.equal((await run('pending-unlock')).data?.status, 'busy');
     const recoveryVersion = await lockFile('recovery.json', deadPid, 'orphan');
     const preview = await run('pending-unlock');

@@ -780,7 +780,8 @@ const LINK_UNSUPPORTED_CODES = Object.freeze(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 
 // holds the same way: a taken name is EEXIST. This fallback has a partial-file window: between the
 // exclusive create and the end of the write, a concurrent reader can see `target` empty or
 // partially written. A failed write removes the target only while it is still the inode this call
-// created.
+// created. Callers with a lock recovery protocol can require hard links so a failed link never
+// exposes a partially written owner record.
 //
 // Returns `{ created: true, bytes }`, or `{ created: false, code: 'EEXIST' }` when the target name
 // is taken; nothing is left behind in that case. After the create the target is verified: it must
@@ -816,7 +817,7 @@ export async function createNoClobber(context, target, content, options = {}) {
   } catch (error) {
     await fs.unlink(temporary).catch(() => {});
     if (error?.code === 'EEXIST') return { created: false, code: 'EEXIST' };
-    if (!LINK_UNSUPPORTED_CODES.includes(error?.code)) {
+    if (options.requireHardLink || !LINK_UNSUPPORTED_CODES.includes(error?.code)) {
       fail('WRITE_FAILED', `cannot create ${target}: ${error?.code ?? error?.message}`);
     }
     created = await writeExclusive(fs, target, bytes);

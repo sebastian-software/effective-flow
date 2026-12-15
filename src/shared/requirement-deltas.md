@@ -177,6 +177,8 @@ The helper resolves and checks the private runtime root from either entry. Keep 
   confirmation with the returned version as `confirmVersion`. An unverified owner keeps the lock in place.
   When an earlier recovery also stopped, clear its dead owner's lock first. If the result is
   `recovery-cleared`, preview the remaining delivery lock separately before removing it.
+  The private runtime filesystem must support hard links so a lock owner record is published
+  only after its complete contents have been written.
 - Use `pending-publication-check` with `{cwd, tool, mode?, delivery, texts}` at each hidden PR
   publication boundary. Supply the verified `pr` delivery's `branch`, `target` and `head`.
   Before push supply the full published commit messages as `texts.commits`. Before creating or
