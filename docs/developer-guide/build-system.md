@@ -1758,10 +1758,12 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   the writes and the spec-set comparison, importing plan-lint and plan-approval statically.
   `requirement-deltas-merge-core.mjs` implements the pinned merge-time comparison and approval
   checks; the [merge decision](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
-  explains its delivery boundaries. The
+  explains its delivery boundaries. `requirement-deltas-hidden-core.mjs` owns the private
+  pending records and replay journal for hidden deliveries. `requirement-deltas-delivery-core.mjs` supplies fresh
+  delivery evidence and invokes the existing guarded delivery operations. The
   `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
-  the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. All five files
-  are in `RUNTIME_SCRIPT_FILES` and pinned by the distribution smoke suite.
+  the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. The runtime
+  modules are in `RUNTIME_SCRIPT_FILES` and pinned by the distribution smoke suite.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an
   unknown one is rejected before stdin is read. The operations are `evidence-build`,

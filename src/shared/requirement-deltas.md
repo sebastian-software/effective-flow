@@ -108,10 +108,8 @@ Before the state action, run `apply` with `cwd` `EXECUTION_ROOT` and `approvalDi
 verified approval digest: under Autopilot the carried `intentApproval.digest`, otherwise the
 `digest` of `plan-approval verify` in state `approved`, else `null`. States A and C pass the plan's
 top-level path with `planCwd` the checkout the take-over reads it from; State D passes the archived
-path `A` with `planCwd` `EXECUTION_ROOT`. The hidden arm, before its move, runs `apply` with
-`cwd` `RUNTIME_STATE_ROOT`, `artifactDir` the resolved `plan.dir` and `file` the plan path `P`,
-both relative to `RUNTIME_STATE_ROOT`, the same `tool` and `approvalDigest`, and no `planCwd`; it
-decides hidden mode before the digest and returns `pending`. The archived basis applies nothing.
+path `A` with `planCwd` `EXECUTION_ROOT`. The archived basis applies nothing. The hidden arm follows
+"Hidden delivery". An explicit legacy `apply` call in hidden mode still returns `pending`.
 
 `applied` stages `touched` with the archive move; `unchanged` and `none` need nothing. The report
 adds one line: the `touched` files, `unchanged`, or one of the two lines below. A non-empty
@@ -122,9 +120,126 @@ status, or `ok: false` with its error code, becomes `Requirement deltas: blocked
 repair, and `restored: false` adds the `leftover` paths. It never aborts the handback: the commit
 still happens. Every `Requirement deltas: blocked` or `unplaced` line takes one route: `pr` passes
 it into the pull request description, and `branch` and `merge` report it in the completion report
-without stopping or downgrading the completion (`worktree-integration`, step 5). Hidden mode
-reports `Requirement deltas: pending — delta-hidden-pending`. These lines inform people only: the
+without stopping or downgrading the completion (`worktree-integration`, step 5). Hidden pending
+deltas report `Requirement deltas: pending — delta-hidden-pending` locally. These lines inform people only: the
 merge check decides by running `verify` again, never by reading them.
+
+### Hidden delivery
+
+Use the JSON CLI above with `tool` the calling workflow and `mode` when the caller's resolver
+requires it. Use the verified execution checkout as `cwd` for operations checking a local
+candidate or its staged tree, and `RUNTIME_STATE_ROOT` for PR reads, reconciliation and cleanup.
+The helper resolves and checks the private runtime root from either entry. Keep every envelope local.
+
+- `pending-record` with `{cwd, tool, artifactDir, file, planCwd?}` captures the approved plan.
+  Supply `planCwd` when the plan lives outside `cwd`. For an approved repair, pass `supersedes`
+  only when the operator explicitly identified and confirmed the local stale key to replace.
+  The helper checks the predecessor again before admitting the delivery. Retain the returned `key`. To attach a
+  delivery use `{cwd, tool, key, delivery}`. Before publishing a replacement PR on the same
+  source, head and target, use `pending-list` with `observe: true` to verify the preceding binding
+  is closed and unmerged, then attach with `retryClosed: true`. The helper checks closure again
+  under its lock and retains the old binding. `delivery` carries `route` (`pr`, `local-merge`,
+  `keep` or `in-place`), `branch`, `target` and the final verified `head`. For `local-merge`
+  include `expectedOld`. For an in-place commit call with the staged checkout before committing
+  and omit `head`. For uncommitted in-place handback also omit `head`, set `expectedParent` to
+  the verified current HEAD, and give `ownedPaths` as all literal changed file endpoints of
+  the implementation, including both sides of renames. The helper uses a private index.
+  Retain the returned `attemptId`. For a PR without a plan use `delivery` and
+  `noChange` instead of `key`: use the checked delivery's `head`, with `verification` and
+  `documentationSync` each equal to `no-normative-change` only when the corresponding gate
+  judged the complete delivery against the target and proved that it changes no normative
+  requirement. Carry the judgments with the verified head. Passing tests, a hidden-mode
+  surface verdict and an absent plan alone supply neither judgment.
+- `pending-bind` with `{cwd, tool, key, attemptId, number?}` binds the verified result. Supply the PR
+  number for a forge delivery, including a reused PR. A failed bind after successful publication
+  leaves the unbound attempt for lookup. Report it locally and preserve the delivery evidence.
+- In hidden condition 13 use `pending-check` with `{cwd, tool, number, expectedHead, expectedTarget}`.
+  Take `headSha` and the forge's unqualified `baseRef` branch from the same verified PR batch.
+  A passing delta precheck
+  is a pending delivery and takes the manual handback. Only `status: no-delta` admits the existing
+  merge checks. Before reporting readiness, re-read with `pending-check`. At the Phase-5 apply
+  boundary use `pending-merge` with the same fields and the resolved `delivery.mergeMethod`,
+  plus `mergeSubject` only if authorized by that route. Consume its verified success as the
+  result of the forge mutation. Never issue a second
+  merge call in response to a failure or unknown result.
+- To apply an eligible local candidate with pending deltas, call `pending-merge` with
+  `{cwd, tool, key, attemptId, localMerge: {operation, input}}`. Pass the exact 8b apply input
+  for `local-merge` or `local-merge-direct`, including `targetOid`. The helper checks the pending
+  record, runs that mutation under its lock, and confirms the result before replay.
+- For a confirmed merged PR use `replay` with `{cwd, tool, number}`. For an already-integrated local
+  route or a verified in-place commit use `{cwd, tool, key, attemptId}`. Cleanup inventories
+  through `pending-list` with `{cwd, tool, observe: true}`. Preview a replay with `replay` and
+  `{cwd, tool, key, attemptId, number?, cleanup: true, reconcileCommit?}` or a repair or discard with `discard`
+  and `{cwd, tool, key, action, attemptId?, number?}`. The only repair directions are `forward`
+  and `rollback`. Repeat the exact chosen action after confirmation with the returned version as
+  `confirmVersion`. Report unverified or busy outcomes without changing local specs.
+- Use `pending-unlock` with `{cwd, tool}` to preview recovery of a dead lock owner. Apply only after
+  confirmation with the returned version as `confirmVersion`. An unverified owner keeps the lock in place.
+  When an earlier recovery also stopped, clear its dead owner's lock first. If the result is
+  `recovery-cleared`, preview the remaining delivery lock separately before removing it.
+  The private runtime filesystem must support hard links so a lock owner record is published
+  only after its complete contents have been written.
+- Use `pending-publication-check` with `{cwd, tool, mode?, delivery, texts}` at each hidden PR
+  publication boundary. Supply the verified `pr` delivery's `branch`, `target` and `head`.
+  Before push supply the full published commit messages as `texts.commits`. Before creating or
+  updating a PR supply the final `texts.title` and `texts.body` after all append operations.
+  Before writing a reply or summary supply the exact strings as `texts.comments`.
+  Require `ok: true` and `data.status: clear` for that payload. On a refusal use public delivery
+  evidence to rebuild and recheck, or stop. Keep the comparison and its result local.
+
+The hidden runtime belongs to the verified `RUNTIME_STATE_ROOT`. Record the approved snapshot
+before the plan moves and attach the exact final delivery candidate before a push or delivery
+mutation. Keep the approved snapshot through Autopilot's deferred archive. The record and all
+matching, failure and replay details stay private, including on rejected or interrupted delivery.
+
+Hidden PR lookup identifies attempts by verified repository, source repository and ref or existing
+PR binding, then verifies target and head. A retargeted or moved delivery stays visible and fails
+the evidence check. An empty store, failed proof or unresolved binding cannot authorize automatic
+merge. A no-delta result requires a local receipt for the exact current delivery. Recheck that
+receipt and competing pending attempts under the same runtime lock at the merge boundary.
+
+When `deliver` or a direct `pr` takes over a kept branch, use `pending-list` to find pending
+`keep` attempts for the verified repository and source ref before withdrawal or push. Attach the new
+route with `pending-record` and the same key. Require the candidate to contain the entire
+recorded delivery. A matching record without that proof stops this handback and preserves
+the branch and record. No matching record permits ordinary publication without automatic
+merge authorization, unless the caller has the two checked no-change verdicts above.
+If the inspected candidate is already attached by the caller, carry that attempt through
+publication and leave its bind to the caller. A record's planned target is checked after
+source lookup; a conflicting or ambiguous attempt stops publication.
+
+The current forge routes hand back a PR with pending deltas before a merge preview or mutation.
+After a manual merge, replay requires evidence binding the merge commit to its actual target
+branch at merge time, verified delivery lineage and a fresh local precheck. For GitHub use the
+verified PR's historical merge event and compare its commit and merge ref. A current PR base
+alone does not prove that result. Keep the record pending when a provider cannot supply proof.
+
+For either local merge route, preserve the delivery tip and bind the actual local branch, expected
+old OID and prepared candidate before the guarded update. Re-check a new candidate and reconcile
+an already-integrated result before removing worktree artifacts. An ambiguous mutation outcome
+requires fresh observation before replay or another mutation. Never replay a known refusal.
+
+For an in-place delivery commit, attach the staged tree and parent before committing, then bind
+the verified resulting commit and replay. If work stays uncommitted, record its full delivery
+tree from the owned paths and leave the attempt unbound. Report the key, attempt ID and plan
+path. For a manual commit or squash of that candidate, show the key, verified target and exact
+commit in cleanup and obtain confirmation that it contains the whole recorded delivery.
+Supply that exact OID as `reconcileCommit` in the cleanup replay preview and confirmation. A changed
+target, candidate or record invalidates the preview.
+
+At Merge Gate entry, once the canonical repository and effective mode are verified,
+call `pending-list` with `repository` as the verified origin host and lower-case repository
+slug joined by a slash, and `observe: true`, including for an
+already-merged PR without an issue receipt. Report matched records and observation gaps
+locally. In effective `merge`, pass confirmed merged attempts for that repository to keyed
+`replay`, oldest proven merge first. Skip no-delta and completed records. Skip overlapping
+deliveries whose order cannot be proved. The helper re-verifies every replay. For the
+explicitly named, already-merged PR also use its number to recover an unbound attempt.
+In `report`, perform no replay or bind. A `no-merge` limit or an unanswered offer keeps it
+report-only. Cleanup previews replay, discard and journal repair.
+On apply, require the same confirmed operation and fresh evidence.
+Closed PRs suspend their deltas. Confirmed discard suppresses the snapshot and allows recovery
+on a subsequent verified reopen or merge.
 
 ### Sync gate
 
@@ -156,7 +271,7 @@ accepts an exact approval receipt as well as verified forge evidence. For `tool:
 `data.candidate` and `data.route`. Any failure or missing field stops the action. Report the
 supplied code, failures and repair, with both OIDs, and keep the committed branch. The helper
 is read-only. PR body status lines and evidence from earlier evaluations do not authorize a
-later action. Hidden mode defers this procedure to 8c and makes no helper call.
+later action. Hidden mode uses "Hidden delivery" and does not call `merge-check`.
 
 #### Forge merge gate
 
@@ -179,7 +294,7 @@ or unreadable state never starts repair.
 
 Once the head contains the pinned target, evaluate condition 13 with `tool: merge-gate` and
 `route: forge`. Capture `affected`, `passed` and `forgeSystemState` with that batch's exact OID
-pair. A blocking result stops the run and admits no plan-closeout override. Outside the hidden-mode deferral, the
+pair. A blocking result stops the run and admits no plan-closeout override. Outside hidden mode the
 existing Phase-5 route and draft-ready path require a passing result for the current pair with
 `data.affected: false` and `data.forgeSystemState: absent`. Only the helper's explicit `absent`
 proves that the pinned range lacks a System-State layer and that a possible forward target

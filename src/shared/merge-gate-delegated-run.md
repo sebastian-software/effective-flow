@@ -679,7 +679,7 @@ gate run inline generates it at the start. Use
 - per Phase-4 evaluation, condition 12's helper result, its error code or hidden mode; the
   `textTrusted` value of the author permission read in `merge-gate-plan-closeout`, once; and per
   consumed `plan-closeout` `Merge anyway` instance its digest and option, appended
-- condition 13's pinned OIDs and result or hidden-mode deferral, and any Phase-2 ancestry return
+- condition 13's pinned OIDs and result or local evidence outcome, and any Phase-2 ancestry return
   and route refusal. Record for reporting only. A resumed evaluation runs the check again.
 - when a pilot observation was reserved, its three anonymous correction counters; its identifiers
   only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` or
@@ -1489,12 +1489,13 @@ the draft-ready path, including a new batch after marking ready.
     included, where any `Merge anyway` digest the wisdom file records equals the recomputed one; a
     failed call, nonzero exit or `ok: false` leaves it unmet.
 
-13. the requirement-delta merge check passes at the pinned target and verified head. Hidden mode
-    defers this condition to 8c.
+13. the requirement-delta merge check passes at the pinned target and verified head. In hidden mode
+    evaluate the delivery against the local evidence under "Hidden delivery". A failed or unknown
+    check leaves this condition unmet.
 
 ```lazy-include
 requirement-deltas
-when: Phase 4 evaluates condition 13 outside hidden mode, Phase 5 considers its evidence, or Phase 2 consumes a pinned ancestry return
+when: Phase 4 evaluates condition 13, Phase 5 considers its evidence, or Phase 2 consumes a pinned ancestry return
 ```
 
 ```lazy-include
@@ -1539,7 +1540,8 @@ helper code and supplied mutation flag and HTTP status, and the actual observed 
 ### Phase 5: Merge
 
 If all Phase-4 conditions hold, apply the requirement-delta merge-route decision for that
-batch before reporting readiness or making any `pr-merge` call.
+batch before reporting readiness or making any `pr-merge` call. In hidden mode apply "Hidden
+delivery" instead. Hand back a pending or unverified delivery before a forge merge preview.
 In mode `report`, or when any Phase-4 condition failed, report the exact unmet condition and perform
 no merge. In mode `report` that is the only thing withheld: the repairs, any conflict resolution and
 its pushed merge commit, any bot trigger Phase 3 posted, and the delegated `{{SKILL:iterate}}` rounds
@@ -1547,8 +1549,9 @@ of the earlier phases have already happened, and the run ends by reporting wheth
 is merge-ready and what a merge run would still need.
 
 On the eligible merge path call `pr-merge` with `delivery.mergeMethod` and `VERIFIED_HEAD_SHA`
-as the expected head.
-Inspect the default dry-run command preview, then repeat with `--apply`.
+as the expected head outside hidden mode. Inspect the dry-run preview and repeat with `--apply`.
+In hidden mode use only `pending-merge` as specified in "Hidden delivery", which holds its lock
+from the fresh local evidence check through mutation.
 
 - If the expected head SHA no longer matches the current head, the operation **fails closed**: a
   human pushed while the gate was working. Report that and do not retry blindly.
@@ -1560,8 +1563,10 @@ Inspect the default dry-run command preview, then repeat with `--apply`.
 ### Phase 5.5: Observe linked issues after merge
 
 Enter this phase only after a fresh PR read proves either that Phase 5 merged the pull request or
-that Phase 0 selected observer-only mode. That read is a `pr-read` with `receiptContext: {}`. Every
-ending below preserves the merge result and makes no tracker access. After a `valid` Phase 0
+that Phase 0 selected observer-only mode. That read is a `pr-read` with `receiptContext: {}`.
+After a successful hidden Phase-5 merge reconcile the corresponding local record under
+"Hidden delivery", before the issue-receipt allowlist. A verified no-delta receipt has no changes
+to replay. Every ending below preserves the merge result and makes no tracker access. After a `valid` Phase 0
 receipt, a non-`valid` entry read makes the Phase 6 result `changed`. A digest mismatch Entry step
 4 recorded makes the Phase 6 result `changed` and ends this phase. Without a `valid` Phase 0
 receipt or a trusted non-empty Phase 0 fallback result, the phase ends here whatever the entry read
@@ -1691,7 +1696,7 @@ only `wait` for the report-and-stop path and retains its existing structured ret
    - condition 12: in hidden mode that it did not apply; otherwise, where `merge-gate-plan-closeout`
      was loaded, its "Phase 6 report lines";
    - condition 13's checked OID pair, affected status and System-State classification, any
-     failure and repair, or its hidden-mode deferral. Report a route refusal as
+     failure and repair, or its local evidence outcome. Report a route refusal as
      `unqualified-merge-route`.
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
      `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed

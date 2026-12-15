@@ -3705,8 +3705,12 @@ async function indexListing(root, indexFile, runner) {
   const result = await git(runner, root, ['ls-files', '--stage', '-v', '-z'], {
     env: { GIT_INDEX_FILE: indexFile },
   });
+  return parseIndexListing(result.stdout);
+}
+
+function parseIndexListing(output) {
   const entries = new Map();
-  for (const record of asText(result.stdout).split('\0').filter(Boolean)) {
+  for (const record of asText(output).split('\0').filter(Boolean)) {
     const tab = record.indexOf('\t');
     const fields = tab === -1 ? [] : record.slice(0, tab).split(' ');
     const repoPath = tab === -1 ? '' : record.slice(tab + 1);
@@ -3771,17 +3775,17 @@ async function compareAndSwapRef(root, ref, newOid, oldOid, message, runner, res
       ...binding,
       status: result?.status ?? null,
       refUpdateConfirmed: result?.status === 0,
+      refMutationMayHaveSucceeded: result === null || result.status === 0,
       mutationMayHaveSucceeded: true,
     });
   }
   const current = probe.oid;
-  if (lost !== null && current === oldOid) throw lost;
   if (result === null) {
-    fail('BASE_CAS_LOST', 'the base update response was lost and the ref ownership is unknown', {
-      ...binding,
-      actualOid: current,
-      mutationMayHaveSucceeded: true,
-    });
+    fail(
+      current === oldOid ? (lost?.code ?? 'COMMAND_FAILED') : 'BASE_CAS_LOST',
+      'the base update response was lost and the ref ownership is unknown',
+      { ...binding, actualOid: current, mutationMayHaveSucceeded: true },
+    );
   }
   if (result.status === 0 || current !== oldOid) {
     fail('BASE_CAS_LOST', 'the base branch moved before its compare-and-swap update', {
@@ -3791,8 +3795,11 @@ async function compareAndSwapRef(root, ref, newOid, oldOid, message, runner, res
     });
   }
   fail('COMMAND_FAILED', 'git refused the base update', {
+    ...binding,
     status: result.status,
     stderr: diagnosticText(result.stderr),
+    actualOid: current,
+    mutationMayHaveSucceeded: false,
   });
 }
 
@@ -4284,8 +4291,12 @@ export async function localMerge(input, options = {}) {
     checkout: repository.checkout,
     hooksSkipped: true,
   };
+  const indexEvidence =
+    options.includeManifestEndpoints === true
+      ? { manifestEndpoints: manifestEndpointPaths(manifest) }
+      : {};
   if (await isAncestor(root, tipOid, base.ref, runner)) {
-    return { ...summary, status: 'already-integrated', applied: false };
+    return { ...summary, ...indexEvidence, status: 'already-integrated', applied: false };
   }
   try {
     await localMergeGuards(repository, runner, fs);
@@ -4363,7 +4374,8 @@ export async function localMerge(input, options = {}) {
   } catch (error) {
     throw withNoMutation(error, 'local merge failed before the base moved');
   }
-  if (options.apply !== true) return { ...summary, status: 'ready', applied: false };
+  if (options.apply !== true)
+    return { ...summary, ...indexEvidence, status: 'ready', applied: false };
 
   let alignedPaths = [];
   if (repository.checkout === 'source-on-base') {
@@ -4759,6 +4771,82 @@ async function directDirtyPaths(root, runner) {
   return dirty.length === 0 ? await hiddenWorktreeChanges({ root }, { runner }) : dirty;
 }
 
+// Read-only checkout evidence for a durable hidden delivery attempt. Ref observation is the
+// caller's responsibility and brackets this check. Hash logical index entries, since Git may
+// refresh stat data or re-encode an equivalent index during a checkout.
+export async function inspectLocalMergeCheckout(input, options) {
+  const runner = localMergeRunner(options.runner);
+  const fs = localMergeFs(options);
+  const repository = await localMergeRepository(input, runner, fs);
+  const { root, headOid } = repository.source;
+  const { sourceBranch: branch, checkout } = repository;
+  const indexLock = path.resolve(
+    root,
+    await gitText(runner, root, ['rev-parse', '--git-path', 'index.lock']),
+  );
+  const requireUnlocked = async () => {
+    try {
+      await fs.lstat(indexLock);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return;
+      throw error;
+    }
+    fail('INDEX_LOCKED', 'the source index is locked', { indexLock });
+  };
+  await localMergeGuards(repository, runner, fs);
+  await requireUnlocked();
+  const readIndex = async () => {
+    const listing = await git(runner, root, ['ls-files', '--stage', '-v', '-z']);
+    return Buffer.isBuffer(listing.stdout) ? listing.stdout : Buffer.from(listing.stdout);
+  };
+  const listing = await readIndex();
+  const index = createHash('sha256').update(listing).digest('hex');
+  let alignment;
+  if (checkout === 'source-on-base' && input.indexAlignment !== undefined) {
+    const { endpoints, targetOid } = input.indexAlignment;
+    // Hash the original entry bytes outside the selected paths, including modes, stages and flags.
+    // A round trip through a string could lose distinctions between non-UTF-8 Git paths.
+    const excluded = new Set(endpoints);
+    const unrelated = createHash('sha256');
+    for (let start = 0; start < listing.length;) {
+      const end = listing.indexOf(0, start);
+      const tab = listing.indexOf(9, start);
+      if (end < 0 || tab < 0 || tab >= end) fail('COMMAND_FAILED', 'Malformed index listing');
+      const filename = listing.subarray(tab + 1, end);
+      const name = filename.toString('utf8');
+      if (!excluded.has(name) || !filename.equals(Buffer.from(name))) {
+        unrelated.update(listing.subarray(start, end + 1));
+      }
+      start = end + 1;
+    }
+    alignment = {
+      endpoints,
+      unrelated: unrelated.digest('hex'),
+    };
+    if (targetOid !== undefined) {
+      const entries = parseIndexListing(listing);
+      const targets = new Map();
+      for (const endpoint of endpoints) {
+        targets.set(endpoint, await treeState(root, targetOid, endpoint, runner));
+      }
+      alignment.aligned = indexAlignmentMismatches(entries, entries, targets).length === 0;
+    }
+  }
+  const clean =
+    input.checkClean && checkout === 'source-on-base'
+      ? (await directDirtyPaths(root, runner)).length === 0
+      : null;
+  await requireUnlocked();
+  await localMergeGuards(repository, runner, fs);
+  if (
+    (await currentBranch(root, runner)) !== branch ||
+    (await readRefOid(root, 'HEAD', runner)) !== headOid ||
+    !(await readIndex()).equals(listing)
+  )
+    fail('SOURCE_CHECKOUT_CHANGED', 'the source checkout changed during reconciliation');
+  return { root, branch, headOid, checkout, index, clean, ...(alignment && { alignment }) };
+}
+
 // On the base, align the clean checkout to the exact candidate while detached. After a confirmed
 // or unknown update, preserve the ref: it may already have an attached checkout.
 async function applyDirectMerge(repository, update, options) {
@@ -4846,16 +4934,11 @@ async function applyDirectMerge(repository, update, options) {
     try {
       if (reattachAttempted) {
         if (await checkoutMatches(base.branch, targetOid)) return;
-      } else if (
-        detachAttempted &&
-        !refMoved &&
-        !uncertain &&
-        (await checkoutMatches(null, targetOid))
-      ) {
+      } else if (detachAttempted && !refMoved && (await checkoutMatches(null, targetOid))) {
         const baseNow = await probeRefOid(root, base.ref, runner);
         if (baseNow.oid === base.oid) {
           await switchTo(base.branch, false);
-        } else if (baseNow.state === 'oid') {
+        } else if (!uncertain && baseNow.state === 'oid') {
           await switchTo(base.oid, true);
         }
       }
@@ -4874,6 +4957,8 @@ async function applyDirectMerge(repository, update, options) {
       targetOid,
       refRestored: null,
       worktreeRestored,
+      refMutationMayHaveSucceeded:
+        refMoved || (error?.details?.refMutationMayHaveSucceeded ?? uncertain),
       mutationMayHaveSucceeded: !worktreeRestored || refMoved || uncertain,
     };
     throw failure;
@@ -4910,6 +4995,7 @@ export async function localMergeDirect(input, options = {}) {
     fail('BASE_CAS_LOST', 'the local target no longer holds the expected commit', {
       expectedOid,
       actualOid: base.oid,
+      mutationMayHaveSucceeded: false,
     });
   }
   if ((await resolveCommit(root, tipOid, runner)) !== tipOid) {

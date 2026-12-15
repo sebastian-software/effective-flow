@@ -474,6 +474,24 @@ const QUESTION_INVENTORY = Object.freeze(
         'header: PR review',
       ],
     ],
+    'shared/requirement-deltas.md': [
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'and `rollback`. Repeat the exact chosen action after confirmation with the returned version as',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'confirmation with the returned version as `confirmVersion`. An unverified owner keeps the lock in place.',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'commit in cleanup and obtain confirmation that it contains the whole recorded delivery.',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'Supply that exact OID as `reconcileCommit` in the cleanup replay preview and confirmation. A changed',
+      ],
+    ],
     'shared/review-depth.md': [
       [
         'not-a-site: a reviewer re-check verifying a corrected finding, not a user question; P-BAT skips the ladder that loads it',

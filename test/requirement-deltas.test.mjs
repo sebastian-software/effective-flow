@@ -152,7 +152,10 @@ test('CLI: an unknown operation or bad usage fails before stdin is read, exit 2'
     });
     assert.equal(envelope.ok, false, argv.join(' '));
     assert.equal(envelope.error.code, 'INVALID_INPUT');
-    assert.match(envelope.error.message, /<parse\|precheck\|apply\|verify\|merge-check>/);
+    assert.match(
+      envelope.error.message,
+      /<parse\|precheck\|apply\|verify\|merge-check\|pending-record\|/,
+    );
     assert.equal(exitCode, 2);
     assert.equal(stdout.split('\n').filter(Boolean).length, 1);
     assert.deepEqual(JSON.parse(stdout), envelope);

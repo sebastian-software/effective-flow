@@ -513,6 +513,24 @@ test('createNoClobber falls back to an exclusive create when link is unsupported
 // Invariant: the fallback keeps no-clobber: a name taken before the exclusive create is EEXIST and
 // the existing file stays; a failed fallback write removes only its own file; a link() failure
 // outside the unsupported set stays a WRITE_FAILED that creates nothing.
+test('createNoClobber can reject the partial-file fallback for locks', async (t) => {
+  const { context, directory } = await reviewDirectory(t);
+  const target = join(directory, 'lock.md');
+  await assert.rejects(
+    createNoClobber(context, target, 'owner\n', {
+      tempPrefix: PREFIX,
+      requireHardLink: true,
+      fs: {
+        async link() {
+          throw Object.assign(new Error('unsupported link'), { code: 'ENOTSUP' });
+        },
+      },
+    }),
+    { code: 'WRITE_FAILED' },
+  );
+  assert.deepEqual(readdirSync(directory), []);
+});
+
 test('createNoClobber fallback never replaces a taken name and cleans up a failed write', async (t) => {
   const { context, directory } = await reviewDirectory(t);
   const taken = join(directory, 'taken.md');

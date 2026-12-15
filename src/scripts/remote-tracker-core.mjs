@@ -4524,6 +4524,28 @@ function flattenPages(value) {
   return Array.isArray(value) && value.every(Array.isArray) ? value.flat() : value;
 }
 
+// An empty filtered list is negative evidence only when no row with the requested
+// source ref lacked the repository identity that the filter needs.
+function sourceIdentityEvidence(operation, input, items) {
+  if (
+    operation !== 'pr-list' ||
+    typeof input.head !== 'string' ||
+    !input.head.includes(':') ||
+    input.state !== 'all'
+  )
+    return {};
+  const ref = input.head.slice(input.head.indexOf(':') + 1);
+  return {
+    sourceIdentityComplete: items.every(
+      (item) =>
+        typeof item?.head?.ref === 'string' &&
+        (item.head.ref !== ref ||
+          (normalizeHeadRepository(item.head) !== undefined &&
+            normalizeSameRepository(item.head, item.base) !== undefined)),
+    ),
+  };
+}
+
 const URL_CANDIDATE = /https?:\/\/[^\s<>"']+/g;
 
 // tea's create commands have no `--output json`, so the result URL has to come out of the human
@@ -4716,6 +4738,17 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
     case 'pr-read': {
       if (flattened?.output !== undefined) return { ...flattened, repository: repository.slug };
       const record = normalizePullRequestRecord(flattened, repository, metadata);
+      if (input.deliveryIdentity === true) {
+        return {
+          ...record,
+          deliveryIdentity: {
+            baseRepository: repositorySlug(flattened?.base?.repo),
+            headSha: flattened?.head?.sha,
+            merged: flattened?.merged,
+            nodeId: flattened?.node_id,
+          },
+        };
+      }
       return repository.provider === 'forgejo' && flattened?.merged === true
         ? { ...record, state: 'merged' }
         : record;
@@ -6851,7 +6884,8 @@ async function executePrWakeWaitCall(input, options) {
 // (older than the Gitea 1.16 API surface) leaves the window itself unguarded, and there is no local
 // substitute for that.
 async function mergeHeadGuard(input, repository, runner) {
-  const expected = expectedHeadSha(input.payload ?? input);
+  const payload = input.payload ?? input;
+  const expected = expectedHeadSha(payload);
   const status = (await readPullRequestStatus(input, repository, runner)).result;
   const actual = typeof status.headSha === 'string' ? status.headSha.toLowerCase() : undefined;
   if (actual !== expected) {
@@ -6859,6 +6893,14 @@ async function mergeHeadGuard(input, repository, runner) {
       number: status.number,
       expectedHeadSha: expected,
       actualHeadSha: actual,
+      merged: false,
+    });
+  }
+  if (payload.expectedBaseRef !== undefined && status.baseRef !== payload.expectedBaseRef) {
+    fail('STALE_WRITE', 'pull-request target moved after the caller verified it', {
+      number: status.number,
+      expectedBaseRef: payload.expectedBaseRef,
+      actualBaseRef: status.baseRef,
       merged: false,
     });
   }
@@ -11600,6 +11642,7 @@ async function executeProbedOperation(
         provider: activeRepository.provider,
         data: {
           result: normalizeRemoteData(operation, paginated.items, activeRepository, input),
+          ...sourceIdentityEvidence(operation, input, paginated.items),
           commands: paginated.commands,
           pagesFetched: paginated.pagesFetched,
           conditionalWriteAvailable: false,
@@ -12072,6 +12115,11 @@ async function executeProbedOperation(
       operation,
       provider: activeRepository.provider,
       data: {
+        ...sourceIdentityEvidence(
+          operation,
+          input,
+          Array.isArray(parsed.raw) ? flattenPages(parsed.raw) : [],
+        ),
         // Attached here, not in the shared normalizer, so the internal `pr-read`s of other
         // operations can never emit or drop receipt fields.
         result:
