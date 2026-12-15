@@ -5,6 +5,33 @@
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/2.0-integration
 
+## Approval view
+
+**Intent:** A genuinely new project gets the 2.0 structure from `setup` and its founding documents from a new `foundation` tool. Foundation turns an elaborated, person-approved concept into the system entry, glossary, architecture overview, concise ADRs, an empty spec set and one first vertical-slice plan whose proposed requirements are `add` deltas. The entry marks the project pre-implementation until that plan's deltas are delivered. An established product that installs Effective Flow for the first time is routed to `flow-upgrade` instead.
+
+**Decisions:**
+
+- Setup classifies a first installation with a read-only helper: no tracked files beyond a fixed bootstrap set (readme, licence, ignore and editor files, agent instructions, concepts, the setup ADR) and no Flow structure means eligible; product files mean established; anything else asks. Only an eligible repository offers "New project", and only that explicit choice writes the proof.
+- The proof is two setup-written configuration rows, `structure.version | 2` and `structure.initialization | greenfield`, in the project-setup ADR (the hidden configuration in hidden mode). A shipped `setup-proof` evidence provider proves them, so the gate reports `current` for that repository. No allowlist extension is added.
+- An established or ambiguous-then-established repository keeps today's setup without the structure rows and gets one line pointing to `flow-upgrade` (package 11).
+- `foundation` requires the concept's `plan-approval verify` state `approved` and the exact `Elaborated` status; `stale`, `absent`, `invalid`, `blocked`, a draft or an unclear status stop with the reason. It checks that its proposals stay inside the approved view.
+- Foundation prepares every file first, shows them for inspection, then writes once. An identical existing file is kept, a differing one stops the run with the conflict list, and the first plan is found again by its concept link, so a retry never duplicates ADRs or plans.
+- The entry carries a `## State` section naming the first plan. `requirement-deltas apply` removes it in the archival that applies that plan's deltas, so the current spec has no proposed behavior before delivery. In hidden mode apply stays `pending` until 8c.
+- `build` no longer writes the one-time initial-state plan: `src/shared/initial-state-documentation.md` is removed, and a repository without plans or system state gets a pointer to `setup` plus `foundation` (new) or `flow-upgrade` (existing).
+
+**Non-goals:**
+
+- No `flow-upgrade` and no production activation of the gate (package 11); acceptance forces the gate active in a test build.
+- No merge-time recheck (8b) and no hidden-mode replay (8c); this package only consumes their outcome.
+- No capability split heuristics beyond the concept's stated scope; foundation proposes, the person approves the first plan.
+
+**Risks:**
+
+- The proof rows are cooperative evidence like a receipt, not a security boundary; a copied ADR would admit a repository.
+- Legacy 1.x repositories lose the initial-state plan before `flow-upgrade` exists.
+- Package 5 changes the same setup files; budgets and conflicts are re-measured after each sync.
+- End-to-end acceptance waits for 8b (merge of the first delivery) and, for hidden mode, 8c.
+
 ## Requirement
 
 Give a genuinely new project a reviewed foundation and first vertical-slice plan while marking proposed behavior as future work. This is work package 10 of [Living system state and lightweight approval](../concept/2026-12-08-living-system-state-and-lightweight-approval.md), Aspect 5. The planning source is concept PR #949 at `28eafcd0`. Use the feature workflow because this adds or changes public workflow behavior.
