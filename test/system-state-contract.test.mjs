@@ -346,7 +346,7 @@ test('archival keeps the handback going on a failed delta apply and routes the b
   );
   assert.match(
     handback,
-    /Report any `Requirement deltas:` blocked or unplaced line archival reported; it never stops the merge\./,
+    /Report any `Requirement deltas:` blocked or unplaced line archival reported as information\./,
   );
   assert.match(
     flat(read('tools/pr.md')),

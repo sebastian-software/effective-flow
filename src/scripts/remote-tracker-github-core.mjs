@@ -558,10 +558,38 @@ const APPROVAL_EVIDENCE_SELECTIONS = Object.freeze({
   commits: `commits(first:100,after:$cursor){totalCount nodes{commit{oid}}${PAGE_INFO}}`,
 });
 
-export function buildGithubApprovalEvidencePagePlan(repository, number, connection, cursor) {
-  const selection = APPROVAL_EVIDENCE_SELECTIONS[connection];
+export function buildGithubPlanMarkerPagePlan(repository, cursor) {
+  const query = `query($owner:String!,$repo:String!,$cursor:String){
+    repository(owner:$owner,name:$repo){id
+      pullRequests(first:100,after:$cursor,states:[OPEN,CLOSED,MERGED],orderBy:{field:CREATED_AT,direction:ASC}){
+        totalCount nodes{number body headRepository{id}} ${PAGE_INFO}
+      }
+    }
+  }`;
+  return mutationPlan(
+    'gh',
+    ['api', ...ghHostArgs(repository), 'graphql', '--input', '-'],
+    jsonStdin({
+      query,
+      variables: { owner: repository.owner, repo: repository.repository, cursor },
+    }),
+    { timeoutMs: REPOSITORY_READ_TIMEOUT_MS },
+  );
+}
+
+export function buildGithubApprovalEvidencePagePlan(
+  repository,
+  number,
+  connection,
+  cursor,
+  strict = false,
+) {
+  let selection = APPROVAL_EVIDENCE_SELECTIONS[connection];
   if (selection === undefined) {
     fail('INVALID_PAYLOAD', `unknown approval evidence connection: ${connection}`);
+  }
+  if (strict && connection !== 'commits') {
+    selection = selection.replace('nodes{', 'totalCount nodes{id ');
   }
   const query = `query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){${selection}}}}`;
   return mutationPlan(
@@ -873,6 +901,17 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
     // in `remote-tracker-core.mjs` pages every connection and lists each request it ran.
     case 'pr-approval-evidence-read':
       return buildGithubApprovalEvidencePagePlan(repository, prNumber(input), 'comments');
+    case 'plan-inventory-page':
+      return mutationPlan('gh', [
+        'api',
+        ...hostArgs,
+        `${ghEndpoint('pulls')}?${new URLSearchParams({
+          state: 'open',
+          base: input.base,
+          per_page: String(input.limit),
+          page: String(input.page),
+        })}`,
+      ]);
     case 'pr-list': {
       const query = new URLSearchParams({ state: input.state ?? 'open', per_page: '100' });
       if (input.head) query.set('head', input.head);

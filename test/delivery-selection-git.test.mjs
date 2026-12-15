@@ -34,6 +34,7 @@ import {
   inventoryRepository,
   localMerge,
   localMergeCommit,
+  localMergeDirect,
   nonInteractiveFetchEnv,
   parsePorcelainV2Z,
   reconcileDelivery,
@@ -52,6 +53,51 @@ const GIT_ENV = {
   GIT_COMMITTER_NAME: 'Effective Flow Test',
   GIT_COMMITTER_EMAIL: 'effective-flow@example.invalid',
 };
+
+// Model a forge executor that can bind both refs atomically. The current forge adapters do not
+// offer this transaction. Use Git's actual ref transaction as the qualified executor double.
+test('a qualified merge executor refuses a moved head or an up-to-date but changed target', (t) => {
+  const { sourceRoot: root } = createRepository(t);
+  const base = git(root, 'rev-parse', 'HEAD');
+  write(root, 'docs/system/specs/billing.md', 'changed spec\n');
+  git(root, 'add', 'docs/system/specs/billing.md');
+  git(root, 'commit', '-m', 'change spec');
+  const movedBase = git(root, 'rev-parse', 'HEAD');
+  git(root, 'revert', '--no-edit', movedBase);
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  git(root, 'commit', '--allow-empty', '-m', 'new PR head');
+  const movedHead = git(root, 'rev-parse', 'HEAD');
+  const headRef = 'refs/heads/fixture-pr-head';
+  const targetRef = 'refs/heads/fixture-target';
+
+  assert.equal(
+    git(root, 'rev-parse', `${base}^{tree}`),
+    git(root, 'rev-parse', `${candidate}^{tree}`),
+  );
+  assert.notEqual(
+    git(root, 'rev-parse', `${movedBase}^{tree}`),
+    git(root, 'rev-parse', `${candidate}^{tree}`),
+  );
+  git(root, 'merge-base', '--is-ancestor', movedBase, candidate);
+
+  const merge = () =>
+    runGit(root, ['update-ref', '--stdin'], {
+      input: `start\nverify ${headRef} ${candidate}\nupdate ${targetRef} ${candidate} ${base}\nprepare\ncommit\n`,
+    });
+
+  for (const [head, target] of [
+    [movedHead, base],
+    [candidate, movedBase],
+  ]) {
+    git(root, 'update-ref', headRef, head);
+    git(root, 'update-ref', targetRef, target);
+    assert.notEqual(merge().status, 0);
+    assert.equal(git(root, 'rev-parse', targetRef), target);
+  }
+  git(root, 'update-ref', targetRef, base);
+  assert.equal(merge().status, 0);
+  assert.equal(git(root, 'rev-parse', targetRef), candidate);
+});
 
 function runGit(root, args, { input } = {}) {
   return spawnSync('git', ['-C', root, ...args], {
@@ -2726,6 +2772,267 @@ describe('local-merge', () => {
       mergeOid,
     };
   }
+
+  // The actual return branch is the CAS target, including when it diverges from delivery.
+  for (const divergent of [false, true]) {
+    test(`direct local merge prepares and applies the exact ${divergent ? 'merge commit' : 'fast-forward'} on the return branch`, async (t) => {
+      const fixture = createLocalFixture(t, { onBase: false });
+      ugit(fixture.sourceRoot, 'branch', 'return-branch', fixture.creationOid);
+      write(fixture.deliveryRoot, 'delivered.txt', 'delivery\n');
+      ugit(fixture.deliveryRoot, 'add', 'delivered.txt');
+      ugit(fixture.deliveryRoot, 'commit', '--quiet', '-m', 'delivery');
+      const tip = ugit(fixture.deliveryRoot, 'rev-parse', 'HEAD');
+      const base = divergent
+        ? commitOnBranch(fixture, 'return-branch', { 'base.txt': 'base\n' })
+        : fixture.creationOid;
+      const input = {
+        runtimeStateRoot: fixture.sourceRoot,
+        localBranch: 'return-branch',
+        deliveryBranch: 'delivery',
+        deliveryTipOid: tip,
+        expectedOid: base,
+        message: 'Merge delivery',
+      };
+      const script = fileURLToPath(
+        new URL('../src/scripts/delivery-selection.mjs', import.meta.url),
+      );
+      const cli = (payload) =>
+        spawnSync(process.execPath, [script, 'local-merge-direct', '--apply'], {
+          input: JSON.stringify(payload),
+          env: UPSTREAM_GIT_ENV,
+          encoding: 'utf8',
+        });
+      const prepared = cli(input);
+      assert.equal(prepared.status, 0, prepared.stderr || prepared.stdout);
+      const candidate = JSON.parse(prepared.stdout).data;
+      assert.equal(candidate.kind, divergent ? 'merge' : 'fast-forward');
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'return-branch'), base);
+      if (divergent)
+        assert.equal(
+          ugit(fixture.sourceRoot, 'show', '-s', '--format=%P', candidate.targetOid),
+          `${base} ${tip}`,
+        );
+      else assert.equal(candidate.targetOid, tip);
+      const { message, ...binding } = input;
+      const applied = cli({ ...binding, targetOid: candidate.targetOid });
+      assert.equal(applied.status, 0, applied.stderr || applied.stdout);
+      assert.equal(JSON.parse(applied.stdout).data.status, 'applied');
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'return-branch'), candidate.targetOid);
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), fixture.creationOid);
+    });
+  }
+
+  test('direct local merge loses the return-branch CAS without overwriting the concurrent tip', async (t) => {
+    const fixture = createLocalFixture(t, { onBase: false });
+    ugit(fixture.sourceRoot, 'branch', 'return-branch', fixture.creationOid);
+    write(fixture.deliveryRoot, 'delivered.txt', 'delivery\n');
+    ugit(fixture.deliveryRoot, 'add', 'delivered.txt');
+    ugit(fixture.deliveryRoot, 'commit', '--quiet', '-m', 'delivery');
+    const tip = ugit(fixture.deliveryRoot, 'rev-parse', 'HEAD');
+    const concurrent = ugit(
+      fixture.sourceRoot,
+      'commit-tree',
+      `${fixture.creationOid}^{tree}`,
+      '-p',
+      fixture.creationOid,
+      '-m',
+      'concurrent',
+    );
+    const error = await rejection(
+      run(
+        localMergeDirect,
+        {
+          runtimeStateRoot: fixture.sourceRoot,
+          localBranch: 'return-branch',
+          deliveryBranch: 'delivery',
+          deliveryTipOid: tip,
+          expectedOid: fixture.creationOid,
+          targetOid: tip,
+        },
+        {
+          apply: true,
+          onPhase: (name) => {
+            if (name === 'beforeRefUpdate')
+              ugit(
+                fixture.sourceRoot,
+                'update-ref',
+                'refs/heads/return-branch',
+                concurrent,
+                fixture.creationOid,
+              );
+          },
+        },
+      ),
+    );
+    assert.equal(error.code, 'BASE_CAS_LOST');
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'return-branch'), concurrent);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'delivery'), tip);
+  });
+
+  function directFastForward(fixture) {
+    write(fixture.deliveryRoot, 'direct.txt', 'delivery\n');
+    ugit(fixture.deliveryRoot, 'add', 'direct.txt');
+    ugit(fixture.deliveryRoot, 'commit', '--quiet', '-m', 'delivery');
+    const tip = ugit(fixture.deliveryRoot, 'rev-parse', 'HEAD');
+    return {
+      runtimeStateRoot: fixture.sourceRoot,
+      localBranch: 'main',
+      deliveryBranch: 'delivery',
+      deliveryTipOid: tip,
+      expectedOid: fixture.creationOid,
+      targetOid: tip,
+    };
+  }
+
+  for (const failure of [
+    'checkout response',
+    'checkout response with a dirtied worktree',
+    'first HEAD read',
+    'every HEAD read',
+  ]) {
+    test(`direct local merge preserves an attached candidate after losing the ${failure}`, async (t) => {
+      const fixture = createLocalFixture(t);
+      const input = directFastForward(fixture);
+      const dirtied = failure === 'checkout response with a dirtied worktree';
+      let attached = false;
+      let lost = false;
+      const runner = async (call) => {
+        const result = await upstreamRunner(call);
+        if (call.args.includes('checkout') && call.args.at(-1) === 'main') {
+          assert.equal(result.status, 0);
+          attached = true;
+          if (dirtied) write(fixture.sourceRoot, 'direct.txt', 'concurrent edit\n');
+          if (failure.startsWith('checkout response')) throw new Error('lost checkout response');
+        }
+        if (
+          attached &&
+          call.args.includes('rev-parse') &&
+          call.args.at(-1) === 'HEAD' &&
+          (failure === 'every HEAD read' || (failure === 'first HEAD read' && !lost))
+        ) {
+          lost = true;
+          return { status: 128, stdout: '', stderr: 'unreadable HEAD' };
+        }
+        return result;
+      };
+      const applying = localMergeDirect(input, { runner, apply: true });
+      if (dirtied || failure === 'every HEAD read') {
+        const error = await rejection(applying);
+        assert.equal(error.details.mutationMayHaveSucceeded, true);
+        assert.equal(error.details.worktreeRestored, false);
+        assert.equal(error.details.refRestored, null);
+      } else {
+        assert.equal((await applying).status, 'applied');
+      }
+      assert.equal(ugit(fixture.sourceRoot, 'symbolic-ref', 'HEAD'), 'refs/heads/main');
+      assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'HEAD'), input.targetOid);
+      assert.equal(
+        ugit(fixture.sourceRoot, 'status', '--porcelain'),
+        dirtied ? 'M direct.txt' : '',
+      );
+      if (dirtied) {
+        assert.equal(
+          readFileSync(join(fixture.sourceRoot, 'direct.txt'), 'utf8'),
+          'concurrent edit\n',
+        );
+      }
+    });
+  }
+
+  // The equivalent ref value belongs to another writer when our update never reaches Git.
+  function lostEquivalentUpdate(fixture, tip) {
+    return async (call) => {
+      if (call.args.includes('update-ref') && call.args.at(-2) === tip) {
+        ugit(fixture.sourceRoot, 'update-ref', 'refs/heads/main', tip, fixture.creationOid);
+        throw new Error('lost own update response');
+      }
+      return await upstreamRunner(call);
+    };
+  }
+
+  test('direct local merge preserves an equivalent concurrent write after losing its CAS result', async (t) => {
+    const fixture = createLocalFixture(t);
+    const input = directFastForward(fixture);
+    const error = await rejection(
+      localMergeDirect(input, {
+        runner: lostEquivalentUpdate(fixture, input.targetOid),
+        apply: true,
+      }),
+    );
+    assert.equal(error.code, 'BASE_CAS_LOST');
+    assert.equal(error.details.mutationMayHaveSucceeded, true);
+    assert.equal(error.details.refRestored, null);
+    assert.equal(error.details.baseRef, 'refs/heads/main');
+    assert.equal(error.details.expectedOid, input.expectedOid);
+    assert.equal(error.details.actualOid, input.targetOid);
+    assert.equal(error.details.targetOid, input.targetOid);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), input.targetOid);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'delivery'), input.targetOid);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+    assert.equal(ugit(fixture.sourceRoot, 'status', '--porcelain'), '');
+  });
+
+  test('local merge preserves an equivalent concurrent write after losing its CAS result', async (t) => {
+    const fixture = createLocalFixture(t);
+    write(fixture.sourceRoot, 'working.txt', 'selected working\n');
+    const delivered = await deliver(fixture, [{ path: 'working.txt', state: 'working' }]);
+    const indexPath = join(fixture.sourceRoot, '.git', 'index');
+    const index = readFileSync(indexPath);
+    const error = await rejection(
+      localMerge(updatePayload(fixture, delivered), {
+        runner: lostEquivalentUpdate(fixture, delivered.tipOid),
+        apply: true,
+      }),
+    );
+    assert.equal(error.code, 'BASE_CAS_LOST');
+    assert.equal(error.details.mutationMayHaveSucceeded, true);
+    assert.equal(error.details.refRestored, null);
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), delivered.tipOid);
+    assert.deepEqual(readFileSync(indexPath), index);
+    assert.deepEqual(leftoverLocks(fixture.sourceRoot), []);
+  });
+
+  test('direct local merge binds the CLI to the requested checkout under inherited Git overrides', (t) => {
+    const fixture = createLocalFixture(t);
+    const decoy = createLocalFixture(t);
+    const input = directFastForward(fixture);
+    const decoyGit = join(decoy.sourceRoot, '.git');
+    const decoyIndex = join(decoyGit, 'index');
+    const indexBefore = readFileSync(decoyIndex);
+    const script = fileURLToPath(new URL('../src/scripts/delivery-selection.mjs', import.meta.url));
+    const applied = spawnSync(process.execPath, [script, 'local-merge-direct', '--apply'], {
+      input: JSON.stringify(input),
+      env: {
+        ...UPSTREAM_GIT_ENV,
+        GIT_DIR: decoyGit,
+        GIT_COMMON_DIR: decoyGit,
+        GIT_WORK_TREE: decoy.sourceRoot,
+        GIT_OBJECT_DIRECTORY: join(decoyGit, 'objects'),
+        GIT_INDEX_FILE: decoyIndex,
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(applied.status, 0, applied.stderr || applied.stdout);
+    assert.equal(JSON.parse(applied.stdout).data.status, 'applied');
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), input.targetOid);
+    assert.equal(ugit(fixture.sourceRoot, 'status', '--porcelain'), '');
+    assert.equal(ugit(decoy.sourceRoot, 'rev-parse', 'main'), decoy.creationOid);
+    assert.deepEqual(readFileSync(decoyIndex), indexBefore);
+  });
+
+  test('both local merge routes reject repository grafts before evaluating the candidate', async (t) => {
+    const fixture = createLocalFixture(t);
+    const input = directFastForward(fixture);
+    write(fixture.sourceRoot, '.git/info/grafts', `${input.targetOid}\n`);
+    const direct = await rejection(run(localMergeDirect, input, { apply: true }));
+    const selected = await rejection(run(localMerge, preflightPayload(fixture)));
+    for (const error of [direct, selected]) {
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.match(error.message, /Git grafts/);
+    }
+    assert.equal(ugit(fixture.sourceRoot, 'rev-parse', 'main'), input.expectedOid);
+    assert.equal(ugit(fixture.sourceRoot, 'status', '--porcelain'), '');
+  });
 
   const run = (operation, input, options = {}) =>
     operation(input, { runner: upstreamRunner, ...options });

@@ -312,7 +312,8 @@ Read this before loading the delivery and worktree integration fragment, because
 part of that fragment applies here. One thing is used from it: provisioning a checkout for the Git
 write of Phase 2 step 1 – the same one checkout whether that merge applies cleanly or has to be
 resolved first, and whichever of its three triggers called for it: (a) the head branch reported
-`BEHIND` or `DIRTY`, (b) a failing check with the ancestry check stating "behind", or (c) the local
+`BEHIND` or `DIRTY` or a pinned ancestry return confirmed "behind", (b) a failing check with the
+ancestry check stating "behind", or (c) the local
 merge proof stating `conflict`. That is why
 the fragment is deferred until that step. The verified execution location with its two roots is **not** what this pointer brings: it reaches the run earlier, through
 the runtime-state write safety block, which includes `execution-location` eagerly and is itself
@@ -353,7 +354,8 @@ merge applies without a conflict – and the **conflict-resolving** base-into-he
 same merge conflicts, `{{AGENT:merge-conflict-resolver}}` resolves the conflicted files, and the gate
 commits and pushes the result. Each is a **kind** of write, not a one-time allowance: either applies
 in every Phase-2 round in which one of step 1's three triggers calls for it – (a) a fresh read
-reporting `BEHIND` or `DIRTY`, until a base-merge-unavailable record exists, (b) a failing
+reporting `BEHIND` or `DIRTY`, or a confirmed pinned ancestry return, until a
+base-merge-unavailable record exists, (b) a failing
 check on a head the ancestry check states "behind", at most once per run, or (c) a local merge
 proof stating `conflict`, at most once per run – each occurrence is exactly one merge commit plus one normal push of the head
 branch, and no Git write of any other kind is permitted at any point.
@@ -677,6 +679,8 @@ gate run inline generates it at the start. Use
 - per Phase-4 evaluation, condition 12's helper result, its error code or hidden mode; the
   `textTrusted` value of the author permission read in `merge-gate-plan-closeout`, once; and per
   consumed `plan-closeout` `Merge anyway` instance its digest and option, appended
+- condition 13's pinned OIDs and result or hidden-mode deferral, and any Phase-2 ancestry return
+  and route refusal. Record for reporting only. A resumed evaluation runs the check again.
 - when a pilot observation was reserved, its three anonymous correction counters; its identifiers
   only in the handle `pilot-measurement` keeps across a `SUSPENDED host-pr-watch` or
   `SUSPENDED deferred-gate` return
@@ -940,9 +944,12 @@ run can push an unbounded number of commits onto someone's pull request.
    operation – merge `origin/<base>` into the head branch – has three triggers. Then, before any is
    evaluated, where the wisdom file holds a
    `different-commit` base-merge-unavailable record and the run's latest check result reports
-   `BEHIND` or `DIRTY`, apply the report-only run end. **Trigger (a):** the forge reports `BEHIND`
-   or `DIRTY` and the wisdom file holds no base-merge-unavailable record; `DIRTY` only states in
-   advance that the operation will conflict. **Trigger (b):** trigger (a) has not fired,
+   `BEHIND` or `DIRTY` or a pinned ancestry return confirms behind, apply the report-only run end.
+   **Trigger (a):** the forge reports `BEHIND` or `DIRTY`, or a return from Phase 4 or 5 confirms
+   pinned ancestry is behind. Either requires that the wisdom file holds no base-merge-unavailable
+   record. For an ancestry return, repeat the pinned proof with the latest open status before
+   provisioning and use its target OID for the merge.
+   `DIRTY` only states in advance that the operation will conflict. **Trigger (b):** trigger (a) has not fired,
    the run's latest check result shows at least one check failing as step 4 defines it, the
    ancestry check below states "behind", and the wisdom file holds neither a trigger-(b) record
    nor a base-merge-unavailable record. Step 4's
@@ -1027,7 +1034,8 @@ run can push an unbounded number of commits onto someone's pull request.
      checkout of the existing head branch per "Checkout provisioning boundary" (verified execution
      location, rooted operations), fetch the base, and **check the head identity** – the
      checkout's tip must equal the `headSha` of the `pr-status-read` that called for the merge.
-     Then merge `origin/<base>` into the head branch as a **merge commit**. Use Git's default
+     Then merge `origin/<base>` into the head branch as a **merge commit**, using the pinned
+     target OID in place of that ref for an ancestry return. Use Git's default
      merge-commit message; add no `Co-Authored-By` trailer and no AI attribution. Every outcome
      below applies to every trigger alike, except that a trigger-(b) round ends with its confirmed
      push.
@@ -1172,10 +1180,8 @@ integrable — either a merge state that is stated and is neither `BEHIND` nor `
 provider that states **neither** fails closed and keeps the loop running: "neither `BEHIND` nor
 `DIRTY`" is vacuously true of a field the provider never reported.
 
-**The second arm is Forgejo's, and it is a narrowing rather than a loosening.** Its pull-request
-object has no `mergeStateStatus` equivalent, so the adapter states no merge state rather than
-fabricating a `CLEAN` — which means `BEHIND` is undetectable there, and a branch-protection rule
-that blocks an outdated branch fails the merge closed server-side instead. An unstated
+**The second arm is Forgejo's.** Its pull-request object has no `mergeStateStatus` equivalent.
+Phase 4 detects a behind head there through pinned ancestry outside hidden mode. An unstated
 **mergeability** still blocks in both arms, and Forgejo leaves it unstated whenever the forge said
 `false` – it reports `false` while a conflict check is still running and for any WIP-titled pull
 request – so a genuine conflict there is found locally by trigger (c) of Phase 2 step 1 instead, once per run.
@@ -1328,7 +1334,8 @@ condition 11. Never reuse or reinterpret any
 status result from Phase 2 as this read. Whatever `mergeGate.conflictValidation` resolves to –
 `quick`, `full`, absent, base-mismatched or unreadable – run the ancestry check's two fetches
 (Phase 2 step 1) for this pull request and that read's `baseRef` as `<base>`, unless this round
-already made them for that base, then, rooted in `RUNTIME_STATE_ROOT`,
+already made them for that base (always fetch and pin a fresh target for condition 13 outside
+hidden mode), then, rooted in `RUNTIME_STATE_ROOT`,
 `node <skill-root>/scripts/conflict-validation.mjs quick-marker-scan <<< '{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<base>","headSha":"<VERIFIED_HEAD_SHA>"}'`:
 condition 11 applies where the wisdom file records such a commit or `data.found` is `true`, and a
 failed fetch or scan counts as found, its report naming the failure and its remedy, such as
@@ -1351,6 +1358,8 @@ evaluation performs **at most one** return: it carries every unmet returning con
 the same Phase-3 round and consumes exactly one round under "Round accounting". The exception is
 stated over the **return** rather than over one condition's name, because a rule bound to a single
 condition leaves the next returning condition unbounded the day it is added.
+Decide the condition-13 stop or pinned ancestry return before the other Phase-4 returns and before
+the draft-ready path, including a new batch after marking ready.
 
 1. the resolved completion mode is `merge`;
 2. the check criterion from `mergeGate.requireAllChecks` is satisfied, **and the fresh read reported
@@ -1480,6 +1489,14 @@ condition leaves the next returning condition unbounded the day it is added.
     included, where any `Merge anyway` digest the wisdom file records equals the recomputed one; a
     failed call, nonzero exit or `ok: false` leaves it unmet.
 
+13. the requirement-delta merge check passes at the pinned target and verified head. Hidden mode
+    defers this condition to 8c.
+
+```lazy-include
+requirement-deltas
+when: Phase 4 evaluates condition 13 outside hidden mode, Phase 5 considers its evidence, or Phase 2 consumes a pinned ancestry return
+```
+
 ```lazy-include
 merge-gate-plan-closeout
 when: condition 12's helper call failed, or its result lists a `plans` entry or `truncated: true`
@@ -1521,19 +1538,24 @@ helper code and supplied mutation flag and HTTP status, and the actual observed 
 
 ### Phase 5: Merge
 
+If all Phase-4 conditions hold, apply the requirement-delta merge-route decision for that
+batch before reporting readiness or making any `pr-merge` call.
 In mode `report`, or when any Phase-4 condition failed, report the exact unmet condition and perform
 no merge. In mode `report` that is the only thing withheld: the repairs, any conflict resolution and
 its pushed merge commit, any bot trigger Phase 3 posted, and the delegated `{{SKILL:iterate}}` rounds
 of the earlier phases have already happened, and the run ends by reporting whether the pull request
 is merge-ready and what a merge run would still need.
 
-Otherwise call `pr-merge` with `delivery.mergeMethod` and `VERIFIED_HEAD_SHA` as the expected head.
+On the eligible merge path call `pr-merge` with `delivery.mergeMethod` and `VERIFIED_HEAD_SHA`
+as the expected head.
 Inspect the default dry-run command preview, then repeat with `--apply`.
 
 - If the expected head SHA no longer matches the current head, the operation **fails closed**: a
   human pushed while the gate was working. Report that and do not retry blindly.
 - Never re-run the mutation after a structured error carrying `mutationMayHaveSucceeded: true` –
-  re-read the pull-request state instead and report what it shows.
+  re-read the pull-request state instead and report what it shows. On a Phase-5 error outside
+  hidden mode, the pinned ancestry return requires a fresh status read confirming an open,
+  unmerged PR and a fresh proof that its head is behind. Honor all Phase-2 round and repair stops.
 
 ### Phase 5.5: Observe linked issues after merge
 
@@ -1668,6 +1690,9 @@ only `wait` for the report-and-stop path and retains its existing structured ret
      merge, that the pull request is ready for review but not merged;
    - condition 12: in hidden mode that it did not apply; otherwise, where `merge-gate-plan-closeout`
      was loaded, its "Phase 6 report lines";
+   - condition 13's checked OID pair, affected status and System-State classification, any
+     failure and repair, or its hidden-mode deferral. Report a route refusal as
+     `unqualified-merge-route`.
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
      `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed
      (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback

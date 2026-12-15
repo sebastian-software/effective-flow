@@ -91,6 +91,7 @@ import {
 import {
   buildGithubApprovalEvidencePagePlan,
   buildGithubCommandPlan,
+  buildGithubPlanMarkerPagePlan,
   buildGithubRepositoryReadPlan,
   readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
@@ -1636,14 +1637,15 @@ const GH_TOKEN_ENV_CLEARED = Object.freeze({
 
 const FOREIGN_HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
 
-// The provider of a repository on `host`, derived from local data only and never from a proposal:
+// The provider of a repository on `host`, derived from a trusted configuration override or local
+// data only and never from a proposal. Automatic classification tries:
 // `github.com`, then a host `gh` holds a credential for, then a host with a tea login. Only the exit
 // status of `gh auth token`, run without environment tokens and bounded at 10 seconds, is read;
 // its stdout is the token and is dropped unread. The Forgejo
 // answer carries the matched login name and a one-entry `teaLogins` of name and host alone, so no
 // configured login URL, which may carry userinfo, leaves this function. A missing or failing CLI is
 // not an error here: an unclassified host answers `null`.
-export async function resolveForeignProvider({ host, runner } = {}) {
+export async function resolveForeignProvider({ host, remoteToolOverride, runner } = {}) {
   if (typeof runner !== 'function') {
     fail('INVALID_PAYLOAD', 'resolveForeignProvider requires an injected process runner');
   }
@@ -1651,21 +1653,26 @@ export async function resolveForeignProvider({ host, runner } = {}) {
   if (!FOREIGN_HOST.test(normalized)) {
     fail('INVALID_PAYLOAD', 'host must be a plain host name', { field: 'host' });
   }
-  if (normalized === 'github.com') return { provider: 'github' };
-  let ghStatus;
-  try {
-    ghStatus = (
-      await runner({
-        executable: 'gh',
-        args: ['auth', 'token', '--hostname', normalized],
-        env: GH_TOKEN_ENV_CLEARED,
-        timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
-      })
-    )?.status;
-  } catch {
-    ghStatus = undefined;
+  const override = normalizeProvider(remoteToolOverride);
+  if (override === 'github' || (!override && normalized === 'github.com')) {
+    return { provider: 'github' };
   }
-  if (ghStatus === 0) return { provider: 'github' };
+  if (!override) {
+    let ghStatus;
+    try {
+      ghStatus = (
+        await runner({
+          executable: 'gh',
+          args: ['auth', 'token', '--hostname', normalized],
+          env: GH_TOKEN_ENV_CLEARED,
+          timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
+        })
+      )?.status;
+    } catch {
+      ghStatus = undefined;
+    }
+    if (ghStatus === 0) return { provider: 'github' };
+  }
   let logins;
   try {
     logins = await readTeaLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
@@ -2334,7 +2341,12 @@ async function readForgejoPaginated(repository, endpoint, runner, label, options
     const stepLabel = `${label} page ${page}`;
     const response = teaApiSuccess(await runChecked(runner, plan, stepLabel), stepLabel);
     const parsed = forgejoListPage(response, label, page);
-    if (parsed.total !== undefined) total = parsed.total;
+    if (parsed.total !== undefined) {
+      if (options.requireStableTotal && total !== undefined && parsed.total !== total) {
+        fail('INVALID_PAYLOAD', `${label} total changed during pagination`);
+      }
+      total = parsed.total;
+    }
     items.push(...parsed.items);
     if (parsed.items.length === 0 || (total !== undefined && items.length >= total)) {
       if (totalIsExact && total !== undefined && total > items.length) {
@@ -2342,6 +2354,9 @@ async function readForgejoPaginated(repository, endpoint, runner, label, options
           totalCount: total,
           returnedCount: items.length,
         });
+      }
+      if (options.requireStableTotal && total !== undefined && total !== items.length) {
+        fail('INVALID_PAYLOAD', `${label} does not match the stated total`);
       }
       return { items, commands, pagesFetched: page };
     }
@@ -3502,7 +3517,7 @@ const PLAN_PR_MARKER_LINE = /^<!-- effective-flow-plan-pr:v1 (.*) -->$/s;
 const PLAN_PATH_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\]/u;
 const PLAN_PATH_DRIVE_OR_MAGIC = /^(?:[A-Za-z]:|:)/;
 
-function isSafePlanPath(path) {
+export function isSafePlanPath(path) {
   if (typeof path !== 'string' || path === '' || !path.isWellFormed()) return false;
   if (PLAN_PATH_FORBIDDEN.test(path) || PLAN_PATH_DRIVE_OR_MAGIC.test(path)) return false;
   const segments = path.split('/');
@@ -3565,6 +3580,104 @@ function requirePlanPath(value) {
   return value;
 }
 
+const PLAN_MARKER_LOOKUP = Symbol('plan marker lookup');
+const PLAN_MARKER_LOOKUP_PAGES = 20;
+const PLAN_MARKER_LOOKUP_MATCHES = 20;
+
+// The ordinary discovery list may be open-only or use the provider's default bound. Approval
+// lookup requires all states and fails closed before it can return a prefix as a complete list.
+export function listPlanApprovalPullRequests({ cwd, remote, planPath }, { runner }) {
+  return executeOperation(
+    'pr-list',
+    { cwd, remote, planPath, state: 'all' },
+    {
+      runner,
+      [PLAN_MARKER_LOOKUP]: true,
+    },
+  );
+}
+
+async function readPlanApprovalPullRequests(input, repository, runner) {
+  const seen = new Set();
+  const result = [];
+  const commands = [];
+  const add = (number, body, sameRepository) => {
+    if (
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      seen.has(number) ||
+      typeof body !== 'string'
+    ) {
+      fail('INVALID_PAYLOAD', 'plan marker lookup returned an incomplete or repeated pull request');
+    }
+    seen.add(number);
+    const marker = inspectPlanPrMarker(body);
+    if (marker.status === 'valid' && marker.plan === input.planPath && sameRepository !== false) {
+      result.push({ number });
+      if (result.length > PLAN_MARKER_LOOKUP_MATCHES) {
+        fail(
+          'UNSUPPORTED_CAPABILITY',
+          'plan marker lookup exceeded its matching pull request bound',
+        );
+      }
+    }
+  };
+  if (repository.provider === 'forgejo') {
+    const paged = await readForgejoPaginated(
+      repository,
+      forgejoPullListEndpoint(input, repository),
+      runner,
+      'plan marker lookup',
+      { maxPages: PLAN_MARKER_LOOKUP_PAGES, requireStableTotal: true },
+    );
+    for (const item of paged.items) {
+      add(item?.number, item?.body, normalizeSameRepository(item?.head, item?.base));
+    }
+    return { result, commands: paged.commands };
+  }
+  let total;
+  let cursor = null;
+  const cursors = new Set();
+  for (let page = 0; page < PLAN_MARKER_LOOKUP_PAGES; page += 1) {
+    const plan = buildGithubPlanMarkerPagePlan(repository, cursor);
+    commands.push(redact(plan));
+    const raw = parseJsonOutput(
+      await runChecked(runner, plan, 'plan marker lookup'),
+      'plan marker lookup',
+    );
+    const repo = raw?.data?.repository;
+    const slice = repo?.pullRequests;
+    if (
+      raw?.errors !== undefined ||
+      typeof repo?.id !== 'string' ||
+      repo.id === '' ||
+      !Array.isArray(slice?.nodes) ||
+      !Number.isSafeInteger(slice.totalCount) ||
+      slice.totalCount < 0 ||
+      (total !== undefined && total !== slice.totalCount) ||
+      typeof slice.pageInfo?.hasNextPage !== 'boolean'
+    ) {
+      fail('INVALID_PAYLOAD', 'plan marker lookup returned an incomplete page');
+    }
+    total = slice.totalCount;
+    for (const node of slice.nodes) {
+      const head = node?.headRepository;
+      add(node?.number, node?.body, typeof head?.id === 'string' ? head.id === repo.id : undefined);
+    }
+    if (!slice.pageInfo.hasNextPage) {
+      if (seen.size !== total)
+        fail('INVALID_PAYLOAD', 'plan marker lookup returned a partial list');
+      return { result, commands };
+    }
+    cursor = slice.pageInfo.endCursor;
+    if (typeof cursor !== 'string' || cursor === '' || cursors.has(cursor) || seen.size >= total) {
+      fail('INVALID_PAYLOAD', 'plan marker lookup has no valid next page');
+    }
+    cursors.add(cursor);
+  }
+  fail('UNSUPPORTED_CAPABILITY', 'plan marker lookup exceeded its page bound');
+}
+
 // The record `pr-read` and `pr-list` return: the normalized pull request plus the facts plan
 // discovery keys on. They are added only on these two reads, so every other operation that happens
 // to normalize a pull request — `pr-create`, `pr-update-body`, `pr-update-title` — keeps its
@@ -3582,6 +3695,74 @@ function normalizePullRequestRecord(item, repository, metadata = {}) {
     ...(sameRepository === undefined ? {} : { sameRepository }),
     ...(marker.status === 'valid' ? { planPrMarker: marker.plan } : {}),
     ...(marker.status === 'invalid' ? { planPrMarkerError: marker.error } : {}),
+  };
+}
+
+// Only the internal inventory transport uses this projection. The public pr-list contract stays
+// stable and the inventory can distinguish absent evidence from a definite exclusion.
+function planInventoryRow(item, repository, base) {
+  if (!item || typeof item !== 'object') return { reason: 'forge-record-incomplete' };
+  const draft = item.draft ?? item.isDraft;
+  const baseRef = normalizeBranchRef(item.base);
+  const sameRepository = normalizeSameRepository(item.head, item.base);
+  const baseRepository = repositorySlug(item.base?.repo);
+  const state = typeof item.state === 'string' ? item.state.toLowerCase() : undefined;
+  if (
+    draft === false ||
+    (state !== undefined && state !== 'open') ||
+    (baseRef !== undefined && baseRef !== base) ||
+    sameRepository === false ||
+    (baseRepository !== undefined &&
+      asciiLowerCase(baseRepository) !== asciiLowerCase(repository.slug))
+  )
+    return {};
+
+  const body = Object.hasOwn(item, 'body') ? item.body : item.description;
+  const marker = inspectPlanPrMarker(body);
+  if (marker.status === 'absent' && (typeof body === 'string' || body === null)) return {};
+  if (marker.status === 'invalid') return { reason: 'forge-marker-invalid' };
+  const headSha = item.head?.sha;
+  const number = item.number ?? item.index;
+  if (
+    marker.status !== 'valid' ||
+    draft !== true ||
+    state !== 'open' ||
+    baseRef !== base ||
+    sameRepository !== true ||
+    baseRepository === undefined ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    typeof headSha !== 'string' ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)
+  )
+    return { reason: 'forge-record-incomplete' };
+  return { row: { number, headSha, planPath: marker.plan } };
+}
+
+// The caller supplies one shared bounded runner for listing, evidence and reconfirmation.
+// Return safe fields and counts only. Exhaustion requires an empty page or a proven Forgejo total,
+// since a short Forgejo page may only indicate a server-side cap.
+export async function readPlanInventoryPage(repository, { base, page, limit, number }, runner) {
+  const operation = number === undefined ? 'plan-inventory-page' : 'pr-read';
+  const plan = buildCommandPlan(operation, { base, page, limit, number }, repository);
+  const result = await runChecked(runner, plan, operation);
+  const response = repository.provider === 'forgejo' ? teaApiSuccess(result, operation) : null;
+  const body = response === null ? parseCommandOutput(result, plan, operation).raw : response.body;
+  if (number !== undefined) {
+    const admission = planInventoryRow(body, repository, base);
+    return admission.row?.number === number ? admission.row : null;
+  }
+  const { items, total } =
+    response === null ? { items: body } : forgejoListPage(response, operation, page);
+  if (!Array.isArray(items) || items.length > limit) throw new Error('Invalid inventory page');
+  const admissions = items.map((item) => planInventoryRow(item, repository, base));
+  const exhausted = items.length === 0;
+  return {
+    rows: admissions.flatMap(({ row }) => (row ? [row] : [])),
+    reasons: admissions.flatMap(({ reason }) => (reason ? [reason] : [])),
+    count: items.length,
+    total,
+    exhausted,
   };
 }
 
@@ -10432,16 +10613,22 @@ async function readGithubApprovalConnection(context, number, connection) {
   const nodes = [];
   let cursor;
   let totalCount;
+  const seen = new Set();
+  const cursors = new Set();
   for (let page = 1; page <= APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection; page += 1) {
     const plan = buildGithubApprovalEvidencePagePlan(
       context.repository,
       number,
       connection,
       cursor,
+      context.strict,
     );
     context.commands.push(redact(plan));
     const raw = parseCommandOutput(await runChecked(context.runner, plan, label), plan, label).raw;
-    if (Array.isArray(raw?.errors) && raw.errors.length > 0) {
+    if (
+      (context.strict && raw?.errors !== undefined) ||
+      (Array.isArray(raw?.errors) && raw.errors.length > 0)
+    ) {
       fail('INVALID_PAYLOAD', `provider returned GraphQL errors for the ${connection}`);
     }
     const pull = raw?.data?.repository?.pullRequest;
@@ -10454,13 +10641,44 @@ async function readGithubApprovalConnection(context, number, connection) {
     if (!Array.isArray(slice?.nodes) || typeof slice?.pageInfo?.hasNextPage !== 'boolean') {
       fail('INVALID_PAYLOAD', `provider returned a malformed ${connection} page`);
     }
+    if (context.strict) {
+      if (
+        !Number.isSafeInteger(slice.totalCount) ||
+        slice.totalCount < 0 ||
+        (totalCount !== undefined && totalCount !== slice.totalCount)
+      ) {
+        fail('INVALID_PAYLOAD', `provider returned an unproven ${connection} total`);
+      }
+      for (const node of slice.nodes) {
+        const key = connection === 'commits' ? node?.commit?.oid : node?.id;
+        if (
+          typeof key !== 'string' ||
+          key === '' ||
+          seen.has(key) ||
+          (connection === 'comments' && typeof node.body !== 'string') ||
+          (connection === 'reviews' && typeof node.state !== 'string')
+        ) {
+          fail('INVALID_PAYLOAD', `provider returned an incomplete or repeated ${connection} node`);
+        }
+        seen.add(key);
+      }
+    }
     if (Number.isSafeInteger(slice.totalCount)) totalCount = slice.totalCount;
     nodes.push(...slice.nodes);
-    if (!slice.pageInfo.hasNextPage) return { nodes, totalCount };
+    if (!slice.pageInfo.hasNextPage) {
+      if (context.strict && nodes.length !== totalCount) {
+        fail('INVALID_PAYLOAD', `provider returned an incomplete ${connection} connection`);
+      }
+      return { nodes, totalCount };
+    }
     if (typeof slice.pageInfo.endCursor !== 'string' || slice.pageInfo.endCursor === '') {
       fail('INVALID_PAYLOAD', `provider returned no cursor for the next ${connection} page`);
     }
     cursor = slice.pageInfo.endCursor;
+    if (context.strict && (cursors.has(cursor) || nodes.length >= totalCount)) {
+      fail('INVALID_PAYLOAD', `provider returned an inconsistent ${connection} cursor`);
+    }
+    cursors.add(cursor);
   }
   fail('UNSUPPORTED_CAPABILITY', `${label} exceeded the bounded pagination limit`, {
     maxPages: APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection,
@@ -10552,7 +10770,11 @@ async function forgejoApprovalEvidence(context, number) {
         `repos/${owner}/${repo}/${suffix}`,
         context.runner,
         `pr-approval-evidence-read ${label}`,
-        { maxPages: APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection, ...options },
+        {
+          maxPages: APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection,
+          requireStableTotal: context.strict && options.totalIsExact !== false,
+          ...options,
+        },
       );
     } catch (error) {
       if (error instanceof RemoteTrackerError && error.details?.maxPages !== undefined) {
@@ -10566,6 +10788,19 @@ async function forgejoApprovalEvidence(context, number) {
   const comments = await read(`issues/${number}/comments`, 'comments');
   const reviews = await read(`pulls/${number}/reviews`, 'reviews', { totalIsExact: false });
   const commits = await read(`pulls/${number}/commits`, 'commits');
+  if (context.strict) {
+    const ids = new Set();
+    for (const comment of comments) {
+      if (
+        !Number.isSafeInteger(comment?.id) ||
+        typeof comment.body !== 'string' ||
+        ids.has(comment.id)
+      ) {
+        fail('INVALID_PAYLOAD', 'provider returned an incomplete or repeated approval comment');
+      }
+      ids.add(comment.id);
+    }
+  }
   const seen = new Set();
   const editedOf = (item) => {
     const createdAt = approvalProviderTimestamp(item?.created_at);
@@ -10626,10 +10861,13 @@ async function forgejoApprovalEvidence(context, number) {
   };
 }
 
-async function executePrApprovalEvidence(input, repository, runner, probe) {
+async function executePrApprovalEvidence(input, repository, runner, probe, strict) {
   const number = prNumber(input);
-  const context = { repository, runner, probe, commands: [], permissions: new Map() };
+  const context = { repository, runner, probe, strict, commands: [], permissions: new Map() };
   const { record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  if (strict && record.number !== number) {
+    fail('INVALID_PAYLOAD', 'provider returned approval evidence for another pull request');
+  }
   const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
   const authorLogin = typeof record.author?.login === 'string' ? record.author.login : null;
   const authorPermission =
@@ -10717,7 +10955,10 @@ async function executePrApprovalEvidence(input, repository, runner, probe) {
       reason: trust.reason,
       viewer: viewer?.login ? { login: viewer.login } : null,
       commits,
-      commitsComplete: commits.includes(null) ? false : evidence.commitsComplete,
+      commitsComplete:
+        commits.includes(null) || (strict && inPullRequest.size !== commits.length)
+          ? false
+          : evidence.commitsComplete,
       reviews: evidence.reviews.map(withPermission),
       comments: evidence.comments.map(withPermission),
       editedComments: evidence.editedComments,
@@ -11085,6 +11326,10 @@ async function executeProbedOperation(
         capability,
       });
     }
+    if (options[PLAN_MARKER_LOOKUP]) {
+      const data = await readPlanApprovalPullRequests(input, activeRepository, runner);
+      return { ok: true, operation, provider: activeRepository.provider, data, dryRun: false };
+    }
     if (operation === 'pr-round-snapshot' || operation === 'merge-gate-entry-snapshot') {
       return {
         ok: true,
@@ -11185,7 +11430,13 @@ async function executeProbedOperation(
     // A pull-request read, the viewer, the paged comments, reviews and commits, and the permission
     // of every approval author, listed as above.
     if (operation === 'pr-approval-evidence-read') {
-      const collected = await executePrApprovalEvidence(input, activeRepository, runner, probe);
+      const collected = await executePrApprovalEvidence(
+        input,
+        activeRepository,
+        runner,
+        probe,
+        options.strictApprovalEvidence === true,
+      );
       return {
         ok: true,
         operation,

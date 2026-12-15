@@ -228,6 +228,22 @@ The `needsPlanning` role label satisfies no criterion; Issue Buddy skips an issu
 three stable fields: `Verdict: ready|not-ready`, `Failed: <R-ids or none>`, and
 `Reason: <one line>`. The reason uses `language.workflow` and at most 160 characters.
 
+## Plan overlap advisory
+
+Interactive `plan` and explicit `review <plan>` acquire a bounded advisory before agent review;
+the human intent offer displays and refreshes it. The inventory compares requirement IDs and
+capability slugs against the pinned delivery target, verified open plan pull requests, and eligible
+local drafts. It reports source coverage, skipped candidates and limits, including target-plus-local
+or local-only fallback. Hidden mode reads only the selected artifact from the hidden store;
+unattended runs use local or already-pinned coverage without a network scan.
+
+Only published facts may enter delegated judgment. Local draft references stay in the invoking
+session, outside persisted findings, publication and receipts. The advisory itself is outside the
+approval digest and is not a delta gate. A newly displayed overlap requires reconfirmation of the
+pending decision; changed intent needs a fresh approval, and stale delta preconditions block the
+receipt and forge hint. The source contracts are [plan-overlap](../../src/shared/plan-overlap.md)
+and [plan-overlap-offer](../../src/shared/plan-overlap-offer.md).
+
 ## Archive of implemented plans
 
 `<plan.dir>/` contains only **open** or **in-progress** plans. As soon as a plan is fully
@@ -246,9 +262,10 @@ It checks that the plan is ignored and untracked, moves it to `<plan.dir>/archiv
 `RUNTIME_STATE_ROOT` with a no-clobber move, and sets the status marker. It stages nothing, takes
 nothing into `EXECUTION_ROOT`, and skips the main-checkout cleanup, because that copy is the only
 one. An existing archive target stops archival with both paths reported.
-`/effective-flow open-plans` lists only the top level of `<plan.dir>/`, not the archive;
-resolvers for plan references (path, file name, legacy number, or title slug), by contrast,
-search both `<plan.dir>/` and `<plan.dir>/archive/`.
+For project orientation use `/effective-flow overview`. To find a particular plan, inspect
+`<plan.dir>/` directly or use a plan reference (path, file name, legacy number, or title slug);
+resolvers search both `<plan.dir>/` and `<plan.dir>/archive/`. The `open-plans` tool was
+intentionally removed in 2.0 without a forwarding alias.
 
 ## Doc categories
 

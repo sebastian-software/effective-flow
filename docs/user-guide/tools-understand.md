@@ -224,8 +224,7 @@ history subsections without a result line. On an implemented or
 archived plan, `plan` asks once whether to revise it in place (which moves an archived file back
 to `<plan.dir>/` and resets its status), start a new plan instead, or abort. If the revision
 would change the `**Recommended workflow:**` value, `plan` reports the new classification and asks
-for explicit confirmation before rewriting the field — never a silent flip, since `apply` and
-`open-plans` both route on it.
+for explicit confirmation before rewriting the field — never a silent flip, since `apply` routes on it.
 
 ### Intent approval
 
@@ -240,6 +239,20 @@ agent review result, is never written into the plan, and is shown as one line,
 `stale`, `invalid` or `blocked`. A view over its budget cannot be offered
 (`approval-view-over-budget`); narrow or split the plan. Formatting-only changes and edits outside
 the view keep the approval; a changed view needs a new one.
+
+Before agent review and beside the human approval view, an advisory reports overlapping
+requirement IDs and capabilities from the delivery target and verifiable open plan pull requests.
+It also includes eligible drafts from the invoking checkout, visible only in that session. The
+report names its sources and limitations: an unavailable forge can leave target-plus-local
+coverage, and an unavailable or inapplicable target can leave local-only coverage. Legacy plans
+without comparable deltas and other skipped candidates limit coverage. Hidden and unattended
+runs do not perform the interactive network inventory.
+
+The advisory is separate from the approval digest and receipt. After an affirmative answer it is
+refreshed; a newly found overlap is shown and the pending decision must be confirmed again. An
+advisory-only change does not invalidate existing approval, but changed intent needs a fresh
+approval. A stale requirement-delta precondition blocks the receipt and forge approval hint;
+retry the plan review after resolving it.
 
 Two kinds of evidence count. An interactive confirmation writes a receipt on your machine only
 from the top-level session; a delegated or unattended run gets `RECEIPT_WRITE_FORBIDDEN`. On the
@@ -336,25 +349,6 @@ A pure merge of the base into the head passes. If the implementing run's plan pu
 fails while its effective completion is `pr` or `null`, it cannot rule out a published plan, so an
 interactive run asks once whether to **Continue** on a new branch or **Stop** (see
 [Discovery unavailable](worktree-and-delivery.md#discovery-unavailable)).
-
-## `/effective-flow open-plans`
-
-**Purpose:** Lists all not-yet-implemented plan files from `<plan.dir>/` with a short
-summary and checks the canonical plan-status marker in the process. Changes no files
-and runs no tests, builds, or validations.
-
-**When to use:** When resuming after a break, to see which plans are still open,
-or as an overview before prioritizing.
-
-**Typical call:** `/effective-flow open-plans`
-
-**Input/output:** No input needed. Output is a table (plan, title, workflow,
-doc category, path, short version) of the open plans, supplemented by a list of the plans with
-unclear status (missing, multiple, or invalid status line).
-
-**Interplay:** Pure read access as a springboard to `/effective-flow build`, `/effective-flow fix`,
-`/effective-flow refactor`, `/effective-flow docs` (depending on the recommended workflow of the listed plans), or
-`/effective-flow review <plan file>`.
 
 ## `/effective-flow overview`
 
@@ -804,10 +798,10 @@ from. The deltas are part of the plan text, so approving the plan's [intent](#in
 approves them, and editing one needs a new approval. Before it offers the approval, `plan` checks
 the deltas against the specs on the plan's base branch; a stale `Base:`, an ID already in use or a
 retired ID blocks the offer with a code and a repair, usually to rebase the delta and approve again.
-When the plan is archived, the deltas are written into the spec files, but only under the plan's
-approved digest; if that fails, the pull request still opens and its description says
-`Requirement deltas: blocked — <code>`; a branch-only or local merge completion still completes
-and names the line in its report.
+Archival applies the deltas under the plan's approved digest. A failed application is reported as
+`Requirement deltas: blocked — <code>`. A branch-only handoff can still return the branch for
+repair. The merge-time check compares the actual target and candidate commits and blocks a local
+merge with an unrealized or stale delta.
 In a hidden-mode project the specs are only checked, not written. A change to a
 requirement's meaning without a covering delta stays blocked at the documentation sync gate, also
 for runs without a plan such as `fix` or `refactor`.

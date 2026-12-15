@@ -4197,10 +4197,13 @@ export function parseNextStepsTable(markdown, { context } = {}) {
 // EXPOSED_TOOLS). It is checked separately from `emittingTools` because the two
 // answer different questions: emitting decides whether the target has a row of
 // its own, invocable decides whether transformRefs renders the edge as
-// `/effective-flow <name>` rather than as a raw `tools/<name>.md` path. That the
-// two sets coincide today is an accident of the exemption list, so an omitted
-// argument falls back to the emitting set rather than skipping the check.
-export function assertNextStepsContract(edges, { emittingTools, invocableTools, context } = {}) {
+// `/effective-flow <name>` rather than as a raw `tools/<name>.md` path. An omitted invocable
+// set falls back to the emitting set. A terminal tool can be a target without a row of its own
+// when its own output already guides the next action.
+export function assertNextStepsContract(
+  edges,
+  { emittingTools, invocableTools, terminalTools = [], context } = {},
+) {
   const emitting = emittingTools instanceof Set ? emittingTools : new Set(emittingTools ?? []);
   if (emitting.size === 0) {
     throw new Error(
@@ -4260,9 +4263,7 @@ export function assertNextStepsContract(edges, { emittingTools, invocableTools, 
           `Next-steps ${where} has a ${column} cell with ${cellReferences} references "${value}"; expected exactly one${contextSuffix(context)}`,
         );
       }
-      // An edge is a copy-paste-ready invocation, so its target has to be a tool
-      // that closes a run of its own — which is exactly the emitting set.
-      if (!emitting.has(match[1])) {
+      if (!emitting.has(match[1]) && !terminalTools.includes(match[1])) {
         throw new Error(
           `Next-steps ${where} recommends "${match[1]}", which is not an emitting tool${contextSuffix(context)}`,
         );

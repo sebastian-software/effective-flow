@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -11,8 +12,9 @@ import {
   symlinkSync,
 } from 'node:fs';
 import { writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -37,6 +39,7 @@ import {
   intentApprovalLine,
   mergeDecisions,
   normativePayloadFromText,
+  verifyMergePlanApproval,
 } from '../src/scripts/plan-approval-core.mjs';
 import {
   canonicalRecord,
@@ -1106,16 +1109,33 @@ function createWorld(t, { view = VIEW } = {}) {
     if (args.includes('--help')) return ok('');
     if (args.includes('graphql')) {
       if (world.forge.graphqlFails) return { status: 1, stdout: '', stderr: 'HTTP 403 rate limit' };
-      const { query } = JSON.parse(call.stdin);
+      const { query, variables } = JSON.parse(call.stdin);
+      if (query.includes('pullRequests(first:') && world.planMarkerNodes) {
+        return ok(
+          JSON.stringify({
+            data: {
+              repository: {
+                id: 'same-repo',
+                pullRequests: {
+                  totalCount: world.planMarkerNodes.length,
+                  nodes: world.planMarkerNodes,
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
+              },
+            },
+          }),
+        );
+      }
+      const forge = world.planRequests?.get(variables.number) ?? world.forge;
       const connection = ['comments', 'reviews', 'commits'].find((name) =>
         query.includes(`${name}(first:100`),
       );
       const nodes =
         connection === 'comments'
-          ? world.forge.comments
+          ? forge.comments
           : connection === 'reviews'
-            ? world.forge.reviews
-            : world.forge.commits.map((oid) => ({ commit: { oid } }));
+            ? forge.reviews
+            : forge.commits.map((oid) => ({ commit: { oid } }));
       return ok(
         JSON.stringify({
           data: {
@@ -1123,9 +1143,7 @@ function createWorld(t, { view = VIEW } = {}) {
               pullRequest: {
                 [connection]: {
                   totalCount:
-                    connection === 'commits'
-                      ? (world.forge.commitTotal ?? nodes.length)
-                      : nodes.length,
+                    connection === 'commits' ? (forge.commitTotal ?? nodes.length) : nodes.length,
                   nodes,
                   pageInfo: { hasNextPage: false, endCursor: null },
                 },
@@ -1142,15 +1160,18 @@ function createWorld(t, { view = VIEW } = {}) {
         ? { status: 1, stdout: '', stderr: 'HTTP 404' }
         : ok(JSON.stringify({ permission }));
     }
-    if (/\/pulls\/9(?:\s|$)/.test(key)) {
+    const request = key.match(/\/pulls\/(9|10)(?:\s|$)/);
+    if (request) {
+      const number = Number(request[1]);
+      const forge = world.planRequests?.get(number) ?? world.forge;
       const pull = {
-        number: 9,
+        number,
         title: 'plan',
         body: world.forge.marker === null ? '' : buildPlanPrMarkerLine(world.forge.marker),
-        state: 'open',
+        state: forge.state ?? 'open',
         merged: false,
         user: { login: world.forge.prAuthor },
-        head: { ref: 'plan', sha: world.forge.commits.at(-1) ?? first, repo: { id: 1 } },
+        head: { ref: 'plan', sha: forge.commits.at(-1) ?? first, repo: { id: 1 } },
         base: { ref: 'main', repo: { id: world.forge.sameRepository ? 1 : 2 } },
         changed_files: 1,
       };
@@ -1310,6 +1331,94 @@ test('receipt-write: only the digest the person confirmed is recorded', async (t
   assert.equal(existsSync(world.receiptFile), false);
 });
 
+// Even an edit outside the digest invalidates the ephemeral offer before a receipt is written.
+test('tracked offer rejects changed plan bytes without writing a receipt', async (t) => {
+  const world = createWorld(t);
+  const view = await world.run('view', { trackOffer: true });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  assert.ok(view.data.offerCheckpoint);
+  writeFileSync(world.planPath, planText(VIEW, { body: 'Changed implementation detail.' }));
+  const result = await world.receiptWrite({ offerCheckpoint: view.data.offerCheckpoint });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'OFFER_STALE');
+  assert.equal(existsSync(world.receiptFile), false);
+});
+
+test('tracked offer preserves ordinary approval when the plan remains unchanged', async (t) => {
+  const world = createWorld(t);
+  const view = await world.run('view', { trackOffer: true });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  const check = await world.run('offer-check', {
+    confirmedDigest: view.data.digest,
+    offerCheckpoint: view.data.offerCheckpoint,
+  });
+  assert.equal(check.ok, true, JSON.stringify(check.error));
+  const result = await world.receiptWrite({ offerCheckpoint: view.data.offerCheckpoint });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal((await world.verify()).state, 'approved');
+});
+
+test('a moved advisory target blocks both the approval hint and receipt at unchanged digest', async (t) => {
+  const world = createWorld(t);
+  const branch = 'main';
+  const configuredBase = `origin/${branch}`;
+  const ref = `refs/heads/${branch}`;
+  const advisoryTarget = { remote: 'origin', base: branch, oid: world.first };
+  const view = await world.run('view', { trackOffer: true, configuredBase });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  assert.equal(view.data.digest, DIGEST);
+  assert.deepEqual(view.data.offerCheckpoint.resolvedBase, { remote: 'origin', branch });
+  let advertisedHead = world.first;
+  const run = world.runner;
+  world.runner = (call) =>
+    call.executable === 'git' && call.args.includes('ls-remote')
+      ? ok(`${advertisedHead}\t${ref}\n`)
+      : run(call);
+  const offer = { configuredBase, offerCheckpoint: view.data.offerCheckpoint, advisoryTarget };
+  const checkHint = () => world.run('offer-check', { confirmedDigest: DIGEST, ...offer });
+  assert.equal((await checkHint()).data.current, true);
+  advertisedHead = 'f'.repeat(40);
+  for (const result of [await checkHint(), await world.receiptWrite(offer)]) {
+    assert.equal(result.error.code, 'OFFER_STALE');
+    assert.equal(result.error.details.reason, 'target-changed-or-unavailable');
+  }
+  assert.equal(existsSync(world.receiptFile), false);
+});
+
+test('a target moving during the temporary receipt write leaves no receipt', async (t) => {
+  const world = createWorld(t);
+  const configuredBase = 'origin/main';
+  const view = await world.run('view', { trackOffer: true, configuredBase });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  const advisoryTarget = { remote: 'origin', base: 'main', oid: world.first };
+
+  let advertisedHead = world.first;
+  const run = world.runner;
+  world.runner = (call) =>
+    call.executable === 'git' && call.args.includes('ls-remote')
+      ? ok(`${advertisedHead}\trefs/heads/main\n`)
+      : run(call);
+
+  const handle = await open(world.planPath, 'r');
+  const prototype = Object.getPrototypeOf(handle);
+  await handle.close();
+  const writeFile = prototype.writeFile;
+  const temporaryWrite = t.mock.method(prototype, 'writeFile', async function (...args) {
+    const result = await writeFile.apply(this, args);
+    advertisedHead = 'f'.repeat(40);
+    return result;
+  });
+  const result = await world.receiptWrite({
+    configuredBase,
+    offerCheckpoint: view.data.offerCheckpoint,
+    advisoryTarget,
+  });
+  assert.equal(temporaryWrite.mock.callCount(), 1);
+  assert.equal(result.error?.code, 'OFFER_STALE');
+  assert.equal(result.error.details.reason, 'target-changed-or-unavailable');
+  assert.deepEqual(readdirSync(dirname(world.receiptFile)), []);
+});
+
 test('receipt-write then verify: a trusted local confirmation approves; the receipt holds only the allowed facts', async (t) => {
   const world = createWorld(t);
   const before = await world.verify();
@@ -1341,6 +1450,97 @@ test('receipt-write then verify: a trusted local confirmation approves; the rece
   assert.equal(after.digest, DIGEST);
   assert.equal(after.line, `Intent approval: approved (receipt, ${DIGEST.slice(0, 12)})`);
   assert.equal(world.ghCalls().length, 0, 'an approved receipt needs no forge read');
+});
+
+test('merge approval accepts an exact local receipt but never uses it for the forge route', async (t) => {
+  const world = createWorld(t);
+  await world.confirm();
+  const input = { ...world.input(), commit: world.first };
+  const evidence = { planPath: PLAN_FILE, digest: DIGEST };
+  const local = await verifyMergePlanApproval(input, { ...evidence, route: 'local' }, world.deps());
+  assert.deepEqual(local, { approved: true, source: 'receipt' });
+  assert.equal(world.ghCalls().length, 0);
+  const forge = await verifyMergePlanApproval(input, { ...evidence, route: 'forge' }, world.deps());
+  assert.equal(forge.approved, false);
+  const stale = await verifyMergePlanApproval(
+    input,
+    { ...evidence, digest: OTHER_DIGEST, route: 'local' },
+    world.deps(),
+  );
+  assert.equal(stale.approved, false);
+});
+
+test('merge approval finds the unique same-repository proof after a plan is republished', async (t) => {
+  const world = createWorld(t);
+  const second = world.commit(VIEW.replace('R-2', 'R-3'));
+  const marker = buildPlanPrMarkerLine(PLAN_FILE);
+  world.planMarkerNodes = [
+    { number: 9, body: marker, headRepository: { id: 'same-repo' } },
+    { number: 10, body: marker, headRepository: { id: 'same-repo' } },
+    { number: 11, body: marker, headRepository: { id: 'fork' } },
+  ];
+  world.planRequests = new Map([
+    [
+      9,
+      {
+        ...world.forge,
+        state: 'closed',
+        comments: [ghComment(9, 'alice', approveBody(DIGEST, world.first), { id: 'comment-9' })],
+      },
+    ],
+    [
+      10,
+      {
+        ...world.forge,
+        commits: [second],
+        comments: [ghComment(10, 'alice', approveBody(OTHER_DIGEST, second), { id: 'comment-10' })],
+      },
+    ],
+  ]);
+  const input = { ...world.input(), commit: second };
+  const evidence = { planPath: PLAN_FILE, digest: OTHER_DIGEST, route: 'forge' };
+  let fetched = false;
+  const runner = async (call) => {
+    if (call.executable === 'gh' && call.stdin?.includes('pullRequests(first:')) {
+      world.git('remote', 'set-url', 'origin', 'https://github.com/acme/other.git');
+    }
+    if (
+      !fetched &&
+      call.executable === 'git' &&
+      call.args.slice(2).join(' ') === `cat-file -t ${second}`
+    ) {
+      return { status: 128, stdout: '', stderr: 'missing commit before fetch' };
+    }
+    if (isFetch(call)) {
+      assert.deepEqual(call.args.slice(-2), [REMOTE_URL, 'refs/pull/10/head']);
+      fetched = true;
+    }
+    return world.runner(call);
+  };
+  assert.deepEqual(await verifyMergePlanApproval(input, evidence, { ...world.deps(), runner }), {
+    approved: true,
+    source: 'approval-comment',
+    pullRequest: 10,
+  });
+  assert.equal(fetched, true);
+  assert.equal(
+    world.calls.filter(
+      (call) => call.executable === 'git' && call.args.slice(2, 4).join(' ') === 'remote get-url',
+    ).length,
+    1,
+  );
+  assert.ok(
+    world
+      .ghCalls()
+      .filter((call) => call.args.includes('graphql'))
+      .every((call) => JSON.parse(call.stdin).variables.repo === 'widgets'),
+  );
+  world.git('remote', 'set-url', 'origin', REMOTE_URL);
+  world.planRequests.set(9, { ...world.planRequests.get(10), state: 'closed' });
+  assert.deepEqual(await verifyMergePlanApproval(input, evidence, world.deps()), {
+    approved: false,
+    blocker: 'plan-approval-ambiguous',
+  });
 });
 
 test('receipt: no token, environment or profile data is written, and nothing enters the plan', async (t) => {

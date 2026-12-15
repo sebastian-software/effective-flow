@@ -137,7 +137,7 @@ when: step 2 reads the comments of an associated issue
 
 **Merged merge-gate run.** Take candidates in this order: the step-3 result, the linked-issue
 reconciliation row unless already chosen, the associated plan's review report,
-`{{SKILL:open-plans}}`, then the retrospective slot. The first applicable candidate takes slot one,
+`{{SKILL:overview}}`, then the retrospective slot. The first applicable candidate takes slot one,
 and the next independently applicable one takes slot two. The review-report candidate needs the
 plan the delegated run validated from its `Associated plan:` line, or an inline gate run's own
 verified association that passed that same check; without either there is no such candidate, no
@@ -212,8 +212,7 @@ count selects the generic row, and with several pull requests both options name 
 published findings. Fill every `<...>` placeholder from the run's actual state, with the exact identifier of an
 external issue in place of `#<issue>`; text outside a
 placeholder is fixed, so the `blocked by failing checks` row never carries a check name or failure
-detail, which the forge supplies and an attacker may control. Omit every `{{SKILL:open-plans}}`
-option when `<plan.dir>/` has no open plan for it to list.
+detail, which the forge supplies and an attacker may control.
 The `plan` open-points row applies whenever Phase 7 requires clarification, including after a
 declined deep review. With zero final open points and no `Revision required` result, the
 `plan | deep review declined` row can offer `apply <plan-file>`, which re-checks plan clarity.
@@ -232,8 +231,6 @@ declined deep review. With zero final open points and no `Revision required` res
 | plan          | deep review declined                                                            | {{SKILL:apply}} <plan-file>                   | {{SKILL:review}} <plan-file>                               |
 | plan          | deep review done, ready                                                         | {{SKILL:apply}} <plan-file>                   | {{SKILL:plan}} <plan-file>                                 |
 | plan          | deep review done, open points remain                                            | {{SKILL:review}} <plan-file>                  | {{SKILL:plan}} <plan-file>                                 |
-| open-plans    | at least one open plan                                                          | {{SKILL:apply}}                               | {{SKILL:plan}} <status-unclear plan>                       |
-| open-plans    | no open plan, status-unclear plan                                               | {{SKILL:plan}} <status-unclear plan>          | —                                                          |
 | plan-issue    | split into native children                                                      | {{SKILL:plan}} #<child issue>                 | —                                                          |
 | plan-issue    | ready to plan                                                                   | {{SKILL:plan}} #<issue>                       | —                                                          |
 | plan-issue    | retained with open questions                                                    | {{SKILL:plan-issue}} <issue>                  | —                                                          |
@@ -290,7 +287,7 @@ declined deep review. With zero final open points and no `Revision required` res
 | review        | pull-request mode, at least one published `incomplete` criterion                | {{SKILL:iterate}} <PR> own-review findings    | {{SKILL:merge-gate}} <PR>                                  |
 | review        | pull-request mode                                                               | {{SKILL:merge-gate}} <PR>                     | {{SKILL:iterate}} <PR> own-review findings                 |
 | deliver       | PR opened                                                                       | {{SKILL:merge-gate}} <PR>                     | {{SKILL:review}} <PR>                                      |
-| deliver       | merged locally                                                                  | {{SKILL:open-plans}}                          | —                                                          |
+| deliver       | merged locally                                                                  | {{SKILL:overview}}                            | —                                                          |
 | deliver       | local merge stopped, branch retained                                            | {{SKILL:deliver}}                             | —                                                          |
 | autopilot     | draft PR opened, no blocker                                                     | {{SKILL:review}} <PR>                         | {{SKILL:merge-gate}} <PR>                                  |
 | autopilot     | plan-stage blocker, except a public security blocker                            | {{SKILL:review}} <plan-file>                  | {{SKILL:plan}} <plan-file>                                 |
@@ -307,8 +304,8 @@ declined deep review. With zero final open points and no `Revision required` res
 | merge-gate    | ended without merge: invalid plan marker or missing mark-ready capability       | {{SKILL:review}} <PR>                         | —                                                          |
 | merge-gate    | marked ready, rounds exhausted before the merge                                 | {{SKILL:merge-gate}} <PR>                     | —                                                          |
 | merge-gate    | merged but at least one linked issue is open or unobservable                    | {{SKILL:merge-gate}} <PR>                     | —                                                          |
-| merge-gate    | merged, associated plan's review report has open findings                       | {{SKILL:apply}} <report>                      | {{SKILL:open-plans}}                                       |
-| merge-gate    | merged                                                                          | {{SKILL:open-plans}}                          | —                                                          |
+| merge-gate    | merged, associated plan's review report has open findings                       | {{SKILL:apply}} <report>                      | {{SKILL:overview}}                                         |
+| merge-gate    | merged                                                                          | {{SKILL:overview}}                            | —                                                          |
 | setup         | staged changes exist                                                            | {{SKILL:commit}}                              | —                                                          |
 | setup         | status report found a setup-fixable problem                                     | {{SKILL:setup}} <setup argument>              | {{SKILL:setup}} <second setup argument>                    |
 | cleanup       | staged removals exist                                                           | {{SKILL:commit}}                              | {{SKILL:setup}}                                            |

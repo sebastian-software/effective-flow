@@ -53,6 +53,6 @@ dangling-symlink or non-directory `planDir`) or `INTERNAL`.
 **Fail closed.** A nonzero exit, an envelope that does not parse, `ok: false`, a missing entry for
 a requested file, or a failure to launch `node` is never read as a pass, and the caller does not
 fall back to evaluating these rules by hand. The clarification gate treats the plan as **not
-passed**; `{{SKILL:open-plans}}` stops with a report instead of listing plans; `{{SKILL:plan}}`
+passed**; `{{SKILL:plan}}`
 stops before its completion report (the Phase 5 check and its Phase 7 rerun). Each report names
 the error code or the failure.

@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 919
+contextBudget: 921
 ---
 
 # Effective Flow Review
@@ -338,9 +338,9 @@ For an unambiguous plan match:
 
 1. Do not load any code-review configuration, tracker mode, memory file,
    cache, or wisdom file.
-2. Read the internal instruction `{{SKILL:plan-review}}`.
+2. Acquire the overlap advisory per the pointer below, then read the internal instruction `{{SKILL:plan-review}}`.
 3. Run it with the resolved plan file and the literal line `Next steps: suppressed`; it returns its
-   result here.
+   result here. Pass only the published overlap facts per `plan-overlap`.
 4. **Intent approval.** Only in an interactive run of the top-level session, and only when the
    plan review returned its `ready` result, run the offer of the `plan-approval` pointer
    below on the reviewed plan file; `open points remain`, an abort or a persistence failure means
@@ -350,6 +350,11 @@ For an unambiguous plan match:
    once with no `event`; it carries over an approval or its loss.
 5. Emit the next-step block per `next-steps` for the returned state, then end this `review`
    workflow; do not start a code review.
+
+```lazy-include
+plan-overlap
+when: step 2 of the top-level plan-file review branch is reached
+```
 
 ```lazy-include
 plan-approval

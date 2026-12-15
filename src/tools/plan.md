@@ -221,14 +221,14 @@ On a revision run:
 - Reset the status to the canonical open value of the plan's complete language, **unconditionally**
   and not only when the plan was archived. A plan left at `Umgesetzt` / `Implemented` inside
   `<plan.dir>/` would make the emitted `{{SKILL:apply}} <plan-file>` reopen the implemented-plan
-  question this revision just answered, and `{{SKILL:open-plans}}` would not list it. An archived
+  question this revision just answered. An archived
   plan additionally moves back from `<plan.dir>/archive/` to `<plan.dir>/`, exactly as the question
   stated.
 - **For an archived plan the move comes first, and the status reset follows on the file at its
   final path.** The order is what keeps a refused move from leaving a half-applied revision behind:
   reset first and a move that is then refused strands an archived file marked open — an
   implemented plan sitting in `<plan.dir>/archive/` under the canonical open status, which
-  `{{SKILL:apply}}` and `{{SKILL:open-plans}}` both read as a plan that was never implemented. In
+  `{{SKILL:apply}}` reads as a plan that was never implemented. In
   this order the run writes nothing at all until the plan is at its new path, so every stop below
   leaves the archive exactly as it found it. A plan that was not archived has no move and is reset
   where it lies.
@@ -240,13 +240,10 @@ On a revision run:
   the general rule the two orderings above are instances of, and it is what makes a decline safe at
   every point: before the move a decline changes nothing because nothing has been written, and
   after the move a decline or "Decide later" leaves the moved plan valid, with open points. Posing the unclear-status question after the move would leave
-  the declining user a plan sitting in `<plan.dir>/` without a valid status marker — visible only
-  in `{{SKILL:open-plans}}`'s status-unclear list rather than among the open plans, and answering
-  the same question again on the next `{{SKILL:apply}}`.
+  the plan in `<plan.dir>/` without a valid status marker and repeat the question on the next `{{SKILL:apply}}`.
 - Perform that move back as a **plain filesystem move**, never with `git mv`. This run commits
   nothing from the user's checkout, so a staged rename would sit in the user's index until some
-  later, unrelated commit swept it up. Nothing depends on the move being staged: `{{SKILL:open-plans}}` lists the top level
-  of `<plan.dir>/` from the file system, and the plan-reference rule resolves against
+  later, unrelated commit swept it up. The plan-reference rule resolves against
   `<plan.dir>/` and `<plan.dir>/archive/` the same way, so the reset status is visible to both the
   moment the file lands at its new path.
 - **The destination must be absent, and the move itself has to enforce that.** `git mv` refuses to
@@ -260,7 +257,7 @@ On a revision run:
   the collision case, not a completed one.
 - **On a collision, stop having written nothing.** A present destination is not this run's to
   resolve: it is a same-name duplicate across `<plan.dir>/` and `<plan.dir>/archive/`, which the
-  plan-file convention forbids and `{{SKILL:open-plans}}` reports on its own. Report both paths,
+  plan-file convention forbids. Report both paths,
   revise nothing, and stop, so the user decides which of the two files survives. Because the status
   reset happens only after the move has been confirmed, this stop needs no cleanup of its own —
   there is no rewritten marker to undo.
@@ -293,7 +290,7 @@ On a revision run:
 - Record this run's review per the single review-result rule of `plan-contract`; never delete
   earlier passes.
 - Report a changed classification and obtain explicit confirmation before rewriting
-  `**Recommended workflow:**`. `{{SKILL:apply-plan}}` and `{{SKILL:open-plans}}` both route on that
+  `**Recommended workflow:**`. `{{SKILL:apply-plan}}` routes on that
   field, so it never flips silently.
 - Offer Phase 6b again, as on any other run.
 
@@ -577,6 +574,11 @@ when: the plan file is written and its mechanical check runs in Phase 5 or rerun
 
 Before completion, perform a review of the plan itself. This review checks the planned changes at the plan level and is **not a code review**.
 
+```lazy-include
+plan-overlap
+when: the top-level orchestrator reaches Phase 6 before standard judgment
+```
+
 Rules:
 
 - Do not start any normal reviewer skills, implementers, test writers, or validators.
@@ -645,6 +647,7 @@ On `Yes`: Read the internal instruction `{{SKILL:plan-review}}` and run it with 
 just-created plan file. Continue to observe the write boundary: only the
 plan file under `<plan.dir>/` may be changed. The delegation payload carries the literal line
 `Next steps: suppressed` on its own line, because that run returns its result here.
+Pass the current published overlap facts per `plan-overlap`.
 
 On `No`: Continue with Phase 7; the next-step block of that phase carries the re-entry.
 

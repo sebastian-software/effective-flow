@@ -279,7 +279,7 @@ behaviour with this path: `deliver` used to open a pull request there and now me
   run can resume or release it.
 
 The report names the base branch, whether it was a fast-forward or a merge commit, and the new base
-commit instead of a pull-request URL. The closing block recommends `/effective-flow open-plans`, or
+commit instead of a pull-request URL. The closing block recommends `/effective-flow overview`, or
 `/effective-flow deliver` again after a stop.
 
 #### When your branch is behind its upstream
@@ -679,6 +679,13 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    only about the forge's own required checks. On Forgejo the helper polls within the same bound and
    already asks you once. Those two are where the waiver is reachable; a GitHub repository that runs
    no CI at all and keeps the default check criterion still cannot be merged by this tool.
+
+   **Requirement deltas.** The gate checks approved deltas against the verified PR head and
+   the exact target commit. The current GitHub and Forgejo routes can merge or mark a draft ready
+   only when the check finds no requirement-delta change and proves that neither commit nor any
+   possible forward target contains System-State. A change, presence or unproven absence produces
+   `unqualified-merge-route`. Local delivery checks the exact candidate and updates the target
+   only if it still points to the checked commit. [Merge guarantee](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
 
    **Declared no-CI policy.** A repository that intentionally runs no CI can record
    `mergeGate.noCiPolicy.bases` (exact base branch names) in its setup, and `setup` writes it only
@@ -1699,8 +1706,7 @@ planning record can instead lead to `plan` preparation through its known referen
 A merged run also considers the review report of its associated plan: when the caller holds a
 verified association and passes it as `Associated plan:`, the gate recommends
 `/effective-flow apply <report>` if that plan's open review report still has an open finding. It
-never searches for a report without that association. The general `open-plans` fallback appears only
-when there is an open local plan to list. A run blocked by failing checks recommends
+never searches for a report without that association. The general fallback is `/effective-flow overview`. A run blocked by failing checks recommends
 `/effective-flow iterate <PR> fix the failing checks` or
 `/effective-flow investigate failing checks on #<PR>`, never naming the check. This selection is
 read-only, grants no approval, and starts no follow-up; see [Tool flow](tool-flow.md).

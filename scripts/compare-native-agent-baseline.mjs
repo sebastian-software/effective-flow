@@ -1137,6 +1137,28 @@ export const EXPECTED_NATIVE_DELTAS = Object.freeze({
         }),
       ]),
     }),
+    // Merge-time delta checking routes conflicted specs to renewed approval.
+    Object.freeze({
+      id: 'merge-conflict-resolver-requirement-deltas',
+      edits: Object.freeze([
+        Object.freeze({
+          from: '## Conflict inventory\n\nBuild the inventory first, before editing anything:\n',
+          to:
+            '## Conflict inventory\n\n' +
+            'Build the inventory first, before editing anything. Pin `HEAD`, the single `MERGE_HEAD` and\n' +
+            'their unique merge base with Git replacements disabled and no grafts or redirected object\n' +
+            'database. For each OID, use `system-state read` with `tool: merge-gate` and `oid` to resolve\n' +
+            "the capability-spec directory from that commit's configuration (the verified hidden directory\n" +
+            'in hidden mode). Require an OK result bound to the exact commit and a safe directory for all\n' +
+            'three reads. If the commit or directory cannot be established, return `ABORT: stale-delta`.\n' +
+            'If any unmerged endpoint is a capability spec under any of those `specs/` directories, return\n' +
+            '`ABORT: stale-delta` with the paths and the repair: rebase the requirement delta and renew\n' +
+            'approval. This applies to every conflict shape, including rename endpoints, and no path is\n' +
+            'edited or staged in that case.\n\n' +
+            'For all other paths:\n',
+        }),
+      ]),
+    }),
     // The embedded doc-categories write boundary admits the three system-state files under
     // `<system.dir>/` when the documentation sync gate assigns them (compact system-state layer).
     Object.freeze({
