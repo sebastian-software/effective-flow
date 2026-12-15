@@ -1363,6 +1363,47 @@ test('Forgejo label removal deletes only the matching attached ID and is replaya
   assert.equal(replay.calls.length, 1);
 });
 
+test('GitHub label writes report definitive permission refusals without uncertainty', async (t) => {
+  for (const operation of ['issue-labels', 'issue-label-add', 'issue-label-remove']) {
+    await t.test(operation, async () => {
+      const runner = fakeRunner([{ status: 1, stderr: 'gh: Forbidden (HTTP 403)\n', stdout: '' }]);
+      const result = await executeOperation(
+        operation,
+        { repository: githubRepository, number: 17, payload: { label: 'Sandbox clarify' } },
+        { runner, skipProbe: true, apply: true },
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, 'COMMAND_FAILED');
+      assert.equal(result.error.details.mutationMayHaveSucceeded, false);
+      assert.equal(result.error.retryable, false);
+      assert.equal(runner.calls.length, 1);
+    });
+  }
+});
+
+test('GitHub label removals preserve uncertainty on timeouts and inconclusive HTTP results', async (t) => {
+  const input = { repository: githubRepository, number: 17, payload: { label: 'Sandbox clarify' } };
+  for (const [name, response] of [
+    ['timeout', { status: null, timedOut: true, stderr: '', stdout: '' }],
+    ['request timeout', { status: 1, stderr: 'gh: Request Timeout (HTTP 408)\n', stdout: '' }],
+    ['rate limit', { status: 1, stderr: 'gh: Too Many Requests (HTTP 429)\n', stdout: '' }],
+    [
+      'misleading diagnostic',
+      { status: 1, stderr: 'gh: upstream reported (HTTP 403) (HTTP 503)\n', stdout: '' },
+    ],
+  ]) {
+    await t.test(name, async () => {
+      const result = await executeOperation('issue-label-remove', input, {
+        runner: fakeRunner([response]),
+        skipProbe: true,
+        apply: true,
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.error.details.mutationMayHaveSucceeded, true);
+    });
+  }
+});
+
 test('Forgejo label failures distinguish a lookup or refusal from an ambiguous write', async (t) => {
   const local = { id: 41, name: 'Sandbox clarify' };
   const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };

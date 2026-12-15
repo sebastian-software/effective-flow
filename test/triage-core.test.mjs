@@ -35,7 +35,10 @@ import {
   issueFingerprint,
   privateChannelFrom,
 } from '../src/scripts/triage-core.mjs';
-import { bodyHash } from '../src/scripts/remote-tracker-core.mjs';
+import {
+  bodyHash,
+  executeOperation as executeTrackerOperation,
+} from '../src/scripts/remote-tracker-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 
 const runner = createProcessRunner();
@@ -1569,7 +1572,7 @@ test('a refused readiness removal keeps ownership and the next acceptance can re
   assert.deepEqual(triageLabels(fake, 1), [READY]);
 });
 
-test('a provider-confirmed refusal allows an immediate retry of an owned label removal', async (t) => {
+test('a GitHub permission refusal allows an immediate retry of an owned label removal', async (t) => {
   const root = repository(t);
   let refuseRemoval = true;
   const fake = forge({
@@ -1579,7 +1582,15 @@ test('a provider-confirmed refusal allows an immediate retry of an owned label r
   const tracker = async (operation, input, options) => {
     const result = await fake.tracker(operation, input, options);
     if (operation === 'issue-label-remove' && refuseRemoval) {
-      result.error.details.mutationMayHaveSucceeded = false;
+      return executeTrackerOperation(operation, input, {
+        ...options,
+        skipProbe: true,
+        runner: async (plan) => {
+          assert.equal(plan.executable, 'gh');
+          assert.equal(plan.args.at(-1), 'repos/example/flow/issues/1/labels/needs-planning');
+          return { status: 1, stderr: 'gh: Forbidden (HTTP 403)\n', stdout: '' };
+        },
+      });
     }
     return result;
   };

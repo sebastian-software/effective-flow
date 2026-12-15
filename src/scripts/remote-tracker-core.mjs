@@ -2847,14 +2847,14 @@ function teaApiMessage(body) {
 // belong for the same reason: the forge may store the comment before the response is lost, a blind
 // repeat posts it twice, and their documented recovery (`shared/pr-write-recovery.md`) re-reads the
 // written target before allowing at most one repeat.
+const ISSUE_LABEL_MUTATIONS = new Set(['issue-labels', 'issue-label-add', 'issue-label-remove']);
+
 const POSSIBLY_APPLIED_MUTATIONS = new Set([
   'pr-merge',
   'issue-sub-issue-create',
   'issue-close',
   'issue-close-not-planned',
-  'issue-labels',
-  'issue-label-add',
-  'issue-label-remove',
+  ...ISSUE_LABEL_MUTATIONS,
   'review-thread-reply',
   'pr-comment',
   'review-create',
@@ -2866,12 +2866,23 @@ function mutationMayHaveApplied(label) {
 
 const PR_WRITE_MUTATIONS = new Set(['review-thread-reply', 'pr-comment', 'review-create']);
 
-// A PR write that `gh api` failed with a stated 4xx other than 408 or 429 was refused, not lost:
-// gh's stderr summary (`gh: Validation Failed (HTTP 422)`) carries the status the forge answered.
-function ghStatedPrWriteRefusal(plan, label, result) {
-  if (plan.executable !== 'gh' || !PR_WRITE_MUTATIONS.has(label)) return false;
-  const status = /\(HTTP (4\d\d)\)/.exec(result?.stderr ?? '')?.[1];
-  return status !== undefined && status !== '408' && status !== '429';
+function definitiveHttpRefusal(status) {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+// The final HTTP status in gh's own stderr summary can prove a refusal. A status quoted
+// inside an error message must not override the status gh received from the forge.
+function ghStatedWriteRefusal(plan, label, result) {
+  if (
+    plan.executable !== 'gh' ||
+    result?.timedOut === true ||
+    !(PR_WRITE_MUTATIONS.has(label) || ISSUE_LABEL_MUTATIONS.has(label))
+  )
+    return false;
+  const status = [
+    ...(result?.stderr ?? '').matchAll(/^gh:[^\r\n]*\(HTTP (\d{3})\)[ \t]*\r?$/gm),
+  ].at(-1)?.[1];
+  return definitiveHttpRefusal(Number(status));
 }
 
 // A non-2xx status becomes a structured error rather than data. A 4xx is never retryable: an auth,
@@ -2895,11 +2906,7 @@ function teaApiSuccess(result, label, { reportRefusal = false } = {}) {
     // `INVALID_PAYLOAD` and take the flag below with it.
     const message = teaApiMessage(teaApiDiagnosticBody(result));
     const mayHaveApplied = response.status >= 500 && mutationMayHaveApplied(label);
-    const refused =
-      reportRefusal &&
-      response.status >= 400 &&
-      response.status < 500 &&
-      ![408, 429].includes(response.status);
+    const refused = reportRefusal && definitiveHttpRefusal(response.status);
     fail(
       'COMMAND_FAILED',
       mayHaveApplied ? `${label} left its outcome unstated` : `${label} was refused by the forge`,
@@ -3121,10 +3128,12 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     // documented as "after `mutationMayHaveSucceeded: true`, never re-run without first re-reading
     // the state" — and not by whether a repeat would duplicate anything. The membership itself lives
     // beside `teaApiSuccess`, which applies the same set to a 5xx the forge did state: on the
-    // `tea api` transport that failure exits 0 and never reaches this exit-code path at all. A PR
-    // write that gh reports as a stated 4xx is a refusal like `teaApiSuccess`'s and stays unflagged.
+    // `tea api` transport that failure exits 0 and never reaches this exit-code path at all.
+    // Label callers need explicit proof of a refusal to release their retry guard.
     const member = mutationMayHaveApplied(label);
-    const mayHaveApplied = member && !ghStatedPrWriteRefusal(plan, label, result);
+    const refused = ghStatedWriteRefusal(plan, label, result);
+    const mayHaveApplied = member && !refused;
+    const reportOutcome = mayHaveApplied || (refused && ISSUE_LABEL_MUTATIONS.has(label));
     fail(
       'COMMAND_FAILED',
       `${label} failed`,
@@ -3134,7 +3143,7 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
         status: result?.status,
         ...(slicedWait && result?.signal ? { signal: result.signal } : {}),
         stderr: redact(result?.stderr ?? ''),
-        ...(mayHaveApplied ? { mutationMayHaveSucceeded: true } : {}),
+        ...(reportOutcome ? { mutationMayHaveSucceeded: mayHaveApplied } : {}),
       },
       !member,
     );
@@ -11957,10 +11966,7 @@ async function executeProbedOperation(
     if (operation === 'label-create') {
       return await executeLabelCreate(input, activeRepository, runner, dryRun, probe);
     }
-    if (
-      activeRepository.provider === 'forgejo' &&
-      ['issue-labels', 'issue-label-add', 'issue-label-remove'].includes(operation)
-    ) {
+    if (activeRepository.provider === 'forgejo' && ISSUE_LABEL_MUTATIONS.has(operation)) {
       return await executeForgejoIssueLabelChange(
         operation,
         input,
