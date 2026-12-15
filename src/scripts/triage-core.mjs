@@ -501,6 +501,7 @@ async function trackerCall(context, operation, input, options = {}) {
     });
     error.trackerCode = envelope?.error?.code;
     error.trackerStatus = envelope?.error?.details?.status;
+    error.trackerReason = envelope?.error?.details?.reason;
     throw error;
   }
   return envelope;
@@ -1422,15 +1423,23 @@ async function inventoryBuild(input, deps) {
   let unscanned = 0;
   let nextFrom = null;
   if (selection.kind === 'explicit') {
+    const revision =
+      session.repository.provider === 'forgejo' && session.probe.capabilities.issueStateWait
+        ? { requireRevision: true }
+        : {};
     for (const number of selection.numbers) {
       let issue;
       try {
-        issue = normalizeIssue((await session.call('issue-read', { number })).result);
+        issue = normalizeIssue((await session.call('issue-read', { number, ...revision })).result);
       } catch (error) {
         if (!(error instanceof TriageError)) throw error;
         // `issue-read` refuses a pull request with INVALID_PAYLOAD; it is a per-reference skip.
         if (error.trackerCode === 'INVALID_PAYLOAD') {
-          skipped.push({ reference: `#${number}`, reason: 'pull-request' });
+          const reason =
+            error.trackerReason === 'issue-revision-unavailable'
+              ? 'issue-revision-unavailable'
+              : 'pull-request';
+          skipped.push({ reference: `#${number}`, reason });
           continue;
         }
         if (error.trackerCode === 'TARGET_NOT_FOUND') {
@@ -2823,9 +2832,12 @@ const REFUSED_BEFORE_WRITE = new Set([
   'CLI_MISSING',
 ]);
 
-async function rereadIssue(session, number, permissionOf, runnerLogin, readiness) {
-  const issue = normalizeIssue((await session.call('issue-read', { number })).result);
-  const comments = await resolveMarkerAuthors(await readComments(session, number), permissionOf);
+async function rereadIssue(session, input, permissionOf, runnerLogin, readiness) {
+  const issue = normalizeIssue((await session.call('issue-read', input)).result);
+  const comments = await resolveMarkerAuthors(
+    await readComments(session, input.number),
+    permissionOf,
+  );
   return {
     issue,
     comments,
@@ -3224,15 +3236,16 @@ async function writeSetApply(input, deps) {
         };
         continue;
       }
+      const issueRead = { number, ...(close ? { requireRevision: true } : {}) };
+      const readBack = () => rereadIssue(session, issueRead, permissionOf, runnerLogin, readiness);
       let current;
       try {
-        current = await rereadIssue(session, number, permissionOf, runnerLogin, readiness);
+        current = await readBack();
       } catch (error) {
         record.outcome = 'failed';
         record.failed = { id: group[0].id, ...trackerFailure(error) };
         continue;
       }
-      const readBack = () => rereadIssue(session, number, permissionOf, runnerLogin, readiness);
       if (close) {
         try {
           const { previous } = await rejectionReceipt(

@@ -675,6 +675,38 @@ test('external finding records bind the native identifier and established connec
   assert.equal(moved.data.status, 'invalid');
 });
 
+test('a closure read uses the Forgejo API revision shared with the issue list', async () => {
+  const raw = {
+    number: 5,
+    title: 'Issue',
+    state: 'open',
+    updated_at: '2026-12-10T11:00:00+01:00',
+  };
+  const result = await executeOperation(
+    'issue-read',
+    { repository: forgejoRepository, number: 5, requireRevision: true },
+    { runner: fakeRunner([teaApiResult(200, raw)]), skipProbe: true },
+  );
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.data.result.updatedAt, '2026-12-10T10:00:00.000Z');
+  assert.deepEqual(result.data.command.args.slice(0, 2), ['api', 'repos/team/flow/issues/5']);
+});
+
+test('a closure read fails if the Forgejo API gives no usable revision', async () => {
+  for (const updated_at of [undefined, 'not a timestamp']) {
+    const result = await executeOperation(
+      'issue-read',
+      { repository: forgejoRepository, number: 5, requireRevision: true },
+      {
+        runner: fakeRunner([teaApiResult(200, { number: 5, state: 'open', updated_at })]),
+        skipProbe: true,
+      },
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.error.message, /no usable update timestamp/);
+  }
+});
+
 test('Forgejo finding reads retain raw issue and comment author facts', async () => {
   const { issue, comments } = await makeFindingRecord();
   const rawUser = { login: 'reviewer' };

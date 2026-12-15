@@ -145,9 +145,9 @@ reports a failed removal. The report stays; `{{SKILL:cleanup}}` lists finished r
 2. Call `inventory-build` with `{cwd, runtimeStateRoot, target, permissionFile, planDir,
 readinessLabels, branchPrefix, selection}`, with `selection` either `{references: [...]}` or `{untriaged: true, max}`.
    `BOUNDS_EXCEEDED` or `stopped: true` with `reason: "bounds"` shows the bound and ends.
-   Retain `data` as `inventory`. Show its counts and every `skipped` reference (`pull-request`,
-   `not-found`), `closed` issue (reported, not assessed), `cutOff` issue, the `notices`
-   (`overlap-index-cut`, `scan-bound`, and for `permission-unreadable` that the forge does not
+   Retain `data` as `inventory`. Show its counts and every `skipped` reference with its reason,
+   `closed` issue (reported, not assessed), `cutOff` issue, and `notices` (`overlap-index-cut`,
+   `scan-bound`, and for `permission-unreadable` that the forge does not
    state other users' permission, so their items are flagged as unknown), and each item's existing
    marks (`goalEpic`, `goalObsolete`, `split`), which this run never changes. `--untriaged`
    resumes at a private scan cursor, so a `scan-bound` run reaches the unscanned issues on the next

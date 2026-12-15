@@ -2526,8 +2526,9 @@ function authorTrust(permissionOf, runnerLogin) {
   return async (author) => trustedAuthor(await resolveAuthor(author, permissionOf), runnerLogin);
 }
 
-async function readTarget(session, number, trusted, runnerLogin, checkBodyAuthor) {
-  const issue = (await session.call('issue-read', { number })).result;
+async function readTarget(session, input, trusted, runnerLogin, checkBodyAuthor) {
+  const { number } = input;
+  const issue = (await session.call('issue-read', input)).result;
   const listed = (await session.call('issue-comments-read', { number })).result;
   if (!Array.isArray(listed)) fail('FORGE_READ_FAILED', 'incomplete comment listing');
   const comments = [];
@@ -2739,8 +2740,12 @@ async function writeSetApply(input, deps) {
         const number = entry.target.from
           ? created.get(entry.target.from)
           : issueNumberOf(entry.target.reference);
+        const issueRead = {
+          number,
+          ...(entry.action === 'issue-close-not-planned' ? { requireRevision: true } : {}),
+        };
         const read = () =>
-          readTarget(session, number, trusted, permission.login, entry.precondition.trustedBody);
+          readTarget(session, issueRead, trusted, permission.login, entry.precondition.trustedBody);
         const current = await read();
         const skip =
           entry.action === 'issue-close-not-planned' &&

@@ -1695,6 +1695,20 @@ const rejectionIssues = () => [
   issue(2, { state: 'closed', updatedAt: '2026-11-10T00:00:00Z' }),
 ];
 
+test('an explicitly selected Forgejo issue keeps its revision for a rejection', async (t) => {
+  const root = repository(t);
+  const fake = forge({ issues: rejectionIssues(), capabilities: { issueStateWait: true } });
+  const tracker = async (operation, input, options) => {
+    const response = await fake.tracker(operation, input, options);
+    if (operation === 'repository-resolve') response.data.provider = 'forgejo';
+    if (operation === 'issue-read' && !input.requireRevision) delete response.data.result.updatedAt;
+    return response;
+  };
+  const { apply } = await prepareRejection(root, { ...fake, tracker });
+  assert.equal((await apply()).issues[0].outcome, 'applied');
+  assert.equal(fake.state.issues.get(1).state, 'closed');
+});
+
 test('a confirmed rejection writes one reason before closing, and retries preserve a reopen', async (t) => {
   const root = repository(t);
   const fake = forge({ issues: rejectionIssues() });
@@ -1706,11 +1720,23 @@ test('a confirmed rejection writes one reason before closing, and retries preser
     assert.equal(result.issues[0].outcome, 'skipped');
     assert.equal(fake.mutations().length, 0);
   }
+  const applyStart = fake.calls.length;
   const first = await apply();
   assert.equal(first.issues[0].outcome, 'applied');
   assert.deepEqual(
     fake.mutations().map(({ operation }) => operation),
     ['issue-comment', 'issue-close-not-planned'],
+  );
+  assert.deepEqual(
+    fake.calls
+      .slice(applyStart)
+      .filter(({ operation }) => operation === 'issue-read')
+      .map(({ input }) => [input.number, input.requireRevision]),
+    [
+      [1, true],
+      [1, true],
+      [1, true],
+    ],
   );
   assert.equal(fake.state.issues.get(1).stateReason, 'not_planned');
   assert.deepEqual(fake.state.issues.get(1).labels, ['bug', NEEDS_PLANNING]);

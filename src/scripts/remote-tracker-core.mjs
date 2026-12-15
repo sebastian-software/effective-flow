@@ -2720,7 +2720,10 @@ export function buildCommandPlan(operation, input, repository) {
   if (repository.provider === 'github') {
     return buildGithubCommandPlan(operation, input, repository);
   }
-  if (operation === 'issue-read' && input.findingProvenance === true) {
+  if (
+    operation === 'issue-read' &&
+    (input.findingProvenance === true || input.requireRevision === true)
+  ) {
     return buildForgejoCommandPlan('issue-state-wait', input, repository);
   }
   return buildForgejoCommandPlan(operation, input, repository);
@@ -11406,6 +11409,12 @@ export async function executeOperation(operation, input = {}, options = {}) {
     ) {
       fail('INVALID_PAYLOAD', 'findingProvenance may only be true on issue and comment reads');
     }
+    if (
+      input.requireRevision !== undefined &&
+      (operation !== 'issue-read' || input.requireRevision !== true)
+    ) {
+      fail('INVALID_PAYLOAD', 'requireRevision may only be true on issue reads');
+    }
     if (operation === 'pr-list' && input.planPath !== undefined) requirePlanPath(input.planPath);
     if (operation === 'pr-list' && input.planMarker !== undefined && input.planMarker !== true) {
       fail('INVALID_PAYLOAD', 'planMarker may only be true', { field: 'planMarker' });
@@ -11626,9 +11635,12 @@ async function executeProbedOperation(
         capability,
       });
     }
-    if (input.findingProvenance === true && activeRepository.provider === 'forgejo') {
+    if (
+      (input.findingProvenance === true || input.requireRevision === true) &&
+      activeRepository.provider === 'forgejo'
+    ) {
       if (probe.capabilities?.issueStateWait === false) {
-        fail('UNSUPPORTED_CAPABILITY', 'forgejo does not support raw issue provenance reads');
+        fail('UNSUPPORTED_CAPABILITY', 'forgejo does not support raw issue reads');
       }
       if (operation === 'issue-comments-read') {
         const endpoint = `repos/${activeRepository.slug}/issues/${issueNumber(input)}/comments`;
@@ -12393,6 +12405,11 @@ async function executeProbedOperation(
     if (result.timedOut === true) parsed.timedOut = true;
     if (result.forcedKill === true) parsed.forcedKill = true;
     const normalized = normalizeRemoteData(operation, parsed.raw, activeRepository, input, parsed);
+    if (input.requireRevision === true && normalized.updatedAt === undefined) {
+      fail('INVALID_PAYLOAD', 'provider issue has no usable update timestamp', {
+        reason: 'issue-revision-unavailable',
+      });
+    }
     return {
       ok: true,
       operation,

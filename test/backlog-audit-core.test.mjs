@@ -118,6 +118,7 @@ function issue(number, overrides = {}) {
     state: 'open',
     labels: [],
     author: { login: 'owner' },
+    updatedAt: '2026-11-01T00:00:00.000Z',
     ...overrides,
   };
 }
@@ -1143,10 +1144,21 @@ test('a selected obsolete verdict posts one reason and closes, and retry preserv
       { cwd: root, target: FORGE, permission, writeSet: built.data, selected },
       { tracker: fake.tracker },
     );
+  const applyStart = fake.calls.length;
   assert.equal((await apply()).applied[0].id, entry.id);
   assert.deepEqual(
     fake.mutations().map(({ operation }) => operation),
     ['issue-comment', 'issue-close-not-planned'],
+  );
+  assert.deepEqual(
+    fake.calls
+      .slice(applyStart)
+      .filter(({ operation }) => operation === 'issue-read')
+      .map(({ input }) => [input.number, input.requireRevision]),
+    [
+      [2, true],
+      [2, true],
+    ],
   );
   assert.equal(fake.state.comments.get(2)[0].body, entry.payload.body);
   assert.equal(fake.state.issues.get(2).state, 'closed');
