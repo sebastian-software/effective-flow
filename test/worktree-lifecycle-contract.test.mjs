@@ -395,7 +395,7 @@ test('deliver owns only its partial-diff lifecycle and retains artifacts on inco
       'later-group failure retention',
     ],
     [
-      /After every group is a verified commit[\s\S]{0,320}Withdraw only the run-owned worktree with one `worktree remove` call/i,
+      /After every group is a verified commit[\s\S]{0,400}Before PR handoff or withdrawal, apply "Publication recheck"[\s\S]{0,300}withdraw only the run-owned worktree with one `worktree remove` call/i,
       'commit-gated cleanup transition',
     ],
     [/removes only the verified clean worktree without force/i, 'ordinary owned cleanup'],

@@ -682,6 +682,22 @@ test('read with oid reads the row, the files and the link targets at that commit
 
 // Invariant: a `system.dir` inside `.git/` or `.effective-flow/` is unsafe at a commit as well, and a
 // layer file committed as a symlink is `unsafe-path`.
+test('read with oid uses the original commit layout despite a replacement ref', async (t) => {
+  const { root } = repository(t, { rows: { 'system.dir': 'docs/state' }, layer: 'docs/state' });
+  const original = git(root, 'rev-parse', 'HEAD');
+  write(root, SETUP_ADR, setupDocument({ 'system.dir': 'docs/elsewhere' }));
+  git(root, 'add', SETUP_ADR);
+  git(root, 'commit', '--quiet', '-m', 'change system directory');
+  const replacement = git(root, 'rev-parse', 'HEAD');
+  git(root, 'replace', original, replacement);
+  assert.match(git(root, 'show', `${original}:${SETUP_ADR}`), /docs\/elsewhere/);
+
+  const data = await read(root, { oid: original });
+  assert.equal(data.commit, original);
+  assert.equal(data.systemDir.value, 'docs/state');
+  assert.equal(file(data, 'entry').status, 'ok');
+});
+
 test('read with oid refuses a reserved system.dir and a committed symlink layer file', async (t) => {
   const { root } = repository(t, { rows: { 'system.dir': '.effective-flow/system' }, layer: null });
   const reserved = await read(root, { oid: git(root, 'rev-parse', 'HEAD') });

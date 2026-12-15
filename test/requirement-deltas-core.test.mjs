@@ -21,6 +21,7 @@ import { test } from 'node:test';
 import {
   canonicalCapabilitySpecs,
   canonicalRecord,
+  MAX_SPEC_FILES_READ,
   parseSpec,
   requirementHash,
 } from '../src/scripts/capability-specs-core.mjs';
@@ -1996,5 +1997,582 @@ test('apply: kept Tests: lines follow the parser at the requirement text and bef
   assert.match(
     steppedText,
     /- THEN the next invoice carries number `2026-0042`\n\nTests: test\/billing\/numbering\.test\.mjs\n/,
+  );
+});
+
+test('merge-check: a forward target can expose a reverted spec change', async (t) => {
+  const { root } = repository(t);
+  git(root, 'rm', '-r', '--quiet', 'docs/system');
+  git(root, 'commit', '--quiet', '-m', 'remove system layer');
+  const base = git(root, 'rev-parse', 'HEAD');
+  write(root, `${SPECS}/billing.md`, fixture('billing.md'));
+  git(root, 'add', '--', 'docs/system');
+  git(root, 'commit', '--quiet', '-m', 'introduce a normative spec');
+  const forward = git(root, 'rev-parse', 'HEAD');
+  git(root, 'revert', '--no-edit', forward);
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  git(root, 'update-ref', 'refs/remotes/origin/main', forward);
+
+  const input = {
+    cwd: root,
+    tool: 'iterate',
+    mode: 'pr',
+    artifactDir: 'docs/plan',
+    route: 'forge',
+    base,
+    candidate,
+  };
+  const pinned = await executeOperation('merge-check', input, deps());
+  assert.equal(pinned.data.passed, true);
+  assert.equal(pinned.data.affected, false);
+  assert.equal(pinned.data.forgeSystemState, 'present');
+  const advanced = await executeOperation('merge-check', { ...input, base: forward }, deps());
+  assert.equal(advanced.data.passed, false);
+  assert.equal(advanced.data.affected, true);
+});
+
+test('merge-check: a reverted delta plan prevents forward absence without System-State', async (t) => {
+  const { root } = repository(t);
+  git(root, 'rm', '-r', '--quiet', 'docs/system');
+  git(root, 'commit', '--quiet', '-m', 'remove system layer');
+  const base = git(root, 'rev-parse', 'HEAD');
+  write(
+    root,
+    'docs/plan/2026-12-14-demo.md',
+    planText({ deltas: block('add EXP-001', ['Capability: export'], NEW_EXPORT) }),
+  );
+  git(root, 'add', '--', 'docs/plan');
+  git(root, 'commit', '--quiet', '-m', 'introduce a delta plan');
+  const forward = git(root, 'rev-parse', 'HEAD');
+  git(root, 'revert', '--no-edit', forward);
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  const input = {
+    cwd: root,
+    tool: 'build',
+    artifactDir: 'docs/plan',
+    route: 'forge',
+    base,
+    candidate,
+  };
+  const pinned = await executeOperation('merge-check', input, deps());
+  assert.equal(pinned.data.passed, true);
+  assert.equal(pinned.data.affected, false);
+  assert.equal(pinned.data.forgeSystemState, 'unproven');
+  const advanced = await executeOperation('merge-check', { ...input, base: forward }, deps());
+  assert.equal(advanced.data.passed, false);
+  assert.equal(advanced.data.code, 'delta-plan-deleted');
+});
+
+test('merge-check: a pinned plan directory move cannot hide a delta plan', async (t) => {
+  const { root } = repository(t);
+  git(root, 'rm', '-r', '--quiet', 'docs/system');
+  git(root, 'commit', '--quiet', '-m', 'remove system layer');
+  const base = git(root, 'rev-parse', 'HEAD');
+  write(
+    root,
+    'docs/adr/effective-flow-project-setup.md',
+    '# Effective Flow project setup\n\n## Configuration\n\n' +
+      '| Key | Value |\n| --- | --- |\n| plan.dir | decisions/plans |\n',
+  );
+  write(
+    root,
+    'decisions/plans/2026-12-14-demo.md',
+    planText({ deltas: block('add EXP-001', ['Capability: export'], NEW_EXPORT) }),
+  );
+  git(root, 'add', '-A');
+  git(root, 'commit', '--quiet', '-m', 'move the plan directory and add a delta plan');
+  const forward = git(root, 'rev-parse', 'HEAD');
+  git(root, 'revert', '--no-edit', forward);
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  const input = { cwd: root, tool: 'build', artifactDir: 'docs/plan', route: 'forge', base };
+  for (const artifactDir of ['docs/plan', 'decisions/plans']) {
+    const moved = await executeOperation(
+      'merge-check',
+      { ...input, artifactDir, candidate: forward },
+      deps(),
+    );
+    assert.equal(moved.data.passed, false);
+    assert.equal(moved.data.code, 'delta-target-unreadable');
+    assert.match(moved.data.failures[0].subject, /plan\.dir/);
+  }
+  const reverted = await executeOperation('merge-check', { ...input, candidate }, deps());
+  assert.equal(reverted.data.passed, true);
+  assert.equal(reverted.data.affected, false);
+  assert.equal(reverted.data.forgeSystemState, 'unproven');
+});
+
+test('merge-check: iterate resolves both modes and proves pinned absence', async (t) => {
+  const { root } = repository(t);
+  git(root, 'rm', '-r', '--quiet', 'docs/system');
+  git(root, 'commit', '--quiet', '-m', 'remove system layer');
+  const base = git(root, 'rev-parse', 'HEAD');
+  write(root, 'docs/plan/2026-12-14-demo.md', '# Plan without requirement deltas\n');
+  git(root, 'add', '--', 'docs/plan');
+  git(root, 'commit', '--quiet', '-m', 'add a plan without requirement deltas');
+  git(root, 'commit', '--quiet', '--allow-empty', '-m', 'candidate without system layer');
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  // The working tree must not supply presence to either commit-based comparison.
+  write(root, `${SPECS}/billing.md`, fixture('billing.md'));
+  const input = { cwd: root, tool: 'iterate', artifactDir: 'docs/plan', base, candidate };
+  const forge = await executeOperation(
+    'merge-check',
+    { ...input, mode: 'pr', route: 'forge' },
+    deps(),
+  );
+  assert.equal(forge.data.passed, true);
+  assert.equal(forge.data.affected, false);
+  assert.equal(forge.data.forgeSystemState, 'absent');
+  const local = await executeOperation(
+    'merge-check',
+    { ...input, mode: 'local', route: 'local' },
+    deps(),
+  );
+  assert.equal(local.data.passed, true);
+  assert.equal(local.data.affected, false);
+});
+
+test('merge-check: a commit-configured empty system directory counts as present', async (t) => {
+  const { root } = repository(t);
+  git(root, 'rm', '-r', '--quiet', 'docs/system');
+  git(root, 'commit', '--quiet', '-m', 'remove system layer');
+  const base = git(root, 'rev-parse', 'HEAD');
+  write(
+    root,
+    'docs/adr/effective-flow-project-setup.md',
+    '# Effective Flow project setup\n\n## Status\n\nActive\n\n## Configuration\n\n' +
+      '| Key | Value |\n| --- | --- |\n| system.dir | empty-system |\n',
+  );
+  git(root, 'add', '--', 'docs');
+  const makeTree = (input) => {
+    const result = spawnSync('git', ['-C', root, 'mktree'], {
+      input,
+      env: GIT_ENV,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const empty = makeTree('');
+  const entries = git(root, 'ls-tree', git(root, 'write-tree'));
+  const tree = makeTree(`${entries}\n040000 tree ${empty}\tempty-system\n`);
+  const intermediate = git(root, 'commit-tree', tree, '-p', base, '-m', 'empty configured layer');
+  const candidate = git(
+    root,
+    'commit-tree',
+    `${base}^{tree}`,
+    '-p',
+    base,
+    '-p',
+    intermediate,
+    '-m',
+    'merge with the layer removed',
+  );
+  const result = await executeOperation(
+    'merge-check',
+    { cwd: root, tool: 'build', artifactDir: 'docs/plan', route: 'forge', base, candidate },
+    deps(),
+  );
+  assert.equal(result.data.passed, true);
+  assert.equal(result.data.affected, false);
+  assert.equal(result.data.forgeSystemState, 'present');
+});
+
+test('merge-check: unproven forge layout does not block publication', async (t) => {
+  const { root } = repository(t);
+  git(root, 'rm', '-r', '--quiet', 'docs/system');
+  git(root, 'commit', '--quiet', '-m', 'remove system layer');
+  const common = git(root, 'rev-parse', 'HEAD');
+  const makeCommit = (parent, name) =>
+    git(root, 'commit-tree', `${common}^{tree}`, '-p', parent, '-m', name);
+  const base = makeCommit(common, 'target');
+  const candidate = makeCommit(base, 'candidate');
+  const divergent = makeCommit(common, 'divergent target');
+  let longCandidate = base;
+  for (let index = 0; index < 129; index += 1) {
+    longCandidate = makeCommit(longCandidate, `forward commit ${index}`);
+  }
+  const input = {
+    cwd: root,
+    tool: 'build',
+    artifactDir: 'docs/plan',
+    route: 'forge',
+    base,
+    candidate,
+  };
+  const normal = deps();
+  for (const [label, fields, runner] of [
+    ['diverged', { base: divergent }, normal.runner],
+    ['range exceeds its bound', { candidate: longCandidate }, normal.runner],
+    [
+      'unreadable range',
+      {},
+      (call) =>
+        call.executable === 'git' && call.args[2] === 'rev-list'
+          ? { status: 128, stdout: '', stderr: 'unreadable' }
+          : normal.runner(call),
+    ],
+  ]) {
+    await t.test(label, async () => {
+      const result = await executeOperation(
+        'merge-check',
+        { ...input, ...fields },
+        { ...normal, runner },
+      );
+      assert.equal(result.data.passed, true);
+      assert.equal(result.data.forgeSystemState, 'unproven');
+    });
+  }
+});
+
+// Merge-time checks must read the pinned trees, including plan-only changes that Git merges cleanly.
+test('merge-check: deleted, dropped, unarchived and colliding delta plans block', async (t) => {
+  const active = 'docs/plan/2026-12-14-demo.md';
+  const archived = 'docs/plan/archive/2026-12-14-demo.md';
+  const plan = planText({
+    deltas: block(
+      'modify BILL-001',
+      [`Base: ${hashOf(fixture('billing.md'), 'BILL-001')}`],
+      MODIFIED_BILL_001,
+    ),
+  });
+  for (const [scenario, expected] of [
+    ['deleted', 'delta-plan-deleted'],
+    ['dropped', 'delta-section-dropped'],
+    ['unarchived', 'delta-plan-unarchived'],
+    ['collision', 'delta-plan-collision'],
+  ]) {
+    await t.test(scenario, async (t) => {
+      const { root } = repository(t, { files: { [active]: plan } });
+      const base = git(root, 'rev-parse', 'HEAD');
+      if (scenario !== 'unarchived') rmSync(join(root, active));
+      if (scenario === 'dropped')
+        write(root, archived, planText({ deltas: [] }).replace('## Requirement deltas\n\n', ''));
+      if (scenario === 'unarchived') write(root, active, `${plan}\nAdditional detail.\n`);
+      if (scenario === 'collision') {
+        write(root, active, plan);
+        write(root, archived, plan);
+      }
+      git(root, 'add', '-A');
+      git(root, 'commit', '--quiet', '-m', scenario);
+      const candidate = git(root, 'rev-parse', 'HEAD');
+      const result = await executeOperation(
+        'merge-check',
+        {
+          cwd: root,
+          tool: 'build',
+          artifactDir: 'docs/plan',
+          base,
+          candidate,
+          route: 'local',
+        },
+        deps(),
+      );
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.data.passed, false, JSON.stringify(result.data));
+      assert.ok(
+        result.data.failures.some(({ code }) => code === expected),
+        JSON.stringify(result.data),
+      );
+    });
+  }
+});
+
+test('merge-check: retirement-only edits and uncovered changes cannot pass', async (t) => {
+  for (const [scenario, edit, expected] of [
+    ['retirement', (text) => `${text}- BILL-777\n`, 'delta-retirement-change'],
+    ['uncovered', (text) => text.replace('seven days', 'nine days'), 'delta-uncovered-change'],
+  ]) {
+    await t.test(scenario, async (t) => {
+      const { root } = repository(t);
+      const base = git(root, 'rev-parse', 'HEAD');
+      write(root, `${SPECS}/billing.md`, edit(fixture('billing.md')));
+      git(root, 'add', '-A');
+      git(root, 'commit', '--quiet', '-m', scenario);
+      const result = await executeOperation(
+        'merge-check',
+        {
+          cwd: root,
+          tool: 'build',
+          artifactDir: 'docs/plan',
+          base,
+          candidate: git(root, 'rev-parse', 'HEAD'),
+          route: 'local',
+        },
+        deps(),
+      );
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.data.passed, false, JSON.stringify(result.data));
+      assert.ok(
+        result.data.failures.some(({ code }) => code === expected),
+        JSON.stringify(result.data),
+      );
+    });
+  }
+});
+
+// An unproven add must meet its original preconditions even if the target already has its result.
+test('merge-check: introduced structural diagnostics and incomplete spec reads block', async (t) => {
+  for (const [scenario, expected] of [
+    ['new-diagnostic', 'delta-structural-introduced'],
+    ['incomplete-read', 'delta-target-unreadable'],
+  ]) {
+    await t.test(scenario, async (t) => {
+      const { root } = repository(t);
+      const base = git(root, 'rev-parse', 'HEAD');
+      if (scenario === 'new-diagnostic') {
+        write(root, `${SPECS}/duplicate.md`, fixture('billing.md'));
+      } else {
+        for (let index = 0; index < MAX_SPEC_FILES_READ; index += 1) {
+          write(root, `${SPECS}/spec-${index}.md`, '# Fixture\n\n## Capabilities\n');
+        }
+      }
+      git(root, 'add', '-A');
+      git(root, 'commit', '--quiet', '-m', scenario);
+      const result = await executeOperation(
+        'merge-check',
+        {
+          cwd: root,
+          tool: 'build',
+          artifactDir: 'docs/plan',
+          base,
+          candidate: git(root, 'rev-parse', 'HEAD'),
+          route: 'local',
+        },
+        deps(),
+      );
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.data.passed, false, JSON.stringify(result.data));
+      assert.ok(
+        result.data.failures.some(({ code }) => code === expected),
+        JSON.stringify(result.data),
+      );
+    });
+  }
+});
+
+test('merge-check: an independent delta passes after merging a proven archive from the target', async (t) => {
+  const { root } = repository(t);
+  git(root, 'remote', 'set-url', 'origin', 'https://github.com/acme/delta-fixture.git');
+  const start = git(root, 'rev-parse', 'HEAD');
+  const archive = async (name, deltas) => {
+    const artifactDir = 'docs/plan';
+    const file = `${artifactDir}/2026-12-14-${name}.md`;
+    const archived = `${artifactDir}/archive/2026-12-14-${name}.md`;
+    const plan = planText({ deltas });
+    write(root, file, plan);
+    const digest = approvalViewFromText(plan, { kind: 'plan' }).digest;
+    const receipt = await approval(
+      'receipt-write',
+      {
+        cwd: root,
+        kind: 'plan',
+        artifactDir,
+        file,
+        runState: 'interactive',
+        invocation: 'top-level',
+        confirmedDigest: digest,
+      },
+      deps(),
+    );
+    assert.equal(receipt.ok, true, JSON.stringify(receipt));
+    const result = await executeOperation(
+      'apply',
+      { cwd: root, tool: 'build', artifactDir, file, approvalDigest: digest },
+      deps(),
+    );
+    assert.equal(result.data?.status, 'applied', JSON.stringify(result));
+    write(root, archived, plan.replace('Not implemented', 'Implemented'));
+    rmSync(join(root, file));
+    git(root, 'add', '-A');
+    git(root, 'commit', '--quiet', '-m', `archive ${name}`);
+    return git(root, 'rev-parse', 'HEAD');
+  };
+  const mergedBilling = await archive(
+    'billing',
+    block(
+      'modify BILL-001',
+      [`Base: ${hashOf(fixture('billing.md'), 'BILL-001')}`],
+      MODIFIED_BILL_001,
+    ),
+  );
+  git(root, 'switch', '-c', 'independent-delta', start);
+  await archive('export', block('add EXP-001', ['Capability: export'], NEW_EXPORT));
+  git(root, 'merge', '--no-edit', mergedBilling);
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  const result = await executeOperation(
+    'merge-check',
+    {
+      cwd: root,
+      tool: 'build',
+      artifactDir: 'docs/plan',
+      base: mergedBilling,
+      candidate,
+      route: 'local',
+    },
+    deps(),
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.data.passed, true, JSON.stringify(result.data));
+  assert.deepEqual(
+    result.data.changes.map(({ id }) => id),
+    ['EXP-001'],
+  );
+  assert.deepEqual(
+    result.data.plans.map(({ file }) => file),
+    ['docs/plan/archive/2026-12-14-export.md'],
+  );
+});
+
+test('merge-check: all plans use the first origin URL even after the alias changes', async (t) => {
+  const { root } = repository(t);
+  const base = git(root, 'rev-parse', 'HEAD');
+  for (const [capability, id] of [
+    ['export', 'EXP-001'],
+    ['report', 'REP-001'],
+  ]) {
+    const record = NEW_EXPORT.map((line) => line.replace('EXP-001', id));
+    const plan = planText({ deltas: block(`add ${id}`, [`Capability: ${capability}`], record) });
+    write(root, `docs/plan/archive/2026-12-14-${capability}.md`, plan);
+    write(root, `${SPECS}/${capability}.md`, `# ${capability}\n\n${record.join('\n')}\n`);
+  }
+  git(root, 'add', '-A');
+  git(root, 'commit', '--quiet', '-m', 'archive two delta plans');
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  const normal = deps();
+  for (const route of ['forge', 'local']) {
+    git(root, 'remote', 'set-url', 'origin', 'https://github.com/acme/original.git');
+    let remoteReads = 0;
+    const lookups = [];
+    const runner = (call) => {
+      if (call.executable === 'gh') {
+        if (call.args[0] === '--version') {
+          return { status: 0, stdout: 'gh version 2.50.0 (2024-05-01)\n', stderr: '' };
+        }
+        if (call.args[0] === 'auth' || call.args.includes('--help')) {
+          return { status: 0, stdout: '', stderr: '' };
+        }
+        const { query, variables } = JSON.parse(call.stdin);
+        assert.match(query, /pullRequests\(first:/);
+        lookups.push(variables.repo);
+        git(root, 'remote', 'set-url', 'origin', 'https://github.com/acme/changed.git');
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                id: 'same-repo',
+                pullRequests: { nodes: [], totalCount: 0, pageInfo: { hasNextPage: false } },
+              },
+            },
+          }),
+          stderr: '',
+        };
+      }
+      assert.equal(call.executable, 'git');
+      assert.ok(!call.args.includes('fetch'));
+      if (call.args.slice(2).join(' ') === 'remote get-url origin') remoteReads += 1;
+      return normal.runner(call);
+    };
+    const result = await executeOperation(
+      'merge-check',
+      { cwd: root, tool: 'build', artifactDir: 'docs/plan', route, base, candidate },
+      { ...normal, runner },
+    );
+    assert.equal(result.data.passed, false);
+    assert.deepEqual(
+      result.data.failures.map(({ blocker }) => blocker),
+      ['plan-approval-missing', 'plan-approval-missing'],
+      JSON.stringify(result.data),
+    );
+    assert.deepEqual(lookups, ['original', 'original']);
+    assert.equal(remoteReads, 1);
+  }
+});
+
+test('merge-check: an identical existing add is still rejected', async (t) => {
+  const spec = `# Export\n\n${NEW_EXPORT.join('\n')}\n`;
+  const { root } = repository(t, { files: { [`${SPECS}/export.md`]: spec } });
+  const base = git(root, 'rev-parse', 'HEAD');
+  const plan = planText({ deltas: block('add EXP-001', ['Capability: export'], NEW_EXPORT) });
+  write(root, 'docs/plan/archive/2026-12-14-demo.md', plan);
+  git(root, 'add', '-A');
+  git(root, 'commit', '--quiet', '-m', 'archive plan');
+  const result = await executeOperation(
+    'merge-check',
+    {
+      cwd: root,
+      tool: 'build',
+      artifactDir: 'docs/plan',
+      base,
+      candidate: git(root, 'rev-parse', 'HEAD'),
+      route: 'local',
+    },
+    deps(),
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(
+    result.data.failures.some(({ code, id }) => code === 'delta-id-used' && id === 'EXP-001'),
+    JSON.stringify(result.data),
+  );
+});
+
+test('merge-check: replacement refs cannot hide an uncovered candidate change', async (t) => {
+  const { root } = repository(t);
+  const base = git(root, 'rev-parse', 'HEAD');
+  write(root, `${SPECS}/billing.md`, fixture('billing.md').replace('seven days', 'nine days'));
+  git(root, 'add', '-A');
+  git(root, 'commit', '--quiet', '-m', 'change requirement');
+  const candidate = git(root, 'rev-parse', 'HEAD');
+  git(root, 'replace', candidate, base);
+  const result = await executeOperation(
+    'merge-check',
+    {
+      cwd: root,
+      tool: 'build',
+      artifactDir: 'docs/plan',
+      base,
+      candidate,
+      route: 'local',
+    },
+    deps(),
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(
+    result.data.failures.some(
+      ({ code, id }) => code === 'delta-uncovered-change' && id === 'BILL-002',
+    ),
+    JSON.stringify(result.data),
+  );
+});
+
+test('merge-check: an archived plan with an unrealized delta blocks', async (t) => {
+  const { root } = repository(t);
+  const base = git(root, 'rev-parse', 'HEAD');
+  const plan = planText({
+    deltas: block(
+      'modify BILL-001',
+      [`Base: ${hashOf(fixture('billing.md'), 'BILL-001')}`],
+      MODIFIED_BILL_001,
+    ),
+  });
+  write(root, 'docs/plan/archive/2026-12-14-demo.md', plan);
+  git(root, 'add', '-A');
+  git(root, 'commit', '--quiet', '-m', 'archive without applying');
+  const result = await executeOperation(
+    'merge-check',
+    {
+      cwd: root,
+      tool: 'build',
+      artifactDir: 'docs/plan',
+      base,
+      candidate: git(root, 'rev-parse', 'HEAD'),
+      route: 'local',
+    },
+    deps(),
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(
+    result.data.failures.some(({ code, id }) => code === 'delta-unrealized' && id === 'BILL-001'),
+    JSON.stringify(result.data),
   );
 });

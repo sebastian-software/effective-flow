@@ -115,7 +115,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     if (!operation) {
       throw new DeliverySelectionError(
         'INVALID_PAYLOAD',
-        'usage: delivery-selection.mjs <inventory|bind-manifest|verify-source|transfer|reconcile|upstream-status|fast-forward|committed-range|publication-preflight|local-merge|local-merge-commit> [--apply] [--restore]',
+        'usage: delivery-selection.mjs <inventory|bind-manifest|verify-source|transfer|reconcile|upstream-status|fast-forward|committed-range|publication-preflight|local-merge|local-merge-commit|local-merge-direct> [--apply] [--restore]',
       );
     }
     const input = io.input ?? (await readStdin(io.stdin ?? process.stdin));

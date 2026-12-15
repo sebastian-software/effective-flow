@@ -798,10 +798,10 @@ from. The deltas are part of the plan text, so approving the plan's [intent](#in
 approves them, and editing one needs a new approval. Before it offers the approval, `plan` checks
 the deltas against the specs on the plan's base branch; a stale `Base:`, an ID already in use or a
 retired ID blocks the offer with a code and a repair, usually to rebase the delta and approve again.
-When the plan is archived, the deltas are written into the spec files, but only under the plan's
-approved digest; if that fails, the pull request still opens and its description says
-`Requirement deltas: blocked — <code>`; a branch-only or local merge completion still completes
-and names the line in its report.
+Archival applies the deltas under the plan's approved digest. A failed application is reported as
+`Requirement deltas: blocked — <code>`. A branch-only handoff can still return the branch for
+repair. The merge-time check compares the actual target and candidate commits and blocks a local
+merge with an unrealized or stale delta.
 In a hidden-mode project the specs are only checked, not written. A change to a
 requirement's meaning without a covering delta stays blocked at the documentation sync gate, also
 for runs without a plan such as `fix` or `refactor`.

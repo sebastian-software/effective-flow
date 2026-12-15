@@ -8,7 +8,8 @@ once per run: once the wisdom file records this run's ready step, a read that st
 
 1. **Draft trigger.** The fresh read states `draft: true`, condition 3's mergeable half holds –
    on GitHub `mergeable: MERGEABLE`, on Forgejo this batch's clean `merge-proof-local` – and every
-   condition other than 3, 9 and 12 holds. Pending checks or bots therefore never reach a question.
+   condition other than 3, 9 and 12 holds. Apply condition 13's merge-route decision before
+   offering to mark the draft ready. Pending checks or bots never reach a question.
 2. **No offer.** Where the run is non-interactive or received `Relayed answer: none`, it runs in
    hidden mode (`visibility: hidden`), the tracker target is `external`, or the preflight probe
    states no `pullRequestMarkReady`, ask nothing: the report names the draft as the unmet
@@ -37,8 +38,10 @@ once per run: once the wisdom file records this run's ready step, a read that st
 6. **Ready step**, after `Mark ready and continue` only: read the status, threads, comments and
    submitted reviews fresh, status first, then run step 3's classification again. Where the status
    no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the
-   run as condition 8 does. A state digest recomputed from that classification that differs from
-   the answered question's is a new question instance: a gated run asks again, a relayed run
+   run as condition 8 does. For the fresh base and head, fetch and pin the target, rerun
+   condition 13 and apply its merge-route decision before any `pr-mark-ready` preview or mutation.
+   A state digest recomputed from that classification that differs from the answered question's
+   is a new question instance: a gated run asks again, a relayed run
    returns `BLOCKED-USER ready-for-review`. Only where head and digest both match, call
    `pr-mark-ready` with `{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>}`, on Forgejo with
    `"payload":{"title":"<readyTitle>"}`,
