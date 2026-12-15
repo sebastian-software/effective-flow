@@ -699,21 +699,25 @@ async function putBack(fs, aside, target, track, claimed = null) {
   else await discard(fs, aside, track);
 }
 
-// The retention directory of one apply, below the checkout's ignored runtime state and reached only
-// through the runtime-state guard. `prepare` creates it before any spec file is touched, so a
+// The retention directory of one apply, below the ignored runtime state of the main checkout
+// (`config.runtimeStateRoot`), never below a delivery worktree: handback removes that worktree, and
+// a retained copy inside it would take a late concurrent edit with it. It is reached only through
+// the runtime-state guard. `prepare` creates it before any spec file is touched, so a
 // checkout whose runtime state is unsafe refuses the apply while nothing is written. `keep` links a
 // moved-aside inode into it under a fresh name and returns that path; the link never replaces a
 // file, and a filesystem that refuses it (EXDEV) makes the caller keep the aside file instead.
-function makeRetainer(fs, context, checkoutRoot) {
-  const guard = { cwd: checkoutRoot, runner: context.runner, env: context.env };
+function makeRetainer(fs, context, retentionRoot) {
+  const guard = { cwd: retentionRoot, runner: context.runner, env: context.env };
   const chain = [
-    path.join(checkoutRoot, RUNTIME_STATE_DIR),
-    path.join(checkoutRoot, RUNTIME_STATE_DIR, 'requirement-deltas'),
-    path.join(checkoutRoot, RUNTIME_STATE_DIR, 'requirement-deltas', 'retained'),
+    path.join(retentionRoot, RUNTIME_STATE_DIR),
+    path.join(retentionRoot, RUNTIME_STATE_DIR, 'requirement-deltas'),
+    path.join(retentionRoot, RUNTIME_STATE_DIR, 'requirement-deltas', 'retained'),
   ];
   const directory = chain[chain.length - 1];
   return {
     directory,
+    root: retentionRoot,
+    relativeOf: (absolute) => path.relative(retentionRoot, absolute).split(path.sep).join('/'),
     async prepare() {
       for (const entry of chain) await ensureGuardedDirectory(guard, entry);
     },
@@ -723,7 +727,7 @@ function makeRetainer(fs, context, checkoutRoot) {
         `${path.basename(aside).replace(/^\./, '')}.${randomBytes(6).toString('hex')}.retained`,
       );
       await guardTarget(guard, kept);
-      await assertDirectoryChain(checkoutRoot, directory);
+      await assertDirectoryChain(retentionRoot, directory);
       await fs.link(aside, kept);
       return kept;
     },
@@ -1022,6 +1026,7 @@ function blockedApply(base, failures, extra = {}) {
 // writes and by this undo, is returned as `retained`. A state counts as written from the moment its
 // write began, so a failure half way through a swap is restored or reported, never skipped.
 async function restoreWrites(fs, written, created, relativeOf, retainer) {
+  const retainedOf = retainer.relativeOf;
   const leftover = [];
   const retained = [];
   const report = (relative) => {
@@ -1029,7 +1034,7 @@ async function restoreWrites(fs, written, created, relativeOf, retainer) {
   };
   for (const state of [...written].reverse()) {
     const write = state.track;
-    retained.push(...write.retained.map(relativeOf));
+    retained.push(...write.retained.map(retainedOf));
     for (const stray of write.strays) report(relativeOf(stray));
     if (write.aside !== null) {
       report(state.relative);
@@ -1050,7 +1055,7 @@ async function restoreWrites(fs, written, created, relativeOf, retainer) {
     } catch {
       report(state.relative);
     }
-    retained.push(...undo.retained.map(relativeOf));
+    retained.push(...undo.retained.map(retainedOf));
     for (const stray of undo.strays) report(relativeOf(stray));
     if (undo.aside !== null) report(state.relative);
   }
@@ -1061,7 +1066,7 @@ async function restoreWrites(fs, written, created, relativeOf, retainer) {
       report(relativeOf(directory));
     }
   }
-  return { restored: leftover.length === 0, leftover, retained };
+  return { restored: leftover.length === 0, leftover, retained, retainedRoot: retainer.root };
 }
 
 // Whether the spec file text just read still is the text the preconditions were judged on: every
@@ -1100,7 +1105,7 @@ async function applyOperation(input, deps) {
     oid: null,
     oidField: 'oid',
   };
-  const { layout, stop } = await resolveSystemLayout(context, validated);
+  const { config, layout, stop } = await resolveSystemLayout(context, validated);
   if (layout?.hidden === true) {
     const entry = failure('delta-hidden-pending', null, 'hidden mode');
     return envelopeData('apply', {
@@ -1235,7 +1240,7 @@ async function applyOperation(input, deps) {
   );
   const written = [];
   const created = [];
-  const retainer = makeRetainer(fs, context, checkoutRoot);
+  const retainer = makeRetainer(fs, context, config?.runtimeStateRoot ?? checkoutRoot);
   try {
     if (changed.length > 0) {
       await retainer.prepare();
@@ -1290,7 +1295,8 @@ async function applyOperation(input, deps) {
     ...base,
     status: written.length > 0 ? 'applied' : 'unchanged',
     touched: written.map((state) => state.relative),
-    retained: written.flatMap((state) => state.track.retained.map(relativeOf)),
+    retained: written.flatMap((state) => state.track.retained.map(retainer.relativeOf)),
+    retainedRoot: retainer.root,
     realized: pre.realized,
     entry: entryStatus,
     changes: comparison.changes,

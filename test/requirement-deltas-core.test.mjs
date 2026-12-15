@@ -1726,6 +1726,33 @@ test('apply: a replaced original is retained, so a write at the last moment is n
   assert.equal(readFileSync(retained, 'utf8'), `${original}${late}`);
 });
 
+// Invariant: a delivery worktree is withdrawn at handback, so a replaced original is retained below
+// the runtime state of the main checkout, never inside the worktree, and a late write survives it.
+test('apply: in a linked worktree the retained original outlives the worktree', async (t) => {
+  const { base, root } = repository(t);
+  const worktree = join(base, 'delivery');
+  git(root, 'worktree', 'add', '--quiet', '-b', 'delivery', worktree);
+  withPlan(worktree, [
+    ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+  ]);
+  const original = readFileSync(join(worktree, SPECS, 'billing.md'), 'utf8');
+  const late = '\nA write just before the aside name goes.\n';
+  const racing = {
+    ...nodeFs,
+    rm: async (target, ...rest) => {
+      if (String(target).endsWith('.aside')) appendFileSync(String(target), late);
+      return nodeFs.rm(target, ...rest);
+    },
+  };
+  const result = await executeOperation('apply', applyInput(worktree), { ...deps(), fs: racing });
+  assert.equal(result.data.status, 'applied', JSON.stringify(result.data));
+  assert.equal(result.data.retainedRoot, root);
+  assert.equal(result.data.retained.length, 1);
+  assert.match(result.data.retained[0], /^\.effective-flow\/requirement-deltas\/retained\//);
+  git(root, 'worktree', 'remove', '--force', worktree);
+  assert.equal(readFileSync(join(root, result.data.retained[0]), 'utf8'), `${original}${late}`);
+});
+
 // Invariant: an original that cannot be retained is kept beside the spec and reported, never
 // removed; a checkout whose runtime state is not ignored refuses before any file is written.
 test('apply: an original that cannot be retained is kept, and an unsafe runtime state writes nothing', async (t) => {
