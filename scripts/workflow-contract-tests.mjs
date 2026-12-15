@@ -284,6 +284,13 @@ const MAPPING = {
     'plan-publication-git',
     'remote-tracker',
   ],
+  'src/scripts/requirement-deltas-merge-core.mjs': [
+    'plan-approval-core',
+    'process-runner',
+    'requirement-deltas',
+    'requirement-deltas-core',
+    'system-state-core',
+  ],
   'src/scripts/setup-status-core.mjs': [...SCRIPT_SCANS, 'build-lib', 'setup-status-core'],
   'src/shared/build-delegated-run.md': [
     ...SHARED_SCANS,

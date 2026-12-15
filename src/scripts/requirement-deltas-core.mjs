@@ -3,7 +3,7 @@
 //
 // A plan states its normative changes in a `## Requirement deltas` section, one
 // `### <operation> <ID>` block per delta against the capability specs (`shared/system-state.md`).
-// Four operations, each one JSON envelope:
+// Operations, each one JSON envelope:
 // - `parse` (read-only, plan text only): the delta records and the structural failures.
 // - `precheck` (fetches the plan's base branch, reads the spec set there): every `Base:` equals the
 //   target hash, every `add` ID is unused and unretired, and the target's own structural failures
@@ -15,6 +15,7 @@
 //   delta is a no-op.
 // - `verify` (read-only): compares the spec set at a base commit with the candidate and classifies
 //   every hash change as covered by an approved delta, uncovered, or diverged.
+// - `merge-check` (read-only): checks the pinned trees and the approval of each affected plan.
 //
 // Layering: the pure half (parse, payload, failure codes, preconditions) is
 // `requirement-deltas-parse-core.mjs`, the only part plan-lint and plan-approval import. This
@@ -46,6 +47,7 @@ import {
   resolveFileEntry,
   resolveRoots,
 } from './plan-lint-core.mjs';
+import { mergeCheck } from './requirement-deltas-merge-core.mjs';
 import {
   DELTA_DATA_PREAMBLE,
   DELTA_SECTION_MEANING,
@@ -102,6 +104,7 @@ export const REQUIREMENT_DELTAS_OPERATIONS = Object.freeze([
   'precheck',
   'apply',
   'verify',
+  'merge-check',
 ]);
 
 // Exit code per error code of a failed envelope: 2 for invalid input, 1 otherwise.
@@ -291,6 +294,7 @@ async function readCanonical(input, deps) {
       runner: deps.runner,
       env: deps.env,
       fs: deps.fs,
+      strictCommitReads: deps.strictCommitReads,
     });
   } catch (error) {
     return { reason: error?.code ?? 'canonical-failed' };
@@ -932,6 +936,10 @@ const INPUT_KEYS = Object.freeze({
     required: ['cwd', 'tool', 'base'],
     optional: ['mode', 'candidate', ...PLAN_KEYS],
   }),
+  'merge-check': Object.freeze({
+    required: ['cwd', 'tool', 'base', 'candidate', 'route', 'artifactDir'],
+    optional: ['mode', 'runtimeRoot'],
+  }),
 });
 
 function validateInput(operation, input) {
@@ -948,7 +956,7 @@ function validateInput(operation, input) {
     if (input[key] === undefined)
       fail('INVALID_INPUT', `missing input field: ${key}`, { field: key });
   }
-  for (const key of ['cwd', 'planCwd']) {
+  for (const key of ['cwd', 'planCwd', 'runtimeRoot']) {
     const value = input[key];
     if (value === undefined) continue;
     if (typeof value !== 'string' || value.includes('\0') || !path.isAbsolute(value)) {
@@ -966,6 +974,22 @@ function validateInput(operation, input) {
     const value = input[key];
     if (value !== undefined && (typeof value !== 'string' || !OBJECT_ID.test(value))) {
       fail('INVALID_INPUT', `${key} must be a full lowercase commit object id`, { field: key });
+    }
+  }
+  if (operation === 'merge-check') {
+    if (!['forge', 'local'].includes(input.route)) {
+      fail('INVALID_INPUT', 'route must be forge or local', { field: 'route' });
+    }
+    const dir = input.artifactDir;
+    if (
+      !dir.isWellFormed() ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\]/u.test(dir) ||
+      /^(?:[A-Za-z]:|:)/.test(dir) ||
+      (dir !== '.' && dir.split('/').some((part) => part === '' || part === '.' || part === '..'))
+    ) {
+      fail('INVALID_INPUT', 'artifactDir must be a canonical repository-relative directory', {
+        field: 'artifactDir',
+      });
     }
   }
   const digest = input.approvalDigest;
@@ -1431,6 +1455,11 @@ const HANDLERS = Object.freeze({
   precheck: precheckOperation,
   apply: applyOperation,
   verify: verifyOperation,
+  'merge-check': async (input, deps) =>
+    envelopeData(
+      'merge-check',
+      await mergeCheck(input, deps, { readCanonical, compareSpecSets, inheritedOf }),
+    ),
 });
 
 // Runs one operation and returns its envelope, never throwing. Every operation but `parse` needs

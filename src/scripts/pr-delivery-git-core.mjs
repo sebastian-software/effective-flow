@@ -44,7 +44,7 @@
 // replace objects disabled. The caller fetches the refs beforehand.
 
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
@@ -88,6 +88,7 @@ const MAX_REPORTED_PATH_CHARS = 512;
 const UNREPORTABLE_PATH = /[\u0000-\u001f\u007f-\u009f\u2028\u2029`\\]/;
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MAX_FORWARD_MERGE_COMMITS = 128;
 const ORIGIN_REF_PREFIX = 'refs/remotes/origin/';
 const TEMP_PREFIX = 'effective-flow-merge-proof-';
 
@@ -159,6 +160,98 @@ function requireRepositoryPath(value, field) {
     fail('INVALID_INPUT', `${field} must be a repository-relative path`, { field });
   }
   return value;
+}
+
+// Keep all readers in a merge check on the same original object database. This also covers Git
+// calls made by the config and approval helpers, whose normal callers use different environments.
+export function originalObjectRunner(runner, { checkGrafts = false } = {}) {
+  return (call) => {
+    if (call.executable !== 'git') return runner(call);
+    const env = { ...call.env };
+    for (const key of new Set([...Object.keys(process.env), ...Object.keys(env)])) {
+      if (key.startsWith('GIT_')) env[key] = undefined;
+    }
+    return runner({
+      ...call,
+      env: {
+        ...env,
+        GIT_OPTIONAL_LOCKS: '0',
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_NO_REPLACE_OBJECTS: '1',
+        GIT_GRAFT_FILE: checkGrafts ? undefined : devNull,
+        LC_ALL: 'C',
+      },
+      timeoutMs: call.timeoutMs ?? 30_000,
+    });
+  };
+}
+
+export async function assertPinnedMergePair({ cwd, base, candidate }, deps) {
+  const source = deps.env ?? process.env;
+  for (const key of ['GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE']) {
+    if (source[key] || process.env[key]) fail('GIT_FAILED', `repository has a ${key} override`);
+  }
+  const context = makeContext({
+    ...deps,
+    runner: originalObjectRunner(deps.runner, { checkGrafts: true }),
+  });
+  const grafts = await runGit(context, cwd, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-path',
+    'info/grafts',
+  ]);
+  const file = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    .decode(asBuffer(grafts?.stdout))
+    .replace(/\n$/, '');
+  if (failed(grafts) || grafts.status !== 0 || !path.isAbsolute(file)) {
+    fail('GIT_FAILED', 'repository grafts path is unprovable');
+  }
+  try {
+    await (deps.fs ?? { lstat }).lstat(file);
+    fail('GIT_FAILED', 'repository has Git grafts');
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  const shallow = await runGit(context, cwd, ['rev-parse', '--is-shallow-repository']);
+  if (failed(shallow) || shallow.status !== 0 || stdoutText(shallow) !== 'false') {
+    fail('GIT_FAILED', 'repository is shallow or its history is unreadable');
+  }
+  const original = makeContext({ ...deps, runner: originalObjectRunner(deps.runner) });
+  for (const oid of [base, candidate]) {
+    if ((await resolveCommit(original, cwd, oid)) !== oid) {
+      fail('GIT_FAILED', 'a pinned merge OID is not its original commit');
+    }
+  }
+}
+
+// After assertPinnedMergePair, use the same original-object runner to enumerate the possible
+// forward target tips. Include commits on all parent paths that still descend from the target.
+export async function pinnedForwardMergeCommits({ cwd, base, candidate }, deps) {
+  const context = makeContext(deps);
+  const ancestor = await runGit(context, cwd, ['merge-base', '--is-ancestor', base, candidate]);
+  if (failed(ancestor) || ancestor.status !== 0) return null;
+  if (base === candidate) return [base];
+  const range = await runGit(context, cwd, [
+    'rev-list',
+    '--ancestry-path',
+    `--max-count=${MAX_FORWARD_MERGE_COMMITS + 1}`,
+    `${base}..${candidate}`,
+    '--',
+  ]);
+  if (failed(range) || range.status !== 0) return null;
+  const commits = asBuffer(range.stdout).toString('utf8').split('\n');
+  if (
+    commits.pop() !== '' ||
+    commits.length > MAX_FORWARD_MERGE_COMMITS ||
+    !commits.includes(candidate) ||
+    commits.some((oid) => !OBJECT_ID.test(oid) || oid === base) ||
+    new Set(commits).size !== commits.length
+  ) {
+    return null;
+  }
+  return [base, ...commits];
 }
 
 function stdoutText(result) {
@@ -322,6 +415,11 @@ export async function planCloseoutListing(input, deps = {}) {
   const context = makeContext(deps);
   const { baseCommit } = await resolveRange(context, cwd, baseRef, headSha);
   const mergeBase = await resolveMergeBase(context, cwd, baseCommit, headSha);
+  const entries = await planTreeDiff(context, cwd, mergeBase, headSha);
+  return { baseCommit, mergeBase, entries };
+}
+
+async function planTreeDiff(context, cwd, from, to, directory) {
   const diff = await runGit(context, cwd, [
     '--no-replace-objects',
     'diff',
@@ -331,15 +429,22 @@ export async function planCloseoutListing(input, deps = {}) {
     '--no-relative',
     '--no-ext-diff',
     '--no-textconv',
-    mergeBase,
-    headSha,
+    ...(directory === undefined ? [] : ['--ignore-submodules=none']),
+    from,
+    to,
     '--',
+    ...(directory === undefined || directory === '.' ? [] : [`:(literal)${directory}`]),
   ]);
   if (failed(diff) || diff.status !== 0) {
     fail('GIT_FAILED', `git diff failed: ${errorDetail(diff?.stderr)}`);
   }
-  const fields = asBuffer(diff.stdout).toString('utf8').split('\0');
-  if (fields.at(-1) === '') fields.pop();
+  const raw = asBuffer(diff.stdout);
+  const listing =
+    directory === undefined
+      ? raw.toString('utf8')
+      : new TextDecoder('utf-8', { fatal: true }).decode(raw);
+  const fields = listing.split('\0');
+  if (fields.pop() !== '') fail('GIT_FAILED', 'git diff returned an incomplete listing');
   if (fields.length % 2 !== 0) fail('GIT_FAILED', 'git diff returned a malformed listing');
   const entries = [];
   for (let index = 0; index < fields.length; index += 2) {
@@ -350,7 +455,75 @@ export async function planCloseoutListing(input, deps = {}) {
     }
     entries.push({ status: status.charAt(0), path: changed });
   }
-  return { baseCommit, mergeBase, entries };
+  return entries;
+}
+
+export async function pinnedPlanDiff({ cwd, base, candidate, artifactDir }, deps) {
+  return planTreeDiff(makeContext(deps), cwd, base, candidate, artifactDir);
+}
+
+// Any archive with no addition in candidate-only history inherited its archival commit from the
+// target. Inspect every parent at merges so this bulk filter cannot hide an independent addition.
+export async function candidateArchiveAdditions({ cwd, base, candidate, artifactDir }, deps) {
+  const directory = path.posix.join(artifactDir, 'archive');
+  const result = await runGit(makeContext(deps), cwd, [
+    'log',
+    '--full-history',
+    '--root',
+    '-m',
+    '--no-show-signature',
+    '--no-notes',
+    '--no-renames',
+    '--format=',
+    '--name-only',
+    '-z',
+    '--diff-filter=A',
+    candidate,
+    `^${base}`,
+    '--',
+    `:(literal)${directory}`,
+  ]);
+  if (failed(result) || result.status !== 0) fail('GIT_FAILED', 'archive history is unreadable');
+  const output = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+    asBuffer(result.stdout),
+  );
+  if (output !== '' && !output.endsWith('\0')) fail('GIT_FAILED', 'archive history is incomplete');
+  return new Set(output.split('\0').filter(Boolean));
+}
+
+// Find the addition in the candidate's path history. Git follows a parent that already carries
+// the archive through a merge, so syncing a proven archive via another parent preserves its proof.
+export async function unchangedArchiveIsProven({ cwd, base, candidate, file }, deps) {
+  const context = makeContext(deps);
+  const result = await runGit(context, cwd, [
+    'log',
+    '--no-show-signature',
+    '--no-notes',
+    '--no-color',
+    '--no-renames',
+    '--diff-filter=A',
+    '-1',
+    '--format=%H',
+    candidate,
+    '--',
+    `:(literal)${file}`,
+  ]);
+  const archivalCommit = stdoutText(result);
+  if (failed(result) || result.status !== 0) {
+    fail('GIT_FAILED', 'archival commit is unprovable');
+  }
+  if (archivalCommit === '') return false;
+  if (!OBJECT_ID.test(archivalCommit)) fail('GIT_FAILED', 'archival commit is invalid');
+  const ancestor = await runGit(context, cwd, [
+    'merge-base',
+    '--is-ancestor',
+    archivalCommit,
+    base,
+  ]);
+  if (failed(ancestor) || ![0, 1].includes(ancestor.status)) {
+    fail('GIT_FAILED', 'archival commit ancestry is unprovable');
+  }
+  return ancestor.status === 0;
 }
 
 // One blob per requested `{ side, path }`, `side` `head` (at `headSha`) or `base` (at `mergeBase`),

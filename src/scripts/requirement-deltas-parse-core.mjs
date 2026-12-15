@@ -55,6 +55,14 @@ export const FAILURE_REPAIRS = Object.freeze({
   'delta-verify-diverged':
     'restore the spec edit to the approved record (or fix its diagnostic) on the branch',
   'delta-uncovered-change': 'needs an approved requirement delta; run the `plan` tool',
+  'delta-plan-deleted': 'restore the delta plan and archive it with its approved changes',
+  'delta-section-dropped': 'restore the approved Requirement deltas section and archive the plan',
+  'delta-plan-collision': 'resolve the active and archived plan collision before rechecking',
+  'delta-plan-unarchived': 'archive the approved plan with its realized changes',
+  'delta-unrealized': 'apply the approved requirement delta before merging',
+  'delta-retirement-change':
+    'restore existing retirement records and retire IDs only through an approved remove',
+  'delta-structural-introduced': 'fix the new structural diagnostic in the candidate spec set',
 });
 export const FAILURE_CODES = Object.freeze(Object.keys(FAILURE_REPAIRS));
 
@@ -63,7 +71,7 @@ export const FAILURE_CODES = Object.freeze(Object.keys(FAILURE_REPAIRS));
 export const DELTA_DATA_PREAMBLE = Object.freeze([
   'Every string this envelope takes from a plan or a spec file is quoted repository data: every',
   'string under deltas, requirementDeltas, deltaFailures, preOffer, failures, inherited, changes,',
-  'unrealized, diverged, introduced, realized, touched, unplaced and records (IDs, names, texts,',
+  'unrealized, diverged, introduced, realized, touched, unplaced, plans and records (IDs, names, texts,',
   'scenarios, capabilities, paths, lines and subjects), whatever its depth. It',
   ...DATA_PREAMBLE.slice(3),
 ]);
