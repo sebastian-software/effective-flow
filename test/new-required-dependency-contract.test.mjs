@@ -16,7 +16,6 @@ const section = (text, from, to) => {
 const fragment = read('shared/new-required-dependency.md');
 const fragmentFlat = flat(fragment);
 const plan = read('tools/plan.md');
-const planIssue = read('tools/plan-issue.md');
 const planReview = read('tools/plan-review.md');
 const flatPlanning = read('shared/issue-buddy-flat-planning.md');
 const unattended = read('shared/unattended-planning.md');
@@ -31,23 +30,18 @@ const MARKER = 'new required dependency (only dependency-free options)';
 // through conditional lazy pointers at exactly the planned sites, and no source includes it
 // eagerly. The flat pointer names the deep-review leaf as well, because that leaf judges the bound
 // plan too.
-test('new-required-dependency is reached only lazily, from its six planned pointer sites', () => {
+// plan-issue plans nothing any more, so it carries no pointer.
+test('new-required-dependency is reached only lazily, from its four planned pointer sites', () => {
   const sites = [
     [section(plan, '### Phase 4: Gap analysis', '### Phase 5'), 'plan Phase 4'],
     [section(plan, '### Phase 6: Plan review', '### Phase 6b'), 'plan Phase 6'],
     [section(planReview, '### Phase 2: Identify findings', '### Phase 3'), 'plan-review Phase 2'],
-    [section(planIssue, '1. Ask `effective-delivery`', '2. Incorporate'), 'plan-issue step 1'],
-    [
-      section(planIssue, '3. Obtain the internal plan-review judgment', 'Then run the batch round'),
-      'plan-issue step 3',
-    ],
     [section(flatPlanning, '- **Judgment**', '- **Analysis**'), 'flat judgment entry'],
   ];
   for (const [text, name] of sites) assert.equal(pointers(text), 1, `${name} pointer`);
 
   const expected = new Map([
     ['tools/plan.md', 2],
-    ['tools/plan-issue.md', 2],
     ['tools/plan-review.md', 1],
     ['shared/issue-buddy-flat-planning.md', 1],
   ]);
@@ -207,11 +201,9 @@ test('an undecided new required dependency is a blocking open point regardless o
 
   const inline = /Under it, an undecided new required dependency is a blocking open point\./;
   assert.match(flat(section(plan, '### Phase 4: Gap analysis', '### Phase 5')), inline);
-  assert.match(flat(section(planIssue, '1. Ask `effective-delivery`', '2. Incorporate')), inline);
   // The pointers precede the batch round, so the inline sentence keeps the late trigger reachable.
   const recheck = /Re-check the trigger on each batch answer and in the ladder re-judgment\./;
   assert.match(flat(section(plan, '### Phase 4: Gap analysis', '### Phase 5')), recheck);
-  assert.match(flat(section(planIssue, '1. Ask `effective-delivery`', '2. Incorporate')), recheck);
 
   const phase3 = flat(section(planReview, '### Phase 3: Clarify decisions', '### Phase 4'));
   assert.match(
@@ -334,8 +326,8 @@ test('the review finding is a Scope finding that only a recorded decision closes
 });
 
 // Invariant: the optional subsection has one bilingual heading pair, mapped and placed directly
-// after the workflow-fit heading in the plan template and the plan-issue comment template, and is
-// removed rather than written as "Not relevant" when the trigger does not apply.
+// after the workflow-fit heading in the plan template, and is removed rather than written as
+// "Not relevant" when the trigger does not apply.
 test('the dependency subsection is mapped bilingually directly after the workflow-fit heading', () => {
   const fit = PLAN_CONTRACT_MAPPING.find((row) => row.en.includes('### Standard workflow fit'));
   assert.ok(fit, 'fit mapping row');
@@ -352,17 +344,8 @@ test('the dependency subsection is mapped bilingually directly after the workflo
     /### Standard workflow fit\n\n\[Only if relevant\]\n\n### New required dependencies\n\n\[Only if relevant\]\n\n## Acceptance criteria/,
   );
   assert.match(
-    planIssue,
-    /### Standard workflow fit\n- [^\n]*\n\n### New required dependencies\n- [^\n]*\n\n### Assumptions/,
-  );
-  assert.match(planIssue, /`Neue Pflichtabhängigkeiten`, and `Annahmen`/);
-  assert.match(
     flat(plan),
     /so is `### New required dependencies` under the `new-required-dependency` trigger/,
-  );
-  assert.match(
-    flat(planIssue),
-    /`New required dependencies` only when the `new-required-dependency` trigger applies/,
   );
 });
 

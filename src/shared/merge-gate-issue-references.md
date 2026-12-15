@@ -21,6 +21,6 @@ receipt is never bypassed by closing keywords in the same body.
    exactly as one with a valid receipt does; an open one keeps the result for Phase 5.5.
 4. **Use.** In Phase 5.5 the fallback items stand in for receipt items: forge target, the fresh
    canonical repository, and each item's `source`. They reach a terminal transition only through
-   the confirmed `Issue done` offer, and step 7 treats every one as `refs`. Phase 6 names each
+   the plan-state mirror or the confirmed `Issue done` offer, and step 7 treats every one as `refs`. Phase 6 names each
    `truncated` item as not observed and each `ignored` reference with its reason, quoting no body
    text.

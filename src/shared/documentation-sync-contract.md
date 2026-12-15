@@ -107,9 +107,16 @@ system-state surface rules above apply to it unchanged: absence at base and head
   `failures[]` keys and the per-ID `hash`. Every key new at the head makes the surface `blocked`.
 - **Edits:** a non-normative edit (the capability title, `Tests:` lines, fenced examples,
   formatting) may be `updated`. A normative edit — a changed hash, an added or removed requirement,
-  or a requirement withheld on one side only — is `blocked` with "needs an approved plan delta
-  (package 8)". A requirement withheld on both sides has no comparable hash: its keys decide, and an
-  edit to it is a follow-up beside the verdict. In hidden mode the gate gives verdicts only.
+  or a requirement withheld on one side only — takes the verdict of `requirement-deltas verify`
+  (`requirement-deltas`, "Sync gate"): `updated` only when an approved delta of the run's plan
+  covers it, otherwise `blocked`. A requirement withheld on both sides has no comparable
+  hash: its keys decide, and an edit to it is a follow-up beside the verdict. In hidden mode the
+  gate gives verdicts only.
+
+```lazy-include
+requirement-deltas
+when: the capability spec surface shows a normative edit, or the run's plan carries a `## Requirement deltas` section
+```
 
 ### Blocking rule
 

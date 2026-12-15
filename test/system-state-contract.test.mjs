@@ -288,3 +288,105 @@ test('review adds its own Note-level glossary finding in Phase 3', () => {
     /add one Note-level finding of the orchestrator's own for each domain term the change introduces that the glossary lacks; Phase 2c reviewers stay without it\./,
   );
 });
+
+// Invariant: a failed delta apply never strands finished work. Archival keeps the rule that no
+// archival stop aborts the handback and points to the one contract for the apply inputs and the
+// report line; that contract maps every failure, `ok: false` included, to one blocked line that
+// reaches the pull request through the handback, is reported by a local merge without stopping it,
+// and is never
+// what the merge check decides by.
+test('archival keeps the handback going on a failed delta apply and routes the blocker line', () => {
+  const archival = flat(read('shared/plan-archival.md'));
+  assert.match(
+    archival,
+    /read `shared\/requirement-deltas\.md`, "Archival", and run its `apply` before the state action of States A, C and D/,
+  );
+  assert.match(archival, /Like every archival stop, a delta failure never aborts the handback\./);
+  assert.match(
+    archival,
+    /A plan with requirement deltas adds the third line `shared\/requirement-deltas\.md`, "Archival", names\./,
+  );
+  assert.doesNotMatch(archival, /Requirement deltas: blocked/, 'the line is stated once');
+
+  const deltas = flat(read('shared/requirement-deltas.md'));
+  const archivalSection = deltas.slice(
+    deltas.indexOf('### Archival'),
+    deltas.indexOf('### Sync gate'),
+  );
+  assert.ok(archivalSection.length > 0, 'the Archival section is found');
+  assert.match(
+    archivalSection,
+    /State D passes the archived path `A` with `planCwd` `EXECUTION_ROOT`/,
+  );
+  assert.match(archivalSection, /under Autopilot the carried `intentApproval\.digest`/);
+  assert.match(
+    archivalSection,
+    /A `blocked` status, or `ok: false` with its error code, becomes `Requirement deltas: blocked — <code>`/,
+  );
+  assert.match(archivalSection, /`restored: false` adds the `leftover` paths/);
+  assert.match(
+    archivalSection,
+    /A non-empty `unplaced` adds `Requirement deltas: unplaced — <id> <path>: <n> line\(s\) dropped`, one per entry, never the lines themselves/,
+  );
+  assert.match(
+    archivalSection,
+    /Every `Requirement deltas: blocked` or `unplaced` line takes one route: `pr` passes it into the pull request description, and `branch` and `merge` report it in the completion report without stopping or downgrading the completion/,
+  );
+  assert.doesNotMatch(archivalSection, /does not merge|completes as `branch`/);
+  assert.match(archivalSection, /`Requirement deltas: pending — delta-hidden-pending`/);
+  assert.match(
+    archivalSection,
+    /the merge check decides by running `verify` again, never by reading them\./,
+  );
+
+  const handback = flat(read('shared/worktree-integration.md'));
+  assert.match(
+    handback,
+    /Each `Requirement deltas:` blocked or unplaced line from archival is passed verbatim on its own line\./,
+  );
+  assert.match(
+    handback,
+    /Report any `Requirement deltas:` blocked or unplaced line archival reported; it never stops the merge\./,
+  );
+  assert.match(
+    flat(read('tools/pr.md')),
+    /`Requirement deltas:` blocked or unplaced lines, copied verbatim into the description/,
+  );
+});
+
+// Invariant: the sync gate decides a capability-spec hash change by `requirement-deltas verify`:
+// covered by an approved delta of the run's plan is `updated`, anything else is `blocked`, a run
+// without a plan file has nothing that covers, and hidden mode reports the deltas as pending.
+test('the sync gate routes an uncovered capability-spec hash change to blocked with the plan tool', () => {
+  const rawSync = read('shared/documentation-sync-contract.md');
+  const sync = flat(rawSync);
+  assert.match(
+    sync,
+    /takes the verdict of `requirement-deltas verify` \(`requirement-deltas`, "Sync gate"\): `updated` only when an approved delta of the run's plan covers it, otherwise `blocked`\./,
+  );
+  assert.match(rawSync, /^```lazy-include\nrequirement-deltas\nwhen: .+\n```$/m);
+  assert.doesNotMatch(sync, /package 8/, 'the placeholder notice points to the contract instead');
+  assert.doesNotMatch(sync, /needs an approved plan delta/);
+
+  const deltas = flat(read('shared/requirement-deltas.md'));
+  const gate = deltas.slice(deltas.indexOf('### Sync gate'), deltas.indexOf('### Plan review'));
+  assert.ok(gate.length > 0, 'the Sync gate section is found');
+  assert.match(
+    gate,
+    /A `covered` change is `updated`; `blocked` names each uncovered or diverged ID with its code and repair\./,
+  );
+  assert.match(
+    deltas,
+    /`delta-uncovered-change` names the `plan` tool, invoked as `\{\{SKILL:plan\}\}`/,
+  );
+  assert.match(
+    gate,
+    /A run without a plan file passes none, so every spec hash change is `blocked`\./,
+  );
+  assert.doesNotMatch(deltas, /planless/);
+  assert.match(gate, /`Requirement deltas: pending — delta-hidden-pending`/);
+  assert.match(
+    gate,
+    /A behavior change without a spec edit stays with the gate's staleness judgment and the material-change gate\./,
+  );
+});

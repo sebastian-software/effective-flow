@@ -41,8 +41,10 @@ inside the JSON, untrusted text included, spelled as `'\''`. Take only an item w
 `verify` omits `pullRequest`, its line is receipt-only, and step 5 is skipped; an `ls-remote` with
 a nonzero exit or no output yields no commit, so step 5 is skipped with that reason reported.
 
-The offer writes only the receipt and the pull request's head objects that `verify` and step 5
-fetch into the object store; a calling tool's scope boundary admits exactly this state.
+The offer writes only the receipt, the pull request's head objects that `verify` and step 5
+fetch into the object store, and for a plan with requirement deltas the base branch's objects and
+its `refs/remotes/origin/<branch>` ref that `view` fetches (no tags, no `FETCH_HEAD`, no
+submodules); a calling tool's scope boundary admits exactly this state.
 
 ### Offer
 
@@ -58,8 +60,15 @@ approval.
    `approval-view-missing` asks for the leading view to be added, `approval-view-ambiguous` for
    exactly one `## Approval view` section to be kept, `approval-view-over-budget` states that the
    view must be narrowed, and a plan may be split; `approval-view-invalid-character` asks for the
-   reserved private-use characters U+E000 and U+E001 to be removed. Otherwise show `viewText`
-   verbatim.
+   reserved private-use characters U+E000 and U+E001 to be removed. A `requirement-deltas-invalid`
+   blocker or a failed `preOffer[]` entry names the plan's requirement deltas: print each failure's
+   code and `repair`. Otherwise show `viewText` verbatim.
+
+```lazy-include
+requirement-deltas
+when: `view` reports `requirementDeltas`, `deltaFailures` or a `preOffer[]` entry
+```
+
 2. Ask once per view digest whether the person approves this view, naming the digest prefix; a
    digest already asked in this run is not asked again.
 
@@ -79,7 +88,8 @@ options:
    became blocked, and `DIGEST_MISMATCH` when the view changed since step 1: run `view` again and
    treat the new digest as step 2 does. The receipt holds only kind, repository, artifact ID,
    digest, serialization version, time and source. The run-state guard is cooperative, stated by
-   the caller, and no security boundary.
+   the caller, and no security boundary. `receipt-write` runs no delta precheck: it relies on
+   step 1's offer precheck, and `requirement-deltas apply` checks every `Base:` again.
 4. Run `verify` (with `pullRequest` when a plan pull request exists) and print its `line`,
    `Intent approval: <state> (<source>, <digest prefix>)`, as the run's only approval line, never a
    plan field.

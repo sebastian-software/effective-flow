@@ -162,7 +162,8 @@ out of the main session; the tier rules above are unchanged.
   sub-agent unless a tool's in-run rule binds it or the triviality exception applies.
 - Judgment for `plan`, `plan-review`, `plan-issue`, `concept` and `concept-review` runs in one
   read-only `deep` sub-agent after the artifact is written. `review` and `refactor` keep inline
-  judgment.
+  judgment. **Superseded in part:** `plan-issue` writes no plan any more and therefore has no
+  judgment step ([plans only in files](file-only-plans-issue-state-sync.md)).
 - `merge-gate` runs as one delegated run (at `deep` when shipped; `standard` since 2026-11-09). The caller keeps Phase 0 and a closed table of
   user questions; a new run state `relayed` means the user is reachable through the caller, so
   every user gate returns `BLOCKED-USER <question-id>` and the caller re-dispatches with the

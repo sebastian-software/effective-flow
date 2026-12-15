@@ -86,6 +86,11 @@ Claims are machine-local. Across machines the existing remote guards still preve
 comment. A plan pull request published by a batch Issue Buddy pass is no longer picked up by
 autopilot; it is implemented by hand from its plan.
 
+**Superseded in part:** no run writes a canonical planning comment any more; plans live only in files
+([plans only in files](file-only-plans-issue-state-sync.md)). The remote guard that remains beside
+the branch and pull request checks is the plan file itself: an open plan that names the issue,
+on the target branch or in an open plan pull request, is reused and never duplicated.
+
 ## Scope boundary
 
 Only issue planning changes: Issue Buddy, issue-sourced `autopilot` and `plan-issue`. `plan` with a

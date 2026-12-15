@@ -16,7 +16,6 @@ const section = (text, from, to) => {
 const fragment = read('shared/standard-workflow-fit.md');
 const fragmentFlat = flat(fragment);
 const plan = read('tools/plan.md');
-const planIssue = read('tools/plan-issue.md');
 const planReview = read('tools/plan-review.md');
 const flatPlanning = read('shared/issue-buddy-flat-planning.md');
 const unattended = read('shared/unattended-planning.md');
@@ -27,23 +26,18 @@ const pointers = (text) => [...text.matchAll(LAZY_POINTER)].length;
 
 // Invariant: the fit check costs ordinary plans nothing. The fragment is reached only through
 // conditional lazy pointers, at exactly the planned sites, and no source includes it eagerly.
-test('standard-workflow-fit is reached only lazily, from its six planned pointer sites', () => {
+// plan-issue plans nothing any more, so it carries no pointer.
+test('standard-workflow-fit is reached only lazily, from its four planned pointer sites', () => {
   const sites = [
     [section(plan, '### Phase 4: Gap analysis', '### Phase 5'), 'plan Phase 4'],
     [section(plan, '### Phase 6: Plan review', '### Phase 6b'), 'plan Phase 6'],
     [section(planReview, '### Phase 2: Identify findings', '### Phase 3'), 'plan-review Phase 2'],
-    [section(planIssue, '1. Ask `effective-delivery`', '2. Incorporate'), 'plan-issue step 1'],
-    [
-      section(planIssue, '3. Obtain the internal plan-review judgment', 'Then run the batch round'),
-      'plan-issue step 3',
-    ],
     [section(flatPlanning, '- **Judgment**', '- **Analysis**'), 'flat judgment entry'],
   ];
   for (const [text, name] of sites) assert.equal(pointers(text), 1, `${name} pointer`);
 
   const expected = new Map([
     ['tools/plan.md', 2],
-    ['tools/plan-issue.md', 2],
     ['tools/plan-review.md', 1],
     ['shared/issue-buddy-flat-planning.md', 1],
   ]);
@@ -106,10 +100,6 @@ test('an undecided material addition never becomes an open point', () => {
   );
   const nonBlocking = /under `Standard workflow fit`(?: instead)?, never an open point/;
   assert.match(flat(section(plan, '### Phase 4: Gap analysis', '### Phase 5')), nonBlocking);
-  assert.match(
-    flat(section(planIssue, '1. Ask `effective-delivery`', '2. Incorporate')),
-    nonBlocking,
-  );
   const phase3 = flat(section(planReview, '### Phase 3: Clarify decisions', '### Phase 4'));
   assert.match(
     phase3,
@@ -174,8 +164,6 @@ test('the fit subsection is mapped bilingually directly after Edge cases', () =>
     plan,
     /### Edge cases\n\n- \[Edge case and expected behavior\]\n\n### Standard workflow fit\n\n\[Only if relevant\]\n/,
   );
-  assert.match(planIssue, /### Edge cases\n- \[[^\n]*\]\n\n### Standard workflow fit\n/);
-  assert.match(planIssue, /`Randfälle`, `Standard-Workflow-Abgleich`,/);
   assert.match(flat(plan), /otherwise removed, never written as "Not relevant"/);
 });
 

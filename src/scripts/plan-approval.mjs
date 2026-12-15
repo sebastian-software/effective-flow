@@ -29,6 +29,9 @@ import {
   executeOperation,
   exitCodeFor,
 } from './plan-approval-core.mjs';
+// The offer's requirement-delta precheck reaches the core by injection: the core imports only the
+// pure delta parse, so it can neither apply nor verify a delta.
+import { precheckDeltas } from './requirement-deltas-core.mjs';
 
 async function readStdin(stream = process.stdin) {
   let value = '';
@@ -65,6 +68,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     const input = io.input ?? (await readStdin(io.stdin ?? process.stdin));
     envelope = await executeOperation(operation, input, {
       runner: io.runner ?? createProcessRunner(),
+      precheckDeltas,
       ...io.deps,
     });
   } catch (error) {

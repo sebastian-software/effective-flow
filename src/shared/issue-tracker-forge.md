@@ -15,38 +15,44 @@ the same language-stable payload keys in either language.
 
 In remote mode, use these labels and create missing labels idempotently. The helper's label creation reads the repository's existing labels first and creates only what is genuinely missing, so a repeated run adds no second copy of a label; each call reports whether it created anything. Copies an earlier version already created are not removed and can still attach several times to one issue. Where the existing labels cannot be read, it aborts instead of creating:
 
-| Label                                                                                          | Meaning                                                                           |
-| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `effective-flow-review-finding`                                                                | marks a single finding issue                                                      |
-| `effective-flow-review-epic`                                                                   | marks the epic/tracking issue                                                     |
-| `effective-flow-fix`, `effective-flow-refactor`, `effective-flow-build`, `effective-flow-docs` | target action of the finding (exactly one per finding issue)                      |
-| `critical`, `important`, `note`                                                                | severity of the finding (exactly one per finding issue; `note` for note findings) |
-| `wontfix`                                                                                      | deliberately do not implement finding → ADR instead of code                       |
-| `effective-flow-follow-up-closed`                                                              | admission gate terminalized a finding; not an implementation source               |
-| `effective-flow-issue-done`                                                                    | issue implemented by `{{SKILL:apply-issues}}` (PR created)                        |
-| `effective-flow-issue-in-progress`                                                             | forge fallback showing issue-backed implementation has started                    |
-| `effective-flow-needs-planning`                                                                | skipped by `{{SKILL:apply-issues}}`; planning via `{{SKILL:plan-issue}}` needed   |
-| `effective-flow-goal-epic`                                                                     | goal epic maintained by `{{SKILL:backlog-audit}}`                                 |
-| `effective-flow-goal-obsolete`                                                                 | A2 `contradicts` relative to a goal per `{{SKILL:backlog-audit}}`; stays open     |
-| `effective-flow-triage-reject`                                                                 | triage verdict: the project declines the issue                                    |
-| `effective-flow-triage-implement`                                                              | triage verdict: accepted for planning or implementation                           |
-| `effective-flow-triage-needs-work`                                                             | triage verdict: open questions to the author                                      |
+| Label                                                                                          | Meaning                                                                            |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `effective-flow-review-finding`                                                                | marks a single finding issue                                                       |
+| `effective-flow-review-epic`                                                                   | marks the epic/tracking issue                                                      |
+| `effective-flow-fix`, `effective-flow-refactor`, `effective-flow-build`, `effective-flow-docs` | target action of the finding (exactly one per finding issue)                       |
+| `critical`, `important`, `note`                                                                | severity of the finding (exactly one per finding issue; `note` for note findings)  |
+| `wontfix`                                                                                      | deliberately do not implement finding → ADR instead of code                        |
+| `effective-flow-follow-up-closed`                                                              | admission gate terminalized a finding; not an implementation source                |
+| `effective-flow-issue-done`                                                                    | issue implemented by `{{SKILL:apply-issues}}` (PR created)                         |
+| `inProgress` role (`in-progress`)                                                              | issue-backed implementation has started; forge fallback for a native started state |
+| `needsPlanning` role (`needs-planning`)                                                        | open questions wait for `{{SKILL:plan-issue}}`; `{{SKILL:issue-buddy}}` skips it   |
+| `planned`, `approved` roles (`planned`, `approved`)                                            | a plan is published, its merge is approved; written only by the issue state sync   |
+| `effective-flow-goal-epic`                                                                     | goal epic maintained by `{{SKILL:backlog-audit}}`                                  |
+| `effective-flow-goal-obsolete`                                                                 | A2 `contradicts` relative to a goal per `{{SKILL:backlog-audit}}`; stays open      |
+| `effective-flow-triage-reject`                                                                 | triage verdict: the project declines the issue                                     |
+| `effective-flow-triage-implement`                                                              | triage verdict: accepted for planning or implementation                            |
+| `effective-flow-triage-needs-work`                                                             | triage verdict: open questions to the author                                       |
 
 `wontfix` already exists on many trackers; the helper creates it only if it is missing.
 `effective-flow-goal-obsolete` keeps an issue open relative to a goal, while
 `effective-flow-triage-reject` is the final project decision on the issue itself; both can coexist.
-`effective-flow-issue-in-progress`, `effective-flow-issue-done`, and
-`effective-flow-needs-planning` belong to the issue-driven lifecycle and are created idempotently
-where needed. The in-progress label is a forge fallback for a native started state; the done label
+The role rows show the default name in parentheses. The two
+lifecycle roles and `effective-flow-issue-done` belong to the issue-driven lifecycle and are created
+idempotently where needed. The in-progress label is a forge fallback for a native started state; the done label
 continues to mean "implementation secured in a PR", not "tracker issue closed". Merge reconciliation
-removes the in-progress label only after it freshly observes the issue as terminal.
+removes the in-progress label only after it freshly observes the issue as terminal, and only where
+Effective Flow provably set it.
+
+```include
+tracker-label-roles
+```
 
 **Backward compatibility (severity labels):** The English severity labels `critical`/`important`/`note` are the default; newly created or set is exclusively the English label. The former German labels `kritisch`/`wichtig`/`hinweis` are **not** upgraded but stay **recognized** permanently when reading, listing, deduplicating and detecting a finding's severity — run a severity query per language variant (once `critical`/`important`/`note`, once `kritisch`/`wichtig`/`hinweis`) and union by issue number, analogous to the `firmo-`/`effective-flow-` prefix rule above.
 
 **Backward compatibility (legacy prefix `firmo-`):** Earlier versions used the prefix `firmo-` instead of `effective-flow-` (`firmo-review-finding`, `firmo-review-epic`, `firmo-fix`/`firmo-refactor`/`firmo-build`/`firmo-docs`, `firmo-issue-done`, `firmo-needs-planning`). Newly **created or set** is exclusively the `effective-flow-` label; an upgrade of existing `firmo-` labels is **not** needed. When **reading, listing, deduplicating and detecting**, every `firmo-` variant counts permanently as equivalent to the associated `effective-flow-` variant:
 
 - **Listing/filtering** (dedup, epic/issue search): `gh`/`tea` combine multiple `--label` specifications with AND semantics. Therefore run the query **separately per prefix** (once `effective-flow-…`, once `firmo-…`) and union the matches by the issue number.
-- **Removing a status label** (`effective-flow-needs-planning`, `effective-flow-issue-done`): additionally remove the legacy `firmo-` variant, if present, so an issue does not stay "stuck" through a leftover legacy label. `effective-flow-issue-in-progress` is new and has no legacy variant.
+- **Removing a status label** (the `needsPlanning` role label, `effective-flow-issue-done`): additionally remove the legacy `firmo-` variant, if present, so an issue does not stay "stuck" through a leftover legacy label. The `inProgress` role label has no `firmo-` variant.
 
 ```lazy-include
 effective-flow-dir-migration
@@ -296,18 +302,21 @@ Canonical decomposition state uses these dependency-free local helper operations
   rejected while one top-level field plus examples is accepted.
 
 For a decomposition bound to GitHub, `decomposition-records-build` enforces the 65,536-byte UTF-8
-comment ceiling on the generated section, and `planning-comment-build` enforces it again on the
-complete stamped planning comment. The structured error reports `maximum`, `actual`, the unit, the
-section/other-comment split, and per-record title/body/encoded-record contributions. This limit is
-not applied to ordinary non-decomposition legacy planning comments; another provider may still
-reject a smaller target-specific limit, which remains a fail-closed persistence error.
+comment ceiling on the generated section, and `decomposition-comment-build` enforces it again on
+the complete stamped decomposition comment (`<!-- effective-flow-decomposition -->`). The
+structured error reports `maximum`, `actual`, the unit, the section/other-comment split, and
+per-record title/body/encoded-record contributions. Another provider may still reject a smaller
+target-specific limit, which remains a fail-closed persistence error. A decomposition stored in a
+legacy planning comment stays readable through `decomposition-records-parse`; no operation writes
+a planning comment any more.
 
 Forge identities are normalized only through the resolved host/repository and `parseReference`;
 a URL from another host or repository never aliases `#N`. External tool-native identifiers and
 URLs remain exact strings and are never collapsed by their trailing number. These operations are
 local validation and reconciliation, not provider transport. Callers never parse marker data or
-infer proposal identity from titles themselves. `planning-comment-build` also validates every
-decomposition-bearing comment so a caller cannot bypass the canonical parser before persistence.
+infer proposal identity from titles themselves. `decomposition-comment-build` accepts only one
+canonical section and validates it so a caller cannot bypass the canonical parser before
+persistence.
 
 Both operations are provider-neutral at the workflow boundary. On GitHub, the helper maps child
 reads to the paginated native sub-issues endpoint and creation to the provider's atomic
@@ -341,7 +350,7 @@ Provider mapping for `issue-comment-update` is fixed and owned by the helper:
 
 Both send a JSON object with the validated, attribution-free `body`. If probing reports that the
 provider or installed CLI cannot execute this API operation, abort with `UNSUPPORTED_CAPABILITY`
-before a write; never append a replacement planning comment.
+before a write; never append a replacement comment.
 
 Body writes, including `issue-comment-update`, require `expectedBodyHash` from the immediately
 preceding fresh read. Preview the exact patch and command in dry-run mode, then apply with the same

@@ -24,6 +24,7 @@ import {
   LOCAL_WRITE_OPERATIONS,
   MUTATION_OPERATIONS,
   REMOTE_TRACKER_OPERATIONS,
+  buildDecompositionRecords,
   executeOperation,
 } from '../src/scripts/remote-tracker-core.mjs';
 
@@ -162,6 +163,9 @@ const CLOSURE = {
 };
 const SUPERSEDABLE = `<!-- effective-flow-follow-up-admission:v1 -->\n<!-- effective-flow-follow-up-admission-data:v1 ${JSON.stringify(CLOSURE)} -->`;
 const COMMENT = { body: 'x' };
+const CLARIFICATION = {
+  body: '## Clarification\n\n### Clarified\n\n- A.\n\n### Open questions\n\n- No open questions.',
+};
 const DECOMPOSITION_REPOSITORY = {
   host: 'github.com',
   owner: 'o',
@@ -169,6 +173,28 @@ const DECOMPOSITION_REPOSITORY = {
   slug: 'o/r',
   provider: 'github',
 };
+const DECOMPOSITION_INPUT = {
+  language: 'en',
+  target: 'forge',
+  repository: DECOMPOSITION_REPOSITORY,
+  externalTool: null,
+  parent: 42,
+  records: [
+    {
+      key: 'child-01',
+      title: 'T',
+      workflow: 'Feature',
+      body: '**Recommended workflow:** Feature\n\nDo it.',
+      status: 'approved',
+      issue: null,
+    },
+  ],
+};
+// A decomposition comment holds only the canonical section, so both alternative body members carry
+// it; the shared `body: 'x'` alternative value would be refused.
+const DECOMPOSITION_SECTION = buildDecompositionRecords(
+  structuredClone(DECOMPOSITION_INPUT),
+).section;
 
 // One valid input per operation, values only. Every top-level key path must be documented in the
 // row (checked below), so a fixture cannot silently supply a key the row leaves out.
@@ -252,26 +278,12 @@ const FIXTURES = {
     },
   },
   'epic-build': { epic: { date: '2026-01-01', scope: 's', projectType: 'p' } },
-  'planning-comment-build': { comment: COMMENT },
-  'decomposition-records-build': {
-    decomposition: {
-      language: 'en',
-      target: 'forge',
-      repository: DECOMPOSITION_REPOSITORY,
-      externalTool: null,
-      parent: 42,
-      records: [
-        {
-          key: 'child-01',
-          title: 'T',
-          workflow: 'Feature',
-          body: '**Recommended workflow:** Feature\n\nDo it.',
-          status: 'approved',
-          issue: null,
-        },
-      ],
-    },
+  'clarification-comment-build': { comment: CLARIFICATION },
+  'decomposition-comment-build': {
+    comment: { body: DECOMPOSITION_SECTION },
+    body: DECOMPOSITION_SECTION,
   },
+  'decomposition-records-build': { decomposition: structuredClone(DECOMPOSITION_INPUT) },
   'decomposition-records-parse': { body: '' },
   'decomposition-key-build': { decomposition: { target: 'forge', parent: 1, key: 'k' } },
   'decomposition-key-parse': { body: '', context: { target: 'forge' } },
@@ -779,7 +791,9 @@ test('each member of a required alternative group alone passes the GitHub positi
         expected.push(`${row.operation} ${member}`);
         const value = hasPath(base, member)
           ? member.split('.').reduce((node, key) => node[key], base)
-          : ALT_MEMBER_VALUES[member];
+          : row.operation === 'clarification-comment-build'
+            ? CLARIFICATION.body
+            : ALT_MEMBER_VALUES[member];
         if (value === undefined) {
           problems.push(`${row.operation}: no value for alternative member ${member}`);
           continue;
@@ -803,8 +817,10 @@ test('each member of a required alternative group alone passes the GitHub positi
     'issue-label-add payload.label',
     'reference-parse reference',
     'reference-parse references',
-    'planning-comment-build comment.body',
-    'planning-comment-build body',
+    'clarification-comment-build comment.body',
+    'clarification-comment-build body',
+    'decomposition-comment-build comment.body',
+    'decomposition-comment-build body',
     'pr-review-comment-build body',
     'thread-ledger-record threads',
     'thread-ledger-record comments',

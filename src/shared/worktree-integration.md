@@ -479,13 +479,14 @@ options:
    delivery branch and its commits are repository-wide and need no worktree. Never fall back to
    `EXECUTION_ROOT` for this step.
    - `branch` / Branch only: leave the branch, report the name and a note about later
-     PR creation.
+     PR creation, and any `Requirement deltas:` blocked or unplaced line archival reported.
    - `merge`: the target is the recorded resolved local base branch or the
      explicit `delivery.returnBranch`. Ensure that the target working tree
      is clean; otherwise inform instead of merging. If the local target branch is
      behind its remote-tracking ref, point that out. Merge the delivery branch –
      prefer fast-forward, otherwise a merge commit; on conflict stop, leave the branch
-     and inform the user, no automatic conflict resolution.
+     and inform the user, no automatic conflict resolution. Report any
+     `Requirement deltas:` blocked or unplaced line archival reported; it never stops the merge.
    - `pr`: resolve and record the final delivery-branch head OID after every intended commit and
      require a non-empty verified commit range against the recorded resolved base ref. Delegate to
      `{{SKILL:pr}}` and pass the exact delivery branch, base branch, verified final head OID,
@@ -498,7 +499,8 @@ options:
      that closes this run. Under scored decision mode, run the Automation caller's pre-delivery
      steps first and pass the further lines `scored-decisions` names under "Before `pr`". A
      verification producer (`build`, `fix`, `refactor`) also passes its
-     `Verification evidence:` line verbatim on its own line; every other caller passes no `Verification evidence:` line. Hand
+     `Verification evidence:` line verbatim on its own line; every other caller passes no `Verification evidence:` line.
+     Each `Requirement deltas:` blocked or unplaced line from archival is passed verbatim on its own line. Hand
      the base over typed rather than as one bare value: pass **both** recorded results, the resolved base ref and the resolved local base branch, each named as
      such, so the delegated run recomputes neither and needs no arm name beside them —
      "Base-branch resolution" states how a pair identifies the arm that produced it. Freshness is

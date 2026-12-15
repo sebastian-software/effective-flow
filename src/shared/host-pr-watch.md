@@ -117,7 +117,7 @@ blocks the run.
   delegated run's Entry re-read link nothing.
 - Top-level `{{SKILL:iterate}}`: as the next call after the Phase 5 step 1 push, before step 2.
 - `apply-issues` and `apply-review` in tracker mode: the orchestrator links each pull request a
-  work item delivered, right after that delivery and before the item's PR-link comment: a `pr`
+  work item delivered, right after that delivery and before the item's issue bookkeeping: a `pr`
   result of `created`, a `mutationMayHaveSucceeded` match included, a `pr` result of `reused`, or
   a target PR the item pushed to. Link the URL `pr` returned; for a target PR, the `url` of a
   fresh `pr-read` after the push, never URL text from the issue, and only when that read returns

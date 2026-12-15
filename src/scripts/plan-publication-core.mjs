@@ -723,10 +723,13 @@ function requireUnblocked(scan, stage) {
 export function parseIssueHeader(text) {
   const { issue, error } = readIssueHeader(text);
   if (error === 'invalid') {
-    fail('ISSUE_HEADER_INVALID', 'the **Issue:** header is not `#<positive safe integer>`');
+    fail(
+      'ISSUE_HEADER_INVALID',
+      'the **Issue:** header is not `#<positive safe integer>` or the **External issue:** header is malformed',
+    );
   }
   if (error === 'ambiguous') {
-    fail('ISSUE_HEADER_INVALID', 'the **Issue:** header appears more than once');
+    fail('ISSUE_HEADER_INVALID', 'the plan carries more than one issue header');
   }
   return issue;
 }

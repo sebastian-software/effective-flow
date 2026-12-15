@@ -117,11 +117,41 @@ decide yourself which tool is responsible.
 open direct review findings plus legacy review epics without listing their children twice, and then
 asks for the concrete source. The output consists of the
 detected source type, the resolved handle, and the started target tool. For an issue or remote
-review finding that will be implemented, the owning internal workflow first passes clarification
-and approval, then advances the work item at least to started immediately before it delegates the
-first code change. Forge issues use `effective-flow-issue-in-progress`; external issues use the
-freshly validated native state from `tracker.externalStartedState`. A failed transition stops that
-item before code changes.
+review finding that will be implemented, the owning internal workflow first passes its plan gate or
+clarification and the start confirmation, then advances the work item at least to started immediately before it delegates the
+first code change. Forge issues use `in-progress`; external issues use the
+freshly validated native state from `tracker.externalStartedState`. An unresolved external state stops
+a review finding before code changes; for an issue with a plan it is only reported. From then on the issue shows the branch, the pull request and, after
+the merge, the close in one [status comment](./remote-tracker.md#mirrored-plan-status); a failed
+write there is reported and never stops the implementation.
+
+**Issues need an approved plan.** An issue is implemented only from a published plan file whose
+header names it (`**Issue:** #<N>` or `**External issue:** <id>`) and whose intent a person
+[approved](./tools-understand.md#effective-flow-plan). `apply` looks for that plan on the target
+branch first, then in the open plan pull requests of the repository, and starts the workflow the
+plan recommends, on and against the branch the plan targets (its `**Base branch:**` header, else the
+configured one). A plan that is still in its pull request is implemented on that pull request. An
+unchanged untracked draft of the plan in your checkout is removed once the plan is archived; an edited
+one stays and is named.
+Issue text, labels, and a planning comment of an earlier version never replace the plan. Every
+other issue is skipped with one named reason and stays unchanged, without a label or a comment:
+
+| Reason                       | Meaning                                                                                  | Next step                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- |
+| `no-linked-plan`             | no open plan names the issue; an implemented or archived plan does not count             | `/effective-flow plan #<N>`         |
+| `absent`, `stale`, `invalid` | the plan is not approved, was changed after the approval, or the approval does not count | `/effective-flow review <plan>`     |
+| `several-linked-plans`       | more than one open plan names the issue                                                  | keep one of the named plans         |
+| `plan-revision-pending`      | an open pull request changes the plan that is already on the target branch               | merge or close that pull request    |
+| `blocked`                    | the plan or its approval could not be read; the blocker is named                         | the named blocker, then a fresh run |
+
+A plan that is only in its pull request has no file in your checkout, so `review <plan>` cannot find it.
+Approve it on that pull request, or run `/effective-flow plan #<N>` to fetch the file and review it.
+The blockers `plan-base-mismatch` and `plan-pull-request-base-mismatch` mean that the plan's
+`**Base branch:**` header and the branch it is on disagree; correct the one that is wrong. With
+`plan-base-invalid` or `plan-status-unclear`, correct that header line in the plan. After
+`target-read-failed`, `forge-read-failed` or `verify-failed`, run the same command again. With
+`plan-pull-request-delivered` the plan's pull request already delivers it: merge or close that pull
+request.
 
 Review re-entry is fail-closed: only a fresh explicit `admitted` record is implementable. A legacy
 open or Important finding is re-evaluated. Credible incomplete high risk is `uncertain` and blocks

@@ -120,7 +120,7 @@ test('the comment-draft brief excludes the snapshot, A1, quotes and attribution'
 test('triage never closes, deletes or reassigns anything', () => {
   assert.match(
     prose,
-    /\*\*Nothing is closed, deleted or reassigned,\*\* and `effective-flow-needs-planning` is never set\./,
+    /\*\*Nothing is closed, deleted or reassigned,\*\* and the `needsPlanning` role label is never set\./,
   );
   assert.deepEqual(ENTRY_ACTIONS, [
     'issue-comment-upsert',
@@ -194,11 +194,12 @@ test('security items name open issue-buddy plan pull requests and change nothing
 });
 
 // Invariant: the next-steps contract has triage rows and the tool points to them; reject has none.
+// An implement verdict leads to the plan file, with plan-issue only for remaining questions.
 test('triage emits next steps from its own edge rows', () => {
   const nextSteps = read('src/shared/next-steps.md');
   assert.match(
     nextSteps,
-    /^\| triage +\| implement verdict +\| \{\{SKILL:plan-issue\}\} #<issue> +\| \{\{SKILL:apply\}\} #<issue> +\|$/m,
+    /^\| triage +\| implement verdict +\| \{\{SKILL:plan\}\} #<issue> +\| \{\{SKILL:plan-issue\}\} #<issue> +\|$/m,
   );
   assert.match(
     nextSteps,

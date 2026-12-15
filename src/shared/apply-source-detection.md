@@ -86,10 +86,14 @@ to recognize an issue reference as a foreign type and forward it.
 
 Per issue, read classification values, body, and comments **once fresh** from the tracker and
 determine the subtype in this precedence — **classification before body structure**. Select the
-newest comment that begins with `<!-- effective-flow-plan-issues -->` (or the one-generation legacy
-marker) exactly as `{{SKILL:plan-issue}}` does; a quoted or embedded marker is not canonical. Parse
-its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
+split record in either of its two forms per "Split record" in `shared/runner-comment-records.md`.
+Parse its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
 matching.
+
+```lazy-include
+runner-comment-records
+when: Stage B is about to select an issue's split record
+```
 
 On the forge target, obtain native-child evidence only through the helper operation
 `issue-sub-issues-read` with the candidate issue as `parent`. GitHub's normalized result is the

@@ -15,7 +15,7 @@ Expose actionable overlap during approval while preserving the privacy of unpubl
 **Original outcome:** Expose actionable overlap during approval while preserving the privacy of unpublished drafts.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
-**Cumulative approach:** Planning baseline only. Prerequisite packages: [8](2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
+**Cumulative approach:** Planning baseline only. Prerequisite packages: [8](archive/2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
 **Continuation decision:** None.
 
 ## Architecture decisions
@@ -42,7 +42,7 @@ Expose actionable overlap during approval while preserving the privacy of unpubl
 
 ### Dependencies and handoff
 
-- Prerequisite packages: [8](2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
+- Prerequisite packages: [8](archive/2026-12-08-enforce-approved-requirement-deltas-through-merge.md)
 - Verify prerequisite interfaces on the integration target before starting. Resolve an archived prerequisite by the same filename under `docs/plan/archive/`. The cited PR revision fixes the planning scope. Before implementation, compare it with the accepted concept if that revision changed.
 - Preserve the shared interfaces named here for dependent packages.
 

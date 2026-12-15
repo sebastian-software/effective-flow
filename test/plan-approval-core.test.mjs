@@ -14,6 +14,7 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   APPROVAL_KINDS,
@@ -35,8 +36,15 @@ import {
   exitCodeFor,
   intentApprovalLine,
   mergeDecisions,
+  normativePayloadFromText,
 } from '../src/scripts/plan-approval-core.mjs';
+import {
+  canonicalRecord,
+  parseSpec,
+  requirementHash,
+} from '../src/scripts/capability-specs-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import { precheckDeltas } from '../src/scripts/requirement-deltas-core.mjs';
 import { buildPlanPrMarkerLine } from '../src/scripts/plan-publication-core.mjs';
 
 // ---------------------------------------------------------------------------------------------
@@ -430,7 +438,13 @@ test('the view is the body of the single Approval view section, in both language
   assert.equal(english.viewLines, VIEW.split('\n').length);
   assert.equal(english.viewBudget, VIEW_LINE_BUDGET);
   assert.deepEqual(english.preOffer, []);
-  assert.deepEqual([...PRE_OFFER_CHECKS], []);
+  // The synchronous view runs no pre-offer check; the requirement-delta precheck is the one
+  // asynchronous check, run only on the offer path of `view`.
+  assert.deepEqual(
+    PRE_OFFER_CHECKS.map((check) => check.name),
+    ['requirementDeltaCheck'],
+  );
+  assert.ok(Object.isFrozen(PRE_OFFER_CHECKS));
 
   const german = approvalViewFromText(planText(VIEW, { heading: '## Freigabeansicht' }), {
     kind: 'plan',
@@ -2424,4 +2438,393 @@ test("concept: the 2.0 concept's approval view is offered within the 40-line bud
   const viewed = await world.ok('view');
   assert.equal(viewed.offer, 'ready');
   assert.ok(viewed.viewLines <= VIEW_LINE_BUDGET, `${viewed.viewLines} lines`);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Requirement deltas: payload v1, golden vectors, the offer precheck and the no-target-read paths
+
+const SPEC_FIXTURES = fileURLToPath(
+  new URL('./fixtures/capability-specs/english/', import.meta.url),
+);
+const BILLING = readFileSync(join(SPEC_FIXTURES, 'billing.md'), 'utf8');
+const BASE_HASH = 'a'.repeat(64);
+
+const MODIFY_LINES = [
+  '## BILL-001: Invoice numbers are sequential',
+  '',
+  'Every issued invoice carries the next number of its series, with no gap.',
+  '',
+  '### Scenario: Two invoices in a row',
+  '',
+  '- WHEN an invoice is issued with number `2026-0041`',
+  '- THEN the next invoice carries number `2026-0042`',
+];
+
+function deltaBlock(heading, fields, lines) {
+  return [
+    `### ${heading}`,
+    '',
+    ...fields.flatMap((field) => [field, '']),
+    ...(lines ? ['```markdown', ...lines, '```', ''] : []),
+  ];
+}
+
+function deltaPlanText({ deltas, base = 'origin/main', view = VIEW, body = 'Ship it.' }) {
+  return [
+    '# Demo plan',
+    '',
+    '**Plan status:** Not implemented',
+    `**Base branch:** ${base}`,
+    '',
+    '## Approval view',
+    '',
+    view,
+    '',
+    ...(deltas === null ? [] : ['## Requirement deltas', '', ...deltas]),
+    '## Requirement',
+    '',
+    body,
+    '',
+  ].join('\n');
+}
+
+// The canonical payload and digest of GOLDEN_PLAN, pinned as the oracle of `normative-payload/v1`.
+const GOLDEN_V1_PAYLOAD =
+  '{"members":{"deltas":[{"base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","capability":null,"id":"BILL-001","operation":"modify","record":{"id":"BILL-001","name":"Invoice numbers are sequential","scenarios":[{"name":"Two invoices in a row","then":["the next invoice carries number `2026-0042`"],"when":["an invoice is issued with number `2026-0041`"]}],"serialization":"capability-requirement/v1","text":"Every issued invoice carries the next number of its series, with no gap."}}]},"version":"normative-payload/v1"}';
+const GOLDEN_V1_DIGEST = 'b57f51f72c9d60aea1e96bfb1d9ad04ae39c3419dcdfc7a9c6e5fb07d01475bc';
+const GOLDEN_DELTAS = deltaBlock('modify BILL-001', [`Base: ${BASE_HASH}`], MODIFY_LINES);
+const GOLDEN_PLAN = deltaPlanText({ deltas: GOLDEN_DELTAS });
+const hashOfRecord = (text, id) =>
+  requirementHash(canonicalRecord(parseSpec(text).requirements.find((entry) => entry.id === id)));
+
+// Invariant: the digest of a plan with deltas binds `normative-payload/v1`, the ordered
+// `{operation, id, capability, base, record}` list; a change to this serialization or to a digest
+// below is a new payload version, never an edit of v1.
+test('golden vector: a plan with deltas binds normative-payload/v1 and its pinned digest', () => {
+  const { payload, deltas, failures } = normativePayloadFromText(GOLDEN_PLAN);
+  assert.deepEqual(failures, []);
+  assert.equal(deltas.length, 1);
+  assert.equal(payload.version, 'normative-payload/v1');
+  assert.deepEqual(Object.keys(payload.members), ['deltas']);
+  assert.deepEqual(Object.keys(payload.members.deltas[0]).sort(), [
+    'base',
+    'capability',
+    'id',
+    'operation',
+    'record',
+  ]);
+  assert.equal(canonicalJson(payload), GOLDEN_V1_PAYLOAD);
+  const view = approvalViewFromText(GOLDEN_PLAN, { kind: 'plan' });
+  assert.equal(view.offer, 'ready');
+  assert.equal(view.digest, GOLDEN_V1_DIGEST);
+  assert.equal(view.digest, digestOf(VIEW, 'plan', payload));
+  assert.notEqual(view.digest, DIGEST, 'the deltas change the digest of the same view');
+  assert.deepEqual(
+    view.requirementDeltas.map((entry) => [entry.operation, entry.id, entry.base, entry.name]),
+    [['modify', 'BILL-001', BASE_HASH, 'Invoice numbers are sequential']],
+  );
+});
+
+// Invariant: a plan without the section keeps the empty v0 payload, so every digest and approval of
+// a delta-free plan is the one it had before requirement deltas existed.
+test('golden vector: a delta-free plan keeps normative-payload/v0 and its existing digest', () => {
+  const text = deltaPlanText({ deltas: null });
+  const normative = normativePayloadFromText(text);
+  assert.equal(normative.payload, EMPTY_NORMATIVE_PAYLOAD);
+  assert.equal(normative.deltas, null);
+  const view = approvalViewFromText(text, { kind: 'plan' });
+  assert.equal(view.digest, '739571a874ea52687e2f6a06172a4ac676c954f2df33d76ef99a363e6e243ac6');
+  assert.equal(view.requirementDeltas, undefined);
+  assert.equal(approvalViewFromText(planText(), { kind: 'plan' }).digest, view.digest);
+  assert.equal(
+    approvalViewFromText(planText(VIEW, { heading: '## Approval view' }), { kind: 'concept' })
+      .digest,
+    'ebeba2ec73c0b11a0f343be57f3e9a13425cf2f53ebdac150fc856f9e03e645b',
+  );
+});
+
+// Invariant: every normative member of a delta is bound; text outside the view and the deltas, and
+// the layout of a record, are not.
+test('the digest changes with a scenario, base, operation or order of a delta, never with unrelated text', () => {
+  const digestFor = (deltas, options = {}) =>
+    approvalViewFromText(deltaPlanText({ deltas, ...options }), { kind: 'plan' }).digest;
+  const base = digestFor(GOLDEN_DELTAS);
+  assert.equal(base, GOLDEN_V1_DIGEST);
+
+  const edited = MODIFY_LINES.map((line) => line.replace('`2026-0042`', '`2026-0043`'));
+  assert.notEqual(digestFor(deltaBlock('modify BILL-001', [`Base: ${BASE_HASH}`], edited)), base);
+  const reworded = MODIFY_LINES.map((line) => line.replace('THEN the next', 'THEN the following'));
+  assert.notEqual(digestFor(deltaBlock('modify BILL-001', [`Base: ${BASE_HASH}`], reworded)), base);
+  assert.notEqual(
+    digestFor(deltaBlock('modify BILL-001', [`Base: ${'b'.repeat(64)}`], MODIFY_LINES)),
+    base,
+  );
+  assert.notEqual(
+    digestFor(deltaBlock('rename BILL-001', [`Base: ${BASE_HASH}`], MODIFY_LINES)),
+    base,
+  );
+
+  // Layout of the fenced record is not meaning: trailing blanks and extra blank lines keep the digest.
+  const spaced = MODIFY_LINES.map((line) => (line === '' ? '' : `${line}  `));
+  assert.equal(digestFor(deltaBlock('modify BILL-001', [`Base: ${BASE_HASH}`], spaced)), base);
+
+  // Technical text outside the view and the deltas keeps the digest, a base-branch change too.
+  assert.equal(digestFor(GOLDEN_DELTAS, { body: 'Another implementation note.' }), base);
+  assert.equal(digestFor(GOLDEN_DELTAS, { base: 'origin/other' }), base);
+
+  // Two deltas bind their order.
+  const second = deltaBlock('remove BILL-002', [`Base: ${'c'.repeat(64)}`]);
+  const first = digestFor([...GOLDEN_DELTAS, ...second]);
+  assert.notEqual(first, base);
+  assert.notEqual(digestFor([...second, ...GOLDEN_DELTAS]), first);
+});
+
+// Invariant: a deltas section that does not parse has no payload and therefore no digest, so no
+// approval can bind it, and receipt-write and verify refuse it.
+test('an unparseable deltas section yields no digest, requirement-deltas-invalid and its failures', async (t) => {
+  const broken = deltaPlanText({
+    deltas: [
+      ...deltaBlock('modify BILL-001', [`Base: ${BASE_HASH}`], MODIFY_LINES),
+      ...deltaBlock('modify BILL-001', [`Base: ${BASE_HASH}`], MODIFY_LINES),
+    ],
+  });
+  const view = approvalViewFromText(broken, { kind: 'plan' });
+  assert.equal(view.digest, null);
+  assert.equal(view.offer, 'blocked');
+  assert.equal(view.blocker, 'requirement-deltas-invalid');
+  assert.deepEqual(
+    view.deltaFailures.map((entry) => [entry.code, entry.id]),
+    [['delta-repeated-id', 'BILL-001']],
+  );
+  assert.equal(view.viewText, null);
+
+  const world = createWorld(t);
+  writeFileSync(world.planPath, broken);
+  const offered = (await world.run('view')).data;
+  assert.equal(offered.offer, 'blocked');
+  assert.equal(offered.blocker, 'requirement-deltas-invalid');
+  assert.equal(offered.digest, null);
+  assert.equal(offered.digestPrefix, null);
+  assert.ok(Array.isArray(offered.preamble), 'deltaFailures subjects are quoted data');
+  const written = await world.receiptWrite({ confirmedDigest: GOLDEN_V1_DIGEST });
+  assert.equal(written.ok, false);
+  assert.equal(written.error.code, 'APPROVAL_NOT_OFFERABLE');
+  assert.equal(written.error.details.blocker, 'requirement-deltas-invalid');
+  assert.equal(existsSync(world.receiptFile), false);
+  const verified = await world.verify();
+  assert.equal(verified.state, 'blocked');
+  assert.equal(verified.blocker, 'requirement-deltas-invalid');
+  assert.equal(world.calls.filter(isFetch).length, 0, 'a structural failure reads no target');
+});
+
+// A repository with the spec set of the target, its origin on the forge URL, and the target itself
+// as a local bare repository that every `git fetch origin` is redirected to. The recording runner
+// sees every call, so a test can count target reads.
+function createDeltaWorld(t, { modifyBase } = {}) {
+  const container = realpathSync(
+    mkdtempSync(join(tmpdir(), 'effective-flow-plan-approval-deltas-')),
+  );
+  t.after(() => rmSync(container, { recursive: true, force: true }));
+  const repo = join(container, 'repo');
+  mkdirSync(join(repo, 'docs/system/specs'), { recursive: true });
+  git(repo, 'init', '--quiet', '-b', 'main');
+  git(repo, 'remote', 'add', 'origin', REMOTE_URL);
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), '.effective-flow/\n');
+  writeFileSync(join(repo, 'docs/system/specs/billing.md'), BILLING);
+  writeFileSync(join(repo, 'docs/system/index.md'), '# Fixture\n\n## Glossary\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '--quiet', '-m', 'docs: specs');
+  const target = join(container, 'target.git');
+  git(container, 'clone', '--quiet', '--bare', repo, target);
+  const world = { repo, container, target, calls: [], fetchFails: false };
+  const deltas = deltaBlock(
+    'modify BILL-001',
+    [`Base: ${modifyBase ?? hashOfRecord(BILLING, 'BILL-001')}`],
+    MODIFY_LINES,
+  );
+  world.planPath = join(repo, PLAN_FILE);
+  mkdirSync(join(repo, PLAN_DIR), { recursive: true });
+  writeFileSync(world.planPath, deltaPlanText({ deltas }));
+  const real = createProcessRunner();
+  world.runner = async (call) => {
+    world.calls.push(call);
+    if (isFetch(call)) {
+      if (world.fetchFails) return { status: 128, stdout: '', stderr: 'unreachable' };
+      const args = call.args.map((arg) => (arg === 'origin' ? target : arg));
+      return real({ ...call, args });
+    }
+    return real(call);
+  };
+  // The precheck is injected as the shipped `plan-approval.mjs` entry injects it.
+  world.deps = () => ({
+    runner: world.runner,
+    precheckDeltas,
+    now: () => Date.parse('2026-12-10T12:00:00Z'),
+  });
+  world.run = (operation, overrides = {}) =>
+    executeOperation(
+      operation,
+      { cwd: repo, kind: 'plan', artifactDir: PLAN_DIR, file: PLAN_FILE, ...overrides },
+      world.deps(),
+    );
+  // A second clone lands a change on the target after the plan was approved.
+  world.moveTarget = (edit) => {
+    const clone = join(container, `clone-${world.calls.length}`);
+    git(container, 'clone', '--quiet', '--branch', 'main', target, clone);
+    edit(clone);
+    git(clone, 'commit', '--quiet', '-am', 'target moves');
+    git(clone, 'push', '--quiet', 'origin', 'main');
+  };
+  world.targetCalls = () =>
+    world.calls.filter(
+      (call) =>
+        call.executable === 'git' &&
+        (isFetch(call) || call.args.some((arg) => String(arg).includes('refs/remotes/origin'))),
+    );
+  return world;
+}
+
+// Invariant: the approval offer prechecks the deltas against the fetched target, and a ready offer
+// names the check it passed.
+test('view: a plan whose Base matches the fetched target is offered, with its precheck recorded', async (t) => {
+  const world = createDeltaWorld(t);
+  const data = (await world.run('view')).data;
+  assert.equal(data.offer, 'ready', JSON.stringify(data));
+  assert.equal(data.blocker, null);
+  assert.equal(data.preOffer.length, 1);
+  assert.equal(data.preOffer[0].check, 'requirement-deltas');
+  assert.equal(data.preOffer[0].passed, true);
+  assert.deepEqual(data.preOffer[0].failures, []);
+  assert.match(data.preOffer[0].oid, /^[0-9a-f]{40}$/);
+  assert.equal(world.calls.filter(isFetch).length, 1);
+  assert.ok(data.digest && data.digest !== DIGEST);
+  // Delta names, capabilities and subjects are quoted data under the preamble.
+  assert.match(data.preamble.join(' '), /requirementDeltas, deltaFailures, preOffer/);
+  // A delta-free plan runs no precheck, fetches nothing and keeps its envelope shape.
+  writeFileSync(world.planPath, deltaPlanText({ deltas: null }));
+  const free = (await world.run('view')).data;
+  assert.equal(free.offer, 'ready');
+  assert.deepEqual(free.preOffer, []);
+  assert.equal(free.preamble, undefined);
+  assert.equal(world.calls.filter(isFetch).length, 1);
+});
+
+// Invariant: a delta approved against a target that has since moved is never offered; the offer
+// states the failure code and the repair path, and no receipt is trusted for it.
+test('view: a Base that differs from the fetched target blocks the offer with its code and repair path', async (t) => {
+  const world = createDeltaWorld(t, { modifyBase: BASE_HASH });
+  const data = (await world.run('view')).data;
+  assert.equal(data.offer, 'blocked');
+  assert.equal(data.blocker, 'delta-base-stale');
+  assert.equal(data.preOffer[0].passed, false);
+  assert.equal(data.preOffer[0].blocker, 'delta-base-stale');
+  assert.equal(
+    data.preOffer[0].repair,
+    'rebase the delta on the current target and renew approval',
+  );
+  assert.deepEqual(
+    data.preOffer[0].failures.map((entry) => [entry.code, entry.id]),
+    [['delta-base-stale', 'BILL-001']],
+  );
+  assert.ok(data.digest, 'the digest is still computed for a blocked offer');
+
+  // The target moves after a matching Base was approved.
+  const moved = createDeltaWorld(t);
+  assert.equal((await moved.run('view')).data.offer, 'ready');
+  moved.moveTarget((clone) => {
+    const file = join(clone, 'docs/system/specs/billing.md');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('no gap and no reuse', 'no gap, ever'));
+  });
+  const stale = (await moved.run('view')).data;
+  assert.equal(stale.offer, 'blocked');
+  assert.equal(stale.blocker, 'delta-base-stale');
+});
+
+// Invariant: a target that cannot be read is a blocked offer, never a pass.
+test('view: an unreadable target blocks the offer with its code and repair path', async (t) => {
+  const world = createDeltaWorld(t);
+  world.fetchFails = true;
+  const data = (await world.run('view')).data;
+  assert.equal(data.offer, 'blocked');
+  assert.equal(data.blocker, 'delta-target-unreadable');
+  assert.equal(data.preOffer[0].passed, false);
+  assert.equal(
+    data.preOffer[0].repair,
+    'rebase the delta on the current target and renew approval',
+  );
+
+  // A plan without a base branch has no target to read.
+  world.fetchFails = false;
+  writeFileSync(
+    world.planPath,
+    readFileSync(world.planPath, 'utf8').replace(/\*\*Base branch:\*\*.*\n/, ''),
+  );
+  const headerless = (await world.run('view')).data;
+  assert.equal(headerless.offer, 'blocked');
+  assert.equal(headerless.blocker, 'delta-base-branch-missing');
+  assert.match(headerless.preOffer[0].repair, /add a valid \*\*Base branch:\*\* header/);
+});
+
+// Invariant: the target is read on the offer path only. `receipt-write`, `verify` and publication
+// derive the digest from the plan text alone and make no Git call against the target.
+test('receipt-write and verify make no target read; the offer is the only fetch', async (t) => {
+  const world = createDeltaWorld(t);
+  const offered = (await world.run('view')).data;
+  assert.equal(offered.offer, 'ready');
+  assert.equal(world.targetCalls().length > 0, true, 'the offer reads the target (control)');
+  world.calls.length = 0;
+
+  const written = await world.run('receipt-write', {
+    runState: 'interactive',
+    invocation: 'top-level',
+    confirmedDigest: offered.digest,
+  });
+  assert.equal(written.ok, true, JSON.stringify(written.error));
+  const verified = await world.run('verify');
+  assert.equal(verified.ok, true, JSON.stringify(verified.error));
+  assert.equal(verified.data.state, 'approved');
+  assert.equal(verified.data.digest, offered.digest);
+
+  // Even a target that moved or vanished does not change what these read.
+  world.fetchFails = true;
+  world.moveTarget((clone) => {
+    const file = join(clone, 'docs/system/specs/billing.md');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('seven days', 'five days'));
+  });
+  world.calls.length = 0;
+  const again = await world.run('verify');
+  assert.equal(again.data.state, 'approved');
+  assert.equal(
+    world.targetCalls().length,
+    0,
+    JSON.stringify(world.targetCalls().map((c) => c.args)),
+  );
+  assert.equal(world.calls.filter(isFetch).length, 0);
+  const rewritten = await world.run('receipt-write', {
+    runState: 'interactive',
+    invocation: 'top-level',
+    confirmedDigest: offered.digest,
+  });
+  assert.equal(rewritten.ok, true);
+  assert.equal(world.calls.filter(isFetch).length, 0);
+
+  // The synchronous digest derivation publication uses takes no runner at all.
+  const plan = readFileSync(world.planPath, 'utf8');
+  const result = approvalViewFromText(plan, { kind: 'plan' });
+  assert.equal(typeof result.then, 'undefined');
+  assert.equal(result.digest, offered.digest);
+});
+
+// Invariant: publication computes the approval digest through the synchronous, target-free
+// derivation and never through a pre-offer check or a delta precheck.
+test('publication derives its digest without the pre-offer checks', () => {
+  const source = readFileSync(
+    fileURLToPath(new URL('../src/scripts/plan-publication-core.mjs', import.meta.url)),
+    'utf8',
+  );
+  assert.match(
+    source,
+    /approvalViewFromText\(decodePlanBytes\(bytes\), \{ kind: 'plan' \}\)\.digest/,
+  );
+  assert.doesNotMatch(source, /PRE_OFFER_CHECKS|precheckDeltas|requirement-deltas-core/);
 });

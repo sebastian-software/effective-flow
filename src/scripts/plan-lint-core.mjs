@@ -12,6 +12,13 @@
 import nodeFs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { checkCapabilitySpecs } from './capability-specs-core.mjs';
+// Only the pure structural parse: plan-lint never prechecks, applies or verifies a delta.
+import {
+  DELTA_DATA_PREAMBLE,
+  DELTA_SECTION_MEANING,
+  parseDeltaSections,
+} from './requirement-deltas-parse-core.mjs';
 
 export const PLAN_LINT_OPERATIONS = Object.freeze(['lint', 'publication-metadata']);
 
@@ -51,6 +58,7 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
   { meaning: 'Target path', de: ['**Ziel-Pfad:**'], en: ['**Target path:**'] },
   { meaning: 'Base branch', de: ['**Basisbranch:**'], en: ['**Base branch:**'] },
   { meaning: 'Issue', de: ['**Issue:**'], en: ['**Issue:**'] },
+  { meaning: 'External issue', de: ['**External issue:**'], en: ['**External issue:**'] },
   // The leading section a person approves (`shared/plan-approval.md`); `plan-approval-core.mjs`
   // reads it through `planSectionsByMeaning`. Optional: a plan without it lints as before.
   { meaning: 'Approval view', de: ['## Freigabeansicht'], en: ['## Approval view'] },
@@ -62,6 +70,13 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
     en: ['## Architecture decisions'],
   },
   { meaning: 'Affected files', de: ['## Betroffene Dateien'], en: ['## Affected files'] },
+  // The plan's normative changes against the capability specs (`shared/requirement-deltas.md`);
+  // `requirement-deltas-core.mjs` parses its body. Optional, like the approval view.
+  {
+    meaning: 'Requirement deltas',
+    de: ['## Anforderungsdeltas'],
+    en: ['## Requirement deltas'],
+  },
   {
     meaning: 'Implementation',
     de: ['## Implementierungsdetails'],
@@ -623,7 +638,13 @@ export function classifyPlanText(text) {
     docCategory: headerField(outside, HEADER_FIELD_LABELS.docCategory),
     targetPath: headerField(outside, HEADER_FIELD_LABELS.targetPath),
     ...baseBranchFields(text),
+    ...issueFields(text),
   };
+}
+
+function issueFields(text) {
+  const { issue, externalIssue, error } = readIssueHeaders(normalizePlanText(text));
+  return { issue, externalIssue, issueHeaderError: error };
 }
 
 function baseBranchFields(text) {
@@ -647,29 +668,58 @@ export function planSectionsByMeaning(text, meaning) {
 
 const ISSUE_HEADER_LABEL = fieldParts(mappingRow('Issue').en[0]).label;
 const ISSUE_HEADER_EXACT = /^\*\*Issue:\*\* #([1-9]\d*)[ \t]*$/;
+const EXTERNAL_ISSUE_HEADER_LABEL = fieldParts(mappingRow('External issue').en[0]).label;
+const EXTERNAL_ISSUE_HEADER_EXACT = /^\*\*External issue:\*\* (\S+)[ \t]*$/;
 
-// The `**Issue:** #<N>` line of a plan's header block (the lines before the first `##` to `######`
-// heading), classified without throwing: `{ issue: <N>, error: null }`, `{ issue: null, error:
-// null }` when the block has no such line, or `{ issue: null, error }` with `error` `invalid` (a
-// line that is not exactly `#<positive integer>`) or `ambiguous` (more than one valid line). The
-// first malformed line yields `invalid` before any duplicate is considered, so a malformed line
-// beside a valid duplicate is `invalid`. `plan-publication-core.mjs` throws on both errors through
-// its `parseIssueHeader` wrapper; `remote-tracker-core.mjs` maps them to rejection reasons.
-export function readIssueHeader(text) {
+// Whether a value is one tool-native issue identifier or a plain issue URL, the same shapes
+// `normalizeExternalLifecycleReference` of the remote-tracker helper accepts: never a bare number,
+// which would read as a forge issue, and nothing that could open a comment or carry a query. It is
+// stricter about shell syntax, because callers place the value inside a quoted command line.
+export function externalIssueValueValid(value) {
+  return (
+    typeof value === 'string' &&
+    value.length <= 512 &&
+    !/^#?\d+$/.test(value) &&
+    !/[\s\p{Cc}\p{Cf}<>`?&=#@'"$;|\\]/u.test(value) &&
+    (/^https?:\/\/[^/]/i.test(value) || !/^[a-z][a-z\d+.-]*:/i.test(value)) &&
+    value !== ''
+  );
+}
+
+// The issue header of a plan's header block (the lines before the first `##` to `######` heading),
+// classified without throwing: `**Issue:** #<N>` yields `issue`, `**External issue:** <id>` yields
+// `externalIssue`, and both are null without such a line. A plan has at most one issue header, both
+// kinds counted, so `error` is `invalid` (a malformed line of either kind) or `ambiguous` (more
+// than one valid line), with both values null. The first malformed line yields `invalid` before any
+// duplicate is considered.
+export function readIssueHeaders(text) {
+  const none = { issue: null, externalIssue: null };
   const lines = String(text).split(/\r\n|\n|\r/);
   const end = lines.findIndex((line) => /^#{2,6}\s/.test(line));
   const header = end === -1 ? lines : lines.slice(0, end);
   const values = [];
   for (const line of header) {
+    if (line.startsWith(EXTERNAL_ISSUE_HEADER_LABEL)) {
+      const value = line.match(EXTERNAL_ISSUE_HEADER_EXACT)?.[1];
+      if (!externalIssueValueValid(value)) return { ...none, error: 'invalid' };
+      values.push({ ...none, externalIssue: value });
+      continue;
+    }
     if (!line.startsWith(ISSUE_HEADER_LABEL)) continue;
-    const match = line.match(ISSUE_HEADER_EXACT);
-    if (!match) return { issue: null, error: 'invalid' };
-    const issue = Number(match[1]);
-    if (!Number.isSafeInteger(issue)) return { issue: null, error: 'invalid' };
-    values.push(issue);
+    const issue = Number(line.match(ISSUE_HEADER_EXACT)?.[1]);
+    if (!Number.isSafeInteger(issue)) return { ...none, error: 'invalid' };
+    values.push({ ...none, issue });
   }
-  if (values.length > 1) return { issue: null, error: 'ambiguous' };
-  return { issue: values[0] ?? null, error: null };
+  if (values.length > 1) return { ...none, error: 'ambiguous' };
+  return { ...(values[0] ?? none), error: null };
+}
+
+// The forge half of `readIssueHeaders`: `{ issue, error }`. An external header alone is no forge
+// issue and no error. `plan-publication-core.mjs` throws on both errors through its
+// `parseIssueHeader` wrapper; `remote-tracker-core.mjs` maps them to rejection reasons.
+export function readIssueHeader(text) {
+  const { issue, error } = readIssueHeaders(text);
+  return { issue, error };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -744,7 +794,8 @@ export function publicationMetadataFromText(text, { expectedLanguage } = {}) {
       classification.targetPath === null) ||
     classification.reviewResult === null ||
     classification.openPoints === null ||
-    classification.baseBranchError !== null
+    classification.baseBranchError !== null ||
+    classification.issueHeaderError !== null
   ) {
     fail('PUBLICATION_METADATA_INVALID', 'plan does not satisfy the publication contract');
   }
@@ -1121,8 +1172,19 @@ function duplicatesFor(file, roots, fs) {
     : [];
 }
 
-// Lints the plan directory named by the payload. Synchronous and read-only; `fs` is injectable.
-export function lintPlans(input, { fs = nodeFs } = {}) {
+// The structural result of a plan's requirement deltas (`requirement-deltas-parse-core.mjs` owns
+// the parse), or null for a plan without the section.
+function requirementDeltasOf(text) {
+  const parsed = parseDeltaSections(planSectionsByMeaning(text, DELTA_SECTION_MEANING));
+  if (!parsed.present) return null;
+  return {
+    count: parsed.deltas.length,
+    deltas: parsed.deltas.map(({ operation, id, capability }) => ({ operation, id, capability })),
+    failures: parsed.failures,
+  };
+}
+
+function lintPlanFiles(input, fs) {
   validatePayload(input);
   const roots = resolveRoots(input, fs);
   const targets =
@@ -1130,7 +1192,9 @@ export function lintPlans(input, { fs = nodeFs } = {}) {
       ? listTopLevel(roots, fs)
       : input.files.map((entry) => resolveFileEntry(entry, roots, fs));
   const files = targets.map((file) => {
-    const classification = classifyPlanText(readPlanFile(file, fs));
+    const text = readPlanFile(file, fs);
+    const classification = classifyPlanText(text);
+    const deltas = requirementDeltasOf(text);
     return {
       path: file.path,
       status: classification.status,
@@ -1146,9 +1210,47 @@ export function lintPlans(input, { fs = nodeFs } = {}) {
       targetPath: classification.targetPath,
       baseBranch: classification.baseBranch,
       baseBranchError: classification.baseBranchError,
+      issue: classification.issue,
+      externalIssue: classification.externalIssue,
+      issueHeaderError: classification.issueHeaderError,
+      ...(deltas === null ? {} : { requirementDeltas: deltas }),
     };
   });
-  return { files };
+  return files;
+}
+
+// The lint data of `files`, with the quoted-data preamble whenever a plan carries delta strings.
+function lintData(files) {
+  const quoted = files.some((file) => file.requirementDeltas !== undefined);
+  return quoted ? { preamble: [...DELTA_DATA_PREAMBLE], files } : { files };
+}
+
+// Lints the plan directory named by the payload. Synchronous and read-only; `fs` is injectable.
+// A plan with requirement deltas carries their structural result; the spec check runs only in
+// `executeOperation`, which has a runner.
+export function lintPlans(input, { fs = nodeFs } = {}) {
+  return lintData(lintPlanFiles(input, fs));
+}
+
+// Adds `specCheck` to every plan with requirement deltas: the state of one
+// `capability-specs check` of the working tree (`ok`, `inherited-failures`, `unreadable`, or
+// `skipped` without a runner). It judges no delta; the preconditions against the fetched target
+// are `requirement-deltas precheck`'s.
+async function checkDeltaSpecs(input, files, runner) {
+  let specCheck = 'skipped';
+  if (typeof runner === 'function') {
+    try {
+      const data = await checkCapabilitySpecs({ cwd: input.cwd, tool: 'plan' }, { runner });
+      if (data.status === 'ok') specCheck = data.valid ? 'ok' : 'inherited-failures';
+      else specCheck = 'unreadable';
+    } catch {
+      specCheck = 'unreadable';
+    }
+  }
+  for (const file of files) {
+    if (file.requirementDeltas !== undefined) file.requirementDeltas.specCheck = specCheck;
+  }
+  return lintData(files);
 }
 
 // One descriptor supplies both the classified text and its Git blob identity. Never reread the
@@ -1209,7 +1311,14 @@ export function executeOperation(operation, input = {}, deps = {}) {
         .then((data) => ({ ok: true, operation, data }))
         .catch((error) => errorEnvelope(operation, error));
     }
-    return { ok: true, operation, data: lintPlans(input, deps) };
+    const files = lintPlanFiles(input, deps.fs ?? nodeFs);
+    if (!files.some((file) => file.requirementDeltas !== undefined)) {
+      return { ok: true, operation, data: { files } };
+    }
+    // Only a plan with requirement deltas makes the lint asynchronous (its spec check).
+    return checkDeltaSpecs(input, files, deps.runner)
+      .then((data) => ({ ok: true, operation, data }))
+      .catch((error) => errorEnvelope(operation, error));
   } catch (error) {
     return errorEnvelope(operation, error);
   }

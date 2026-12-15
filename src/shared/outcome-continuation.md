@@ -8,7 +8,7 @@ new tool, planning artifact, ledger, configuration, or execution sandbox.
 
 Retain the verified repository/tracker identity, primary source reference, original outcome,
 acceptance references and required safety/support boundaries. Prefer the active local plan or
-existing canonical planning comment. Use the compact bilingual “Outcome checkpoint” convention
+checkpoint a legacy planning comment already carries. Use the compact bilingual “Outcome checkpoint” convention
 in `shared/plan-contract.md`; prose values stay in the artifact language. Preserve dated explicit
 owner changes and earlier decision reasons; replace routine summaries rather than copying history.
 A plan revision, child, workflow/session/repository change or new filename never silently changes
@@ -18,13 +18,13 @@ are neither a new goal nor an unlimited allowance.
 
 Only the active source-owning orchestrator persists state through its existing authority:
 
-| Existing source                                                           | State carrier                                                                                                                                                    |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Local plan / canonical planning comment                                   | Update that same source under existing file/tracker mutation guards.                                                                                             |
-| Sufficient plain issue without planning comment                           | Keep its requirement in the issue; include the checkpoint in the already required PR-link/failure lifecycle comment. Create no planning comment for bookkeeping. |
-| Review-report fix                                                         | Reuse the implementation note already authorized on that finding.                                                                                                |
-| Investigation-report fix / direct request without another writable source | Return association and checkpoint in the existing completion/handoff; do not rewrite the diagnosis or create a report for bookkeeping.                           |
-| Read-only re-entry                                                        | Consume the known source/retained handoff and return a proposed delta only.                                                                                      |
+| Existing source                                                           | State carrier                                                                                                                          |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Local plan                                                                | Update that same file under its existing mutation guards.                                                                              |
+| Issue without a local plan                                                | Include the checkpoint in the already required PR-link/failure lifecycle comment. Never write or update a planning or status comment.  |
+| Review-report fix                                                         | Reuse the implementation note already authorized on that finding.                                                                      |
+| Investigation-report fix / direct request without another writable source | Return association and checkpoint in the existing completion/handoff; do not rewrite the diagnosis or create a report for bookkeeping. |
+| Read-only re-entry                                                        | Consume the known source/retained handoff and return a proposed delta only.                                                            |
 
 For lifecycle state use only that known issue's already permitted fresh comments and retained
 workflow association. Competing checkpoints mean `unknown`, never a newest-source guess. The issue

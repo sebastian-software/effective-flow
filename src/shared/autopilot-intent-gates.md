@@ -47,6 +47,16 @@ After Phase 3's review check and `plan-reviewed`, before `decision-extract`:
 `continue` records the approved digest, its source and the creation OID; `run-check` returns them
 as `intentApproval`, and the appendix shows the `Intent approval:` line. `stop` is a gate stop.
 
+After the gate's decision, when the plan header names an issue, mirror it once, outside hidden mode:
+on `continue` with the `started` event, the plan path, the delivery branch if it exists and the plan
+pull request; on `stop` without an event. The routed workflow sends no `started` event of its own,
+and `{{SKILL:pr}}` sends the delivery. A failed mirror changes no gate decision; report it.
+
+```lazy-include
+issue-state-sync
+when: the entry gate returned its decision and the plan header names an issue
+```
+
 ### Pre-delivery gate
 
 After pre-delivery step 4 returned `rendered`, before the routed workflow's `{{SKILL:pr}}` call:

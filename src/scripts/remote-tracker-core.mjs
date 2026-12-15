@@ -266,7 +266,8 @@ const LOCAL_OPERATIONS = Object.freeze([
   'follow-up-admission-parse',
   'follow-up-admission-supersede',
   'epic-build',
-  'planning-comment-build',
+  'clarification-comment-build',
+  'decomposition-comment-build',
   'decomposition-records-build',
   'decomposition-records-parse',
   'decomposition-key-build',
@@ -1209,10 +1210,72 @@ export function buildFindingPayload(input, options = {}) {
 
 // In hidden mode (`visibility: hidden`) only the two pull-request kinds build at all, and they build
 // without a marker: the result's `marker` is then `null` and the body is refused when it names the
-// tool. The two issue kinds fail closed instead, because their marker is the tracker's only record
+// tool. The issue kinds fail closed instead, because their marker is the tracker's only record
 // and hidden mode pins the tracker to `local` — reaching them there is a workflow error, not a
 // request for an unmarked tracker comment.
 const HIDDEN_COMMENT_KINDS = Object.freeze(['pr', 'pr-review']);
+
+// The one shape of a clarification comment per forge language: the title and its two sections, in
+// this order, and the exact empty state of the open questions.
+const CLARIFICATION_FORMS = Object.freeze([
+  Object.freeze({
+    headings: Object.freeze(['## Clarification', '### Clarified', '### Open questions']),
+    noOpenQuestions: '- No open questions.',
+  }),
+  Object.freeze({
+    headings: Object.freeze(['## Klärung', '### Geklärt', '### Offene Fragen']),
+    noOpenQuestions: '- Keine offenen Fragen.',
+  }),
+]);
+
+// Builds a clarification comment body: normalized decisions and open questions only, behind the
+// secret boundary of child bodies. `openQuestions` tells whether any question is still open, which
+// decides the readiness label, so no caller reads that from prose.
+function buildClarificationBody(marker, content) {
+  const stamp = `<!-- ${marker} -->`;
+  const source = content.trim();
+  const text = sanitizeChildText(
+    source.startsWith(stamp) ? source.slice(stamp.length) : source,
+    'comment.body',
+  ).trim();
+  const { inventory } = assertClosedMarkdownFences(text, 'comment.body');
+  const lines = inventory.filter(({ line }) => line.trim() !== '');
+  const headings = lines.filter(
+    ({ line, quoted, outsideFence }) =>
+      outsideFence && !quoted && /^ {0,3}#{1,3}(?:\s|$)/.test(line),
+  );
+  const form = CLARIFICATION_FORMS.find(
+    (candidate) =>
+      candidate.headings.length === headings.length &&
+      candidate.headings.every((heading, index) => headings[index].line.trimEnd() === heading),
+  );
+  const open = form
+    ? lines.filter(({ index }) => index > headings.at(-1).index).map(({ line }) => line.trimEnd())
+    : [];
+  if (
+    !form ||
+    lines[0] !== headings[0] ||
+    open.length === 0 ||
+    (open.length > 1 && open.includes(form.noOpenQuestions))
+  ) {
+    fail(
+      'INVALID_PAYLOAD',
+      'a clarification comment must hold exactly its title, the clarified section and the open-questions section',
+      { field: 'comment.body', reason: 'clarification-sections' },
+    );
+  }
+  const body = stampMarker(marker, text);
+  const actual = Buffer.byteLength(body, 'utf8');
+  if (actual > GITHUB_DECOMPOSITION_COMMENT_MAX_BYTES) {
+    fail('INVALID_PAYLOAD', 'comment.body exceeds the issue comment limit', {
+      field: 'comment.body',
+      maximum: GITHUB_DECOMPOSITION_COMMENT_MAX_BYTES,
+      actual,
+      unit: 'utf8-bytes',
+    });
+  }
+  return { body, openQuestions: open[0] !== form.noOpenQuestions };
+}
 
 export function buildCommentPayload(kind, input, options = {}) {
   const marker = commentMarker(kind);
@@ -1228,8 +1291,26 @@ export function buildCommentPayload(kind, input, options = {}) {
   if (visibility === 'hidden') {
     return { kind, marker: null, body: markBody(marker, content, visibility, 'comment.body') };
   }
+  if (kind === 'clarification') {
+    return { kind, marker, ...buildClarificationBody(marker, content) };
+  }
   const body = stampMarker(marker, content);
-  if (kind === 'planning') {
+  if (kind === 'decomposition') {
+    // The decomposition comment holds only the canonical section: the split approval and the
+    // child references, never other prose.
+    const section = content.trim();
+    if (
+      !section.startsWith(`<!-- ${DECOMPOSITION_SECTION_PREFIX}:begin `) ||
+      !section.endsWith(canonicalDecompositionEnd())
+    ) {
+      fail(
+        'INVALID_PAYLOAD',
+        'a decomposition comment must contain exactly one canonical decomposition section',
+        { field: 'comment.body', reason: 'decomposition-section-only' },
+      );
+    }
+  }
+  if (kind === 'planning' || kind === 'decomposition') {
     const decomposition = parseDecompositionRecords(body);
     if (decomposition.found) {
       assertGithubDecompositionCommentSize(
@@ -2633,6 +2714,15 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     ) {
       fail('TARGET_NOT_FOUND', 'collaborator permission was not found');
     }
+    // A deleted or gone issue is definitive on GitHub, which states the status on stderr; 403, 429
+    // and 5xx stay transient. `tea` reports no status here, so Forgejo keeps COMMAND_FAILED.
+    if (
+      ['issue-read', 'issue-comments-read'].includes(label) &&
+      plan.executable === 'gh' &&
+      /\bHTTP[ /](?:404|410)\b/i.test(`${result?.stderr ?? ''}`)
+    ) {
+      fail('TARGET_NOT_FOUND', 'issue was not found');
+    }
     // The tolerance is keyed on the plan's own metadata rather than on the step label, because a
     // label is display text: the moment a caller renames its step — which `label-create` now does,
     // since it runs two commands — a string comparison would silently stop tolerating the race it
@@ -3262,6 +3352,16 @@ function normalizePullRequest(item, repository, metadata = {}) {
     ...(normalizeTimestamp(item.closed_at, item.closedAt) === undefined
       ? {}
       : { closedAt: normalizeTimestamp(item.closed_at, item.closedAt) }),
+    // Only a merged pull request states the commit its merge left on the base; an open one's is a
+    // provisional test merge.
+    ...(normalizeTimestamp(item.merged_at, item.mergedAt) !== undefined &&
+    GIT_OBJECT_NAME.test(
+      String(item.merge_commit_sha ?? '')
+        .trim()
+        .toLowerCase(),
+    )
+      ? { mergeCommit: String(item.merge_commit_sha).trim().toLowerCase() }
+      : {}),
   };
 }
 
@@ -4751,9 +4851,16 @@ function localOperation(operation, input, options) {
       return () => supersedeFollowUpAdmissionReceipt(input);
     case 'epic-build':
       return () => buildEpicPayload(input.epic ?? input, { language: input.language });
-    case 'planning-comment-build':
+    case 'clarification-comment-build':
       return () =>
-        buildCommentPayload('planning', input.comment ?? input, { visibility: input.visibility });
+        buildCommentPayload('clarification', input.comment ?? input, {
+          visibility: input.visibility,
+        });
+    case 'decomposition-comment-build':
+      return () =>
+        buildCommentPayload('decomposition', input.comment ?? input, {
+          visibility: input.visibility,
+        });
     case 'decomposition-records-build':
       return () => buildDecompositionRecords(input.decomposition ?? input);
     case 'decomposition-records-parse':
@@ -9796,7 +9903,17 @@ async function executePrMergedPlanEvidence(input, repository, runner, probe) {
   };
   const result = mergedPlanEvidenceResult('evaluated', observed, { truncated: context.truncated });
 
-  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  // A 404 means the number names no pull request (an issue number, say), which a caller tells apart
+  // from a failed read: gh states it on stderr, `tea api` as the response status.
+  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number }).catch(
+    (error) => {
+      const missing =
+        error?.code === 'COMMAND_FAILED' &&
+        (error.details?.status === 404 || /\bHTTP[ /]404\b/i.test(error.details?.stderr ?? ''));
+      if (missing) fail('TARGET_NOT_FOUND', 'pull request was not found', { number });
+      throw error;
+    },
+  );
   const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
   const author = record.author?.login ?? null;
   result.pullRequest = {

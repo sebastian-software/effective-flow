@@ -76,7 +76,7 @@ const LABEL_DEFINITIONS = Object.freeze({
   [LABELS.reject]: { color: 'b60205', description: 'Declined by triage (effective-flow triage)' },
   [LABELS.implement]: {
     color: '0e8a16',
-    description: 'Accepted by triage; next: plan-issue or apply',
+    description: 'Accepted by triage; next: plan',
   },
   [LABELS['needs-work']]: {
     color: 'fbca04',
