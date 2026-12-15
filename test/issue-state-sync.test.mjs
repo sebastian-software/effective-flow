@@ -272,6 +272,14 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
         ? { status: 1, stdout: '', stderr: 'HTTP 502' }
         : success('{"permission":"write"}');
     }
+    if (args.at(-1) === 'repos/acme/widgets') {
+      return success(
+        '{"default_branch":"main","owner":{"login":"acme"},"name":"widgets","has_issues":true}',
+      );
+    }
+    if (args.at(-1) === 'repos/acme/widgets/git/ref/heads/main') {
+      return success(JSON.stringify({ object: { sha: 'a'.repeat(40) } }));
+    }
     const single = key.match(/\/pulls\/(\d+)(?:\s|$)/);
     if (single) {
       return success(
@@ -340,12 +348,6 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
     'issue-close': (input) => Object.assign(issueOf(input), { state: 'closed' }),
   };
   const reads = {
-    'repository-resolve': () => ({
-      host: 'github.com',
-      provider: world.provider ?? 'github',
-      slug: 'acme/widgets',
-    }),
-    'repository-base-read': () => ({ defaultBranch: 'main' }),
     'viewer-read': () => ({ login: world.login }),
     'issue-read': (input) => {
       const { number, state, labels, stateReason } = issueOf(input);
@@ -396,6 +398,12 @@ function createWorld(t, { config = {}, hidden = false } = {}) {
       };
     }
     const evidence = operation === 'pr-merged-plan-evidence' && world.realEvidence;
+    if (operation === 'repository-resolve') {
+      const envelope = await realTracker(operation, input, options);
+      if (envelope.ok && world.provider !== undefined) envelope.data.provider = world.provider;
+      return envelope;
+    }
+    if (operation === 'repository-base-read') return realTracker(operation, input, options);
     if (operation === 'pr-list' || operation === 'pr-read' || evidence) {
       return realTracker(operation, input, options);
     }

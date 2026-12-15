@@ -105,10 +105,12 @@ export function trackerReader(input, configuration, deps) {
     write: (operation, payload) => call(operation, payload, { apply: true }),
     read: async (operation, payload = {}) => {
       const envelope = await call(operation, payload);
-      if (envelope?.ok !== true || envelope.data?.result === undefined) {
+      // Repository resolution returns the identity directly in data.
+      const result = operation === 'repository-resolve' ? envelope?.data : envelope?.data?.result;
+      if (envelope?.ok !== true || result === undefined) {
         throw new ReadFailure(`${operation}-failed`, envelope?.error?.code ?? null);
       }
-      return envelope.data.result;
+      return result;
     },
   };
 }
@@ -123,7 +125,8 @@ export const issueNotFound = (error) =>
 // the default branch the forge states. Never the branch a caller happens to pass.
 export async function readDefaultBase(configuration, reader) {
   if (configuration.deliveryBase !== null) return configuration.deliveryBase;
-  const { defaultBranch } = await reader.read('repository-base-read');
+  const repository = await reader.read('repository-resolve');
+  const { defaultBranch } = await reader.read('repository-base-read', { repository });
   if (typeof defaultBranch !== 'string' || defaultBranch === '') {
     throw new ReadFailure('repository-base-read-failed', null);
   }
