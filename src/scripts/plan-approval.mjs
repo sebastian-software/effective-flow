@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
 // Thin JSON CLI over plan-approval-core.mjs:
-//   node plan-approval.mjs view           (stdin: { cwd, kind, artifactDir, file, hiddenMode?, remote? })
+//   node plan-approval.mjs view           (stdin: { cwd, kind, artifactDir, file, hiddenMode?, remote?, trackOffer? })
+//   node plan-approval.mjs offer-check    (stdin: { cwd, kind, artifactDir, file, confirmedDigest,
+//                                                   offerCheckpoint, hiddenMode?, configuredBase?, advisoryTarget? })
 //   node plan-approval.mjs receipt-write  (stdin: { cwd, kind, artifactDir, file, runState,
 //                                                   invocation, confirmedDigest, runtimeRoot?,
 //                                                   hiddenMode?, remote? })
@@ -58,7 +60,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     if (argv.length !== 1 || !operation) {
       throw new PlanApprovalError(
         'INVALID_INPUT',
-        'usage: plan-approval.mjs <view|receipt-write|verify> (input as one JSON object on stdin)',
+        'usage: plan-approval.mjs <view|offer-check|receipt-write|verify> (input as one JSON object on stdin)',
       );
     }
     // Reject an unknown operation before waiting on stdin, so `--help` cannot block on a tty.

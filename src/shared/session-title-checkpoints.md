@@ -1,4 +1,4 @@
-Only the main-session orchestrator titles the session. `version`, `setup`, `cleanup`, `open-plans`,
+Only the main-session orchestrator titles the session. `version`, `setup`, `cleanup`,
 `overview`, `retro` and `focus` stay silent. Workers, sub-agent-delegated workflows, phase runners
 and runs under an unattended envelope never rename, the envelope being `Run state: non-interactive`.
 

@@ -65,7 +65,6 @@ Umgesetzt/Implemented marker is retained in the file.
   publication, which commits in its own temporary worktree, so a staged rename in the user's
   checkout would outlive the run in the user's index. That path belongs to `{{SKILL:plan}}`; its
   revision-mode rules carry the reporting duty that comes with the unstaged move.
-- `{{SKILL:open-plans}}` lists only the top level of `<plan.dir>/`, not the archive.
 - Resolvers (see below) search in `<plan.dir>/` **and** `<plan.dir>/archive/`.
 
 ### Resolve a plan reference

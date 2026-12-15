@@ -15,7 +15,7 @@ error code. Report a true `data.archiveIgnored` (unsafe archive, unsearched). Ou
 - `resolved`: the plan is `data.path`; `data.exact` is true for a path or file-name reference.
 - `ambiguous`: ask the user which of `data.candidates` is meant; never pick one heuristically.
 - `not-found`, or `outside-plan-dir` (a path outside `<plan.dir>/` and its archive): report the
-  error and note that `{{SKILL:open-plans}}` can list open plans.
+  error and point to `<plan.dir>/` for direct lookup.
 
 ### Check the status
 

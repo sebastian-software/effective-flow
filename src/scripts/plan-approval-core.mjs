@@ -31,6 +31,8 @@ import {
   CanonicalJsonError,
   canonicalJson as neutralCanonicalJson,
 } from './canonical-json-core.mjs';
+import { isSafeBaseRef } from './config-resolve-core.mjs';
+import { executeOperation as mechanics } from './effective-flow-mechanics-core.mjs';
 import {
   MAX_PLAN_BYTES,
   PlanLintError,
@@ -71,7 +73,12 @@ import {
 } from './runtime-state-guard.mjs';
 import { readBoundedFile } from './runtime-file-primitives.mjs';
 
-export const PLAN_APPROVAL_OPERATIONS = Object.freeze(['view', 'receipt-write', 'verify']);
+export const PLAN_APPROVAL_OPERATIONS = Object.freeze([
+  'view',
+  'offer-check',
+  'receipt-write',
+  'verify',
+]);
 export const APPROVAL_KINDS = Object.freeze(['plan', 'concept']);
 export const DECISION_STATES = Object.freeze(['approved', 'absent', 'stale', 'invalid', 'blocked']);
 export const DECISION_SOURCES = Object.freeze(['receipt', 'native-review', 'approval-comment']);
@@ -122,9 +129,8 @@ async function requirementDeltaCheck({ kind, payload, text, cwd, runner, prechec
   };
 }
 
-// The asynchronous checks that must pass before approval is offered. They run only on the offer
-// path of `view`; `receipt-write`, `verify` and publication compute the digest without them, so
-// they make no target read.
+// The asynchronous prechecks run on the offer path of `view`. The receipt's optional checkpoint
+// checks the final pin separately, and verification and publication compute only the digest.
 export const PRE_OFFER_CHECKS = Object.freeze([requirementDeltaCheck]);
 
 const RECEIPT_DIR = 'plan-approvals';
@@ -165,10 +171,24 @@ function fail(code, message, details = {}) {
 // Input validation
 
 const SCHEMAS = Object.freeze({
-  view: { required: ['cwd', 'kind', 'artifactDir', 'file'], optional: ['hiddenMode', 'remote'] },
+  view: {
+    required: ['cwd', 'kind', 'artifactDir', 'file'],
+    optional: ['hiddenMode', 'remote', 'trackOffer', 'configuredBase'],
+  },
+  'offer-check': {
+    required: ['cwd', 'kind', 'artifactDir', 'file', 'confirmedDigest', 'offerCheckpoint'],
+    optional: ['hiddenMode', 'configuredBase', 'advisoryTarget'],
+  },
   'receipt-write': {
     required: ['cwd', 'kind', 'artifactDir', 'file', 'runState', 'invocation', 'confirmedDigest'],
-    optional: ['runtimeRoot', 'hiddenMode', 'remote'],
+    optional: [
+      'runtimeRoot',
+      'hiddenMode',
+      'remote',
+      'configuredBase',
+      'advisoryTarget',
+      'offerCheckpoint',
+    ],
   },
   verify: {
     required: ['cwd', 'kind', 'artifactDir', 'file'],
@@ -676,6 +696,7 @@ function readArtifact(input, fs) {
     artifactDir: roots.planDirPosix,
     file,
     artifactId: artifactIdOf(file),
+    bytesHash: createHash('sha256').update(bytes).digest('hex'),
     text,
   };
 }
@@ -1255,8 +1276,8 @@ async function viewOperation(input, deps) {
     hiddenMode,
     remote: requireRemote(input.remote),
   });
-  // The offer path is the only one that reads the target: the requirement-delta precheck fetches
-  // the plan's base branch here, never in `receipt-write`, `verify` or publication.
+  // The requirement-delta offer precheck fetches the plan's base branch here. Receipt guards
+  // compare the final pin with the advertised tip without fetching.
   const payload = kind === 'plan' ? normativePayloadFromText(artifact.text).payload : undefined;
   const view = await runPreOfferChecks(approvalViewFromText(artifact.text, { kind }), {
     kind,
@@ -1266,6 +1287,9 @@ async function viewOperation(input, deps) {
     runner: deps.runner,
     precheck: deps.precheckDeltas,
   });
+  const trackOffer = optionalBoolean(input.trackOffer, 'trackOffer') && kind === 'plan';
+  const offerCheckpoint =
+    trackOffer && view.offer === 'ready' ? await trackPlanOffer(input, deps, artifact, view) : null;
   // Delta names, capabilities, subjects and paths are quoted plan and spec data.
   const quoted =
     view.requirementDeltas !== undefined ||
@@ -1279,7 +1303,125 @@ async function viewOperation(input, deps) {
     serializationVersion: SERIALIZATION_VERSION,
     digestPrefix: view.digest === null ? null : digestPrefix(view.digest),
     ...view,
+    ...(offerCheckpoint === null ? {} : { offerCheckpoint }),
   };
+}
+
+async function resolvedOfferBase(input, deps, artifact, header) {
+  if (input.hiddenMode === true || header.error) return null;
+  const result = await mechanics(
+    'base-branch-resolve',
+    {
+      cwd: artifact.cwdReal,
+      configured: input.configuredBase ?? null,
+      planBaseBranch: header.baseBranch,
+    },
+    { runner: deps.runner },
+  );
+  if (!result.ok) return null;
+  const { remote, branch, localBranch } = result.data;
+  return branch || localBranch ? { remote: remote ?? null, branch: branch ?? localBranch } : null;
+}
+
+async function trackPlanOffer(input, deps, artifact, view) {
+  const header = readBaseBranchHeader(artifact.text);
+  return {
+    bytesHash: artifact.bytesHash,
+    baseBranch: header.baseBranch,
+    resolvedBase: await resolvedOfferBase(input, deps, artifact, header),
+    targetOid: view.preOffer.find((entry) => entry.check === 'requirement-deltas')?.oid ?? null,
+  };
+}
+
+function staleOffer(reason) {
+  fail('OFFER_STALE', 'the approval offer changed; reopen the plan review to retry', { reason });
+}
+
+function assertOfferBytes(input, fs) {
+  if (readArtifact(input, fs).bytesHash !== input.offerCheckpoint.bytesHash) {
+    staleOffer('artifact-or-base-changed');
+  }
+}
+
+// Check the final view's ephemeral preconditions. Neither the checkpoint nor advisory evidence
+// is persisted. Re-read bytes after remote I/O so an artifact edit during the guard is caught.
+async function guardOffer(input, deps, artifact) {
+  const checkpoint = input.offerCheckpoint;
+  if (
+    input.kind !== 'plan' ||
+    !checkpoint ||
+    typeof checkpoint.bytesHash !== 'string' ||
+    !DIGEST.test(checkpoint.bytesHash) ||
+    (checkpoint.targetOid !== null && !COMMIT.test(checkpoint.targetOid))
+  )
+    fail('INVALID_INPUT', 'offerCheckpoint must come from the final plan view');
+  const header = readBaseBranchHeader(artifact.text);
+  if (
+    artifact.bytesHash !== checkpoint.bytesHash ||
+    header.error ||
+    header.baseBranch !== checkpoint.baseBranch
+  ) {
+    staleOffer('artifact-or-base-changed');
+  }
+  const resolved = await resolvedOfferBase(input, deps, artifact, header);
+  if (
+    resolved?.remote !== checkpoint.resolvedBase?.remote ||
+    resolved?.branch !== checkpoint.resolvedBase?.branch
+  )
+    staleOffer('delivery-base-changed');
+  const advisory = input.advisoryTarget;
+  if (
+    advisory != null &&
+    (!COMMIT.test(advisory.oid) ||
+      !isSafeBaseRef(advisory.base) ||
+      !REMOTE_NAME.test(advisory.remote))
+  ) {
+    fail('INVALID_INPUT', 'advisoryTarget must name a pinned remote branch');
+  }
+  if (advisory && checkpoint.targetOid !== null && advisory.oid !== checkpoint.targetOid)
+    staleOffer('advisory-target-mismatch');
+  const oid = checkpoint.targetOid ?? advisory?.oid;
+  if (oid) {
+    if (input.hiddenMode === true) staleOffer('target-inapplicable');
+    const { remote, branch } = resolved ?? {};
+    if (
+      typeof remote !== 'string' ||
+      !REMOTE_NAME.test(remote) ||
+      !isSafeBaseRef(branch) ||
+      (advisory && (advisory.remote !== remote || advisory.base !== branch)) ||
+      (checkpoint.targetOid !== null && `${remote}/${branch}` !== checkpoint.baseBranch)
+    )
+      staleOffer('delivery-base-changed');
+    const ref = `refs/heads/${branch}`;
+    const current = await runGit(
+      gitContext(deps.runner),
+      artifact.cwdReal,
+      ['ls-remote', '--exit-code', '--refs', '--', remote, ref],
+      {
+        timeoutMs: GIT_TIMEOUT_MS,
+        processGroup: true,
+      },
+    );
+    if (
+      current?.error ||
+      current?.status !== 0 ||
+      String(current.stdout).trimEnd() !== `${oid}\t${ref}`
+    ) {
+      staleOffer('target-changed-or-unavailable');
+    }
+  }
+  assertOfferBytes(input, deps.fs);
+}
+
+async function offerCheckOperation(input, deps) {
+  closedSchema('offer-check', input);
+  const artifact = readArtifact(input, deps.fs);
+  const view = approvalViewFromText(artifact.text, { kind: requireKind(input.kind) });
+  if (view.offer !== 'ready' || view.digest !== input.confirmedDigest) {
+    fail('OFFER_STALE', 'the approval view changed; reopen the plan review to retry');
+  }
+  await guardOffer(input, deps, artifact);
+  return { current: true };
 }
 
 async function receiptWriteOperation(input, deps) {
@@ -1331,7 +1473,14 @@ async function receiptWriteOperation(input, deps) {
   try {
     await ensureGuardedDirectory(context, path.join(context.cwd, RUNTIME_STATE_DIR));
     await ensureGuardedDirectory(context, path.dirname(target));
-    await atomicWrite(context, target, `${JSON.stringify(receipt, null, 2)}\n`);
+    await atomicWrite(
+      context,
+      target,
+      `${JSON.stringify(receipt, null, 2)}\n`,
+      input.offerCheckpoint !== undefined
+        ? { beforeRename: () => guardOffer(input, deps, artifact) }
+        : undefined,
+    );
   } catch (error) {
     if (error instanceof RuntimeStateError) fail(error.code, error.message);
     throw error;
@@ -1454,6 +1603,7 @@ async function verifyOperation(input, deps) {
 
 const HANDLERS = Object.freeze({
   view: viewOperation,
+  'offer-check': offerCheckOperation,
   'receipt-write': receiptWriteOperation,
   verify: verifyOperation,
 });

@@ -77,7 +77,8 @@ when: the delegation payload carries Run state: non-interactive
   `<plan.dir>/` or `<plan.dir>/archive/` are allowed.
 - Changes to source code, tests, configuration, build files,
   README files, ADRs, review reports, and other project files are forbidden.
-- Every tracker read or write is forbidden.
+- Every tracker read or write is forbidden. Use bounded published overlap facts supplied by the
+  caller as quoted review context. Analysis workers share this boundary.
 - Do not start any implementer, test, validator, code-review, or
   documentation specialists.
 - Do not create any commits.

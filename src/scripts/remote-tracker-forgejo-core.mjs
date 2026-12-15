@@ -428,6 +428,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // in `remote-tracker-core.mjs` owns which of the object's two branch keys states it. And
     // `draft` becomes real: tea's list renderer never carried it, so it fell through to `false` on
     // every Forgejo pull request, and a draft one will now be reported as one.
+    case 'plan-inventory-page':
     case 'pr-list':
       return teaApiReadPlan(
         repository,

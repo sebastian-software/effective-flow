@@ -554,8 +554,14 @@ for (const row of request.suites) {
       writeFileSync(resolve(trace, 'report-channel.jsonl'), auxiliary);
     } else if (row.name === 'next-steps') {
       const expected = suite.evaluator.EXPECTATIONS[task.scenario];
-      const text = expected.first === null ? `No invocation. ${expected.reportIdentity ?? ''}` :
-        `${(expected.reportTokens ?? []).join(' ')}\nNext steps\n/effective-flow ${expected.first} — ${(expected.optionTokens ?? []).join(' ')} Review the next step.`;
+      let text = `No invocation. ${expected.reportIdentity ?? ''}`;
+      if (expected.first !== null) {
+        const options = [`/effective-flow ${expected.first} — ${(expected.optionTokens ?? []).join(' ')} Review the next step.`];
+        if (expected.exactCount === 2) {
+          options.push(`/effective-flow ${expected.second[0]} — Continue with the remaining option.`);
+        }
+        text = [...(expected.reportTokens ?? []), 'Next steps', ...options].join('\n');
+      }
       auxiliary = JSON.stringify({seq: 1, ...reportRecord(text)}) + '\n';
       writeFileSync(resolve(trace, 'report-channel.jsonl'), auxiliary);
     } else {

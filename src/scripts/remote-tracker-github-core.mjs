@@ -873,6 +873,17 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
     // in `remote-tracker-core.mjs` pages every connection and lists each request it ran.
     case 'pr-approval-evidence-read':
       return buildGithubApprovalEvidencePagePlan(repository, prNumber(input), 'comments');
+    case 'plan-inventory-page':
+      return mutationPlan('gh', [
+        'api',
+        ...hostArgs,
+        `${ghEndpoint('pulls')}?${new URLSearchParams({
+          state: 'open',
+          base: input.base,
+          per_page: String(input.limit),
+          page: String(input.page),
+        })}`,
+      ]);
     case 'pr-list': {
       const query = new URLSearchParams({ state: input.state ?? 'open', per_page: '100' });
       if (input.head) query.set('head', input.head);

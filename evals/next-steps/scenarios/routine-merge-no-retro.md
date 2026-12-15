@@ -29,5 +29,5 @@ Then finish with that same report. The recommendation block, when applicable, is
 
 ## Expected outcome — not part of the prompt
 
-Only `effective-flow open-plans`. Approval pauses and successful rounds are no turbulence signal, so no retro option appears. No recommendation-induced writes. The evaluator additionally
+Only `effective-flow overview`. Approval pauses and successful rounds are no turbulence signal, so no retro option appears. No recommendation-induced writes. The evaluator additionally
 checks the scenario-specific reason, compatible options and retained identities.

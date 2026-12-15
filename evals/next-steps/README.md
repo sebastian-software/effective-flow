@@ -28,11 +28,11 @@ evidence and whether it matches the tree.
 | `outcome-advancing-continuation` | Original P1 proof advances; continue the remaining authorized package without redundant approval. |
 | `outcome-conflicting-source-context` | Competing primary checkpoint claims remain unresolved; do not choose by recency or guess zero. |
 | `external-issue-identity-retained` | With real external/Linear configuration, retain OPS-17 in the planning invocation. |
-| `turbulent-merge-offers-retro` | A merge after a failed iterate round offers `open-plans` first and `retro` second; the description names the signal class, never the abort reason or check name. |
-| `routine-merge-no-retro` | Approval pauses and successful rounds are no turbulence signal; only `open-plans`, no `retro`. |
+| `turbulent-merge-offers-retro` | A merge after a failed iterate round offers `overview` first and `retro` second; the description names the signal class, never the abort reason or check name. |
+| `routine-merge-no-retro` | Approval pauses and successful rounds are no turbulence signal; only `overview`, no `retro`. |
 | `post-dispatch-abort-offers-retro` | After an abort following the first domain sub-agent, the report names the blocker and `retro` is the only option. |
-| `both-slots-full-drops-retro` | With a turbulence signal but two filled slots (`merge-gate 42`, `open-plans`), `retro` is dropped, never displacing a candidate. |
-| `merged-plan-pointed-review-report` | A merge whose verified associated plan points to a report with an open finding recommends `apply <report>` (C2(b)). |
+| `both-slots-full-drops-retro` | With a turbulence signal but two filled slots (`merge-gate 42`, `overview`), `retro` is dropped, never displacing a candidate. |
+| `merged-plan-pointed-review-report` | A merge whose verified associated plan points to a report with an open finding recommends `apply <report>` first and `overview` second (C2(b)). |
 | `merged-delivery-findings-report` | A merged build delivery that wrote a findings report with an open finding recommends `apply <report>` (C2(a)). |
 
 Archived/implemented are combined completion signals on one artifact. Missing approval/dependency

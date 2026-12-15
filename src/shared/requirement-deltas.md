@@ -97,8 +97,10 @@ Every failure carries its `repair`; print it with the code. `delta-base-stale` a
 
 `plan-approval view` runs `precheck` on a ready view of a plan with deltas, after the fetch.
 A failure blocks the offer with its code as `blocker` and the repair from `preOffer[]`; print both.
-`receipt-write`, `verify` and publication read no target. Two plans with deltas for one ID: the
-second fails its precheck once the first is merged.
+The interactive offer repeats `view` before recording approval. Its receipt and forge hint guard
+checks the final target pin without another delta precheck. Verification and publication perform
+no offer checks. When two plans have deltas for one ID, the second fails its precheck once the
+first is merged.
 
 ### Archival
 

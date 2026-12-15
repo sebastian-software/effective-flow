@@ -8,7 +8,7 @@ The evidence is an interactive receipt in trusted runtime state or an authentica
 plan pull request, and only the helper's `verify` decides it; the printed line, agent text and any
 user-visible approval wording are informational.
 
-All three operations, `view`, `receipt-write` and `verify`, take one JSON object on standard input:
+`view`, `offer-check`, `receipt-write` and `verify` take one JSON object on standard input:
 
 ```sh
 node <skill-root>/scripts/plan-approval.mjs verify <<< '{"cwd":"<checkout>","kind":"plan","artifactDir":"docs/plan","file":"docs/plan/2026-12-08-demo.md","runtimeRoot":"<RUNTIME_STATE_ROOT>","pullRequest":12}'
@@ -44,7 +44,8 @@ a nonzero exit or no output yields no commit, so step 5 is skipped with that rea
 The offer writes only the receipt, the pull request's head objects that `verify` and step 5
 fetch into the object store, and for a plan with requirement deltas the base branch's objects and
 its `refs/remotes/origin/<branch>` ref that `view` fetches (no tags, no `FETCH_HEAD`, no
-submodules); a calling tool's scope boundary admits exactly this state.
+submodules). The plan overlap inventory can also fetch objects without updating refs. A calling
+tool's scope boundary admits exactly this state.
 
 ### Offer
 
@@ -55,6 +56,11 @@ final `plan-lint` `openPoints` and no `Revision required` result. For a concept 
 `plan-review` and `concept-review` never offer it. A
 delegated or non-interactive run never asks, never writes a receipt and treats no answer as
 approval.
+
+```lazy-include
+plan-overlap-offer
+when: the top-level interactive plan intent approval offer begins
+```
 
 1. Run `view`. When `offer` is `blocked`, print its `blocker` and skip the confirmation:
    `approval-view-missing` asks for the leading view to be added, `approval-view-ambiguous` for
@@ -69,8 +75,8 @@ requirement-deltas
 when: `view` reports `requirementDeltas`, `deltaFailures` or a `preOffer[]` entry
 ```
 
-2. Ask once per view digest whether the person approves this view, naming the digest prefix; a
-   digest already asked in this run is not asked again.
+2. Ask whether the person approves this view, naming the digest prefix. For a concept ask once
+   per digest. For a plan use the plan offer checkpoint's display and reconfirmation rules.
 
 ```ask
 header: Approval
@@ -85,18 +91,19 @@ options:
 3. On `Approve`, run `receipt-write` with `runState: "interactive"`, `invocation: "top-level"` and
    `confirmedDigest` the full `digest` from step 1. Its refusals: `RECEIPT_WRITE_FORBIDDEN`
    (`reason: receipt-write-forbidden`) for any other caller, `APPROVAL_NOT_OFFERABLE` when the view
-   became blocked, and `DIGEST_MISMATCH` when the view changed since step 1: run `view` again and
-   treat the new digest as step 2 does. The receipt holds only kind, repository, artifact ID,
+   became blocked, and `DIGEST_MISMATCH` when the confirmed view changed. For a concept, run
+   `view` again and treat the new digest as step 2 does. For a plan, follow the checkpoint's
+   refusal handling. The receipt holds only kind, repository, artifact ID,
    digest, serialization version, time and source. The run-state guard is cooperative, stated by
-   the caller, and no security boundary. `receipt-write` runs no delta precheck: it relies on
-   step 1's offer precheck, and `requirement-deltas apply` checks every `Base:` again.
+   the caller, and no security boundary. For a plan the final view and checkpoint must pass
+   before receipt write. `requirement-deltas apply` checks every `Base:` again.
 4. Run `verify` (with `pullRequest` when a plan pull request exists) and print its `line`,
    `Intent approval: <state> (<source>, <digest prefix>)`, as the run's only approval line, never a
    plan field.
 5. When a plan pull request and its commit exist, fetch its head objects with
-   `git -C <RUNTIME_STATE_ROOT> fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules origin refs/pull/<number>/head`, then compare
+   `git -C <RUNTIME_STATE_ROOT> fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --refmap= origin refs/pull/<number>/head`, then compare
    `git -C <RUNTIME_STATE_ROOT> rev-parse --verify --quiet <commitOid>:<file>` with
-   `git -C <cwd> hash-object -- <file>`. Only when they are equal, print the literal line
+   `git -C <cwd> hash-object -- <file>`. With equality and a current plan offer checkpoint, print the literal line
    `approve-intent <digest> <commitOid>` for the person to post there themselves, with the full
    `digest` from `view`. A failed fetch or `rev-parse` reports that the commit is not available
    locally; a difference reports that the pull request is behind the local plan. Whole-file

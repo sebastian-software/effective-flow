@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -11,8 +12,9 @@ import {
   symlinkSync,
 } from 'node:fs';
 import { writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -1308,6 +1310,94 @@ test('receipt-write: only the digest the person confirmed is recorded', async (t
   const upper = await world.receiptWrite({ confirmedDigest: DIGEST.toUpperCase() });
   assert.equal(upper.error.code, 'INVALID_INPUT');
   assert.equal(existsSync(world.receiptFile), false);
+});
+
+// Even an edit outside the digest invalidates the ephemeral offer before a receipt is written.
+test('tracked offer rejects changed plan bytes without writing a receipt', async (t) => {
+  const world = createWorld(t);
+  const view = await world.run('view', { trackOffer: true });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  assert.ok(view.data.offerCheckpoint);
+  writeFileSync(world.planPath, planText(VIEW, { body: 'Changed implementation detail.' }));
+  const result = await world.receiptWrite({ offerCheckpoint: view.data.offerCheckpoint });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'OFFER_STALE');
+  assert.equal(existsSync(world.receiptFile), false);
+});
+
+test('tracked offer preserves ordinary approval when the plan remains unchanged', async (t) => {
+  const world = createWorld(t);
+  const view = await world.run('view', { trackOffer: true });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  const check = await world.run('offer-check', {
+    confirmedDigest: view.data.digest,
+    offerCheckpoint: view.data.offerCheckpoint,
+  });
+  assert.equal(check.ok, true, JSON.stringify(check.error));
+  const result = await world.receiptWrite({ offerCheckpoint: view.data.offerCheckpoint });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal((await world.verify()).state, 'approved');
+});
+
+test('a moved advisory target blocks both the approval hint and receipt at unchanged digest', async (t) => {
+  const world = createWorld(t);
+  const branch = 'main';
+  const configuredBase = `origin/${branch}`;
+  const ref = `refs/heads/${branch}`;
+  const advisoryTarget = { remote: 'origin', base: branch, oid: world.first };
+  const view = await world.run('view', { trackOffer: true, configuredBase });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  assert.equal(view.data.digest, DIGEST);
+  assert.deepEqual(view.data.offerCheckpoint.resolvedBase, { remote: 'origin', branch });
+  let advertisedHead = world.first;
+  const run = world.runner;
+  world.runner = (call) =>
+    call.executable === 'git' && call.args.includes('ls-remote')
+      ? ok(`${advertisedHead}\t${ref}\n`)
+      : run(call);
+  const offer = { configuredBase, offerCheckpoint: view.data.offerCheckpoint, advisoryTarget };
+  const checkHint = () => world.run('offer-check', { confirmedDigest: DIGEST, ...offer });
+  assert.equal((await checkHint()).data.current, true);
+  advertisedHead = 'f'.repeat(40);
+  for (const result of [await checkHint(), await world.receiptWrite(offer)]) {
+    assert.equal(result.error.code, 'OFFER_STALE');
+    assert.equal(result.error.details.reason, 'target-changed-or-unavailable');
+  }
+  assert.equal(existsSync(world.receiptFile), false);
+});
+
+test('a target moving during the temporary receipt write leaves no receipt', async (t) => {
+  const world = createWorld(t);
+  const configuredBase = 'origin/main';
+  const view = await world.run('view', { trackOffer: true, configuredBase });
+  assert.equal(view.ok, true, JSON.stringify(view.error));
+  const advisoryTarget = { remote: 'origin', base: 'main', oid: world.first };
+
+  let advertisedHead = world.first;
+  const run = world.runner;
+  world.runner = (call) =>
+    call.executable === 'git' && call.args.includes('ls-remote')
+      ? ok(`${advertisedHead}\trefs/heads/main\n`)
+      : run(call);
+
+  const handle = await open(world.planPath, 'r');
+  const prototype = Object.getPrototypeOf(handle);
+  await handle.close();
+  const writeFile = prototype.writeFile;
+  const temporaryWrite = t.mock.method(prototype, 'writeFile', async function (...args) {
+    const result = await writeFile.apply(this, args);
+    advertisedHead = 'f'.repeat(40);
+    return result;
+  });
+  const result = await world.receiptWrite({
+    configuredBase,
+    offerCheckpoint: view.data.offerCheckpoint,
+    advisoryTarget,
+  });
+  assert.equal(temporaryWrite.mock.callCount(), 1);
+  assert.equal(result.error?.code, 'OFFER_STALE');
+  assert.equal(result.error.details.reason, 'target-changed-or-unavailable');
+  assert.deepEqual(readdirSync(dirname(world.receiptFile)), []);
 });
 
 test('receipt-write then verify: a trusted local confirmation approves; the receipt holds only the allowed facts', async (t) => {
