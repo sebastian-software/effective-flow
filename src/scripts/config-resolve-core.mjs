@@ -160,13 +160,22 @@ export const STRUCTURE_VERSION_KEY = 'structure.version';
 export const MAX_STRUCTURE_VERSION = 999999;
 const STRUCTURE_VERSION_FORMAT = /^[1-9]\d{0,5}$/;
 const VISIBILITY_VALUES = Object.freeze(['hidden', 'standard']);
-// The plan-status label roles of `tracker.labels.<role>`: the default name and the older name this
-// role replaces. New writes use only the resolved name; every guard also reads the older one.
+// The label roles of `tracker.labels.<role>`: the default name and any older name a guard still
+// accepts. Writes use the resolved name.
 export const TRACKER_LABEL_ROLES = deepFreeze({
   needsPlanning: { fallback: 'needs-planning', legacy: 'effective-flow-needs-planning' },
   planned: { fallback: 'planned', legacy: null },
   approved: { fallback: 'approved', legacy: null },
   inProgress: { fallback: 'in-progress', legacy: 'effective-flow-issue-in-progress' },
+  ready: { fallback: 'ready', legacy: null },
+  wontfix: { fallback: 'wontfix', legacy: 'wontfix' },
+  findingFix: { fallback: 'bug', legacy: null },
+  findingBuild: { fallback: 'enhancement', legacy: null },
+  findingDocs: { fallback: 'documentation', legacy: null },
+  findingRefactor: { fallback: 'refactoring', legacy: null },
+  severityCritical: { fallback: 'critical', legacy: null },
+  severityImportant: { fallback: 'important', legacy: null },
+  severityNote: { fallback: 'note', legacy: null },
 });
 const TRACKER_LABELS_PREFIX = 'tracker.labels.';
 // GitHub's bound of a label name.
@@ -1292,10 +1301,9 @@ function roleLabelName(entry, legacy) {
   return /^(?:effective-flow|firmo|sf)-/i.test(name) && name !== legacy ? null : name;
 }
 
-// The resolved names of the four label roles, or null when any of them is unusable: two roles that
-// share a name would claim each other's label, so no caller writes or guards with part of a map. An
-// unset or `null` row takes the default. GitHub compares label names without case, so a duplicate
-// is judged without case too.
+// The resolved names of the label roles, or null when any of them is unusable. An unset or `null`
+// row takes the default. Effective names and accepted aliases of different roles must be distinct
+// without case so no caller writes a label that another role can claim.
 function resolveTrackerLabels(values, diagnostics) {
   const labels = {};
   let usable = !Object.hasOwn(values, 'tracker.labels');
@@ -1322,11 +1330,14 @@ function resolveTrackerLabels(values, diagnostics) {
     labels[role] = entry.state === 'set' ? roleLabelName(entry, legacy) : null;
     if (labels[role] === null) reject(key, 'label-name');
   }
-  const names = Object.entries(labels).filter(([, name]) => name !== null);
-  for (const [role, name] of names) {
-    const shared = names.some(
-      ([other, value]) => other !== role && value.toLowerCase() === name.toLowerCase(),
-    );
+  const namesByRole = Object.keys(labels).map((role) => [
+    role,
+    roleLabelNames(labels, role).map((name) => name.toLowerCase()),
+  ]);
+  for (const [role, name] of Object.entries(labels)) {
+    if (name === null) continue;
+    const folded = name.toLowerCase();
+    const shared = namesByRole.some(([other, names]) => other !== role && names.includes(folded));
     if (!shared) continue;
     usable = false;
     if (values[`${TRACKER_LABELS_PREFIX}${role}`]?.state === 'set') {
@@ -1338,7 +1349,11 @@ function resolveTrackerLabels(values, diagnostics) {
 
 // Every name a guard accepts for one role: the resolved one and the older one it replaced.
 export function roleLabelNames(labels, role) {
-  return [labels[role], TRACKER_LABEL_ROLES[role].legacy].filter((name) => name !== null);
+  const name = labels[role];
+  const { legacy } = TRACKER_LABEL_ROLES[role];
+  return [name, name?.toLowerCase() === legacy?.toLowerCase() ? null : legacy].filter(
+    (label) => typeof label === 'string',
+  );
 }
 
 // Whether a label list carries one of `names`: the whole name, never a part of it, without case,

@@ -36,11 +36,11 @@ Each direct issue carries the admission reason, evidence and digest, reachabilit
 root-cause signature, scope/containment rationale, why-now, and objective completion condition.
 Missing metadata never implies admission.
 
-When re-entry closes a legacy or stale finding below that threshold, Effective Flow writes one
-versioned admission receipt and adds `effective-flow-follow-up-closed`. Repeated runs reuse it only
-while the signature, evidence digest, reachability anchor, and gate version still match. This is
-not `wontfix` and not completed work. A native transition is used only when the tracker proves it
-means cancelled/not planned; otherwise the issue remains open but excluded from discovery.
+When an existing finding falls below that threshold, you confirm its exclusion and the exact
+reason. Effective Flow posts one versioned receipt and closes the issue as not planned where
+the tracker supports that outcome. On other targets the issue stays open and the receipt keeps it
+out of discovery while its gate, signature, evidence and reachability still match. Reopening an
+issue never replays the earlier close.
 
 Local Markdown reports use `language.workflow`. Issue bodies, epic prose, issue comments, remote
 review content, and review-thread replies use `language.forge`; existing German and English
@@ -75,35 +75,16 @@ operations behind the `merge-gate` tool need a higher `gh` floor of their own; s
 
 ### Labels
 
-In remote mode, Effective Flow assigns labels with the prefix `effective-flow-` and creates
-missing labels idempotently as needed – it reads the repository's existing labels first and
-creates only the ones that are genuinely missing:
+Effective Flow uses the names configured under [`tracker.labels`](./configuration.md#block-tracker).
+The defaults are `needs-planning` and `ready` for readiness; `planned`, `approved`, and
+`in-progress` for the displayed plan status; `bug`, `enhancement`, `documentation`, and
+`refactoring` for finding kinds; and `critical`, `important`, and `note` for severity. A person
+can select `wontfix` to send a finding to the ADR decision path.
 
-| Label                                                                                                   | Meaning                                                                                                                       |
-| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `effective-flow-review-finding`                                                                         | single finding issue                                                                                                          |
-| `effective-flow-review-epic`                                                                            | legacy epic/tracking issue (read and reconciliation only)                                                                     |
-| `effective-flow-follow-up-closed`                                                                       | admission gate closed the finding; exclude it from implementation discovery                                                   |
-| `effective-flow-fix` / `effective-flow-refactor` / `effective-flow-build` / `effective-flow-docs`       | target action of the finding (exactly one per finding issue)                                                                  |
-| `critical` / `important` / `note`                                                                       | severity (exactly one per finding issue; German `kritisch`/`wichtig`/`hinweis` still recognized)                              |
-| `wontfix`                                                                                               | deliberately not implemented (ADR instead of code)                                                                            |
-| `in-progress` (role `inProgress`)                                                                       | issue-backed implementation has started; removed after the close, and only where Effective Flow set it                        |
-| `effective-flow-issue-done`                                                                             | implemented by `/effective-flow apply` (issue-driven), PR created                                                             |
-| `needs-planning` (role `needsPlanning`)                                                                 | open questions block planning; clarify via `/effective-flow plan-issue`; `issue-buddy` skips the issue                        |
-| `effective-flow-goal-epic`                                                                              | goal epic maintained by `/effective-flow backlog-audit`                                                                       |
-| `effective-flow-goal-obsolete`                                                                          | contradicts the current architecture per `backlog-audit`; the issue stays open                                                |
-| `effective-flow-triage-reject` / `effective-flow-triage-implement` / `effective-flow-triage-needs-work` | triage verdict; `issue-buddy` skips reject and needs-work; `plan-issue`/`apply-issues` act on reject only after your override |
-
-The two role labels take their name from [`tracker.labels`](./configuration.md#block-tracker). Their
-earlier names `effective-flow-issue-in-progress` and `effective-flow-needs-planning` are no longer
-set, but every reader still recognizes them.
-
-Of the prefixed labels, only `effective-flow-…` is newly created or set; when reading, listing, and deduplicating, the
-predecessor prefix `firmo-` additionally still counts as equivalent (one generation of
-backward compatibility) – so a manual rename is not necessary. The even older prefix `sf-` is
-migrated to `effective-flow-` **once** on the first remote access and is not recognized on an
-ongoing basis afterward. Both compatibility rules are forge history and are never applied to an
-external target.
+The workflows read plans and their verified tracker records for selection, deduplication, and
+delivery status. They use readiness and `wontfix` as human input. Earlier machine labels may
+still be visible on historical issues. Shared labels are removed only when Effective Flow has
+recorded its own addition.
 
 **Label creation reads before it writes.** Creating a label is two commands, not one: Effective
 Flow lists the repository's labels and only then creates the ones that are missing. That read is
@@ -302,19 +283,12 @@ intact, so the run is resumable once the connection is fixed. See
 
 ### Labels, containers, and deduplication
 
-Effective Flow's classification strings stay canonical on an external target:
-`effective-flow-review-finding`,
-`effective-flow-review-epic`, the action labels, the severity labels, `wontfix`,
-`effective-flow-follow-up-closed`, `effective-flow-issue-done`,
-the configured role names, `effective-flow-goal-epic` and `effective-flow-goal-obsolete` keep exactly the spellings listed
-under [Labels](#labels). A run stores them in whichever classification primitive your tool offers –
-labels, tags, workflow states, or a custom field – and reports which one it used. If the connection
-exposes no such primitive, the run aborts rather than creating findings without severity and action
-or losing the lifecycle states.
+The configured names under [Labels](#labels) use the external connection's classification
+primitive. Effective Flow reports which primitive it used. Finding publication requires an identity,
+issue body and comments that the connection can verify. The delivery is recorded by its pull
+request receipt.
 
-These classifications are separate from the tracker's native workflow state.
-`effective-flow-issue-done` means that implementation is secured in a pull request; it does not
-mean that the issue is closed. Before issue-backed implementation begins, Effective Flow lists the
+Before issue-backed implementation begins, Effective Flow lists the
 writable native states fresh in the workspace, team, or project selected by
 `tracker.externalToolHint`. A configured `tracker.externalStartedState` must resolve by stable ID
 or exact accepted token to one writable, non-terminal state normalized as started. A display-name
@@ -1189,14 +1163,15 @@ skipped, whatever the ledger says.
 
 [`/effective-flow backlog-audit`](./tools-understand.md#effective-flow-backlog-audit) reads the open
 issues of the resolved target and writes only through one confirmed write set: labels, one goal epic,
-split comments and obsolete comments. It closes, deletes and unlabels nothing. Without a proven write
-permission, or in local, unset and hidden mode, it audits plans only.
+split comments and individually confirmed obsolete closures. A confirmed obsolete verdict posts
+its reason and closes the issue as not planned on the forge. Without proven write permission, or
+in local, unset and hidden mode, the workflow audits plans only.
 
-| Artifact       | Marker or label                                                                                                                                  | Written when                                               |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| Goal epic      | label `effective-flow-goal-epic`; managed section `<!-- effective-flow-backlog-audit goal=<slug> -->` … `<!-- /effective-flow-backlog-audit -->` | you confirm it at the write gate                           |
-| Split hand-off | first comment line `<!-- effective-flow-backlog-audit-split date=<date> body=<hash> -->`                                                         | you confirm it at the write gate, for an `oversized` issue |
-| Obsolete mark  | label `effective-flow-goal-obsolete` and first comment line `<!-- effective-flow-backlog-audit-obsolete -->`                                     | you confirm that one issue                                 |
+| Artifact         | Tracker record                                                                                                 | Confirmation                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Goal epic        | Managed section `<!-- effective-flow-backlog-audit goal=<slug> -->` … `<!-- /effective-flow-backlog-audit -->` | Select the epic at the write gate            |
+| Split hand-off   | Comment beginning with `<!-- effective-flow-backlog-audit-split date=<date> body=<hash> -->`                   | Select the oversized issue at the write gate |
+| Obsolete closure | Comment beginning with `<!-- effective-flow-backlog-audit-obsolete -->` and a not-planned close                | Confirm the individual issue                 |
 
 A rerun replaces only the managed section of the epic and keeps the rest of its body. The tool skips a
 write whose target changed since the gate, and an external tool without a needed capability shows the
@@ -1204,15 +1179,15 @@ entry as unavailable instead of emulating it.
 
 The markers change how the issue-driven tools treat these issues:
 
-- **`/effective-flow issue-buddy`** skips goal epics and obsolete marks as `lifecycle-label`, and an
-  issue with a split comment as `plan-issue-comment`.
+- **`/effective-flow issue-buddy`** skips recognized goal epics as `lifecycle-label` and an issue
+  with a current pending split comment as `plan-issue-comment`.
 - **`/effective-flow plan-issue`** and **`/effective-flow apply`** (issue mode) share one rule for
   when a split comment counts and when it is still pending, the
   [backlog-audit split rule](https://github.com/sebastian-software/effective-flow/blob/develop/src/shared/backlog-audit-split.md):
   `plan-issue` builds its children from a pending split, and `apply` hands an issue with a pending
   split to `plan-issue`, so `apply <epic>` never implements a pending split whole.
-- **`effective-flow-goal-obsolete`** issues are clarified by `plan-issue` and implemented by `apply`
-  only after your explicit override in that run.
+- For a reopened issue with a verified obsolete reason, `plan-issue` and `apply` ask for an override
+  before continuing the issue workflow.
 
 ## Mirrored plan status
 
@@ -1330,8 +1305,8 @@ An expanded child passes the same plan gate as every other issue: it needs its o
 workflow decides between `build`, `fix`, `refactor`, and `docs`.
 
 After the plan gate and your start confirmation, but immediately before the first implementation delegation, an
-implementable issue advances at least to started. A forge issue receives the idempotent
-`in-progress` fallback label; an external issue moves to the freshly validated
+implementable issue advances at least to started. The plan status projects the mapped
+`inProgress` display label; an external issue moves to the freshly validated
 native state selected by `tracker.externalStartedState`. Terminal, skipped, `wontfix`, and
 container-only items are not moved. For an issue with a linked plan, a failed write or an external
 started state that cannot be resolved is only reported, because the plan file carries the status. For a

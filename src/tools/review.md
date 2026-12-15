@@ -452,7 +452,7 @@ when: an explicit `review <PR>` reaches Phase 2, or Phases 3 and 4 handle a 2d f
 ### Phase 1: Scope
 
 1. Read the arguments.
-2. Load the Effective Flow configuration, migrate it if necessary, and determine the review profile, DD source profile, and validation mode. Additionally resolve the tracker **target** according to "Issue-tracker integration (remote mode)" — not only the mode (config `tracker.mode`, argument/per-run signal, and possibly a first-call query). For the forge target: detect the host and CLI and check CLI availability and authentication in advance; if the CLI is missing, abort clearly (no silent fallback to `local`). For `external`: `tracker.externalTool` must be set, and exactly one connection is established and checked in advance against the capabilities direct publication needs — create an issue, list or search issues by classification and description content for the `Signature` dedup, and add a classification value. New reviews need no container capability. Each of the four fail-closed classes aborts before the first write, and neither missing connection nor missing capability falls back to the forge or to `local`. Name the resolved target — for `external` with tool identifier and connection — in the status output and in the Phase-4 summary. **Hidden mode** (`visibility: hidden`, the main checkout's local configuration, config locator step 0) pins the target to `local`: if an argument or per-run signal nevertheless requests the forge or an external tool, stop before any probe, tracker access, or write with one message that hidden mode is active and allows only the local report.
+2. Load the Effective Flow configuration, migrate it if necessary, and determine the review profile, DD source profile, and validation mode. Additionally resolve the tracker **target** according to "Issue-tracker integration (remote mode)" — not only the mode (config `tracker.mode`, argument/per-run signal, and possibly a first-call query). For the forge target: detect the host and CLI and check CLI availability and authentication in advance; if the CLI is missing, abort clearly (no silent fallback to `local`). For `external`: `tracker.externalTool` must be set, and exactly one connection is established and checked in advance against the capabilities direct publication needs — create an issue, list issues without classification filters, verify the authenticated identity and author of each artifact, and read and publish the issue-bound finding comment. New reviews need no container capability. Each of the four fail-closed classes aborts before the first write, and neither missing connection nor missing capability falls back to the forge or to `local`. Name the resolved target — for `external` with tool identifier and connection — in the status output and in the Phase-4 summary. **Hidden mode** (`visibility: hidden`, the main checkout's local configuration, config locator step 0) pins the target to `local`: if an argument or per-run signal nevertheless requests the forge or an external tool, stop before any probe, tracker access, or write with one message that hidden mode is active and allows only the local report.
 3. Resolve the concrete output language once before any Phase-2 delegation: resolve
    `language.workflow` for local review artifacts and `language.forge` for published tracker
    artifacts, then set `<review-output-language>` from the resolved target. Record the concrete
@@ -726,26 +726,25 @@ format below. Never inspect or create a report below a linked execution worktree
 
 #### Publishing target (forge or external tool)
 
-Use the formats, labels, and operations from "Issue-tracker forge mechanics". The steps below are written for the forge target and apply to an external target with the resolved connection taking the place of the helper, every mutation following the write discipline and classification mapping of the loaded "Tracker target" contract — and with one exception: the legacy-compatibility mechanics (`firmo-` label unions, the legacy `Signatur` field, the one-time `sf-` migration) are forge history and are neither queried nor written on an external target. New publication does not use a container mechanism. A local report is written only for the `local-only` findings of the security classification.
+Use "Finding records" in the remote helper reference. For an external target, use the resolved
+connection's verified identity, reads, and writes under "Tracker target". Keep the local security
+report in `language.workflow` and publish in the Phase-1 `language.forge`.
 
-Reuse the Phase-1 `language.forge` value for finding issues and tracker comments. It may differ from `language.workflow`; labels, IDs, action values, signatures, and helper fields stay stable. The local security report keeps `language.workflow`, so one run may legitimately write in both languages — each artifact stays complete in its own language.
-
-1. **Ensure labels:** Create the required labels idempotently (`effective-flow-review-finding`, the
-   action and severity labels, and `effective-flow-follow-up-closed`). Keep
-   `effective-flow-review-epic` and `wontfix` readable for legacy lifecycle paths but do not require
-   or create an epic for a new review run. On an external target, ensure the canonical finding
-   classifications in the connection's classification primitive; if it exposes none, abort rather
-   than creating findings without severity and action.
-2. **Dedup first:** On the forge target, use the helper's compatibility label queries and finding-dedup operation for existing finding issues in every state. It unions current and `firmo-` label results by issue number, reads both canonical `Signature` and legacy `Signatur`, normalizes either form, and removes exact duplicates from the creation list. On an external target, search existing findings by the canonical classification value and by `Signature` content through the resolved connection; do not query legacy `firmo-`/`Signatur` forms there, since no run has ever written them to that tool. In case of an uncertain semantic match outside that exact identity (e.g. only a shifted line number), treat it as a new finding and note the possible relationship in the issue body. Remote dedup applies to `publishable` findings; a `local-only` finding was never published and therefore cannot match a remote issue.
+1. Resolve `data.trackerLabels` for the display label roles. Ensure only the labels needed for
+   confirmed publication, after the disclosure gate in step 5. On an external target use the
+   connection's classification primitive when available.
+2. Deduplicate publishable findings against the verified finding records in every state. Stop
+   publication on an incomplete scan or unresolved owned record. A possible semantic match
+   outside the exact helper keys can be noted in the new finding.
 3. **Dedup withheld findings:** Run the local dedup of the loaded "Security disclosure gate" for the `local-only` findings, which remote dedup cannot see. This must finish before the reservation, so a finding already recorded in an earlier report consumes no new ID.
 4. **Reserve IDs:** Reserve one `R-XXXXXXX` range through `memory reserve` (“Reserve finding IDs before publication”) for the ordered list of all remaining admitted findings of **both** disclosure classes.
 5. **Run the security disclosure gate:** the local security report and then the publication offer follow the loaded "Security disclosure gate" — in that order and before any tracker mutation. Use local mode's path-only allocation, directory guards, and collision mechanics (no `review write-report` call: step 4 already reserved the IDs), and never inspect or create a report below a linked execution worktree.
-6. **Create direct finding issues:** Build each canonical payload through the helper and publish one
-   issue per reserved admitted root cause. Publish the `publishable` findings, plus the withheld
-   findings only when the disclosure gate returned an explicit publication confirmation. Canonical
-   writes always use `Signature`, the stable admission fields, and an empty/omitted legacy `Epic`
-   field. An issue-creation failure does not roll memory back; report any created subset and leave
-   unused reserved IDs as permanent gaps.
+6. **Create direct finding issues:** Use `finding-build` and publish one issue per reserved admitted
+   root cause. Publish the `publishable` findings plus the withheld
+   findings only when the disclosure gate returned an explicit publication confirmation. Leave `Epic`
+   empty. Publish and verify the issue-bound record as specified in "Finding records". On a partial
+   failure, report the existing issue and unresolved record, preserve the reserved range and stop
+   creating new issues. Resume a known issue by verifying its exact payload and comments first.
 7. **No new container:** Do not create an epic, checklist container, or parent/sub-issue relation.
    Design-decision skips and closed observations stay in the authorized report/chat boundary and
    create no tracker artifact. Existing epics remain readable only for backward compatibility.

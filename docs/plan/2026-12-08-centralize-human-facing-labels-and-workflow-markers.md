@@ -13,10 +13,15 @@ Use repository-mapped labels for people and trusted records for workflow state. 
 
 **Primary source:** Effective Flow 2.0 concept, work package 5.
 **Original outcome:** Use repository-mapped labels for people and trusted records for workflow state.
-**Last evaluated attempt:** None.
+**Last evaluated attempt:** Local implementation on integration base `e03dfb68`. The available
+fixture checks cover payload provenance, label ownership, confirmed closes and reopen recovery.
+The full run reported four failures in the operation reference. The corrected reference and its
+13 contract tests passed on a focused rerun.
 **No-progress count:** 0
-**Cumulative approach:** Planning baseline only. Prerequisite packages: [4](2026-12-08-move-issue-planning-to-files-and-mirror-published-status.md)
-**Continuation decision:** None.
+**Cumulative approach:** Reused the package 4 status projection and PR receipts. Added
+repository label mappings, verified finding records and guarded closure attempts.
+**Continuation decision:** Validate the published candidate in CI and run live acceptance against
+its PR head before merge. Package 11 repeats the fixed tracker-read samples.
 
 ## Architecture decisions
 
@@ -58,6 +63,22 @@ Use repository-mapped labels for people and trusted records for workflow state. 
 - Run the applicable source checks and affected behavioral eval evidence checks through the repository's T3 project runtime. For distribution sources follow CI order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. Record manual pilot evidence where this package requires it.
 - Before this package's PR merges, run its main workflow path end to end with a build of the PR head on real artifacts, following `docs/developer-guide/t3-acceptance-runs.md` where T3 Code is involved, and record the result on the PR. Paths that write to a forge use a test repository. Only a criterion that needs the merged state stays open, marked post-merge with its verifier.
 - Where the output of one helper is the input of another, test the pair with the first helper's real output, including its most common case, not only with a hand-written fixture.
+
+### Pilot tracker read baseline
+
+For each pilot, take the first three open issues from one ordered issue listing. Read the
+comments once per selected issue and list open plan pull requests once. Count each provider
+request, including any needed author permission reads. Retain the fixed candidate references
+with the private run evidence so package 11 can compare the same sample.
+
+| Pilot          | Issue list | Comment lists | Author reads | Open PR list | Total |
+| -------------- | ---------: | ------------: | -----------: | -----------: | ----: |
+| Effective Flow |          1 |             3 |            0 |            1 |     5 |
+| Private pilot  |          1 |             3 |            0 |            1 |     5 |
+
+Neither sample contained an eligible marker requiring an author lookup. The baseline uses
+read-only forge requests. The end-to-end acceptance run and the package 11 comparison are
+pending.
 
 ## Assumptions and open points
 

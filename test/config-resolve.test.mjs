@@ -4190,13 +4190,22 @@ test('owned key: validation.capacityWaitBudgetMinutes in the transitional JSON c
 });
 
 // ---------------------------------------------------------------------------------------------
-// Plan-status label roles
+// Tracker label roles
 
 const DEFAULT_LABELS = {
   needsPlanning: 'needs-planning',
   planned: 'planned',
   approved: 'approved',
   inProgress: 'in-progress',
+  ready: 'ready',
+  wontfix: 'wontfix',
+  findingFix: 'bug',
+  findingBuild: 'enhancement',
+  findingDocs: 'documentation',
+  findingRefactor: 'refactoring',
+  severityCritical: 'critical',
+  severityImportant: 'important',
+  severityNote: 'note',
 };
 
 async function labelsOf(t, rows) {
@@ -4205,7 +4214,7 @@ async function labelsOf(t, rows) {
   return resolved({ cwd: root, tool: 'issue-buddy' });
 }
 
-// Invariant: without rows, and for an unset or `null` row, the four roles take their defaults; a row
+// Invariant: without rows, and for an unset or `null` row, roles take their defaults; a row
 // maps exactly its own role.
 test('tracker.labels resolves each role to its default or its mapped name', async (t) => {
   assert.deepEqual((await labelsOf(t, {})).trackerLabels, DEFAULT_LABELS);
@@ -4213,11 +4222,28 @@ test('tracker.labels resolves each role to its default or its mapped name', asyn
     'tracker.labels.planned': 'Plan: ready',
     'tracker.labels.approved': 'null',
     'tracker.labels.inProgress': 'effective-flow-issue-in-progress',
+    'tracker.labels.ready': 'Ready to plan',
+    'tracker.labels.wontfix': 'Declined',
+    'tracker.labels.findingFix': 'Defect',
+    'tracker.labels.findingBuild': 'Feature',
+    'tracker.labels.findingDocs': 'Docs',
+    'tracker.labels.findingRefactor': 'Code health',
+    'tracker.labels.severityCritical': 'Kritisch',
+    'tracker.labels.severityImportant': 'High priority',
+    'tracker.labels.severityNote': 'null',
   });
   assert.deepEqual(mapped.trackerLabels, {
     ...DEFAULT_LABELS,
     planned: 'Plan: ready',
     inProgress: 'effective-flow-issue-in-progress',
+    ready: 'Ready to plan',
+    wontfix: 'Declined',
+    findingFix: 'Defect',
+    findingBuild: 'Feature',
+    findingDocs: 'Docs',
+    findingRefactor: 'Code health',
+    severityCritical: 'Kritisch',
+    severityImportant: 'High priority',
   });
   assert.deepEqual(mapped.diagnostics, []);
 });
@@ -4240,6 +4266,7 @@ test('an invalid, duplicate or unknown label role yields no map and names the ro
       'tracker.labels.planned',
       'duplicate-label',
     ],
+    [{ 'tracker.labels.ready': 'BUG' }, 'tracker.labels.ready', 'duplicate-label'],
     [{ 'tracker.labels.done': 'done' }, 'tracker.labels.done', 'not-a-role'],
   ];
   for (const [rows, key, reason] of cases) {
@@ -4251,6 +4278,29 @@ test('an invalid, duplicate or unknown label role yields no map and names the ro
     );
     assert.equal(data.values[key].state, 'invalid');
   }
+});
+
+// Invariant: the existing human wontfix input still matches after remapping, so another role
+// cannot claim it. An overridden default without a legacy guard can be reused.
+test('tracker.labels reserves only effective names and accepted legacy spellings', async (t) => {
+  const rows = { 'tracker.labels.wontfix': 'Declined', 'tracker.labels.ready': 'Ready to plan' };
+  const key = 'tracker.labels.findingFix';
+  const conflict = await labelsOf(t, { ...rows, [key]: 'WonTFix' });
+  assert.equal(conflict.trackerLabels, null);
+  assert.equal(conflict.values[key].state, 'invalid');
+  assert.equal(conflict.values['tracker.labels.wontfix'].state, 'set');
+  assert.deepEqual(
+    conflict.diagnostics.filter((entry) => entry.reason === 'duplicate-label'),
+    [{ code: 'invalid-value', key, raw: 'WonTFix', reason: 'duplicate-label' }],
+  );
+
+  const mapped = await labelsOf(t, { ...rows, [key]: 'ready' });
+  assert.equal(mapped.trackerLabels.findingFix, 'ready');
+  const wontfixNames = roleLabelNames(mapped.trackerLabels, 'wontfix');
+  assert.deepEqual(wontfixNames, ['Declined', 'wontfix']);
+  assert.deepEqual(roleLabelNames(DEFAULT_LABELS, 'wontfix'), ['wontfix']);
+  assert.equal(carriesLabel(['WONTFIX'], wontfixNames), true);
+  assert.equal(carriesLabel(['not-wontfix'], wontfixNames), false);
 });
 
 // Invariant: a guard matches the resolved and the older name as whole names, so the generic default

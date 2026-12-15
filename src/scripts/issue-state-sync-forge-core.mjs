@@ -741,13 +741,14 @@ async function syncEntry(operation, session, entry) {
   const shown = {
     reference: entry.reference,
     plans: projection.plans.map(
-      ({ path: file, base, state, approval, planPullRequest, delivery }) => ({
+      ({ path: file, base, state, approval, planPullRequest, delivery, started }) => ({
         path: file,
         base,
         state,
         approval,
         planPullRequest,
         delivery,
+        started,
       }),
     ),
     close: projection.closing.close?.number ?? null,

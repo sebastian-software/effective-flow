@@ -626,9 +626,9 @@ test('a delivery closed unmerged ends the run, and a new start begins one', () =
   assert.ok(again.includes('issue-label-add in-progress'), again.join());
 });
 
-// Invariant: a person who takes the owned `in-progress` label off ends the mirrored run; a label
-// that was never written is still added by the retry.
-test('a vanished in-progress label is a reset, one that was never written is not', () => {
+// Invariant: a missing display label cannot cancel a recorded start, whether the label was
+// removed manually or its initial write failed.
+test('a missing in-progress label is reconciled from the started record', () => {
   const published = settled(facts({ plans: [onTarget()] }));
   const running = settled({ ...published, event: start });
   assert.ok(running.issue.labels.includes('in-progress'));
@@ -637,14 +637,11 @@ test('a vanished in-progress label is a reset, one that was never written is not
     event: null,
     issue: { closed: false, labels: ['bug', 'planned'] },
   };
-  assert.deepEqual(log(projectIssueState(removed)), ['issue-comment-update']);
+  assert.ok(log(projectIssueState(removed)).includes('issue-label-add in-progress'));
   const after = settled(removed);
-  assert.equal(recordOf(after).plans[0].started, false);
-  assert.equal(recordOf(after).owned.inProgress, undefined);
+  assert.equal(recordOf(after).plans[0].started, true);
+  assert.equal(recordOf(after).owned.inProgress, 'in-progress');
   assert.deepEqual(log(projectIssueState(after)), []);
-  assert.ok(
-    log(projectIssueState({ ...after, event: start })).includes('issue-label-add in-progress'),
-  );
 
   const failure = { operation: 'issue-label-add', target: 'in-progress', code: 'COMMAND_FAILED' };
   const body = renderStatusComment(projectIssueState({ ...published, event: start }), {

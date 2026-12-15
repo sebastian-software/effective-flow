@@ -179,15 +179,11 @@ product-specific adapter and aborts instead of guessing a target. Details in
 
 ## Triage
 
-Two different things carry this name. The tool
-[`/effective-flow triage`](./tools-understand.md#effective-flow-triage) decides on single issues and
-gives each one verdict, `reject`, `implement` or `needs-work`, recorded on the tracker as one of the
-labels `effective-flow-triage-reject`, `-implement` or `-needs-work`. `effective-flow-triage-reject`
-is the project's final decision on the issue itself, while `effective-flow-goal-obsolete` from
-`backlog-audit` only marks it as contradicting the architecture relative to one goal; both can
-coexist. **High-risk triage** in `iterate` and `review` is unrelated: it classifies review items
-and finding candidates by scope and risk before they are admitted or handled, and decides nothing
-about an issue.
+[`/effective-flow triage`](./tools-understand.md#effective-flow-triage) gives a tracker issue one
+verdict. A confirmed `reject` records the reason and closes the issue as not planned.
+`implement` and `needs-work` can set the configured readiness labels. `backlog-audit` can
+separately close an issue as obsolete relative to the audit goal after confirmation.
+**High-risk triage** in `iterate` and `review` classifies review items by scope and risk.
 
 ## Worktree
 

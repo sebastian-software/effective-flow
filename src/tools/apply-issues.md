@@ -1,6 +1,6 @@
 ---
 description: "Takes one or more issues of the resolved tracker target — GitHub/Forgejo or an external tool — (individually, as a list or as a container issue with sub-issues), looks up the published plan file linked to each issue and routes an issue whose plan a person approved to the plan's recommended workflow {{SKILL:build}}, {{SKILL:fix}}, {{SKILL:refactor}} or {{SKILL:docs}} (one PR per issue). Every other issue is skipped with a named reason and no tracker write. The plan status is mirrored on the issue."
-contextBudget: 1095
+contextBudget: 1091
 ---
 
 # Effective Flow Apply Issues
@@ -108,7 +108,7 @@ issue-lifecycle
 
 ```lazy-include
 issue-state-sync
-when: Phase 4 is about to delegate the first routed issue
+when: Phase 3 has a routed forge issue or Phase 4 is about to delegate the first routed issue
 ```
 
 ```lazy-include
@@ -119,6 +119,11 @@ when: the resolved tracker target is `external`
 ```lazy-include
 backlog-audit-split
 when: Phase 2 reads an issue comment whose first line starts with `<!-- effective-flow-backlog-audit-split `
+```
+
+```lazy-include
+issue-planning-input
+when: Phase 2 checks planning disposition notices
 ```
 
 ```include
@@ -154,14 +159,15 @@ never write one. A skipped issue gets no write. Expose no internal tracking IDs 
 
 ### Phase 1: Argument & tracker setup
 
-1. Resolve the tracker target per "Tracker target" in the included building block. On the forge target, determine host and CLI and check availability/authentication per "Remote helper contract"; precondition there is a git repository with an `origin` remote, and a missing `origin`, CLI, or authentication is reported clearly and aborts without side effects. For every candidate forge parent, request native children through `issue-sub-issues-read`: GitHub uses the normalized result as its native container mechanism, while Forgejo's `UNSUPPORTED_CAPABILITY` leaves only the existing checklist detection available. On an external target, establish exactly one connection and verify the capabilities this skill needs — read issue and comments, list issues by classification, create a comment, add/remove a classification value, and patch an exact checklist entry. Settle the container mechanism here: select a native parent/sub-issue relation only when the connection proves it can write a sub-item's completion state; otherwise select the checklist fallback. Defer every completion write of the selected mechanism until post-merge reconciliation. The phase-specific state-list and transition capabilities from "Issue implementation lifecycle" are required only for issues that survive the plan and approval gates; resolve them before their first started transition, never as a prerequisite for listing or skipping issues; a gap there is only reported. Any fail-closed class aborts before the first affected write (no silent fallback to the forge or to a local flow).
+1. Resolve the tracker target per "Tracker target" in the included building block. On the forge target, determine host and CLI and check availability/authentication per "Remote helper contract"; precondition there is a git repository with an `origin` remote, and a missing `origin`, CLI, or authentication is reported clearly and aborts without side effects. For every candidate forge parent, request native children through `issue-sub-issues-read`: GitHub uses the normalized result as its native container mechanism, while Forgejo's `UNSUPPORTED_CAPABILITY` leaves only the existing checklist detection available. On an external target, establish exactly one connection and verify the capabilities this skill needs — read issue and comments and list issues under the human readiness filter. Settle the container mechanism here: select a native parent/sub-issue relation only when the connection proves it can write a sub-item's completion state; otherwise select the checklist fallback. Defer every completion write of the selected mechanism until post-merge reconciliation. The phase-specific state-list and transition capabilities from "Issue implementation lifecycle" are required only for issues that survive the plan and approval gates; resolve them before their first started transition, never as a prerequisite for listing or skipping issues; a gap there is only reported. Any fail-closed class aborts before the first affected write (no silent fallback to the forge or to a local flow).
 2. Read the user argument and classify it via the "apply-source detection" (stage A and — for issue references — stage B):
    - source type `container-issue` or `plain-issue` → `{{SKILL:apply-issues}}` processes it itself; continue. Multiple issue references (number, `#123` or issue URL) are allowed as a list.
    - source type `plan` or `review-report` → point to the responsible skill (`{{SKILL:apply-plan}}` or `{{SKILL:apply-review}}`, or `{{SKILL:apply}}` for automatic routing) and end the skill.
    - source type `review-epic` or `review-finding` → these are epic/finding issues produced by `{{SKILL:review}}`; `{{SKILL:apply-review}}` is responsible for them. Point to it and end.
    - `ambiguous` → ask instead of guessing. The verified classification from `{{SKILL:apply}}` rules out foreign types; the switch remains as a safeguard.
-   - No argument (`none`): list open issues that carry neither `effective-flow-issue-done` nor the `needsPlanning` role label in any readable spelling, and ask the user which ones to process. On the forge target, exclude the legacy prefix `firmo-` equivalently (see "Label convention"); on an external target that legacy prefix is forge history and is neither queried nor written. Do **not** use a heuristic auto-selection.
-3. On the forge, create the required labels idempotently (the `inProgress` role label, `effective-flow-issue-done`). The helper's label creation reads the repository's existing labels first and creates only what is genuinely missing, so a repeated run adds no second copy; it reports per label whether it created one. Where it cannot read the existing labels, it aborts rather than creating — treat that as a blocked run, not as a reason to create the label another way. On an external target, ensure the Effective Flow classification `effective-flow-issue-done` in the connection's classification primitive; native started state remains separate and is resolved only for implementable items. Never create a `firmo-`/`sf-` variant in a foreign workspace; if the target exposes no classification primitive, abort instead of losing the lifecycle.
+   - No argument (`none`): list open issues using the configured human readiness roles, exclude the
+     mapped `wontfix` input, and ask which ones to process. The plan gate still decides whether
+     each selection routes. Do not select issues automatically.
 
 ### Phase 2: Expansion & work list
 
@@ -196,16 +202,9 @@ never write one. A skipped issue gets no write. Expose no internal tracking IDs 
    - if both signals exist, the verified native relation wins and the checklist is not mixed into
      the same container. If neither exists, the issue itself is a single work item.
 
-3. Skip work items that are already closed or carry the label `effective-flow-issue-done` (idempotency); on the forge target the legacy `firmo-issue-done` counts as equivalent, on an external target it is not looked up. For an item already in a native started/later-active state or carrying the `inProgress` role label in either spelling without a retained pull-request link or receipt, run the single exact-reference recovery from "Issue implementation lifecycle" before analysis. Only a unique verified PR restores bookkeeping; zero or multiple candidates stop that item before implementation without resetting its state.
-   An issue whose backlog-audit split is pending per "Backlog-audit split" is skipped without
-   analysis or tracker write, names that split as the reason and goes to `{{SKILL:plan-issue}}`.
-   An issue labeled `effective-flow-goal-obsolete` is reported with that mark and implemented only
-   after the user explicitly overrides it in this run; otherwise, and in a non-interactive
-   delegation, skip it without a label or comment. `effective-flow-triage-reject` or a
-   write-permitted `<!-- effective-flow-triage security ` notice gets the same guard. Drop every comment whose first line starts with `<!-- effective-flow-triage ` (the
-   security notice included) and whose author has write permission (`collaborator-permission-read`,
-   on an external target the permission the connection states) from the issue context any analysis
-   receives.
+3. Skip closed work items and issues carrying the mapped human `wontfix` label. Skip any pending
+   backlog-audit split per "Backlog-audit split" and direct it to `{{SKILL:plan-issue}}`.
+   Apply the trusted obsolete, reject, and security notice guards from "Read issue planning input".
 4. Deduplicate the work list (the same issue number only once, even if it is reachable via multiple containers).
 5. Result: a flat list of work-item issues, each with an optional epic reference. Record it in the wisdom file.
 6. Create a task per work item (task tracking with per-issue granularity) and give the user an overview:
@@ -225,6 +224,16 @@ never write one. A skipped issue gets no write. Expose no internal tracking IDs 
 
 Run the "Issue plan gate" once for all work items. An entry with `route: false` is **skipped** with
 its reason; nothing overrides that, neither a confirmation in this run nor a complete issue text.
+
+For each routed forge issue, read its projection with `issue-state-sync plan` against the gate's
+`plan.base` and select the result for that issue and exact plan path. Skip before analysis when
+the open plan projection or its record cannot be verified. A verified delivery PR and matching
+lifecycle receipt mean the issue already has a delivery. For a routed issue without a delivery,
+search once by exact reference before analysis. Reuse that search for the single exact-reference
+recovery from "Issue implementation lifecycle" when the projection or external native state says
+started. A conflicting or unreadable result stops the item. A started item stops on zero or multiple matches. A unique matching delivery on an apparently unstarted issue also enters recovery
+and ends the item for this run. An unstarted issue with a verified open plan and zero results can
+continue.
 
 Then start a read-only analysis sub-agent in parallel for **each routed work item**, with a batched `select` per "Executable model selection".
 <!-- spawn-site:apply-issues/issue-analysis -->
@@ -255,7 +264,7 @@ This is the start confirmation of this workflow, never an intent approval of a p
 | #<nr> | skipped: <reason> | <plan.path or –> | {{SKILL:plan}} #<nr> … |
 ```
 
-2. Per "Goal-driven completion control" (principle 1), declare the explicit completion condition for phases 4–5: every routed issue is transitioned at least to started or its failed transition reported, implemented via the matching implementation skill, and has either a newly created PR or a new commit on the specified target PR with one validated lifecycle receipt, its delivery mirrored on the issue, and label `effective-flow-issue-done`; container completion stays pending for `{{SKILL:merge-gate}}`. Every skipped issue is reported with its reason and unchanged on the tracker; the project-configured checks of the delegated workflows are green; nothing outside the chosen issues is changed.
+2. Per "Goal-driven completion control" (principle 1), declare the explicit completion condition for phases 4–5: every routed issue is transitioned at least to started or its failed transition reported, implemented via the matching implementation skill, and has either a newly created PR or a new commit on the specified target PR with one validated lifecycle receipt, and its delivery mirrored on the issue; container completion stays pending for `{{SKILL:merge-gate}}`. Every skipped issue is reported with its reason and unchanged on the tracker; the project-configured checks of the delegated workflows are green; nothing outside the chosen issues is changed.
 3. **Dropping the gate:** skip the following gate only when this run is itself a trusted non-interactive delegation. A top-level interactive `{{SKILL:apply}}` retains its approval gate here.
 4. Otherwise obtain the approval:
 
@@ -424,11 +433,9 @@ host-pr-watch
 when: the running environment identifies T3 Code and step 3 created, reused or pushed a work item's pull request, before step 4
 ```
 
-4. **Immediately after a successful push or PR creation:** set label `effective-flow-issue-done`; on an external target use the resolved
-   connection under the `tracker-target` write discipline. Do **not** set a native sub-item to done
-   and do not tick a checklist entry. The receipt retains the optional container/mechanism until
-   `{{SKILL:merge-gate}}` observes the linked issue as terminal. The pull request itself always stays
-   on the forge behind `origin`.
+4. The delivery projection and lifecycle receipt retain the issue relationship. Do not set a
+   native sub-item to done and do not tick a checklist entry. `{{SKILL:merge-gate}}` reconciles
+   the container after observing the linked issue as terminal.
 5. **Withdraw the worktree:** if this issue ran in a worktree this workflow created, call
    `worktree remove` for its record per the loaded `worktree-lifecycle` contract (with its denial
    fallback to `cleanup-ready`): the branch is pushed and its pull
@@ -466,7 +473,7 @@ when: an issue workflow returns `ABORT: waiting for capacity`
 
 **Error cases:**
 
-- If delegation (`ABORT`), push, PR creation, or guarded receipt write fails: do **not** mark the issue as done, do not set `effective-flow-issue-done`, do **not** complete the container, report the failure with its short reason, and continue with the next issue. Preserve the in-progress/native state because resetting it would hide interrupted work. Task to `completed` with the addition `[failed]`.
+- If delegation (`ABORT`), push, PR creation, or guarded receipt write fails: do **not** complete the container, report the failure with its short reason, and continue with the next issue. Preserve the in-progress/native state because resetting it would hide interrupted work. Task to `completed` with the addition `[failed]`.
   If the issue ran in a worktree this workflow created, call `worktree transition` to `failed`
   with the exact reason, whether the failure happened during delegation or afterwards during push
   or pull-request creation. Retain the worktree and the branch so the work stays recoverable —

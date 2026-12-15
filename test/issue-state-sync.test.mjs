@@ -816,8 +816,7 @@ test('a failed removal after a changed role mapping keeps the old label and its 
   assert.deepEqual(world.record().owned, { planned: 'Plan ready', inProgress: 'Doing' });
 });
 
-// Invariant: only a confirmed claim proves that a label was on the issue. A label that was announced
-// but never written is added by the next run, not taken for one a person removed.
+// Invariant: the status record remains the source of the start after a failed or removed label.
 test('an in-progress label announced but never added is added by the next run', async (t) => {
   const interrupted = {
     'the add and both correcting updates fail': (world) => {
@@ -851,11 +850,12 @@ test('an in-progress label announced but never added is added by the next run', 
     );
     assert.equal((await world.apply()).outcome, 'unchanged', name);
 
-    // The claim is confirmed now, so a person who takes the label off ends the shown run.
+    // Removing the display label does not change the recorded delivery state.
     world.issue.labels = ['bug', 'planned'];
-    await world.apply();
-    assert.deepEqual(world.issue.labels, ['bug', 'planned'], name);
-    assert.equal(world.record().plans[0].started, false, name);
+    const reconciled = await world.apply();
+    assert.deepEqual(world.issue.labels, ['bug', 'planned', 'in-progress'], name);
+    assert.equal(world.record().plans[0].started, true, name);
+    assert.equal(reconciled.plans[0].started, true, name);
   }
 });
 

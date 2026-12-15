@@ -261,6 +261,9 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'reference-parse',
   'signature-parse',
   'finding-build',
+  'finding-candidate',
+  'finding-classify',
+  'finding-marker-build',
   'follow-up-admission-build',
   'follow-up-admission-parse',
   'follow-up-admission-supersede',
@@ -299,6 +302,7 @@ export const REMOTE_TRACKER_EXCLUDED_OPERATIONS = Object.freeze([
   'issue-sub-issue-create',
   'issue-update-body',
   'issue-close',
+  'issue-close-not-planned',
   'issue-comment',
   'issue-comment-update',
   'issue-labels',
@@ -314,9 +318,13 @@ export const REMOTE_TRACKER_EXCLUDED_OPERATIONS = Object.freeze([
   'review-create',
   'review-thread-reply',
   'review-thread-resolve',
+  'follow-up-admission-claim',
   'thread-ledger-record',
 ]);
-const REMOTE_TRACKER_LOCAL_WRITES = Object.freeze(['thread-ledger-record']);
+const REMOTE_TRACKER_LOCAL_WRITES = Object.freeze([
+  'follow-up-admission-claim',
+  'thread-ledger-record',
+]);
 
 // The allowlisted operations per helper.
 export const ALLOWLISTED_BY_SCRIPT = Object.freeze({

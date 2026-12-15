@@ -725,10 +725,9 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
       );
     // A close is a state change of the issue itself, so it is a `PATCH` of the issue resource
     // exactly as `issue-update-body` is — not a `POST` to a sub-resource the way
-    // `issue-label-add` is. Both body values are literals rather than payload fields: the only
-    // transition this adapter offers is the one that records a completed issue, and `completed`
-    // is the only state reason that statement has.
+    // `issue-label-add` is. The selected operation determines the reason.
     case 'issue-close':
+    case 'issue-close-not-planned':
       assertNoIssueCloseStateOverride(input);
       return mutationPlan(
         'gh',
@@ -741,7 +740,10 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
           '--input',
           '-',
         ],
-        jsonStdin({ state: 'closed', state_reason: 'completed' }),
+        jsonStdin({
+          state: 'closed',
+          state_reason: operation === 'issue-close-not-planned' ? 'not_planned' : 'completed',
+        }),
       );
     case 'issue-comment':
       return mutationPlan(

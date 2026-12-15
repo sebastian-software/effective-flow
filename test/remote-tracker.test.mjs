@@ -303,11 +303,7 @@ test('English finding writes remain canonical and use stable helper tokens', () 
   assert.match(payload.body, /- \*\*Complexity\*\*: Low/);
   assert.match(payload.body, /\*\*Signature\*\*/);
   assert.doesNotMatch(payload.body, /\*\*Signatur\*\*/);
-  assert.deepEqual(payload.labels, [
-    'effective-flow-review-finding',
-    'effective-flow-fix',
-    'important',
-  ]);
+  assert.deepEqual(payload.labels, ['bug', 'important']);
 });
 
 test('German finding writes localize display fields while preserving stable helper tokens', () => {
@@ -343,11 +339,7 @@ test('German finding writes localize display fields while preserving stable help
     payload.body,
     /\*\*(?:Severity|Complexity|Area|File|Recommendation|Prompt suggestion)\*\*/,
   );
-  assert.deepEqual(payload.labels, [
-    'effective-flow-review-finding',
-    'effective-flow-fix',
-    'important',
-  ]);
+  assert.deepEqual(payload.labels, ['bug', 'important']);
   assert.equal(
     parseFindingSignature(payload.body).normalized,
     'src/a.mjs:2 · tracker · doppelter befund',
@@ -437,82 +429,291 @@ test('the clarification builder accepts only its sections and reports open quest
   assert.doesNotMatch(guarded.body, new RegExp(token), 'a credential never reaches the comment');
 });
 
-test('dedup unions issue numbers before comparing canonical and legacy signatures', () => {
-  const signature = 'src/a.mjs:2 · Tracker · Duplicate issue';
-  const result = deduplicateFindings(
-    [
-      { number: 5, body: `- **Signature**: ${signature}` },
-      { number: 5, body: `- **Signatur**: ${signature}` },
-      { number: 6, body: '- **Signatur**: another · value · here' },
-    ],
-    [{ signature }, { signature: 'fresh · area · finding' }],
+const findingScope = { target: 'forge', host: 'github.com', repository: 'example/flow' };
+const findingViewer = { login: 'reviewer', type: 'User' };
+const findingAuthor = { login: 'reviewer', isBot: false };
+const findingForTracker = {
+  id: 'R-0000005',
+  title: 'Persist success',
+  severity: 'Important',
+  complexity: 'Low',
+  area: 'Core',
+  file: 'src/core.mjs:42',
+  problem: 'false durable success',
+  recommendation: 'Persist state before returning',
+  action: 'effective-flow-fix',
+  promptSuggestion: 'Persist before reporting success.',
+  admission: admittedFinding({ rootCauseSignature: 'Core · acknowledge before persistence' }),
+};
+
+function trackerFindingIssue(number, payload, author = findingAuthor) {
+  return {
+    number,
+    title: payload.title,
+    body: payload.body,
+    repository: findingScope.repository,
+    url: `https://github.com/example/flow/issues/${number}`,
+    author,
+  };
+}
+
+async function makeFindingRecord() {
+  const built = await executeOperation('finding-build', {
+    finding: findingForTracker,
+    trackerLabels: { findingFix: 'defect', severityImportant: 'high impact' },
+  });
+  assert.equal(built.ok, true, JSON.stringify(built.error));
+  assert.deepEqual(built.data.labels, ['defect', 'high impact']);
+  const context = {
+    scope: findingScope,
+    viewer: findingViewer,
+    reference: 5,
+    issue: trackerFindingIssue(5, built.data),
+  };
+  const marker = await executeOperation('finding-marker-build', {
+    ...context,
+    finding: findingForTracker,
+  });
+  assert.equal(marker.ok, true, JSON.stringify(marker.error));
+  return { ...context, comments: [{ id: 21, author: findingAuthor, body: marker.data.body }] };
+}
+
+test('a follow-up closure is claimed once even when the reason is deleted after reopening', async (t) => {
+  const cwd = accStateRepository();
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const verified = await makeFindingRecord();
+  const receipt = {
+    outcome: 'closed',
+    reason: 'The current behavior no longer exposes this path.',
+    gateVersion: 'v1',
+    signature: findingForTracker.admission.rootCauseSignature,
+    evidenceDigest: 'a'.repeat(64),
+    reachabilityAnchor: 'current project',
+    date: '2026-12-15',
+  };
+  const input = {
+    ...verified,
+    cwd,
+    issue: { ...verified.issue, state: 'open' },
+    receipt,
+  };
+  const claim = (next) =>
+    executeOperation('follow-up-admission-claim', next, { runner: realGitRunner });
+  const unrelated = await claim({ ...input, receipt: { ...receipt, signature: 'unrelated' } });
+  assert.equal(unrelated.error.code, 'INVALID_PAYLOAD');
+  const results = await Promise.all([claim(input), claim(input)]);
+  assert.ok(
+    results.every(({ ok }) => ok),
+    JSON.stringify(results),
   );
-  assert.equal(result.existingIssues.length, 2);
-  assert.deepEqual(
-    result.duplicate.map((item) => item.issueNumber),
-    [5],
-  );
-  assert.equal(result.fresh.length, 1);
+  assert.deepEqual(results.map(({ data }) => data.claimed).sort(), [false, true]);
+  const reopened = await claim({ ...input, issue: { ...input.issue, stateReason: 'reopened' } });
+  assert.deepEqual(reopened.data, { claimed: false, reason: 'previous-attempt' });
 });
 
-test('finding dedup prefers normalized root causes and falls back only for legacy bodies', () => {
-  const result = deduplicateFindings(
-    [
-      {
-        number: 5,
-        body: [
-          '- **Root-cause signature**: Core · acknowledge before persistence',
-          '- **Signature**: src/core.mjs:42 · Core · false durable success',
-        ].join('\n'),
-      },
-      {
-        number: 6,
-        body: '- **Signature**: Legacy only · Tracker · missing lock',
-      },
-    ],
-    [
-      {
-        title: 'same root at a rewritten location',
-        signature: 'src/new-core.mjs:108 · Persistence · renamed symptom',
-        admission: admittedFinding({
-          rootCauseSignature: '  core   · ACKNOWLEDGE before persistence  ',
-        }),
-      },
-      {
-        title: 'legacy fallback',
-        signature: 'Legacy only · Tracker · missing lock',
-        admission: admittedFinding({
-          rootCauseSignature: 'Tracker · stale lock survives a failed update',
-        }),
-      },
-      {
-        title: 'different root at the same location',
-        signature: 'src/core.mjs:42 · Core · false durable success',
-        admission: admittedFinding({
-          rootCauseSignature: 'Core · retry duplicates the durable record',
-        }),
-      },
-      {
-        title: 'root field shadows legacy signature',
-        signature: 'src/core.mjs:42 · Core · false durable success',
-        admission: admittedFinding({
-          rootCauseSignature: 'src/core.mjs:42 · Core · false durable success',
-        }),
-      },
-    ],
+test('finding helper envelopes verify provenance before deduplicating normalized root causes', async () => {
+  const verified = await makeFindingRecord();
+  const classification = await executeOperation('finding-classify', verified);
+  assert.deepEqual(classification.data, {
+    kind: 'review-finding',
+    status: 'verified',
+    id: 'R-0000005',
+    action: 'effective-flow-fix',
+    severity: 'Important',
+    signature: 'src/core.mjs:42 · core · false durable success',
+    rootCauseSignature: 'core · acknowledge before persistence',
+  });
+  const [, , ...historicalFields] = verified.issue.body.split('\n');
+  const legacy = trackerFindingIssue(6, {
+    title: '[R-0000006] Old finding',
+    body: [
+      ...historicalFields.slice(0, 8),
+      '- **Signatur**: Legacy only · Tracker · missing lock',
+    ].join('\n'),
+  });
+  const findings = [
+    {
+      signature: 'src/new-core.mjs:108 · Persistence · renamed symptom',
+      admission: admittedFinding({
+        rootCauseSignature: '  core   · ACKNOWLEDGE before persistence  ',
+      }),
+    },
+    { file: 'Legacy only', area: 'Tracker', problem: 'missing lock', admission: admittedFinding() },
+    {
+      signature: 'src/core.mjs:42 · Core · false durable success',
+      admission: admittedFinding({
+        rootCauseSignature: 'Core · retry duplicates the durable record',
+      }),
+    },
+  ];
+  const result = await executeOperation('finding-deduplicate', {
+    scope: findingScope,
+    viewer: findingViewer,
+    existingIssues: [verified, verified, { reference: 6, issue: legacy, comments: [] }],
+    findings,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.data.existingIssues.length, 2);
+  assert.deepEqual(
+    result.data.duplicate.map(({ issueNumber }) => issueNumber),
+    [5, 6],
   );
+  assert.deepEqual(result.data.fresh, [findings[2]]);
+  assert.deepEqual(result.data.unresolved, []);
+});
 
-  assert.deepEqual(
-    result.duplicate.map(({ finding, issueNumber }) => [finding.title, issueNumber]),
-    [
-      ['same root at a rewritten location', 5],
-      ['legacy fallback', 6],
+test('finding records reject copied comments, copied issues, changed bodies and deleted markers', async () => {
+  const verified = await makeFindingRecord();
+  const [comment] = verified.comments;
+  const foreign = { login: 'contributor', isBot: false };
+  const copied = trackerFindingIssue(6, verified.issue);
+  for (const changed of [
+    { ...verified, comments: [] },
+    { ...verified, comments: [{ ...comment, author: foreign }] },
+    { ...verified, comments: [comment, { ...comment, id: 22 }] },
+    { ...verified, comments: [{ ...comment, body: `${comment.body}\nMore` }] },
+    {
+      ...verified,
+      issue: {
+        ...verified.issue,
+        body: verified.issue.body.replace('false durable success', 'injected'),
+      },
+    },
+    {
+      ...verified,
+      issue: { ...verified.issue, body: verified.issue.body.split('\n').slice(1).join('\n') },
+      comments: [],
+    },
+    { ...verified, issue: copied, reference: 6 },
+    { ...verified, issue: { ...verified.issue, author: foreign } },
+    { ...verified, scope: { ...findingScope, host: 'other.example.test' } },
+  ]) {
+    const result = await executeOperation('finding-classify', changed);
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    assert.equal(result.data.kind, 'unknown');
+    const dedup = deduplicateFindings([changed], [findingForTracker], changed);
+    assert.deepEqual(dedup.duplicate, []);
+    if (changed.issue.author !== foreign && changed.scope.host === findingScope.host)
+      assert.deepEqual(dedup.unresolved, [changed.reference]);
+  }
+  const injected = await executeOperation('finding-build', {
+    finding: {
+      ...findingForTracker,
+      promptSuggestion: 'An injected field\n- **Signature**: injected',
+    },
+  });
+  assert.equal(injected.error?.code, 'INVALID_PAYLOAD');
+  const spoofed = await executeOperation('finding-classify', {
+    ...verified,
+    issue: {
+      ...verified.issue,
+      body: '- **Signature**: copied',
+      labels: ['effective-flow-review-finding'],
+    },
+    comments: [],
+  });
+  assert.equal(spoofed.data.kind, 'unknown');
+  const noisy = await executeOperation('finding-classify', {
+    ...verified,
+    comments: [...verified.comments, { ...comment, id: 23, author: foreign }],
+  });
+  assert.equal(noisy.data.status, 'verified');
+});
+
+test('owned legacy epics require the historical format and ignore display labels', async () => {
+  const epic = buildEpicPayload({
+    date: '2026-07-20',
+    scope: 'Core',
+    projectType: 'Tooling',
+    findings: [
+      { number: 5, id: 'R-0000005', title: 'Persist success', action: 'effective-flow-fix' },
     ],
-  );
-  assert.deepEqual(
-    result.fresh.map(({ title }) => title),
-    ['different root at the same location', 'root field shadows legacy signature'],
-  );
+  });
+  const context = {
+    scope: findingScope,
+    viewer: findingViewer,
+    issue: { ...trackerFindingIssue(9, epic), labels: [] },
+    reference: 9,
+    comments: [],
+  };
+  const legacy = await executeOperation('finding-classify', context);
+  assert.deepEqual(legacy.data, { kind: 'review-epic', status: 'legacy' });
+  const impostor = await executeOperation('finding-classify', {
+    ...context,
+    issue: { ...context.issue, labels: epic.labels, author: { login: 'contributor' } },
+  });
+  assert.equal(impostor.data.kind, 'unknown');
+});
+
+test('external finding records bind the native identifier and established connection', async () => {
+  const scope = { target: 'external', tool: 'tracker', connection: 'conn-1', project: 'p' };
+  const finding = { ...findingForTracker, security: 'internal' };
+  const payload = buildFindingPayload(finding, { language: 'de' });
+  assert.match(payload.body, /- \*\*Sicherheit\*\*: internal/);
+  const issue = {
+    ...payload,
+    ...scope,
+    identifier: 'ABC-5',
+    author: { login: 'RunnerId' },
+  };
+  const context = { scope, viewer: { login: 'RunnerId' }, reference: 'ABC-5', issue };
+  const marker = await executeOperation('finding-marker-build', {
+    ...context,
+    finding,
+    language: 'de',
+  });
+  assert.equal(marker.ok, true, JSON.stringify(marker.error));
+  const comments = [{ id: 'native-comment-id', author: issue.author, body: marker.data.body }];
+  const matched = await executeOperation('finding-classify', { ...context, comments });
+  assert.equal(matched.data.status, 'verified');
+  const moved = await executeOperation('finding-classify', {
+    ...context,
+    scope: { ...scope, connection: 'conn-2' },
+    issue: { ...issue, connection: 'conn-2' },
+    comments,
+  });
+  assert.equal(moved.data.status, 'invalid');
+});
+
+test('Forgejo finding reads retain raw issue and comment author facts', async () => {
+  const { issue, comments } = await makeFindingRecord();
+  const rawUser = { login: 'reviewer' };
+  const issueRunner = fakeRunner([
+    teaApiResult(200, {
+      number: 5,
+      title: issue.title,
+      body: issue.body,
+      html_url: 'https://code.example.test/team/flow/issues/5',
+      user: rawUser,
+    }),
+  ]);
+  const input = { repository: forgejoRepository, number: 5, findingProvenance: true };
+  const issueResult = await executeOperation('issue-read', input, {
+    runner: issueRunner,
+    skipProbe: true,
+  });
+  assert.equal(issueResult.ok, true, JSON.stringify(issueResult.error));
+  assert.equal(issueResult.data.result.author.login, 'reviewer');
+  const commentRunner = fakeRunner([
+    teaApiResult(
+      200,
+      [
+        {
+          id: 21,
+          body: comments[0].body,
+          user: rawUser,
+        },
+      ],
+      { 'X-Total-Count': '1' },
+    ),
+  ]);
+  const commentResult = await executeOperation('issue-comments-read', input, {
+    runner: commentRunner,
+    skipProbe: true,
+  });
+  assert.equal(commentResult.ok, true, JSON.stringify(commentResult.error));
+  assert.equal(commentResult.data.result[0].author.login, 'reviewer');
+  assert.match(commentResult.data.commands[0].args.join(' '), /issues\/5\/comments/);
 });
 
 test('English epic writes remain canonical and skipped findings carry no ID', () => {
@@ -12757,8 +12958,7 @@ test('issue-close plans a PATCH of the issue resource on both providers', () => 
     '--input',
     '-',
   ]);
-  // Both values are literals of the plan builder: the only transition this adapter offers is the
-  // one that records a completed issue, and `completed` is the only reason that statement has.
+  // The ordinary close keeps its completed reason.
   assert.deepEqual(JSON.parse(github.stdin), { state: 'closed', state_reason: 'completed' });
 
   const forgejo = buildCommandPlan(
@@ -12798,49 +12998,29 @@ test('issue-close plans a PATCH of the issue resource on both providers', () => 
   }
 });
 
-test('issue-close accepts no caller-supplied state or reason on either provider', () => {
+test('both issue close operations refuse caller-supplied state or reason on either provider', () => {
   // Refused rather than dropped. `state` is the sharp case: it is the wire key both providers use,
   // so a silently ignored `state: 'open'` would not lose a nuance but perform the opposite
   // transition. A caller-supplied reason is refused on its own grounds — it would carry one legal
   // value on one provider and none on the other, so the field has no accepted spelling at all.
-  for (const repository of [githubRepository, forgejoRepository]) {
-    for (const field of ['state', 'reason', 'stateReason', 'state_reason']) {
-      assert.throws(
-        () =>
-          buildCommandPlan(
-            'issue-close',
-            {
-              repository,
-              number: 7,
-              payload: { [field]: field === 'state' ? 'open' : 'not_planned' },
-            },
-            repository,
-          ),
-        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === `payload.${field}`,
-        `${repository.provider} must refuse payload.${field}`,
-      );
-
-      // The builders read `input.payload ?? input`, so a field set beside a `payload` object is
-      // invisible to them. The guard is the operation's stated contract, so it inspects that level
-      // too rather than accepting an input it never looked at.
-      assert.throws(
-        () =>
-          buildCommandPlan(
-            'issue-close',
-            { repository, number: 7, payload: {}, [field]: 'open' },
-            repository,
-          ),
-        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === `input.${field}`,
-        `${repository.provider} must refuse a top-level ${field}`,
-      );
-
-      // And a flat input, where the payload *is* the input, is reported against the payload.
-      assert.throws(
-        () =>
-          buildCommandPlan('issue-close', { repository, number: 7, [field]: 'open' }, repository),
-        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === `payload.${field}`,
-        `${repository.provider} must refuse a flat ${field}`,
-      );
+  for (const operation of ['issue-close', 'issue-close-not-planned']) {
+    for (const repository of [githubRepository, forgejoRepository]) {
+      for (const field of ['state', 'reason', 'stateReason', 'state_reason']) {
+        const override = { [field]: field === 'state' ? 'open' : 'not_planned' };
+        // Inspect both levels when a payload is present. A flat input is itself the payload.
+        for (const [input, location] of [
+          [{ payload: override }, 'payload'],
+          [{ payload: {}, ...override }, 'input'],
+          [override, 'payload'],
+        ]) {
+          const path = `${location}.${field}`;
+          assert.throws(
+            () => buildCommandPlan(operation, { repository, number: 7, ...input }, repository),
+            (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === path,
+            `${repository.provider} ${operation} must refuse ${path}`,
+          );
+        }
+      }
     }
   }
 });
@@ -12944,6 +13124,54 @@ test('issue-close previews without apply and performs exactly one call with it, 
       assert.equal(envelope.operation, 'issue-close');
       assert.equal(envelope.provider, repository.provider);
     }
+  }
+});
+
+test('issue-close-not-planned previews the request and applies it with the provider-specific reason', async () => {
+  const operation = 'issue-close-not-planned';
+  for (const [repository, expectedBody, response] of [
+    [
+      githubRepository,
+      { state: 'closed', state_reason: 'not_planned' },
+      {
+        status: 0,
+        stdout: JSON.stringify({ number: 7, state: 'closed', state_reason: 'not_planned' }),
+        stderr: '',
+      },
+    ],
+    [forgejoRepository, { state: 'closed' }, teaApiResult(200, { index: 7, state: 'closed' })],
+  ]) {
+    const input = { repository, number: 7 };
+    const ordinaryPlan = buildCommandPlan('issue-close', input, repository);
+    const runner = fakeRunner([response]);
+    const preview = await executeOperation(operation, input, { runner, skipProbe: true });
+
+    assert.equal(preview.ok, true);
+    assert.equal(preview.operation, operation);
+    assert.equal(preview.dryRun, true);
+    assert.equal(runner.calls.length, 0);
+    assert.deepEqual(preview.data.command, {
+      ...ordinaryPlan,
+      stdin: `${JSON.stringify(expectedBody)}\n`,
+    });
+
+    const applied = await executeOperation(operation, input, {
+      runner,
+      skipProbe: true,
+      apply: true,
+    });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.dryRun, false);
+    assert.equal(runner.calls.length, 1);
+    assert.deepEqual(runner.calls[0].args, preview.data.command.args);
+    assert.equal(runner.calls[0].stdin, preview.data.command.stdin);
+    assert.equal(applied.data.result.number, 7);
+    assert.equal(applied.data.result.state, 'closed');
+    assert.equal(applied.data.result.stateReason, expectedBody.state_reason);
+    assert.equal(
+      Object.hasOwn(applied.data.result, 'stateReason'),
+      repository.provider === 'github',
+    );
   }
 });
 
@@ -13218,12 +13446,18 @@ test('a close that fails in transport is reported as possibly applied and never 
   // state instead. Without it the gate takes the failure for "the forge did not act", keeps
   // `effective-flow-issue-in-progress` on an issue that is closed, leaves its container entry open,
   // and derives closure guidance for work that is already done.
-  for (const repository of [githubRepository, forgejoRepository]) {
+  const connectionReset = { status: 1, stdout: '', stderr: 'connection reset by peer' };
+  for (const [operation, repository, failure] of [
+    ['issue-close', githubRepository, connectionReset],
+    ['issue-close', forgejoRepository, connectionReset],
+    ['issue-close-not-planned', githubRepository, connectionReset],
+    ['issue-close-not-planned', forgejoRepository, teaApiResult(503, { message: 'unavailable' })],
+  ]) {
     const envelope = await executeOperation(
-      'issue-close',
+      operation,
       { repository, number: 7 },
       {
-        runner: fakeRunner([{ status: 1, stdout: '', stderr: 'connection reset by peer' }]),
+        runner: fakeRunner([failure]),
         skipProbe: true,
         apply: true,
       },
@@ -13233,7 +13467,7 @@ test('a close that fails in transport is reported as possibly applied and never 
     assert.equal(
       envelope.error.details.mutationMayHaveSucceeded,
       true,
-      `${repository.provider} must report an ambiguous close as possibly applied`,
+      `${repository.provider} ${operation} must report an ambiguous close as possibly applied`,
     );
     assert.equal(envelope.error.retryable, false);
   }
@@ -13254,9 +13488,8 @@ test('a close that fails in transport is reported as possibly applied and never 
 });
 
 test('a probe reporting issueClose false refuses the close and performs zero runner calls', async () => {
-  // This is also the only observable proof that `issue-close` has a named
-  // `CAPABILITY_BY_OPERATION` entry: that map is module-private and not importable, and an
-  // operation missing from it is waved through unprobed because the gate tests
+  // This is the observable proof that both close operations map to `issueClose`: an operation
+  // missing from the module-private capability map is waved through because the gate tests
   // `capabilities[key] === false`.
   const unsupported = await probeProvider(
     forgejoRepository,
@@ -13264,16 +13497,18 @@ test('a probe reporting issueClose false refuses the close and performs zero run
   );
   assert.equal(unsupported.capabilities.issueClose, false);
 
-  const runner = fakeRunner([]);
-  const envelope = await executeOperation(
-    'issue-close',
-    { repository: forgejoRepository, number: 7, probe: unsupported },
-    { runner, skipProbe: true, apply: true },
-  );
-  assert.equal(envelope.ok, false);
-  assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
-  assert.equal(envelope.error.details.capability, 'issueClose');
-  assert.equal(runner.calls.length, 0);
+  for (const operation of ['issue-close', 'issue-close-not-planned']) {
+    const runner = fakeRunner([]);
+    const envelope = await executeOperation(
+      operation,
+      { repository: forgejoRepository, number: 7, probe: unsupported },
+      { runner, skipProbe: true, apply: true },
+    );
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+    assert.equal(envelope.error.details.capability, 'issueClose');
+    assert.equal(runner.calls.length, 0);
+  }
 
   // The same probe with the `tea api` transport available closes the gate the other way, so the
   // refusal is that one capability's doing and not a blanket Forgejo exclusion. No probe of its

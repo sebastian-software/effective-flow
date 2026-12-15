@@ -309,9 +309,10 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     //
     // The body travels on stdin for the reason the merge body does: the dry-run preview publishes
     // the argv, so an inline `--data '<json>'` would put the request body into that preview. It
-    // carries the state alone — Forgejo states no state reason on an issue, so GitHub's
-    // `completed` has nothing here to map onto.
+    // carries the state alone for both operations. The caller's canonical comment records the
+    // not-planned reason on Forgejo.
     case 'issue-close':
+    case 'issue-close-not-planned':
       assertNoIssueCloseStateOverride(input);
       return mutationPlan(
         'tea',

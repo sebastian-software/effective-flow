@@ -64,8 +64,8 @@ issue changes first with the `delivery` event of its pull request.
 - **Ownership.** The status comment ends with a hidden record, valid only in the runner's own comment
   (`shared/runner-comment-records.md`). It names the labels this mirror added. A label that was there
   before is never recorded and never removed. An owned `inProgress` label goes when the delivery pull
-  request closes unmerged. One a person took off ends the mirrored run; only a new `started` event sets
-  it again. A label whose add an interrupted run left open is added again while it is missing;
+  request closes unmerged. A missing display label is reconciled from the status record; it cannot
+  cancel a recorded start. A label whose add an interrupted run left open is added again while it is missing;
   when it is there, it counts as a person's and is reported once as `label-ownership-unknown`. An
   added label whose record could not be confirmed is reported as `label-unowned`: it stays on the issue
   until a person removes it. Beside another login's status comment the helper writes no comment,
@@ -73,7 +73,7 @@ issue changes first with the `delivery` event of its pull request.
 
 ### Results
 
-`data.results` holds one entry per issue, with its `plans` (each with its target `base`), `reports`,
+`data.results` holds one entry per issue, with its `plans` (each with its target `base` and `started` state), `reports`,
 `settled` (the merges its record holds as settled once every write succeeded, for an external issue
 once its instructions are confirmed carried out) and one `outcome`:
 

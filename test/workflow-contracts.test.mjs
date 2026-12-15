@@ -561,11 +561,11 @@ test('local issue planning shares input guards and checks claims and duplicates 
     [
       '`issue-comments-read`',
       '`collaborator-permission-read`',
-      '`effective-flow-goal-obsolete`',
-      '`effective-flow-triage-reject`',
+      '`<!-- effective-flow-backlog-audit-obsolete -->`',
+      '`v=reject`',
       '`<!-- effective-flow-triage security `',
-      'Report a match and stop unchanged',
-      'Only interactive `{{SKILL:plan-issue}}` may continue',
+      'verified runner login',
+      'stop unchanged unless the user explicitly overrides it',
     ],
     'the shared issue input',
   );
@@ -5448,7 +5448,7 @@ test('Stage B and apply-issues reconcile canonical containers before legacy expa
   assert.match(detection, /GitHub's normalized result is the authoritative native-child list/);
   assert.match(
     detection,
-    /active canonical decomposition exists.*body contains a sub-issue checklist.*or the issue has native sub-items.*→ `container-issue`/,
+    /active canonical decomposition, a sub-issue checklist in the body.*or documented native sub-items → `container-issue`/,
   );
   assert.match(detection, /`container-issue` even when the native list is empty/);
   assert.match(detection, /all-`declined` record set is inactive/);
@@ -5760,21 +5760,21 @@ test('legacy findings fail closed and direct findings replace new epics without 
     remote,
     /Missing or stale admission record.*re-evaluate through “Durable derived-work gate”/,
   );
-  assert.match(remote, /candidate with no credible qualifying consequence becomes `closed`/);
+  assert.match(
+    remote,
+    /For a `closed` result, show the issue and exact reason and obtain explicit confirmation/,
+  );
   assert.match(remote, /otherwise.*implement only with a complete current `admitted` record/);
 
   const review = flat(source('src/tools/review.md'));
-  assert.match(
-    review,
-    /one direct issue is created per admitted root cause; no new review epic\/container is created/,
-  );
-  assert.match(
-    review,
-    /Keep `effective-flow-review-epic` and `wontfix` readable for legacy lifecycle paths/,
-  );
+  assert.match(review, /publish one issue per reserved admitted root cause.*No new container/);
+  assert.match(review, /Existing epics remain readable only for backward compatibility/);
 
   const detection = flat(source('src/shared/apply-source-detection.md'));
-  assert.match(detection, /lists open direct `review-finding` issues and legacy review epics/);
+  assert.match(
+    detection,
+    /additionally lists open direct verified `review-finding` issues and provenance-verified legacy review epics/,
+  );
   assert.match(
     detection,
     /Exclude the known children of each listed legacy epic from the direct list/,
@@ -5796,12 +5796,16 @@ test('remote admission closure preserves helper cwd, preview, freshness, and ter
     forge,
     /verified `RUNTIME_STATE_ROOT` as `cwd`, dry-run before apply, fresh reads, and stale-write failure/,
   );
-  assert.match(forge, /Never call `issue-close`, whose fixed meaning is completed/);
-  assert.match(forge, /Repeat runs add no second comment or classification/);
+  assert.match(forge, /use `issue-close-not-planned`/);
+  assert.match(forge, /human reopen stays open on a retry/);
 
   const remote = flat(source('src/tools/apply-review-remote.md'));
-  assert.match(remote, /preview and apply the unchanged comment\/classification mutations/);
-  assert.match(remote, /Never call completed `issue-close`, never add `wontfix`/);
+  assert.match(remote, /obtain explicit confirmation before publishing the reason or closing/);
+  assert.match(
+    remote,
+    /Only this invocation with the acknowledged new comment may preview and apply `issue-close-not-planned`/,
+  );
+  assert.match(remote, /an existing reason on a retry never authorizes another close/);
 });
 
 test('remote review discovery checks closure freshness before terminal suppression', () => {
@@ -5815,7 +5819,7 @@ test('remote review discovery checks closure freshness before terminal suppressi
     'closure-marked direct findings across states',
     'suppress those whose receipts remain current',
     'list stale ones for reclassification',
-    'also list legacy review epics',
+    'Also list proven legacy review epics',
     'Exclude children of a listed legacy epic from the direct list',
   );
 
@@ -5825,14 +5829,14 @@ test('remote review discovery checks closure freshness before terminal suppressi
   ordered(
     classification,
     'Admission closure receipt:',
-    'Skip it only while gate version, normalized signature, evidence digest, and reachability anchor/digest still match',
-    'Perform this comparison before any generic checked-off or terminal-state handling',
-    'already checked off/closed without a stale admission closure receipt',
+    'compare gate version, normalized signature, evidence digest, and reachability anchor',
+    'A stale receipt re-enters admission before generic terminal or checklist handling',
+    'Already checked off or closed without a stale admission receipt',
     'Missing or stale admission record:',
   );
   assert.match(
     classification,
-    /a stale receipt re-enters admission even when the issue is closed or its legacy epic entry is checked/,
+    /A current receipt excludes the finding whether it is open or closed/,
   );
 });
 
@@ -5847,33 +5851,18 @@ test('an admitted stale closure is cleared only for an already non-terminal issu
 
   ordered(
     remote,
-    'a stale receipt re-enters admission',
+    'A stale receipt re-enters admission',
     'stale closure re-evaluated to `admitted`',
-    'Read the issue state fresh',
-    'Proceed only when it is already non-terminal',
+    'read the issue and comments fresh',
+    'Require an already non-terminal issue',
     '`follow-up-admission-supersede`',
+    'fresh `expectedBodyHash`',
     '`issue-comment-update`',
-    '`issue-label-remove`',
-    '`effective-flow-follow-up-closed`',
-    'Only after both mutations succeed',
+    'reread must prove supersession before creating a task',
     'Create the per-finding tasks',
   );
-  assert.match(
-    remote,
-    /`issue-comment-update`.*exact comment ID.*fresh `expectedBodyHash`.*same payload.*must not fall back to `issue-comment`/,
-  );
-  assert.match(
-    remote,
-    /helper-parsed active or superseded stale receipt.*body.*current freshness keys.*`follow-up-admission-supersede`.*only its deterministic body/,
-  );
-  assert.match(
-    remote,
-    /guarded update succeeds.*helper proves an idempotent prior supersession.*`issue-label-remove`/,
-  );
-  assert.match(
-    remote,
-    /Any terminal state, including one proven cancelled\/not planned, stops.*closure comment and classification intact.*manual tracker restoration.*fresh run.*create no task/,
-  );
+  assert.match(remote, /exactly one authentic stale or superseded receipt/);
+  assert.match(remote, /A terminal issue needs manual tracker restoration/);
 });
 
 test('needs_evidence receives one bounded uncertain check before either workflow maps it', () => {
@@ -14124,12 +14113,9 @@ test('native workflow state remains separate from Effective Flow classifications
   // classification, so a label can never stand in for a terminal state.
   assert.match(
     lifecycle,
-    /the tracker's native workflow state.*Effective Flow classifications.*pull request's versioned lifecycle receipt/,
+    /the tracker's native workflow state.*started and delivery facts.*pull request's versioned lifecycle receipt/,
   );
-  assert.match(
-    trackerTarget,
-    /`effective-flow-issue-done` remains orchestration metadata for a secured PR and never substitutes for a terminal native state/,
-  );
+  assert.match(trackerTarget, /A delivery is recorded by its verified PR receipt/);
   assert.match(
     trackerTarget,
     /`tracker\.externalStartedState` is a tool-native state value and is never stored as an Effective Flow classification/,
@@ -15502,24 +15488,23 @@ test('the in-progress and readiness labels are named by role everywhere but in t
   ]);
   assert.match(
     contract,
-    /Every read, guard and removal matches whole names only, and also the old spelling `effective-flow-needs-planning` or `effective-flow-issue-in-progress` of its role/,
+    /Routing reads only human readiness .* and `wontfix`.*exact case-insensitive names and accepted aliases/,
   );
   assert.match(
     contract,
-    /`null` means a name is invalid or used twice: stop before any guard or label write/,
+    /A null mapping means a name is invalid or shared: stop before the affected guard or write/,
   );
   const lifecycle = prose(source('src/shared/issue-lifecycle.md'));
   assert.match(
     lifecycle,
-    /An issue already marked in progress, on the forge by the `inProgress` role label in either readable spelling, but lacking a retained pull-request link \(the PR-link comment, or the delivery link of the runner's status comment\) or receipt is an interrupted delivery/,
+    /A verified started plan projection or native started\/later-active state without a delivery link or receipt indicates an interrupted delivery/,
   );
-  assert.match(lifecycle, /ensure the `inProgress` role label exists through/);
   const applyIssues = prose(source('src/tools/apply-issues.md'));
   assert.match(
     applyIssues,
-    /carrying the `inProgress` role label in either spelling without a retained pull-request link or receipt, run the single exact-reference recovery/,
+    /single exact-reference recovery.*projection or external native state says started/,
   );
-  assert.match(applyIssues, /nor the `needsPlanning` role label in any readable spelling/);
+  assert.match(applyIssues, /list open issues using the configured human readiness roles/);
 });
 
 // Invariant: the mirror's caller contract names exactly the events, outcomes and skip reasons the
@@ -31658,7 +31643,9 @@ test('a delegated pr run is linked by its caller, with the link step placed afte
 
   const issues = source('src/tools/apply-issues.md');
   const step3 = issues.indexOf('3. Commit the changes using resolved `language.git`');
-  const step4 = issues.indexOf('4. **Immediately after a successful push or PR creation:**');
+  const step4 = issues.indexOf(
+    '4. The delivery projection and lifecycle receipt retain the issue relationship.',
+  );
   const issuesLink = issues.search(/per `host-pr-watch`/);
   assert.ok(step3 !== -1 && step4 !== -1, 'apply-issues keeps Phase 4 steps 3 and 4');
   assert.ok(
