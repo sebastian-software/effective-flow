@@ -59,7 +59,13 @@ import {
   parseDeltaSections,
   specIndex,
 } from './requirement-deltas-parse-core.mjs';
-import { gitBaseEnv } from './runtime-state-guard.mjs';
+import {
+  RUNTIME_STATE_DIR,
+  assertDirectoryChain,
+  ensureGuardedDirectory,
+  gitBaseEnv,
+  guardTarget,
+} from './runtime-state-guard.mjs';
 import { makeContext, readWorkingFile, resolveSystemLayout } from './system-state-core.mjs';
 import { decode, fenceScan, headingOf, splitLines } from './system-state-forms-core.mjs';
 
@@ -633,18 +639,28 @@ async function unchanged(fs, aside, claimed) {
   }
 }
 
-// Removes a moved-aside file only after proving it still is the file that was checked, immediately
-// before the removal: a file that changed since, by a writer that held it open across the move, is
-// the only copy of that edit, so it stays at `aside`, is recorded in `track.aside` and named in the
-// error. A write landing between this proof and the removal cannot be seen without the writer's
-// cooperation; the window is that one read and one unlink.
+// A moved-aside file is never deleted. A writer that opened the original before it moved can still
+// write into that inode after any check this module makes, and unlinking its last name would lose
+// the edit, so the inode is first hard-linked into the retention directory below the checkout's
+// ignored runtime state (`makeRetainer`), where a late write is kept, and only then does the aside
+// name go. The retained copy is checked once more after the link: a file that changed since
+// `claimFile` proved it stays at `aside` as well, is recorded in `track.aside` and named in the
+// error. A file that cannot be retained stays at `aside` the same way. A write landing after that
+// last check is held by the retained copy, not lost.
 async function releaseAside(fs, aside, claimed, track) {
-  if (claimed === null || !(await unchanged(fs, aside, claimed))) {
+  const keep = (reason) => {
     track.aside = aside;
-    fail('APPLY_UNSAFE', `${path.basename(aside)} changed after it was checked; it is kept`, {
-      aside,
-    });
+    fail('APPLY_UNSAFE', `${path.basename(aside)} ${reason}; it is kept`, { aside });
+  };
+  if (claimed === null || track.retainer === null) keep('could not be retained');
+  let retained;
+  try {
+    retained = await track.retainer.keep(aside);
+  } catch {
+    keep('could not be retained');
   }
+  track.retained.push(retained);
+  if (!(await unchanged(fs, retained, claimed))) keep('changed after it was checked');
   await discard(fs, aside, track);
 }
 
@@ -681,6 +697,37 @@ async function putBack(fs, aside, target, track, claimed = null) {
   }
   if (copied) await releaseAside(fs, aside, claimed, track);
   else await discard(fs, aside, track);
+}
+
+// The retention directory of one apply, below the checkout's ignored runtime state and reached only
+// through the runtime-state guard. `prepare` creates it before any spec file is touched, so a
+// checkout whose runtime state is unsafe refuses the apply while nothing is written. `keep` links a
+// moved-aside inode into it under a fresh name and returns that path; the link never replaces a
+// file, and a filesystem that refuses it (EXDEV) makes the caller keep the aside file instead.
+function makeRetainer(fs, context, checkoutRoot) {
+  const guard = { cwd: checkoutRoot, runner: context.runner, env: context.env };
+  const chain = [
+    path.join(checkoutRoot, RUNTIME_STATE_DIR),
+    path.join(checkoutRoot, RUNTIME_STATE_DIR, 'requirement-deltas'),
+    path.join(checkoutRoot, RUNTIME_STATE_DIR, 'requirement-deltas', 'retained'),
+  ];
+  const directory = chain[chain.length - 1];
+  return {
+    directory,
+    async prepare() {
+      for (const entry of chain) await ensureGuardedDirectory(guard, entry);
+    },
+    async keep(aside) {
+      const kept = path.join(
+        directory,
+        `${path.basename(aside).replace(/^\./, '')}.${randomBytes(6).toString('hex')}.retained`,
+      );
+      await guardTarget(guard, kept);
+      await assertDirectoryChain(checkoutRoot, directory);
+      await fs.link(aside, kept);
+      return kept;
+    },
+  };
 }
 
 // Takes a regular file out of its place by renaming it aside, which is atomic, and proves the moved
@@ -720,18 +767,27 @@ async function claimFile(fs, target, expected, track) {
 // target was touched, so a restore never loses track of a file: `output` is the text this call
 // links in, `linked` is true once it is in place, `removed` once a created file is gone, `aside` is
 // the moved-aside original that could not be put back, `strays` are leftover files that could not
-// be removed. No step after the target changed throws.
-function newTrack() {
-  return { output: null, linked: false, removed: false, aside: null, strays: [] };
+// be removed, `retained` are the retention-directory links of released originals and `retainer` is
+// the `makeRetainer` that makes them. No step after the target changed throws.
+function newTrack(retainer = null) {
+  return {
+    output: null,
+    linked: false,
+    removed: false,
+    aside: null,
+    strays: [],
+    retained: [],
+    retainer,
+  };
 }
 
 // Writes one file through a temporary file beside it. A new file is linked into place and fails when
 // the target appeared meanwhile. A replacement moves the target aside first, proves the moved file
 // holds `expected`, the text it was planned from, and links the new file into the vacated place; a
 // writer that created the target meanwhile makes the link fail and keeps its file. No step renames
-// over a file, so no edit is discarded; a writer that held the old file open across the move and
-// wrote into the moved-aside copy is caught by `releaseAside`, which keeps that copy, except for a
-// write inside the last read before its removal. `track.output` is the text the file holds as written, read from
+// over a file and none deletes the last name of an original: `releaseAside` retains the moved-aside
+// inode in the retention directory, so a writer that held the old file open across the move cannot
+// lose an edit, and one seen before the release keeps the aside copy as well. `track.output` is the text the file holds as written, read from
 // the private temporary file before it is linked in, so it can never hold a later edit.
 async function writeGuarded(fs, target, text, { create, expected, track = newTrack() }) {
   const temporary = siblingName(target, 'tmp');
@@ -767,7 +823,7 @@ async function writeGuarded(fs, target, text, { create, expected, track = newTra
 }
 
 // Removes a file this apply created, only while it still holds `expected`: it moves aside first, so
-// a file edited since is put back, never deleted, and the call fails.
+// a file edited since is put back, never deleted, and the call fails; the removed file is retained.
 async function removeGuarded(fs, target, expected, track = newTrack()) {
   const claimed = await claimFile(fs, target, expected, track);
   track.removed = true;
@@ -962,22 +1018,25 @@ function blockedApply(base, failures, extra = {}) {
 // back, every created file and directory is removed. A file that no longer holds the text this
 // apply left in it was edited since, so it is never overwritten or removed and is reported as
 // left over, like a step that fails, a moved-aside original that could not be put back, and a
-// temporary or aside file that could not be removed. A state counts as written from the moment its
+// temporary or aside file that could not be removed. Every original retained on the way, by the
+// writes and by this undo, is returned as `retained`. A state counts as written from the moment its
 // write began, so a failure half way through a swap is restored or reported, never skipped.
-async function restoreWrites(fs, written, created, relativeOf) {
+async function restoreWrites(fs, written, created, relativeOf, retainer) {
   const leftover = [];
+  const retained = [];
   const report = (relative) => {
     if (!leftover.includes(relative)) leftover.push(relative);
   };
   for (const state of [...written].reverse()) {
     const write = state.track;
+    retained.push(...write.retained.map(relativeOf));
     for (const stray of write.strays) report(relativeOf(stray));
     if (write.aside !== null) {
       report(state.relative);
       continue;
     }
     if (!write.linked) continue;
-    const undo = newTrack();
+    const undo = newTrack(retainer);
     try {
       if (state.create) {
         await removeGuarded(fs, state.absolute, write.output, undo);
@@ -991,6 +1050,7 @@ async function restoreWrites(fs, written, created, relativeOf) {
     } catch {
       report(state.relative);
     }
+    retained.push(...undo.retained.map(relativeOf));
     for (const stray of undo.strays) report(relativeOf(stray));
     if (undo.aside !== null) report(state.relative);
   }
@@ -1001,7 +1061,7 @@ async function restoreWrites(fs, written, created, relativeOf) {
       report(relativeOf(directory));
     }
   }
-  return { restored: leftover.length === 0, leftover };
+  return { restored: leftover.length === 0, leftover, retained };
 }
 
 // Whether the spec file text just read still is the text the preconditions were judged on: every
@@ -1175,14 +1235,18 @@ async function applyOperation(input, deps) {
   );
   const written = [];
   const created = [];
+  const retainer = makeRetainer(fs, context, checkoutRoot);
   try {
-    if (changed.length > 0) await ensureSpecDir(fs, checkoutRoot, specDir, created);
+    if (changed.length > 0) {
+      await retainer.prepare();
+      await ensureSpecDir(fs, checkoutRoot, specDir, created);
+    }
     for (const state of changed) {
       const next = `${state.lines.join('\n')}\n`;
       // The state is recorded before the write starts, and `track.output` is the text this operation
       // wrote, never a read-back that could hold a later edit; a restore touches a file only while
       // it still holds exactly this.
-      state.track = newTrack();
+      state.track = newTrack(retainer);
       written.push(state);
       await writeGuarded(fs, state.absolute, next, {
         create: state.create,
@@ -1195,7 +1259,7 @@ async function applyOperation(input, deps) {
       }
     }
   } catch (error) {
-    const restore = await restoreWrites(fs, written, created, relativeOf);
+    const restore = await restoreWrites(fs, written, created, relativeOf, retainer);
     const message =
       error instanceof RequirementDeltasError ? error.message : (error?.code ?? 'write');
     return envelopeData(
@@ -1212,7 +1276,7 @@ async function applyOperation(input, deps) {
       ? compareSpecSets(beforeIndex, specIndex(after.data), parsed.deltas)
       : null;
   if (comparison === null || !comparison.exact) {
-    const restore = await restoreWrites(fs, written, created, relativeOf);
+    const restore = await restoreWrites(fs, written, created, relativeOf, retainer);
     const failures =
       comparison === null
         ? [failure('delta-render-diverged', null, after.reason)]
@@ -1226,6 +1290,7 @@ async function applyOperation(input, deps) {
     ...base,
     status: written.length > 0 ? 'applied' : 'unchanged',
     touched: written.map((state) => state.relative),
+    retained: written.flatMap((state) => state.track.retained.map(relativeOf)),
     realized: pre.realized,
     entry: entryStatus,
     changes: comparison.changes,

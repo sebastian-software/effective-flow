@@ -925,6 +925,11 @@ test('apply: a written result that diverges from its records fails verify and re
   assert.equal(result.data.restored, true);
   assert.deepEqual(result.data.leftover, []);
   assert.deepEqual(files(), before);
+  // Every original retained on the way, by the write and by its undo, is named in the result.
+  assert.ok(result.data.retained.length >= 1, JSON.stringify(result.data));
+  for (const entry of result.data.retained) {
+    assert.match(entry, /^\.effective-flow\/requirement-deltas\/retained\//);
+  }
 });
 
 // Invariant: hidden mode never applies at archival; it reports the deltas as pending.
@@ -1691,6 +1696,72 @@ test('apply: an edit written into the moved-aside original is kept and reported'
   const asides = readdirSync(directory).filter((name) => name.endsWith('.aside'));
   assert.equal(asides.length, 1);
   assert.ok(readFileSync(join(directory, asides[0]), 'utf8').endsWith(late));
+});
+
+// Invariant: no step deletes the last name of a replaced original. It is hard-linked into the
+// retention directory below the ignored runtime state first, so a write through a handle opened
+// before the move, even one landing just before the aside name goes, is held by the retained copy.
+test('apply: a replaced original is retained, so a write at the last moment is not lost', async (t) => {
+  const { root } = repository(t);
+  const directory = join(root, SPECS);
+  const file = join(directory, 'billing.md');
+  const original = readFileSync(file, 'utf8');
+  withPlan(root, [
+    ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+  ]);
+  const late = '\nA write just before the aside name goes.\n';
+  const racing = {
+    ...nodeFs,
+    rm: async (target, ...rest) => {
+      if (String(target).endsWith('.aside')) appendFileSync(String(target), late);
+      return nodeFs.rm(target, ...rest);
+    },
+  };
+  const result = await executeOperation('apply', applyInput(root), { ...deps(), fs: racing });
+  assert.equal(result.data.status, 'applied', JSON.stringify(result.data));
+  assert.equal(readdirSync(directory).filter((name) => name.endsWith('.aside')).length, 0);
+  assert.equal(result.data.retained.length, 1);
+  const retained = join(root, result.data.retained[0]);
+  assert.match(result.data.retained[0], /^\.effective-flow\/requirement-deltas\/retained\//);
+  assert.equal(readFileSync(retained, 'utf8'), `${original}${late}`);
+});
+
+// Invariant: an original that cannot be retained is kept beside the spec and reported, never
+// removed; a checkout whose runtime state is not ignored refuses before any file is written.
+test('apply: an original that cannot be retained is kept, and an unsafe runtime state writes nothing', async (t) => {
+  const plan = (root) =>
+    withPlan(root, [
+      ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+    ]);
+
+  const { root } = repository(t);
+  plan(root);
+  const refusing = {
+    ...nodeFs,
+    link: async (from, to) => {
+      if (String(to).endsWith('.retained')) {
+        throw Object.assign(new Error('refused'), { code: 'EXDEV' });
+      }
+      return nodeFs.link(from, to);
+    },
+  };
+  const first = await executeOperation('apply', applyInput(root), { ...deps(), fs: refusing });
+  assert.equal(first.data.status, 'blocked', JSON.stringify(first.data));
+  assert.equal(first.data.restored, false);
+  assert.ok(first.data.leftover.includes(`${SPECS}/billing.md`));
+  assert.equal(readdirSync(join(root, SPECS)).filter((name) => name.endsWith('.aside')).length, 1);
+
+  const { root: unsafe } = repository(t);
+  const before = readFileSync(join(unsafe, SPECS, 'billing.md'), 'utf8');
+  write(unsafe, '.git/info/exclude', '');
+  plan(unsafe);
+  const second = await executeOperation('apply', applyInput(unsafe), deps());
+  assert.equal(second.data.status, 'blocked', JSON.stringify(second.data));
+  assert.equal(readFileSync(join(unsafe, SPECS, 'billing.md'), 'utf8'), before);
+  assert.deepEqual(
+    readdirSync(join(unsafe, SPECS)).filter((name) => name.startsWith('.')),
+    [],
+  );
 });
 
 // Invariant: a retry after a first add that wrote its capability file but not the entry link
