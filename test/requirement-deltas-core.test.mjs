@@ -1434,6 +1434,70 @@ test('apply: a partial write is restored, and a failed restore lists what is lef
   assert.equal(existsSync(join(bare, SPECS)), false);
 });
 
+// Invariant: apply never overwrites an edit made after it read a file, and a restore removes only
+// what this apply left: a file edited since is reported as left over, never reverted or removed.
+test('apply: a concurrent edit is neither overwritten nor reverted by a restore', async (t) => {
+  // An edit lands in index.md after apply read it; the write refuses and billing.md, written
+  // before it, is restored.
+  const { root } = repository(t);
+  const indexFile = join(root, 'docs/system/index.md');
+  const indexBefore = readFileSync(indexFile, 'utf8');
+  const billingBefore = readFileSync(join(root, SPECS, 'billing.md'), 'utf8');
+  const edited = `${indexBefore}\nA note added while apply ran.\n`;
+  withPlan(root, [
+    ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+    ...block('add EXP-001', ['Capability: export'], NEW_EXPORT),
+  ]);
+  const racing = {
+    ...nodeFs,
+    rename: async (from, to) => {
+      if (String(to).endsWith('billing.md')) writeFileSync(indexFile, edited);
+      return nodeFs.rename(from, to);
+    },
+  };
+  const stale = await executeOperation('apply', applyInput(root), { ...deps(), fs: racing });
+  assert.equal(stale.data.status, 'blocked', JSON.stringify(stale.data));
+  assert.equal(stale.data.code, 'delta-apply-failed');
+  assert.match(JSON.stringify(stale.data), /changed since it was read/);
+  assert.equal(stale.data.restored, true);
+  assert.equal(readFileSync(indexFile, 'utf8'), edited);
+  assert.equal(readFileSync(join(root, SPECS, 'billing.md'), 'utf8'), billingBefore);
+  assert.equal(existsSync(join(root, SPECS, 'export.md')), false);
+
+  // A spec edited after apply wrote it makes verify fail, and the restore leaves that edit alone.
+  const { root: late } = repository(t);
+  withPlan(late, [
+    ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+  ]);
+  const lateFile = join(late, SPECS, 'billing.md');
+  let renamed = false;
+  let edited2 = false;
+  const afterWrite = {
+    ...nodeFs,
+    rename: async (from, to) => {
+      await nodeFs.rename(from, to);
+      if (String(to).endsWith('billing.md')) renamed = true;
+    },
+    open: async (target, ...rest) => {
+      if (renamed && !edited2 && String(target).endsWith('billing.md')) {
+        edited2 = true;
+        writeFileSync(
+          target,
+          readFileSync(target, 'utf8').replace('with no gap.', 'with no gap, edited.'),
+        );
+      }
+      return nodeFs.open(target, ...rest);
+    },
+  };
+  const diverged = await executeOperation('apply', applyInput(late), { ...deps(), fs: afterWrite });
+  assert.equal(edited2, true);
+  assert.equal(diverged.data.status, 'blocked', JSON.stringify(diverged.data));
+  assert.equal(diverged.data.code, 'delta-render-diverged');
+  assert.equal(diverged.data.restored, false);
+  assert.deepEqual(diverged.data.leftover, [`${SPECS}/billing.md`]);
+  assert.match(readFileSync(lateFile, 'utf8'), /with no gap, edited\./);
+});
+
 // Invariant: apply writes the record rendered in the target file's marker language (a new file in
 // the block's language), never the block's own lines, so a German block lands in English in an
 // English file, an English block in German in a German file, and a `Tests:` line inside the block,

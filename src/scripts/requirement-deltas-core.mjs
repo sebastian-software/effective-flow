@@ -57,7 +57,7 @@ import {
 } from './requirement-deltas-parse-core.mjs';
 import { gitBaseEnv } from './runtime-state-guard.mjs';
 import { makeContext, readWorkingFile, resolveSystemLayout } from './system-state-core.mjs';
-import { fenceScan, headingOf, splitLines } from './system-state-forms-core.mjs';
+import { decode, fenceScan, headingOf, splitLines } from './system-state-forms-core.mjs';
 
 // The pure half, re-exported so every caller of the helper has one import.
 export {
@@ -593,9 +593,23 @@ async function ensureSpecDir(fs, checkoutRoot, specDir, created) {
   }
 }
 
+// The current text of a file as the reader decodes it, or null when it does not exist.
+async function currentText(fs, target) {
+  try {
+    return decode(await fs.readFile(target));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 // Writes one file through a temporary file beside it: a replacement renames over the regular file
-// it replaces, a new file is linked into place and fails when the target appeared meanwhile.
-async function writeGuarded(fs, target, text, { create }) {
+// it replaces, a new file is linked into place and fails when the target appeared meanwhile. A
+// replacement states the text it was planned from as `expected` and refuses to rename over a file
+// that holds anything else, so an edit made after the read is never overwritten. Renaming over a
+// file cannot be conditional, so the check narrows the window between it and the rename to those
+// two calls instead of closing it.
+async function writeGuarded(fs, target, text, { create, expected }) {
   const temporary = path.join(
     path.dirname(target),
     `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
@@ -610,6 +624,9 @@ async function writeGuarded(fs, target, text, { create }) {
     const info = await fs.lstat(target);
     if (info.isSymbolicLink() || !info.isFile()) {
       fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
+    }
+    if (expected !== undefined && (await currentText(fs, target)) !== expected) {
+      fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
     }
     await fs.rename(temporary, target);
   } catch (error) {
@@ -803,13 +820,23 @@ function blockedApply(base, failures, extra = {}) {
 }
 
 // Undoes the writes of one apply in reverse order: every replaced file gets its original bytes
-// back, every created file and directory is removed. A step that fails is reported, never hidden.
+// back, every created file and directory is removed. A file that no longer holds the text this
+// apply left in it was edited since, so it is never overwritten or removed and is reported as
+// left over, like a step that fails. Nothing is hidden.
 async function restoreWrites(fs, written, created, relativeOf) {
   const leftover = [];
   for (const state of [...written].reverse()) {
     try {
-      if (state.create) await fs.rm(state.absolute, { force: true });
-      else await writeGuarded(fs, state.absolute, state.original, { create: false });
+      if ((await currentText(fs, state.absolute)) !== state.output) {
+        leftover.push(state.relative);
+      } else if (state.create) {
+        await fs.rm(state.absolute, { force: true });
+      } else {
+        await writeGuarded(fs, state.absolute, state.original, {
+          create: false,
+          expected: state.output,
+        });
+      }
     } catch {
       leftover.push(state.relative);
     }
@@ -962,8 +989,11 @@ async function applyOperation(input, deps) {
     for (const state of changed) {
       await writeGuarded(fs, state.absolute, `${state.lines.join('\n')}\n`, {
         create: state.create,
+        expected: state.original,
       });
       written.push(state);
+      // What the file holds now is this operation's output; a restore touches nothing else.
+      state.output = await currentText(fs, state.absolute);
     }
   } catch (error) {
     const restore = await restoreWrites(fs, written, created, relativeOf);

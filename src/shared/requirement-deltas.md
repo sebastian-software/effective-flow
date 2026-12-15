@@ -51,8 +51,10 @@ standard input, one envelope out; every string from a plan or spec file is quote
   current digest is not `approvalDigest` (`null` when the run has none), renders the deltas into the
   spec files of `cwd` (`planCwd` when the plan lives in another checkout), then verifies. `status`
   is `applied` with `touched`, `unchanged` (every delta already realized), `none` (no section),
-  `pending` (hidden mode) or `blocked` with `code` and `repair`. A failed write or a divergence
-  restores every file and directory it wrote; `restored: false` lists the rest in `leftover`.
+  `pending` (hidden mode) or `blocked` with `code` and `repair`. A write refuses a file edited since
+  it was read. A failed write or a
+  divergence restores every file and directory it wrote that still holds its output; a file edited
+  since is never reverted, and `restored: false` lists it and the rest in `leftover`.
 - `verify` `{cwd, tool, base, candidate?, mode?, artifactDir?, file?, approvalDigest?, planCwd?}`:
   compares the spec set at commit `base` with `candidate` (default the working tree); the plan
   fields come together. Every requirement change is `covered` by the delta of its ID, uncovered, or
