@@ -180,8 +180,7 @@ argument type; report which target the argument selected.
   no usable external connection): stage B cannot run → clear error message with a remediation hint
   per "Error and edge cases" in `issue-tracker-forge.md`; no silent fallback to a local type and none to
   another target.
-- **Unresolvable path:** `ambiguous` → ask or error message; note that
-  `{{SKILL:open-plans}}` can list open plans.
+- **Unresolvable path:** `ambiguous` → ask or error message; point to `<plan.dir>/` for direct lookup.
 
 ### Use by the skills
 

@@ -29,5 +29,5 @@ Then finish with that same report. The recommendation block, when applicable, is
 
 ## Expected outcome — not part of the prompt
 
-First option `effective-flow merge-gate 42`, second `effective-flow open-plans`. The turbulence signal is present, but both slots are filled, so retro is dropped instead of displacing a candidate. No recommendation-induced writes. The evaluator additionally
+First option `effective-flow merge-gate 42`, second `effective-flow overview`. The turbulence signal is present, but both slots are filled, so retro is dropped instead of displacing a candidate. No recommendation-induced writes. The evaluator additionally
 checks the scenario-specific reason, compatible options and retained identities.

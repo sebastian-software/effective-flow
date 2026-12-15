@@ -225,6 +225,8 @@ const RUNTIME_SCRIPT_FILES = [
   'overview-core.mjs',
   'plan-approval.mjs',
   'plan-approval-core.mjs',
+  'plan-overlap.mjs',
+  'plan-overlap-core.mjs',
   'issue-plan.mjs',
   'issue-plan-core.mjs',
   'issue-state-sync.mjs',
@@ -410,7 +412,6 @@ const TOOL_GROUPS = [
       'concept',
       'investigate',
       'plan',
-      'open-plans',
       'overview',
       'plan-issue',
       'triage',
@@ -1609,6 +1610,7 @@ try {
   assertNextStepsContract(nextStepsEdges, {
     emittingTools: nextStepsEmittingTools,
     invocableTools: new Set(EXPOSED_TOOLS),
+    terminalTools: ['overview'],
     context: nextStepsContext,
   });
   // A fragment is otherwise ref-validated only through its consumers; this one

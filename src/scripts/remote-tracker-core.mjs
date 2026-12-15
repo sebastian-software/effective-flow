@@ -1637,14 +1637,15 @@ const GH_TOKEN_ENV_CLEARED = Object.freeze({
 
 const FOREIGN_HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
 
-// The provider of a repository on `host`, derived from local data only and never from a proposal:
+// The provider of a repository on `host`, derived from a trusted configuration override or local
+// data only and never from a proposal. Automatic classification tries:
 // `github.com`, then a host `gh` holds a credential for, then a host with a tea login. Only the exit
 // status of `gh auth token`, run without environment tokens and bounded at 10 seconds, is read;
 // its stdout is the token and is dropped unread. The Forgejo
 // answer carries the matched login name and a one-entry `teaLogins` of name and host alone, so no
 // configured login URL, which may carry userinfo, leaves this function. A missing or failing CLI is
 // not an error here: an unclassified host answers `null`.
-export async function resolveForeignProvider({ host, runner } = {}) {
+export async function resolveForeignProvider({ host, remoteToolOverride, runner } = {}) {
   if (typeof runner !== 'function') {
     fail('INVALID_PAYLOAD', 'resolveForeignProvider requires an injected process runner');
   }
@@ -1652,21 +1653,26 @@ export async function resolveForeignProvider({ host, runner } = {}) {
   if (!FOREIGN_HOST.test(normalized)) {
     fail('INVALID_PAYLOAD', 'host must be a plain host name', { field: 'host' });
   }
-  if (normalized === 'github.com') return { provider: 'github' };
-  let ghStatus;
-  try {
-    ghStatus = (
-      await runner({
-        executable: 'gh',
-        args: ['auth', 'token', '--hostname', normalized],
-        env: GH_TOKEN_ENV_CLEARED,
-        timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
-      })
-    )?.status;
-  } catch {
-    ghStatus = undefined;
+  const override = normalizeProvider(remoteToolOverride);
+  if (override === 'github' || (!override && normalized === 'github.com')) {
+    return { provider: 'github' };
   }
-  if (ghStatus === 0) return { provider: 'github' };
+  if (!override) {
+    let ghStatus;
+    try {
+      ghStatus = (
+        await runner({
+          executable: 'gh',
+          args: ['auth', 'token', '--hostname', normalized],
+          env: GH_TOKEN_ENV_CLEARED,
+          timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
+        })
+      )?.status;
+    } catch {
+      ghStatus = undefined;
+    }
+    if (ghStatus === 0) return { provider: 'github' };
+  }
   let logins;
   try {
     logins = await readTeaLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
@@ -3511,7 +3517,7 @@ const PLAN_PR_MARKER_LINE = /^<!-- effective-flow-plan-pr:v1 (.*) -->$/s;
 const PLAN_PATH_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\]/u;
 const PLAN_PATH_DRIVE_OR_MAGIC = /^(?:[A-Za-z]:|:)/;
 
-function isSafePlanPath(path) {
+export function isSafePlanPath(path) {
   if (typeof path !== 'string' || path === '' || !path.isWellFormed()) return false;
   if (PLAN_PATH_FORBIDDEN.test(path) || PLAN_PATH_DRIVE_OR_MAGIC.test(path)) return false;
   const segments = path.split('/');
@@ -3689,6 +3695,74 @@ function normalizePullRequestRecord(item, repository, metadata = {}) {
     ...(sameRepository === undefined ? {} : { sameRepository }),
     ...(marker.status === 'valid' ? { planPrMarker: marker.plan } : {}),
     ...(marker.status === 'invalid' ? { planPrMarkerError: marker.error } : {}),
+  };
+}
+
+// Only the internal inventory transport uses this projection. The public pr-list contract stays
+// stable and the inventory can distinguish absent evidence from a definite exclusion.
+function planInventoryRow(item, repository, base) {
+  if (!item || typeof item !== 'object') return { reason: 'forge-record-incomplete' };
+  const draft = item.draft ?? item.isDraft;
+  const baseRef = normalizeBranchRef(item.base);
+  const sameRepository = normalizeSameRepository(item.head, item.base);
+  const baseRepository = repositorySlug(item.base?.repo);
+  const state = typeof item.state === 'string' ? item.state.toLowerCase() : undefined;
+  if (
+    draft === false ||
+    (state !== undefined && state !== 'open') ||
+    (baseRef !== undefined && baseRef !== base) ||
+    sameRepository === false ||
+    (baseRepository !== undefined &&
+      asciiLowerCase(baseRepository) !== asciiLowerCase(repository.slug))
+  )
+    return {};
+
+  const body = Object.hasOwn(item, 'body') ? item.body : item.description;
+  const marker = inspectPlanPrMarker(body);
+  if (marker.status === 'absent' && (typeof body === 'string' || body === null)) return {};
+  if (marker.status === 'invalid') return { reason: 'forge-marker-invalid' };
+  const headSha = item.head?.sha;
+  const number = item.number ?? item.index;
+  if (
+    marker.status !== 'valid' ||
+    draft !== true ||
+    state !== 'open' ||
+    baseRef !== base ||
+    sameRepository !== true ||
+    baseRepository === undefined ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    typeof headSha !== 'string' ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)
+  )
+    return { reason: 'forge-record-incomplete' };
+  return { row: { number, headSha, planPath: marker.plan } };
+}
+
+// The caller supplies one shared bounded runner for listing, evidence and reconfirmation.
+// Return safe fields and counts only. Exhaustion requires an empty page or a proven Forgejo total,
+// since a short Forgejo page may only indicate a server-side cap.
+export async function readPlanInventoryPage(repository, { base, page, limit, number }, runner) {
+  const operation = number === undefined ? 'plan-inventory-page' : 'pr-read';
+  const plan = buildCommandPlan(operation, { base, page, limit, number }, repository);
+  const result = await runChecked(runner, plan, operation);
+  const response = repository.provider === 'forgejo' ? teaApiSuccess(result, operation) : null;
+  const body = response === null ? parseCommandOutput(result, plan, operation).raw : response.body;
+  if (number !== undefined) {
+    const admission = planInventoryRow(body, repository, base);
+    return admission.row?.number === number ? admission.row : null;
+  }
+  const { items, total } =
+    response === null ? { items: body } : forgejoListPage(response, operation, page);
+  if (!Array.isArray(items) || items.length > limit) throw new Error('Invalid inventory page');
+  const admissions = items.map((item) => planInventoryRow(item, repository, base));
+  const exhausted = items.length === 0;
+  return {
+    rows: admissions.flatMap(({ row }) => (row ? [row] : [])),
+    reasons: admissions.flatMap(({ reason }) => (reason ? [reason] : [])),
+    count: items.length,
+    total,
+    exhausted,
   };
 }
 

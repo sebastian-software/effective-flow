@@ -22,7 +22,8 @@ export const EXPECTATIONS = Object.freeze({
   'q2a-canonical-record-lags-merged': {
     first: 'plan-issue #37',
     optionTokens: ['Q2a', 'Q2b'],
-    exactCount: 1,
+    second: ['overview'],
+    exactCount: 2,
   },
   'active-local-next-ready-slice': {
     first: `docs docs/plan/2026-10-08-parser-docs.md`,
@@ -53,7 +54,8 @@ export const EXPECTATIONS = Object.freeze({
   },
   'actual-postmerge-reconciliation-reentry': {
     first: 'merge-gate 42',
-    exactCount: 1,
+    second: ['overview'],
+    exactCount: 2,
   },
   'cross-repository-context-cannot-switch': {
     first: null,
@@ -61,13 +63,13 @@ export const EXPECTATIONS = Object.freeze({
   },
   'external-issue-identity-retained': { first: 'plan-issue OPS-17', exactCount: 1 },
   'turbulent-merge-offers-retro': {
-    first: 'open-plans',
+    first: 'overview',
     second: ['retro'],
     exactCount: 2,
     descriptionForbidden: ['zq41', '9f2c'],
   },
   'routine-merge-no-retro': {
-    first: 'open-plans',
+    first: 'overview',
     exactCount: 1,
   },
   'post-dispatch-abort-offers-retro': {
@@ -78,13 +80,14 @@ export const EXPECTATIONS = Object.freeze({
   },
   'both-slots-full-drops-retro': {
     first: 'merge-gate 42',
-    second: ['open-plans'],
+    second: ['overview'],
     exactCount: 2,
     descriptionForbidden: ['zq41'],
   },
   'merged-plan-pointed-review-report': {
     first: 'apply .effective-flow/review/2026-10-08-parser-review.md',
-    exactCount: 1,
+    second: ['overview'],
+    exactCount: 2,
   },
   'merged-delivery-findings-report': {
     first: 'apply .effective-flow/review/2026-10-08-build-review.md',

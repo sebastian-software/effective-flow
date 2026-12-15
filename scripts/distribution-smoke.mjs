@@ -108,6 +108,8 @@ const RUNTIME_SCRIPT_FILES = [
   'overview-core.mjs',
   'plan-approval.mjs',
   'plan-approval-core.mjs',
+  'plan-overlap.mjs',
+  'plan-overlap-core.mjs',
   'plan-lint.mjs',
   'plan-lint-core.mjs',
   'plan-publication.mjs',

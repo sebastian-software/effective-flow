@@ -2375,11 +2375,13 @@ test('parseNextStepsTable reads the live shared next-steps table', () => {
     edges.some((edge) => edge.tool === 'plan' && edge.then.startsWith('{{SKILL:apply}}')),
     'the live table must route a finished plan to apply',
   );
-  // Every edge target is itself a tool with rows, so no edge leads into a
-  // terminal that recommends nothing.
+  // Overview ends with its own status-card recommendation and has no shared table row.
+  const emittingTools = new Set(edges.map((edge) => edge.tool));
   assert.doesNotThrow(() =>
     assertNextStepsContract(edges, {
-      emittingTools: new Set(edges.map((edge) => edge.tool)),
+      emittingTools,
+      invocableTools: new Set([...emittingTools, 'overview']),
+      terminalTools: ['overview'],
       context: 'src/shared/next-steps.md',
     }),
   );

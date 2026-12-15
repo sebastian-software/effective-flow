@@ -82,6 +82,9 @@ no separate completion question is asked.
 
 ### Availability
 
+The interactive plan overlap inventory has its own read contract in `plan-overlap`. It reuses the
+publication marker, with bounded open-PR pages and target-pinned evidence across plan paths.
+
 ```lazy-include
 worktree-integration
 when: the mode and gates above left publication open — its receipt, base-resolution, provisioning and lifecycle rules apply from here, and reading it is mandatory before any `git worktree add`

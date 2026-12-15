@@ -216,8 +216,8 @@ Applies to States A, C, and D. The archived-basis arm runs none of it.
 
 The plan file was authored in its source checkout and its copy stays there after the take-over. That
 redundant copy is what makes a later `git merge` or checkout refuse over an untracked working-tree
-file — Git refuses even when the content is byte-identical — and what leaves a phantom top-level plan
-that `{{SKILL:open-plans}}` reports as open. Remove it, under all of these preconditions, in order:
+file — Git refuses even when the content is byte-identical — and what leaves a phantom open plan
+in the top-level directory. Remove it, under all of these preconditions, in order:
 
 1. The take-over is staged in `EXECUTION_ROOT`, or — in State D — `A` is confirmed tracked.
 2. The path resolves inside `SOURCE_ROOT` as an absolute handle **and is untracked there**,

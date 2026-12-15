@@ -1127,7 +1127,7 @@ const READ_FLAGS =
 
 // Reads a plan through one descriptor that is proven to be the regular file the containment check
 // saw: no symlink at the last component, same device and inode, so a swap in between fails closed.
-export function readPlanFile(file, fs, { publication = false } = {}) {
+export function readPlanFile(file, fs, { publication = false, maxBytes = MAX_PLAN_BYTES } = {}) {
   let descriptor;
   try {
     descriptor = fs.openSync(file.real, READ_FLAGS);
@@ -1144,7 +1144,7 @@ export function readPlanFile(file, fs, { publication = false } = {}) {
       fail('UNSAFE_PATH', `plan file changed after its containment check: ${file.path}`);
     }
     if (!publication) return fs.readFileSync(descriptor, 'utf8');
-    const limit = MAX_PLAN_BYTES;
+    const limit = Math.min(maxBytes, MAX_PLAN_BYTES);
     if (stat.size > limit) fail('PUBLICATION_METADATA_INVALID', 'plan exceeds 512 KiB');
     const buffer = Buffer.alloc(limit + 1);
     let length = 0;
