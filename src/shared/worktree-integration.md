@@ -480,13 +480,11 @@ options:
    `EXECUTION_ROOT` for this step.
    - `branch` / Branch only: leave the branch, report the name and a note about later
      PR creation, and any `Requirement deltas:` blocked or unplaced line archival reported.
-   - `merge`: the target is the recorded resolved local base branch or the
-     explicit `delivery.returnBranch`. Ensure that the target working tree
-     is clean; otherwise inform instead of merging. If the local target branch is
-     behind its remote-tracking ref, point that out. Merge the delivery branch –
-     prefer fast-forward, otherwise a merge commit; on conflict stop, leave the branch
-     and inform the user, no automatic conflict resolution. Report any
-     `Requirement deltas:` blocked or unplaced line archival reported; it never stops the merge.
+   - `merge`: the target is the recorded resolved local base branch or the explicit
+     `delivery.returnBranch`. Pin its local tip as `expectedOid` and the verified delivery
+     branch tip as `deliveryTipOid`. Point out when the local target is behind its
+     remote-tracking ref. Prepare and apply the exact candidate per "Direct local merge" below.
+     Keep the delivery branch and report any failure or repair.
    - `pr`: resolve and record the final delivery-branch head OID after every intended commit and
      require a non-empty verified commit range against the recorded resolved base ref. Delegate to
      `{{SKILL:pr}}` and pass the exact delivery branch, base branch, verified final head OID,
@@ -536,6 +534,32 @@ source path from a removed execution worktree. Suppressed delegations still emit
    Do not switch a reused harness-managed checkout back, including from a branch
    `harness-branch-reuse` created there. If an applicable switch-back fails,
    explicitly report the actual branch as a side effect.
+
+### Direct local merge
+
+Run `node <skill-root>/scripts/delivery-selection.mjs local-merge-direct` at
+`RUNTIME_STATE_ROOT` with
+`{runtimeStateRoot, localBranch, deliveryBranch, deliveryTipOid, expectedOid, message}`.
+`localBranch` is the actual target and `message` is the merge message in `language.git`.
+`already-integrated` completes without a write. `candidate` names the fast-forward's exact
+`targetOid`. On `needs-merge-commit` repeat with `--apply` to prepare a merge commit without
+updating any ref, index or checkout. A conflict stops and retains the branch for manual repair.
+
+```lazy-include
+requirement-deltas
+when: direct worktree completion has prepared a local merge candidate outside hidden mode
+```
+
+Apply "Merge-time check" with this workflow as `tool`, `route: local`, `base: expectedOid` and
+`candidate: targetOid`. Only after it passes, or when hidden mode defers it, call
+`local-merge-direct --apply` with the same payload replacing `message` with `targetOid`.
+The helper rechecks the target and delivery tip, refuses a target in use elsewhere or a dirty
+target checkout, and updates the actual target by compare-and-swap against `expectedOid`.
+If the target was checked out here, Git aligns the checkout to the candidate with its index
+lock, without force or overwriting ignored files. Report the resulting checkout and any
+`refRestored`, `worktreeRestored` or `mutationMayHaveSucceeded` details on a failure.
+A lost compare-and-swap stops without retrying. Report any `Requirement deltas:` blocked or
+unplaced line archival reported as information.
 
 ### Build user pause
 

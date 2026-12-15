@@ -52,8 +52,17 @@ whether that tip is already in the base (`merge-base --is-ancestor`), then repea
 checks, then the expected base. By `status`:
 
 - `already-integrated`: skip the expected-base rule, the question and the update; go to removal.
-- `ready`: repeat the call with `--apply`; `applied` goes to removal.
+- `ready`: run the merge-time check below, then repeat the call with `--apply`; `applied` goes to removal.
 - `base-moved`, from either call: the base-moved rule below.
+
+```lazy-include
+requirement-deltas
+when: a verified deliver local merge candidate is about to be applied outside hidden mode
+```
+
+Before each `local-merge --apply`, run "Merge-time check" with `tool: deliver`, `route: local`,
+`base: expectedOid` and `candidate: targetOid`. On a stop keep the branch and follow "Stops and
+report". If the first apply finds a moved base, discard its check evidence.
 
 The base ref moves only by compare-and-swap against `expectedOid`: the creation OID for a
 fast-forward, the merge's first parent for a merge commit. A base that was rewound or rewritten
@@ -126,7 +135,8 @@ advanced source `HEAD` the adoption accepted, or the run stops.
    move the record to `failed`, and report it as the dirty-validation stop below. Never force a
    checkout or reset.
 4. A failed validation stops after the restore.
-5. After a passing one, `local-merge --apply` with the step 6 shape, `deliveryBranch` and
+5. After a passing one, apply the merge-time check above at the new `expectedOid` and `mergeOid`.
+   Then `local-merge --apply` with the step 6 shape, `deliveryBranch` and
    `creationOid` unchanged, but `expectedOid` as above, `targetOid: <mergeOid>` and
    `expectedParents: [expectedOid, <finalHead>]`, verifies both parents and moves the base; on the
    base it aligns the source as above, with the merge as the new source `HEAD`. A base that moved again (`BASE_CAS_LOST`) stops: no second question and no second merge.

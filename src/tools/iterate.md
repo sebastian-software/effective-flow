@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 1993
+contextBudget: 2000
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -1089,7 +1089,15 @@ validation-environment-continuation
 when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or `not executed (time)` and step 3 decides whether the round continues
 ```
 
+```lazy-include
+requirement-deltas
+when: an iterate round is about to push a verified result or hand back local commits outside hidden mode
+```
+
 ### Phase 5: Delivery back (PR mode only)
+
+Before step 1, apply "Publication recheck" against the PR's actual base with `mode: pr` and
+`route: forge`. On a stop, retain the commits and checkout and report at Phase 6 via the controlled-stop lifecycle.
 
 1. Push the head branch normally (no force). If the push fails due to diverged remote history:
    stop, report the conflict, overwrite no history, and resolve no threads.
@@ -1126,6 +1134,9 @@ when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or
    `merge-gate-checkout-boundary`, until the checkout is cleaned or released.
 
 ### Phase 6: Summary
+
+Before handing back local-mode commits, apply the same recheck against the resolved local base
+with `mode: local` and `route: local`. Report a blocking result and the retained branch.
 
 1. Delete the wisdom file and, where Phase 0 step 12 bound a scope, release it through
    `node <skill-root>/scripts/repair-attempt.mjs scope-release` with

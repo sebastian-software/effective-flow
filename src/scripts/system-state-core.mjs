@@ -31,6 +31,7 @@ import {
   resolveConfiguration,
   treeEntryKind,
 } from './config-resolve-core.mjs';
+import { originalObjectRunner } from './pr-delivery-git-core.mjs';
 import {
   O_NOFOLLOW,
   assertDirectoryChain,
@@ -227,6 +228,7 @@ export function makeContext(deps) {
     runner: deps.runner,
     env: deps.env ?? process.env,
     fs: deps.fs ?? nodeFs,
+    strictCommitReads: deps.strictCommitReads === true,
   };
 }
 
@@ -292,20 +294,32 @@ async function verifyCommit(context, cwd, oid, field) {
 // Paths are walked component by component, each entry's kind taken from its parent tree (the
 // resolver's `treeEntryKind`), so a symlink or submodule is `other` and never followed: a path
 // through one is `other`, and a path below a regular file is absent.
-function commitReader(context, cwd, commit) {
+export function commitReader(context, cwd, commit) {
   const listings = new Map();
   const listing = async (oid) => {
     if (listings.has(oid)) return listings.get(oid);
     const output = await gitOutput(context, cwd, ['ls-tree', '-z', '--full-tree', oid]);
     const entries = new Map();
     const failGit = (message) => fail('GIT_FAILED', message);
-    for (const [name, found] of parseTreeListing(output.toString('utf8'), oid, failGit)) {
+    const text = context.strictCommitReads
+      ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(output)
+      : output.toString('utf8');
+    const parsed = parseTreeListing(text, oid, failGit);
+    if (
+      context.strictCommitReads &&
+      text !== '' &&
+      (!text.endsWith('\0') || parsed.size !== text.split('\0').length - 1)
+    ) {
+      failGit(`git ls-tree printed an incomplete or ambiguous listing for ${oid}`);
+    }
+    for (const [name, found] of parsed) {
       entries.set(name, { kind: treeEntryKind(found), oid: found.oid });
     }
     listings.set(oid, entries);
     return entries;
   };
   return {
+    strict: context.strictCommitReads,
     // The entries of one tree as `{ name, kind, oid }`, in the tree's order, `kind` as `entry`
     // reports it (`tree`, `file` or `other`; a symlink or submodule is `other`).
     async children(oid) {
@@ -326,7 +340,11 @@ function commitReader(context, cwd, commit) {
     async size(oid) {
       const output = (await gitOutput(context, cwd, ['cat-file', '-s', oid])).toString('utf8');
       const size = Number(output.trim());
-      if (!Number.isSafeInteger(size) || size < 0) {
+      if (
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        (context.strictCommitReads && !/^\d+\n?$/.test(output))
+      ) {
         fail('GIT_FAILED', `git cat-file printed no size for ${oid}`);
       }
       return size;
@@ -600,13 +618,27 @@ export async function readWorkingFile(context, layout, absolute, { within } = {}
 // Standard mode at a commit: the entry's mode comes from its parent tree, and the blob's size is
 // checked before its content is read.
 export async function readCommitFile(layout, relative) {
-  const found = await layout.reader.entry(relative);
+  return readCommitText(layout.reader, relative, MAX_LAYER_FILE_BYTES);
+}
+
+export async function readCommitText(reader, relative, maxBytes) {
+  const found = await reader.entry(relative);
   if (found === null) return fileStatus('absent');
   if (found.kind !== 'file') return fileStatus('unsafe-path', 'not-regular');
-  if ((await layout.reader.size(found.oid)) > MAX_LAYER_FILE_BYTES) {
+  const size = await reader.size(found.oid);
+  if (size > maxBytes) {
     return fileStatus('unreadable', 'byte-cap');
   }
-  return { status: 'ok', text: decode(await layout.reader.blob(found.oid)) };
+  const bytes = await reader.blob(found.oid);
+  if (reader.strict) {
+    if (bytes.length !== size) return fileStatus('unreadable', 'incomplete-blob');
+    try {
+      return { status: 'ok', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+    } catch {
+      return fileStatus('unreadable', 'invalid-utf8');
+    }
+  }
+  return { status: 'ok', text: decode(bytes) };
 }
 
 class LayerGuardError extends Error {
@@ -852,7 +884,8 @@ export async function resolveSystemLayout(context, validated) {
 async function run(operation, input, deps) {
   const validated = validateInput(operation, input);
   if (typeof deps.runner !== 'function') fail('INTERNAL_ERROR', 'a process runner is required');
-  const context = makeContext(deps);
+  const runner = validated.oid === null ? deps.runner : originalObjectRunner(deps.runner);
+  const context = makeContext({ ...deps, runner });
   const { config, layout, stop } = await resolveSystemLayout(context, validated);
   if (stop) {
     const data = { ...baseData(operation, config, layout), ...stop };

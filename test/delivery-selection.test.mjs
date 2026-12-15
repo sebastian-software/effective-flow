@@ -274,12 +274,12 @@ test('the CLI emits one machine envelope, one diagnostic, and the stable exit st
   assert.equal(result.stderr, 'INVALID_PAYLOAD: unknown operation: unknown\n');
 });
 
-test('upstream operations are dispatched and only fast-forward previews by default', () => {
+test('upstream operations are dispatched and mutation operations preview by default', () => {
   assert.ok(DELIVERY_SELECTION_OPERATIONS.includes('upstream-status'));
   assert.ok(DELIVERY_SELECTION_OPERATIONS.includes('fast-forward'));
   assert.deepEqual(
     [...DELIVERY_SELECTION_DRY_RUN_OPERATIONS],
-    ['transfer', 'fast-forward', 'local-merge', 'local-merge-commit'],
+    ['transfer', 'fast-forward', 'local-merge', 'local-merge-commit', 'local-merge-direct'],
   );
 
   assert.equal(isDryRun('fast-forward', undefined), true);
@@ -1098,11 +1098,11 @@ test('publication-preflight compares only head and base for a detached source', 
   assert.deepEqual(onBase.data.reasons, ['head-is-base']);
 });
 
-// Invariant: both local-merge operations write only on `--apply`, and every payload error is
+// Invariant: local merge operations write only on `--apply`, and every payload error is
 // reported before any Git call (the runner below fails the test if one is made), including an
 // update call without its delivery branch, with an option-like one, or with the base as one.
-test('local-merge and local-merge-commit preview by default and reject malformed input before Git', async () => {
-  for (const operation of ['local-merge', 'local-merge-commit']) {
+test('local merge operations preview by default and reject malformed input before Git', async () => {
+  for (const operation of ['local-merge', 'local-merge-commit', 'local-merge-direct']) {
     assert.ok(DELIVERY_SELECTION_OPERATIONS.includes(operation));
     assert.equal(isDryRun(operation, undefined), true);
     assert.equal(isDryRun(operation, true), false);
