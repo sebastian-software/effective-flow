@@ -1549,6 +1549,109 @@ test('accepting an issue removes only triage-owned needs-planning labels', async
   }
 });
 
+test('a refused readiness removal keeps ownership and the next acceptance can retry', async (t) => {
+  const root = repository(t);
+  let refuseRemoval = true;
+  const fake = forge({
+    issues: [issue(1)],
+    fail: { 'issue-label-remove': () => (refuseRemoval ? 'STALE_WRITE' : null) },
+  });
+  const selection = { references: ['#1'] };
+  const draft = () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }];
+  await triageRun(root, fake, { selection, assess: needsWork, drafts: draft });
+  const refused = await triageRun(root, fake, { selection, assess: assessment });
+  assert.equal(refused.applied.issues[0].failed.code, 'STALE_WRITE');
+  assert.deepEqual(triageLabels(fake, 1), [NEEDS_PLANNING, READY]);
+
+  refuseRemoval = false;
+  const retry = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+  assert.equal(retry.applied.issues[0].outcome, 'applied');
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
+});
+
+test('an acknowledged readiness addition retains ownership when readback fails', async (t) => {
+  const root = repository(t);
+  let refuseReadback = true;
+  const fake = forge({
+    issues: [issue(1)],
+    fail: {
+      'issue-read': () =>
+        refuseReadback && fake.state.issues.get(1).labels.includes(NEEDS_PLANNING)
+          ? 'COMMAND_FAILED'
+          : null,
+    },
+  });
+  const selection = { references: ['#1'] };
+  const first = await triageRun(root, fake, {
+    selection,
+    assess: needsWork,
+    drafts: () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }],
+  });
+  assert.equal(first.applied.issues[0].failed.code, 'COMMAND_FAILED');
+  refuseReadback = false;
+  const accepted = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+  assert.equal(accepted.applied.issues[0].outcome, 'applied');
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
+});
+
+test('readiness recovery keeps ambiguous additions and reattached labels out of automatic removal', async (t) => {
+  const draft = () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }];
+  const selection = { references: ['#1'] };
+  for (const operation of ['issue-label-add', 'issue-label-remove']) {
+    await t.test(operation, async (t) => {
+      const root = repository(t);
+      let loseResponse = true;
+      const fake = forge({
+        issues: [issue(1)],
+        fail: {
+          [operation]: (input) => {
+            if (
+              !loseResponse ||
+              (operation === 'issue-label-add' && !input.payload.labels.includes(NEEDS_PLANNING))
+            )
+              return null;
+            const labels = fake.state.issues.get(1).labels;
+            if (operation === 'issue-label-add') labels.push(NEEDS_PLANNING);
+            else labels.splice(labels.indexOf(NEEDS_PLANNING), 1);
+            return 'COMMAND_FAILED';
+          },
+        },
+      });
+      const first = await triageRun(root, fake, { selection, assess: needsWork, drafts: draft });
+      if (operation === 'issue-label-add') {
+        assert.equal(first.applied.issues[0].failed.code, 'COMMAND_FAILED');
+      } else {
+        const removal = await triageRun(root, fake, { selection, assess: assessment });
+        assert.equal(removal.applied.issues[0].failed.code, 'COMMAND_FAILED');
+        // A person reattaches the label after the forge accepted the removal.
+        fake.state.issues.get(1).labels.push(NEEDS_PLANNING);
+      }
+      loseResponse = false;
+      const attempted = fake
+        .mutations()
+        .filter(({ operation }) => operation === 'issue-label-remove').length;
+      const retry = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+      assert.equal(retry.applied.issues[0].failed.code, 'TRIAGE_READINESS_RECOVERY');
+      assert.ok(triageLabels(fake, 1).includes(NEEDS_PLANNING));
+      assert.equal(
+        fake.mutations().filter(({ operation }) => operation === 'issue-label-remove').length,
+        attempted,
+      );
+
+      fake.state.issues.get(1).labels = fake.state.issues
+        .get(1)
+        .labels.filter((label) => label !== NEEDS_PLANNING);
+      const settled = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+      assert.equal(settled.applied.issues[0].outcome, 'applied');
+      assert.deepEqual(triageLabels(fake, 1), [READY]);
+      assert.equal(
+        fake.mutations().filter(({ operation }) => operation === 'issue-label-remove').length,
+        attempted,
+      );
+    });
+  }
+});
+
 async function prepareRejection(root, fake) {
   const { permission, inventory: data } = await inventory(root, fake, { references: ['#1'] });
   const checked = await validated(root, data, [

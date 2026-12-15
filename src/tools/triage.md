@@ -1,7 +1,7 @@
 ---
 description: "Assesses single tracker issues from any author and returns a cited verdict per issue: reject, implement or needs-work. After exact per-issue confirmation, it can record the reason, add the mapped readiness label for an open verdict, or close a rejection as not planned."
 catalogHint: "Decides whether single issues should be rejected, implemented or need work, with cited reasons."
-contextBudget: 337
+contextBudget: 343
 ---
 
 # Effective Flow Triage
@@ -275,6 +275,10 @@ interrupted run) blocks a re-apply until `retryAfter`. A `failed` code `UNSAFE_R
 the issue's runtime state could not be read or written; relay it. For `TRIAGE_CLOSE_RECOVERY`,
 ask the maintainer to inspect the tracker history and reason. A past confirmation cannot close a reopened issue.
 A run-level `failed` at `labels-ensure` stops every further write; report it. Then call `report-write` again with `applied` set to that result.
+
+An unconfirmed readiness write followed by a still-present label reports
+`TRIAGE_READINESS_RECOVERY`. Check the issue history and reconcile the label on the forge before
+retrying. The helper treats a fresh absence as settled and retains ownership on a definite refusal.
 
 ## Phase 10: Completion
 
