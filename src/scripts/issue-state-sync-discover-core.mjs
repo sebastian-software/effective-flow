@@ -468,7 +468,7 @@ async function deliveryMerges(page, at, external) {
         (error) => book.fail('pull-request', error, { commit }),
       );
       if (ended === undefined) failed.add(commit);
-      if (ended === undefined || ended === null || ended.number === named) continue;
+      if (ended === undefined || ended === null) continue;
       ({ number, commit: tip } = ended);
       merge = await evidence(number, commit);
       if (failed.has(commit) || !delivers(merge, planFile, tip)) continue;

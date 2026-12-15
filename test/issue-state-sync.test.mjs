@@ -2955,6 +2955,13 @@ test('a rebase merge and a custom squash subject are discovered as deliveries of
   merged(82, squash);
   // An archive no merged pull request ends, such as a direct push, is no delivery.
   world.target(filesOf(83), 'develop', 'docs: direct push');
+  // An earlier commit of a rebase merge can end in the number of its own pull request while a later
+  // commit is the reported merge tip: the tip is read against the same evidence.
+  world.addIssue(84);
+  world.pull(84, { files: filesOf(84) });
+  world.target(filesOf(84), 'develop', 'docs: archive the plan (#84)');
+  const tip84 = world.target({ 'notes.md': 'later\n' }, 'develop', 'chore: later follow up');
+  merged(84, tip84);
   const run = await sweep(world);
   assert.ok(run.pages.every((page) => page.blocker === undefined));
   assert.deepEqual(run.failures, []);
@@ -2964,6 +2971,7 @@ test('a rebase merge and a custom squash subject are discovered as deliveries of
     [
       [81, tip],
       [82, squash],
+      [84, tip84],
     ],
   );
 });
