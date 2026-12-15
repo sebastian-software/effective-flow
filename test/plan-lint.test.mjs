@@ -31,6 +31,7 @@ import {
   readIssueHeader,
 } from '../src/scripts/plan-lint-core.mjs';
 import { main } from '../src/scripts/plan-lint.mjs';
+import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 
 const CLI = fileURLToPath(new URL('../src/scripts/plan-lint.mjs', import.meta.url));
 
@@ -2069,4 +2070,73 @@ test('planSectionsByMeaning reads the Approval view: both headings, subheadings 
     { heading: '## Freigabeansicht', line: 13, body: ['zwei'] },
   ]);
   assert.deepEqual(planSectionsByMeaning('# T\n\n## Requirement\n\nBody\n', 'Approval view'), []);
+});
+
+// Invariant: plan-lint reports a plan's requirement deltas structurally (count, operations, parse
+// failures) under the quoted-data preamble and adds only the state of one capability-specs check;
+// it judges no precondition, so an `add` of an ID the working tree already uses is no lint failure,
+// and a delta-free directory keeps its output shape.
+test('lint: a plan with requirement deltas carries the structural result and the spec check state only', async () => {
+  const deltaSection = (heading) =>
+    [
+      '## Requirement deltas',
+      '',
+      `### ${heading}`,
+      '',
+      'Capability: billing',
+      '',
+      '```markdown',
+      '## BILL-001: Taken',
+      '',
+      '### Scenario: S',
+      '',
+      '- WHEN a',
+      '- THEN b',
+      '```',
+      '',
+    ].join('\n');
+  const withDeltas = (heading) =>
+    ENGLISH_PLAN.replace('## Requirement\n', `${deltaSection(heading)}\n## Requirement\n`);
+  await withTempDirAsync(async (root) => {
+    const git = (...args) =>
+      assert.equal(spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' }).status, 0);
+    git('init', '--quiet');
+    write(root, 'docs/plan/a-plan.md', withDeltas('add BILL-001'));
+    write(root, 'docs/plan/b-plan.md', ENGLISH_PLAN);
+    write(root, 'docs/plan/c-plan.md', withDeltas('replace BILL-001'));
+    write(
+      root,
+      'docs/system/specs/billing.md',
+      '# Billing\n\n## BILL-001: Taken\n\n### Scenario: S\n\n- WHEN a\n- THEN b\n',
+    );
+    const sync = lintPlans({ cwd: root, planDir: 'docs/plan' });
+    assert.match(sync.preamble.join(' '), /requirementDeltas/);
+    const [parsed, plain, malformed] = sync.files;
+    assert.deepEqual(parsed.requirementDeltas, {
+      count: 1,
+      deltas: [{ operation: 'add', id: 'BILL-001', capability: 'billing' }],
+      failures: [],
+    });
+    assert.equal(plain.requirementDeltas, undefined);
+    assert.deepEqual(
+      malformed.requirementDeltas.failures.map((entry) => entry.code),
+      ['delta-invalid-block'],
+    );
+
+    const skipped = await executeOperation('lint', { cwd: root, planDir: 'docs/plan' }, {});
+    assert.equal(skipped.data.files[0].requirementDeltas.specCheck, 'skipped');
+    const checked = await executeOperation(
+      'lint',
+      { cwd: root, planDir: 'docs/plan' },
+      { runner: createProcessRunner() },
+    );
+    assert.equal(checked.ok, true, JSON.stringify(checked.error));
+    assert.equal(checked.data.files[0].requirementDeltas.specCheck, 'ok');
+    assert.deepEqual(checked.data.files[0].requirementDeltas.failures, [], 'no precondition');
+  });
+  withTempDir((root) => {
+    write(root, 'docs/plan/b-plan.md', ENGLISH_PLAN);
+    const plainOnly = executeOperation('lint', { cwd: root, planDir: 'docs/plan' });
+    assert.deepEqual(Object.keys(plainOnly.data), ['files']);
+  });
 });

@@ -1,7 +1,7 @@
 ---
 description: "Writes actionable local implementation plans without generating code. A single issue reference is always planned as one local plan file with an issue header, reusing an existing plan for that issue; several references stop with a recommendation to split the call. Records the recommended implementation workflow in the plan header."
 catalogHint: "Writes actionable local plans and can publish them; `plan #N` plans an issue as one local plan file."
-contextBudget: 870
+contextBudget: 878
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -477,6 +477,14 @@ Rules:
 - Write the approval view per `plan-contract` "Approval view" last, from the finished body, and
   keep it in agreement with every later revision, including its glossary change lines when Phase 1
   found a glossary.
+- When the plan changes normative behavior a capability spec states, write its
+  `## Requirement deltas` section and one view line per delta:
+
+```lazy-include
+requirement-deltas
+when: the plan adds, changes, renames or removes a requirement of a capability spec
+```
+
 - Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check. Start a criterion only verifiable after the merge with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`) exactly per `shared/post-merge-criteria.md`, so executing workflows carry it as pending.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
   repair is one exact line (German `Erwarteter Fehlschlag:`):

@@ -21,6 +21,7 @@ use it consistently throughout the artifact:
 | Outcome checkpoint   | `## Ergebnis-Checkpoint`                            | `## Outcome checkpoint`                      |
 | Architecture         | `## Architekturentscheidungen`                      | `## Architecture decisions`                  |
 | Affected files       | `## Betroffene Dateien`                             | `## Affected files`                          |
+| Requirement deltas   | `## Anforderungsdeltas`                             | `## Requirement deltas`                      |
 | Implementation       | `## Implementierungsdetails`                        | `## Implementation details`                  |
 | Approach             | `### Vorgehen`                                      | `### Approach`                               |
 | Component structure  | `### Komponentenstruktur`                           | `### Component structure`                    |
@@ -111,7 +112,9 @@ when: an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, 
 New local plan files lead with `## Approval view` (German `## Freigabeansicht`), directly after
 the header fields and before Requirement: the part a person approves. It states the intent, the affected
 requirement IDs when the plan has any, the non-goals, the decisions taken and the risks, plus one
-summary line per normative delta once the plan carries deltas. When the project has a glossary
+summary line per requirement delta once the plan carries deltas —
+`Requirement delta: <operation> <ID> — <name>` (German `Anforderungsdelta: <operation> <ID> — <Name>`,
+the operation token unchanged; a `remove` names the removed requirement). When the project has a glossary
 (`system-state`), the view also carries one glossary change line per domain term the plan
 introduces or renames — `Glossary change: <term> — new` or
 `Glossary change: <term> — renamed from <old term>` (German `Glossaränderung: <Begriff> — neu` or
@@ -123,6 +126,11 @@ plan rather than compress the view; the full detail stays in the body. The view 
 state, and no heading or field anywhere in the plan records a person's approval; `**Result:**` stays
 the agent review result. Legacy plans without the section stay valid but cannot be approved until
 it is added. Offer, receipt, forge confirmation and the decision: `shared/plan-approval.md`.
+
+```lazy-include
+requirement-deltas
+when: a plan changes a capability-spec requirement, or its `## Requirement deltas` / `## Anforderungsdeltas` section is written or read
+```
 
 ### Single review-result line
 

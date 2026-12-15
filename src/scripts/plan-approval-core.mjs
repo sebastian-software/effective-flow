@@ -2,8 +2,10 @@
 //
 // The prose contract is `shared/plan-approval.md`; this module makes its mechanical half
 // deterministic. Three operations, each with a closed input schema and one JSON envelope:
-// - `view` (read-only): reads the artifact through plan-lint's trusted path, extracts its leading
-//   approval view, applies the 40-line budget and returns the canonical digest.
+// - `view` (read-only apart from the requirement-delta precheck's fetch of the plan's base branch):
+//   reads the artifact through plan-lint's trusted path, extracts its leading approval view,
+//   applies the 40-line budget, returns the canonical digest over the view and the plan's normative
+//   payload, and runs the pre-offer checks (`PRE_OFFER_CHECKS`) on a ready view.
 // - `receipt-write` (local write): records an interactive confirmation of that digest in trusted
 //   runtime state. Only a top-level interactive call that names the current digest may write; every
 //   other call fails with `RECEIPT_WRITE_FORBIDDEN` (`details.reason: 'receipt-write-forbidden'`).
@@ -26,14 +28,31 @@ import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import {
+  CanonicalJsonError,
+  canonicalJson as neutralCanonicalJson,
+} from './canonical-json-core.mjs';
+import {
   MAX_PLAN_BYTES,
   PlanLintError,
   normalizePlanText,
   planSectionsByMeaning,
+  readBaseBranchHeader,
   readPlanFile,
   resolveFileEntry,
   resolveRoots,
 } from './plan-lint-core.mjs';
+// Only the pure delta half: this module never applies or verifies a delta. The offer's precheck
+// against the fetched target is injected as `deps.precheckDeltas` (`plan-approval.mjs` passes
+// `requirement-deltas-core.mjs`'s); without it a plan with deltas is not offered.
+import {
+  DELTA_DATA_PREAMBLE,
+  DELTA_SECTION_MEANING,
+  deltaPayload,
+  deltaSummary,
+  deltasFromPayload,
+  failure as deltaFailure,
+  parseDeltaSections,
+} from './requirement-deltas-parse-core.mjs';
 import {
   executeOperation as executeTrackerOperation,
   parseRemoteLocation,
@@ -60,17 +79,53 @@ export const DECISION_SOURCES = Object.freeze(['receipt', 'native-review', 'appr
 // The canonical serialization of the approval view. A change to `canonicalViewText`,
 // `canonicalJson` or the digest envelope is a new version, never an edit of this one.
 export const SERIALIZATION_VERSION = 'plan-approval-view/v1';
-// The opaque normative payload a plan digest covers beside its view. Until requirement deltas exist
-// the payload is this explicit empty one; a later package extends it through `approvalDigest`.
+// The normative payload a plan digest covers beside its view. A plan without a
+// `## Requirement deltas` section keeps this explicit empty one, so its digest and every approval
+// of it stay unchanged; a plan with deltas binds `normative-payload/v1` (`requirement-deltas-core`).
 export const EMPTY_NORMATIVE_PAYLOAD = Object.freeze({
   version: 'normative-payload/v0',
   members: Object.freeze({}),
 });
 export const VIEW_LINE_BUDGET = 40;
 export const DIGEST_PREFIX_LENGTH = 12;
-// The checks that must pass before approval is offered. Empty in this package; a later package adds
-// its delta precondition here so every caller of `view` applies it.
-export const PRE_OFFER_CHECKS = Object.freeze([]);
+
+// The requirement-delta precheck of the approval offer: the plan's deltas against the spec set at
+// the fetched tip of its `**Base branch:**` (the resolved layout decides hidden mode). Null for a
+// plan without deltas; a missing injected precheck fails closed as an unreadable target.
+async function requirementDeltaCheck({ kind, payload, text, cwd, runner, precheck }) {
+  const deltas = kind === 'plan' ? deltasFromPayload(payload) : [];
+  if (deltas.length === 0) return null;
+  const result =
+    typeof precheck === 'function'
+      ? await precheck(
+          { deltas, cwd, tool: 'plan', baseBranch: readBaseBranchHeader(text).baseBranch },
+          { runner },
+        )
+      : (() => {
+          const entry = deltaFailure('delta-target-unreadable', null, 'precheck-unavailable');
+          return {
+            passed: false,
+            oid: null,
+            code: entry.code,
+            repair: entry.repair,
+            failures: [entry],
+            inherited: [],
+          };
+        })();
+  return {
+    check: 'requirement-deltas',
+    passed: result.passed,
+    ...(result.passed ? {} : { blocker: result.code, repair: result.repair }),
+    oid: result.oid,
+    failures: result.failures,
+    inherited: result.inherited,
+  };
+}
+
+// The asynchronous checks that must pass before approval is offered. They run only on the offer
+// path of `view`; `receipt-write`, `verify` and publication compute the digest without them, so
+// they make no target read.
+export const PRE_OFFER_CHECKS = Object.freeze([requirementDeltaCheck]);
 
 const RECEIPT_DIR = 'plan-approvals';
 const RECEIPT_KEYS = Object.freeze([
@@ -170,29 +225,19 @@ function requirePullRequest(value) {
 // ---------------------------------------------------------------------------------------------
 // Canonical serialization
 
-// Canonical JSON: object keys in code-unit order at every depth, no insignificant whitespace, and
-// only the values JSON represents exactly. `undefined`, functions, symbols and non-finite numbers
-// are refused rather than dropped, so two payloads that differ never serialize alike.
+// Canonical JSON (`canonical-json-core.mjs`), its refusal raised as this module's own error.
 export function canonicalJson(value) {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return JSON.stringify(value);
+  try {
+    return neutralCanonicalJson(value);
+  } catch (error) {
+    if (error instanceof CanonicalJsonError) fail('INVALID_INPUT', error.message);
+    throw error;
   }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) fail('INVALID_INPUT', 'payload holds a non-finite number');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    const keys = Object.keys(value).sort((left, right) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
-  }
-  fail('INVALID_INPUT', 'payload holds a value JSON cannot represent exactly');
 }
 
 // The opaque, versioned normative payload: a non-empty `version` string and a plain `members`
-// object whose content this package does not interpret.
+// object whose content the digest does not interpret. A plan's payload comes from its
+// `## Requirement deltas` section (`normativePayloadFromText`).
 export function canonicalPayload(payload = EMPTY_NORMATIVE_PAYLOAD) {
   if (
     !payload ||
@@ -522,19 +567,65 @@ export function approvalViewFromText(text, { kind, payload } = {}) {
       preOffer: [],
     };
   }
-  const digest = approvalDigest({ kind, view: viewText, payload });
-  const preOffer = PRE_OFFER_CHECKS.map((check) => check({ kind, viewText, digest }));
-  const failedCheck = preOffer.find((result) => result?.passed !== true);
+  // An explicit payload wins; otherwise a plan's payload is read from its own text, so the digest
+  // stays derivable from the plan alone. A deltas section that does not parse has no payload and
+  // therefore no digest.
+  const normative =
+    payload !== undefined || kind !== 'plan'
+      ? { payload, deltas: null, failures: [] }
+      : normativePayloadFromText(text);
+  const deltaFields =
+    normative.deltas === null ? {} : { requirementDeltas: normative.deltas.map(deltaSummary) };
+  if (normative.failures.length > 0) {
+    return {
+      viewText: null,
+      viewLines: viewLines.length,
+      viewBudget: VIEW_LINE_BUDGET,
+      digest: null,
+      offer: 'blocked',
+      blocker: 'requirement-deltas-invalid',
+      preOffer: [],
+      deltaFailures: normative.failures,
+    };
+  }
+  const digest = approvalDigest({ kind, view: viewText, payload: normative.payload });
   const overBudget = viewLines.length > VIEW_LINE_BUDGET;
   return {
     viewText,
     viewLines: viewLines.length,
     viewBudget: VIEW_LINE_BUDGET,
     digest,
-    offer: overBudget || failedCheck ? 'blocked' : 'ready',
-    blocker: overBudget ? 'approval-view-over-budget' : (failedCheck?.blocker ?? null),
-    preOffer,
+    offer: overBudget ? 'blocked' : 'ready',
+    blocker: overBudget ? 'approval-view-over-budget' : null,
+    preOffer: [],
+    ...deltaFields,
   };
+}
+
+// The normative payload of one plan text: `normative-payload/v0` without a `## Requirement deltas`
+// section, `normative-payload/v1` from its parsed deltas, or the structural failures and no
+// payload. `deltas` is null without the section.
+export function normativePayloadFromText(text) {
+  const parsed = parseDeltaSections(planSectionsByMeaning(text, DELTA_SECTION_MEANING));
+  if (!parsed.present) return { payload: EMPTY_NORMATIVE_PAYLOAD, deltas: null, failures: [] };
+  if (parsed.failures.length > 0) return { payload: null, deltas: [], failures: parsed.failures };
+  return { payload: deltaPayload(parsed.deltas), deltas: parsed.deltas, failures: [] };
+}
+
+// Runs the pre-offer checks of one ready view in order and blocks the offer at the first that
+// fails. A check that does not apply returns null and is not reported.
+async function runPreOfferChecks(view, context) {
+  if (view.offer !== 'ready') return view;
+  const preOffer = [];
+  for (const check of PRE_OFFER_CHECKS) {
+    const result = await check(context);
+    if (result === null) continue;
+    preOffer.push(result);
+    if (result.passed !== true) {
+      return { ...view, offer: 'blocked', blocker: result.blocker, preOffer };
+    }
+  }
+  return { ...view, preOffer };
 }
 
 export function digestPrefix(digest) {
@@ -1164,8 +1255,24 @@ async function viewOperation(input, deps) {
     hiddenMode,
     remote: requireRemote(input.remote),
   });
-  const view = approvalViewFromText(artifact.text, { kind });
+  // The offer path is the only one that reads the target: the requirement-delta precheck fetches
+  // the plan's base branch here, never in `receipt-write`, `verify` or publication.
+  const payload = kind === 'plan' ? normativePayloadFromText(artifact.text).payload : undefined;
+  const view = await runPreOfferChecks(approvalViewFromText(artifact.text, { kind }), {
+    kind,
+    payload,
+    text: artifact.text,
+    cwd: artifact.cwdReal,
+    runner: deps.runner,
+    precheck: deps.precheckDeltas,
+  });
+  // Delta names, capabilities, subjects and paths are quoted plan and spec data.
+  const quoted =
+    view.requirementDeltas !== undefined ||
+    view.deltaFailures !== undefined ||
+    view.preOffer.length > 0;
   return {
+    ...(quoted ? { preamble: [...DELTA_DATA_PREAMBLE] } : {}),
     kind,
     repository,
     artifactId: artifact.artifactId,
@@ -1364,6 +1471,7 @@ export async function executeOperation(operation, input = {}, deps = {}) {
       fs: deps.fs ?? nodeFs,
       fsPromises: deps.fsPromises ?? fsPromises,
       now: deps.now ?? (() => Date.now()),
+      precheckDeltas: deps.precheckDeltas,
       forgeOnly: deps.forgeOnly === true,
     });
     return { ok: true, operation, data };
