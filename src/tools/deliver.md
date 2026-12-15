@@ -1,7 +1,7 @@
 ---
 description: "Turns a confirmed selection of current-session local changes into coherent commits on a fresh delivery branch, then opens a pull request or, when delivery.completion is merge and the configured base resolves as a local branch, merges them into that branch; the source checkout changes only through an optional, user-confirmed upstream fast-forward before selection and, on that local path, the alignment of a source checked out on the base."
 catalogHint: "Delivers confirmed local changes as coherent commits in a clean pull request or a local merge."
-contextBudget: 955
+contextBudget: 961
 ---
 
 # Effective Flow Deliver
@@ -118,6 +118,13 @@ a stable order. A partially staged path exposes its staged state and full workin
 different choices. Never collapse them or infer which one the user means.
 
 On the local path, `deliver-local-merge` replaces the committed-range route below.
+Before that route calls `pr`, apply "Publication recheck" with `route: forge`, its refreshed
+range base and its verified `headOid`. A stop ends the handoff and reports the retained branch.
+
+```lazy-include
+requirement-deltas
+when: either deliver pull-request route is about to hand off a verified head to pr outside hidden mode
+```
 
 ```lazy-include
 deliver-committed-range
@@ -389,8 +396,12 @@ commits, and never push or create a PR. A failed `ledger append` is such a failu
 
 After every group is a verified commit, require a clean delivery worktree and a non-empty commit
 range against the refreshed base. Record the final head OID and strongest Conventional Commit effect
-across the range. On the pull-request path,
-withdraw only the run-owned worktree with one `worktree remove` call for its record, which
+across the range.
+
+Before PR handoff or withdrawal, apply "Publication recheck" on the pull-request path with
+`route: forge`, the refreshed resolved base and the final verified head. A stop keeps the
+committed branch and follows the delivery stop lifecycle.
+On the pull-request path, withdraw only the run-owned worktree with one `worktree remove` call for its record, which
 removes only the verified clean worktree without force and retains the local branch;
 any not-`ok` item or failed call takes the lifecycle denial fallback to `cleanup-ready`.
 On the consented host-thread transport, withdraw only after `{{SKILL:pr}}` has returned and

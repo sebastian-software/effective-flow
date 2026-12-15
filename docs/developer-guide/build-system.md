@@ -1749,14 +1749,18 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   states every normative change to the capability specs; its section form, the operations `add`,
   `modify`, `remove` and `rename`, the failure codes and the sync-gate verdicts are the single
   contract `src/shared/requirement-deltas.md`, reached through `lazy-include` pointers from
-  `plan`, `plan-review`, `plan-approval`, `plan-archival` and `documentation-sync-contract`; the
+  `plan`, `plan-review`, `plan-approval`, `plan-archival`, `documentation-sync-contract` and merge
+  and publication workflows; the
   operations, their inputs and outputs are stated there, not here. Module layering:
   `requirement-deltas-parse-core.mjs` holds the pure half (parse, payload, failure codes,
   preconditions) and is the only delta module `plan-lint-core.mjs` and `plan-approval-core.mjs`
   import; the pair `requirement-deltas.mjs` and `requirement-deltas-core.mjs` adds the target reads,
-  the writes and the spec-set comparison, importing plan-lint and plan-approval statically. The
+  the writes and the spec-set comparison, importing plan-lint and plan-approval statically.
+  `requirement-deltas-merge-core.mjs` implements the pinned merge-time comparison and approval
+  checks; the [merge decision](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
+  explains its delivery boundaries. The
   `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
-  the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. All four files
+  the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. All five files
   are in `RUNTIME_SCRIPT_FILES` and pinned by the distribution smoke suite.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an

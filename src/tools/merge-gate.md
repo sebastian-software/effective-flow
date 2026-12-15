@@ -122,6 +122,8 @@ consequence.
 | `iterate-in-flight`     | `{{SKILL:iterate}}` Phase 1.5; never reached here, as every delegation carries `Review guard: established`                                                                 | `Wait`, `Proceed`, `Abort`                     | none                                                                                              |
 | `iterate-approval`      | `{{SKILL:iterate}}` Phase 2.5 approval                                                                                                                                     | `Yes`, `Adjust` (deselect listed durable keys) | `Yes` implements, pushes and replies for each listed item with its proposed outcome               |
 
+Phase 4 condition 13 has no relayed answer or merge override.
+
 A **question instance** is its id, this gate run's round counter at the gate (`0` before the first
 Phase-2 round) and its **state digest**: the SHA-256 hex of the line
 `<question-id>|<head SHA>|<subject keys>`, the subject keys sorted and comma-joined – the durable

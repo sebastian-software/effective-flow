@@ -612,6 +612,7 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta code-validator-full-suite-limits: effective-flow-code-validator\n' +
       'Expected delta test-writer-full-suite-limits: effective-flow-test-writer\n' +
       'Expected delta merge-conflict-resolver-time-label: effective-flow-merge-conflict-resolver\n' +
+      'Expected delta merge-conflict-resolver-requirement-deltas: effective-flow-merge-conflict-resolver\n' +
       'Expected delta doc-categories-system-state-exception: effective-flow-docs-writer, effective-flow-marketing-writer\n',
   );
 });

@@ -419,7 +419,7 @@ test('Phase 4 scans for quick markers regardless of the ceiling, and a failed sc
   );
   assert.match(
     phase4,
-    /Whatever `mergeGate\.conflictValidation` resolves to – `quick`, `full`, absent, base-mismatched or unreadable – run the ancestry check's two fetches \(Phase 2 step 1\) for this pull request and that read's `baseRef` as `<base>`, unless this round already made them for that base, then, rooted in `RUNTIME_STATE_ROOT`, `node <skill-root>\/scripts\/conflict-validation\.mjs quick-marker-scan <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<base>","headSha":"<VERIFIED_HEAD_SHA>"\}'`: condition 11 applies where the wisdom file records such a commit or `data\.found` is `true`, and a failed fetch or scan counts as found, its report naming the failure and its remedy, such as `git fetch --unshallow` for `shallow-repository`\./,
+    /Whatever `mergeGate\.conflictValidation` resolves to – `quick`, `full`, absent, base-mismatched or unreadable – run the ancestry check's two fetches \(Phase 2 step 1\) for this pull request and that read's `baseRef` as `<base>`, unless this round already made them for that base \(always fetch and pin a fresh target for condition 13 outside hidden mode\), then, rooted in `RUNTIME_STATE_ROOT`, `node <skill-root>\/scripts\/conflict-validation\.mjs quick-marker-scan <<< '\{"cwd":"<RUNTIME_STATE_ROOT>","baseRef":"<base>","headSha":"<VERIFIED_HEAD_SHA>"\}'`: condition 11 applies where the wisdom file records such a commit or `data\.found` is `true`, and a failed fetch or scan counts as found, its report naming the failure and its remedy, such as `git fetch --unshallow` for `shallow-repository`\./,
   );
   assert.doesNotMatch(
     phase4,
