@@ -1664,6 +1664,35 @@ test('apply: a failed swap is restored or reported, never overwritten', async (t
   for (const entry of second.data.leftover) assert.match(entry, /\.aside$/);
 });
 
+// Invariant: a moved-aside original that a writer holding it open changed after it was checked is
+// never removed: it stays beside the spec, is reported, and holds that writer's edit.
+test('apply: an edit written into the moved-aside original is kept and reported', async (t) => {
+  const { root } = repository(t);
+  const directory = join(root, SPECS);
+  const file = join(directory, 'billing.md');
+  withPlan(root, [
+    ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+  ]);
+  const late = '\nA late edit through an open handle.\n';
+  const racing = {
+    ...nodeFs,
+    link: async (from, to) => {
+      if (String(to) === file) {
+        const aside = readdirSync(directory).find((name) => name.endsWith('.aside'));
+        appendFileSync(join(directory, aside), late);
+      }
+      return nodeFs.link(from, to);
+    },
+  };
+  const result = await executeOperation('apply', applyInput(root), { ...deps(), fs: racing });
+  assert.equal(result.data.status, 'blocked', JSON.stringify(result.data));
+  assert.equal(result.data.restored, false);
+  assert.ok(result.data.leftover.includes(`${SPECS}/billing.md`));
+  const asides = readdirSync(directory).filter((name) => name.endsWith('.aside'));
+  assert.equal(asides.length, 1);
+  assert.ok(readFileSync(join(directory, asides[0]), 'utf8').endsWith(late));
+});
+
 // Invariant: a retry after a first add that wrote its capability file but not the entry link
 // writes the missing link, and a complete re-apply still writes nothing.
 test('apply: a retry after an interrupted first add restores the missing entry link', async (t) => {

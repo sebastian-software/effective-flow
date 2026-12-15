@@ -615,12 +615,48 @@ async function discard(fs, file, track) {
   }
 }
 
+// Whether a moved-aside file is still the file `claimFile` proved: the same inode with the size and
+// modification time it had then, and the text it held. A writer that opened the file before it moved
+// and wrote after the proof changes at least one of them. Link counts and change times are left
+// out, since putting the file back by link changes them.
+async function unchanged(fs, aside, claimed) {
+  try {
+    const now = await fs.lstat(aside);
+    return (
+      now.ino === claimed.info.ino &&
+      now.size === claimed.info.size &&
+      now.mtimeMs === claimed.info.mtimeMs &&
+      decode(await fs.readFile(aside)) === claimed.text
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Removes a moved-aside file only after proving it still is the file that was checked, immediately
+// before the removal: a file that changed since, by a writer that held it open across the move, is
+// the only copy of that edit, so it stays at `aside`, is recorded in `track.aside` and named in the
+// error. A write landing between this proof and the removal cannot be seen without the writer's
+// cooperation; the window is that one read and one unlink.
+async function releaseAside(fs, aside, claimed, track) {
+  if (claimed === null || !(await unchanged(fs, aside, claimed))) {
+    track.aside = aside;
+    fail('APPLY_UNSAFE', `${path.basename(aside)} changed after it was checked; it is kept`, {
+      aside,
+    });
+  }
+  await discard(fs, aside, track);
+}
+
 // Puts a moved-aside file back where it was without ever replacing what a writer put there since:
 // a link fails when the target exists, and so does the exclusive copy that stands in when the
-// filesystem refuses the link; no step renames over the target. Then the moved file stays at
-// `aside`, recorded in `track.aside` and named in the error.
-async function putBack(fs, aside, target, track) {
+// filesystem refuses the link; no step renames over the target. A link shares the inode, so a writer
+// still holding the file open keeps writing into the restored file and the aside name can go; a
+// copy does not, so its aside is released only while it is provably unchanged. Otherwise the moved
+// file stays at `aside`, recorded in `track.aside` and named in the error.
+async function putBack(fs, aside, target, track, claimed = null) {
   let refused = null;
+  let copied = false;
   try {
     await fs.link(aside, target);
   } catch (error) {
@@ -629,6 +665,7 @@ async function putBack(fs, aside, target, track) {
       try {
         await fs.copyFile(aside, target, nodeFsSync.constants.COPYFILE_EXCL);
         refused = null;
+        copied = true;
       } catch (copyError) {
         refused = copyError;
       }
@@ -642,13 +679,15 @@ async function putBack(fs, aside, target, track) {
         : `could not be put back (${refused?.code ?? 'unknown'})`;
     fail('APPLY_UNSAFE', `${path.basename(target)} ${reason}; its earlier text is kept`, { aside });
   }
-  await discard(fs, aside, track);
+  if (copied) await releaseAside(fs, aside, claimed, track);
+  else await discard(fs, aside, track);
 }
 
 // Takes a regular file out of its place by renaming it aside, which is atomic, and proves the moved
 // file holds `expected`. A file that holds anything else was edited after it was read: it goes back
 // without replacing a newer file and the call fails, so an edit is never discarded. Returns the
-// aside path, or null when `expected` is undefined and nothing is checked.
+// claim: the aside path with the stat and text the proof saw, which `releaseAside` checks again
+// before the aside is removed. Nothing is checked when `expected` is undefined.
 async function claimFile(fs, target, expected, track) {
   const info = await fs.lstat(target);
   if (info.isSymbolicLink() || !info.isFile()) {
@@ -665,15 +704,16 @@ async function claimFile(fs, target, expected, track) {
     await putBack(fs, aside, target, track);
     throw error;
   }
+  const claimed = { aside, info: moved, text };
   if (moved.isSymbolicLink() || !moved.isFile()) {
-    await putBack(fs, aside, target, track);
+    await putBack(fs, aside, target, track, claimed);
     fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
   }
   if (expected !== undefined && text !== expected) {
-    await putBack(fs, aside, target, track);
+    await putBack(fs, aside, target, track, claimed);
     fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
   }
-  return aside;
+  return claimed;
 }
 
 // The progress of one guarded write or removal, recorded before any step that can fail after the
@@ -689,8 +729,9 @@ function newTrack() {
 // the target appeared meanwhile. A replacement moves the target aside first, proves the moved file
 // holds `expected`, the text it was planned from, and links the new file into the vacated place; a
 // writer that created the target meanwhile makes the link fail and keeps its file. No step renames
-// over a file, so no edit is discarded; only a writer already holding the old file open can still
-// write into the moved-aside copy. `track.output` is the text the file holds as written, read from
+// over a file, so no edit is discarded; a writer that held the old file open across the move and
+// wrote into the moved-aside copy is caught by `releaseAside`, which keeps that copy, except for a
+// write inside the last read before its removal. `track.output` is the text the file holds as written, read from
 // the private temporary file before it is linked in, so it can never hold a later edit.
 async function writeGuarded(fs, target, text, { create, expected, track = newTrack() }) {
   const temporary = siblingName(target, 'tmp');
@@ -703,19 +744,20 @@ async function writeGuarded(fs, target, text, { create, expected, track = newTra
       await discard(fs, temporary, track);
       return track.output;
     }
-    const aside = await claimFile(fs, target, expected, track);
+    const claimed = await claimFile(fs, target, expected, track);
+    const aside = claimed.aside;
     try {
       await fs.link(temporary, target);
     } catch (error) {
       if (error?.code === 'EEXIST') {
-        await discard(fs, aside, track);
+        await releaseAside(fs, aside, claimed, track);
         fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
       }
-      await putBack(fs, aside, target, track);
+      await putBack(fs, aside, target, track, claimed);
       throw error;
     }
     track.linked = true;
-    await discard(fs, aside, track);
+    await releaseAside(fs, aside, claimed, track);
     await discard(fs, temporary, track);
     return track.output;
   } catch (error) {
@@ -727,9 +769,9 @@ async function writeGuarded(fs, target, text, { create, expected, track = newTra
 // Removes a file this apply created, only while it still holds `expected`: it moves aside first, so
 // a file edited since is put back, never deleted, and the call fails.
 async function removeGuarded(fs, target, expected, track = newTrack()) {
-  const aside = await claimFile(fs, target, expected, track);
+  const claimed = await claimFile(fs, target, expected, track);
   track.removed = true;
-  await discard(fs, aside, track);
+  await releaseAside(fs, claimed.aside, claimed, track);
 }
 
 // ---------------------------------------------------------------------------------------------
