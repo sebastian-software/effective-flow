@@ -31,8 +31,8 @@ The helper checks these headings and lines mechanically (`formViolations`):
   level-2 sections may follow; they do not change the form. The optional `## State` section marks a
   project before its first delivery with exactly one line,
   `Pre-implementation — first plan: [<title>](<link relative to the entry>)`: `{{SKILL:foundation}}`
-  writes it, `read` reports it as `entryState`, and `requirement-deltas apply` removes it when it
-  applies that plan's deltas.
+  writes it, `read` reports it as `entryState`, and `requirement-deltas apply` (hidden mode: its
+  confirmed `replay`) removes it when it applies that plan's deltas.
 - **Glossary:** terms grouped under one `## <Area>` heading per area. Every top-level list item is
   one term line: `- **<Term>**: <one-sentence definition> Avoid: <forbidden synonyms, or none>`. This
   fixed entry form is an Effective Flow override of the glossary-craft default. A term defined twice,

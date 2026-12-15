@@ -69,6 +69,7 @@ import {
   guardTarget,
 } from './runtime-state-guard.mjs';
 import {
+  HIDDEN_SYSTEM_DIR,
   makeContext,
   readWorkingFile,
   resolveEntryLink,
@@ -1456,15 +1457,17 @@ export async function prepareSpecEdits(
   }
   const linked = [...new Set([...entryAdds, ...reconciled])];
   const entryAbsolute = path.join(layout.systemAbsolute, 'index.md');
-  // With a `plan`, the entry is also read when its `## State` section names that plan: the archival
-  // that applies the plan's deltas clears the pre-implementation state in the same entry edit. An
-  // apply with neither leaves an unreadable entry unread, as before.
+  const entryDir = layout.hidden ? HIDDEN_SYSTEM_DIR : layout.systemRelative;
+  // With a `plan` (`{ artifactDir, file }`, relative to the layer root), the entry is also read when
+  // its `## State` section names that plan: the archival or hidden replay that applies the plan's
+  // deltas clears the pre-implementation state in the same entry edit. An apply with neither leaves
+  // an unreadable entry unread, as before.
   let entryNeeded = linked.length > 0;
   if (!entryNeeded && plan !== null) {
     const peek = await readFile(context, layout, entryAbsolute);
     entryNeeded =
       peek.status === 'ok' &&
-      entryStateNamesPlan(splitLines(peek.text), layout.systemRelative, plan)?.names === true;
+      entryStateNamesPlan(splitLines(peek.text), entryDir, plan)?.names === true;
   }
   if (entryNeeded) {
     const entry = await loadFile(entryRelative, entryAbsolute);
@@ -1472,8 +1475,7 @@ export async function prepareSpecEdits(
       files.delete(entry.relative);
       entryStatus = 'entry-absent';
     } else {
-      const state =
-        plan === null ? null : entryStateNamesPlan(entry.lines, layout.systemRelative, plan);
+      const state = plan === null ? null : entryStateNamesPlan(entry.lines, entryDir, plan);
       if (state?.names === true) {
         entry.lines = trimTrailingBlank([
           ...entry.lines.slice(0, state.start),

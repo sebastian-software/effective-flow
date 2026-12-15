@@ -14,7 +14,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import test from 'node:test';
 import { canonicalJson } from '../src/scripts/canonical-json-core.mjs';
 import {
@@ -444,6 +444,35 @@ test('records a real 8a approval and replays English, German, retirement and the
   const names = await readdir(join(f.root, LOCK_DIRECTORY));
   assert.equal(names.filter((name) => name.startsWith('pending-')).length, 0);
   assert.equal(names.filter((name) => name.startsWith('receipt-')).length, 1);
+});
+
+// Invariant: in hidden mode the replay of the first plan's deltas ends the pre-implementation
+// state, as standard-mode `apply` does at archival; a `## State` naming another plan stays.
+test('replay clears a hidden entry state that names the replayed plan and keeps any other', async (t) => {
+  for (const names of [true, false]) {
+    const f = await fixture(t);
+    const file = 'docs/plan/2026-12-14-demo.md';
+    const target = posix.relative(
+      HIDDEN_SYSTEM_DIR,
+      names ? file : 'docs/plan/2026-12-14-other.md',
+    );
+    const entry = `# Fixture\n\n## State\n\nPre-implementation — first plan: [Demo](${target})\n\n## Glossary\n\n## Architecture\n\n## Decisions\n`;
+    await write(f.system(INDEX), entry);
+    const plan = await f.plan(f.change('BILL-001', 'Invoice numbers carry a prefix'));
+    const key = await f.record(plan);
+    assert.equal((await bindHiddenDeltas(key, f.deps)).status, 'bound');
+    f.stub.state = 'merged';
+    const result = await f.run('replay', key);
+    assert.equal(result.status, 'completed');
+    const after = await readFile(f.system(INDEX), 'utf8');
+    if (names) {
+      assert.deepEqual(result.touched, [BILLING, INDEX]);
+      assert.equal(after, '# Fixture\n\n## Glossary\n\n## Architecture\n\n## Decisions\n');
+    } else {
+      assert.deepEqual(result.touched, [BILLING]);
+      assert.equal(after, entry);
+    }
+  }
 });
 
 test('an approval read cannot authorize a different snapshot read during recording', async (t) => {
