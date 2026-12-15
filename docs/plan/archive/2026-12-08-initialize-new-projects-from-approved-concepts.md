@@ -1,6 +1,6 @@
 # Initialize new projects from approved concepts
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/2.0-integration
@@ -120,3 +120,48 @@ Internal plan review checked scope, dependencies, reuse, failure paths and accep
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-15
+**Workflow:** `/effective-flow apply` → `/effective-flow build` (inline Quality; intent approved by the maintainer, receipt `91a949e6167a`)
+
+### Requirement
+
+Package 10 as approved: `setup` records an explicitly chosen new project with a durable setup proof, and the new `foundation` tool turns an elaborated, approved concept into founding documents and one first plan whose proposed requirements stay `add` deltas until delivery. An established product is routed to `flow-upgrade`.
+
+### Architecture decisions
+
+- The setup proof is the pair `structure.version | 2` and `structure.initialization | greenfield`; the shipped `greenfield-setup` provider fills the `setup-proof` slot of the structure gate, which then reports `current`. No allowlist extension; the gate stays inactive in production until package 11.
+- One helper pair `foundation.mjs` / `foundation-core.mjs` owns `classify` (setup), `inspect` (admission, target states, first-plan discovery) and `write` (all or nothing, exclusive creates, restore with `leftover` reporting). Admission requires the greenfield row, the exact `Elaborated` status and a concept approval `verify` of `approved`.
+- `write` enforces one first plan from the files it writes (direct plan-directory child, `**Source:** effective-flow foundation`, concept link) and an entry `## State` section that parses and names that plan.
+- The pre-implementation state is a `## State` section of the system entry; `requirement-deltas apply` clears it in the same guarded entry edit that applies the named plan's deltas. Hidden mode stays `pending` until 8c.
+- Classification widens the bootstrap set (readme, licence, root ignore files, editor and agent-instruction files and folders, concepts, the setup ADR); unclassified root files ask instead of counting as product.
+- `build` no longer writes the one-time initial-state plan; it names `setup` + `foundation` or `flow-upgrade` instead.
+- The concept status parse moved to the leaf module `concept-facts-core.mjs`.
+
+### Affected files
+
+`src/scripts/foundation.mjs`, `foundation-core.mjs`, `concept-facts-core.mjs` (new); `config-resolve-core.mjs`, `structure-gate-core.mjs`, `system-state-core.mjs`, `system-state-forms-core.mjs`, `requirement-deltas-core.mjs`, `overview-core.mjs`; `src/tools/foundation.md` (new), `setup.md`, `build.md`; `src/shared/setup-new-project.md` (new), `concept-contract.md`, `plan-contract.md`, `system-state.md`, `requirement-deltas.md`, `next-steps.md`, `model-tiers.md`; `src/shared/initial-state-documentation.md` (removed); `build.mjs`, `build-lib.mjs`, `scripts/distribution-smoke.mjs`; `README.md.src`, `README.md`; developer guides `configuration.md`, `build-system.md`, `skill-ownership.json`, `skill-ownership.md`, `subagent-progress-coverage.md`; user guides `README.md`, `getting-started.md`, `tool-flow.md`, `tools-setup.md`, `tools-understand.md`; tests `foundation-core`, `foundation`, `foundation-acceptance` (new) and the updated contract, gate, config, system-state and requirement-delta tests.
+
+### Implementation details
+
+`foundation write` error codes: `FOUNDATION_NOT_ADMITTED`, `FOUNDATION_CONFLICT`, `FOUNDATION_PLAN_EXISTS`, `FOUNDATION_PLAN_INVALID`, `FOUNDATION_ENTRY_STATE_INVALID`, `WRITE_FAILED`. Admission reasons include `not-a-new-project`, `status-draft`, `status-unclear` and `approval-<state>`. `README.md` mirrors the `README.md.src` paragraph byte for byte because `mdtheme` is not available in the project runner; CI's `readme:check` confirms it.
+
+### Test results
+
+- Phase 5 (all checks through the T3 project runner, CI order): `pnpm agent:check` passed; full `pnpm test`: 9274 tests, 9175 passed, 1 failed, 98 skipped. The failure (`GitHub CLI slice budget kills a hanging JSON read and its TERM-resistant descendant`, `test/remote-tracker-polling-cli.test.mjs`) is attributed pre-existing: the file is untouched by this package and passes 29/29 when rerun alone. `node build.mjs` and `pnpm test:distribution` passed.
+- Phase 7 (targeted over the corrections since Phase 5): `pnpm agent:check`, 22 affected test files (1986 tests, 0 failures), `node build.mjs` and `pnpm test:distribution` passed; `pnpm eval <suite> verify` for all five suites passed with no integrity blockers (freshness debt only).
+- Pending before merge: the end-to-end acceptance run from an empty repository through setup, concept approval, foundation, first-plan approval and the first delivery through the 8b merge check, on a test repository with a build of the PR head; and the hidden-mode case once 8c has landed.
+
+## Review findings
+
+**Date:** 2026-12-15
+**Reviewer:** effective-flow-nodejs-reviewer (runtime; prompt and wiring; correction re-check)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    28 |
+| Open / Not implemented |     0 |
