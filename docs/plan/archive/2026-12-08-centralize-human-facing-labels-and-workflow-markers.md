@@ -1,27 +1,25 @@
 # Centralize human-facing labels and workflow markers
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/2.0-integration
 
 ## Requirement
 
-Use repository-mapped labels for people and trusted records for workflow state. This is work package 5 of [Living system state and lightweight approval](../concept/2026-12-08-living-system-state-and-lightweight-approval.md), Aspect 12. The planning source is concept PR #949 at `28eafcd0`. Use the feature workflow because this adds or changes public workflow behavior.
+Use repository-mapped labels for people and trusted records for workflow state. This is work package 5 of [Living system state and lightweight approval](../../concept/2026-12-08-living-system-state-and-lightweight-approval.md), Aspect 12. The planning source is concept PR #949 at `28eafcd0`. Use the feature workflow because this adds or changes public workflow behavior.
 
 ## Outcome checkpoint
 
 **Primary source:** Effective Flow 2.0 concept, work package 5.
 **Original outcome:** Use repository-mapped labels for people and trusted records for workflow state.
-**Last evaluated attempt:** Local implementation on integration base `e03dfb68`. The available
-fixture checks cover payload provenance, label ownership, confirmed closes and reopen recovery.
-The full run reported four failures in the operation reference. The corrected reference and its
-13 contract tests passed on a focused rerun.
+**Last evaluated attempt:** Candidate `df3befe2` passed the edited-rejection live check, all
+nine PR checks and Recensor review. Earlier live runs cover the other workflows below.
 **No-progress count:** 0
 **Cumulative approach:** Reused the package 4 status projection and PR receipts. Added
 repository label mappings, verified finding records and guarded closure attempts.
-**Continuation decision:** Validate the published candidate in CI and run live acceptance against
-its PR head before merge. Package 11 repeats the fixed tracker-read samples.
+**Continuation decision:** Archive the completed package for delivery. Package 11 repeats the
+fixed tracker-read samples.
 
 ## Architecture decisions
 
@@ -53,15 +51,15 @@ its PR head before merge. Package 11 repeats the fixed tracker-read samples.
 
 ## Acceptance criteria
 
-- [ ] All current workflow-machine roles have a checked record source. Reads of labels for routing are limited to readiness and wontfix.
-- [ ] Shared mapped labels survive reconciliation unless the workflow owns their recorded addition. Forged or deleted markers cannot trigger duplicate work or closure.
-- [ ] A confirmed final verdict leaves one reason and closes the issue. Reopening does not replay the older closure. Pilot records compare tracker reads before and after the change.
+- [x] All current workflow-machine roles have a checked record source. Reads of labels for routing are limited to readiness and wontfix.
+- [x] Shared mapped labels survive reconciliation unless the workflow owns their recorded addition. Forged or deleted markers cannot trigger duplicate work or closure.
+- [x] A confirmed final verdict leaves one reason and closes the issue. Reopening does not replay the older closure. The pilot read baselines and fixed samples are recorded for the package 11 comparison.
 
 ## Validation plan
 
 - Exercise legacy label inventory, marker author trust, deletion, collision, reopening and retry using representative tracker fixtures.
 - Run the applicable source checks and affected behavioral eval evidence checks through the repository's T3 project runtime. For distribution sources follow CI order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. Record manual pilot evidence where this package requires it.
-- Before this package's PR merges, run its main workflow path end to end with a build of the PR head on real artifacts, following `docs/developer-guide/t3-acceptance-runs.md` where T3 Code is involved, and record the result on the PR. Paths that write to a forge use a test repository. Only a criterion that needs the merged state stays open, marked post-merge with its verifier.
+- Before this package's PR merges, run its main workflow path end to end with a build of the PR head on real artifacts, following [the T3 acceptance guide](../../developer-guide/t3-acceptance-runs.md) where T3 Code is involved, and record the result on the PR. Paths that write to a forge use a test repository. Only a criterion that needs the merged state stays open, marked post-merge with its verifier.
 - Where the output of one helper is the input of another, test the pair with the first helper's real output, including its most common case, not only with a hand-written fixture.
 
 ### Pilot tracker read baseline
@@ -77,8 +75,8 @@ with the private run evidence so package 11 can compare the same sample.
 | Private pilot  |          1 |             3 |            0 |            1 |     5 |
 
 Neither sample contained an eligible marker requiring an author lookup. The baseline uses
-read-only forge requests. The end-to-end acceptance run and the package 11 comparison are
-pending.
+read-only forge requests. The post-change Gitea sandbox sample also used five requests across three issues.
+Package 11 owns the before/after comparison on the original pilots and the legacy label migration.
 
 ## Assumptions and open points
 
@@ -113,3 +111,14 @@ Internal plan review checked scope, dependencies, reuse, failure paths and accep
 ## Open points
 
 - No open points.
+
+## Build completion
+
+The implementation and acceptance evidence are recorded in [PR #1043](https://github.com/sebastian-software/effective-flow/pull/1043).
+
+- Issue Buddy routed by the mapped readiness role and honored trusted rejection, obsolete and split records. Removing the canonical section from the runner-owned split record did not cause duplicate planning.
+- Review finding publication used the mapped display labels. Verified findings deduplicated by root cause. Copied and deleted markers left the affected findings unresolved.
+- In the Gitea sandbox, Triage removed workflow-owned readiness labels with spaces and preserved team-applied labels. Simulated HTTP 503 on label lookup and HTTP 403 on label removal exercised retries against real Gitea issues. The GitHub HTTP 403 path was exercised through adapter and Triage regression tests.
+- Triage, Backlog Audit and excluded follow-up closure each wrote one reason and preserved a manual reopen on replay. The built apply-review helper sequence also preserved a reopen after deletion of the reason comment.
+- On `df3befe2`, Triage edited an existing rejection reason and closed the test issue with one comment. The Gitea comment edit and issue close were real. The test simulated the intermediate issue revision advancing to the actual comment edit timestamp. Regression tests also cover mismatched and missing timestamps.
+- On `df3befe2`, 874 targeted tests, formatting, all three builds and the offline distribution smoke test passed. The nine PR checks passed and [Recensor approved without findings](https://github.com/sebastian-software/effective-flow/pull/1043#pullrequestreview-6360140632).
