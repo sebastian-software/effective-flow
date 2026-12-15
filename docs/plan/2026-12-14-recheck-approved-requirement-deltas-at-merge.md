@@ -42,7 +42,7 @@ Ship code and its approved normative changes together and reject stale edits eve
 **Original outcome:** Ship code and its approved normative changes together and reject stale edits even when Git can merge the text.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
-**Cumulative approach:** Planning baseline, split out of package 8 on 2026-12-14. Prerequisite packages: [8a](2026-12-08-enforce-approved-requirement-deltas-through-merge.md), [1](archive/2026-12-08-record-attributable-plan-intent-approval.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md)
+**Cumulative approach:** Planning baseline, split out of package 8 on 2026-12-14. Prerequisite packages: [8a](archive/2026-12-08-enforce-approved-requirement-deltas-through-merge.md), [1](archive/2026-12-08-record-attributable-plan-intent-approval.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md)
 **Continuation decision:** None.
 
 ## Architecture decisions
@@ -89,7 +89,7 @@ Ship code and its approved normative changes together and reject stale edits eve
 
 ### Dependencies and handoff
 
-- Prerequisite packages: [8a](2026-12-08-enforce-approved-requirement-deltas-through-merge.md), [1](archive/2026-12-08-record-attributable-plan-intent-approval.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md)
+- Prerequisite packages: [8a](archive/2026-12-08-enforce-approved-requirement-deltas-through-merge.md), [1](archive/2026-12-08-record-attributable-plan-intent-approval.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md)
 - Verify on the integration target before starting: 8a's delta record, payload v1, `requirement-deltas verify` and the blocked line; the merge gate's Phase 4 batch and condition 12; `BASE_CAS_LOST` in `delivery-selection-core.mjs`.
 - 8c's merge-gate replay runs after this plan's condition passed and the merge completed.
 
