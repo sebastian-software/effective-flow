@@ -434,7 +434,7 @@ async function deliveryMerges(page, at, external) {
         held = true;
         book.fail(
           'pull-request',
-          { blocker: 'forge-read-failed', detail: 'the author permission could not be read' },
+          { blocker: 'forge-read-failed', detail: 'the merge evidence could not be read in full' },
           { number, commit },
         );
       }

@@ -21,6 +21,7 @@ import {
   exitCodeFor,
 } from '../src/scripts/issue-state-sync-forge-core.mjs';
 import { storedEntries } from '../src/scripts/issue-state-sync-mark-core.mjs';
+import { readMerge } from '../src/scripts/issue-state-sync-session-core.mjs';
 import { main } from '../src/scripts/issue-state-sync.mjs';
 import {
   approvalDigest,
@@ -3017,6 +3018,23 @@ test('a delivery whose author permission cannot be read holds its commit until i
     next.deliveries.map((delivery) => [delivery.pullRequest, delivery.commit]),
     [[91, commit]],
   );
+});
+
+// Invariant: a changed-file listing that came back incomplete is no verdict and can be read again,
+// so it is retryable; a pull request beyond the listing bounds never lists fully and is not.
+test('an incomplete changed-file listing is retryable, a listing beyond its bounds is not', async () => {
+  const read = (truncated) =>
+    readMerge(
+      { read: async () => ({ outcome: 'truncated', issues: [], rejected: [], truncated }) },
+      { planDir: 'docs/plan', baseBranch: 'develop' },
+      { issue: 1 },
+      7,
+    );
+  const listing = (bound) => [{ source: 'file-listing', bound }];
+  assert.equal((await read(listing('changedFiles'))).retry, true);
+  assert.equal((await read(listing('listedFiles'))).retry, false);
+  assert.equal((await read(listing('listingPages'))).retry, false);
+  assert.equal((await read([{ source: 'candidates', bound: 'candidates' }])).retry, false);
 });
 
 // Invariant: a delivery whose evidence the apply could not judge keeps its event; the empty

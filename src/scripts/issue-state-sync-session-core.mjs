@@ -185,11 +185,16 @@ export async function readMerge(reader, input, reference, number) {
     outcome: evidence.outcome,
     onTarget: evidence.pullRequest?.base === input.baseBranch,
     commit: evidence.pullRequest?.mergeCommit ?? null,
-    // The evidence was not judged because the author's permission could not be read: a read that
-    // can succeed later, unlike a pull request that is not the repository's own.
+    // The evidence was not judged because the author's permission could not be read, or because the
+    // changed-file listing came back incomplete: reads that can succeed later, unlike a pull request
+    // that is not the repository's own or one beyond the listing bounds, which never can.
     retry:
-      evidence.outcome === 'untrusted' &&
-      evidence.trust?.reason === 'author-permission-unavailable',
+      (evidence.outcome === 'untrusted' &&
+        evidence.trust?.reason === 'author-permission-unavailable') ||
+      (evidence.outcome === 'truncated' &&
+        (evidence.truncated ?? []).some(
+          (entry) => entry.source === 'file-listing' && entry.bound === 'changedFiles',
+        )),
     candidates: paths.map((file) => `${input.planDir}/${file.slice(archive.length)}`),
   };
 }
