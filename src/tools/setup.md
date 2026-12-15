@@ -1,7 +1,7 @@
 ---
 description: "Prepares a target project for using Effective Flow: enters `.effective-flow/` completely and idempotently into `.gitignore` (pure runtime directory) and writes the Effective Flow configuration into a living project setup ADR (Markdown table) that an `**Effective Flow project setup:**` marker in AGENTS.md points to. The default Profile mode asks for the chat language and one of three workflow topologies before applying a transient overlay; explicit Express and Guided modes remain available. Migrates an existing transitional `.effective-flow/config.json`, or otherwise `.firmo/config.json`, once into the ADR, invokes the shared runtime-directory migration for that selected legacy source, and preserves the config source content on disk. Always starts from safe defaults, shows the currently recorded values when a config exists, and maintains an existing configuration non-destructively. A hidden mode (`setup hidden` or the Visibility question) instead keeps the whole configuration in a local, untracked `.effective-flow/project-setup.md`, ignored through the Git common directory's `info/exclude`, and writes no tracked file. `setup status` writes nothing and asks nothing: a read-only diagnosis of the configuration, the ignore state, the central domain-owner skills, the Claude Code allow rules, and the installed version. In Claude Code, setup offers allow rules for the Effective Flow helpers' non-destructive or bounded and read-only operations in the untracked `.claude/settings.local.json` after a preview and explicit confirmation; `setup allowlist` runs only that step. Any other argument is a free-text Targeted request against an existing configuration: it changes only the named keys behind one confirmed before/after list, offers the confirmed Fast pilot baseline actions, or answers read-only questions about the current values and the pilot state. Use this skill for the one-time setup, a targeted change, or a question about the Effective Flow configuration."
 catalogHint: "Sets up Effective Flow from a workflow profile, Express defaults, or a guided wizard."
-contextBudget: 1643
+contextBudget: 1649
 ---
 
 # Effective Flow Setup
@@ -367,6 +367,13 @@ options:
    the user with the exact ADR path or JSON handle and the error, and ask whether the configuration
    should be newly created (old backup/overwrite) or the run aborted. Without the workflow's explicit invalid-source decision, do not write a replacement
    ADR, create a new one, untrack either JSON file, or mark the migration complete.
+6. **First installation.** When item 2 found no source at all, follow `setup-new-project` before
+   Step 3.
+
+```lazy-include
+setup-new-project
+when: Step 2 item 2 found no configuration source at all, before Step 3
+```
 
 ### Step 3: Enter the selected mode
 
@@ -500,7 +507,8 @@ selected profile overlay → explicit chat-language choice`; the last two overla
    any equivalent key. A retired `prReview.*` or `worktree.*` row recorded in Step 2 is not an
    unknown key: rewrite it as described below before the before/after list is built. Two recorded
    `mergeGate.bots` entries that denote one reviewer are collapsed just as early, as described under
-   "Collapsing two `mergeGate.bots` spellings of one reviewer" (Step 5).
+   "Collapsing two `mergeGate.bots` spellings of one reviewer" (Step 5). A `New project` answer of
+   `setup-new-project` adds its two structure rows here.
 2. This also applies to the safe defaults: a default value that would replace an already-present,
    differing config value is set only after explicit confirmation. Before writing, show a
    before/after list of **all** keys to be changed, whether from Profile-owned topology and chat
@@ -1074,6 +1082,7 @@ Allowlist run only those of `setup-allowlist`):
 - whether `plan.markerLanguage` or a consistent existing plan corpus was proposed/migrated to
   `language.workflow`, including the visible semantic change and whether the legacy row was removed
 - for a previously existing config: which keys were changed from the old state (before/after)
+- for a first installation: the classification and the summary line of `setup-new-project`
 - the path of the written project setup ADR and the location of the set `**Effective Flow project setup:**` marker (`AGENTS.md`/`CLAUDE.md`)
 - the ADR naming convention applied to that path and its source — the declaring file path, the
   observed evidence, or the Effective Flow default, per the resolution tier carried forward from

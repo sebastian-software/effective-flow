@@ -409,6 +409,7 @@ const TOOL_GROUPS = [
     when: 'Analysis & planning before code',
     tools: [
       'concept',
+      'foundation',
       'investigate',
       'plan',
       'open-plans',

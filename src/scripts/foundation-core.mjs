@@ -8,7 +8,8 @@
 //   "New project" only for `eligible`.
 // - `inspect` (read-only): the concept's admission (the exact `Elaborated` status marker and the
 //   concept approval `verify` state `approved`, `shared/plan-approval.md` "Concept approval"), the
-//   state of every intended file against its SHA-256 digest, and the first plans already written
+//   state of every intended file against its SHA-256 digest (given, or computed from the given
+//   content), and the first plans already written
 //   for the concept, so a retry finds its plan again instead of writing a second one.
 // - `write` (writes in the checkout, or below `RUNTIME_STATE_ROOT` in hidden mode): re-runs the
 //   inspection and writes every absent file exclusively, all or nothing. A conflicting or unsafe
@@ -147,11 +148,20 @@ function validateInput(operation, input) {
   const seen = new Set();
   for (const file of input.files) {
     const keys = file && typeof file === 'object' && !Array.isArray(file) ? Object.keys(file) : [];
-    const valueKey = operation === 'write' ? 'content' : 'digest';
+    // `inspect` takes either the intended content's digest or the content itself, which it hashes;
+    // `write` always takes the content.
+    const valueKey =
+      operation === 'write' || (operation === 'inspect' && keys.includes('content'))
+        ? 'content'
+        : 'digest';
     if (keys.length !== 2 || !keys.includes('path') || !keys.includes(valueKey)) {
-      fail('INVALID_INPUT', `every files entry is exactly { path, ${valueKey} }`, {
-        field: 'files',
-      });
+      fail(
+        'INVALID_INPUT',
+        operation === 'write'
+          ? 'every files entry is exactly { path, content }'
+          : 'every files entry is exactly { path, digest } or { path, content }',
+        { field: 'files' },
+      );
     }
     if (typeof file.path !== 'string' || file.path === '') {
       fail('INVALID_INPUT', 'every files entry needs a non-empty path', { field: 'files' });
@@ -160,7 +170,7 @@ function validateInput(operation, input) {
       fail('INVALID_INPUT', `files names ${file.path} more than once`, { field: 'files' });
     }
     seen.add(file.path);
-    if (operation === 'write') {
+    if (valueKey === 'content') {
       if (typeof file.content !== 'string') {
         fail('INVALID_INPUT', 'every files entry content must be a string', { field: 'files' });
       }
@@ -629,10 +639,8 @@ function publicFile({ path: relative, state, reason }) {
 
 async function inspectOperation(input, deps) {
   const context = makeContext(deps);
-  const { layout, admission, files, firstPlans } = await prepare(
-    input,
-    context,
-    (file) => file.digest,
+  const { layout, admission, files, firstPlans } = await prepare(input, context, (file) =>
+    file.content === undefined ? file.digest : sha256(file.content),
   );
   return {
     preamble: [...DATA_PREAMBLE],

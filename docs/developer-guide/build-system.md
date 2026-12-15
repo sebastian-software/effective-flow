@@ -2271,7 +2271,7 @@ and directive syntax").
   quality gate while recording isolation unavailable.
 - **Mode-gated blocks are lazy** – needed only when the branch is reached: `language-rules`,
   `project-routing`, `commit-message-rules`, `doc-categories`, `plan-contract`,
-  `initial-state-documentation`, `review-state`, `review-report-format`, `config-migration`,
+  `review-state`, `review-report-format`, `config-migration`,
   `config-migration-edge-cases`, `worktree-integration`, `worktree-lifecycle`, `worktree-conflict-stop`, `harness-branch-reuse`, `issue-tracker`, `issue-tracker-forge`,
   `issue-lifecycle-receipt`, `retro-session-timing`,
   `review-report-backlinks`, `unresolved-review-report`, `plan-numbering`,
@@ -2283,7 +2283,7 @@ and directive syntax").
   `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-plan-closeout`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
   `delegation-envelope-examples`, `diff-baseline`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
   `setup-hidden-mode`, `setup-guided-core-switches`, `setup-advanced-settings`,
-  `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `adr-convention`, `plan-publication`,
+  `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `setup-new-project`, `adr-convention`, `plan-publication`,
   `plan-pr-continuation`, `outcome-continuation`, `standard-workflow-fit`, `new-required-dependency`, `post-merge-criteria`, `focus-follow-up`, `verification-evidence`,
   `full-suite-limits` (in workflow sources; eager in its executing workers, see above),
   `build-failure-attribution`, `validation-case-order` (pointed to by `code-validator`, `test-writer` and the

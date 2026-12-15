@@ -4954,7 +4954,6 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) 
     'fix/reproduction',
     'fix/routed-review',
     'fix/verification',
-    'initial-state-documentation/state-investigation',
     'investigation-method/explore',
     'issue-buddy/readiness',
     ...['context', 'reader', 'writer', 'judgment', 'analysis', 'score', 'tie-rescore'].map(

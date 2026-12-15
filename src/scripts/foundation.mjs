@@ -3,7 +3,7 @@
 // Thin JSON CLI over foundation-core.mjs:
 //   node foundation.mjs classify  (stdin: { cwd })
 //   classifies a first installation as eligible, established or ambiguous (read-only).
-//   node foundation.mjs inspect   (stdin: { cwd, concept, files?: [{ path, digest }] })
+//   node foundation.mjs inspect   (stdin: { cwd, concept, files?: [{ path, digest | content }] })
 //   returns the concept's admission, each intended file's state against its SHA-256 digest and
 //   the first plans already written for the concept (read-only).
 //   node foundation.mjs write     (stdin: { cwd, concept, files: [{ path, content }] })

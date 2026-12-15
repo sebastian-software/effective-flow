@@ -52,7 +52,9 @@ standard input, one envelope out; every string from a plan or spec file is quote
   spec files of `cwd` (`planCwd` when the plan lives in another checkout), then verifies. `status`
   is `applied` with `touched`, `unchanged` (every delta already realized), `none` (no section),
   `pending` (hidden mode) or `blocked` with `code` and `repair`. A write refuses a file edited since
-  it was read, and a realized `add` whose entry link is missing gets the link. A failed write or a
+  it was read, and a realized `add` whose entry link is missing gets the link. An entry `## State`
+  naming this plan (`system-state`) is removed in the same edit (`entryState: cleared`; `kept` when
+  it names another plan). A failed write or a
   divergence restores every file and directory it wrote that still holds its output; a file edited
   since is never reverted, and `restored: false` lists it and the rest in `leftover`.
 - `verify` `{cwd, tool, base, candidate?, mode?, artifactDir?, file?, approvalDigest?, planCwd?}`:

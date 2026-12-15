@@ -118,6 +118,7 @@ const EXPECTED_TOOLS = [
   'docs',
   'fix',
   'focus',
+  'foundation',
   'investigate',
   'issue-buddy',
   'iterate',

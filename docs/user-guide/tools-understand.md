@@ -71,7 +71,43 @@ older concept without the section cannot be approved until the deep review adds 
 
 **Interplay:** concept → deep concept review → `/effective-flow plan` per work package →
 `/effective-flow build`. The concept workflows never write a plan file themselves; the handoff is
-the ready-to-paste call in the roadmap.
+the ready-to-paste call in the roadmap. For a new project, `/effective-flow foundation` comes
+between the approved concept and the first plan.
+
+## `/effective-flow foundation`
+
+**Purpose:** Turns an elaborated, approved concept into the founding documents of a **genuinely new
+project** and its first plan.
+
+**When to use:** After `setup` recorded the repository as a new project (see
+[Setup](tools-setup.md#new-project-or-existing-product)) and the concept is `Elaborated` with a
+current intent approval. An existing product is not founded this way; it moves to the new structure
+through the coming `flow-upgrade`.
+
+**Typical call:** `/effective-flow foundation docs/concept/2026-12-08-volunteer-scheduling.md`.
+Without an argument the tool lists the elaborated concepts and asks.
+
+**Admission:** The concept must carry `Elaborated` and its approval must verify as `approved`. A
+draft or unclear status sends you to `/effective-flow review <concept file>`; a stale or absent
+approval asks you to approve the current view there; anything else stops with its blocker.
+
+**Output:** In `<system.dir>` (default `docs/system`) the system entry `index.md`, the glossary and
+the architecture overview; one concise ADR per ADR candidate of the concept in the project's ADR
+directory; and one first plan in `<plan.dir>` for the smallest end-to-end usable slice. The plan
+carries `**Source:** effective-flow foundation`, links the concept, and states its proposed
+requirements as `add` requirement deltas; no capability spec file is written, so the current spec
+stays empty until that plan is delivered. The entry's `## State` section marks the project as
+pre-implementation and names the first plan; delivering the plan removes it.
+
+**Safety:** A drafting worker prepares every file first; the tool checks that the drafts stay inside
+the concept's approval view, shows the file list (and any full text you ask for) and writes once
+after your confirmation. Existing files are never overwritten: an identical file is kept, a
+differing one stops the run with the list. A retry finds the first plan again by its concept link
+and only completes missing founding files, never a second plan. A run that cannot ask stops before
+writing. In hidden mode every file stays under `.effective-flow/`.
+
+**Interplay:** setup (new project) → concept → deep concept review and approval → foundation →
+`/effective-flow review <first plan>` (offers the plan approval) → `/effective-flow build <first plan>`.
 
 ## `/effective-flow investigate`
 

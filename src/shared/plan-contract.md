@@ -87,7 +87,8 @@ and Target path fields. A plan for an issue of an external tracker carries
 `**External issue:** <id>` there instead, with the exact tool-native identifier and never a bare
 number. A plan has at most one issue header, both kinds counted. The optional Base branch field, directly before it, names the plan's
 integration target as `origin/<branch>`; base-branch resolution prefers it over
-`delivery.baseBranch`.
+`delivery.baseBranch`. The Source value `effective-flow foundation` marks a project's first plan,
+written by `{{SKILL:foundation}}` and linking its concept; a concept has at most one.
 
 - A writer must not combine fields or sections from both columns. A mixed plan is unclear and is
   not automatically rewritten. A requested translation converts the complete plan contract.

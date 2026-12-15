@@ -866,6 +866,7 @@ test('shared delivery and plan publication handoffs propagate commit exclusions 
       'plan',
       'plan-issue',
       'concept',
+      'foundation',
       'review',
       'investigate',
       'retro',

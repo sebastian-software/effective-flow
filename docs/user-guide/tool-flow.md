@@ -180,7 +180,10 @@ that does not suppress a valid candidate from the associated plan or issue.
 | Tool            | Condition                                                                       | Then                                                  | Or                                                                 |
 | --------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------ |
 | `concept`       | deep review declined                                                            | `/effective-flow review <concept-file>`               | —                                                                  |
+| `concept`       | deep review done, ready, new project not yet founded                            | `/effective-flow foundation <concept-file>`           | `/effective-flow review <concept-file>`                            |
 | `concept`       | deep review done, ready                                                         | `/effective-flow plan <work package>`                 | `/effective-flow review <concept-file>`                            |
+| `foundation`    | first plan written or found                                                     | `/effective-flow review <first plan>`                 | `/effective-flow build <first plan>`                               |
+| `foundation`    | concept not elaborated or not approved                                          | `/effective-flow review <concept-file>`               | —                                                                  |
 | `concept`       | deep review done, open points remain                                            | `/effective-flow review <concept-file>`               | —                                                                  |
 | `investigate`   | admitted defect with a clear cause                                              | `/effective-flow fix <report>`                        | —                                                                  |
 | `investigate`   | admitted structural problem                                                     | `/effective-flow refactor <report>`                   | —                                                                  |
@@ -242,6 +245,7 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `review`        | direct admitted findings published to a tracker                                 | `/effective-flow apply #<finding>…`                   | `/effective-flow apply <local security report>`                    |
 | `review`        | plan file mode, ready                                                           | `/effective-flow apply <plan-file>`                   | —                                                                  |
 | `review`        | plan file mode, open points remain                                              | `/effective-flow review <plan-file>`                  | `/effective-flow plan <plan-file>`                                 |
+| `review`        | concept file mode, ready, new project not yet founded                           | `/effective-flow foundation <concept-file>`           | `/effective-flow plan <work package>`                              |
 | `review`        | concept file mode, ready                                                        | `/effective-flow plan <work package>`                 | —                                                                  |
 | `review`        | concept file mode, open points remain                                           | `/effective-flow review <concept-file>`               | —                                                                  |
 | `review`        | pull-request mode, at least one published `incomplete` criterion                | `/effective-flow iterate <PR> own-review findings`    | `/effective-flow merge-gate <PR>`                                  |
@@ -278,7 +282,12 @@ an implementable plan file and recommends revising it further or handing it to `
 implements it and, once a pull request is open, recommends `merge-gate`; `merge-gate` either
 merges or sends you to `iterate` when review notes block it. After merging, the associated plan
 guides the next step; `open-plans` remains a fallback when there are open local plans to list.
-Everything else in the table – `investigate`, `concept`, `plan-issue`,
+A new project starts before that spine: `setup` records it, `concept` describes it, and once the
+concept is elaborated and approved `foundation` writes the founding documents and a first plan,
+which `review` offers for approval and `build` implements. A project is "not yet founded" while
+its configuration records it as a new project and its system entry does not exist yet.
+
+Everything else in the table – `investigate`, `concept`, `foundation`, `plan-issue`,
 `open-plans`, the direct implementation tools (`build`, `fix`, `refactor`, `docs`, `maintain`),
 `review`, `deliver`, `commit`, `pr`, `setup`, and `cleanup` – feeds into that same spine from a
 different entry point or closes a smaller loop around one of its stops. `deliver` is the local

@@ -322,6 +322,27 @@ page. `Hidden` switches the run to [hidden mode](#hidden-mode). The question pre
 when a hidden local configuration already exists, and `Standard` otherwise. A run that cannot ask
 keeps the pre-selected value and reports it.
 
+### New project or existing product
+
+On a first installation – no project-setup ADR, hidden configuration or legacy JSON configuration
+exists yet – setup classifies the repository read-only before it asks its configuration questions:
+
+- **Eligible:** no tracked file beyond a bootstrap set (readme, licence, ignore and editor files,
+  agent instructions, concepts, the setup ADR) and no Effective Flow structure. Setup asks once
+  whether this is a **New project** or an **Existing product**.
+- **Established:** tracked product files or existing plans or system state. Setup asks nothing,
+  continues as usual and points in one line to the coming `flow-upgrade`.
+- **Ambiguous:** for example only untracked product files. Setup names the evidence and asks
+  **Existing product** or **Stop to review**; it never offers New project here.
+
+Only **New project** adds the two rows `structure.version | 2` and
+`structure.initialization | greenfield` to the configuration (in hidden mode to the hidden
+configuration); they appear in the before/after list. The summary then points to
+`/effective-flow concept` and, once the concept is elaborated and approved, to
+`/effective-flow foundation <concept file>`. A run that cannot ask never writes the rows, and a
+repository that already has a configuration is never classified. Details:
+[Structure initialization](../developer-guide/configuration.md#structure-initialization-structureinitialization).
+
 ### Hidden mode
 
 Hidden mode is for a repository whose team has not adopted Effective Flow. The configuration,

@@ -217,13 +217,18 @@ option when `<plan.dir>/` has no open plan for it to list.
 The `plan` open-points row applies whenever Phase 7 requires clarification, including after a
 declined deep review. With zero final open points and no `Revision required` result, the
 `plan | deep review declined` row can offer `apply <plan-file>`, which re-checks plan clarity.
+A new project is not yet founded while its configuration carries `structure.initialization |
+greenfield` and `<system.dir>/index.md` does not exist.
 
 <!-- next-steps-table:start -->
 
 | Tool          | Condition                                                                       | Then                                          | Or                                                         |
 | ------------- | ------------------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------- |
 | concept       | deep review declined                                                            | {{SKILL:review}} <concept-file>               | —                                                          |
+| concept       | deep review done, ready, new project not yet founded                            | {{SKILL:foundation}} <concept-file>           | {{SKILL:review}} <concept-file>                            |
 | concept       | deep review done, ready                                                         | {{SKILL:plan}} <work package>                 | {{SKILL:review}} <concept-file>                            |
+| foundation    | first plan written or found                                                     | {{SKILL:review}} <first plan>                 | {{SKILL:build}} <first plan>                               |
+| foundation    | concept not elaborated or not approved                                          | {{SKILL:review}} <concept-file>               | —                                                          |
 | concept       | deep review done, open points remain                                            | {{SKILL:review}} <concept-file>               | —                                                          |
 | investigate   | admitted defect with a clear cause                                              | {{SKILL:fix}} <report>                        | —                                                          |
 | investigate   | admitted structural problem                                                     | {{SKILL:refactor}} <report>                   | —                                                          |
@@ -285,6 +290,7 @@ declined deep review. With zero final open points and no `Revision required` res
 | review        | direct admitted findings published to a tracker                                 | {{SKILL:apply}} #<finding>…                   | {{SKILL:apply}} <local security report>                    |
 | review        | plan file mode, ready                                                           | {{SKILL:apply}} <plan-file>                   | —                                                          |
 | review        | plan file mode, open points remain                                              | {{SKILL:review}} <plan-file>                  | {{SKILL:plan}} <plan-file>                                 |
+| review        | concept file mode, ready, new project not yet founded                           | {{SKILL:foundation}} <concept-file>           | {{SKILL:plan}} <work package>                              |
 | review        | concept file mode, ready                                                        | {{SKILL:plan}} <work package>                 | —                                                          |
 | review        | concept file mode, open points remain                                           | {{SKILL:review}} <concept-file>               | —                                                          |
 | review        | pull-request mode, at least one published `incomplete` criterion                | {{SKILL:iterate}} <PR> own-review findings    | {{SKILL:merge-gate}} <PR>                                  |

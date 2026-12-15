@@ -427,6 +427,35 @@ test('inspect: each intended file is absent, identical, conflict or unsafe', asy
   ]);
 });
 
+// Invariant: `inspect` hashes intended content itself, so the foundation tool can check its drafts
+// without computing a digest by hand, and both input forms decide the same states.
+test('inspect: a content entry is hashed like its digest, and a mixed entry is refused', async (t) => {
+  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  write(root, 'docs/system/glossary.md', '# Glossary\n');
+  const files = [
+    { path: 'docs/system/glossary.md', content: '# Glossary\n' },
+    { path: 'docs/system/index.md', content: '# Shop: sells\n' },
+  ];
+  const byContent = await ok('inspect', { cwd: root, concept: CONCEPT, files });
+  const byDigest = await ok('inspect', { cwd: root, concept: CONCEPT, files: digests(files) });
+  assert.deepEqual(byContent.files, byDigest.files, 'content and digest decide the same states');
+  assert.deepEqual(
+    byContent.files.map((file) => file.state),
+    ['identical', 'absent'],
+  );
+  const mixed = await foundation(
+    'inspect',
+    {
+      cwd: root,
+      concept: CONCEPT,
+      files: [{ path: 'docs/system/index.md', content: 'x', digest: sha256('x') }],
+    },
+    deps(),
+  );
+  assert.equal(mixed.ok, false);
+  assert.equal(mixed.error.code, 'INVALID_INPUT', 'an entry carries exactly one value field');
+});
+
 test('inspect: a first plan is found again by its source line and concept link', async (t) => {
   const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
   write(root, PLAN, planText());

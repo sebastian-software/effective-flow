@@ -615,9 +615,28 @@ repository without the row is on the legacy (1.x) structure; the structure this 
 [`structure-gate-core.mjs`](../../src/scripts/structure-gate-core.mjs). `config-resolve` validates
 the value (a transitional JSON value must be a JSON number) and reports a valid entry with a
 `version` field; anything else is `state: invalid` with an `invalid-value` diagnostic. No tool acts
-on the key itself: only the structure gate reads it, and no setup path writes it yet. This
-repository's own configuration carries no row and stays on the legacy structure until the 2.0
-migration.
+on the key itself: only the structure gate reads it, and only setup's new-project path writes it
+(below). This repository's own configuration carries no row and stays on the legacy structure until
+the 2.0 migration.
+
+### Structure initialization (`structure.initialization`)
+
+`structure.initialization` records how a repository reached the current structure. Its only value
+is `greenfield`; anything else is `state: invalid` with an `invalid-value` diagnostic, and an unset
+key is not reported. Setup writes it together with `structure.version | 2` (in hidden mode into the
+hidden configuration) only on a first installation, when the locator finds no configuration source:
+
+| Classification | Meaning (read-only `foundation.mjs classify`)                                                                                                       | Setup                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `eligible`     | no tracked file beyond the bootstrap set (readme, licence, ignore and editor files, agent instructions, concepts, the setup ADR), no Flow structure | asks "New project" or "Existing product"; only "New project" writes both rows           |
+| `established`  | a tracked product file or Flow structure (plans, system state, a legacy JSON configuration)                                                         | no rows; one line points to the coming `flow-upgrade`                                   |
+| `ambiguous`    | only untracked product files, or Git cannot be read                                                                                                 | names the evidence and asks "Existing product" or "Stop to review", never "New project" |
+
+A run that cannot ask never writes the rows. The shipped `greenfield-setup` evidence provider in
+the `setup-proof` slot proves them, so the structure gate reports `current` for that repository.
+The rows are cooperative evidence like a receipt, not a security boundary. Contract:
+[`setup-new-project`](../../src/shared/setup-new-project.md); the founding documents then come from
+the `foundation` tool.
 
 **Structure gate.** Every tool entry but `focus` carries one build-rendered `Structure gate` line,
 and the router requires it before any other step. A gated tool calls the read-only helper
@@ -633,8 +652,10 @@ read exactly as every other key. It returns one outcome with a distinct code and
 | `evidence-unavailable` | `STRUCTURE_EVIDENCE_UNAVAILABLE` | an evidence provider that cannot be read                                 |
 
 A version value alone is never proof of activation. Proof comes only from evidence providers in the
-declared slots `setup-proof` and `activation-record`; this release ships no provider, so no
-repository is `current` yet. `setup`, `version`, `cleanup` and `focus` run under every outcome; the
+declared slots `setup-proof` and `activation-record`. This release ships one provider,
+`greenfield-setup` in the `setup-proof` slot, which proves `structure.initialization | greenfield`;
+the `activation-record` slot stays empty until the migration ships, so only a repository set up as a
+new project is `current` yet. `setup`, `version`, `cleanup` and `focus` run under every outcome; the
 first three render an exempt line that calls no helper, and `focus`, a read-only chat tool whose
 source is digest-bound to its acceptance record, carries no line at all. Every other tool stops before any side effect on a non-current
 outcome, interactively with the code and recovery hint, unattended with the line
