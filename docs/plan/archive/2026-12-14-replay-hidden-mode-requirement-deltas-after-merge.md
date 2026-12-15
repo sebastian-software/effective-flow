@@ -151,7 +151,7 @@ Ship code and its approved normative changes together and reject stale edits eve
 - Run the applicable source checks through the repository's T3 project runtime in CI order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. Verify the behavioral eval suites whose loaded sources change on the combined head, including `merge-gate` and `iterate` for changes to `worktree-integration`.
 - Before the PR merges, run a hidden-mode delivery and merge gate end to end with a build of the PR head on a forge test repository. Use a ready fixture for the unqualified-route handback. Hidden drafts retain their manual ready transition. Confirm one replay after a manual merge into the recorded target. Exercise a retargeted merge, a rejected PR and a local merge, and record the results on the PR.
 
-## Validation results
+## Test results
 
 - The combined branch contains the merged 8b commit `44b653bf`. Formatting, the full unit suite, the build and offline distribution passed under `t3-project`. The full suite passed 9,245 tests and skipped 98. A subsequent focused test passed both qualified-executor cases for a moved head and target.
 - [GitHub #34](https://github.com/sebastian-software/sf-test-repo/pull/34) was ready. The shipped guard refused the automatic merge. After a manual squash into the recorded branch, the historical merge event allowed one replay. Replaying again left the specs unchanged.
