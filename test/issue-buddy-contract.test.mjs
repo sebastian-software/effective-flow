@@ -536,7 +536,7 @@ test('Issue Buddy documents per-issue claims, their stops and the issue-in-progr
   );
   assert.match(
     prose,
-    /`issue-in-progress` is a local planning claim, not the lifecycle label `effective-flow-issue-in-progress`, which skips as `lifecycle-label`/,
+    /`issue-in-progress` is a local planning claim, not the `inProgress` role label, which skips as `lifecycle-label`/,
   );
   assert.match(
     callerProse,

@@ -1,6 +1,6 @@
 ---
-description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."
-catalogHint: "Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan (hidden mode: local plan directly)."
+description: "Writes actionable local implementation plans without generating code. A single issue reference is always planned as one local plan file with an issue header, reusing an existing plan for that issue; several references stop with a recommendation to split the call. Records the recommended implementation workflow in the plan header."
+catalogHint: "Writes actionable local plans and can publish them; `plan #N` plans an issue as one local plan file."
 contextBudget: 870
 ---
 
@@ -21,8 +21,9 @@ You are the orchestrator for pure implementation planning.
 
 ## Goal
 
-Create an actionable, validated plan in `<plan.dir>/` without implementation, or hand off to
-`{{SKILL:plan-issue}}` according to the planning gateway. Recommend the follow-up workflow.
+Create an actionable, validated plan in `<plan.dir>/` without implementation. An issue reference
+is planned as one local plan file, never on the issue; publication (Phase 7) mirrors only its
+status there. Recommend the follow-up workflow.
 
 ```lazy-include
 language-rules
@@ -68,18 +69,14 @@ plan-input-gateway
 when: the user supplied a non-empty argument whose first non-empty line does not begin with `Run state:` and that carries no `--- end of control lines ---` line
 ```
 
-The gateway's handoff to `{{SKILL:plan-issue}}` deliberately carries **no** `Next steps: suppressed`
-line: the gateway ends this run immediately, so the receiving run owns the rest of the work and is
-the one that closes in front of the user. It emits its own next-step block.
-
 ```lazy-include
 plan-reference-routing
-when: the gateway classified the argument as an existing plan file, or the local issue path found one open local plan to offer for revision
+when: the gateway classified the argument as an existing plan file, or the local issue path found one open plan to offer for revision
 ```
 
 ```lazy-include
 plan-issue-local-source
-when: the gateway returned `issue`
+when: the gateway returned `issue` or `external-issue`
 ```
 
 ```lazy-include
@@ -87,7 +84,12 @@ issue-tracker
 when: the local issue source resolves the forge target or, in hidden mode, its read-only forge source
 ```
 
-This forge-only read deliberately carries **no** deferred `tracker-target` pointer; external targets go to `{{SKILL:plan-issue}}`.
+```lazy-include
+tracker-target
+when: the resolved tracker target is `external`
+```
+
+Only a gateway `external-issue` result reaches it here, for one read-only connection.
 
 ```lazy-include
 issue-tracker-forge
@@ -133,7 +135,7 @@ when: the run reaches its completion report, or aborts after spawning its first 
   `<plan.dir>/` are allowed.
 - Creating `<plan.dir>/` is allowed if the directory is missing.
 - Three Phase 7 exceptions allow state outside `<plan.dir>/`. Phase 7 publication: a temporary
-  worktree, the plan branch, its push, and the draft pull request. Phase 7 formatting: only the
+  worktree, the plan branch, its push, the draft pull request, and the issue's status mirror. Phase 7 formatting: only the
   formatter tooling state that `interactive-plan-formatting` allows. Phase 7 intent approval: only
   the state `plan-approval` names.
 - Changes to source code, tests, configuration, build files, README files, ADRs, and other project files outside `<plan.dir>/` are forbidden.
@@ -167,13 +169,14 @@ central-reasoning-delegation
 
 ### Phase 1: Scope and context
 
-If the gateway returned `issue`, run `plan-issue-local-source` before the steps below. Keep its
-parsed issue number and base OID; continue only if it returns usable planning input.
+If the gateway returned `issue` or `external-issue`, run `plan-issue-local-source` before the
+steps below. Keep its parsed issue reference and base OID; continue only if it returns usable
+planning input.
 
 1. Analyze the requirement thoroughly.
 2. Review existing plan files in `<plan.dir>/` to adopt structure and existing architecture decisions.
-3. Except for an `issue` source, check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
-4. **Revision mode.** If the local issue path found one open working-tree plan, use its exact path
+3. Except for an `issue` or `external-issue` source, check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
+4. **Revision mode.** If the local issue path found one open plan, use its exact path
    and status and always send it through the Revision question below. Otherwise enter this step
    only if the gateway returned source type `plan`: this run revises that existing
    plan file instead of writing a new one. Resolve the reference **after** the bulk migration of
@@ -195,7 +198,7 @@ parsed issue number and base OID; continue only if it returns usable planning in
    path with the plan's title and status first, then ask exactly once:
 
 ```ask
-when: an open working-tree plan matched the issue, the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status
+when: an open plan matched the issue, the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status
 header: Revision
 question: Revise the resolved plan file in place, start a new plan, or stop?
 type: scored
@@ -209,7 +212,7 @@ options:
     description: End the run without changing any plan file
 ```
 
-For an open working-tree plan found by issue, explain before asking that only `Revise in place`
+For an open plan found by issue, explain before asking that only `Revise in place`
 continues; `New plan` also stops without writing, to avoid a second open plan for that issue.
 
 On a revision run:
@@ -301,7 +304,7 @@ when: Phase 1 step 5 is about to orient on the codebase, or Phase 3, 4 or 6 hand
 
 5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception. First read the system state once per `system-state` (for an `issue` source with `oid: <base OID>`), and hand its entry and section anchors, inline in hidden mode, to the leaf to read before wider reads:
    <!-- spawn-site:plan/codebase-examination -->
-   For an `issue` source use only the retained base OID, with `git ls-tree`,
+   For an `issue` or `external-issue` source use only the retained base OID, with `git ls-tree`,
    `git show '<oid>:<path>'` and `git grep <pattern> <oid>`; never examine the working tree as code context.
    - project structure
    - affected modules and files
@@ -366,7 +369,7 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 <!-- Only for Recommended workflow: Documentation: -->
 **Doc category:** user-guide | developer-guide | operations | runbooks
 **Target path:** docs/<category>/<topic-slug>.md
-<!-- For the local issue source or the unattended single-issue path: -->
+<!-- For the local issue source or the unattended single-issue path, or `**External issue:** <id>`: -->
 **Issue:** #<N>
 
 ## Approval view
@@ -497,8 +500,9 @@ Rules:
   target-path fields directly below it per `Doc categories`. Omit the HTML comment and the two
   fields for the other workflows. For an `issue` source, write exactly `**Issue:** #<N>` with the
   retained issue number as the last header line. Do not start the file slug with `issue-<M>-` for
-  another issue. Other interactive runs add no Issue field and preserve any existing one on
-  revision. Omit the Issue template comment in all output.
+  another issue. For an `external-issue` source write `**External issue:** <id>` there instead,
+  with the retained identifier. Other interactive runs add neither field and preserve an existing
+  one on revision. Omit the Issue template comment in all output.
 
 ### Phase 4: Gap analysis
 
@@ -559,7 +563,7 @@ plan-lint
 when: the plan file is written and its mechanical check runs in Phase 5 or reruns in Phase 7
 ```
 
-**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch. At completion an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. Lint the resulting file for the final count. A failed lint stops the run before publication and the completion report.
+**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError` or `issueHeaderError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch. At completion an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. Lint the resulting file for the final count. A failed lint stops the run before publication and the completion report.
 
 ### Phase 6: Plan review
 

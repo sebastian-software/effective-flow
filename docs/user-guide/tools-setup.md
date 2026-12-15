@@ -600,6 +600,12 @@ over, confirms each carry-over candidate, and deletes removable legacy data **gi
 after explicit confirmation. Outdated `.gitignore` entries are reported but left untouched for
 setup to repair.
 
+Cleanup also brings issues in line with their published plans. It repeats label, comment and close
+writes that failed, catches up a merge that had no gate run, and marks plans that were discarded. The
+dry run lists every such write and one question covers them all. Without anyone to answer, it lists
+and applies only these writes; see
+[Mirrored plan status](./remote-tracker.md#mirrored-plan-status).
+
 After the initial legacy inventory, cleanup automatically invokes the same shared
 runtime-directory migration when `.firmo/` or `.sf-plugin/` exists and the versioned completion
 marker is missing. It then refreshes the legacy, counterpart, config, and worktree inventory

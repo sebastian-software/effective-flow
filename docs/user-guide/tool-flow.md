@@ -21,7 +21,8 @@ closes the run emits it. Either way, you only ever see one block per run.
 ## How the next step is selected
 
 Effective Flow first checks the authoritative plan associated with this run: the local plan you
-supplied or the canonical planning comment of a verified associated issue. It uses explicit input
+supplied, or the clarification and split records of a verified associated issue and any planning
+comment an earlier version left there. It uses explicit input
 or an established link retained by the workflow, such as a source plan or a validated issue
 lifecycle receipt. It never chooses an unrelated plan because it is newest, matches a title, or
 appears in arbitrary pull-request prose.
@@ -34,13 +35,13 @@ approval and starts no work.
 
 If the planning record needs clarification or has fallen behind verified completed work, the
 recommendation is preparation through `/effective-flow plan <known-plan-path>` or
-`/effective-flow plan-issue <known-issue>`. An implemented or archived plan that appears to contain
+`/effective-flow plan #<known-issue>`. An implemented or archived plan that appears to contain
 unfinished work needs that reconciliation; it is never passed back to `apply` as an active basis.
 An independently verified active successor can supply the execution basis instead. Operational work
 without a matching tool needs useful preparation or a named blocker.
 
 For example, if an issue still describes completed Q2a work and Q2b needs preparation, the next
-step is `plan-issue` on that same issue to reconcile Q2a and prepare Q2b. An intentionally open
+step is `plan` on that same issue to reconcile Q2a and prepare Q2b. An intentionally open
 parent issue for later packages does not by itself justify repeating a completed merge gate.
 
 Selection is read-only and limited to the associated context. Fresh complete plan/issue results
@@ -190,11 +191,13 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `plan`          | deep review done, open points remain                                            | `/effective-flow review <plan-file>`                  | `/effective-flow plan <plan-file>`                                 |
 | `open-plans`    | at least one open plan                                                          | `/effective-flow apply`                               | `/effective-flow plan <status-unclear plan>`                       |
 | `open-plans`    | no open plan, status-unclear plan                                               | `/effective-flow plan <status-unclear plan>`          | —                                                                  |
-| `plan-issue`    | released                                                                        | `/effective-flow apply #<issue>`                      | `/effective-flow plan-issue <issue>`                               |
-| `plan-issue`    | retained for planning                                                           | `/effective-flow plan-issue <issue>`                  | —                                                                  |
+| `plan-issue`    | split into native children                                                      | `/effective-flow plan #<child issue>`                 | —                                                                  |
+| `plan-issue`    | ready to plan                                                                   | `/effective-flow plan #<issue>`                       | —                                                                  |
+| `plan-issue`    | retained with open questions                                                    | `/effective-flow plan-issue <issue>`                  | —                                                                  |
+| `plan-issue`    | planning request stopped                                                        | `/effective-flow plan #<issue>`                       | —                                                                  |
 | `capture`       | created issue in hidden mode                                                    | `/effective-flow plan #<N>`                           | —                                                                  |
-| `capture`       | created issue                                                                   | `/effective-flow triage #<N>`                         | `/effective-flow plan-issue #<N>`                                  |
-| `triage`        | implement verdict                                                               | `/effective-flow plan-issue #<issue>`                 | `/effective-flow apply #<issue>`                                   |
+| `capture`       | created issue                                                                   | `/effective-flow triage #<N>`                         | `/effective-flow plan #<N>`                                        |
+| `triage`        | implement verdict                                                               | `/effective-flow plan #<issue>`                       | `/effective-flow plan-issue #<issue>`                              |
 | `triage`        | needs-work verdict, questions to the author or maintainer open                  | `/effective-flow triage #<issue>`                     | `/effective-flow triage --untriaged`                               |
 | `issue-buddy`   | dry run; would-publish issue in public repository                               | `/effective-flow issue-buddy --publish`               | `/effective-flow plan-issue <not-ready or readiness-failed issue>` |
 | `issue-buddy`   | draft plan PR published; restore plan file from branch first                    | `/effective-flow build <plan-file>`                   | `/effective-flow plan-issue <not-ready or readiness-failed issue>` |
@@ -207,8 +210,12 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `apply`         | findings applied, PR opened                                                     | `/effective-flow merge-gate <PR>`                     | `/effective-flow apply <remaining source>`                         |
 | `apply`         | findings applied, delivery branch retained, no PR                               | `/effective-flow pr`                                  | `/effective-flow apply <remaining source>`                         |
 | `apply`         | issues processed, PR opened, own review findings published                      | `/effective-flow iterate <PR> own-review findings`    | `/effective-flow merge-gate <PR>`                                  |
-| `apply`         | issues processed, PR opened                                                     | `/effective-flow merge-gate <PR>`                     | `/effective-flow plan-issue <skipped issue>`                       |
-| `apply`         | issues skipped, no PR                                                           | `/effective-flow plan-issue <skipped issue>`          | —                                                                  |
+| `apply`         | issues processed, PR opened                                                     | `/effective-flow merge-gate <PR>`                     | `/effective-flow plan #<skipped issue>`                            |
+| `apply`         | issue skipped without a linked plan, no PR                                      | `/effective-flow plan #<skipped issue>`               | —                                                                  |
+| `apply`         | issue skipped, its unapproved plan is on the target branch, no PR               | `/effective-flow review <plan-file>`                  | —                                                                  |
+| `apply`         | issue skipped, its unapproved plan is only in its plan PR, no PR delivered      | `/effective-flow plan #<skipped issue>`               | —                                                                  |
+| `apply`         | issue skipped with an unfinished split, no PR                                   | `/effective-flow plan-issue <skipped issue>`          | —                                                                  |
+| `apply`         | issue skipped, the gate recommends `retry`, no PR                               | `/effective-flow apply #<skipped issue>`              | —                                                                  |
 | `build`         | PR opened, own review findings published                                        | `/effective-flow iterate <PR> own-review findings`    | `/effective-flow merge-gate <PR>`                                  |
 | `build`         | PR opened                                                                       | `/effective-flow merge-gate <PR>`                     | `/effective-flow apply <findings report>`                          |
 | `build`         | delivery branch retained, no PR                                                 | `/effective-flow pr`                                  | `/effective-flow apply <findings report>`                          |
@@ -279,7 +286,7 @@ changes entry point: after it opens the confirmed multi-commit pull request, it 
 `merge-gate`.
 
 `triage` sits in front of that spine and decides whether an issue should be worked on at all. An
-`implement` verdict points to `plan-issue` or `apply` on the same issue; a `needs-work` verdict
+`implement` verdict points to `plan` on the same issue, or to `plan-issue` when questions remain; a `needs-work` verdict
 points to a re-run on that issue, or to `triage --untriaged`, once its questions are answered; a
 `reject` verdict is final and ends without a recommendation.
 

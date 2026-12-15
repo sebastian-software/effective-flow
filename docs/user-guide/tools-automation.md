@@ -123,9 +123,12 @@ interrupted run, and stops on a dirty one, naming it.
    comment count and any unresolved base move, and ends as `plan-awaiting-approval`, naming
    `autopilot --plan-pr <N>`. That later run checks out the plan branch in a worktree of its own,
    runs the configured `worktree.setup` there, and works with the plan exactly as published.
-   Autopilot never reviews or edits a plan itself. When the issue's plan is already on the base
-   branch, autopilot continues with that one open plan; no matching plan, several matches, or a
-   match only in the plan archive stop the run without a pull request.
+   Autopilot never reviews or edits a plan itself. Before the run starts, autopilot looks for the
+   issue's published plan like [`apply`](./tools-implement.md#effective-flow-apply) does. An
+   approved plan on the base branch is implemented. Without a linked plan the issue is planned as
+   above. Every other result – a plan that is not approved, several plans, a pending revision, a
+   failed read – stops with its named reason and no pull request; a plan that is still in its pull
+   request continues through `autopilot --plan-pr <N>`.
 2. **Approve.** Only a plan whose review ended `Approved` with no open points, and whose intent a
    person approved, continues. An issue
    that already has an open pull request that covers it – a plan pull request from an earlier Issue
@@ -154,8 +157,9 @@ interrupted run, and stops on a dirty one, naming it.
    and no blocker is recorded, offers to mark the draft ready and continue. For an issue, the pull request also
    carries `Refs #<N>` and a lifecycle receipt with the non-closing relationship `refs`, built from
    the run's ledger, so [`merge-gate`](./tools-deliver.md) can observe the issue after the merge.
-   The receipt adds no in-progress label and no pull-request link comment, and nothing closes the
-   issue automatically. A receipt that cannot be built is skipped and recorded, and the run goes
+   The issue's labels, its status comment and the close after the merge come from the
+   [plan mirror](./remote-tracker.md#mirrored-plan-status): autopilot starts it at its approval gate,
+   `pr` adds the pull request, and `merge-gate` closes the delivered issue. A receipt that cannot be built is skipped and recorded, and the run goes
    on, with no second attempt later in the delivery. A plan pull request of an issue's plan branch
    (`plan/issue-<N>`) whose plan names the same issue gets the receipt too; a plan file gets none.
 6. **Tidy up.** For a plan file, the plan travels on the delivery branch, archived with the

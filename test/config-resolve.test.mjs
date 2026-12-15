@@ -22,6 +22,8 @@ import {
   SUCCESSOR_SETS,
   SUCCESSOR_SET_TOOLS,
   TOOL_ALIASES,
+  TRACKER_LABEL_ROLES,
+  carriesLabel,
   compareSetupCandidates,
   classifySetupStem,
   createProcessRunner,
@@ -29,6 +31,7 @@ import {
   exitCodeFor,
   parseConfigurationDocument,
   parseSetupMarkers,
+  roleLabelNames,
   toolAliasDivergence,
 } from '../src/scripts/config-resolve-core.mjs';
 import { main } from '../src/scripts/config-resolve.mjs';
@@ -4184,4 +4187,82 @@ test('owned key: validation.capacityWaitBudgetMinutes in the transitional JSON c
   const text = await resolved({ cwd: root, tool: 'build' });
   assert.equal(text.values['validation.capacityWaitBudgetMinutes'].state, 'invalid');
   assert.ok(codes(text).includes('invalid-value'));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Plan-status label roles
+
+const DEFAULT_LABELS = {
+  needsPlanning: 'needs-planning',
+  planned: 'planned',
+  approved: 'approved',
+  inProgress: 'in-progress',
+};
+
+async function labelsOf(t, rows) {
+  const { root } = repository(t);
+  write(root, SETUP_ADR, setupDocument({ 'delivery.prReview': 'off', ...rows }));
+  return resolved({ cwd: root, tool: 'issue-buddy' });
+}
+
+// Invariant: without rows, and for an unset or `null` row, the four roles take their defaults; a row
+// maps exactly its own role.
+test('tracker.labels resolves each role to its default or its mapped name', async (t) => {
+  assert.deepEqual((await labelsOf(t, {})).trackerLabels, DEFAULT_LABELS);
+  const mapped = await labelsOf(t, {
+    'tracker.labels.planned': 'Plan: ready',
+    'tracker.labels.approved': 'null',
+    'tracker.labels.inProgress': 'effective-flow-issue-in-progress',
+  });
+  assert.deepEqual(mapped.trackerLabels, {
+    ...DEFAULT_LABELS,
+    planned: 'Plan: ready',
+    inProgress: 'effective-flow-issue-in-progress',
+  });
+  assert.deepEqual(mapped.diagnostics, []);
+});
+
+// Invariant: one unusable name leaves no partial map, so no caller guards or writes with it, and the
+// row is named with its reason.
+test('an invalid, duplicate or unknown label role yields no map and names the row', async (t) => {
+  const cases = [
+    [{ 'tracker.labels.planned': 'a, b' }, 'tracker.labels.planned', 'label-name'],
+    [{ 'tracker.labels.planned': 'x'.repeat(51) }, 'tracker.labels.planned', 'label-name'],
+    [{ 'tracker.labels.planned': 'effective-flow-x' }, 'tracker.labels.planned', 'label-name'],
+    [
+      { 'tracker.labels.planned': 'effective-flow-needs-planning' },
+      'tracker.labels.planned',
+      'label-name',
+    ],
+    [{ 'tracker.labels.planned': 'Approved' }, 'tracker.labels.planned', 'duplicate-label'],
+    [
+      { 'tracker.labels.planned': 'one', 'tracker.labels.approved': 'ONE' },
+      'tracker.labels.planned',
+      'duplicate-label',
+    ],
+    [{ 'tracker.labels.done': 'done' }, 'tracker.labels.done', 'not-a-role'],
+  ];
+  for (const [rows, key, reason] of cases) {
+    const data = await labelsOf(t, rows);
+    assert.equal(data.trackerLabels, null, JSON.stringify(rows));
+    assert.ok(
+      data.diagnostics.some((entry) => entry.key === key && entry.reason === reason),
+      JSON.stringify(data.diagnostics),
+    );
+    assert.equal(data.values[key].state, 'invalid');
+  }
+});
+
+// Invariant: a guard matches the resolved and the older name as whole names, so the generic default
+// `in-progress` never catches a label that only contains it.
+test('a label guard matches whole names only, the older name included', () => {
+  const names = roleLabelNames(DEFAULT_LABELS, 'inProgress');
+  assert.deepEqual(names, ['in-progress', TRACKER_LABEL_ROLES.inProgress.legacy]);
+  assert.deepEqual(roleLabelNames(DEFAULT_LABELS, 'planned'), ['planned']);
+  for (const label of ['in-progress', 'In-Progress', 'effective-flow-issue-in-progress']) {
+    assert.equal(carriesLabel(['bug', label], names), true, label);
+  }
+  for (const label of ['not-in-progress', 'in-progress: review', 'in progress']) {
+    assert.equal(carriesLabel([label], names), false, label);
+  }
 });

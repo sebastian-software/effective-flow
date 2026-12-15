@@ -207,16 +207,16 @@ test('plan-issue and apply-issues guard a triage reject and drop trusted triage 
 });
 
 // Invariant: the resolved/pending split rule is stated once, in `backlog-audit-split`, matches the
-// helper's rule (a later planning comment, or a canonical one that is active or all declined,
-// wherever it stands), and apply-issues routes a pending split to plan-issue through it.
+// helper's rule (the runner's own record before a trusted legacy one, resolved when it is later than
+// the marker, active or all declined), and apply-issues routes a pending split to plan-issue through it.
 test('apply-issues routes a pending backlog-audit split to plan-issue through the one split rule', () => {
   assert.match(
     split,
-    /The split is resolved once a `<!-- effective-flow-plan-issues -->` comment was created after the marker, or once the canonical planning comment's decomposition records are active or all `declined`, wherever that comment stands, since `plan-issue` edits it in place\. Otherwise the split is pending\./,
+    /The issue's split record is the comment "Split record" in `shared\/runner-comment-records\.md` selects, the legacy form included\. The split is resolved once that record was created after the marker, or once its decomposition records are active or all `declined`, wherever the comment stands, since `plan-issue` edits it in place\. Otherwise the split is pending\. Report a decomposition comment by another author \(`markers\.foreignDecomposition` in the inventory\) and ignore it\./,
   );
   assert.match(
     applyIssues,
-    /An issue whose backlog-audit split is pending per "Backlog-audit split" is `insufficient` without analysis, names that split as the missing detail and goes to `\{\{SKILL:plan-issue\}\}`/,
+    /An issue whose backlog-audit split is pending per "Backlog-audit split" is skipped without analysis or tracker write, names that split as the reason and goes to `\{\{SKILL:plan-issue\}\}`/,
   );
   assert.match(
     applyIssues,
@@ -359,7 +359,7 @@ test('issue-buddy documents the backlog-audit skips under its existing reasons',
   assert.match(buddy, /preserve its thirteen skip reasons/);
   assert.match(
     buddy,
-    /\(`effective-flow-goal-epic`, `effective-flow-goal-obsolete`\) skip as `lifecycle-label`, an issue with a backlog-audit split-marker comment as `plan-issue-comment`/,
+    /\(`effective-flow-goal-epic`, `effective-flow-goal-obsolete`\) skip as `lifecycle-label`, as does the `needsPlanning` role label, whose questions wait for `\{\{SKILL:plan-issue\}\}`\. An issue with a backlog-audit split-marker comment or an active or malformed split record, in the decomposition comment or a legacy planning comment, skips as `plan-issue-comment`/,
   );
   assert.match(
     buddy,

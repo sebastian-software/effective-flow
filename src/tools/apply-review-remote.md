@@ -1,6 +1,6 @@
 ---
 description: "Internal sub-file of apply-review: issue-tracker integration, the external-target contract, and the complete tracker flow. Loaded by tools/apply-review.md whenever the resolved tracker target is not local."
-contextBudget: 407
+contextBudget: 415
 ---
 
 # Effective Flow Apply Review – Remote mode
@@ -155,7 +155,7 @@ resolution owns the ADR file name, and an unnumbered name is not a form this wor
 Per implementable finding, in its verified execution root:
 
 1. Immediately before the first implementation delegation, transition the finding at least to
-   started under "Issue implementation lifecycle": add `effective-flow-issue-in-progress` on the
+   started under "Issue implementation lifecycle": add the `inProgress` role label on the
    forge, or freshly validate and apply `tracker.externalStartedState` on an external target. A
    terminal finding is skipped and a later-active finding is preserved. Missing, stale, ambiguous,
    or unavailable lifecycle capabilities stop before code. An already-started finding without
@@ -187,7 +187,7 @@ when: the running environment identifies T3 Code and steps 3 and 4 delivered (cr
 
 5. **Immediately after a successful push or PR creation**, optionally write the PR link through the
    helper's comment payload/mutation, or through the external connection's create-comment
-   capability. Direct findings have no container state. For a legacy finding: Do not set a native
+   capability; it is required, with the added label named, when step 1 newly added the forge label. Direct findings have no container state. For a legacy finding: Do not set a native
    sub-item to done or tick an epic checklist. `{{SKILL:merge-gate}}` completes any retained relation only
    after merge and freshly observed terminal issue state. Never mix native and checklist mechanisms.
    The pull request stays on the forge behind `origin`.

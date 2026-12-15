@@ -5,7 +5,7 @@
 // tracker session, the hashing and a caller's write vocabulary stay with each caller and are
 // injected through `createIssueIntake`, so every caller keeps its own error class, envelope and
 // capability keys while the decision itself exists once.
-import { isWritePermission } from './remote-tracker-shared-core.mjs';
+import { commentMarker, isWritePermission } from './remote-tracker-shared-core.mjs';
 
 export function forgeLogin(value) {
   return typeof value === 'string' &&
@@ -23,6 +23,67 @@ export function trustedAuthor(author, runnerLogin) {
     typeof author?.login === 'string' &&
     author.login.toLowerCase() === runnerLogin
   );
+}
+
+// Whether a comment carries one of the tool's marked records: its first line is exactly the marker.
+export function carriesCommentMarker(body, kind) {
+  return (
+    typeof body === 'string' &&
+    body.split(/\r\n|\n|\r/, 1)[0].trim() === `<!-- ${commentMarker(kind)} -->`
+  );
+}
+
+// Whether an author is the authenticated runner login itself. A run without a proven login owns no
+// comment.
+export function runnerAuthored(author, runnerLogin) {
+  return (
+    typeof runnerLogin === 'string' &&
+    runnerLogin !== '' &&
+    typeof author?.login === 'string' &&
+    author.login.toLowerCase() === runnerLogin.toLowerCase()
+  );
+}
+
+// The author rule of the runner's marked records (`shared/runner-comment-records.md`): the
+// clarification, decomposition and status comments count only when the authenticated runner login
+// wrote them. Write permission is not enough, unlike `trustedAuthor`. `comments` is in creation
+// order with `body` and `author.login`; `record` is the newest own comment of the kind or null,
+// and `foreign` lists every other author's, which a caller ignores, never updates and reports.
+export function selectRunnerRecord(comments, kind, runnerLogin) {
+  const marked = comments.filter((comment) => carriesCommentMarker(comment?.body, kind));
+  const own = marked.filter((comment) => runnerAuthored(comment.author, runnerLogin));
+  return {
+    record: own.at(-1) ?? null,
+    foreign: marked.filter((comment) => !runnerAuthored(comment.author, runnerLogin)),
+  };
+}
+
+// The kinds of `shared/runner-comment-records.md`. Only the clarification record is planning input;
+// the decomposition and the status comment are Effective Flow's own bookkeeping.
+export const RUNNER_RECORD_KINDS = Object.freeze(['clarification', 'decomposition', 'issue-state']);
+
+export function runnerRecordKind(body) {
+  return RUNNER_RECORD_KINDS.find((kind) => carriesCommentMarker(body, kind)) ?? null;
+}
+
+// One issue thread as a planning reader takes it: `records` holds the runner's record of each kind
+// or null, `planning` the thread without any marked comment except the clarification record, and
+// `foreign` every marked comment of another author as `{ kind, comment }`.
+export function partitionRunnerRecords(comments, runnerLogin) {
+  const selected = RUNNER_RECORD_KINDS.map((kind) => [
+    kind,
+    selectRunnerRecord(comments, kind, runnerLogin),
+  ]);
+  const records = Object.fromEntries(selected.map(([kind, { record }]) => [kind, record]));
+  return {
+    records,
+    planning: comments.filter(
+      (comment) => runnerRecordKind(comment?.body) === null || comment === records.clarification,
+    ),
+    foreign: selected.flatMap(([kind, { foreign }]) =>
+      foreign.map((comment) => ({ kind, comment })),
+    ),
+  };
 }
 
 export async function resolveAuthor(author, permissionOf) {

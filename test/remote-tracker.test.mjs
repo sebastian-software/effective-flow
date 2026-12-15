@@ -354,6 +354,9 @@ test('German finding writes localize display fields while preserving stable help
   );
 });
 
+const CLARIFICATION =
+  '## Clarification\n\n### Clarified\n\n- Sort by name.\n\n### Open questions\n\n- No open questions.';
+
 test('planning, apply, and PR comment builders emit canonical markers and reject attribution', () => {
   assert.match(
     buildCommentPayload('planning', { body: 'Plan' }).body,
@@ -364,6 +367,10 @@ test('planning, apply, and PR comment builders emit canonical markers and reject
     /effective-flow-apply-issues/,
   );
   assert.match(buildCommentPayload('pr', { body: 'Summary' }).body, /effective-flow-iterate/);
+  assert.match(
+    buildCommentPayload('clarification', { body: CLARIFICATION }).body,
+    /^<!-- effective-flow-clarification -->\n/,
+  );
   assert.throws(
     () => buildCommentPayload('pr', { body: 'Generated with Codex' }),
     (error) => error.code === 'INVALID_PAYLOAD',
@@ -380,8 +387,54 @@ test('planning, apply, and PR comment builders emit canonical markers and reject
     () => buildCommentPayload('release', { body: 'Shipped' }),
     (error) =>
       error.code === 'INVALID_PAYLOAD' &&
-      error.message === 'comment kind must be one of planning, apply, pr, pr-review',
+      error.message ===
+        'comment kind must be one of planning, clarification, decomposition, issue-state, apply, pr, pr-review',
   );
+});
+
+// Invariant: a clarification comment holds exactly its clarified decisions and open questions in one
+// language, reports whether a question is open, and passes the secret boundary of child bodies.
+test('the clarification builder accepts only its sections and reports open questions', () => {
+  const build = (body) => buildCommentPayload('clarification', { body });
+  const plain = build(CLARIFICATION);
+  assert.equal(plain.openQuestions, false);
+  assert.equal(plain.marker, 'effective-flow-clarification');
+  assert.deepEqual(build(plain.body), plain, 'a rebuild of the stamped body is stable');
+
+  const open = CLARIFICATION.replace('- No open questions.', '- Ascending or descending?');
+  assert.equal(build(open).openQuestions, true);
+  const german = [
+    '## Klärung',
+    '### Geklärt',
+    '- Nach Name sortieren.',
+    '### Offene Fragen',
+    '- Keine offenen Fragen.',
+  ].join('\n\n');
+  assert.equal(build(german).openQuestions, false);
+
+  for (const body of [
+    '## Clarification',
+    `Intro\n\n${CLARIFICATION}`,
+    `${CLARIFICATION}\n\n### Acceptance criteria\n\n- [ ] x`,
+    `${CLARIFICATION}\n- Another question?`,
+    CLARIFICATION.replace('- No open questions.', ''),
+    CLARIFICATION.replace('### Open questions', '### Offene Fragen'),
+  ]) {
+    assert.throws(
+      () => build(body),
+      (error) =>
+        error.code === 'INVALID_PAYLOAD' && error.details.reason === 'clarification-sections',
+      body,
+    );
+  }
+  assert.throws(
+    () => build(CLARIFICATION.replace('Sort by name.', 'x'.repeat(65_536))),
+    (error) => error.code === 'INVALID_PAYLOAD' && error.details.unit === 'utf8-bytes',
+  );
+
+  const token = `ghp_${'a'.repeat(36)}`;
+  const guarded = build(CLARIFICATION.replace('Sort by name.', `Use token ${token} here.`));
+  assert.doesNotMatch(guarded.body, new RegExp(token), 'a credential never reaches the comment');
 });
 
 test('dedup unions issue numbers before comparing canonical and legacy signatures', () => {
@@ -3220,6 +3273,36 @@ test('planning comments validate decomposition markers while legacy prose remain
   );
 });
 
+// Invariant: plan-issue's decomposition comment holds only the split approval and the child
+// references, so its builder stamps its own marker and refuses any prose beside the one canonical
+// section; the parser still reads the stored records.
+test('the decomposition comment builder accepts exactly one canonical section and nothing else', async () => {
+  const { section } = buildGithubDecomposition([
+    {
+      key: 'child-01',
+      title: 'Child',
+      workflow: 'Feature',
+      body: '**Recommended workflow:** Feature\n\nRequirement',
+      status: 'proposed',
+      issue: null,
+    },
+  ]);
+  const envelope = await executeOperation('decomposition-comment-build', { body: section });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(envelope.data.body, `<!-- effective-flow-decomposition -->\n${section}`);
+  assert.equal(parseDecompositionRecords(envelope.data.body).records[0].key, 'child-01');
+  for (const body of [`Planning prose\n\n${section}`, `${section}\n\nTrailing prose`, 'x']) {
+    assert.throws(
+      () => buildCommentPayload('decomposition', { body }),
+      (error) =>
+        error.code === 'INVALID_PAYLOAD' && error.details.reason === 'decomposition-section-only',
+    );
+  }
+  const removed = await executeOperation('planning-comment-build', { body: 'Plan' });
+  assert.equal(removed.ok, false);
+  assert.equal(removed.error.message, 'unknown operation: planning-comment-build');
+});
+
 test('body mutation previews require a caller-supplied fresh body hash', async () => {
   const envelope = await executeOperation(
     'issue-update-body',
@@ -5491,8 +5574,12 @@ test('hidden mode refuses a body that names the tool, a hand-written marker incl
   assert.equal(plain.ok, true);
 });
 
-test('hidden mode fails closed for the two issue-tracker comment kinds', async () => {
-  for (const operation of ['planning-comment-build', 'apply-comment-build']) {
+test('hidden mode fails closed for the issue-tracker comment kinds', async () => {
+  for (const operation of [
+    'clarification-comment-build',
+    'decomposition-comment-build',
+    'apply-comment-build',
+  ]) {
     const envelope = await executeOperation(operation, { body: 'x', visibility: 'hidden' });
     assert.equal(envelope.ok, false, operation);
     assert.equal(envelope.error.details.reason, 'hidden-mode-tracker-write');
@@ -15330,6 +15417,49 @@ test('collaborator-permission-read is a read-only capability with normalized per
   assert.equal(unsupported.error.code, 'UNSUPPORTED_CAPABILITY');
 });
 
+// Invariant: on GitHub a deleted or gone issue is a definitive answer, so `issue-read` and
+// `issue-comments-read` report HTTP 404 and 410 as `TARGET_NOT_FOUND`, which a caller tells apart
+// from a transient failure; a refusal (403), a rate limit (429) and a server error stay
+// `COMMAND_FAILED` and keep being retried.
+test('GitHub issue-read and issue-comments-read map HTTP 404 and 410 to TARGET_NOT_FOUND and keep other failures transient', async () => {
+  const expectations = [
+    ['gh: Not Found (HTTP 404)', 'TARGET_NOT_FOUND'],
+    ['gh: Gone (HTTP 410)', 'TARGET_NOT_FOUND'],
+    ['gh: Forbidden (HTTP 403)', 'COMMAND_FAILED'],
+    ['gh: API rate limit exceeded (HTTP 429)', 'COMMAND_FAILED'],
+    ['gh: Bad Gateway (HTTP 502)', 'COMMAND_FAILED'],
+    ['gh: Internal Server Error (HTTP 500)', 'COMMAND_FAILED'],
+  ];
+  for (const operation of ['issue-read', 'issue-comments-read']) {
+    for (const [stderr, code] of expectations) {
+      const result = await executeOperation(
+        operation,
+        { repository: githubRepository, number: 7 },
+        { runner: fakeRunner([{ status: 1, stdout: '', stderr }]), skipProbe: true },
+      );
+      assert.equal(result.ok, false, `${operation} ${stderr}`);
+      assert.equal(result.error.code, code, `${operation} ${stderr}`);
+    }
+  }
+});
+
+// Invariant: Forgejo has no such definitive signal here, so a 404 on its issue reads stays a failed
+// command and its caller keeps the delivery stored for another try.
+test('Forgejo issue-read and issue-comments-read keep a 404 as a failed command', async () => {
+  for (const operation of ['issue-read', 'issue-comments-read']) {
+    const result = await executeOperation(
+      operation,
+      { repository: forgejoRepository, number: 7 },
+      {
+        runner: fakeRunner([{ status: 1, stdout: '', stderr: 'HTTP/1.1 404 Not Found\r\n' }]),
+        skipProbe: true,
+      },
+    );
+    assert.equal(result.ok, false, operation);
+    assert.equal(result.error.code, 'COMMAND_FAILED', operation);
+  }
+});
+
 // Invariant: Forgejo answers the same permission question over `tea api --include`, with the same
 // normalized result, a 404 as `TARGET_NOT_FOUND`, and a refusal that is never read as a permission.
 test('Forgejo collaborator-permission-read reads the raw API and normalizes like GitHub', async () => {
@@ -16271,8 +16401,9 @@ test('issue-acceptance-criteria: a missing issue or a pull-request number is unr
   const [missing, kept] = result.issues;
   assert.equal(missing.number, 404);
   assert.equal(missing.trust, 'unreadable');
-  // The fake forge answers a missing issue with a failed `gh api` call (`HTTP 404`).
-  assert.equal(missing.code, 'COMMAND_FAILED');
+  // The fake forge answers a missing issue with a failed `gh api` call (`HTTP 404`), which the
+  // issue read reports as `TARGET_NOT_FOUND`; the entry stays unreadable either way.
+  assert.equal(missing.code, 'TARGET_NOT_FOUND');
   assert.deepEqual(missing.criteria, []);
   assert.equal(missing.headingFound, false);
   assert.equal(kept.trust, 'trusted');
@@ -19168,7 +19299,7 @@ function mpeRunner(world = {}) {
     if ((match = key.match(/\/pulls\/7\/files\?(\S+)/))) {
       return JSON.stringify(page(Number(new URLSearchParams(match[1]).get('page'))));
     }
-    if (/\/pulls\/7(?:\s|$)/.test(key)) return JSON.stringify(pull);
+    if (/\/pulls\/7(?:\s|$)/.test(key)) return w.missingPull ? null : JSON.stringify(pull);
     if ((match = key.match(/collaborators\/([^/\s]+)\/permission/))) {
       const permission = w.permissions[match[1].toLowerCase()];
       return permission === undefined ? null : JSON.stringify({ permission });
@@ -19515,6 +19646,18 @@ test('pr-merged-plan-evidence: a pull request that is not merged returns not-mer
   assert.equal(result.outcome, 'not-merged');
   assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
   assert.equal(runner.calls.length, 1);
+});
+
+// Invariant: a number the forge knows no pull request for (an issue number, say) is
+// TARGET_NOT_FOUND on both transports, so a caller can tell it from a failed read, which stays
+// COMMAND_FAILED.
+test('pr-merged-plan-evidence: a missing pull request is TARGET_NOT_FOUND, a failed read is not', async () => {
+  for (const provider of ['github', 'forgejo']) {
+    const { envelope } = await mpeRun({ ...mpeOne(mpePlan()), provider, missingPull: true });
+    assert.equal(envelope.error?.code, 'TARGET_NOT_FOUND', provider);
+  }
+  const { envelope } = await mpeRun({ ...mpeOne(mpePlan()), failOn: /\/pulls\/7(?:\s|$)/ });
+  assert.equal(envelope.error?.code, 'COMMAND_FAILED');
 });
 
 test('pr-merged-plan-evidence: an untrusted pull request admits nothing and lists no file', async () => {
@@ -22876,7 +23019,7 @@ test("pr-approval-evidence-read (Forgejo) reads only the runner login's permissi
 });
 
 test('a comment built by an Effective Flow builder can never carry approval syntax, so the verifier never sees one it wrote', () => {
-  for (const kind of ['planning', 'apply', 'pr', 'pr-review']) {
+  for (const kind of ['planning', 'clarification', 'decomposition', 'apply', 'pr', 'pr-review']) {
     assert.throws(
       () => buildCommentPayload(kind, { body: AE_APPROVE }),
       (error) => error.code === 'INVALID_PAYLOAD' && error.details.reason === 'approval-syntax',

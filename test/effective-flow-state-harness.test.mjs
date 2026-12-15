@@ -26,6 +26,8 @@ import {
   CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS,
   TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
   STRUCTURE_GATE_ALLOWLISTED_OPERATIONS,
+  ISSUE_PLAN_ALLOWLISTED_OPERATIONS,
+  ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS,
   OVERVIEW_ALLOWLISTED_OPERATIONS,
   NEVER_ALLOWLISTED_OPERATIONS,
   REMOTE_TRACKER_EXCLUDED_OPERATIONS,
@@ -412,7 +414,9 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
       CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS.length +
       TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS.length +
       STRUCTURE_GATE_ALLOWLISTED_OPERATIONS.length +
-      OVERVIEW_ALLOWLISTED_OPERATIONS.length,
+      OVERVIEW_ALLOWLISTED_OPERATIONS.length +
+      ISSUE_PLAN_ALLOWLISTED_OPERATIONS.length +
+      ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS.length,
   );
   const cases = {
     [`Bash(node ${root}/scripts/config-resolve.mjs resolve *)`]: null,
@@ -439,6 +443,13 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
     [`Bash(node ${root}/scripts/overview.mjs render-html *)`]: null,
     [`Bash(node ${root}/scripts/overview.mjs other *)`]: 'not-allowlisted',
     [`Bash(node ${root}/scripts/overview.mjs *)`]: 'helper-wildcard',
+    [`Bash(node ${root}/scripts/issue-plan.mjs lookup *)`]: null,
+    [`Bash(node ${root}/scripts/issue-plan.mjs gate *)`]: null,
+    [`Bash(node ${root}/scripts/issue-plan.mjs *)`]: 'helper-wildcard',
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs discover *)`]: null,
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs plan *)`]: null,
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs apply *)`]: 'not-allowlisted',
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs *)`]: 'helper-wildcard',
   };
   for (const [rule, reason] of Object.entries(cases)) {
     assert.equal(widenedRuleReason(rule), reason, rule);

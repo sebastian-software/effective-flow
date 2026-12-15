@@ -590,11 +590,7 @@ the delegated run or the caller runs the gate inline. The other single-consumer 
 fragments are now lazily included from inside it, at their own decision points, so none of them
 reaches the caller's core.
 
-`judgment-draft-snapshot` holds the issue-mode draft snapshot of the judgment handoff in
-`central-reasoning-delegation`, so `plan`, `concept` and `concept-review`, which judge only local
-files, no longer pay for it; `plan-issue` and `plan-review` load it in issue mode. The snapshot appends
-the issue body and comments, minus the canonical planning comment, as a separately quoted
-third-party section and lives until the step's last attempt ends. `judgment-inline-fallback`
+`judgment-inline-fallback`
 holds the inline, skip and reduced-scope records (EN/DE) and their location and lifetime for that
 handoff and for the `investigate` skeptic step (`investigate/skeptic`). Both load it when their
 spawn is unavailable, declined, aborted or escalated past Retry 1; the handoff also loads it when
@@ -1650,6 +1646,45 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   refuses `pullRequest` with `INVALID_INPUT`; its offer sites and read contract are the "Concept
   approval" section of that fragment, loaded lazily by `concept` Phase 6 and the concept branch of
   `review`. `publish` of `plan-publication.mjs` reports the plan's `approvalDigest`.
+- **Issue plan.** Invoke it as `node <skill-root>/scripts/issue-plan.mjs <operation>` with one
+  closed-schema JSON object on standard input (`cwd`, `planDir`, `baseBranch`, `references`,
+  optional `runtimeRoot`); the operations are `lookup` and `gate`. Both fetch the target branch, and
+  the branch a linked plan's `**Base branch:**` header names, and only read; `plan.base` states the
+  branch each plan targets. `lookup` finds the open plan whose header names each issue, on the target first, then
+  in the open same-repository plan pull requests. `gate` adds `verify` of the plan-approval core and
+  returns `route: true` or one skip reason. A failed Git or forge read is `blocked` with its
+  blocker, never an empty result. The core exports the pure `lookupOutcome` and `gateDecision`, and
+  `readPlanInventory` with `linkedPlans` for consumers that need every linked plan, whatever its
+  status. The caller contract is `src/shared/issue-plan-gate.md`, used by `apply-issues` and
+  autopilot's issue source.
+- **Issue state sync.** Invoke it as `node <skill-root>/scripts/issue-state-sync.mjs <discover|plan|apply|advance>`
+  with one closed-schema JSON object on standard input (`cwd`, `planDir`, `baseBranch`, `entries`,
+  optional `runtimeRoot`). `plan` only reads and returns the ordered writes that mirror each issue's
+  published plans; `apply` reads again and performs them. `discover` takes no `entries` and lists the
+  issues a reconciliation visits, grouped by the branch their plans target, read-only; a truncated
+  result continues at its opaque `cursor` and `deliveryCursor`. It reads the merges after a mark kept
+  per repository, target branch and plan directory in runtime state under
+  `.effective-flow/issue-state-sync/` by `issue-state-sync-mark-core.mjs`, and reports a failed read
+  of one candidate as `failures` instead of blocking; a failure tied to a known issue holds no
+  mark, while `hold` is kept for a failure before any issue is known. `advance` moves that mark
+  after cleanup applied what discovery found, only while the stored mark is still the `from` that
+  discovery started from. It derives the stored delivery entries (pure `storedEntries`: a delivery
+  with its pull request and commit, kept until it settles, its issue is closed and fully
+  delivered, or GitHub reports it `TARGET_NOT_FOUND`, surfaced as the `issue-not-found` skip; a
+  carried-out but unsettled one keeps its event on an external tracker or beside a `writable: false`
+  result, else its issue alone stays) from
+  the per-entry `results` and the discovered `deliveries` it is given, beside the caller's `hold`
+  and `unsettled`; it writes runtime state only and is never allow-listed.
+  `issue-state-sync-core.mjs` is the pure
+  projection (record, labels, closing, rendering, write order), `issue-state-sync-forge-core.mjs`
+  gathers its facts and runs the writes through the remote-tracker core,
+  `issue-state-sync-discover-core.mjs` is `discover`, and `issue-state-sync-session-core.mjs` holds the
+  configuration and reads both share. It verifies approvals with
+  the plan-approval core's module-only `forgeOnly` option, so a local receipt never reaches an
+  issue. Failed forge reads and writes are reported per issue; only an invalid input or an unusable
+  configuration fails the call. The caller contract is `src/shared/issue-state-sync.md`; its
+  transition table names the one writer of each event, and every caller loads it lazily. Rationale:
+  [plans only in files](../adr/file-only-plans-issue-state-sync.md).
 - **System-state.** The reading layer is the compact description of a project's domain language and
   architecture that `plan`, `review`, `build`, `triage`, `backlog-audit` and `plan-review` read at
   orientation. `src/shared/system-state.md` is its single owning contract and is reached only
@@ -2229,7 +2264,7 @@ and directive syntax").
   `merge-gate-checkout-boundary`, `merge-gate-conflict-resolution`, `merge-gate-issue-observation`,
   `merge-gate-issue-tick-offer`, `merge-gate-issue-references`, `merge-gate-issue-judgment`,
   `merge-gate-check-list-waiver`, `merge-gate-provider-settled-threads`,
-  `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-plan-closeout`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-draft-snapshot`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
+  `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-plan-closeout`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
   `delegation-envelope-examples`, `diff-baseline`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
   `setup-hidden-mode`, `setup-guided-core-switches`, `setup-advanced-settings`,
   `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `adr-convention`, `plan-publication`,
@@ -2375,6 +2410,9 @@ and directive syntax").
   defer the whole fragment behind their own first configuration read. `worktree-lifecycle`,
   `adr-convention` and `review-bot-state` follow the same pattern with one lazy host each:
   `apply-issues`, `apply-review` and `iterate`.
+
+  `tracker-label-roles` is eager in its two lazily loaded hosts, `issue-tracker-forge` and
+  `issue-post-merge-observation`, and deliberately not in `config-migration`, which every tool loads.
 
   `remote-helper-contract` is eager in both `issue-tracker-forge` and `pr-review-comments`. A lazy
   pointer beside the first PR helper invocation proved nondeterministic: a run could invoke the

@@ -1290,10 +1290,14 @@ async function verifyOperation(input, deps) {
   }
   // A runtime root that cannot be resolved (a linked worktree without `runtimeRoot`) leaves the
   // receipt unavailable; the forge evidence is still read.
-  let stored;
+  // `forgeOnly` (module callers only, never an input) leaves the receipt out altogether: the issue
+  // mirror must compute the same state on every machine.
+  let stored = null;
   try {
-    const context = await runtimeContext(input, deps.runner);
-    stored = await readReceipt(context, kind, artifact.artifactId, deps.fsPromises);
+    if (!deps.forgeOnly) {
+      const context = await runtimeContext(input, deps.runner);
+      stored = await readReceipt(context, kind, artifact.artifactId, deps.fsPromises);
+    }
   } catch (error) {
     if (!(error instanceof PlanApprovalError) || error.code !== 'UNSAFE_TARGET') throw error;
     stored = 'unavailable';
@@ -1360,6 +1364,7 @@ export async function executeOperation(operation, input = {}, deps = {}) {
       fs: deps.fs ?? nodeFs,
       fsPromises: deps.fsPromises ?? fsPromises,
       now: deps.now ?? (() => Date.now()),
+      forgeOnly: deps.forgeOnly === true,
     });
     return { ok: true, operation, data };
   } catch (error) {

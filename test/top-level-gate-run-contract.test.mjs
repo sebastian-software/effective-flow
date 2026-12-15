@@ -388,7 +388,7 @@ test('every listed adoption site carries the top-level gate-run pointer', () => 
 test('public apply owns the issue gate through suspension and re-dispatch', () => {
   const entry = prose(readSource('tools', 'apply.md'));
   const issues = readSource('tools', 'apply-issues.md');
-  const caller = prose(sliceBetween(issues, '**Sufficient issues', '3. Commit the changes'));
+  const caller = prose(sliceBetween(issues, '**Routed issues', '3. Commit the changes'));
   const continuation = prose(readSource('shared', 'deferred-gate-continuation.md'));
   assert.match(
     entry,
