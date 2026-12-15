@@ -19,12 +19,16 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import {
+  emptyRecord,
+  serializeRecord,
+  STATUS_MARKER_LINE,
+} from '../src/scripts/issue-state-sync-core.mjs';
 
 import { MAX_STDIN_BYTES, main as runCli } from '../src/scripts/backlog-audit.mjs';
 import {
   BACKLOG_AUDIT_OPERATIONS,
   EPIC_END_MARKER,
-  LABELS,
   OBSOLETE_MARKER,
   WRITE_ACTIONS,
   STALE_RUNTIME_MS,
@@ -87,6 +91,25 @@ function repository(t, { tracked = {}, untracked = {} } = {}) {
   return root;
 }
 
+const LEGACY_EPIC = 'effective-flow-goal-epic';
+const LEGACY_OBSOLETE = 'effective-flow-goal-obsolete';
+
+function startedStatus(number, login = 'owner') {
+  const record = emptyRecord({ issue: number });
+  record.plans.push({
+    path: 'docs/plan/2026-11-13-open.md',
+    base: 'main',
+    shown: null,
+    state: 'open',
+    approval: null,
+    planPullRequest: null,
+    delivery: null,
+    started: true,
+    branch: 'feat/work',
+  });
+  return { id: 1, body: `${STATUS_MARKER_LINE}\n${serializeRecord(record)}`, author: { login } };
+}
+
 function issue(number, overrides = {}) {
   return {
     number,
@@ -95,6 +118,7 @@ function issue(number, overrides = {}) {
     state: 'open',
     labels: [],
     author: { login: 'owner' },
+    updatedAt: '2026-11-01T00:00:00.000Z',
     ...overrides,
   };
 }
@@ -106,7 +130,7 @@ function forge({
   comments = {},
   permissions = { owner: 'admin' },
   viewer = 'owner',
-  capabilities = { issueSubIssueCreate: true },
+  capabilities = { issueSubIssueCreate: true, issueClose: true },
   fail: failures = {},
 } = {}) {
   const state = {
@@ -179,6 +203,12 @@ function forge({
         state.comments.set(number, list);
         return ok({ result: { id: state.next } });
       }
+      case 'issue-close-not-planned': {
+        const current = state.issues.get(number);
+        current.state = 'closed';
+        current.stateReason = 'not_planned';
+        return ok({ result: current });
+      }
       case 'issue-label-add':
         state.issues.get(number).labels.push(...input.payload.labels);
         return ok({ result: { number } });
@@ -248,7 +278,7 @@ function selectAll(writeSet, filter = () => true) {
 
 // --- Configuration and dispatch ------------------------------------------------------------
 
-test('the operation set and the write allowlist hold no close, label removal or delete', () => {
+test('the write allowlist permits only the not-planned close and no label removal or delete', () => {
   assert.deepEqual(BACKLOG_AUDIT_OPERATIONS, [
     'permission-prove',
     'epic-candidates',
@@ -266,6 +296,7 @@ test('the operation set and the write allowlist hold no close, label removal or 
     'issue-update-body',
     'issue-comment',
     'issue-label-add',
+    'issue-close-not-planned',
   ]);
   for (const forbidden of ['issue-close', 'issue-label-remove', 'issue-labels', 'delete'])
     assert.ok(!WRITE_ACTIONS.includes(forbidden), forbidden);
@@ -473,17 +504,18 @@ test('the forge inventory classifies states, provenance and permissions and retu
       issue(6, { body: `Child.\n\n${childMarker('#5')}` }),
       issue(7, { labels: ['effective-flow-issue-in-progress'] }),
       issue(8, {
-        labels: [LABELS.epic],
+        labels: [LEGACY_EPIC],
         body: '<!-- effective-flow-backlog-audit goal=old -->\n' + EPIC_END_MARKER,
       }),
       issue(9, { labels: ['firmo-review-epic'] }),
-      issue(10, { labels: [LABELS.obsolete] }),
+      issue(10, { labels: [LEGACY_OBSOLETE] }),
       issue(11, { labels: ['effective-flow-follow-up-closed'] }),
       issue(12, { body: 'SECRET <!-- effective-flow-follow-up-admission:v1 --> admitted' }),
     ],
     comments: {
       1: [{ id: 1, body: 'SECRET comment', author: { login: 'stranger' } }],
       5: [{ id: 2, body: split, author: { login: 'owner' } }],
+      7: [startedStatus(7)],
     },
     permissions: { owner: 'admin' },
   });
@@ -497,15 +529,11 @@ test('the forge inventory classifies states, provenance and permissions and retu
   const items = new Map(data.items.map((item) => [item.id, item]));
   assert.deepEqual(
     data.excluded.map(({ id, reason }) => [id, reason]),
-    [
-      ['#8', 'goal-epic'],
-      ['#9', 'legacy-review-epic'],
-      ['#10', 'goal-obsolete'],
-      ['#11', 'follow-up-closed'],
-    ],
+    [['#8', 'goal-epic']],
   );
   assert.equal(items.get('#7').state, 'in-flight');
-  assert.deepEqual(items.get('#2').provenance.classes, ['review-finding']);
+  assert.deepEqual(items.get('#2').provenance.classes, []);
+  for (const id of ['#9', '#10', '#11']) assert.equal(items.get(id).state, 'assessed');
   assert.deepEqual(items.get('#3').provenance.classes, ['follow-up-reference']);
   assert.deepEqual(items.get('#4').provenance.classes, ['follow-up-reference']);
   assert.deepEqual(items.get('#12').provenance.classes, ['follow-up-admission']);
@@ -736,7 +764,7 @@ test('drift shares count follow-ups by provenance and never count sanctioned spl
     [
       issue(1),
       issue(2, { body: `Part.\n\n${childMarker}` }),
-      issue(3, { labels: ['effective-flow-review-finding'] }),
+      issue(3, { body: '<!-- effective-flow-iterate:v1 pass=3 -->' }),
       issue(4, { body: 'Follow-up of #1.' }),
       issue(5, { body: 'Nachfolger von #3.' }),
       issue(6),
@@ -829,7 +857,7 @@ const corePrimary = {
   path: ['#1'],
 };
 
-test('a new epic is one create with its label, in the fixed order, with stable ids and hashes', async (t) => {
+test('a new epic is one issue create identified by its body marker', async (t) => {
   const { built } = await writeSetFixture(t, {
     issues: [issue(1), issue(2), issue(3)],
     primary: corePrimary,
@@ -838,10 +866,10 @@ test('a new epic is one create with its label, in the fixed order, with stable i
   const set = built.data;
   assert.deepEqual(
     set.entries.map(({ id }) => id),
-    [`label-create:${LABELS.epic}`, 'epic:create'],
+    ['epic:create'],
   );
-  const create = set.entries[1];
-  assert.deepEqual(create.payload.labels, [LABELS.epic]);
+  const create = set.entries[0];
+  assert.deepEqual(create.payload.labels, []);
   assert.match(
     create.payload.body,
     /^<!-- effective-flow-backlog-audit goal=ship-the-portable-build -->$/m,
@@ -870,7 +898,7 @@ test('an empty selection applies nothing, and the applied calls equal the select
   );
   assert.deepEqual([empty.applied, empty.skipped], [[], []]);
   assert.equal(fake.calls.length, before);
-  const chosen = selectAll(built.data, ({ action }) => action === 'label-create');
+  const chosen = selectAll(built.data, ({ action }) => action === 'issue-create');
   const applied = await ok(
     'write-set-apply',
     { cwd: root, target: FORGE, permission, writeSet: built.data, selected: chosen },
@@ -882,7 +910,7 @@ test('an empty selection applies nothing, and the applied calls equal the select
   );
   assert.deepEqual(
     fake.mutations().map(({ operation }) => operation),
-    ['label-create'],
+    ['issue-create'],
   );
 });
 
@@ -891,7 +919,7 @@ test('a changed entry hash, a tampered set and a changed target each skip or ref
     issues: [issue(1), issue(2), issue(3)],
     primary: corePrimary,
   });
-  const [label, create] = built.data.entries;
+  const [create] = built.data.entries;
   const stale = await ok(
     'write-set-apply',
     {
@@ -899,13 +927,13 @@ test('a changed entry hash, a tampered set and a changed target each skip or ref
       target: FORGE,
       permission,
       writeSet: built.data,
-      selected: [{ id: label.id, hash: 'f'.repeat(64) }],
+      selected: [{ id: create.id, hash: 'f'.repeat(64) }],
     },
     { tracker: fake.tracker },
   );
-  assert.deepEqual(stale.skipped, [{ id: label.id, reason: 'hash-mismatch' }]);
+  assert.deepEqual(stale.skipped, [{ id: create.id, reason: 'hash-mismatch' }]);
   const tampered = structuredClone(built.data);
-  tampered.entries[1].payload.title = 'Other';
+  tampered.entries[0].payload.title = 'Other';
   const refused = await run(
     'write-set-apply',
     { cwd: root, target: FORGE, permission, writeSet: tampered, selected: [] },
@@ -951,7 +979,7 @@ test('the managed section update preserves outside text, history and out-of-scop
       issue(2, { labels: ['area-a'] }),
       issue(3, { labels: ['area-a'] }),
     ],
-    extraIssues: [issue(30), issue(40, { labels: [LABELS.epic], body: epicBody })],
+    extraIssues: [issue(30), issue(40, { labels: [LEGACY_EPIC], body: epicBody })],
     primary: corePrimary,
     epic: { mode: 'existing', reference: '#40' },
     inventoryExtra: { scope: { label: 'area-a' }, epic: { reference: '#40' } },
@@ -1005,7 +1033,7 @@ test('duplicate epic candidates and a malformed managed section stop the epic wr
   const marker = '<!-- effective-flow-backlog-audit goal=ship-the-portable-build -->';
   const { built } = await writeSetFixture(t, {
     issues: [issue(1), issue(2), issue(3)],
-    extraIssues: [issue(40, { labels: [LABELS.epic], body: marker }), issue(41, { body: marker })],
+    extraIssues: [issue(40, { labels: [LEGACY_EPIC], body: marker }), issue(41, { body: marker })],
     primary: corePrimary,
   });
   assert.equal(built.error.code, 'DUPLICATE_EPIC');
@@ -1093,68 +1121,56 @@ test('a split is offered only where the target decomposes, and a rerun repairs o
   );
 });
 
-test('an obsolete mark is a marked comment then its label, and a rerun never duplicates the comment', async (t) => {
-  const primary = {
-    verdicts: [
-      verdict('#1', 'core'),
-      verdict('#2', 'obsolete-architecture', { citations: ['docs/adr/runtime.md:2'] }),
-      verdict('#3', 'drift'),
-    ],
-    path: ['#1'],
-  };
-  const drafts = {
-    epic: { title: 'Goal' },
-    obsolete: [{ item: '#2', body: 'Contradicts docs/adr/runtime.md.' }],
-  };
+test('a selected obsolete verdict posts one reason and closes, and retry preserves a reopen', async (t) => {
   const { root, fake, permission, built } = await writeSetFixture(t, {
-    issues: [issue(1), issue(2), issue(3)],
-    primary,
-    drafts,
-  });
-  const ids = built.data.entries.map(({ id }) => id);
-  assert.deepEqual(ids, [
-    `label-create:${LABELS.epic}`,
-    `label-create:${LABELS.obsolete}`,
-    'epic:create',
-    'obsolete-comment:#2',
-    'obsolete-label:#2',
-  ]);
-  const label = built.data.entries.find(({ id }) => id === 'obsolete-label:#2');
-  const alone = await ok(
-    'write-set-apply',
-    {
-      cwd: root,
-      target: FORGE,
-      permission,
-      writeSet: built.data,
-      selected: [{ id: label.id, hash: label.hash }],
+    issues: [issue(1), issue(2, { labels: [LEGACY_OBSOLETE] })],
+    primary: {
+      verdicts: [
+        verdict('#1', 'core'),
+        verdict('#2', 'obsolete-architecture', { citations: ['docs/adr/runtime.md:2'] }),
+      ],
+      path: ['#1'],
     },
-    { tracker: fake.tracker },
-  );
-  assert.deepEqual(alone.skipped, [{ id: label.id, reason: 'dependency-not-selected' }]);
-  const chosen = selectAll(built.data, ({ id }) => id.includes('obsolete'));
-  const applied = await ok(
-    'write-set-apply',
-    { cwd: root, target: FORGE, permission, writeSet: built.data, selected: chosen },
-    { tracker: fake.tracker },
-  );
-  assert.deepEqual(
-    applied.applied.map(({ id }) => id),
-    chosen.map(({ id }) => id),
-  );
-  assert.equal(fake.state.comments.get(2)[0].body.split('\n')[0], OBSOLETE_MARKER);
-  // The obsolete label now excludes the issue; with the label gone again, only the label returns.
-  fake.state.issues.get(2).labels = [];
-  const rerun = await writeSetFixture(t, {
-    issues: [issue(1), issue(2), issue(3)],
-    comments: { 2: fake.state.comments.get(2) },
-    primary,
-    drafts,
+    drafts: {
+      epic: { title: 'Goal' },
+      obsolete: [{ item: '#2', body: 'Contradicts the runtime ADR.' }],
+    },
   });
+  const selected = selectAll(built.data, ({ id }) => id.startsWith('obsolete-'));
+  const entry = built.data.entries.find(({ id }) => id === 'obsolete-close:#2');
+  const apply = () =>
+    ok(
+      'write-set-apply',
+      { cwd: root, target: FORGE, permission, writeSet: built.data, selected },
+      { tracker: fake.tracker },
+    );
+  const applyStart = fake.calls.length;
+  assert.equal((await apply()).applied[0].id, entry.id);
   assert.deepEqual(
-    rerun.built.data.entries.filter(({ id }) => id.startsWith('obsolete')).map(({ id }) => id),
-    ['obsolete-label:#2'],
+    fake.mutations().map(({ operation }) => operation),
+    ['issue-comment', 'issue-close-not-planned'],
   );
+  assert.deepEqual(
+    fake.calls
+      .slice(applyStart)
+      .filter(({ operation }) => operation === 'issue-read')
+      .map(({ input }) => [input.number, input.requireRevision]),
+    [
+      [2, true],
+      [2, true],
+    ],
+  );
+  assert.equal(fake.state.comments.get(2)[0].body, entry.payload.body);
+  assert.equal(fake.state.issues.get(2).state, 'closed');
+  assert.deepEqual((await apply()).skipped, [{ id: entry.id, reason: 'target-closed' }]);
+  Object.assign(fake.state.issues.get(2), { state: 'open', stateReason: 'reopened' });
+  assert.equal((await apply()).skipped[0].reason, 'issue-state-changed');
+  // Simulate a provider that cannot report the reopen, and a deleted reason comment.
+  delete fake.state.issues.get(2).stateReason;
+  fake.state.comments.delete(2);
+  assert.equal((await apply()).skipped[0].reason, 'close-history-unproven');
+  assert.equal(fake.state.issues.get(2).state, 'open');
+  assert.equal(fake.mutations().length, 2);
 });
 
 test('a partial failure stops the run and reports what was done and what remains', async (t) => {
@@ -1162,11 +1178,17 @@ test('a partial failure stops the run and reports what was done and what remains
     verdicts: [
       verdict('#1', 'core'),
       verdict('#2', 'obsolete-architecture', { citations: ['docs/adr/runtime.md'] }),
-      verdict('#3', 'drift'),
+      verdict('#3', 'obsolete-architecture', { citations: ['docs/adr/runtime.md'] }),
     ],
     path: ['#1'],
   };
-  const drafts = { epic: { title: 'Goal' }, obsolete: [{ item: '#2', body: 'Obsolete.' }] };
+  const drafts = {
+    epic: { title: 'Goal' },
+    obsolete: [
+      { item: '#2', body: 'Obsolete.' },
+      { item: '#3', body: 'Also obsolete.' },
+    ],
+  };
   const { root, fake, permission, built } = await writeSetFixture(t, {
     issues: [issue(1), issue(2), issue(3)],
     primary,
@@ -1175,7 +1197,7 @@ test('a partial failure stops the run and reports what was done and what remains
   const failing = {
     ...fake,
     tracker: async (operation, input, options) =>
-      operation === 'issue-comment'
+      operation === 'issue-close-not-planned'
         ? { ok: false, error: { code: 'COMMAND_FAILED' } }
         : fake.tracker(operation, input, options),
   };
@@ -1186,14 +1208,29 @@ test('a partial failure stops the run and reports what was done and what remains
   );
   assert.deepEqual(
     result.applied.map(({ id }) => id),
-    [`label-create:${LABELS.epic}`, `label-create:${LABELS.obsolete}`, 'epic:create'],
+    ['epic:create'],
   );
   assert.deepEqual(result.failed, {
-    id: 'obsolete-comment:#2',
+    id: 'obsolete-close:#2',
     code: 'COMMAND_FAILED',
-    message: 'tracker issue-comment failed',
+    message: 'tracker issue-close-not-planned failed',
+    reasonPosted: true,
   });
-  assert.deepEqual(result.remaining, ['obsolete-label:#2']);
+  assert.deepEqual(result.remaining, ['obsolete-close:#3']);
+  const retry = await ok(
+    'write-set-apply',
+    {
+      cwd: root,
+      target: FORGE,
+      permission,
+      writeSet: built.data,
+      selected: selectAll(built.data, ({ id }) => id === 'obsolete-close:#2'),
+    },
+    { tracker: fake.tracker },
+  );
+  assert.deepEqual(retry.skipped, [{ id: 'obsolete-close:#2', reason: 'close-history-unproven' }]);
+  assert.equal(fake.state.issues.get(2).state, 'open');
+  assert.equal(fake.state.comments.get(2).length, 1);
 });
 
 test('a target closed after the gate is skipped and reported', async (t) => {
@@ -1223,10 +1260,7 @@ test('a target closed after the gate is skipped and reported', async (t) => {
     },
     { tracker: fake.tracker },
   );
-  assert.deepEqual(result.skipped, [
-    { id: 'obsolete-comment:#2', reason: 'target-closed' },
-    { id: 'obsolete-label:#2', reason: 'dependency-not-applied' },
-  ]);
+  assert.deepEqual(result.skipped, [{ id: 'obsolete-close:#2', reason: 'target-closed' }]);
   assert.equal(fake.mutations().length, 0);
 });
 
@@ -1302,7 +1336,7 @@ test('an external write set returns the ordered abstract calls and contacts no t
   });
   assert.deepEqual(
     set.entries.map(({ id }) => id),
-    [`label-create:${LABELS.epic}`, 'epic:create', 'epic:label'],
+    ['epic:create'],
   );
   const calls = await ok(
     'write-set-apply',
@@ -1311,13 +1345,9 @@ test('an external write set returns the ordered abstract calls and contacts no t
   );
   assert.deepEqual(
     calls.calls.map(({ id, action }) => [id, action]),
-    [
-      [`label-create:${LABELS.epic}`, 'label-create'],
-      ['epic:create', 'issue-create'],
-      ['epic:label', 'issue-label-add'],
-    ],
+    [['epic:create', 'issue-create']],
   );
-  assert.equal(calls.calls[2].dependsOn, 'epic:create');
+  assert.equal(calls.calls[0].dependsOn, undefined);
 });
 
 // --- Coverage additions: permission proof and plans-only per target ---------------------------
@@ -1567,45 +1597,37 @@ test('a Forgejo proof reads viewer and permission, and its splits are unavailabl
 
 // --- Coverage additions: inventory states, provenance, bounds ----------------------------------
 
-// Invariant: the in-progress guard reads the configured role name and the older name, and matches
-// whole names only. An unusable role map fails the inventory instead of guarding with defaults.
-test('the in-flight state follows the tracker.labels role, its default and its older name', async (t) => {
-  const configured = (rows) => {
-    const root = repository(t);
-    writeFileSync(
-      join(root, 'docs/adr/effective-flow-project-setup.md'),
-      `# Effective Flow project setup\n\n## Status\n\nActive\n\n## Configuration\n\n| Key | Value |\n| --- | --- |\n| delivery.prReview | off |\n${rows}`,
-    );
-    return root;
-  };
-  const issues = [
-    'in-progress',
-    'Doing',
-    'effective-flow-issue-in-progress',
-    'not-in-progress',
-  ].map((label, index) => issue(index + 1, { labels: [label] }));
-  for (const [rows, expected] of [
-    ['', [true, false, true, false]],
-    ['| tracker.labels.inProgress | Doing |\n', [false, true, true, false]],
-  ]) {
-    const { inventory: data } = await inventory(configured(rows), forge({ issues }));
-    assert.deepEqual(
-      data.items.map((item) => item.state === 'in-flight'),
-      expected,
-    );
-  }
-  const root = configured('| tracker.labels.inProgress | planned |\n');
-  const fake = forge({ issues });
-  const permission = await proven(root, fake);
-  const refused = await run(
-    'inventory-build',
-    { cwd: root, runtimeStateRoot: root, target: FORGE, permission, planDir: 'docs/plan' },
-    { tracker: fake.tracker },
+test('labels and foreign status comments cannot attest that delivery started', async (t) => {
+  const root = repository(t);
+  const fake = forge({
+    issues: [
+      issue(1, { labels: ['in-progress'] }),
+      issue(2, { labels: ['effective-flow-issue-in-progress'] }),
+      issue(3, { labels: ['firmo-issue-done'] }),
+      issue(4),
+      issue(5),
+    ],
+    comments: {
+      2: [startedStatus(2, 'maintainer')],
+      3: [startedStatus(4)],
+      4: [startedStatus(4)],
+    },
+    permissions: { owner: 'admin', maintainer: 'write' },
+  });
+  const { inventory: data } = await inventory(root, fake);
+  assert.deepEqual(
+    data.items.map(({ state, status }) => [state, status.state]),
+    [
+      ['assessed', 'none'],
+      ['assessed', 'foreign'],
+      ['assessed', 'invalid'],
+      ['in-flight', 'valid'],
+      ['assessed', 'none'],
+    ],
   );
-  assert.equal(refused.ok, false);
 });
 
-test('in-flight labels, containers and their children are classified and counted', async (t) => {
+test('in-flight records, containers and their children are classified and counted', async (t) => {
   const root = repository(t);
   const fake = forge({
     issues: [
@@ -1619,6 +1641,9 @@ test('in-flight labels, containers and their children are classified and counted
       issue(31, { labels: ['effective-flow-review-epic'] }),
     ],
     comments: {
+      1: [startedStatus(1)],
+      2: [startedStatus(2)],
+      3: [startedStatus(3)],
       20: [
         {
           id: 1,
@@ -1645,22 +1670,16 @@ test('in-flight labels, containers and their children are classified and counted
   assert.deepEqual(container.decomposition.children, ['#21', '#22']);
   // The children of a container are themselves assessed items.
   assert.deepEqual([items.get('#21').state, items.get('#22').state], ['assessed', 'assessed']);
-  assert.deepEqual(
-    data.excluded.map(({ id, reason }) => [id, reason]),
-    [
-      ['#30', 'legacy-review-epic'],
-      ['#31', 'legacy-review-epic'],
-    ],
-  );
+  assert.deepEqual(data.excluded, []);
   assert.deepEqual(
     [data.counts.inFlight, data.counts.containers, data.counts.excluded, data.counts.issues],
-    [3, 1, 2, 6],
+    [3, 1, 0, 8],
   );
 });
 
 // Invariant: provenance comes only from deterministic signals, so a drift share can be recomputed
-// from the snapshot alone. Each marker, label and English or German phrase is one signal.
-test('provenance classifies every marker, label and English or German phrase', async (t) => {
+// from the snapshot alone. Trusted markers and English or German references are signals.
+test('provenance classifies trusted markers and English or German references', async (t) => {
   const root = repository(t, {
     tracked: { '2026-01-01-open.md': `${OPEN_PLAN}\nThis is a follow-up to #3.\n` },
   });
@@ -1702,8 +1721,8 @@ test('provenance classifies every marker, label and English or German phrase', a
     followUp: true,
     sanctionedSplit: false,
   });
-  assert.deepEqual(classes.get('#16'), ['review-finding', 'follow-up-reference']);
-  assert.deepEqual(classes.get('#17'), ['review-finding']);
+  assert.deepEqual(classes.get('#16'), ['follow-up-reference']);
+  assert.deepEqual(classes.get('#17'), []);
   assert.deepEqual(data.items.find(({ id }) => id === '#15').provenance.followUp, false);
   // Plans carry the phrase signal, too.
   assert.deepEqual(classes.get('plan:docs/plan/2026-01-01-open.md'), ['follow-up-reference']);
@@ -2336,7 +2355,7 @@ test('decisions answer decision points only, and an unrelated or undecidable ans
   });
   assert.deepEqual(
     obsolete.built.data.entries.map(({ id }) => id).filter((id) => id.includes('obsolete')),
-    [`label-create:${LABELS.obsolete}`, 'obsolete-comment:#3', 'obsolete-label:#3'],
+    ['obsolete-close:#3'],
   );
 });
 
@@ -2363,7 +2382,7 @@ test('a run with no goal-relevant item creates no epic, and a bound epic only of
   ].join('\n');
   const bound = await writeSetFixture(t, {
     issues: [issue(1), issue(2), issue(3)],
-    extraIssues: [issue(50), issue(40, { labels: [LABELS.epic], body: epicBody })],
+    extraIssues: [issue(50), issue(40, { labels: [LEGACY_EPIC], body: epicBody })],
     primary: withEpic,
     epic: { mode: 'existing', reference: '#40' },
     inventoryExtra: { epic: { reference: '#40' } },
@@ -2394,7 +2413,7 @@ test('a narrowed run carries out-of-scope epic entries and plan bullets over, ma
   const bindAndBuild = async (scope, primary) => {
     const fixture = await writeSetFixture(t, {
       issues: [issue(1), issue(2), issue(3)],
-      extraIssues: [issue(40, { labels: [LABELS.epic], body: epicBody })],
+      extraIssues: [issue(40, { labels: [LEGACY_EPIC], body: epicBody })],
       primary,
       epic: { mode: 'existing', reference: '#40' },
       inventoryExtra: { scope, epic: { reference: '#40' } },
@@ -2527,14 +2546,11 @@ test('the full write set is ordered, stable, allowlisted and applies exactly in 
     drafts,
   });
   const order = [
-    `label-create:${LABELS.epic}`,
     `label-create:${NEEDS_PLANNING}`,
-    `label-create:${LABELS.obsolete}`,
     'epic:create',
     'split-comment:#2',
     'split-label:#2',
-    'obsolete-comment:#3',
-    'obsolete-label:#3',
+    'obsolete-close:#3',
   ];
   assert.deepEqual(
     built.data.entries.map(({ id }) => id),
@@ -2576,13 +2592,11 @@ test('the full write set is ordered, stable, allowlisted and applies exactly in 
     fake.mutations().map(({ operation }) => operation),
     [
       'label-create',
-      'label-create',
-      'label-create',
       'issue-create',
       'issue-comment',
       'issue-label-add',
       'issue-comment',
-      'issue-label-add',
+      'issue-close-not-planned',
     ],
   );
   assert.deepEqual(
@@ -2590,17 +2604,17 @@ test('the full write set is ordered, stable, allowlisted and applies exactly in 
       .mutations()
       .filter(({ operation }) => operation === 'label-create')
       .map(({ input }) => input.payload.name),
-    [LABELS.epic, NEEDS_PLANNING, LABELS.obsolete],
+    [NEEDS_PLANNING],
   );
   for (const { operation } of fake.calls)
     assert.doesNotMatch(
       operation,
-      /close|remove|delete/,
+      /^issue-close$|remove|delete/,
       'no destructive tracker operation is ever called',
     );
-  assert.equal(fake.state.issues.get(900).labels.includes(LABELS.epic), true);
+  assert.deepEqual(fake.state.issues.get(900).labels, []);
   assert.deepEqual(fake.state.issues.get(2).labels, [NEEDS_PLANNING]);
-  assert.deepEqual(fake.state.issues.get(3).labels, [LABELS.obsolete]);
+  assert.equal(fake.state.issues.get(3).state, 'closed');
   assert.equal(fake.state.issues.get(4).labels.length, 0, 'drift is report-only and gets no label');
   assert.equal(fake.state.issues.get(1).labels.length, 0);
 });
@@ -2640,12 +2654,12 @@ test('a missing tracker capability makes the matching entries unavailable, and a
       [status, reason],
     ]),
   );
-  assert.deepEqual(reasons['label-create'], ['unavailable', 'capability-missing:label-create']);
+  assert.equal(reasons['label-create'], undefined, 'an unavailable split needs no label creation');
   assert.deepEqual(reasons.epic, ['unavailable', 'capability-missing:issue-create']);
   assert.deepEqual(reasons['split-comment'], ['unavailable', 'capability-missing:issue-comment']);
-  assert.deepEqual(reasons['obsolete-comment'], [
+  assert.deepEqual(reasons['obsolete-close'], [
     'unavailable',
-    'capability-missing:issue-comment',
+    'capability-missing:issue-close-not-planned',
   ]);
   assert.ok(gated.built.data.entries.every(({ status }) => status === 'unavailable'));
   const result = await ok(
@@ -2748,13 +2762,19 @@ test('a target changed after the gate skips only the entries it affects', async 
     const kept = await applyOnly((fake) => fake.state.comments.set(1, comments), 'split-');
     assert.deepEqual(kept.result.skipped, []);
   }
+  const statusChanged = await applyOnly((fake) => {
+    fake.state.comments.set(2, [startedStatus(2)]);
+  }, 'obsolete-');
+  assert.deepEqual(statusChanged.result.skipped, [
+    { id: 'obsolete-close:#2', reason: 'status-changed' },
+  ]);
+  assert.equal(statusChanged.fake.mutations().length, 0);
   // An obsolete marker appeared after the gate: the comment is never duplicated.
   const obsolete = await applyOnly((fake) => {
     fake.state.comments.set(2, [{ id: 9, body: `${OBSOLETE_MARKER}\nAlready.`, author: owner }]);
   }, 'obsolete-');
   assert.deepEqual(obsolete.result.skipped, [
-    { id: 'obsolete-comment:#2', reason: 'marker-present' },
-    { id: 'obsolete-label:#2', reason: 'dependency-not-applied' },
+    { id: 'obsolete-close:#2', reason: 'close-history-unproven' },
   ]);
   assert.equal(obsolete.fake.mutations().length, 0);
   // A selection that names an unknown or repeated entry is refused before any tracker call.
@@ -2806,7 +2826,7 @@ test('a target changed after the gate skips only the entries it affects', async 
 });
 
 // Invariant: every split and obsolete mark is bound to the body that was assessed. A body
-// rewritten after the assessment, even between a mark comment and its label, is never marked.
+// rewritten after assessment cannot be closed or receive the readiness label.
 test('a body rewritten after the assessment skips every split and obsolete mark of that issue', async (t) => {
   const owner = { login: 'owner' };
   const primary = {
@@ -2831,7 +2851,7 @@ test('a body rewritten after the assessment skips every split and obsolete mark 
       drafts,
     });
     change(fixture.fake);
-    // Stands in for an edit that lands after the mark comment and before its label.
+    // Stands in for an edit after the reason or split comment.
     const tracker = async (operation, input, options) => {
       const result = await fixture.fake.tracker(operation, input, options);
       if (operation === 'issue-comment' && afterComment) afterComment(fixture.fake);
@@ -2855,21 +2875,20 @@ test('a body rewritten after the assessment skips every split and obsolete mark 
   };
   const labelAdds = (fake) =>
     fake.mutations().filter(({ operation }) => operation === 'issue-label-add');
-  // Rewritten before the obsolete comment: neither the comment nor its label is written.
+  // Rewritten before posting the reason.
   const before = await applyOnly({ change: rewrite(2) }, 'obsolete-');
-  assert.deepEqual(before.result.skipped, [
-    { id: 'obsolete-comment:#2', reason: 'target-changed' },
-    { id: 'obsolete-label:#2', reason: 'dependency-not-applied' },
-  ]);
+  assert.deepEqual(before.result.skipped, [{ id: 'obsolete-close:#2', reason: 'target-changed' }]);
   assert.equal(before.fake.mutations().length, 0);
-  // Rewritten between the obsolete comment and its label: the label is skipped.
+  // The reason remains visible when the issue changes before the close.
   const between = await applyOnly({ afterComment: rewrite(2) }, 'obsolete-');
+  assert.deepEqual(between.result.applied, []);
+  assert.deepEqual(between.result.skipped, [
+    { id: 'obsolete-close:#2', reason: 'target-changed', reasonPosted: true },
+  ]);
   assert.deepEqual(
-    between.result.applied.map(({ id }) => id),
-    ['obsolete-comment:#2'],
+    between.fake.mutations().map(({ operation }) => operation),
+    ['issue-comment'],
   );
-  assert.deepEqual(between.result.skipped, [{ id: 'obsolete-label:#2', reason: 'target-changed' }]);
-  assert.deepEqual(labelAdds(between.fake), []);
   // Rewritten between the split comment and its label: the label is skipped.
   const split = await applyOnly({ afterComment: rewrite(1) }, 'split-');
   assert.deepEqual(
@@ -2884,19 +2903,22 @@ test('a body rewritten after the assessment skips every split and obsolete mark 
     2: [{ id: 8, body: `${OBSOLETE_MARKER}\nAlready.`, author: owner }],
   };
   const repairObsolete = await applyOnly({ comments: marked, change: rewrite(2) }, 'obsolete-');
-  assert.deepEqual(repairObsolete.result.skipped, [
-    { id: 'obsolete-label:#2', reason: 'target-changed' },
-  ]);
+  assert.equal(
+    repairObsolete.built.data.entries.find(({ id }) => id === 'obsolete-close:#2')?.reason,
+    'close-history-unproven',
+  );
+  assert.deepEqual(repairObsolete.result.applied, []);
+  assert.equal(repairObsolete.fake.mutations().length, 0);
   const repairSplit = await applyOnly({ comments: marked, change: rewrite(1) }, 'split-');
   assert.deepEqual(repairSplit.result.skipped, [
     { id: 'split-label:#1', reason: 'target-changed' },
   ]);
   assert.deepEqual([...labelAdds(repairObsolete.fake), ...labelAdds(repairSplit.fake)], []);
-  // An unchanged body still repairs both labels.
+  // An unchanged body still allows the split readiness repair.
   const unchanged = await applyOnly({ comments: marked }, '');
   assert.deepEqual(
     unchanged.result.applied.map(({ id }) => id).filter((id) => id.includes('-label:')),
-    ['split-label:#1', 'obsolete-label:#2'],
+    ['split-label:#1'],
   );
 });
 
@@ -2994,7 +3016,7 @@ test('proof, inventory, merged verdicts and write set each detect tampering by t
   const shorter = structuredClone(set);
   shorter.entries.pop();
   const entryEdited = structuredClone(set);
-  entryEdited.entries[1].payload.title = 'Other';
+  entryEdited.entries[0].payload.title = 'Other';
   const { setHash: dropSet, ...entryRest } = entryEdited;
   entryEdited.setHash = contentHash(entryRest);
   const apply = (writeSet) =>
@@ -3009,9 +3031,9 @@ test('proof, inventory, merged verdicts and write set each detect tampering by t
   // A forged action outside the allowlist, even with every hash recomputed, is refused.
   for (const action of ['issue-close', 'issue-label-remove', 'issue-delete']) {
     const forged = structuredClone(set);
-    forged.entries[1].action = action;
-    const { hash, ...entryBody } = forged.entries[1];
-    forged.entries[1].hash = contentHash(entryBody);
+    forged.entries[0].action = action;
+    const { hash, ...entryBody } = forged.entries[0];
+    forged.entries[0].hash = contentHash(entryBody);
     const { setHash: stale, ...setBody } = forged;
     forged.setHash = contentHash(setBody);
     const refused = await apply(forged);
@@ -3163,17 +3185,31 @@ test('an external write set gates on proven actions and native containers, repai
   assert.deepEqual(
     native.set.entries.map(({ id }) => id),
     [
-      `label-create:${LABELS.epic}`,
       `label-create:${NEEDS_PLANNING}`,
       'epic:create',
-      'epic:label',
       'split-comment:ABC-2',
       'split-label:ABC-2',
       'split-label:ABC-3',
     ],
   );
   assert.ok(native.set.entries.every(({ status }) => status === 'available'));
-  assert.equal(byId.get('epic:label').dependsOn, 'epic:create');
+  assert.equal(byId.get('split-label:ABC-2').dependsOn, 'split-comment:ABC-2');
+  const current = {
+    state: 'open',
+    labels: [],
+    body: 'SECRET',
+    comments: [{ body: splitMarkerFor('SECRET'), author: { login: 'a', write: true } }],
+  };
+  const check = (appliedIds) =>
+    ok('external-call-check', {
+      permission: native.permission,
+      writeSet: native.set,
+      id: 'split-label:ABC-2',
+      current,
+      appliedIds,
+    });
+  assert.equal((await check([])).reason, 'dependency-not-applied');
+  assert.equal((await check(['split-comment:ABC-2'])).proceed, true);
   // Without one the split is unavailable and never emulated.
   const flat = await build(external(false, allActions));
   assert.deepEqual(
@@ -3195,7 +3231,7 @@ test('an external write set gates on proven actions and native containers, repai
   );
   // Apply returns only the selected, runnable calls in order; skipped entries never become calls.
   const selected = [
-    ...native.set.entries.slice(0, 4).map(({ id, hash }) => ({ id, hash })),
+    ...native.set.entries.slice(0, 2).map(({ id, hash }) => ({ id, hash })),
     { id: 'split-label:ABC-3', hash: '0'.repeat(64) },
   ];
   const result = await ok(
@@ -3205,7 +3241,7 @@ test('an external write set gates on proven actions and native containers, repai
   );
   assert.deepEqual(
     result.calls.map(({ id }) => id),
-    [`label-create:${LABELS.epic}`, `label-create:${NEEDS_PLANNING}`, 'epic:create', 'epic:label'],
+    [`label-create:${NEEDS_PLANNING}`, 'epic:create'],
   );
   assert.deepEqual(result.skipped, [{ id: 'split-label:ABC-3', reason: 'hash-mismatch' }]);
   assert.deepEqual(result.applied, []);
@@ -3266,7 +3302,9 @@ test('forged split, obsolete and epic markers neither count nor hide an issue', 
   const forgedEpic = `<!-- effective-flow-backlog-audit goal=ship-the-portable-build -->\n${EPIC_END_MARKER}`;
   const fixture = await writeSetFixture(t, {
     issues: [issue(1), issue(2), issue(3)],
-    extraIssues: [issue(4, { body: forgedEpic, author: { login: 'stranger' } })],
+    extraIssues: [
+      issue(4, { body: forgedEpic, labels: [LEGACY_EPIC], author: { login: 'stranger' } }),
+    ],
     comments: {
       1: [{ id: 1, body: splitMarkerFor(body), author: { login: 'stranger' } }],
       2: [{ id: 2, body: `${OBSOLETE_MARKER}\nForged.`, author: { login: 'stranger' } }],
@@ -3294,7 +3332,7 @@ test('forged split, obsolete and epic markers neither count nor hide an issue', 
   assert.ok(items.has('#4'), 'a forged epic marker does not exclude the issue');
   assert.deepEqual(fixture.inventory.epicCandidates, []);
   const ids = fixture.built.data.entries.map(({ id }) => id);
-  for (const id of ['epic:create', 'split-comment:#1', 'obsolete-comment:#2'])
+  for (const id of ['epic:create', 'split-comment:#1', 'obsolete-close:#2'])
     assert.ok(ids.includes(id), id);
   const applied = await ok(
     'write-set-apply',
@@ -3309,7 +3347,7 @@ test('forged split, obsolete and epic markers neither count nor hide an issue', 
   );
   assert.deepEqual(applied.skipped, []);
   assert.ok(applied.applied.some(({ id }) => id === 'split-comment:#1'));
-  assert.ok(applied.applied.some(({ id }) => id === 'obsolete-comment:#2'));
+  assert.ok(applied.applied.some(({ id }) => id === 'obsolete-close:#2'));
   // The runner's own marker does count on a rerun: no second hand-off is offered.
   await ok('snapshot-cleanup', { runtimeStateRoot: fixture.root, runId: fixture.inventory.runId });
   const rerun = await inventory(fixture.root, fixture.fake);
@@ -3425,7 +3463,7 @@ test('external-call-check decides each external write from the re-read target', 
       externalIssues: [
         item('ABC-1'),
         item('ABC-2'),
-        item('ABC-40', { labels: [LABELS.epic], body: epicBody }),
+        item('ABC-40', { labels: [LEGACY_EPIC], body: epicBody }),
       ],
     },
     { tracker: noTracker },
@@ -3454,7 +3492,13 @@ test('external-call-check decides each external write from the re-read target', 
   const check = (id, current, extra = {}) =>
     run('external-call-check', { permission, writeSet: set, id, current, ...extra });
   const updateId = 'epic:update:ABC-40';
-  const current = (body, comments = []) => ({ state: 'open', labels: [], body, comments });
+  const current = (body, comments = []) => ({
+    state: 'open',
+    labels: [],
+    body,
+    comments,
+    author: { login: 'a', write: true },
+  });
   const proceed = await check(updateId, current(epicBody));
   assert.equal(proceed.data.proceed, true, JSON.stringify(proceed.error));
   const spliced = proceed.data.payload.body;
@@ -3463,25 +3507,21 @@ test('external-call-check decides each external write from the re-read target', 
   assert.match(spliced, /^- \[ \] ABC-1\r$/m);
   const stale = await check(updateId, current(`${epicBody} edited`));
   assert.deepEqual([stale.data.proceed, stale.data.reason], [false, 'stale-body']);
-  // A forged obsolete marker from an author without write permission does not block the comment.
-  const forged = { author: { login: 'x', write: false }, body: `${OBSOLETE_MARKER}\nForged.` };
-  const obsoleteId = 'obsolete-comment:ABC-2';
-  const forgedCheck = await check(obsoleteId, current('SECRET ABC-2', [forged]));
-  assert.equal(forgedCheck.data.proceed, true);
-  const genuine = { ...forged, author: { login: 'y', write: true } };
-  const genuineCheck = await check(obsoleteId, current('SECRET ABC-2', [genuine]));
-  assert.deepEqual(
-    [genuineCheck.data.proceed, genuineCheck.data.reason],
-    [false, 'marker-present'],
-  );
-  // A body rewritten after the assessment is never marked obsolete from the stale verdict.
-  const rewritten = await check(obsoleteId, current('Rewritten.'));
-  assert.deepEqual([rewritten.data.proceed, rewritten.data.reason], [false, 'target-changed']);
-  // Rewritten after the comment was confirmed applied: its label is skipped as well.
-  const label = await check('obsolete-label:ABC-2', current('Rewritten.'), {
-    appliedIds: [obsoleteId],
+  const untrusted = await check(updateId, {
+    ...current(epicBody),
+    author: { login: 'x', write: null },
   });
-  assert.deepEqual([label.data.proceed, label.data.reason], [false, 'target-changed']);
+  assert.deepEqual(
+    [untrusted.data.proceed, untrusted.data.reason],
+    [false, 'body-author-unproven'],
+  );
+  const obsoleteId = 'obsolete-close:ABC-2';
+  assert.equal(
+    set.entries.find(({ id }) => id === obsoleteId).reason,
+    'capability-missing:issue-close-not-planned',
+  );
+  const unavailable = await check(obsoleteId, current('SECRET ABC-2'));
+  assert.deepEqual([unavailable.data.proceed, unavailable.data.reason], [false, 'unavailable']);
   const unknown = await check('epic:create', current(''));
   assert.equal(unknown.error.code, 'INVALID_PAYLOAD');
   // A forge write set is never checked here.
@@ -3743,7 +3783,10 @@ test('a bound epic takes only a summary draft, a valid unique slug and reports n
   const build = (epic, drafts, extraIssues = []) =>
     writeSetFixture(t, {
       issues: [issue(1), issue(2), issue(3)],
-      extraIssues: [issue(40, { labels: [LABELS.epic] }), ...extraIssues],
+      extraIssues: [
+        issue(40, { body: epicBody(extraIssues.length ? 'taken' : 'bound') }),
+        ...extraIssues,
+      ],
       primary: {
         verdicts: [verdict('#1', 'drift'), verdict('#2', 'drift'), verdict('#3', 'drift')],
         path: [],
@@ -3758,7 +3801,7 @@ test('a bound epic takes only a summary draft, a valid unique slug and reports n
   const malformed = await build({ ...existing, slug: 'Bad Slug' }, {});
   assert.equal(malformed.built.error.code, 'INVALID_PAYLOAD');
   const taken = await build({ ...existing, slug: 'taken' }, {}, [
-    issue(41, { labels: [LABELS.epic], body: epicBody('taken') }),
+    issue(41, { labels: [LEGACY_EPIC], body: epicBody('taken') }),
   ]);
   assert.equal(taken.built.error.code, 'DUPLICATE_EPIC');
   const summary = await build(existing, { epic: { summary: 'Status.' } });
@@ -3860,7 +3903,7 @@ test('a narrowed run carries supporting references and the untracked-plans count
   ].join('\n');
   const fixture = await writeSetFixture(t, {
     issues: [issue(1, { labels: ['mobile'] }), issue(7)],
-    extraIssues: [issue(40, { labels: [LABELS.epic], body: epicBody })],
+    extraIssues: [issue(40, { labels: [LEGACY_EPIC], body: epicBody })],
     primary: { verdicts: [verdict('#1', 'core')], path: ['#1'] },
     epic: { mode: 'existing', reference: '#40' },
     inventoryExtra: { scope: { label: 'mobile', issuesOnly: true }, epic: { reference: '#40' } },
@@ -3893,7 +3936,7 @@ test('an unexpected write failure still reports applied and remaining entries', 
   );
   assert.deepEqual(
     result.applied.map(({ id }) => id),
-    [`label-create:${LABELS.epic}`],
+    [],
   );
   assert.deepEqual([result.failed.id, result.failed.code], ['epic:create', 'INTERNAL_ERROR']);
   assert.deepEqual(
@@ -4077,9 +4120,8 @@ test('an external run trusts markers from its own connection login only when the
   assert.deepEqual(await markers(withoutLogin), [false, false]);
 });
 
-// Invariant: external-call-check refuses an entry that is unavailable or whose dependency was not
-// confirmed applied, and trusts the run's own login in the re-read comments.
-test('external-call-check refuses unavailable and unconfirmed dependent calls', async (t) => {
+// Invariant: a trusted prior reason indicates unresolved close history and never enables an external transition.
+test('external-call-check refuses unavailable splits and obsolete closes', async (t) => {
   const root = repository(t);
   const target = { kind: 'external', externalTool: 'linear' };
   const actions = Object.fromEntries(WRITE_ACTIONS.map((action) => [action, true]));
@@ -4087,11 +4129,6 @@ test('external-call-check refuses unavailable and unconfirmed dependent calls', 
   const permission = await ok(
     'permission-prove',
     { cwd: root, target, external: { ...external, login: 'runner' } },
-    { tracker: noTracker },
-  );
-  const strangerProof = await ok(
-    'permission-prove',
-    { cwd: root, target, external },
     { tracker: noTracker },
   );
   const own = { login: 'runner', write: null };
@@ -4146,38 +4183,18 @@ test('external-call-check refuses unavailable and unconfirmed dependent calls', 
     drafts: { epic: { title: 'Goal' }, splits: [{ item: 'ABC-1', body: 'Split.' }] },
   });
   await ok('snapshot-cleanup', { runtimeStateRoot: root, runId: data.runId });
-  const check = (id, current, extra = {}, proof = permission) =>
-    run('external-call-check', { permission: proof, writeSet: set, id, current, ...extra });
+  const check = (id, current) =>
+    run('external-call-check', { permission, writeSet: set, id, current });
   const current = (comments = []) => ({ state: 'open', labels: [], body: 'SECRET', comments });
   // Without a native container the split is unavailable, and the check refuses it.
   const split = set.entries.find(({ id }) => id === 'split-comment:ABC-1');
   assert.equal(split.status, 'unavailable');
   const refused = await check(split.id, current());
   assert.deepEqual([refused.data.proceed, refused.data.reason], [false, 'unavailable']);
-  // The epic label waits for its create to be confirmed applied.
-  const label = set.entries.find(({ id }) => id === 'epic:label');
-  assert.equal(label.dependsOn, 'epic:create');
-  const early = await check(label.id, current());
-  assert.deepEqual([early.data.proceed, early.data.reason], [false, 'dependency-not-applied']);
-  const other = await check(label.id, current(), { appliedIds: ['label-create:x'] });
-  assert.equal(other.data.reason, 'dependency-not-applied');
-  const confirmed = await check(label.id, current(), { appliedIds: ['epic:create'] });
-  assert.equal(confirmed.data.proceed, true, JSON.stringify(confirmed.error));
-  for (const appliedIds of ['epic:create', [1]])
-    assert.equal((await check(label.id, current(), { appliedIds })).error.code, 'INVALID_PAYLOAD');
-  // The run's own obsolete marker, re-read without a stated permission, counts for its login only.
-  const obsoleteLabel = 'obsolete-label:ABC-2';
-  const marked = {
-    ...current([{ author: own, body: `${OBSOLETE_MARKER}\nObsolete.` }]),
-    body: 'SECRET ABC-2',
-  };
-  const trusted = await check(obsoleteLabel, marked);
-  assert.equal(trusted.data.proceed, true, JSON.stringify(trusted.error));
-  const untrusted = await check(obsoleteLabel, marked, {}, strangerProof);
-  assert.deepEqual([untrusted.data.proceed, untrusted.data.reason], [false, 'marker-missing']);
-  // The label repair is bound to the assessed body: a rewritten body is never labeled.
-  const rewritten = await check(obsoleteLabel, { ...marked, body: 'Rewritten.' });
-  assert.deepEqual([rewritten.data.proceed, rewritten.data.reason], [false, 'target-changed']);
+  const obsolete = set.entries.find(({ id }) => id === 'obsolete-close:ABC-2');
+  assert.equal(obsolete.reason, 'close-history-unproven');
+  const noClose = await check(obsolete.id, current());
+  assert.deepEqual([noClose.data.proceed, noClose.data.reason], [false, 'unavailable']);
 });
 
 // Invariant: the apply re-read needs a complete comment listing; anything else stops the write.
@@ -4211,9 +4228,9 @@ test('an apply re-read without a comment array fails before any comment is writt
   );
   assert.deepEqual(
     [applied.failed?.id, applied.failed?.code],
-    ['obsolete-comment:#2', 'FORGE_READ_FAILED'],
+    ['obsolete-close:#2', 'FORGE_READ_FAILED'],
   );
-  assert.ok(applied.remaining.includes('obsolete-label:#2'));
+  assert.deepEqual(applied.remaining, []);
   assert.equal(
     fixture.fake.mutations().filter(({ operation }) => operation === 'issue-comment').length,
     0,
@@ -4337,7 +4354,7 @@ async function externalRun(root, hex = 'a1b2c3d4') {
       externalIssues: [
         item('ABC-1'),
         item('ABC-2'),
-        item('ABC-40', { labels: [LABELS.epic], body: EXTERNAL_EPIC_BODY }),
+        item('ABC-40', { labels: [LEGACY_EPIC], body: EXTERNAL_EPIC_BODY }),
       ],
     },
     deps,
@@ -4370,7 +4387,13 @@ const externalCheck = (run_) => ({
   permissionFile: run_.permission.inputFile,
   writeSetFile: run_.writeSet.inputFile,
   id: 'epic:update:ABC-40',
-  current: { state: 'open', labels: [], body: EXTERNAL_EPIC_BODY, comments: [] },
+  current: {
+    state: 'open',
+    labels: [],
+    body: EXTERNAL_EPIC_BODY,
+    comments: [],
+    author: { login: 'a', write: true },
+  },
 });
 
 // Invariant: every hash-bearing producer persists exactly the object it returns, under the run's

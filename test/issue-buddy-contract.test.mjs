@@ -534,10 +534,7 @@ test('Issue Buddy documents per-issue claims, their stops and the issue-in-progr
     prose,
     /`pass-list`, `pass-prune` and `trusted-prune` are `\{\{SKILL:cleanup\}\}`'s and never run in a pass/,
   );
-  assert.match(
-    prose,
-    /`issue-in-progress` is a local planning claim, not the `inProgress` role label, which skips as `lifecycle-label`/,
-  );
+  assert.match(prose, /`issue-in-progress` is a local planning claim/);
   assert.match(
     callerProse,
     /pass the received run-id as `autopilotRunId` in Phase 2's `pass-collect` payload/,

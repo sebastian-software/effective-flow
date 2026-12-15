@@ -77,6 +77,7 @@ export const STUB_MUTATION_OPERATIONS = Object.freeze([
   'issue-sub-issue-create',
   'issue-update-body',
   'issue-close',
+  'issue-close-not-planned',
   'issue-comment',
   'issue-comment-update',
   'issue-labels',

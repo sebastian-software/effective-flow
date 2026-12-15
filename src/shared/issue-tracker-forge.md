@@ -13,53 +13,29 @@ the same language-stable payload keys in either language.
 
 ### Label convention
 
-In remote mode, use these labels and create missing labels idempotently. The helper's label creation reads the repository's existing labels first and creates only what is genuinely missing, so a repeated run adds no second copy of a label; each call reports whether it created anything. Copies an earlier version already created are not removed and can still attach several times to one issue. Where the existing labels cannot be read, it aborts instead of creating:
-
-| Label                                                                                          | Meaning                                                                            |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `effective-flow-review-finding`                                                                | marks a single finding issue                                                       |
-| `effective-flow-review-epic`                                                                   | marks the epic/tracking issue                                                      |
-| `effective-flow-fix`, `effective-flow-refactor`, `effective-flow-build`, `effective-flow-docs` | target action of the finding (exactly one per finding issue)                       |
-| `critical`, `important`, `note`                                                                | severity of the finding (exactly one per finding issue; `note` for note findings)  |
-| `wontfix`                                                                                      | deliberately do not implement finding → ADR instead of code                        |
-| `effective-flow-follow-up-closed`                                                              | admission gate terminalized a finding; not an implementation source                |
-| `effective-flow-issue-done`                                                                    | issue implemented by `{{SKILL:apply-issues}}` (PR created)                         |
-| `inProgress` role (`in-progress`)                                                              | issue-backed implementation has started; forge fallback for a native started state |
-| `needsPlanning` role (`needs-planning`)                                                        | open questions wait for `{{SKILL:plan-issue}}`; `{{SKILL:issue-buddy}}` skips it   |
-| `planned`, `approved` roles (`planned`, `approved`)                                            | a plan is published, its merge is approved; written only by the issue state sync   |
-| `effective-flow-goal-epic`                                                                     | goal epic maintained by `{{SKILL:backlog-audit}}`                                  |
-| `effective-flow-goal-obsolete`                                                                 | A2 `contradicts` relative to a goal per `{{SKILL:backlog-audit}}`; stays open      |
-| `effective-flow-triage-reject`                                                                 | triage verdict: the project declines the issue                                     |
-| `effective-flow-triage-implement`                                                              | triage verdict: accepted for planning or implementation                            |
-| `effective-flow-triage-needs-work`                                                             | triage verdict: open questions to the author                                       |
-
-`wontfix` already exists on many trackers; the helper creates it only if it is missing.
-`effective-flow-goal-obsolete` keeps an issue open relative to a goal, while
-`effective-flow-triage-reject` is the final project decision on the issue itself; both can coexist.
-The role rows show the default name in parentheses. The two
-lifecycle roles and `effective-flow-issue-done` belong to the issue-driven lifecycle and are created
-idempotently where needed. The in-progress label is a forge fallback for a native started state; the done label
-continues to mean "implementation secured in a PR", not "tracker issue closed". Merge reconciliation
-removes the in-progress label only after it freshly observes the issue as terminal, and only where
-Effective Flow provably set it.
+Create missing configured display labels idempotently. The helper reads existing repository
+labels before creating anything and reports which names it created. If that read fails, stop
+label creation. Only remove a shared display label where the owning workflow recorded adding it.
 
 ```include
 tracker-label-roles
 ```
 
-**Backward compatibility (severity labels):** The English severity labels `critical`/`important`/`note` are the default; newly created or set is exclusively the English label. The former German labels `kritisch`/`wichtig`/`hinweis` are **not** upgraded but stay **recognized** permanently when reading, listing, deduplicating and detecting a finding's severity — run a severity query per language variant (once `critical`/`important`/`note`, once `kritisch`/`wichtig`/`hinweis`) and union by issue number, analogous to the `firmo-`/`effective-flow-` prefix rule above.
-
-**Backward compatibility (legacy prefix `firmo-`):** Earlier versions used the prefix `firmo-` instead of `effective-flow-` (`firmo-review-finding`, `firmo-review-epic`, `firmo-fix`/`firmo-refactor`/`firmo-build`/`firmo-docs`, `firmo-issue-done`, `firmo-needs-planning`). Newly **created or set** is exclusively the `effective-flow-` label; an upgrade of existing `firmo-` labels is **not** needed. When **reading, listing, deduplicating and detecting**, every `firmo-` variant counts permanently as equivalent to the associated `effective-flow-` variant:
-
-- **Listing/filtering** (dedup, epic/issue search): `gh`/`tea` combine multiple `--label` specifications with AND semantics. Therefore run the query **separately per prefix** (once `effective-flow-…`, once `firmo-…`) and union the matches by the issue number.
-- **Removing a status label** (the `needsPlanning` role label, `effective-flow-issue-done`): additionally remove the legacy `firmo-` variant, if present, so an issue does not stay "stuck" through a leftover legacy label. The `inProgress` role label has no `firmo-` variant.
+Finding kind and severity labels display the classified record. The human `wontfix` input sends
+a finding to the ADR decision path. The lifecycle receipt, status projection, admission receipt,
+goal record and triage or backlog-audit records supply workflow state. Legacy machine labels are
+migration inputs for the 2.0 release package.
 
 ```lazy-include
 effective-flow-dir-migration
-when: the one-time `sf-` label migration is about to set its `labelMigration.sf` memory marker
+when: the legacy label migration is about to set its `labelMigration.sf` memory marker
 ```
 
-**One-time `sf-` label migration:** The even older prefix `sf-` (`sf-review-finding`, `sf-review-epic`, `sf-fix`/`sf-refactor`/`sf-build`/`sf-docs`, `sf-issue-done`, `sf-needs-planning`) is **no longer** detected continuously, but **migrated once per repo**. On the **first** remote tracker access — provided the marker `labelMigration.sf.done` in the retained absolute `<RUNTIME_STATE_ROOT>/.effective-flow/memory.json` handle is missing and an authenticated CLI is present — an idempotent migration moves every still-present `sf-<x>` label to `effective-flow-<x>`: first add `effective-flow-<x>` on the issue, then remove `sf-<x>` (not the other way around, so an abort leaves no issue unclassified). After the remote migration, set the marker with `memory set-marker` and `"marker":"label-migration-sf"` (“Memory operations”). If this call blocks or fails, preserve local state, report that the remote labels may already have migrated, and direct the user to `{{SKILL:setup}}`; the next run may repeat the idempotent remote migration. If the migration finds no `sf-` labels, it is a silent no-op. If the marker is set, any further scan is skipped — ongoing operations know only `effective-flow-` and `firmo-`. `sf-` is referenced exclusively in this migration.
+For the legacy `sf-` migration referenced by cleanup, use the helper's `sf-label-migration-plan`
+and `sf-label-migrate` operations. On success record `labelMigration.sf.done` in the verified
+runtime root through `memory set-marker` and `"marker":"label-migration-sf"`. Retain the old label
+if its replacement could not be added. Discovery and routing use the records even while legacy
+labels remain attached.
 
 ### Security disclosure gate
 
@@ -124,50 +100,20 @@ use `Signature`.
 
 ### Issue body format (finding issue)
 
-A finding issue must be **self-contained**: a foreign LLM session must be able to process it without access to the producing session. It contains the same content fields as a finding block of the local report format (see the shared `review-report-format` fragment).
-
-- **Title:** `[R-XXXXXXX] <short title in language.forge>`
-- **Labels:** `effective-flow-review-finding`, the action label and the severity label.
-- **Body** (canonical template):
-
-```markdown
-- **Severity**: Critical / Important / Note
-- **Complexity**: Low / Medium / High
-- **Area**: [...]
-- **File**: [path:line]
-- **Problem**: [...]
-- **Recommendation**: [...]
-- **Action**: effective-flow-fix | effective-flow-refactor | effective-flow-build | effective-flow-docs
-- **Prompt suggestion**: [directly copy-pasteable plain text, without enclosing quotation marks, without escape sequences]
-- **Admission outcome**: admitted
-- **Admission reason**: material-harm | irreversible-commitment
-- **Admission gate**: v1
-- **Evidence**: [type + concrete reference]
-- **Evidence digest**: [stable digest]
-- **Current reachability**: [role/input/configuration/state + anchor/digest]
-- **Root-cause signature**: [normalized root-cause identity]
-- **Scope and containment**: [why not current-scope; why containment is insufficient]
-- **Why now**: [deadline or current consequence]
-- **Completion condition**: [one objective condition]
-- **Epic**: #<legacy epic number> (optional; empty/omitted for direct findings)
-- **Signature**: [path:line] · [Area] · [short summary of the problem]  <!-- Dedup key -->
-```
-
-A finding published through the "Security disclosure gate" keeps its `Security`/`Sicherheit` field
-in the issue body, so the accepted disclosure stays visible; an ordinary finding omits that field
-instead of carrying an empty `none`.
-
-The **Signature** field fixes the content dedup key (file+line, area, problem). It is deliberately **not** the `R-XXXXXXX` ID, because that is assigned freshly per run. Canonical writes use `Signature`; helper reads and deduplication also accept the legacy field name `Signatur` and normalize both forms to the same identity.
+Use `finding-build` for the self-contained issue title and body, including its scope, action,
+evidence and admission fields. The issue's `Signature` is a content key distinct from the
+allocated `R-XXXXXXX` ID. For recognized legacy bodies the helper also reads `Signatur`. The
+"Finding records" contract supplies the per-issue provenance record used for discovery and
+deduplication.
 
 ### Direct finding lifecycle and legacy epic format
 
-New review runs create direct admitted finding issues and no review epic. `apply` discovers those
-open issues by `effective-flow-review-finding`. The epic field and the format below remain readable
-only for review epics created by earlier versions; new publication never calls `epic-build`.
+New review runs create direct admitted finding issues with an issue-bound record. `apply` and
+`apply-review` use the "Finding records" helper contract for discovery. The epic field and
+format below describe the legacy epics created by earlier versions.
 
 - **Title:** `Code review YYYY-MM-DD[-N]` for English or
   `Code-Review YYYY-MM-DD[-N]` for German
-- **Labels:** `effective-flow-review-epic`
 - **Body** (canonical template):
 
 ```markdown
@@ -195,8 +141,8 @@ Describe tracker access only as a helper operation: issue/PR read and list, issu
 issue state transition, native sub-issue read/create, comment read/create/update, label
 create/change, PR review-thread read/reply/resolve, PR submitted-review read,
 marker/checklist patch, or PR creation. Use the helper's normalized output rather than
-provider-specific fields. For list operations, request the compatibility variants and let the
-helper union matches by issue number before signature deduplication.
+provider-specific fields. For findings, take the normalized provenance facts and exact signatures from the helper before
+deduplication.
 
 Admission re-entry uses the dependency-free local operations
 `follow-up-admission-build` and `follow-up-admission-parse`. The writer returns a deterministic
@@ -204,16 +150,12 @@ comment that begins exactly `<!-- effective-flow-follow-up-admission:v1 -->` and
 version, `closed` outcome, normalized root-cause/finding signature, evidence digest, reachability
 anchor/digest, short reason, and date. The parser accepts the marker only as the opening line,
 validates the exact schema, and exposes whether every freshness key matches the current candidate.
-Callers never hand-write or parse this payload. Comment and classification mutations still use the
-remote helper with verified `RUNTIME_STATE_ROOT` as `cwd`, dry-run before apply, fresh reads, and
-stale-write failure.
-
-Terminal admission closure is distinct from completion and `wontfix`. Add
-`effective-flow-follow-up-closed`; use a provider state only when it unambiguously means
-cancelled/not planned. Never call `issue-close`, whose fixed meaning is completed. When the forge
-or target cannot prove a cancelled/not-planned transition, leave the issue open and let the marker
-plus classification exclude it from discovery. Repeat runs add no second comment or classification
-while gate version, signature, evidence digest, and reachability anchor/digest still match.
+Callers never hand-write or parse this payload. Read a unique runner-authored record.
+Comment and close mutations use the verified `RUNTIME_STATE_ROOT` as `cwd`, dry-run before apply,
+fresh reads, and stale-write failure. After verifying the newly published
+reason, use `issue-close-not-planned` on the forge or a native cancelled/not-planned state on an
+external target. When no such state can be verified, the receipt excludes the finding. Repeat
+runs preserve the original reason, and a human reopen stays open on a retry.
 
 The two native-containment operations are deliberately separate from generic issue creation:
 

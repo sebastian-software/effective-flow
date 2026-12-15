@@ -23,7 +23,8 @@ import {
 import { main } from '../src/scripts/issue-buddy.mjs';
 import { executeOperation as autopilotOperation } from '../src/scripts/autopilot-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
-import { buildDecompositionRecords } from '../src/scripts/remote-tracker-core.mjs';
+import { emptyRecord, serializeRecord } from '../src/scripts/issue-state-sync-core.mjs';
+import { bodyHash, buildDecompositionRecords } from '../src/scripts/remote-tracker-core.mjs';
 import { ignoredEcho, toplevelAnswer } from './support/state-helper-fixtures.mjs';
 
 const NOW = '2026-10-19T12:00:00.000Z';
@@ -353,14 +354,14 @@ for (const reason of SKIP_REASONS.slice(0, 7))
         permission: { stranger: 'read' },
       },
       'lifecycle-label': {
-        issues: [issue(1, { labels: ['effective-flow-issue-in-progress'] })],
+        issues: [issue(1, { labels: ['needs-planning'] })],
         comments: {
           1: [{ id: 1, body: '<!-- effective-flow-plan-issues -->', user: { login: 'owner' } }],
         },
       },
       'plan-issue-comment': {
         comments: {
-          1: [{ id: 1, body: '<!-- effective-flow-plan-issues -->', user: { login: 'owner' } }],
+          1: [marked(1, 'plan-issues', splitSection('approved'), 'owner')],
         },
       },
       'open-pull-request': { pulls: [pull()] },
@@ -374,38 +375,42 @@ for (const reason of SKIP_REASONS.slice(0, 7))
     };
     await skip(t, reason, states[reason]);
   });
-// Invariant: backlog-audit artifacts never reach the unattended pass. Goal epics and obsolete
-// marks skip as lifecycle labels; a split hand-off skips like a plan-issues comment.
+const epicBody =
+  '<!-- effective-flow-backlog-audit goal=access -->\n<!-- /effective-flow-backlog-audit -->';
+const backlogSplit = (hash = bodyHash(issue().body), login = 'owner') => ({
+  id: 1,
+  body: `<!-- effective-flow-backlog-audit-split date=2026-11-13 body=${hash} -->\nSplit.`,
+  user: { login },
+});
+
+// Invariant: a trusted and recognized backlog-audit artifact stays out of unattended planning.
 for (const [name, values, reason] of [
-  [
-    'goal epic',
-    { issues: [issue(1, { labels: ['effective-flow-goal-epic'] })] },
-    'lifecycle-label',
-  ],
-  [
-    'obsolete mark',
-    { issues: [issue(1, { labels: ['effective-flow-goal-obsolete'] })] },
-    'lifecycle-label',
-  ],
-  [
-    'split marker',
-    {
-      comments: {
-        1: [
-          {
-            id: 1,
-            body: `<!-- effective-flow-backlog-audit-split date=2026-11-13 body=${'a'.repeat(64)} -->\nSplit.`,
-            user: { login: 'owner' },
-          },
-        ],
-      },
-    },
-    'plan-issue-comment',
-  ],
+  ['goal epic', { issues: [issue(1, { body: epicBody })] }, 'lifecycle-label'],
+  ['split marker', { comments: { 1: [backlogSplit()] } }, 'plan-issue-comment'],
 ])
   test(`a backlog-audit ${name} skips the issue as ${reason}`, async (t) => {
     await skip(t, reason, values);
   });
+
+test('foreign, stale and malformed backlog markers confer no routing or trusted comment text', async (t) => {
+  const body = `\`\`\`md\n${epicBody}\n\`\`\``;
+  const f = await fixture(t, {
+    issues: [issue(1, { body })],
+    permission: { stranger: 'read' },
+    comments: {
+      1: [
+        backlogSplit(bodyHash(body), 'stranger'),
+        { ...backlogSplit(), id: 2 },
+        { ...backlogSplit('invalid'), id: 3 },
+        marked(4, 'backlog-audit-obsolete', 'Obsolete rationale', 'owner'),
+      ],
+    },
+  });
+  const c = await collected(f);
+  assert.deepEqual(c.skipped, []);
+  const trusted = JSON.parse(await fs.readFile(c.eligible[0].trustedTextPath, 'utf8'));
+  assert.deepEqual(trusted.comments, []);
+});
 
 // Invariant: open questions wait for `plan-issue`, so the readiness label skips the issue in both
 // spellings instead of moving it to the front.
@@ -434,19 +439,24 @@ async function writeLabelRoles(root, rows) {
   );
 }
 
-// Invariant: an issue that carries only the `in-progress` or `needs-planning` role label is never
-// planned again, under the default name, a mapped name and the older name alike; autopilot's issue
-// source plans through this same collection. The name counts as a whole and without case.
+// Invariant: the mapped needsPlanning role and its readiness aliases route the issue to plan-issue.
+// Machine-state labels do not route, including labels remapped by the repository.
 for (const [label, rows, skipped] of [
-  ['in-progress', [], true],
+  ['in-progress', [], false],
   ['needs-planning', [], true],
-  ['In-Progress', [], true],
+  ['Needs-Planning', [], true],
   ['in-progress-later', [], false],
-  ['not in-progress', [], false],
-  ['Doing', [['tracker.labels.inProgress', 'Doing']], true],
+  ['not needs-planning', [], false],
+  ['Doing', [['tracker.labels.inProgress', 'Doing']], false],
   ['Questions', [['tracker.labels.needsPlanning', 'Questions']], true],
-  ['in-progress', [['tracker.labels.inProgress', 'Doing']], false],
-  ['effective-flow-issue-in-progress', [['tracker.labels.inProgress', 'Doing']], true],
+  ['needs-planning', [['tracker.labels.needsPlanning', 'Questions']], false],
+  ['effective-flow-issue-in-progress', [['tracker.labels.inProgress', 'Doing']], false],
+  ['effective-flow-issue-done', [], false],
+  ['firmo-issue-done', [], false],
+  ['effective-flow-goal-epic', [], false],
+  ['effective-flow-goal-obsolete', [], false],
+  ['effective-flow-triage-reject', [], false],
+  ['effective-flow-triage-needs-work', [], false],
   ['effective-flow-needs-planning', [['tracker.labels.needsPlanning', 'Questions']], true],
 ])
   test(`the role label ${label} with ${JSON.stringify(rows)} ${skipped ? 'skips' : 'keeps'} the issue`, async (t) => {
@@ -455,6 +465,11 @@ for (const [label, rows, skipped] of [
     const c = await collected(f);
     assert.deepEqual(c.skipped, skipped ? [{ issue: 1, reason: 'lifecycle-label' }] : []);
     assert.equal(c.eligible.length, skipped ? 0 : 1);
+    if (skipped)
+      assert.equal(
+        f.calls.some(({ args }) => args.at(-1)?.includes('/comments')),
+        false,
+      );
   });
 
 test('an unusable label role map stops the collection instead of guarding with defaults', async (t) => {
@@ -468,13 +483,13 @@ test('an unusable label role map stops the collection instead of guarding with d
   );
 });
 
-const splitSection = (status) =>
+const splitSection = (status, parent = 1) =>
   buildDecompositionRecords({
     language: 'en',
     target: 'forge',
     repository: { host: 'github.com', owner: 'example', name: 'flow', provider: 'github' },
     externalTool: null,
-    parent: 1,
+    parent,
     records: [
       {
         key: 'child-01',
@@ -491,11 +506,9 @@ const marked = (id, kind, text, login = 'runner') => ({
   body: `<!-- effective-flow-${kind} -->\n${text}`,
   user: { login },
 });
-// Invariant: a split parent belongs to `plan-issue` in either record form; a decomposition comment
-// counts only from the runner itself, and a malformed one fails closed as a split parent.
+// Invariant: a checked split parent belongs to `plan-issue` in either record form.
 for (const [name, comment] of [
   ['active decomposition comment', marked(1, 'decomposition', splitSection('approved'))],
-  ['malformed decomposition comment', marked(1, 'decomposition', 'No records')],
   ['legacy planning comment', marked(1, 'plan-issues', splitSection('approved'), 'owner')],
 ])
   test(`an ${name} skips the split parent as plan-issue-comment`, async (t) => {
@@ -513,18 +526,103 @@ test('a declined own record beside a legacy planning comment makes no split pare
     assert.deepEqual(c.skipped, []);
   }
 });
-test('a declined or foreign decomposition comment makes no split parent', async (t) => {
-  for (const [comment, foreignRecords] of [
-    [marked(1, 'decomposition', splitSection('declined')), undefined],
-    [
-      marked(1, 'decomposition', splitSection('approved'), 'owner'),
-      [{ kind: 'decomposition', id: 1, author: 'owner' }],
-    ],
+test('a malformed, edited or misbound admitted split record keeps the parent excluded', async (t) => {
+  for (const comment of [
+    marked(1, 'decomposition', 'No records'),
+    marked(1, 'decomposition', splitSection('approved', 2)),
+    marked(1, 'decomposition', splitSection('approved').replace('Requirement', 'Edited')),
+    marked(1, 'plan-issues', 'No records', 'owner'),
+  ]) {
+    await skip(t, 'plan-issue-comment', { comments: { 1: [comment] } });
+  }
+});
+
+test('a declined own record or a foreign marker permits planning', async (t) => {
+  for (const comment of [
+    marked(1, 'decomposition', splitSection('declined')),
+    marked(1, 'decomposition', splitSection('approved'), 'owner'),
   ]) {
     const c = await collected(await fixture(t, { comments: { 1: [comment] } }));
     assert.deepEqual(c.skipped, []);
-    assert.deepEqual(c.eligible[0].foreignRecords, foreignRecords);
   }
+});
+
+test('a reopened issue with a runner-owned rejection or obsolete reason stays out of unattended planning', async (t) => {
+  for (const comment of [
+    marked(1, 'backlog-audit-obsolete', 'Obsolete rationale', 'runner'),
+    {
+      id: 1,
+      body: `<!-- effective-flow-triage fp=${'b'.repeat(64)} v=reject -->\nRejected.`,
+      user: { login: 'runner' },
+    },
+  ]) {
+    await skip(t, 'lifecycle-label', { comments: { 1: [comment] } });
+    const foreign = { ...comment, user: { login: 'owner' } };
+    const c = await collected(await fixture(t, { comments: { 1: [foreign] } }));
+    assert.deepEqual(c.skipped, []);
+  }
+});
+
+test('a runner status record covers a custom-named plan only with a current owned matching PR', async (t) => {
+  const planPath = 'docs/plan/2026-10-19-plan.md';
+  const head = 'renamed-plan';
+  const planPr = pull(30, 1, {
+    head: { ref: head, repo: { id: 1, full_name: 'example/flow' } },
+    body: `<!-- effective-flow-plan-pr:v1 {"plan":"${planPath}"} -->`,
+  });
+  const record = {
+    ...emptyRecord({ issue: 1 }),
+    plans: [
+      {
+        path: planPath,
+        base: 'develop',
+        shown: { path: planPath, pullRequest: 30, branch: head },
+        state: 'open',
+        approval: null,
+        planPullRequest: 30,
+        delivery: null,
+        started: true,
+        branch: null,
+      },
+    ],
+  };
+  const own = marked(1, 'issue-state', serializeRecord(record));
+  const edited = marked(
+    1,
+    'issue-state',
+    serializeRecord({ ...record, plans: [{ ...record.plans[0], path: 'docs/plan/unrelated.md' }] }),
+  );
+  await skip(t, 'open-pull-request', { comments: { 1: [own] }, pulls: [planPr] });
+  for (const comments of [
+    [{ ...own, user: { login: 'owner' } }],
+    [marked(1, 'issue-state', 'Corrupt')],
+    [edited],
+  ]) {
+    const c = await collected(await fixture(t, { comments: { 1: comments }, pulls: [planPr] }));
+    assert.deepEqual(c.skipped, []);
+    assert.equal(c.eligible.length, 1);
+  }
+  const c = await collected(await fixture(t, { comments: { 1: [own] } }));
+  assert.deepEqual(c.skipped, []);
+  assert.equal(c.eligible.length, 1);
+  const fork = {
+    ...planPr,
+    head: { ref: head, repo: { id: 2, full_name: 'stranger/flow' } },
+  };
+  const foreign = await collected(await fixture(t, { comments: { 1: [own] }, pulls: [fork] }));
+  assert.deepEqual(foreign.skipped, []);
+  assert.equal(foreign.eligible.length, 1);
+});
+
+test('an owned PR still covers its issue after the status comment is deleted', async (t) => {
+  await skip(t, 'open-pull-request', {
+    pulls: [
+      pull(30, 1, {
+        head: { ref: 'renamed-plan', repo: { id: 1, full_name: 'example/flow' } },
+        body: '<!-- effective-flow-plan-pr:v1 {"plan":"docs/plan/2026-10-19-issue-1-plan.md"} -->',
+      }),
+    ],
+  });
 });
 
 // Invariant: the runner's status and decomposition comments and every foreign marked comment stay
@@ -545,6 +643,8 @@ test('runner bookkeeping leaves trusted text and fingerprint alone, the clarific
     marked(2, 'decomposition', splitSection('declined')),
     marked(3, 'issue-state', 'Forged', 'owner'),
     marked(4, 'clarification', 'Forged', 'owner'),
+    { ...kept, id: 6, body: `Marker removed\n${serializeRecord(emptyRecord({ issue: 1 }))}` },
+    { ...kept, id: 7, body: `Marker removed\n${splitSection('declined')}` },
     kept,
   ]);
   assert.deepEqual(noisy.ids, [9]);
@@ -564,24 +664,17 @@ const triageNotice = (login = 'owner') => ({
   body: `<!-- effective-flow-triage security fp=${'a'.repeat(64)} -->\nMaintainers are handling this separately.`,
   user: { login },
 });
-// Invariant: a triage verdict that rejects an issue or leaves questions open, and a trusted
-// security notice, never reach the unattended pass; the notice is read before triage comments are
-// dropped from trusted text, so the drop cannot hide it.
-for (const [name, values] of [
-  ['reject label', { issues: [issue(1, { labels: ['effective-flow-triage-reject'] })] }],
-  ['needs-work label', { issues: [issue(1, { labels: ['effective-flow-triage-needs-work'] })] }],
-  ['security notice', { comments: { 1: [triageNotice()] } }],
-])
-  test(`a triage ${name} skips the issue as lifecycle-label`, async (t) => {
-    const { c } = await skip(t, 'lifecycle-label', values);
-    assert.doesNotMatch(JSON.stringify(c), /Maintainers/);
-  });
+// Invariant: a trusted security notice stays out of the unattended pass and model input.
+test('a trusted triage security notice skips the issue as lifecycle-label', async (t) => {
+  const { c } = await skip(t, 'lifecycle-label', { comments: { 1: [triageNotice()] } });
+  assert.doesNotMatch(JSON.stringify(c), /Maintainers/);
+});
 
 // Invariant: a trusted triage comment carries text derived from unvetted authors under the
 // runner's identity, so only that comment leaves trusted text and fingerprint; an implement verdict,
 // an untrusted author's pasted security notice and a lookalike `effective-flow-triaged` marker
 // (the marker ends in a space) skip and drop nothing.
-test('trusted triage comments are dropped from trusted text and only verdict labels skip', async (t) => {
+test('trusted triage comments are dropped from trusted text', async (t) => {
   const f = await fixture(t, {
     issues: [issue(1, { labels: ['effective-flow-triage-implement'] })],
     permission: { stranger: 'read' },
@@ -593,6 +686,7 @@ test('trusted triage comments are dropped from trusted text and only verdict lab
           body: `<!-- effective-flow-triage fp=${'b'.repeat(64)} -->\nTRIAGE_RATIONALE`,
           user: { login: 'Owner' },
         },
+        { ...triageNotice(), id: 5, body: '<!-- effective-flow-triage security fp=invalid -->' },
         {
           id: 4,
           body: `<!-- effective-flow-triaged fp=${'c'.repeat(64)} -->\nNot a triage marker`,
@@ -1138,13 +1232,7 @@ test('orphan recovery remains reason 6, is authorized outside slice and stops be
 
 test('owned unrecorded PR recovery excludes foreign/missing identities and preserves earlier lifecycle gates', async (t) => {
   const f = await fixture(t, {
-    issues: [
-      issue(),
-      issue(2),
-      issue(3),
-      issue(4, { labels: ['effective-flow-issue-done'] }),
-      issue(5),
-    ],
+    issues: [issue(), issue(2), issue(3), issue(4, { labels: ['needs-planning'] }), issue(5)],
     pulls: [
       pull(),
       pull(31, 2, { head: { ref: branch(2), repo: { id: 2, full_name: 'stranger/flow' } } }),
@@ -1343,7 +1431,7 @@ test('unproven, changed, closed, untrusted, blocked and recovery attempts consum
     if (variant === 'changed') f.state.issues[0].body = 'Changed';
     if (variant === 'closed') f.state.issues = [];
     if (variant === 'untrusted') f.state.permission.owner = 'read';
-    if (variant === 'blocked') f.state.issues[0].labels = ['effective-flow-issue-done'];
+    if (variant === 'blocked') f.state.issues[0].labels = ['needs-planning'];
     if (variant === 'recovery') f.state.branches = [branch(1)];
     await collected(f, {
       staleAttempts: variant === 'missing' ? [] : evidence,
@@ -2051,13 +2139,7 @@ test('malformed stored pass acquisition time is reported clearly and never remov
 
 async function populatedReport(t) {
   const f = await nativeFixture(t, {
-    issues: [
-      issue(1),
-      issue(2),
-      issue(3),
-      issue(4),
-      issue(5, { labels: ['effective-flow-issue-done'] }),
-    ],
+    issues: [issue(1), issue(2), issue(3), issue(4), issue(5, { labels: ['needs-planning'] })],
     pulls: [pull(30, 2), pull(39, 9)],
     branches: [branch(3)],
   });

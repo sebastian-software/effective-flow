@@ -35,7 +35,10 @@ import {
   issueFingerprint,
   privateChannelFrom,
 } from '../src/scripts/triage-core.mjs';
-import { bodyHash } from '../src/scripts/remote-tracker-core.mjs';
+import {
+  bodyHash,
+  executeOperation as executeTrackerOperation,
+} from '../src/scripts/remote-tracker-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 
 const runner = createProcessRunner();
@@ -45,6 +48,8 @@ const LATER = () => new Date(NOW().getTime() + 11 * 60 * 1000);
 const RANDOM = () => Buffer.from('a1b2c3d4', 'hex');
 const FORGE = { kind: 'forge' };
 const RUNNER = 'owner';
+const READY = 'ready';
+const NEEDS_PLANNING = 'needs-planning';
 // Text long enough that a 40-character copy of it is a verbatim quote.
 const LONG_BODY =
   'SECRET body: the forge reader drops the last page whenever the listing has exactly one hundred entries.';
@@ -179,9 +184,10 @@ function forge({
         return ok({ result: { name: input.payload.name, created: true } });
       case 'issue-comment': {
         const list = state.comments.get(number) ?? [];
-        list.push({ id: state.next++, body: input.payload.body, author: { login: viewer } });
+        const id = state.next++;
+        list.push({ id, body: input.payload.body, author: { login: viewer } });
         state.comments.set(number, list);
-        return ok({ result: { id: state.next } });
+        return ok({ result: { id } });
       }
       case 'issue-comment-update': {
         const comment = (state.comments.get(number) ?? []).find(({ id }) => id === input.commentId);
@@ -197,6 +203,12 @@ function forge({
         const entry = state.issues.get(number);
         entry.labels = entry.labels.filter((label) => label !== input.payload.label);
         return ok({ result: { number } });
+      }
+      case 'issue-close-not-planned': {
+        const entry = state.issues.get(number);
+        entry.state = 'closed';
+        entry.stateReason = 'not_planned';
+        return ok({ result: structuredClone(entry) });
       }
       default:
         return error('UNEXPECTED_OPERATION');
@@ -302,8 +314,14 @@ function select(writeSet, filter = () => true) {
 }
 
 // The full pipeline up to an apply: inventory, validation, write set, apply of `filter`.
-async function triageRun(root, fake, { selection, assess, drafts, filter = () => true, now }) {
-  const { permission, inventory: data } = await inventory(root, fake, selection);
+async function triageRun(
+  root,
+  fake,
+  { selection, assess, drafts, filter = () => true, now, readinessLabels },
+) {
+  const { permission, inventory: data } = await inventory(root, fake, selection, {
+    readinessLabels,
+  });
   const checked = await validated(
     root,
     data,
@@ -335,11 +353,11 @@ const managedComments = (fake, number) =>
     ({ body, author }) => body.startsWith('<!-- effective-flow-triage ') && author.login === RUNNER,
   );
 const triageLabels = (fake, number) =>
-  fake.state.issues.get(number).labels.filter((label) => Object.values(LABELS).includes(label));
+  fake.state.issues.get(number).labels.filter((label) => [READY, NEEDS_PLANNING].includes(label));
 
 // --- Vocabulary and dispatch ---------------------------------------------------------------
 
-test('the operation set and both write vocabularies hold no close, delete or reassignment', () => {
+test('the write vocabularies allow only the confirmed rejection close', () => {
   assert.deepEqual(TRIAGE_OPERATIONS, [
     'permission-prove',
     'inventory-build',
@@ -357,11 +375,13 @@ test('the operation set and both write vocabularies hold no close, delete or rea
     'issue-comment-update',
     'issue-label-add',
     'issue-label-remove',
+    'issue-close-not-planned',
   ]);
   assert.deepEqual(ENTRY_ACTIONS, [
     'issue-comment-upsert',
-    'issue-label-swap',
+    'issue-label-add',
     'issue-label-remove',
+    'issue-close-not-planned',
   ]);
   assert.equal(DEFAULT_MAX, 10);
   assert.equal(HARD_MAX, 25);
@@ -618,11 +638,11 @@ test('orchestrator-facing outputs carry no issue body or comment text; untrusted
 test('--untriaged picks new issues, then repair cases, then re-entries, oldest first, and cuts off the rest', async (t) => {
   const root = repository(t);
   const issues = [
-    issue(1, { labels: [LABELS.implement] }),
+    issue(1, { labels: [READY] }),
     issue(2),
     issue(3),
-    issue(4, { labels: [LABELS['needs-work']] }),
-    issue(5, { labels: [LABELS['needs-work']] }),
+    issue(4, { labels: [NEEDS_PLANNING] }),
+    issue(5, { labels: [NEEDS_PLANNING] }),
     issue(6),
     issue(7),
     issue(8),
@@ -671,12 +691,12 @@ test('--untriaged picks new issues, then repair cases, then re-entries, oldest f
   assert.equal(defaults.inventory.selection.max, DEFAULT_MAX);
 });
 
-test('--untriaged treats an issue with two triage labels, left by a partial swap, as a repair case', async (t) => {
+test('--untriaged filters on readiness and ignores legacy machine verdict labels', async (t) => {
   const root = repository(t);
   const issues = [
     issue(1, { labels: [LABELS.reject, LABELS.implement] }),
     issue(2, { labels: [LABELS.implement, LABELS['needs-work']] }),
-    issue(3, { labels: [LABELS.implement] }),
+    issue(3, { labels: ['Can Plan'] }),
   ];
   const comments = {
     2: [
@@ -688,13 +708,23 @@ test('--untriaged treats an issue with two triage labels, left by a partial swap
     ],
   };
   const fake = forge({ issues, comments });
-  const { inventory: data } = await inventory(root, fake, { untriaged: true });
+  const { inventory: data } = await inventory(
+    root,
+    fake,
+    { untriaged: true },
+    {
+      readinessLabels: { ready: 'can plan', needsPlanning: 'clarify' },
+    },
+  );
   assert.deepEqual(
     data.items.map(({ id, group }) => [id, group]),
-    [
-      ['#1', 'repair'],
-      ['#2', 'repair'],
-    ],
+    [['#1', 'new']],
+  );
+  assert.equal(
+    fake.calls.some(
+      ({ operation, input }) => operation === 'issue-comments-read' && input.number === 3,
+    ),
+    false,
   );
 });
 
@@ -708,7 +738,7 @@ test('--untriaged never re-enters an issue because of the run’s own writes', a
       data.items.map(({ id }) => ({ item: id, body: 'Please add the forge version.' })),
   });
   assert.equal(first.applied.issues[0].outcome, 'applied');
-  assert.deepEqual(triageLabels(fake, 11), [LABELS['needs-work']]);
+  assert.deepEqual(triageLabels(fake, 11), [NEEDS_PLANNING]);
   const second = await inventory(root, fake, { untriaged: true });
   assert.deepEqual(second.inventory.items, []);
   // New activity changes the fingerprint, so the needs-work issue re-enters.
@@ -1247,7 +1277,7 @@ test('write-set-apply re-derives every entry and refuses one with a recomputed h
         set.entries.push({
           ...set.entries[0],
           id: 'label:#1',
-          action: 'issue-label-swap',
+          action: 'issue-label-add',
           payload: { label: LABELS.reject },
         });
         delete set.entries.at(-1).kind;
@@ -1333,7 +1363,7 @@ test('no tracker write happens without a confirmation', async (t) => {
   assert.equal(fake.mutations().length, 0);
 });
 
-test('comment and label are both written without a self-induced stale, and a re-run converges to one of each', async (t) => {
+test('successive open verdicts update one reason and retire the owned needs-planning label', async (t) => {
   const root = repository(t);
   const fake = forge({ issues: [issue(1)] });
   const first = await triageRun(root, fake, {
@@ -1342,7 +1372,7 @@ test('comment and label are both written without a self-induced stale, and a re-
     drafts: () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }],
   });
   assert.equal(first.applied.issues[0].outcome, 'applied');
-  assert.deepEqual(first.applied.labelsEnsured, [LABELS['needs-work']]);
+  assert.deepEqual(first.applied.labelsEnsured, [NEEDS_PLANNING]);
   const second = await triageRun(root, fake, {
     selection: { references: ['#1'] },
     assess: (item) => assessment(item),
@@ -1352,7 +1382,7 @@ test('comment and label are both written without a self-induced stale, and a re-
   assert.equal(second.applied.issues[0].outcome, 'applied');
   assert.equal(managedComments(fake, 1).length, 1);
   assert.match(managedComments(fake, 1)[0].body, /Accepted; the next step is a plan\./);
-  assert.deepEqual(triageLabels(fake, 1), [LABELS.implement]);
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
   assert.equal(
     fake.mutations().filter(({ operation }) => operation === 'issue-comment-update').length,
     1,
@@ -1429,7 +1459,10 @@ test('a second trusted maintainer’s managed comment is recognized, left untouc
     assess: (item) => assessment(item),
     drafts: () => [{ item: '#1', body: 'Accepted; the next step is a plan.' }],
   });
-  assert.deepEqual(result.inventory.items[0].triage.others, [{ commentId: 5, kind: 'verdict' }]);
+  assert.deepEqual(
+    result.inventory.items[0].triage.others.map(({ commentId, kind }) => ({ commentId, kind })),
+    [{ commentId: 5, kind: 'verdict' }],
+  );
   assert.equal(result.inventory.items[0].triage.own, null);
   assert.deepEqual(result.applied.issues[0].superseded, [5]);
   assert.equal(fake.state.comments.get(1).find(({ id }) => id === 5).body, otherBody);
@@ -1437,7 +1470,7 @@ test('a second trusted maintainer’s managed comment is recognized, left untouc
   // Recognition still finds both on the next run.
   const again = await inventory(root, fake, { references: ['#1'] });
   assert.equal(again.inventory.items[0].triage.own.kind, 'verdict');
-  assert.deepEqual(again.inventory.items[0].triage.others, [{ commentId: 5, kind: 'verdict' }]);
+  assert.deepEqual(again.inventory.items[0].triage.others, result.inventory.items[0].triage.others);
 });
 
 test('a failure between comment and label is partial, and a re-run converges', async (t) => {
@@ -1467,25 +1500,379 @@ test('a failure between comment and label is partial, and a re-run converges', a
   });
   assert.equal(second.applied.issues[0].outcome, 'applied');
   assert.equal(managedComments(fake, 1).length, 1);
-  assert.deepEqual(triageLabels(fake, 1), [LABELS['needs-work']]);
+  assert.deepEqual(triageLabels(fake, 1), [NEEDS_PLANNING]);
 });
 
-test('a label swap adds the new label before it removes the old one', async (t) => {
+test('a configured ready label leaves existing shared and legacy labels in place', async (t) => {
   const root = repository(t);
   const fake = forge({
-    issues: [issue(1, { labels: [LABELS.reject] })],
+    issues: [issue(1, { labels: [LABELS.reject, 'Clarify'] })],
     fail: { 'issue-label-remove': 'COMMAND_FAILED' },
   });
   const result = await triageRun(root, fake, {
     selection: { references: ['#1'] },
     assess: (item) => assessment(item),
-    filter: (entry) => entry.action === 'issue-label-swap',
+    filter: (entry) => entry.action === 'issue-label-add',
+    readinessLabels: { ready: 'Can plan', needsPlanning: 'Clarify' },
   });
-  assert.equal(result.applied.issues[0].outcome, 'failed');
+  assert.equal(result.applied.issues[0].outcome, 'applied');
   const writes = fake.mutations().map(({ operation }) => operation);
-  assert.deepEqual(writes, ['label-create', 'issue-label-add', 'issue-label-remove']);
-  // A failure in between leaves both labels, never an issue without a verdict label.
-  assert.deepEqual(triageLabels(fake, 1), [LABELS.reject, LABELS.implement]);
+  assert.deepEqual(writes, ['label-create', 'issue-label-add']);
+  assert.deepEqual(fake.state.issues.get(1).labels, [LABELS.reject, 'Clarify', 'Can plan']);
+});
+
+test('accepting an issue removes only triage-owned needs-planning labels', async (t) => {
+  const readinessLabels = { ready: 'Can plan', needsPlanning: 'Clarify' };
+  for (const preexisting of [false, true]) {
+    const root = repository(t);
+    const fake = forge({ issues: [issue(1, { labels: preexisting ? ['Clarify'] : [] })] });
+    const selection = { references: ['#1'] };
+    const first = await triageRun(root, fake, {
+      selection,
+      readinessLabels,
+      assess: needsWork,
+      drafts: () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }],
+    });
+    assert.equal(first.applied.issues[0].outcome, 'applied');
+    const second = await triageRun(root, fake, {
+      selection,
+      readinessLabels,
+      assess: assessment,
+      now: LATER,
+    });
+    assert.equal(second.applied.issues[0].outcome, 'applied');
+    assert.deepEqual(
+      fake.state.issues.get(1).labels,
+      preexisting ? ['Clarify', 'Can plan'] : ['Can plan'],
+    );
+    assert.equal(
+      fake.mutations().filter(({ operation }) => operation === 'issue-label-remove').length,
+      preexisting ? 0 : 1,
+    );
+  }
+});
+
+test('a refused readiness removal keeps ownership and the next acceptance can retry', async (t) => {
+  const root = repository(t);
+  let refuseRemoval = true;
+  const fake = forge({
+    issues: [issue(1)],
+    fail: { 'issue-label-remove': () => (refuseRemoval ? 'STALE_WRITE' : null) },
+  });
+  const selection = { references: ['#1'] };
+  const draft = () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }];
+  await triageRun(root, fake, { selection, assess: needsWork, drafts: draft });
+  const refused = await triageRun(root, fake, { selection, assess: assessment });
+  assert.equal(refused.applied.issues[0].failed.code, 'STALE_WRITE');
+  assert.deepEqual(triageLabels(fake, 1), [NEEDS_PLANNING, READY]);
+
+  refuseRemoval = false;
+  const retry = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+  assert.equal(retry.applied.issues[0].outcome, 'applied');
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
+});
+
+test('a GitHub permission refusal allows an immediate retry of an owned label removal', async (t) => {
+  const root = repository(t);
+  let refuseRemoval = true;
+  const fake = forge({
+    issues: [issue(1)],
+    fail: { 'issue-label-remove': () => (refuseRemoval ? 'COMMAND_FAILED' : null) },
+  });
+  const tracker = async (operation, input, options) => {
+    const result = await fake.tracker(operation, input, options);
+    if (operation === 'issue-label-remove' && refuseRemoval) {
+      return executeTrackerOperation(operation, input, {
+        ...options,
+        skipProbe: true,
+        runner: async (plan) => {
+          assert.equal(plan.executable, 'gh');
+          assert.equal(plan.args.at(-1), 'repos/example/flow/issues/1/labels/needs-planning');
+          return { status: 1, stderr: 'gh: Forbidden (HTTP 403)\n', stdout: '' };
+        },
+      });
+    }
+    return result;
+  };
+  const bound = { ...fake, tracker };
+  const selection = { references: ['#1'] };
+  const drafts = () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }];
+  await triageRun(root, bound, { selection, assess: needsWork, drafts });
+  const rejected = await triageRun(root, bound, { selection, assess: assessment });
+  assert.equal(rejected.applied.issues[0].failed.code, 'COMMAND_FAILED');
+  assert.deepEqual(triageLabels(fake, 1), [NEEDS_PLANNING, READY]);
+
+  refuseRemoval = false;
+  const retry = await triageRun(root, bound, { selection, assess: assessment });
+  assert.equal(retry.applied.issues[0].outcome, 'applied');
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
+});
+
+test('an acknowledged readiness addition retains ownership when readback fails', async (t) => {
+  const root = repository(t);
+  let refuseReadback = true;
+  const fake = forge({
+    issues: [issue(1)],
+    fail: {
+      'issue-read': () =>
+        refuseReadback && fake.state.issues.get(1).labels.includes(NEEDS_PLANNING)
+          ? 'COMMAND_FAILED'
+          : null,
+    },
+  });
+  const selection = { references: ['#1'] };
+  const first = await triageRun(root, fake, {
+    selection,
+    assess: needsWork,
+    drafts: () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }],
+  });
+  assert.equal(first.applied.issues[0].failed.code, 'COMMAND_FAILED');
+  refuseReadback = false;
+  const accepted = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+  assert.equal(accepted.applied.issues[0].outcome, 'applied');
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
+});
+
+test('readiness recovery keeps ambiguous additions and reattached labels out of automatic removal', async (t) => {
+  const draft = () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }];
+  const selection = { references: ['#1'] };
+  for (const operation of ['issue-label-add', 'issue-label-remove']) {
+    await t.test(operation, async (t) => {
+      const root = repository(t);
+      let loseResponse = true;
+      const fake = forge({
+        issues: [issue(1)],
+        fail: {
+          [operation]: (input) => {
+            if (
+              !loseResponse ||
+              (operation === 'issue-label-add' && !input.payload.labels.includes(NEEDS_PLANNING))
+            )
+              return null;
+            const labels = fake.state.issues.get(1).labels;
+            if (operation === 'issue-label-add') labels.push(NEEDS_PLANNING);
+            else labels.splice(labels.indexOf(NEEDS_PLANNING), 1);
+            return 'COMMAND_FAILED';
+          },
+        },
+      });
+      const first = await triageRun(root, fake, { selection, assess: needsWork, drafts: draft });
+      if (operation === 'issue-label-add') {
+        assert.equal(first.applied.issues[0].failed.code, 'COMMAND_FAILED');
+      } else {
+        const removal = await triageRun(root, fake, { selection, assess: assessment });
+        assert.equal(removal.applied.issues[0].failed.code, 'COMMAND_FAILED');
+        // A person reattaches the label after the forge accepted the removal.
+        fake.state.issues.get(1).labels.push(NEEDS_PLANNING);
+      }
+      loseResponse = false;
+      const attempted = fake
+        .mutations()
+        .filter(({ operation }) => operation === 'issue-label-remove').length;
+      const retry = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+      assert.equal(retry.applied.issues[0].failed.code, 'TRIAGE_READINESS_RECOVERY');
+      assert.ok(triageLabels(fake, 1).includes(NEEDS_PLANNING));
+      assert.equal(
+        fake.mutations().filter(({ operation }) => operation === 'issue-label-remove').length,
+        attempted,
+      );
+
+      fake.state.issues.get(1).labels = fake.state.issues
+        .get(1)
+        .labels.filter((label) => label !== NEEDS_PLANNING);
+      const settled = await triageRun(root, fake, { selection, assess: assessment, now: LATER });
+      assert.equal(settled.applied.issues[0].outcome, 'applied');
+      assert.deepEqual(triageLabels(fake, 1), [READY]);
+      assert.equal(
+        fake.mutations().filter(({ operation }) => operation === 'issue-label-remove').length,
+        attempted,
+      );
+    });
+  }
+});
+
+async function prepareRejection(root, fake) {
+  const { permission, inventory: data } = await inventory(root, fake, { references: ['#1'] });
+  const checked = await validated(root, data, [
+    assessment('#1', {
+      verdict: 'reject',
+      grounds: ['overlap-blocking'],
+      overlap: {
+        rating: 'duplicate',
+        target: { issue: 2 },
+        blocking: true,
+        rationale: 'Same as the closed #2.',
+      },
+    }),
+  ]);
+  const writeSet = await ok('write-set-build', {
+    inventoryFile: data.inputFile,
+    validatedFile: checked.inputFile,
+    permission,
+    drafts: [{ item: '#1', body: 'This duplicates the work covered by #2.' }],
+  });
+  return {
+    writeSet,
+    apply: (selected = select(writeSet), now = NOW) =>
+      ok(
+        'write-set-apply',
+        {
+          cwd: root,
+          target: FORGE,
+          permission,
+          inventoryFile: data.inputFile,
+          writeSetFile: writeSet.inputFile,
+          selected,
+        },
+        { tracker: fake.tracker, now },
+      ),
+  };
+}
+
+const rejectionIssues = () => [
+  issue(1, { labels: ['bug', NEEDS_PLANNING] }),
+  issue(2, { state: 'closed', updatedAt: '2026-11-10T00:00:00Z' }),
+];
+
+test('an explicitly selected Forgejo issue keeps its revision for a rejection', async (t) => {
+  const root = repository(t);
+  const fake = forge({ issues: rejectionIssues(), capabilities: { issueStateWait: true } });
+  const tracker = async (operation, input, options) => {
+    const response = await fake.tracker(operation, input, options);
+    if (operation === 'repository-resolve') response.data.provider = 'forgejo';
+    if (operation === 'issue-read' && !input.requireRevision) delete response.data.result.updatedAt;
+    return response;
+  };
+  const { apply } = await prepareRejection(root, { ...fake, tracker });
+  assert.equal((await apply()).issues[0].outcome, 'applied');
+  assert.equal(fake.state.issues.get(1).state, 'closed');
+});
+
+test('a confirmed rejection writes one reason before closing, and retries preserve a reopen', async (t) => {
+  const root = repository(t);
+  const fake = forge({ issues: rejectionIssues() });
+  const { apply, writeSet } = await prepareRejection(root, fake);
+  assert.equal(writeSet.previews[0].close, 'not-planned');
+  assert.equal(writeSet.previews[0].label, null);
+  for (const id of ['comment:#1', 'close:#1']) {
+    const result = await apply(select(writeSet, (entry) => entry.id === id));
+    assert.equal(result.issues[0].outcome, 'skipped');
+    assert.equal(fake.mutations().length, 0);
+  }
+  const applyStart = fake.calls.length;
+  const first = await apply();
+  assert.equal(first.issues[0].outcome, 'applied');
+  assert.deepEqual(
+    fake.mutations().map(({ operation }) => operation),
+    ['issue-comment', 'issue-close-not-planned'],
+  );
+  assert.deepEqual(
+    fake.calls
+      .slice(applyStart)
+      .filter(({ operation }) => operation === 'issue-read')
+      .map(({ input }) => [input.number, input.requireRevision]),
+    [
+      [1, true],
+      [1, true],
+      [1, true],
+    ],
+  );
+  assert.equal(fake.state.issues.get(1).stateReason, 'not_planned');
+  assert.deepEqual(fake.state.issues.get(1).labels, ['bug', NEEDS_PLANNING]);
+  assert.equal(managedComments(fake, 1).length, 1);
+  assert.match(managedComments(fake, 1)[0].body, /This duplicates the work covered by #2\./);
+  assert.equal((await apply()).issues[0].outcome, 'applied');
+
+  // Even a reopen inside the provider timestamp's resolution and a deleted reason cannot replay.
+  fake.state.issues.get(1).state = 'open';
+  fake.state.comments.delete(1);
+  assert.equal((await apply()).issues[0].failed.code, 'TRIAGE_CLOSE_RECOVERY');
+  assert.equal(fake.state.issues.get(1).state, 'open');
+  assert.equal(fake.mutations().length, 2);
+});
+
+test('a rejection accepts only the issue revision attributable to the reason edit', async (t) => {
+  const createdAt = '2026-11-23T09:00:00.000Z';
+  const editTime = '2026-11-23T12:00:00.000Z';
+  for (const [label, updatedAt, issueRevision, expected] of [
+    ['matching revision', editTime, editTime, 'applied'],
+    ['unrelated revision', editTime, '2026-11-23T12:01:00.000Z', 'partial'],
+    ['missing edit timestamp', undefined, createdAt, 'partial'],
+  ]) {
+    await t.test(label, async (t) => {
+      const root = repository(t);
+      const fake = forge({ issues: rejectionIssues() });
+      const selection = { references: ['#1'] };
+      await triageRun(root, fake, {
+        selection,
+        assess: needsWork,
+        drafts: () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }],
+      });
+      const [existing] = managedComments(fake, 1);
+      const tracker = async (operation, input, options) => {
+        const result = await fake.tracker(operation, input, options);
+        if (operation === 'issue-comment-update' && result.ok) {
+          fake.state.issues.get(1).updatedAt = issueRevision;
+          return { ...result, data: { result: { ...result.data.result, createdAt, updatedAt } } };
+        }
+        return result;
+      };
+      const { apply } = await prepareRejection(root, { ...fake, tracker });
+      const {
+        issues: [outcome],
+      } = await apply();
+      assert.equal(outcome.outcome, expected);
+      assert.equal(fake.state.issues.get(1).state, expected === 'applied' ? 'closed' : 'open');
+      assert.deepEqual(
+        managedComments(fake, 1).map(({ id }) => id),
+        [existing.id],
+      );
+      if (expected === 'partial') assert.equal(outcome.failed.code, 'TRIAGE_CLOSE_RECOVERY');
+    });
+  }
+});
+
+test('an uncertain close with an open issue requires recovery after the unsettled window', async (t) => {
+  const root = repository(t);
+  const fake = forge({
+    issues: rejectionIssues(),
+    fail: { 'issue-close-not-planned': 'COMMAND_FAILED' },
+  });
+  const { apply, writeSet } = await prepareRejection(root, fake);
+  assert.equal((await apply()).issues[0].outcome, 'partial');
+  assert.equal((await apply()).issues[0].failed.code, 'TRIAGE_WRITE_UNSETTLED');
+  assert.equal(
+    (await apply(select(writeSet), LATER)).issues[0].failed.code,
+    'TRIAGE_CLOSE_RECOVERY',
+  );
+  assert.equal(fake.mutations().length, 2);
+  assert.equal(managedComments(fake, 1).length, 1);
+});
+
+test('the fresh reason must survive the provider reread with the same author and text', async (t) => {
+  for (const change of ['deleted', 'foreign', 'edited']) {
+    const root = repository(t);
+    const fake = forge({
+      issues: rejectionIssues(),
+      fail: {
+        'issue-comments-read': () => {
+          const reason = fake.state.comments.get(1)?.[0];
+          if (!reason) return null;
+          if (change === 'deleted') fake.state.comments.delete(1);
+          if (change === 'foreign') reason.author.login = 'maintainer';
+          if (change === 'edited') reason.body += 'Edited.';
+          return null;
+        },
+      },
+    });
+    const { apply } = await prepareRejection(root, fake);
+    assert.equal((await apply()).issues[0].failed.code, 'TRIAGE_CLOSE_RECOVERY', change);
+    assert.deepEqual(
+      fake.mutations().map(({ operation }) => operation),
+      ['issue-comment'],
+      change,
+    );
+  }
 });
 
 // --- Scan progress, decision recency and pending write intent -------------------------------
@@ -1500,7 +1887,7 @@ function settledIssues(count) {
   const issues = [];
   const comments = {};
   for (let number = 1; number <= count; number += 1) {
-    const entry = issue(number, { labels: [LABELS['needs-work']] });
+    const entry = issue(number, { labels: [NEEDS_PLANNING] });
     issues.push(entry);
     comments[number] = [
       comment(
@@ -1674,30 +2061,15 @@ const implementDrafts = (id) => () => [{ item: id, body: 'Accepted; the next ste
 test('a failed label add after the comment stays a repair case until a retry succeeds', async (t) => {
   const cases = [
     ['an unlabelled implement', [], (item) => assessment(item)],
-    [
-      'an unlabelled reject',
-      [],
-      (item) =>
-        assessment(item, {
-          verdict: 'reject',
-          grounds: ['overlap-blocking'],
-          overlap: {
-            rating: 'duplicate',
-            target: { issue: 2 },
-            blocking: true,
-            rationale: 'Same as the closed #2.',
-          },
-        }),
-    ],
-    ['a needs-work label', [LABELS['needs-work']], (item) => assessment(item)],
-    ['a reject label', [LABELS.reject], (item) => assessment(item)],
+    ['a needs-work label', [NEEDS_PLANNING], (item) => assessment(item)],
+    ['a legacy reject label', [LABELS.reject], (item) => assessment(item)],
   ];
   for (const [name, labels, assess] of cases) {
     const root = repository(t);
     let failLabel = true;
     const entry = issue(1, { labels });
     const comments =
-      labels[0] === LABELS['needs-work']
+      labels[0] === NEEDS_PLANNING
         ? {
             1: [
               comment(10, RUNNER, markerLine(issueFingerprint(entry, [], RUNNER), 'needs-work', 1)),
@@ -2260,7 +2632,7 @@ test('a refused-before-write failure clears the stamp of an earlier unsettled at
   assert.equal(existsSync(intentFile), false);
 });
 
-test('a fully applied label swap leaves no intent', async (t) => {
+test('a fully applied readiness addition leaves no intent', async (t) => {
   const root = repository(t);
   const fake = forge({ issues: [issue(1, { labels: [LABELS.reject] })] });
   const result = await triageRun(root, fake, {
@@ -2274,7 +2646,7 @@ test('a fully applied label swap leaves no intent', async (t) => {
       .mutations()
       .filter(({ input }) => input.number === 1)
       .map(({ operation }) => operation),
-    ['issue-comment', 'issue-label-add', 'issue-label-remove'],
+    ['issue-comment', 'issue-label-add'],
   );
   assert.equal(existsSync(stateFile(root, 'pending', 'issue-1.json')), false);
   assert.deepEqual(await untriagedGroups(root, fake), []);

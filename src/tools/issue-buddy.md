@@ -227,20 +227,17 @@ this runner, as Forgejo does for a non-admin; it is never trusted, and its remed
 repository admin. A comment whose author's permission is refused is dropped like an untrusted one
 and counted in its eligible entry's `unreadableCommentCount`; the report sums these as
 `counts["unreadable-comments"]`.
-Goal epics and obsolete marks (`effective-flow-goal-epic`, `effective-flow-goal-obsolete`) skip as
-`lifecycle-label`, as does the `needsPlanning` role label, whose questions wait for
-`{{SKILL:plan-issue}}`. An issue with a backlog-audit split-marker comment or an active or malformed
-split record, in the decomposition comment or a legacy planning comment, skips as
-`plan-issue-comment`. Trusted text and fingerprint keep the runner's own clarification comment and
-leave out its decomposition and issue-state comments. A comment of one of these three kinds by
-anyone else is left out too: report each from the eligible entry's `foreignRecords` (`kind`, `id`,
-`author`).
-Triage verdicts `effective-flow-triage-reject` and `effective-flow-triage-needs-work` and a trusted
-`<!-- effective-flow-triage security ` notice also skip as `lifecycle-label`; the helper drops every
-other trusted comment starting with `<!-- effective-flow-triage ` (with the space) from trusted text.
-`issue-in-progress` is a local planning claim, not the `inProgress` role label,
-which skips as `lifecycle-label`. The helper resolves both roles itself and stops with
-`CONFIGURATION_INVALID` when `tracker.labels` is unusable.
+The mapped `needsPlanning` role skips as `lifecycle-label`; its questions wait for
+`{{SKILL:plan-issue}}`. The helper resolves the role mapping and stops with
+`CONFIGURATION_INVALID` when `tracker.labels` is unusable. A goal epic with a parsed managed
+section and a trusted triage security notice also skip as `lifecycle-label`. A runner-owned rejection
+or obsolete reason uses that same skip.
+An issue with a current backlog-audit split marker or an active or malformed split record in the
+own decomposition comment or a trusted legacy planning comment skips as `plan-issue-comment`.
+A valid runner status can confirm a linked delivery only with a matching open repository PR.
+The runner's clarification stays in trusted text and the fingerprint. Decomposition, status,
+triage and obsolete records stay out. Report foreign runner records from the eligible entry's
+`foreignRecords` (`kind`, `id`, `author`). `issue-in-progress` is a local planning claim.
 Leftovers create no verdict, retry or recovery authority. Changed collection metadata cannot be
 replayed. Never fabricate a candidate, fingerprint or recovery record.
 

@@ -183,7 +183,7 @@ export function readStatusComment(comments, login, reference) {
 // Plans
 
 // One plan's mirrored entry from its facts and its recorded entry, or null when the plan was never
-// published: a local draft produces no write. `recorded.started` is already false after a reset.
+// published: a local draft produces no write.
 function mirroredPlan(facts, recorded, { event, baseBranch }) {
   // Another branch's plan is never judged here: its recorded entry is the best knowledge there is.
   if (facts.elsewhere) {
@@ -653,15 +653,6 @@ export function projectIssueState(facts) {
     reports.push({ code: 'record-invalid', id: status.comment.id });
   }
   const record = status.record ?? emptyRecord(facts.reference, facts.language);
-  // An owned `inProgress` label that is gone was taken off by a person, and only a new `started` event
-  // sets it again. That takes a confirmed claim under the current name: after a changed role mapping
-  // the mirror itself takes the old label off, and that run may have ended before it could say so.
-  const claimed = confirmedClaim(record, 'inProgress');
-  const reset =
-    !facts.issue.closed &&
-    claimed !== undefined &&
-    claimed.toLowerCase() === facts.roles.inProgress.toLowerCase() &&
-    carried(facts.issue.labels, claimed) === null;
   for (const role of record.pending) {
     const label = carried(facts.issue.labels, record.owned[role]);
     if (label !== null) reports.push({ code: 'label-ownership-unknown', role, label });
@@ -669,9 +660,7 @@ export function projectIssueState(facts) {
   const context = { event: facts.event, baseBranch: facts.baseBranch };
   const plans = [];
   for (const entry of facts.plans) {
-    let recorded = record.plans.find((plan) => plan.path === entry.path) ?? null;
-    if (reset && recorded?.state === 'open')
-      recorded = { ...recorded, started: false, branch: null };
+    const recorded = record.plans.find((plan) => plan.path === entry.path) ?? null;
     const plan = mirroredPlan(entry, recorded, context);
     if (entry.elsewhere && plan === null) {
       reports.push({ code: 'plan-targets-other-branch', path: entry.path, base: entry.base });

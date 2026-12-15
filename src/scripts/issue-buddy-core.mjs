@@ -28,14 +28,23 @@ import * as filesystem from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
+import { OBSOLETE_MARKER, parseManagedSection } from './backlog-audit-core.mjs';
+import { carriesLabel, resolveConfiguration, roleLabelNames } from './config-resolve-core.mjs';
+import { partitionRunnerRecords, runnerAuthored, runnerRecordKind } from './issue-intake-core.mjs';
+import { readStatusComment } from './issue-state-sync-core.mjs';
 import {
+  bodyHash,
   executeOperation as trackerOperation,
   parseDecompositionRecords,
 } from './remote-tracker-core.mjs';
-import { carriesLabel, resolveConfiguration, roleLabelNames } from './config-resolve-core.mjs';
-import { partitionRunnerRecords, runnerRecordKind } from './issue-intake-core.mjs';
+import {
+  DECOMPOSITION_SECTION_MARKER,
+  markdownLineInventory,
+  untrustedControlLines,
+} from './remote-tracker-decomposition-core.mjs';
 import { ledgerRepository } from './remote-tracker-ledger-core.mjs';
-import { isWritePermission } from './remote-tracker-shared-core.mjs';
+import { isWritePermission, RemoteTrackerError } from './remote-tracker-shared-core.mjs';
+import { managedMarker } from './triage-core.mjs';
 import {
   BASE_MOVE_REASONS,
   BASE_MOVE_VERDICTS,
@@ -81,7 +90,6 @@ export const SKIP_REASONS = Object.freeze([
   'already-published',
   'unchanged-would-publish',
   // Another run (Issue Buddy pass, autopilot run or `plan-issue`) holds the issue's planning claim.
-  // Distinct from the in-progress lifecycle label (`lifecycle-label`).
   'issue-in-progress',
   // The forge refused (HTTP 403) to state the issue author's permission to this runner, as Forgejo
   // and Gitea do for a non-admin reading another user. Never trusted, but told apart from a proven
@@ -121,22 +129,16 @@ const PASS_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const REPOSITORY = /^[a-z0-9.-]+\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
 const NAME = /^[a-z][a-z0-9-]{0,47}$/;
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const LIFECYCLE = ['effective-flow-issue-done', 'firmo-issue-done', 'firmo-needs-planning'];
-// The `tracker.labels` roles that skip an issue beside them: started implementation, and the
-// readiness label, whose open questions wait for `plan-issue`, so a pass never plans around them.
-const LIFECYCLE_ROLES = ['inProgress', 'needsPlanning'];
-// Backlog-audit artifacts carry text derived from authors this pass never vetted, so they are
-// excluded by consumer: a goal epic or an obsolete mark is reported under `lifecycle-label`, and a
-// split hand-off, which belongs to `plan-issue`, under `plan-issue-comment`.
-const GOAL_AUDIT_LABELS = ['effective-flow-goal-epic', 'effective-flow-goal-obsolete'];
+// Backlog-audit handoffs carry text derived from authors the pass has not vetted.
 const BACKLOG_AUDIT_SPLIT_MARKER = '<!-- effective-flow-backlog-audit-split ';
-// Triage artifacts are excluded the same way: a reject or needs-work verdict label, or a trusted
-// security notice, skips the issue under `lifecycle-label`; any other trusted triage comment carries
-// text derived from unvetted authors under the runner's identity, so only that comment is dropped
-// from trusted text. The security check therefore reads the comments before the drop.
-const TRIAGE_SKIP_LABELS = ['effective-flow-triage-reject', 'effective-flow-triage-needs-work'];
-const TRIAGE_MARKER = '<!-- effective-flow-triage ';
-const TRIAGE_SECURITY_MARKER = '<!-- effective-flow-triage security ';
+const BACKLOG_AUDIT_SPLIT_LINE =
+  /^<!-- effective-flow-backlog-audit-split date=\d{4}-\d{2}-\d{2} body=([a-f0-9]{64}) -->$/;
+const LEGACY_PLANNING_MARKERS = [
+  '<!-- effective-flow-plan-issues -->',
+  '<!-- firmo-plan-issues -->',
+];
+const ISSUE_PLAN_FILENAME =
+  /^\d{4}-\d{2}-\d{2}-issue-([1-9]\d*)-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.md$/;
 const reportKeys = [
   'schemaVersion',
   'passId',
@@ -1523,15 +1525,35 @@ function validOrdering(issue) {
     fail('FORGE_READ_FAILED', 'invalid issue identity or ordering metadata');
   }
 }
-// Whether the runner's own decomposition record makes the issue a split parent. An all-`declined`
-// record set is inactive; a malformed record still belongs to `plan-issue`, so it counts.
-function splitParent(record) {
+// A canonical active decomposition is bound to this forge, repository and parent issue.
+function splitParent(record, repository, issue) {
   if (record === null) return false;
   try {
     const parsed = parseDecompositionRecords(record.body);
-    return !parsed.found || parsed.active === true;
-  } catch {
+    if (!parsed.found) return true;
+    return (
+      parsed.active ||
+      parsed.context.target !== 'forge' ||
+      parsed.context.host !== repository.host ||
+      parsed.context.repository !== repository.slug.toLowerCase() ||
+      parsed.context.parent !== `#${issue}`
+    );
+  } catch (error) {
+    if (!(error instanceof RemoteTrackerError)) throw error;
     return true;
+  }
+}
+
+function isGoalEpic(body) {
+  const { inventory } = markdownLineInventory(body.replace(/\r\n?/g, '\n'));
+  const unquoted = inventory
+    .map(({ line, outsideFence, quoted }) => (outsideFence && !quoted ? line : ''))
+    .join('\n');
+  try {
+    return parseManagedSection(unquoted).found;
+  } catch (error) {
+    if (error?.code !== 'MALFORMED_EPIC') throw error;
+    return false;
   }
 }
 // Coverage rule for `open-pull-request`: see the collection section of tools/issue-buddy.md.
@@ -1552,6 +1574,30 @@ function prReference(pr, issue, repository, headRef) {
   );
   return pattern.test(pr.title) || pattern.test(pr.body);
 }
+
+function coversIssue(pr, { issue, repository, headRef, branch, status }) {
+  if (prReference(pr, issue, repository, headRef)) return true;
+  if (pr.sameRepository !== true || pr.base !== branch || pr.planPrMarker === undefined)
+    return false;
+  const planBranch = parsePlanBranch(pr.head);
+  if (planBranch !== null) return planBranch.issue === issue;
+  const markerIssue = path.posix.basename(pr.planPrMarker).match(ISSUE_PLAN_FILENAME)?.[1];
+  if (markerIssue !== undefined) return Number(markerIssue) === issue;
+  // For plans with a custom name, confirm the mirror against a current owned PR and its marker.
+  return (
+    status?.plans.some(
+      (plan) =>
+        plan.state === 'open' &&
+        plan.base === branch &&
+        plan.planPullRequest === pr.number &&
+        plan.path === pr.planPrMarker &&
+        plan.shown?.pullRequest === pr.number &&
+        plan.shown.path === pr.planPrMarker &&
+        plan.shown.branch === pr.head,
+    ) ?? false
+  );
+}
+
 function prIdentity(pr, issue, headRef, repository) {
   positive(pr.number);
   safeRef(headRef);
@@ -1615,9 +1661,7 @@ async function scanBase(context, oid, planDir) {
     } catch {
       fail('FORGE_READ_FAILED', 'malformed plan identity');
     }
-    const filename = path.posix
-      .basename(relative)
-      .match(/^\d{4}-\d{2}-\d{2}-issue-([1-9]\d*)-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.md$/);
+    const filename = path.posix.basename(relative).match(ISSUE_PLAN_FILENAME);
     const fallback = filename ? Number(filename[1]) : null;
     if (header !== null && fallback !== null && header !== fallback)
       fail('FORGE_READ_FAILED', 'conflicting plan identity');
@@ -1660,9 +1704,8 @@ async function openPulls(context, repository) {
   }
   return pulls;
 }
-// The label names of the skipping roles as `config-resolve` states them, so a mapped name guards
-// without the caller passing it. An unusable map stops the pass instead of guarding with defaults.
-async function lifecycleRoleLabels(context) {
+// Open questions wait for plan-issue. Resolve that human signal through the repository mapping.
+async function readinessLabels(context) {
   let labels;
   try {
     ({ trackerLabels: labels } = await resolveConfiguration(
@@ -1674,11 +1717,11 @@ async function lifecycleRoleLabels(context) {
   }
   if (labels === null)
     fail('CONFIGURATION_INVALID', 'tracker.labels holds an invalid or duplicate label name');
-  return LIFECYCLE_ROLES.flatMap((role) => roleLabelNames(labels, role));
+  return [...roleLabelNames(labels, 'needsPlanning'), 'firmo-needs-planning'];
 }
 async function currentReads(context, input, repository) {
   const branch = baseBranch(input.baseBranch);
-  const roleLabels = await lifecycleRoleLabels(context);
+  const needsPlanningLabels = await readinessLabels(context);
   await git(
     context,
     [
@@ -1754,8 +1797,14 @@ async function currentReads(context, input, repository) {
       continue;
     }
     validOrdering(issue);
+    if (carriesLabel(issue.labels, needsPlanningLabels) || isGoalEpic(issue.body)) {
+      candidates.push({ issue: issue.number, skip: 'lifecycle-label' });
+      continue;
+    }
     const comments = [];
-    let securityNotice = false;
+    let disposition = false;
+    let backlogSplit = false;
+    let legacyDecomposition = null;
     // Comments whose author's permission the forge refused to state are dropped like every
     // untrusted comment, but counted, so the pass report can say that trusted text may be missing.
     let unreadableCommentCount = 0;
@@ -1764,13 +1813,27 @@ async function currentReads(context, input, repository) {
     );
     // Runner-written status and decomposition comments, and every foreign comment carrying a record
     // marker, never enter trusted text or the fingerprint (`shared/runner-comment-records.md`).
-    const { records, planning, foreign } = partitionRunnerRecords(
-      thread,
-      thread.some((comment) => runnerRecordKind(comment.body) !== null)
-        ? await runnerLogin()
-        : null,
-    );
+    const viewerLogin = thread.some(
+      (comment) =>
+        runnerRecordKind(comment.body) !== null ||
+        managedMarker(comment.body)?.verdict === 'reject' ||
+        comment.body?.split(/\r\n?|\n/, 1)[0].trim() === OBSOLETE_MARKER,
+    )
+      ? await runnerLogin()
+      : null;
+    const { records, planning, foreign } = partitionRunnerRecords(thread, viewerLogin);
+    const status =
+      records['issue-state'] === null
+        ? null
+        : readStatusComment(thread, viewerLogin, { issue: issue.number }).record;
     for (const comment of planning) {
+      const firstLine = comment.body?.split(/\r\n?|\n/, 1)[0].trim();
+      const triage = managedMarker(comment.body);
+      if (
+        runnerAuthored(comment.author, viewerLogin) &&
+        (triage?.verdict === 'reject' || firstLine === OBSOLETE_MARKER)
+      )
+        disposition = true;
       const commentTrust = await trust(comment.author);
       if (commentTrust === 'unreadable') unreadableCommentCount += 1;
       if (commentTrust !== 'writer') continue;
@@ -1779,8 +1842,27 @@ async function currentReads(context, input, repository) {
         author: requiredLogin(comment.author.login),
         body: text(comment.body),
       };
-      if (entry.body.startsWith(TRIAGE_SECURITY_MARKER)) securityNotice = true;
-      if (!entry.body.startsWith(TRIAGE_MARKER)) comments.push(entry);
+      if (triage !== null) {
+        if (triage.kind === 'security') disposition = true;
+        continue;
+      }
+      if (firstLine === OBSOLETE_MARKER) continue;
+      if (firstLine.startsWith(BACKLOG_AUDIT_SPLIT_MARKER)) {
+        if (firstLine.match(BACKLOG_AUDIT_SPLIT_LINE)?.[1] === bodyHash(issue.body))
+          backlogSplit = true;
+        continue;
+      }
+      if (LEGACY_PLANNING_MARKERS.includes(firstLine)) {
+        legacyDecomposition = entry;
+        continue;
+      }
+      if (/^<!-- effective-flow-issue-state-record:/m.test(entry.body)) continue;
+      if (
+        entry.body.includes(DECOMPOSITION_SECTION_MARKER) &&
+        untrustedControlLines(entry.body, `${DECOMPOSITION_SECTION_MARKER}:`).controls.length > 0
+      )
+        continue;
+      comments.push(entry);
     }
     const value = {
       schemaVersion: 1,
@@ -1811,26 +1893,14 @@ async function currentReads(context, input, repository) {
       updatedAt: issue.updatedAt,
       history: [],
     };
-    const matching = pulls.filter(
-      (pr) => pr.state === 'open' && prReference(pr, issue.number, repository, headRef),
+    const matching = pulls.filter((pr) =>
+      coversIssue(pr, { issue: issue.number, repository, headRef, branch, status }),
     );
-    if (
-      securityNotice ||
-      carriesLabel(issue.labels, roleLabels) ||
-      issue.labels.some(
-        (label) =>
-          LIFECYCLE.includes(label) ||
-          GOAL_AUDIT_LABELS.includes(label) ||
-          TRIAGE_SKIP_LABELS.includes(label),
-      )
-    )
-      candidate.skip = 'lifecycle-label';
+    if (disposition) candidate.skip = 'lifecycle-label';
     else if (
       // The own split record wins; a legacy planning comment counts only where there is none.
-      (records.decomposition === null
-        ? comments.some((comment) => comment.body.startsWith('<!-- effective-flow-plan-issues -->'))
-        : splitParent(records.decomposition)) ||
-      comments.some((comment) => comment.body.startsWith(BACKLOG_AUDIT_SPLIT_MARKER))
+      splitParent(records.decomposition ?? legacyDecomposition, repository, issue.number) ||
+      backlogSplit
     )
       candidate.skip = 'plan-issue-comment';
     else if (matching.length) {
@@ -2182,8 +2252,9 @@ async function recheckClaimed(context, input, state, claimed) {
   if (!claimed.selected.length && !claimed.authorizedRecovery.length) return dropped;
   const branches = await planBranches(context, input);
   const pulls = await openPulls(context, state.repository);
+  const branch = baseBranch(input.baseBranch);
   const referenced = (issue, headRef) =>
-    pulls.some((pr) => prReference(pr, issue, state.repository, headRef));
+    pulls.some((pr) => coversIssue(pr, { issue, repository: state.repository, headRef, branch }));
   for (const candidate of claimed.selected) {
     if (branches.has(candidate.headRef))
       dropped.candidates.set(candidate.issue, 'plan-branch-exists');

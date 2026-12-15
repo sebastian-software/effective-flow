@@ -147,6 +147,7 @@ export function localTrackerOperations() {
 // fails the moment an operation is added to or removed from it, so a new runtime-state operation
 // cannot be exempted by default.
 export const RUNTIME_STATE_TRACKER_OPERATIONS = Object.freeze([
+  'follow-up-admission-claim',
   'merge-proof-local',
   'plan-closeout-check',
   'pr-wake-result',

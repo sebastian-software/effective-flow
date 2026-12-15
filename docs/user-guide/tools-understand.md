@@ -558,18 +558,16 @@ becomes `needs-work` with at least one question.
 2. **Assessment and report.** A cited architecture summary and one assessment per issue produce the
    verdicts; a private report under `.effective-flow/triage/reports/` and a chat summary show every
    rating, the questions and the authors without proven write permission.
-3. **Per-issue gate.** For each issue you see the exact comment and the label, and confirm the
-   comment, the label, both or neither. A `needs-work` label is set only with its comment, which
-   asks the author the open questions; `reject` and `implement` comments give the cited rationale.
-4. **Apply.** The issue is re-read first; if it changed since the assessment, its writes are skipped
-   as stale. A re-run updates the one managed comment in place and swaps the one triage label
-   (`effective-flow-triage-reject`, `-implement` or `-needs-work`).
+3. **Per-issue gate.** For a rejection, confirm the exact reason and close together. For an open
+   verdict, review the comment and mapped readiness label. A `needs-work` label is set with the
+   comment that asks the author the open questions.
+4. **Apply.** The helper re-reads the issue and skips stale writes. A confirmed rejection posts its
+   reason, verifies that comment, and closes the issue as not planned. An open verdict can set the
+   configured `ready` or `needsPlanning` label. A repeated rejection preserves a human reopen.
 
-The tool never closes, deletes or reassigns an issue and never sets `needs-planning`.
-A security-relevant issue gets no verdict label (the gate offers to remove an earlier one) and only a
-fixed neutral notice, which names a private reporting channel only when `SECURITY.md` or
-`.github/SECURITY.md` states one. Its verdict stays in the local report and chat, which also name
-any open `issue-buddy` plan pull request for it.
+A security-relevant issue gets a fixed neutral notice. The notice names a private reporting channel
+when `SECURITY.md` or `.github/SECURITY.md` provides one. The local report and chat retain the verdict
+and name any open Issue Buddy plan pull requests.
 
 **Targets and modes:** GitHub and Forgejo. Hidden mode, or a runner without proven write
 permission, gives a report-only run that offers no tracker write; a local or unset tracker stops with
@@ -582,14 +580,11 @@ orchestrator never reads it. Like `backlog-audit`, the run reads text from autho
 permission, under the scoped exception of the
 [input trust boundary ADR](../adr/input-trust-boundary.md).
 
-**Interplay:** `triage` judges one issue on its own; `backlog-audit` judges the whole backlog
-against one goal and shares the architecture, size and overlap criteria with it. An
-`effective-flow-triage-reject` issue is the project's final decision and can coexist with a
-goal-relative `effective-flow-goal-obsolete` mark. `issue-buddy` skips rejected and `needs-work`
-issues and drops triage comments from the text it plans from; `plan-issue` and `apply` act on a
-rejected issue only after your explicit override. An `implement` verdict continues with
-`/effective-flow plan #<issue>`, or with `/effective-flow plan-issue #<issue>` while questions remain; see
-[Tool flow](tool-flow.md).
+**Interplay:** `triage` judges an issue on its own. `backlog-audit` checks the backlog against one
+goal. Issue Buddy keeps trusted triage comments out of its planning text and respects a security
+notice. `plan-issue` and `apply` require your explicit override before acting on a rejected issue
+that has been reopened. For an accepted issue, continue with `/effective-flow plan #<issue>`,
+or with `/effective-flow plan-issue #<issue>` while questions remain.
 
 ## `/effective-flow issue-buddy`
 
@@ -727,8 +722,8 @@ unavailable is reported as skipped and never replaces the primary verdict.
    subset by entry id, or none.
 6. **Obsolete confirmation.** Each `obsolete-architecture` issue is asked separately with its
    rationale, the cited repository files, or that you decided it without citations, and the exact
-   comment. Only a yes posts the comment and adds the label `effective-flow-goal-obsolete`; the issue
-   stays open.
+   comment. Confirming posts the reason and closes the forge issue as not planned. An external
+   connector without this path shows the close as unavailable.
 
 **Targets:** GitHub and Forgejo issues, or an external tracker through the connection you already
 have (see [Remote tracker](remote-tracker.md)). With `tracker.mode` local, unset or hidden, or when

@@ -115,19 +115,18 @@ test('the comment-draft brief excludes the snapshot, A1, quotes and attribution'
   assert.match(drafts, /For each item that is not `security: true`/);
 });
 
-// Invariant: the tool never closes, deletes or reassigns, never sets needs-planning, and writes
-// only the helper's closed vocabulary, which holds no such action either.
-test('triage never closes, deletes or reassigns anything', () => {
-  assert.match(
-    prose,
-    /\*\*Nothing is closed, deleted or reassigned,\*\* and the `needsPlanning` role label is never set\./,
-  );
+// Invariant: only an individually confirmed rejection can close an issue.
+test('triage gates closure on the confirmed rejection and its reason', () => {
+  assert.match(prose, /confirmed-rejection-only `issue-close-not-planned`/);
+  assert.match(prose, /selecting both `comment:#<N>` and `close:#<N>` together/);
+  assert.match(prose, /a past confirmation cannot close a reopened issue/i);
   assert.deepEqual(ENTRY_ACTIONS, [
     'issue-comment-upsert',
-    'issue-label-swap',
+    'issue-label-add',
     'issue-label-remove',
+    'issue-close-not-planned',
   ]);
-  assert.doesNotMatch(prose, /issue-close|issue-delete|assignee/);
+  assert.doesNotMatch(prose, /issue-delete|assignee/);
 });
 
 // Invariant: every tracker write waits for an exact per-issue preview confirmed separately, and
