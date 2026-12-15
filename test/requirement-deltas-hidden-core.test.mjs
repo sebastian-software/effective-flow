@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   mkdtemp,
   mkdir,
   readFile,
+  readlink,
   readdir,
   rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { canonicalJson } from '../src/scripts/canonical-json-core.mjs';
 import {
   canonicalRecord,
   parseSpec,
@@ -80,6 +83,10 @@ function githubFixture(f) {
     const { args } = call;
     if (args[0] === '--version') return { status: 0, stdout: 'gh version 2.90.0\n', stderr: '' };
     if (args[0] === 'auth') return { status: 0, stdout: '', stderr: '' };
+    if (args.some((arg) => arg.includes('/pulls?'))) {
+      if (reads.listFailed) return { status: 1, stdout: '', stderr: 'offline' };
+      return response([reads.list ?? [state]]);
+    }
     if (args.some((arg) => arg.includes('/pulls/7'))) {
       return { status: 0, stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(state)}`, stderr: '' };
     }
@@ -871,6 +878,117 @@ test('a symlink in the hidden layout prevents replay before any spec write', asy
   await assert.rejects(f.run('replay', key), { code: 'spec-unreadable' });
   assert.equal(await readFile(join(outside, 'billing.md'), 'utf8'), f.billing);
 });
+
+test('complete empty discovery permits replacing an unpublished attempt and checking overlaps', async (t) => {
+  const f = await fixture(t);
+  const { run, state, reads, delivery } = githubFixture(f);
+  const first = await f.plan(f.change('BILL-001', 'Unpublished delivery'));
+  const { data: old } = await run('pending-record', {
+    artifactDir: first.artifactDir,
+    file: first.file,
+    delivery,
+  });
+  const newHead = commit(
+    f,
+    'commit-tree',
+    f.git('rev-parse', 'HEAD^{tree}'),
+    '-p',
+    delivery.head,
+    '-m',
+    'retry',
+  );
+  f.git('branch', '-f', delivery.branch, newHead);
+  const replace = () =>
+    run('pending-record', { key: old.key, delivery: { ...delivery, head: newHead } });
+  reads.listFailed = true;
+  assert.equal((await replace()).error?.code, 'delivery-unverified');
+  reads.listFailed = false;
+  reads.list = [{ ...state, head: { ref: 'feature' } }];
+  assert.equal((await replace()).error?.code, 'delivery-unverified');
+  reads.list = [];
+  const replacement = await replace();
+  assert.equal(replacement.data?.status, 'recorded', JSON.stringify(replacement));
+  assert.notEqual(replacement.data.attemptId, old.attemptId);
+  assert.equal(
+    (await run('pending-list', { observe: true })).data.records[0].attempts.at(-1).state,
+    'not-delivered',
+  );
+
+  const later = await f.plan(f.change('BILL-001', 'Independent delivery'), 'another');
+  f.git('branch', 'other', delivery.head);
+  state.head.ref = 'other';
+  const { data: next } = await run('pending-record', {
+    artifactDir: later.artifactDir,
+    file: later.file,
+    delivery: { ...delivery, branch: 'other' },
+  });
+  assert.equal(
+    (await run('pending-bind', { key: next.key, attemptId: next.attemptId, number: 7 })).data
+      ?.status,
+    'bound',
+  );
+  assert.equal(
+    (await run('pending-check', { number: 7, expectedHead: delivery.head, expectedTarget: 'main' }))
+      .data?.status,
+    'passed',
+  );
+});
+
+for (const primaryRemains of [false, true]) {
+  test(`pending-unlock recovers an abandoned recovery lock (primary remains: ${primaryRemains})`, async (t) => {
+    const f = await fixture(t);
+    await f.record(await f.plan(f.change('BILL-001', 'Original delivery')));
+    const directory = join(f.root, LOCK_DIRECTORY);
+    const record = (await readdir(directory)).find((name) => name.startsWith('pending-'));
+    const {
+      value: { localRepository },
+    } = JSON.parse(await readFile(join(directory, record), 'utf8'));
+    const namespace = process.platform === 'linux' ? await readlink('/proc/self/ns/pid') : 'host';
+    const deadPid = Number(
+      execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }),
+    );
+    const lockFile = async (name, ownerPid, nonce) => {
+      const value = {
+        schema: 1,
+        localRepository,
+        ownerDomain: `${hostname()}:${namespace}`,
+        ownerPid,
+        nonce,
+      };
+      const version = createHash('sha256').update(canonicalJson(value)).digest('hex');
+      await writeFile(join(directory, name), canonicalJson({ value, version }), { mode: 0o600 });
+      return version;
+    };
+    if (primaryRemains) await lockFile('lock.json', deadPid, 'primary');
+    await lockFile('recovery.json', process.pid, 'live');
+    const run = command(f);
+    assert.equal((await run('pending-unlock')).data?.status, 'busy');
+    const recoveryVersion = await lockFile('recovery.json', deadPid, 'orphan');
+    const preview = await run('pending-unlock');
+    assert.deepEqual(preview.data, {
+      status: 'confirm-unlock',
+      version: recoveryVersion,
+      lock: 'recovery',
+    });
+    const currentVersion = await lockFile('recovery.json', deadPid, 'changed');
+    assert.equal(
+      (await run('pending-unlock', { confirmVersion: recoveryVersion })).error?.code,
+      'preview-changed',
+    );
+    const cleared = await run('pending-unlock', { confirmVersion: currentVersion });
+    assert.equal(cleared.data?.status, primaryRemains ? 'recovery-cleared' : 'unlocked');
+    assert.ok(!(await readdir(directory)).includes('recovery.json'));
+    if (primaryRemains) {
+      const primary = await run('pending-unlock');
+      assert.equal(primary.data?.lock, 'delivery');
+      assert.equal(
+        (await run('pending-unlock', { confirmVersion: primary.data.version })).data?.status,
+        'unlocked',
+      );
+    }
+    assert.ok(!(await readdir(directory)).includes('lock.json'));
+  });
+}
 
 test('CLI resolves an unbound retargeted PR and replays only the historical merge target', async (t) => {
   const f = await fixture(t);

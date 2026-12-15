@@ -4524,6 +4524,28 @@ function flattenPages(value) {
   return Array.isArray(value) && value.every(Array.isArray) ? value.flat() : value;
 }
 
+// An empty filtered list is negative evidence only when no row with the requested
+// source ref lacked the repository identity that the filter needs.
+function sourceIdentityEvidence(operation, input, items) {
+  if (
+    operation !== 'pr-list' ||
+    typeof input.head !== 'string' ||
+    !input.head.includes(':') ||
+    input.state !== 'all'
+  )
+    return {};
+  const ref = input.head.slice(input.head.indexOf(':') + 1);
+  return {
+    sourceIdentityComplete: items.every(
+      (item) =>
+        typeof item?.head?.ref === 'string' &&
+        (item.head.ref !== ref ||
+          (normalizeHeadRepository(item.head) !== undefined &&
+            normalizeSameRepository(item.head, item.base) !== undefined)),
+    ),
+  };
+}
+
 const URL_CANDIDATE = /https?:\/\/[^\s<>"']+/g;
 
 // tea's create commands have no `--output json`, so the result URL has to come out of the human
@@ -11620,6 +11642,7 @@ async function executeProbedOperation(
         provider: activeRepository.provider,
         data: {
           result: normalizeRemoteData(operation, paginated.items, activeRepository, input),
+          ...sourceIdentityEvidence(operation, input, paginated.items),
           commands: paginated.commands,
           pagesFetched: paginated.pagesFetched,
           conditionalWriteAvailable: false,
@@ -12092,6 +12115,11 @@ async function executeProbedOperation(
       operation,
       provider: activeRepository.provider,
       data: {
+        ...sourceIdentityEvidence(
+          operation,
+          input,
+          Array.isArray(parsed.raw) ? flattenPages(parsed.raw) : [],
+        ),
         // Attached here, not in the shared normalizer, so the internal `pr-read`s of other
         // operations can never emit or drop receipt fields.
         result:

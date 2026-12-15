@@ -67,7 +67,9 @@
 //     Confirm only after verifying the previewed commit contains the complete delivery.
 //   discard {key, action?:"discard"|"forward"|"rollback", confirmVersion?}
 //     previews closed suppression or journal repair; confirm by echoing data.version.
-//   pending-unlock {confirmVersion?} previews or confirms recovery of an absent lock owner.
+//   pending-unlock {confirmVersion?} previews recovery of an absent lock owner. A preview
+//     names the lock as "recovery" or "delivery". After "recovery-cleared", preview the
+//     remaining delivery lock separately before removing it.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure: 2 for invalid
 // input, 1 otherwise. A delta failure is a successful envelope with `status` or `verdict` blocked.
 // Input never travels as command-line arguments; only the operation name does.

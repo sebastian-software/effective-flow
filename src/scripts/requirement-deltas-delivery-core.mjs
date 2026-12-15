@@ -321,6 +321,12 @@ function forgeAdapter(proof) {
       });
       if (!list.ok || !Array.isArray(list.data?.result) || list.data.result.length >= 100)
         stop('delivery-unverified', 'Pull request discovery was incomplete');
+      if (
+        binding === null &&
+        list.data.result.length === 0 &&
+        list.data.sourceIdentityComplete === true
+      )
+        return { ...delivery, number: null, state: 'not-delivered' };
       const matches = list.data.result.filter(
         ({ head, sameRepository }) => head === delivery.branch && sameRepository === true,
       );

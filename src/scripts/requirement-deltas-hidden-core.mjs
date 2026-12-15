@@ -212,7 +212,7 @@ async function privateStorageExists(runtime) {
   return true;
 }
 
-async function readState(runtime, name, remove = false) {
+async function readState(runtime, name, remove = false, removeVersion) {
   const target = storagePath(runtime, name);
   if (!(await privateStorageExists(runtime))) return null;
   await guardTarget(runtime.guard, target);
@@ -252,6 +252,8 @@ async function readState(runtime, name, remove = false) {
           version !== digest(value)
         )
           fail('invalid-record', 'Pending state failed its integrity or repository check');
+        if (removeVersion !== undefined && version !== removeVersion)
+          fail('preview-changed', 'The lock changed');
       },
     },
   );
@@ -307,11 +309,14 @@ async function processDomain() {
   return namespace === null ? null : `${hostname()}:${namespace}`;
 }
 
-async function releaseLock(runtime, name, lock) {
+async function releaseLock(runtime, name, lock, expectedVersion) {
   const current = await readState(runtime, name);
-  if (current?.value.nonce !== lock.nonce || current.value.ownerPid !== lock.ownerPid)
+  if (!current || current.value.nonce !== lock.nonce || current.value.ownerPid !== lock.ownerPid)
     fail('busy', 'The hidden requirement-delta lock changed');
-  await readState(runtime, name, true);
+  if (expectedVersion !== undefined && current.version !== expectedVersion)
+    fail('preview-changed', 'The lock changed');
+  if (!(await readState(runtime, name, true, current.version)))
+    fail('busy', 'The lock disappeared');
 }
 
 async function locked(runtime, action) {
@@ -320,6 +325,7 @@ async function locked(runtime, action) {
   if (await readState(runtime, 'recovery.json')) fail('busy', 'Lock recovery is in progress');
   const lock = await takeLock(runtime, 'lock.json');
   try {
+    if (await readState(runtime, 'recovery.json')) fail('busy', 'Lock recovery is in progress');
     return await action();
   } finally {
     await releaseLock(runtime, 'lock.json', lock);
@@ -329,8 +335,12 @@ async function locked(runtime, action) {
 // Explicit crash recovery uses a previewed lock version and an absent PID, never a lease timeout.
 export async function recoverHiddenDeltaLock(input, deps) {
   const runtime = await openRuntime(input, deps);
-  const state = await readState(runtime, 'lock.json');
-  if (state === null) return { status: 'unlocked' };
+  const recoveryState = await readState(runtime, 'recovery.json');
+  const state = recoveryState ?? (await readState(runtime, 'lock.json'));
+  if (state === null) {
+    if (input.confirmVersion !== undefined) fail('preview-changed', 'The lock disappeared');
+    return { status: 'unlocked' };
+  }
   const { ownerPid } = state.value;
   if (!Number.isSafeInteger(ownerPid) || ownerPid < 1)
     fail('invalid-record', 'The lock owner is unreadable');
@@ -343,13 +353,21 @@ export async function recoverHiddenDeltaLock(input, deps) {
     if (error?.code !== 'ESRCH') throw error;
   }
   if (input.confirmVersion === undefined)
-    return { status: 'confirm-unlock', version: state.version };
+    return {
+      status: 'confirm-unlock',
+      version: state.version,
+      lock: recoveryState ? 'recovery' : 'delivery',
+    };
   if (input.confirmVersion !== state.version) fail('preview-changed', 'The lock changed');
+  if (recoveryState) {
+    await releaseLock(runtime, 'recovery.json', state.value, state.version);
+    return { status: (await readState(runtime, 'lock.json')) ? 'recovery-cleared' : 'unlocked' };
+  }
   const recovery = await takeLock(runtime, 'recovery.json');
   try {
     if ((await readState(runtime, 'lock.json'))?.version !== state.version)
       fail('preview-changed', 'The lock changed');
-    await releaseLock(runtime, 'lock.json', state.value);
+    await releaseLock(runtime, 'lock.json', state.value, state.version);
     return { status: 'unlocked' };
   } finally {
     await releaseLock(runtime, 'recovery.json', recovery);
