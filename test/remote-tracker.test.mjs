@@ -1363,6 +1363,32 @@ test('Forgejo label removal deletes only the matching attached ID and is replaya
   assert.equal(replay.calls.length, 1);
 });
 
+test('Forgejo label failures distinguish a lookup or refusal from an ambiguous write', async (t) => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
+  const attached = teaApiResult(200, [local]);
+  for (const [name, results, possiblyApplied] of [
+    ['lookup timeout', [{ status: null, timedOut: true, stderr: '', stdout: '' }], false],
+    ['lookup unavailable', [teaApiResult(503, { message: 'Unavailable' })], false],
+    ['write refused', [attached, teaApiResult(403, { message: 'Forbidden' })], false],
+    ['write outcome unknown', [attached, teaApiResult(503, { message: 'Unavailable' })], true],
+    ['write timeout', [attached, { status: null, timedOut: true, stderr: '', stdout: '' }], true],
+  ]) {
+    await t.test(name, async () => {
+      const runner = fakeRunner(results);
+      const result = await executeOperation('issue-label-remove', input, {
+        runner,
+        skipProbe: true,
+        apply: true,
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, 'COMMAND_FAILED');
+      assert.equal(result.error.details.mutationMayHaveSucceeded, possiblyApplied);
+      assert.equal(runner.calls.length, results.length);
+    });
+  }
+});
+
 test('Forgejo label preview shows the planned lookup, and missing mappings fail closed', async () => {
   const local = { id: 41, name: 'Sandbox clarify' };
   const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };

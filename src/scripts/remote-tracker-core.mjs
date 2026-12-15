@@ -2883,7 +2883,7 @@ function ghStatedPrWriteRefusal(plan, label, result) {
 // caller that reads that as "the forge did not act" retries a write that already landed and skips
 // the re-read the operation documents. It is reported as possibly applied and non-retryable
 // instead, and its message stops claiming a refusal nobody stated.
-function teaApiSuccess(result, label) {
+function teaApiSuccess(result, label, { reportRefusal = false } = {}) {
   const response = readTeaApiResponse(result, label);
   // The same mapping `runChecked` applies to GitHub's 404: the forge knows no such collaborator.
   if (label === 'collaborator-permission-read' && response.status === 404) {
@@ -2895,13 +2895,18 @@ function teaApiSuccess(result, label) {
     // `INVALID_PAYLOAD` and take the flag below with it.
     const message = teaApiMessage(teaApiDiagnosticBody(result));
     const mayHaveApplied = response.status >= 500 && mutationMayHaveApplied(label);
+    const refused =
+      reportRefusal &&
+      response.status >= 400 &&
+      response.status < 500 &&
+      ![408, 429].includes(response.status);
     fail(
       'COMMAND_FAILED',
       mayHaveApplied ? `${label} left its outcome unstated` : `${label} was refused by the forge`,
       {
         status: response.status,
         ...(message === undefined ? {} : { message }),
-        ...(mayHaveApplied ? { mutationMayHaveSucceeded: true } : {}),
+        ...(mayHaveApplied || refused ? { mutationMayHaveSucceeded: mayHaveApplied } : {}),
       },
       response.status >= 500 && !mayHaveApplied,
     );
@@ -7370,6 +7375,47 @@ async function executeForgejoIssueLabelChange(operation, input, repository, runn
       dryRun: true,
     };
   }
+  let change;
+  try {
+    change = await planForgejoIssueLabelChange(operation, number, names, repository, runner);
+  } catch (error) {
+    // No write has been sent, even when the lookup timed out or its response was malformed.
+    if (!(error instanceof RemoteTrackerError)) {
+      throw new RemoteTrackerError('COMMAND_FAILED', error?.message ?? 'label lookup failed', {
+        mutationMayHaveSucceeded: false,
+      });
+    }
+    error.details = { ...error.details, mutationMayHaveSucceeded: false };
+    throw error;
+  }
+  const { commands, plan, ids } = change;
+  const envelope = (data) => ({
+    ok: true,
+    operation,
+    provider: repository.provider,
+    data: { commands, ...data },
+    dryRun: false,
+  });
+  // Removing an absent label is already satisfied, including on a replay after a lost response.
+  if (!plan) return envelope({ unchanged: true, result: null });
+  const command = redact(plan);
+  const response = teaApiSuccess(await runChecked(runner, plan, operation), operation, {
+    reportRefusal: true,
+  });
+  if (
+    !remove &&
+    (!Array.isArray(response.body) ||
+      ids.some((id) => !response.body.some((label) => label?.id === id)))
+  ) {
+    fail('INVALID_PAYLOAD', 'Forgejo did not confirm the requested label additions', {
+      mutationMayHaveSucceeded: true,
+    });
+  }
+  return envelope({ command, result: response.body ?? null });
+}
+
+async function planForgejoIssueLabelChange(operation, number, names, repository, runner) {
+  const remove = operation === 'issue-label-remove';
   const topic = `repos/${repository.slug}/issues/${number}/labels`;
   const listed = remove
     ? await readForgejoList(repository, topic, runner, `${operation} attached labels`)
@@ -7401,29 +7447,12 @@ async function executeForgejoIssueLabelChange(operation, input, repository, runn
       if (ids[index] === undefined) fail('TARGET_NOT_FOUND', 'Forgejo label not found', { name });
     }
   }
-  const envelope = (data) => ({
-    ok: true,
-    operation,
-    provider: repository.provider,
-    data: { commands, ...data },
-    dryRun: false,
-  });
-  // Removing an absent label is already satisfied, including on a replay after a lost response.
-  if (remove && ids[0] === undefined) return envelope({ unchanged: true, result: null });
   const unique = [...new Set(ids)];
-  const plan = buildForgejoIssueLabelWritePlan(repository, number, unique, remove);
-  const command = redact(plan);
-  const response = teaApiSuccess(await runChecked(runner, plan, operation), operation);
-  if (
-    !remove &&
-    (!Array.isArray(response.body) ||
-      unique.some((id) => !response.body.some((label) => label?.id === id)))
-  ) {
-    fail('INVALID_PAYLOAD', 'Forgejo did not confirm the requested label additions', {
-      mutationMayHaveSucceeded: true,
-    });
-  }
-  return envelope({ command, result: response.body ?? null });
+  const plan =
+    remove && ids[0] === undefined
+      ? null
+      : buildForgejoIssueLabelWritePlan(repository, number, unique, remove);
+  return { commands, plan, ids: unique };
 }
 
 // Creating a label is a read-then-write, because neither provider offers an idempotent create and

@@ -502,6 +502,7 @@ async function trackerCall(context, operation, input, options = {}) {
     error.trackerCode = envelope?.error?.code;
     error.trackerStatus = envelope?.error?.details?.status;
     error.trackerReason = envelope?.error?.details?.reason;
+    error.mutationMayHaveSucceeded = envelope?.error?.details?.mutationMayHaveSucceeded;
     throw error;
   }
   return envelope;
@@ -2832,6 +2833,13 @@ const REFUSED_BEFORE_WRITE = new Set([
   'CLI_MISSING',
 ]);
 
+function refusedBeforeWrite(error) {
+  return (
+    error?.mutationMayHaveSucceeded === false ||
+    REFUSED_BEFORE_WRITE.has(trackerFailure(error).code)
+  );
+}
+
 async function rereadIssue(session, input, permissionOf, runnerLogin, readiness) {
   const issue = normalizeIssue((await session.call('issue-read', input)).result);
   const comments = await resolveMarkerAuthors(
@@ -2986,8 +2994,7 @@ async function applyReadinessLabel({
     try {
       await write('issue-label-add', { payload: { labels: [add] } });
     } catch (error) {
-      if (!accepting && REFUSED_BEFORE_WRITE.has(trackerFailure(error).code))
-        await receipt.release();
+      if (!accepting && refusedBeforeWrite(error)) await receipt.release();
       throw error;
     }
     // A provider acknowledgement establishes the claim even if the following read fails.
@@ -3011,7 +3018,7 @@ async function applyReadinessLabel({
     try {
       await write('issue-label-remove', { payload: { label: owned } });
     } catch (error) {
-      if (REFUSED_BEFORE_WRITE.has(trackerFailure(error).code)) await receipt.record('owned');
+      if (refusedBeforeWrite(error)) await receipt.record('owned');
       throw error;
     }
     if (carriesLabel((await readBack()).issue.labels, [planning]))
@@ -3348,7 +3355,7 @@ async function writeSetApply(input, deps) {
         try {
           response = await session.call(operation, input, { apply: true });
         } catch (error) {
-          if (!REFUSED_BEFORE_WRITE.has(trackerFailure(error).code)) {
+          if (!refusedBeforeWrite(error)) {
             wrote = true;
             // The window restarts at the failure, since a call may hang longer than the window
             // before it fails and still reach the forge.
@@ -3372,6 +3379,7 @@ async function writeSetApply(input, deps) {
         wrote = true;
         return response.result;
       };
+      let refused = false;
       for (const entry of group) {
         if (entry.dependsOn && !done.has(entry.dependsOn)) {
           record.skipped.push({ id: entry.id, reason: 'dependency-not-applied' });
@@ -3481,6 +3489,7 @@ async function writeSetApply(input, deps) {
           record.applied.push(entry.id);
         } catch (error) {
           record.failed = { id: entry.id, ...trackerFailure(error) };
+          refused = refusedBeforeWrite(error);
           break;
         }
       }
@@ -3500,7 +3509,7 @@ async function writeSetApply(input, deps) {
         }).catch(() => {
           /* a leftover stamped intent blocks a re-apply for its window, then repeats one repair */
         });
-      else if (!record.failed || REFUSED_BEFORE_WRITE.has(record.failed.code)) {
+      else if (!record.failed || refused) {
         const unstamped = intentStamped(intent.content, null);
         if (unstamped !== intent.content)
           await rewriteIntent(

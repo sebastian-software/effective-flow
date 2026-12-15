@@ -1569,6 +1569,34 @@ test('a refused readiness removal keeps ownership and the next acceptance can re
   assert.deepEqual(triageLabels(fake, 1), [READY]);
 });
 
+test('a provider-confirmed refusal allows an immediate retry of an owned label removal', async (t) => {
+  const root = repository(t);
+  let refuseRemoval = true;
+  const fake = forge({
+    issues: [issue(1)],
+    fail: { 'issue-label-remove': () => (refuseRemoval ? 'COMMAND_FAILED' : null) },
+  });
+  const tracker = async (operation, input, options) => {
+    const result = await fake.tracker(operation, input, options);
+    if (operation === 'issue-label-remove' && refuseRemoval) {
+      result.error.details.mutationMayHaveSucceeded = false;
+    }
+    return result;
+  };
+  const bound = { ...fake, tracker };
+  const selection = { references: ['#1'] };
+  const drafts = () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }];
+  await triageRun(root, bound, { selection, assess: needsWork, drafts });
+  const rejected = await triageRun(root, bound, { selection, assess: assessment });
+  assert.equal(rejected.applied.issues[0].failed.code, 'COMMAND_FAILED');
+  assert.deepEqual(triageLabels(fake, 1), [NEEDS_PLANNING, READY]);
+
+  refuseRemoval = false;
+  const retry = await triageRun(root, bound, { selection, assess: assessment });
+  assert.equal(retry.applied.issues[0].outcome, 'applied');
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
+});
+
 test('an acknowledged readiness addition retains ownership when readback fails', async (t) => {
   const root = repository(t);
   let refuseReadback = true;
