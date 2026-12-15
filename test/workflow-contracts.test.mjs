@@ -345,7 +345,7 @@ test('merge gate binds condition 13 to a fresh exact pair and requires complete 
   const condition = prose(mergeCondition(mergeConditions(gate), 13));
   const contract = prose(source('src/shared/requirement-deltas.md'));
   assert.match(condition, /pinned target and verified head/);
-  assert.match(condition, /Hidden mode defers this condition to 8c/);
+  assert.match(condition, /In hidden mode evaluate the delivery against the local evidence/);
   assert.match(
     phase4,
     /always fetch and pin a fresh target for condition 13 outside\s+hidden mode/,
@@ -359,11 +359,11 @@ test('merge gate binds condition 13 to a fresh exact pair and requires complete 
     contract,
     /Capture `affected`, `passed` and `forgeSystemState` with that batch's exact OID pair/,
   );
-  assert.match(contract, /Hidden mode defers this procedure to 8c and makes no helper call/);
+  assert.match(contract, /Hidden mode uses "Hidden delivery" and does not call `merge-check`/);
 });
 
 // Invariant: forge merge and draft readiness require an unaffected pair and proven absence
-// throughout the forward target range, except under the explicit hidden-mode deferral.
+// throughout the forward target range in standard mode.
 test('forge merge and draft readiness require unaffected evidence and proven System-State absence', () => {
   const run = mergeGateSource();
   const phase5 = prose(section(run, '### Phase 5: Merge'));
@@ -385,7 +385,7 @@ test('forge merge and draft readiness require unaffected evidence and proven Sys
   );
   assert.match(
     contract,
-    /Outside the hidden-mode deferral, the existing Phase-5 route and draft-ready path require a passing result for the current pair with `data\.affected: false` and `data\.forgeSystemState: absent`/,
+    /Outside hidden mode the existing Phase-5 route and draft-ready path require a passing result for the current pair with `data\.affected: false` and `data\.forgeSystemState: absent`/,
   );
   assert.match(
     contract,
@@ -407,6 +407,30 @@ test('forge merge and draft readiness require unaffected evidence and proven Sys
   assert.match(contract, /status read or branch-policy check does not supply the atomic guarantee/);
 });
 
+test('hidden kept deliveries keep private plan text out of the ref and bind before publication', () => {
+  const handback = prose(source('src/shared/worktree-integration.md'));
+  const pr = prose(source('src/tools/pr.md'));
+  const contract = prose(source('src/shared/requirement-deltas.md'));
+  assert.match(
+    handback,
+    /`text` \(the plan title, task description, issue or finding; the literal `change` in hidden mode with a plan file\)/,
+  );
+  ordered(
+    pr,
+    'Push the branch: In hidden mode',
+    'attaches its PR attempt before the push',
+    'push -u origin',
+    'bind any attempt attached by this invocation',
+    'verified created or reused PR number',
+  );
+  assert.match(contract, /a direct `pr` takes over a kept branch, use `pending-list`/);
+  assert.match(
+    contract,
+    /preceding binding is closed and unmerged, then attach with `retryClosed: true`/,
+  );
+  assert.match(pr, /Drop those delta lines on input/i);
+});
+
 // Invariant: divergence can activate a layout that neither tip exposes by itself.
 test('publication checks a prospective merge against the actual target and preserves iterate mode', () => {
   const contract = prose(source('src/shared/requirement-deltas.md'));
@@ -426,7 +450,10 @@ test('publication checks a prospective merge against the actual target and prese
     prose(section(iterate, '### Phase 6: Summary')),
     /resolved local base with `mode: local` and `route: local`/,
   );
-  assert.match(deliver, /Before that route calls `pr`, apply "Publication recheck"/);
+  assert.match(
+    deliver,
+    /Before that route calls `pr` outside hidden mode, apply "Publication recheck"/,
+  );
   ordered(
     publication,
     'run `merge-tree --write-tree` on the pinned target and head',
@@ -455,14 +482,14 @@ test('local delivery and direct completion bind their checks to the candidate th
     deliver,
     'Before each `local-merge --apply`, run "Merge-time check"',
     '`base: expectedOid` and `candidate: targetOid`',
-    'apply the merge-time check above at the new `expectedOid` and `mergeOid`',
+    'use the same guarded apply step above with the new `expectedOid` and `mergeOid`',
     '`targetOid: <mergeOid>`',
     '`BASE_CAS_LOST`',
   );
   ordered(
     worktree,
     'the explicit `delivery.returnBranch`',
-    'Apply "Merge-time check"',
+    'Outside hidden mode apply "Merge-time check"',
     '`base: expectedOid` and `candidate: targetOid`',
     '`local-merge-direct --apply`',
     'updates the actual target by compare-and-swap against `expectedOid`',
@@ -14369,7 +14396,7 @@ test('issue observation takes the receipt and body hash only from a pr-read with
   );
   assert.match(
     phase0,
-    /receipt is `invalid` or `unavailable`, or `absent` without a fallback result, keeps the former non-mutating ending and reports why issue observation is unavailable/,
+    /receipt is `invalid` or `unavailable`, or `absent` without a fallback result, reports why issue observation is unavailable and ends after the applicable local reconciliation/,
   );
 
   // Invariant 4: the three merge-gate sources hand no body to the inline-body operations. The
@@ -14479,7 +14506,7 @@ test('receipt-only producers pass a receipt to pr without started transition or 
   // pr step 9 handles machine lines: strip foreign markers first, then restore supplied lines.
   assert.match(
     pr,
-    /Machine lines never reach the body draft; the orchestrator appends them verbatim after the step 9 body check, exempt from its ID check/,
+    /Machine lines never reach the body draft; the orchestrator appends admitted lines verbatim after the step 9 body check, exempt from its ID check/,
   );
   assert.match(
     pr,
@@ -16584,7 +16611,7 @@ test('the Phase-6 summary and the merged-PR re-entry allowlist name the completi
   // construction — which is why the recovery path for an unposed offer has to be named in it.
   assert.match(
     prose(gate),
-    /A merged PR is re-entered: run only receipt or fallback validation, bounded tracker observation, the completion assessment and its offered terminal transition, terminal label cleanup, and eligible container reconciliation/,
+    /A merged PR is re-entered: run only hidden delivery reconciliation where applicable, receipt or fallback validation, bounded tracker observation, the completion assessment and its offered terminal transition, terminal label cleanup, and eligible container reconciliation/,
   );
 });
 
@@ -17615,10 +17642,15 @@ test('the plan-archival fragment states its detection, states and cleanup', () =
   assert.match(inputs, /decides nothing/);
   assert.match(inputs, /An absent creation OID is not an error and never blocks/);
 
-  // The fragment reads runtime state and mutates none, so it carries no write
-  // guard — and it must not smuggle one in through a nested fence either.
+  // The hidden arm's new runtime write is reached through the guarded helper only.
   assert.equal(collectIncludeNames(fragment).eager.size, 0);
-  assert.equal(collectIncludeNames(fragment).lazy.size, 0);
+  assert.deepEqual([...collectIncludeNames(fragment).lazy], ['requirement-deltas']);
+  ordered(
+    section(fragment, '### Hidden arm', '\n### '),
+    'run `pending-record`',
+    'Capture failure blocks the hidden delivery',
+    'Set the canonical status marker',
+  );
   // The fragment must stay clear of the runtime directory in substance and in
   // wording: `findRuntimeStateSafetyViolations` fires on a mutation verb sharing
   // a line with an `.effective-flow/` path, so the guard is a build-time
@@ -23985,7 +24017,9 @@ test('the local merge asks one base-moved question and revalidates a merge commi
     'Rerun step 4.3 validation on the merged tree',
     'After passing and failing validation alike, `local-merge-commit --restore --apply`',
     '`DELIVERY_WORKTREE_DIRTY` means validation dirtied the tree: stop without restoring, move the record to `failed`',
-    '`local-merge --apply` with the step 6 shape, `deliveryBranch` and `creationOid` unchanged, but `expectedOid` as above, `targetOid: <mergeOid>`',
+    'use the same guarded apply step above with the new `expectedOid` and `mergeOid`',
+    '`pending-merge` for a matching hidden delta',
+    '`targetOid: <mergeOid>`',
   );
   assert.ok(
     text.includes(
@@ -24060,7 +24094,7 @@ test('the local-merge call shapes match the helper key sets exactly', () => {
     "`<deliveryBranch>` the delivery branch step 3.2 created, in a resumed run the record's branch",
     "It first requires `refs/heads/<deliveryBranch>` to hold the delivery tip, `targetOid` or a merge's second parent (`NOT_DELIVERY_TIP` otherwise), then checks whether that tip is already in the base",
     // The merge's base update reuses the update shape, so it carries `deliveryBranch` too.
-    '`local-merge --apply` with the step 6 shape, `deliveryBranch` and `creationOid` unchanged',
+    'The apply input uses the step 6 shape with `deliveryBranch` and `creationOid` unchanged',
     // Off the base, the apply re-proves the source checkout right before the ref moves.
     'Off the base or detached, `--apply` requires the source still on the branch it was on, or still detached (`SOURCE_CHECKOUT_CHANGED` with `expectedBranch`',
     'A `SOURCE_CHECKOUT_CHANGED` report tells the user to return the source checkout to `expectedBranch`',
@@ -24199,7 +24233,8 @@ test('pr creates the pull request from the handed-off head behind its pre-push g
     '3. Verify the prepared head: Preserve the resolved head OID as the immutable handoff boundary',
     '6. Check tool availability: Invoke the helper probe once',
     'report the structured remediation and abort without side effects',
-    '7. Push the branch: Immediately before the push, require the exact head branch still resolves to the OID preserved in step 3',
+    '7. Push the branch:',
+    'Immediately before the push, require the exact head branch still resolves to the OID preserved in step 3',
     '10. Create the PR:',
   );
 });
@@ -32686,7 +32721,9 @@ test('the verification block is placed after the last strip/check pass and befor
     ),
   );
   const pr = prose(source('src/tools/pr.md'));
-  assert.ok(pr.includes('the orchestrator appends them verbatim after the step 9 body check'));
+  assert.ok(
+    pr.includes('the orchestrator appends admitted lines verbatim after the step 9 body check'),
+  );
   const placement = verificationEvidenceSection(
     '- New pull request and plan draft finish:',
     '- Outcomes:',

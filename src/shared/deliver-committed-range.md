@@ -124,7 +124,10 @@ call below only through the answer **Publish via pr**. Under an Automation calle
 decision mode this site is a blocker (row S-DLV of `scored-decisions`).
 
 Before calling `pr`, re-check that the source `HEAD` equals `headOid` and that the tree and index
-are still clean, untracked paths included; otherwise end with one notice. Then call
+are still clean, untracked paths included; otherwise end with one notice. In hidden mode use
+"Hidden delivery" with the verified source ref, `headOid` and resolved target branch. Bind
+any recorded attempt to the verified PR number before handing back; keep the outcome local.
+Then call
 `{{SKILL:pr}}` as a plain direct invocation from the source checkout: no `Next steps: suppressed`
 line and no committed-handoff receipt, but the literal line `Verification evidence: none` (this
 route carries no trusted verification evidence), with the explicit provider when step 1.1's provider override

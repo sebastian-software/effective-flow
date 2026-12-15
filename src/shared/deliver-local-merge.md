@@ -51,18 +51,27 @@ delivery tip, `targetOid` or a merge's second parent (`NOT_DELIVERY_TIP` otherwi
 whether that tip is already in the base (`merge-base --is-ancestor`), then repeats the step 1.1
 checks, then the expected base. By `status`:
 
-- `already-integrated`: skip the expected-base rule, the question and the update; go to removal.
+- `already-integrated`: skip the expected-base rule, the question and the update. In hidden mode
+  reconcile any matching pending delivery before removal.
 - `ready`: run the merge-time check below, then repeat the call with `--apply`; `applied` goes to removal.
 - `base-moved`, from either call: the base-moved rule below.
 
 ```lazy-include
 requirement-deltas
-when: a verified deliver local merge candidate is about to be applied outside hidden mode
+when: a verified deliver local merge candidate is about to be applied, or an already-integrated hidden delivery needs reconciliation
 ```
 
 Before each `local-merge --apply`, run "Merge-time check" with `tool: deliver`, `route: local`,
-`base: expectedOid` and `candidate: targetOid`. On a stop keep the branch and follow "Stops and
-report". If the first apply finds a moved base, discard its check evidence.
+`base: expectedOid` and `candidate: targetOid` outside hidden mode. In hidden mode apply the
+local merge under "Hidden delivery" with the same verified candidate and payload. Find a kept
+delivery using the verified original source ref and repository. For a matching delta record
+attach the actual `localBranch`, `expectedOid` and committed delivery tip before calling
+`pending-merge`; its result replaces the direct apply call. With no matching record, or a
+verified no-delta record, use the existing guarded local update. Route its `base-moved` through
+the same rule with the returned `baseMoved` evidence. A previously uncertain local attempt
+first reconciles its saved candidate before taking a fresh merge decision. On a stop keep
+the branch and follow "Stops and report". If the first apply finds a moved base, discard its
+check evidence.
 
 The base ref moves only by compare-and-swap against `expectedOid`: the creation OID for a
 fast-forward, the merge's first parent for a merge commit. A base that was rewound or rewritten
@@ -123,7 +132,8 @@ advanced source `HEAD` the adoption accepted, or the run stops.
    builds the merge in the delivery worktree with hooks disabled, `expectedOid` as first parent and the delivery tip as second, and
    requires the paths it changes against the first parent to equal the manifest's paths exactly.
    `message` is one line in `language.git` naming only the delivery branch and `<localBranch>`.
-   `merged` leaves the worktree detached at `mergeOid`; `already-integrated` goes to removal.
+   `merged` leaves the worktree detached at `mergeOid`; for `already-integrated`, reconcile hidden
+   delivery evidence before removal.
    `MERGE_CONFLICT` (the helper ran `merge --abort` and switched back), `MERGE_PATHS_MISMATCH` and
    `MERGE_PARENTS_MISMATCH` stop.
 2. Rerun step 4.3 validation on the merged tree; its result is this delivery's verification
@@ -135,8 +145,9 @@ advanced source `HEAD` the adoption accepted, or the run stops.
    move the record to `failed`, and report it as the dirty-validation stop below. Never force a
    checkout or reset.
 4. A failed validation stops after the restore.
-5. After a passing one, apply the merge-time check above at the new `expectedOid` and `mergeOid`.
-   Then `local-merge --apply` with the step 6 shape, `deliveryBranch` and
+5. After a passing one, use the same guarded apply step above with the new `expectedOid` and
+   `mergeOid`, including a new pending attempt and `pending-merge` for a matching hidden delta.
+   The apply input uses the step 6 shape with `deliveryBranch` and
    `creationOid` unchanged, but `expectedOid` as above, `targetOid: <mergeOid>` and
    `expectedParents: [expectedOid, <finalHead>]`, verifies both parents and moves the base; on the
    base it aligns the source as above, with the merge as the new source `HEAD`. A base that moved again (`BASE_CAS_LOST`) stops: no second question and no second merge.

@@ -247,6 +247,7 @@ can be controlled via `review.profile` (`full`/`focused`/`fast`) in the project-
 
 ## Further reading
 
+- [Hidden-mode delivery](worktree-and-delivery.md#hidden-mode) – local delivery evidence, Merge Gate reconciliation, and cleanup
 - [Tools: Implement](tools-implement.md) – how findings feed into `fix`/`refactor`/`build`/`docs`
 - [Tools: Deliver](tools-deliver.md) – `commit`, `pr`, and the `merge-gate` merge gate
 - [Language support](language-support.md) – specialist depth, reduced-depth review, and limitations

@@ -135,6 +135,8 @@ const RUNTIME_SCRIPT_FILES = [
   'canonical-json-core.mjs',
   'requirement-deltas.mjs',
   'requirement-deltas-core.mjs',
+  'requirement-deltas-delivery-core.mjs',
+  'requirement-deltas-hidden-core.mjs',
   'requirement-deltas-merge-core.mjs',
   'requirement-deltas-parse-core.mjs',
   'capture.mjs',
@@ -425,6 +427,53 @@ function assertConfigResolveSmoke(target, helper) {
     ) {
       fail(`${target} config-resolve failed\n${result.stdout}${result.stderr}`);
     }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+function assertRequirementDeltasSmoke(target, helper) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-deltas-smoke-')));
+  const git = (...args) => run('git', args, { cwd });
+  const delta = (operation, input) =>
+    parseJson(
+      run(process.execPath, [helper, operation], {
+        cwd,
+        input: JSON.stringify({ cwd, tool: 'merge-gate', ...input }),
+      }),
+      `${target} ${operation}`,
+    );
+  try {
+    git('init', '--quiet');
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit',
+      '--quiet',
+      '--allow-empty',
+      '-m',
+      'fixture',
+    );
+    const head = git('rev-parse', 'HEAD');
+    const checked = delta('merge-check', {
+      base: head,
+      candidate: head,
+      artifactDir: 'docs/plan',
+      route: 'forge',
+    });
+    if (!checked.ok || checked.data?.passed !== true || checked.data?.affected !== false)
+      fail(`${target} bundled merge-check did not pass the unchanged delivery`);
+    writeFileSync(join(cwd, '.git', 'info', 'exclude'), '.effective-flow/\n');
+    mkdirSync(join(cwd, '.effective-flow'));
+    writeFileSync(
+      join(cwd, '.effective-flow', 'project-setup.md'),
+      '# Effective Flow project setup\n\n## Configuration\n\n| Key | Value |\n| --- | --- |\n| visibility | hidden |\n',
+    );
+    const listed = delta('pending-list', { observe: true });
+    if (!listed.ok || !Array.isArray(listed.data?.records) || listed.data.records.length)
+      fail(`${target} bundled pending-list did not read the empty hidden store`);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -990,6 +1039,7 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
     assertMechanicsSmoke(target, join(scripts, 'effective-flow-mechanics.mjs'));
     assertPlanPublicationScanSmoke(target, join(scripts, 'plan-publication.mjs'));
     assertConfigResolveSmoke(target, join(scripts, 'config-resolve.mjs'));
+    assertRequirementDeltasSmoke(target, join(scripts, 'requirement-deltas.mjs'));
     assertSetupStatusSmoke(target, scripts);
     assertStateLockSmoke(target, join(scripts, 'effective-flow-state.mjs'));
     assertStateMemorySmoke(target, join(scripts, 'effective-flow-state.mjs'));

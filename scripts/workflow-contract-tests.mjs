@@ -291,6 +291,17 @@ const MAPPING = {
     'requirement-deltas-core',
     'system-state-core',
   ],
+  'src/scripts/requirement-deltas-hidden-core.mjs': [
+    ...SCRIPT_SCANS,
+    'requirement-deltas-hidden-core',
+  ],
+  'src/scripts/requirement-deltas-delivery-core.mjs': [
+    ...SCRIPT_SCANS,
+    'delivery-selection-git',
+    'remote-tracker',
+    'requirement-deltas',
+    'requirement-deltas-hidden-core',
+  ],
   'src/scripts/setup-status-core.mjs': [...SCRIPT_SCANS, 'build-lib', 'setup-status-core'],
   'src/shared/build-delegated-run.md': [
     ...SHARED_SCANS,

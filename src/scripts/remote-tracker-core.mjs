@@ -4716,6 +4716,17 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
     case 'pr-read': {
       if (flattened?.output !== undefined) return { ...flattened, repository: repository.slug };
       const record = normalizePullRequestRecord(flattened, repository, metadata);
+      if (input.deliveryIdentity === true) {
+        return {
+          ...record,
+          deliveryIdentity: {
+            baseRepository: repositorySlug(flattened?.base?.repo),
+            headSha: flattened?.head?.sha,
+            merged: flattened?.merged,
+            nodeId: flattened?.node_id,
+          },
+        };
+      }
       return repository.provider === 'forgejo' && flattened?.merged === true
         ? { ...record, state: 'merged' }
         : record;
@@ -6851,7 +6862,8 @@ async function executePrWakeWaitCall(input, options) {
 // (older than the Gitea 1.16 API surface) leaves the window itself unguarded, and there is no local
 // substitute for that.
 async function mergeHeadGuard(input, repository, runner) {
-  const expected = expectedHeadSha(input.payload ?? input);
+  const payload = input.payload ?? input;
+  const expected = expectedHeadSha(payload);
   const status = (await readPullRequestStatus(input, repository, runner)).result;
   const actual = typeof status.headSha === 'string' ? status.headSha.toLowerCase() : undefined;
   if (actual !== expected) {
@@ -6859,6 +6871,14 @@ async function mergeHeadGuard(input, repository, runner) {
       number: status.number,
       expectedHeadSha: expected,
       actualHeadSha: actual,
+      merged: false,
+    });
+  }
+  if (payload.expectedBaseRef !== undefined && status.baseRef !== payload.expectedBaseRef) {
+    fail('STALE_WRITE', 'pull-request target moved after the caller verified it', {
+      number: status.number,
+      expectedBaseRef: payload.expectedBaseRef,
+      actualBaseRef: status.baseRef,
       merged: false,
     });
   }

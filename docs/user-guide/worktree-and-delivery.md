@@ -586,6 +586,17 @@ trace of Effective Flow in the branch, its history, or the pull request:
   comments posted by `iterate` carry no marker (see
   [Remote tracker](./remote-tracker.md#hidden-mode)).
 
+Approved requirement deltas stay in the main checkout's private runtime state until delivery is
+confirmed. Worktrees linked to that checkout share the records. An automatic PR merge requires
+local evidence for the current delivery, including a receipt for a verified delivery without
+deltas. The merge gate hands back a PR when it cannot verify that evidence. For pending deltas,
+the existing forge routes also hand back for manual merge.
+
+After a manual merge, run `merge-gate` in merge mode from the same checkout or use `cleanup` to
+preview and confirm reconciliation. The replay verifies the actual merge target and checks the
+deltas against the current local specs. An unexpected target or a stale delta stays pending with
+a local repair report.
+
 ## Interplay with `/effective-flow pr`
 
 At effective `pr` completion, the final step delegates to

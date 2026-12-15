@@ -215,6 +215,11 @@ when: Phase 1 step 4 runs outside hidden mode with a resolved `tracker.mode` of 
 ```
 
 ```lazy-include
+requirement-deltas
+when: Phase 1 step 4 inventories hidden delivery state or applies its confirmed cleanup action
+```
+
+```lazy-include
 cleanup-command-runs
 when: Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/command-runs/`
 ```
@@ -315,6 +320,8 @@ when: `cleanup plan` returns a `worktree:` item with `proof: "preserved-plan-sup
    `cleanup-triage-reports` defines.
    **Issue state:** outside hidden mode and with a remote or external tracker, inventory, list,
    confirm and reconcile it as `cleanup-issue-state` defines, discarded plans included.
+   **Hidden delivery:** preview private pending records through "Hidden delivery". Apply only
+   confirmed replay, discard, journal repair or dead-lock recovery with the preview's version and fresh evidence.
    **Command runs:** when `.effective-flow/command-runs/` exists, inventory, list, confirm and prune
    its records with their log sizes as `cleanup-command-runs` defines; never stop a process.
    **PR wake results:** when `.effective-flow/pr-wake/` exists, inventory, list, confirm and prune
@@ -595,6 +602,7 @@ Execute per class:
 - **Autopilot ledgers:** confirm and prune as `cleanup-autopilot-ledgers` defines.
 - **Triage reports:** confirm and prune as `cleanup-triage-reports` defines.
 - **Issue state:** confirm, apply and advance as `cleanup-issue-state` defines.
+- **Hidden delivery:** apply the confirmed operation under "Hidden delivery" with its previewed evidence. Report superseded, suspended and unresolved records locally.
 - **Pass records and planning claims:**{{PORTABLE_ROUTE:flat-planning-cleanup}} ask "Claim" above once per listed item, never for all at
   once. First prune each confirmed pass record with
   `node <skill-root>/scripts/issue-buddy.mjs pass-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","passId":"<passId>","acquiredAt":"<acquiredAt from pass-list>","proof":"process-dead"}'`,

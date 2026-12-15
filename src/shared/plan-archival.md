@@ -55,10 +55,15 @@ configuration:
 
 ### Requirement deltas
 
-When the plan carries `## Requirement deltas` (German `## Anforderungsdeltas`), read
+```lazy-include
+requirement-deltas
+when: the hidden arm reached its pre-archive capture or a standard-mode plan has a requirement-delta section
+```
+
+When a standard-mode plan carries `## Requirement deltas` (German `## Anforderungsdeltas`), read
 `shared/requirement-deltas.md`, "Archival", and run its `apply` before the state action of States
-A, C and D; it states the inputs, the report line and the hidden-mode `pending` line. Like every
-archival stop, a delta failure never aborts the handback.
+A, C and D; it states the inputs and the report line. Like every archival stop in standard mode,
+a delta failure never aborts the handback.
 
 ### Detection
 
@@ -272,6 +277,15 @@ main checkout and the plan was never tracked, so there is nothing to take over a
 copy is the **only** copy. Every operation runs in `RUNTIME_STATE_ROOT`, passed explicitly, whatever
 the delivery shape — worktree, in-place with delivery, and in-place without delivery alike:
 
+After the path and collision checks and before marking or moving the plan, run `pending-record`
+under "Hidden delivery" with `cwd: RUNTIME_STATE_ROOT`, the resolved `artifactDir`, the original
+relative plan path as `file` and this workflow as `tool`, even when the approved plan has no
+deltas. Retain the returned key with the handback. Capture failure blocks the hidden delivery.
+The deferred Autopilot caller instead carries the record it created before publication.
+For uncommitted in-place work, before marking the plan also attach the owned change endpoints
+and verified current parent under "Hidden delivery". Run that candidate call in `EXECUTION_ROOT`
+without staging. Stop the handback if its complete implementation paths cannot be verified.
+
 1. If the basis already lies under `<plan.dir>/archive/`, take the archived-basis result and change
    nothing. Otherwise derive `P` and `A` exactly as under "Detection", as absolute paths under
    `RUNTIME_STATE_ROOT`.
@@ -295,6 +309,8 @@ the delivery shape — worktree, in-place with delivery, and in-place without de
 The hidden arm stages nothing, takes nothing into `EXECUTION_ROOT`, adds no plan state to the
 handback commit, and runs **no** main-checkout cleanup: removing the only copy would lose the plan.
 Its report line names the archive path in the main checkout, or the stop with both paths.
+For uncommitted in-place work, also give the key and attempt ID in the local report for later
+commit verification and replay.
 
 ### Report vocabulary
 

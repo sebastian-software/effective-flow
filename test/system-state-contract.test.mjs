@@ -301,7 +301,10 @@ test('archival keeps the handback going on a failed delta apply and routes the b
     archival,
     /read `shared\/requirement-deltas\.md`, "Archival", and run its `apply` before the state action of States A, C and D/,
   );
-  assert.match(archival, /Like every archival stop, a delta failure never aborts the handback\./);
+  assert.match(
+    archival,
+    /Like every archival stop in standard mode, a delta failure never aborts the handback\./,
+  );
   assert.match(
     archival,
     /A plan with requirement deltas adds the third line `shared\/requirement-deltas\.md`, "Archival", names\./,
@@ -342,7 +345,7 @@ test('archival keeps the handback going on a failed delta apply and routes the b
   const handback = flat(read('shared/worktree-integration.md'));
   assert.match(
     handback,
-    /Each `Requirement deltas:` blocked or unplaced line from archival is passed verbatim on its own line\./,
+    /In standard mode, each `Requirement deltas:` blocked or unplaced line from archival is passed verbatim on its own line\. In hidden mode .*Keep all delta diagnostics in the local completion report\./,
   );
   assert.match(
     handback,
@@ -351,6 +354,10 @@ test('archival keeps the handback going on a failed delta apply and routes the b
   assert.match(
     flat(read('tools/pr.md')),
     /`Requirement deltas:` blocked or unplaced lines, copied verbatim into the description/,
+  );
+  assert.match(
+    flat(read('tools/pr.md')),
+    /Exclude all `Requirement deltas:` machine lines from the assembled payload\. Before any create or body update, run `pending-publication-check` on the final title and body, including appended lines and footers/,
   );
 });
 

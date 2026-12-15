@@ -69,7 +69,13 @@ import {
   guardTarget,
 } from './runtime-state-guard.mjs';
 import { makeContext, readWorkingFile, resolveSystemLayout } from './system-state-core.mjs';
-import { decode, fenceScan, headingOf, splitLines } from './system-state-forms-core.mjs';
+import {
+  decode,
+  fenceScan,
+  headingOf,
+  splitLines,
+  withoutByteOrderMark,
+} from './system-state-forms-core.mjs';
 
 // The pure half, re-exported so every caller of the helper has one import.
 export {
@@ -276,7 +282,7 @@ async function fetchBaseTip(deps, cwd, baseBranch) {
 
 // Reads the canonical spec set and decides whether it is readable enough to judge deltas: a call
 // status, an unreadable or unsafe spec file, or an unsafe spec directory is `unreadable`.
-async function readCanonical(input, deps) {
+export async function readCanonical(input, deps) {
   let data;
   try {
     data = await canonicalCapabilitySpecs(input, {
@@ -629,14 +635,19 @@ async function discard(fs, file, track) {
 // modification time it had then, and the text it held. A writer that opened the file before it moved
 // and wrote after the proof changes at least one of them. Link counts and change times are left
 // out, since putting the file back by link changes them.
-async function unchanged(fs, aside, claimed) {
+async function unchanged(
+  fs,
+  aside,
+  claimed,
+  readText = async (file) => decode(await fs.readFile(file)),
+) {
   try {
     const now = await fs.lstat(aside);
     return (
       now.ino === claimed.info.ino &&
       now.size === claimed.info.size &&
       now.mtimeMs === claimed.info.mtimeMs &&
-      decode(await fs.readFile(aside)) === claimed.text
+      (await readText(aside)) === claimed.text
     );
   } catch {
     return false;
@@ -664,7 +675,8 @@ async function releaseAside(fs, aside, claimed, track) {
     keep('could not be retained');
   }
   track.retained.push(retained);
-  if (!(await unchanged(fs, retained, claimed))) keep('changed after it was checked');
+  if (!(await unchanged(fs, retained, claimed, track.readText)))
+    keep('changed after it was checked');
   await discard(fs, aside, track);
 }
 
@@ -748,13 +760,14 @@ async function claimFile(fs, target, expected, track) {
   if (info.isSymbolicLink() || !info.isFile()) {
     fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
   }
-  const aside = siblingName(target, 'aside');
+  const aside = track.claimPath ?? siblingName(target, 'aside');
+  await track.beforeClaim?.();
   await fs.rename(target, aside);
   let text = null;
   let moved = null;
   try {
     moved = await fs.lstat(aside);
-    text = decode(await fs.readFile(aside));
+    text = track.readText ? await track.readText(aside) : decode(await fs.readFile(aside));
   } catch (error) {
     await putBack(fs, aside, target, track);
     throw error;
@@ -799,9 +812,22 @@ function newTrack(retainer = null) {
 // the private temporary file before it is linked in, so it can never hold a later edit.
 async function writeGuarded(fs, target, text, { create, expected, track = newTrack() }) {
   const temporary = siblingName(target, 'tmp');
-  await fs.writeFile(temporary, text, { flag: 'wx', mode: 0o644 });
+  await track.beforeWrite?.(temporary);
+  await fs.writeFile(temporary, text, { flag: 'wx', mode: track.mode ?? 0o644 });
   try {
+    if (track.durable) {
+      const handle = await fs.open(
+        temporary,
+        nodeFsSync.constants.O_RDONLY | nodeFsSync.constants.O_NOFOLLOW,
+      );
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    }
     track.output = decode(await fs.readFile(temporary));
+    await track.beforeWrite?.(temporary);
     if (create) {
       await fs.link(temporary, target);
       track.linked = true;
@@ -838,6 +864,70 @@ async function removeGuarded(fs, target, expected, track = newTrack()) {
   await releaseAside(fs, claimed.aside, claimed, track);
 }
 
+// Hidden replay persists its claim path before calling this writer. The same conditional
+// replacement and inode retention used by archival protect a concurrent editor here.
+export async function writeHiddenSpecEdit(
+  context,
+  root,
+  target,
+  { before, after, claimPath, readText },
+) {
+  const fs = context.fs;
+  const guard = { cwd: root, runner: context.runner, env: context.env };
+  const retainer = makeRetainer(fs, context, root);
+  if (before !== null) await retainer.prepare();
+  const track = Object.assign(newTrack(retainer), {
+    claimPath,
+    readText,
+    mode: 0o600,
+    durable: true,
+    async beforeWrite(temporary) {
+      await guardTarget(guard, temporary);
+      await assertDirectoryChain(root, path.dirname(target));
+    },
+    async beforeClaim() {
+      await guardTarget(guard, claimPath);
+      await assertDirectoryChain(root, path.dirname(target));
+      try {
+        await fs.lstat(claimPath);
+      } catch (error) {
+        if (error?.code === 'ENOENT') return;
+        throw error;
+      }
+      fail('APPLY_UNSAFE', `${path.basename(target)} has an unresolved write claim`);
+    },
+  });
+  await guardTarget(guard, target);
+  if (after === null) await removeGuarded(fs, target, before, track);
+  else await writeGuarded(fs, target, after, { create: before === null, expected: before, track });
+  if (track.strays.length > 0) fail('APPLY_UNSAFE', 'a hidden write left a temporary file behind');
+}
+
+export async function recoverHiddenSpecClaim(
+  context,
+  root,
+  target,
+  claimPath,
+  expected,
+  readText,
+  restore,
+) {
+  const fs = context.fs;
+  const guard = { cwd: root, runner: context.runner, env: context.env };
+  const retainer = makeRetainer(fs, context, root);
+  await retainer.prepare();
+  await guardTarget(guard, target);
+  await guardTarget(guard, claimPath);
+  const info = await fs.lstat(claimPath);
+  const text = await readText(claimPath);
+  if (!info.isFile() || text !== expected) fail('APPLY_UNSAFE', 'the hidden write claim changed');
+  await assertDirectoryChain(root, path.dirname(target));
+  if (restore) await fs.link(claimPath, target);
+  const track = Object.assign(newTrack(retainer), { readText });
+  await releaseAside(fs, claimPath, { info, text }, track);
+  if (track.strays.length > 0) fail('APPLY_UNSAFE', 'a hidden write claim could not be released');
+}
+
 // ---------------------------------------------------------------------------------------------
 // Plan reading (plan-lint's trusted path)
 
@@ -858,15 +948,17 @@ function defaultReadPlan({ cwd, artifactDir, file }) {
   return text;
 }
 
-async function readPlanDeltas(input, deps) {
+export async function readPlanDeltas(input, deps) {
   const text = await (deps.readPlan ?? defaultReadPlan)({
     cwd: input.planCwd ?? input.cwd,
     artifactDir: input.artifactDir,
     file: input.file,
   });
+  const { baseBranch, error: baseBranchError } = readBaseBranchHeader(text);
   return {
     ...parseDeltaSections(planSectionsByMeaning(text, DELTA_SECTION_MEANING)),
-    baseBranch: readBaseBranchHeader(text).baseBranch,
+    baseBranch,
+    baseBranchError,
     text,
   };
 }
@@ -1170,87 +1262,13 @@ async function applyOperation(input, deps) {
     );
   }
 
-  // Plan every edit in memory first; nothing is written until every file was read.
   const fs = context.fs;
   const checkoutRoot = layout.layerRoot;
   const specDir = path.join(layout.systemAbsolute, SPECS_SEGMENT);
-  const relativeDir = `${layout.systemRelative}/${SPECS_SEGMENT}`;
   const relativeOf = (absolute) => path.relative(checkoutRoot, absolute).split(path.sep).join('/');
-  // A new capability file takes the marker language of its delta's record; an existing file keeps
-  // its own, so every block in it is rendered in that language.
-  const languages = new Map(before.data.files.map((file) => [file.path, file.language]));
-  const files = new Map();
-  const entryRelative = `${layout.systemRelative}/index.md`;
-  const loadFile = async (relative, absolute) => {
-    if (files.has(relative)) return files.get(relative);
-    const result = await readWorkingFile(context, layout, absolute);
-    let state;
-    if (result.status === 'ok') {
-      if (
-        relative !== entryRelative &&
-        !matchesSnapshot(result.text, capabilityOfPath(relative), beforeIndex)
-      ) {
-        fail('APPLY_UNSAFE', `${relative} changed since its requirements were checked`);
-      }
-      state = {
-        relative,
-        absolute,
-        original: result.text,
-        lines: splitLines(result.text),
-        create: false,
-      };
-    } else if (result.status === 'absent') {
-      state = { relative, absolute, original: null, lines: null, create: true };
-    } else {
-      fail('APPLY_UNSAFE', `${relative}: ${result.status} (${result.reason ?? 'unknown'})`);
-    }
-    files.set(relative, state);
-    return state;
-  };
-  const entryAdds = [];
-  const reconciled = [];
-  let entryStatus = null;
-  const unplaced = [];
+  let prepared;
   try {
-    for (const delta of parsed.deltas) {
-      if (pre.realized.includes(delta.id)) {
-        // A first add interrupted after its capability file was written but before the entry was,
-        // leaves the requirement realized and its link missing: queue the link again.
-        if (delta.operation === 'add') {
-          reconciled.push(beforeIndex.live.get(delta.id)?.capability ?? delta.capability);
-        }
-        continue;
-      }
-      const slug =
-        delta.operation === 'add' ? delta.capability : beforeIndex.live.get(delta.id).capability;
-      const relative = `${relativeDir}/${slug}.md`;
-      const state = await loadFile(relative, path.join(specDir, `${slug}.md`));
-      if (state.lines === null) {
-        state.lines = [`# ${titleOf(slug)}`];
-        entryAdds.push(slug);
-      }
-      const language = languages.get(relative) ?? parsed.languages.get(delta.id) ?? 'en';
-      languages.set(relative, language);
-      state.lines = editLines(state.lines, delta, language, relative, unplaced);
-      state.dirty = true;
-    }
-    const linked = [...new Set([...entryAdds, ...reconciled])];
-    if (linked.length > 0) {
-      const entry = await loadFile(entryRelative, path.join(layout.systemAbsolute, 'index.md'));
-      if (entry.create) {
-        files.delete(entry.relative);
-        entryStatus = 'entry-absent';
-      } else {
-        for (const slug of linked) {
-          const next = entryWithCapability(entry.lines, slug);
-          if (next !== null) {
-            entry.lines = next;
-            entry.dirty = true;
-          }
-        }
-        if (entryAdds.length > 0 || entry.dirty === true) entryStatus = 'updated';
-      }
-    }
+    prepared = await prepareSpecEdits(parsed, before.data, beforeIndex, pre, context, layout);
   } catch (error) {
     if (!(error instanceof RequirementDeltasError)) throw error;
     return envelopeData(
@@ -1258,10 +1276,7 @@ async function applyOperation(input, deps) {
       blockedApply(base, [failure('delta-apply-failed', null, error.message)]),
     );
   }
-
-  const changed = [...files.values()].filter(
-    (state) => state.dirty === true && `${state.lines.join('\n')}\n` !== state.original,
-  );
+  const { changed, entryStatus, unplaced } = prepared;
   const written = [];
   const created = [];
   const retainer = makeRetainer(fs, context, config?.runtimeStateRoot ?? checkoutRoot);
@@ -1327,6 +1342,99 @@ async function applyOperation(input, deps) {
     unplaced,
     inherited: inheritedOf(after.data),
   });
+}
+
+// Plan every edit in memory first; nothing is written until every file was read.
+export async function prepareSpecEdits(
+  parsed,
+  before,
+  beforeIndex,
+  pre,
+  context,
+  layout,
+  readFile = readWorkingFile,
+) {
+  const specDir = path.join(layout.systemAbsolute, SPECS_SEGMENT);
+  const relativeDir = `${layout.filePrefix}${SPECS_SEGMENT}`;
+  // A new capability file takes the marker language of its delta's record; an existing file keeps
+  // its own, so every block in it is rendered in that language.
+  const languages = new Map(before.files.map((file) => [file.path, file.language]));
+  const files = new Map();
+  const entryRelative = `${layout.filePrefix}index.md`;
+  const loadFile = async (relative, absolute) => {
+    if (files.has(relative)) return files.get(relative);
+    const result = await readFile(context, layout, absolute);
+    let state;
+    if (result.status === 'ok') {
+      if (
+        relative !== entryRelative &&
+        !matchesSnapshot(result.text, capabilityOfPath(relative), beforeIndex)
+      ) {
+        fail('APPLY_UNSAFE', `${relative} changed since its requirements were checked`);
+      }
+      state = {
+        relative,
+        absolute,
+        original: result.text,
+        lines: splitLines(layout.hidden ? withoutByteOrderMark(result.text) : result.text),
+        create: false,
+      };
+    } else if (result.status === 'absent') {
+      state = { relative, absolute, original: null, lines: null, create: true };
+    } else {
+      fail('APPLY_UNSAFE', `${relative}: ${result.status} (${result.reason ?? 'unknown'})`);
+    }
+    files.set(relative, state);
+    return state;
+  };
+  const entryAdds = [];
+  const reconciled = [];
+  let entryStatus = null;
+  const unplaced = [];
+  for (const delta of parsed.deltas) {
+    if (pre.realized.includes(delta.id)) {
+      // A first add interrupted after its capability file was written but before the entry was,
+      // leaves the requirement realized and its link missing: queue the link again.
+      if (delta.operation === 'add') {
+        reconciled.push(beforeIndex.live.get(delta.id)?.capability ?? delta.capability);
+      }
+      continue;
+    }
+    const slug =
+      delta.operation === 'add' ? delta.capability : beforeIndex.live.get(delta.id).capability;
+    const relative = `${relativeDir}/${slug}.md`;
+    const state = await loadFile(relative, path.join(specDir, `${slug}.md`));
+    if (state.lines === null) {
+      state.lines = [`# ${titleOf(slug)}`];
+      entryAdds.push(slug);
+    }
+    const language = languages.get(relative) ?? parsed.languages.get(delta.id) ?? 'en';
+    languages.set(relative, language);
+    state.lines = editLines(state.lines, delta, language, relative, unplaced);
+    state.dirty = true;
+  }
+  const linked = [...new Set([...entryAdds, ...reconciled])];
+  if (linked.length > 0) {
+    const entry = await loadFile(entryRelative, path.join(layout.systemAbsolute, 'index.md'));
+    if (entry.create) {
+      files.delete(entry.relative);
+      entryStatus = 'entry-absent';
+    } else {
+      for (const slug of linked) {
+        const next = entryWithCapability(entry.lines, slug);
+        if (next !== null) {
+          entry.lines = next;
+          entry.dirty = true;
+        }
+      }
+      if (entryAdds.length > 0 || entry.dirty === true) entryStatus = 'updated';
+    }
+  }
+
+  const changed = [...files.values()].filter(
+    (state) => state.dirty === true && `${state.lines.join('\n')}\n` !== state.original,
+  );
+  return { changed, entryStatus, unplaced };
 }
 
 function blockedVerify(base, failures) {

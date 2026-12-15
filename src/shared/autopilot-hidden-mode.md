@@ -40,6 +40,10 @@ run started from a linked worktree still finds the plan.
   `Appendix:` or `Keep draft:`, and "Before `pr`" in `scored-decisions` drops the plan-path source
   reference.
 - **Delivery base.** Its ceiling is `full` (`autopilot-delivery-conflict` step 6).
+- **Delivery evidence.** At the pre-delivery gate call `pending-record` under "Hidden delivery"
+  with the approved plan and then attach the final verified PR candidate with the returned key.
+  A record failure stops the push. Call `pending-bind` with the resulting verified PR number
+  before deferred archival. A failed bind preserves the unbound attempt for recovery.
 - **Deferred archival.** Only after `delivery-confirm` recorded the verified pushed head, run the
   "Hidden arm" of `plan-archival` yourself with `RUNTIME_STATE_ROOT`, `plan.dir`, the plan's
   repository-relative path and its language: mark implemented, then the no-clobber move. A plan

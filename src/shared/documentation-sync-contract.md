@@ -113,6 +113,11 @@ system-state surface rules above apply to it unchanged: absence at base and head
   hash: its keys decide, and an edit to it is a follow-up beside the verdict. In hidden mode the
   gate gives verdicts only.
 
+For a planless hidden delivery, also judge the complete candidate diff against its verified
+target, using the current local capability specs to check for normative impact. Record the private
+`documentationSync: no-normative-change` verdict only when no requirement needs adding, changing
+or retiring. Carry the judged tree and base OIDs into handback. Reassess if either changes.
+
 ```lazy-include
 requirement-deltas
 when: the capability spec surface shows a normative edit, or the run's plan carries a `## Requirement deltas` section

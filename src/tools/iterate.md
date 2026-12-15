@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 2000
+contextBudget: 2007
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -1091,13 +1091,20 @@ when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or
 
 ```lazy-include
 requirement-deltas
-when: an iterate round is about to push a verified result or hand back local commits outside hidden mode
+when: an iterate round is about to push a verified result or hand back local commits
 ```
 
 ### Phase 5: Delivery back (PR mode only)
 
-Before step 1, apply "Publication recheck" against the PR's actual base with `mode: pr` and
+Outside hidden mode, before step 1 apply "Publication recheck" against the PR's actual base with `mode: pr` and
 `route: forge`. On a stop, retain the commits and checkout and report at Phase 6 via the controlled-stop lifecycle.
+In hidden mode check the existing PR identity and look up its local attempt under "Hidden delivery".
+For pending deltas prove that the final head contains the recorded delivery and the previous
+verified PR head, on the same source and target. A pending attempt with unproved lineage stops
+the push. The existing delta record follows the verified lineage. A no-delta receipt for the
+previous head cannot authorize the new head; create a fresh receipt only with both no-change
+verdicts at the new head. Check the outgoing commits and every final reply or summary through
+`pending-publication-check` under "Hidden delivery" before its respective write.
 
 1. Push the head branch normally (no force). If the push fails due to diverged remote history:
    stop, report the conflict, overwrite no history, and resolve no threads.

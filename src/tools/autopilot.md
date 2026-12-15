@@ -1,7 +1,7 @@
 ---
 description: "Drives one trusted GitHub, Forgejo or Gitea issue or one local plan unattended to a draft pull request, and continues one intent-approved plan pull request (--plan-pr <N> or its URL) on its own branch: Issue Buddy plans and deep-reviews an issue and publishes its plan for a person's intent approval, a plan is implemented only while plan-approval verify reports it approved at entry and before delivery, the plan's recommended workflow implements it, every question is resolved by recorded 1–10 option scores, and the draft pull request documents close decisions, blockers and architecture fit; in hidden mode it takes only a plan file and keeps that record local. Never asks the user, never marks a pull request ready and never merges."
 catalogHint: "Takes one issue or plan unattended to a draft pull request, with decisions recorded."
-contextBudget: 575
+contextBudget: 576
 ---
 
 # Effective Flow Autopilot
@@ -95,6 +95,11 @@ when: the run has its run id and is about to start its first downstream workflow
 ```lazy-include
 autopilot-hidden-mode
 when: preflight step 1 retained `HIDDEN_MODE` as true
+```
+
+```lazy-include
+requirement-deltas
+when: the pre-delivery gate records an approved hidden-mode delivery
 ```
 
 ```lazy-include
