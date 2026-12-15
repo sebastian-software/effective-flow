@@ -3420,7 +3420,9 @@ async function writeSetApply(input, deps) {
             }
             reasonId = own?.commentId ?? posted?.id;
             reasonWriteStamp = Date.parse(
-              posted?.updatedAt ?? posted?.updated_at ?? posted?.createdAt ?? posted?.created_at,
+              posted?.updatedAt ??
+                posted?.updated_at ??
+                (own ? undefined : (posted?.createdAt ?? posted?.created_at)),
             );
             record.superseded = current.managed.others
               .filter((other) => !other.own)

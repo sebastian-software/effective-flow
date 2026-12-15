@@ -1791,6 +1791,47 @@ test('a confirmed rejection writes one reason before closing, and retries preser
   assert.equal(fake.mutations().length, 2);
 });
 
+test('a rejection accepts only the issue revision attributable to the reason edit', async (t) => {
+  const createdAt = '2026-11-23T09:00:00.000Z';
+  const editTime = '2026-11-23T12:00:00.000Z';
+  for (const [label, updatedAt, issueRevision, expected] of [
+    ['matching revision', editTime, editTime, 'applied'],
+    ['unrelated revision', editTime, '2026-11-23T12:01:00.000Z', 'partial'],
+    ['missing edit timestamp', undefined, createdAt, 'partial'],
+  ]) {
+    await t.test(label, async (t) => {
+      const root = repository(t);
+      const fake = forge({ issues: rejectionIssues() });
+      const selection = { references: ['#1'] };
+      await triageRun(root, fake, {
+        selection,
+        assess: needsWork,
+        drafts: () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }],
+      });
+      const [existing] = managedComments(fake, 1);
+      const tracker = async (operation, input, options) => {
+        const result = await fake.tracker(operation, input, options);
+        if (operation === 'issue-comment-update' && result.ok) {
+          fake.state.issues.get(1).updatedAt = issueRevision;
+          return { ...result, data: { result: { ...result.data.result, createdAt, updatedAt } } };
+        }
+        return result;
+      };
+      const { apply } = await prepareRejection(root, { ...fake, tracker });
+      const {
+        issues: [outcome],
+      } = await apply();
+      assert.equal(outcome.outcome, expected);
+      assert.equal(fake.state.issues.get(1).state, expected === 'applied' ? 'closed' : 'open');
+      assert.deepEqual(
+        managedComments(fake, 1).map(({ id }) => id),
+        [existing.id],
+      );
+      if (expected === 'partial') assert.equal(outcome.failed.code, 'TRIAGE_CLOSE_RECOVERY');
+    });
+  }
+});
+
 test('an uncertain close with an open issue requires recovery after the unsettled window', async (t) => {
   const root = repository(t);
   const fake = forge({

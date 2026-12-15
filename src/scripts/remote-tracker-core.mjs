@@ -5005,8 +5005,13 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
       return (Array.isArray(flattened) ? flattened : (flattened?.reviews ?? [])).map(
         normalizeReview,
       );
-    case 'issue-comment-update':
-      return normalizeComment(flattened);
+    case 'issue-comment-update': {
+      const updatedAt = normalizeTimestamp(flattened?.updated_at, flattened?.updatedAt);
+      return {
+        ...normalizeComment(flattened),
+        ...(updatedAt === undefined ? {} : { updatedAt }),
+      };
+    }
     // Forgejo's raw object states a merged pull request as `state: "closed"` beside `merged: true`,
     // while the tea renderer this read used to go through reported `merged` as the state itself.
     // The state is restored from that flag so the move to the raw API changes no caller's reading

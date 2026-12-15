@@ -4057,7 +4057,13 @@ test('issue-comment-update re-reads by ID and applies when the body hash is fres
     },
     {
       status: 0,
-      stdout: JSON.stringify({ id: 23, body: 'Updated plan', user: { login: 'maintainer' } }),
+      stdout: JSON.stringify({
+        id: 23,
+        body: 'Updated plan',
+        user: { login: 'maintainer' },
+        created_at: '2026-12-15T10:00:00Z',
+        updated_at: '2026-12-15T11:30:00+01:00',
+      }),
       stderr: '',
     },
   ]);
@@ -4076,6 +4082,8 @@ test('issue-comment-update re-reads by ID and applies when the body hash is fres
   assert.equal(envelope.ok, true);
   assert.equal(envelope.data.result.id, 23);
   assert.equal(envelope.data.result.body, 'Updated plan');
+  assert.equal(envelope.data.result.createdAt, '2026-12-15T10:00:00.000Z');
+  assert.equal(envelope.data.result.updatedAt, '2026-12-15T10:30:00.000Z');
   assert.equal(runner.calls.length, 2);
   assert.match(runner.calls[0].args.at(-1), /issues\/17\/comments$/);
   assert.match(runner.calls[1].args.join(' '), /issues\/comments\/23/);
