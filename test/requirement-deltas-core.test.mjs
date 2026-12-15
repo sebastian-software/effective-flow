@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import nodeFs from 'node:fs/promises';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1390,9 +1391,9 @@ test('apply: a partial write is restored, and a failed restore lists what is lef
   // The ledger replacement fails after billing.md was written.
   const ledgerFails = {
     ...nodeFs,
-    rename: async (from, to) => {
+    link: async (from, to) => {
       if (String(to).endsWith('ledger.md')) throw refused();
-      return nodeFs.rename(from, to);
+      return nodeFs.link(from, to);
     },
   };
   const partial = await executeOperation('apply', applyInput(root), { ...deps(), fs: ledgerFails });
@@ -1402,14 +1403,14 @@ test('apply: a partial write is restored, and a failed restore lists what is lef
   assert.deepEqual(partial.data.leftover, []);
   assert.deepEqual(snapshot(), before);
 
-  // Every rename after the first fails, so restoring billing.md fails as well.
-  let renames = 0;
+  // Every link after the first fails, so restoring billing.md fails as well.
+  let links = 0;
   const restoreFails = {
     ...nodeFs,
-    rename: async (from, to) => {
-      renames += 1;
-      if (renames >= 2) throw refused();
-      return nodeFs.rename(from, to);
+    link: async (from, to) => {
+      links += 1;
+      if (links >= 2) throw refused();
+      return nodeFs.link(from, to);
     },
   };
   const stuck = await executeOperation('apply', applyInput(root), { ...deps(), fs: restoreFails });
@@ -1450,9 +1451,9 @@ test('apply: a concurrent edit is neither overwritten nor reverted by a restore'
   ]);
   const racing = {
     ...nodeFs,
-    rename: async (from, to) => {
+    link: async (from, to) => {
       if (String(to).endsWith('billing.md')) writeFileSync(indexFile, edited);
-      return nodeFs.rename(from, to);
+      return nodeFs.link(from, to);
     },
   };
   const stale = await executeOperation('apply', applyInput(root), { ...deps(), fs: racing });
@@ -1474,8 +1475,8 @@ test('apply: a concurrent edit is neither overwritten nor reverted by a restore'
   let edited2 = false;
   const afterWrite = {
     ...nodeFs,
-    rename: async (from, to) => {
-      await nodeFs.rename(from, to);
+    link: async (from, to) => {
+      await nodeFs.link(from, to);
       if (String(to).endsWith('billing.md')) renamed = true;
     },
     open: async (target, ...rest) => {
@@ -1496,6 +1497,79 @@ test('apply: a concurrent edit is neither overwritten nor reverted by a restore'
   assert.equal(diverged.data.restored, false);
   assert.deepEqual(diverged.data.leftover, [`${SPECS}/billing.md`]);
   assert.match(readFileSync(lateFile, 'utf8'), /with no gap, edited\./);
+  assert.deepEqual(
+    readdirSync(join(late, SPECS)).filter((name) => name.startsWith('.')),
+    [],
+    'no temporary or moved-aside file stays behind',
+  );
+});
+
+// Invariant: an edit that lands in the window between apply's last read of a file and the swap is
+// kept, because the file is moved aside and proved before anything replaces it; and a writer that
+// recreates the file after the move keeps its file.
+test('apply: an edit inside the swap window is kept, not renamed over', async (t) => {
+  const plan = (root) =>
+    withPlan(root, [
+      ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+    ]);
+  const { root } = repository(t);
+  const file = join(root, SPECS, 'billing.md');
+  const edited = `${readFileSync(file, 'utf8')}\nA note added inside the window.\n`;
+  plan(root);
+  // The edit lands right before the move: the moved file is not what apply planned from.
+  const beforeMove = {
+    ...nodeFs,
+    rename: async (from, to) => {
+      if (String(from).endsWith('billing.md')) writeFileSync(file, edited);
+      return nodeFs.rename(from, to);
+    },
+  };
+  const first = await executeOperation('apply', applyInput(root), { ...deps(), fs: beforeMove });
+  assert.equal(first.data.status, 'blocked', JSON.stringify(first.data));
+  assert.match(JSON.stringify(first.data), /changed since it was read/);
+  assert.equal(readFileSync(file, 'utf8'), edited);
+
+  // A writer recreates the file after it moved aside: its file stays, apply fails.
+  const { root: other } = repository(t);
+  const otherFile = join(other, SPECS, 'billing.md');
+  const rewritten = `${readFileSync(otherFile, 'utf8')}\nRewritten while moved aside.\n`;
+  plan(other);
+  const recreated = {
+    ...nodeFs,
+    link: async (from, to) => {
+      if (String(to).endsWith('billing.md')) writeFileSync(otherFile, rewritten);
+      return nodeFs.link(from, to);
+    },
+  };
+  const second = await executeOperation('apply', applyInput(other), { ...deps(), fs: recreated });
+  assert.equal(second.data.status, 'blocked', JSON.stringify(second.data));
+  assert.equal(readFileSync(otherFile, 'utf8'), rewritten);
+  assert.deepEqual(
+    readdirSync(join(other, SPECS)).filter((name) => name.startsWith('.')),
+    [],
+  );
+
+  // A file this apply created and a writer edited before the restore is kept, never removed.
+  const { root: created } = repository(t);
+  withPlan(created, block('add EXP-001', ['Capability: export'], NEW_EXPORT));
+  const exportFile = join(created, SPECS, 'export.md');
+  const hurt = {
+    ...nodeFs,
+    link: async (from, to) => {
+      if (String(to).endsWith('index.md'))
+        throw Object.assign(new Error('refused'), { code: 'EIO' });
+      return nodeFs.link(from, to);
+    },
+    rename: async (from, to) => {
+      if (String(from).endsWith('export.md')) appendFileSync(exportFile, '\nEdited by hand.\n');
+      return nodeFs.rename(from, to);
+    },
+  };
+  const third = await executeOperation('apply', applyInput(created), { ...deps(), fs: hurt });
+  assert.equal(third.data.status, 'blocked', JSON.stringify(third.data));
+  assert.equal(third.data.restored, false);
+  assert.deepEqual(third.data.leftover, [`${SPECS}/export.md`]);
+  assert.match(readFileSync(exportFile, 'utf8'), /Edited by hand\./);
 });
 
 // Invariant: a retry after a first add that wrote its capability file but not the entry link

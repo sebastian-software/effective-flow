@@ -593,46 +593,108 @@ async function ensureSpecDir(fs, checkoutRoot, specDir, created) {
   }
 }
 
-// The current text of a file as the reader decodes it, or null when it does not exist.
-async function currentText(fs, target) {
-  try {
-    return decode(await fs.readFile(target));
-  } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  }
+// A sibling name for a temporary or moved-aside file, so a rename never crosses a filesystem.
+function siblingName(target, suffix) {
+  return path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.${suffix}`,
+  );
 }
 
-// Writes one file through a temporary file beside it: a replacement renames over the regular file
-// it replaces, a new file is linked into place and fails when the target appeared meanwhile. A
-// replacement states the text it was planned from as `expected` and refuses to rename over a file
-// that holds anything else, so an edit made after the read is never overwritten. Renaming over a
-// file cannot be conditional, so the check narrows the window between it and the rename to those
-// two calls instead of closing it.
-async function writeGuarded(fs, target, text, { create, expected }) {
-  const temporary = path.join(
-    path.dirname(target),
-    `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
-  );
-  await fs.writeFile(temporary, text, { flag: 'wx', mode: 0o644 });
+// Puts a moved-aside file back where it was without ever replacing what a writer put there since:
+// a link fails when the target exists, and then the moved file stays at `aside`, named in the error.
+async function putBack(fs, aside, target) {
   try {
+    await fs.link(aside, target);
+  } catch (error) {
+    if (error?.code === 'EEXIST') {
+      fail('APPLY_UNSAFE', `${path.basename(target)} was written again; its earlier text is kept`, {
+        aside,
+      });
+    }
+    await fs.rename(aside, target);
+    return;
+  }
+  await fs.unlink(aside);
+}
+
+// Takes a regular file out of its place by renaming it aside, which is atomic, and proves the moved
+// file holds `expected`. A file that holds anything else was edited after it was read: it goes back
+// without replacing a newer file and the call fails, so an edit is never discarded. Returns the
+// aside path, or null when `expected` is undefined and nothing is checked.
+async function claimFile(fs, target, expected) {
+  const info = await fs.lstat(target);
+  if (info.isSymbolicLink() || !info.isFile()) {
+    fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
+  }
+  const aside = siblingName(target, 'aside');
+  await fs.rename(target, aside);
+  let text = null;
+  let moved = null;
+  try {
+    moved = await fs.lstat(aside);
+    text = decode(await fs.readFile(aside));
+  } catch (error) {
+    await putBack(fs, aside, target);
+    throw error;
+  }
+  if (moved.isSymbolicLink() || !moved.isFile()) {
+    await putBack(fs, aside, target);
+    fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
+  }
+  if (expected !== undefined && text !== expected) {
+    await putBack(fs, aside, target);
+    fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
+  }
+  return aside;
+}
+
+// Writes one file through a temporary file beside it. A new file is linked into place and fails when
+// the target appeared meanwhile. A replacement moves the target aside first, proves the moved file
+// holds `expected`, the text it was planned from, and links the new file into the vacated place; a
+// writer that created the target meanwhile makes the link fail and keeps its file. No step renames
+// over a file, so no edit is discarded; only a writer already holding the old file open can still
+// write into the moved-aside copy. Returns the text the file holds as written, read from the private
+// temporary file before it is linked in, so it can never hold a later edit.
+async function writeGuarded(fs, target, text, { create, expected }) {
+  const temporary = siblingName(target, 'tmp');
+  await fs.writeFile(temporary, text, { flag: 'wx', mode: 0o644 });
+  let aside = null;
+  try {
+    const output = decode(await fs.readFile(temporary));
     if (create) {
       await fs.link(temporary, target);
       await fs.unlink(temporary);
-      return;
+      return output;
     }
-    const info = await fs.lstat(target);
-    if (info.isSymbolicLink() || !info.isFile()) {
-      fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
+    aside = await claimFile(fs, target, expected);
+    try {
+      await fs.link(temporary, target);
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        await fs.rm(aside, { force: true });
+        aside = null;
+        fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
+      }
+      await putBack(fs, aside, target);
+      aside = null;
+      throw error;
     }
-    if (expected !== undefined && (await currentText(fs, target)) !== expected) {
-      fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
-    }
-    await fs.rename(temporary, target);
+    await fs.rm(aside, { force: true });
+    aside = null;
+    await fs.unlink(temporary);
+    return output;
   } catch (error) {
     await fs.rm(temporary, { force: true });
     throw error;
   }
+}
+
+// Removes a file this apply created, only while it still holds `expected`: it moves aside first, so
+// a file edited since is put back, never deleted, and the call fails.
+async function removeGuarded(fs, target, expected) {
+  const aside = await claimFile(fs, target, expected);
+  await fs.rm(aside, { force: true });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -827,10 +889,8 @@ async function restoreWrites(fs, written, created, relativeOf) {
   const leftover = [];
   for (const state of [...written].reverse()) {
     try {
-      if ((await currentText(fs, state.absolute)) !== state.output) {
-        leftover.push(state.relative);
-      } else if (state.create) {
-        await fs.rm(state.absolute, { force: true });
+      if (state.create) {
+        await removeGuarded(fs, state.absolute, state.output);
       } else {
         await writeGuarded(fs, state.absolute, state.original, {
           create: false,
@@ -999,13 +1059,14 @@ async function applyOperation(input, deps) {
   try {
     if (changed.length > 0) await ensureSpecDir(fs, checkoutRoot, specDir, created);
     for (const state of changed) {
-      await writeGuarded(fs, state.absolute, `${state.lines.join('\n')}\n`, {
+      const next = `${state.lines.join('\n')}\n`;
+      // The text this operation wrote, never a read-back that could hold a later edit; a restore
+      // touches a file only while it still holds exactly this.
+      state.output = await writeGuarded(fs, state.absolute, next, {
         create: state.create,
         expected: state.original,
       });
       written.push(state);
-      // What the file holds now is this operation's output; a restore touches nothing else.
-      state.output = await currentText(fs, state.absolute);
     }
   } catch (error) {
     const restore = await restoreWrites(fs, written, created, relativeOf);
