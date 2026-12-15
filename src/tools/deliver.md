@@ -1,7 +1,7 @@
 ---
 description: "Turns a confirmed selection of current-session local changes into coherent commits on a fresh delivery branch, then opens a pull request or, when delivery.completion is merge and the configured base resolves as a local branch, merges them into that branch; the source checkout changes only through an optional, user-confirmed upstream fast-forward before selection and, on that local path, the alignment of a source checked out on the base."
 catalogHint: "Delivers confirmed local changes as coherent commits in a clean pull request or a local merge."
-contextBudget: 961
+contextBudget: 964
 ---
 
 # Effective Flow Deliver
@@ -118,12 +118,12 @@ a stable order. A partially staged path exposes its staged state and full workin
 different choices. Never collapse them or infer which one the user means.
 
 On the local path, `deliver-local-merge` replaces the committed-range route below.
-Before that route calls `pr`, apply "Publication recheck" with `route: forge`, its refreshed
-range base and its verified `headOid`. A stop ends the handoff and reports the retained branch.
+Before that route calls `pr` outside hidden mode, apply "Publication recheck" with `route: forge`,
+its refreshed range base and its verified `headOid`. A stop reports the retained branch.
 
 ```lazy-include
 requirement-deltas
-when: either deliver pull-request route is about to hand off a verified head to pr outside hidden mode
+when: either deliver pull-request route is about to hand off a verified head to pr
 ```
 
 ```lazy-include
@@ -398,9 +398,12 @@ After every group is a verified commit, require a clean delivery worktree and a 
 range against the refreshed base. Record the final head OID and strongest Conventional Commit effect
 across the range.
 
-Before PR handoff or withdrawal, apply "Publication recheck" on the pull-request path with
+Before PR handoff or withdrawal, apply "Publication recheck" on the standard-mode PR path with
 `route: forge`, the refreshed resolved base and the final verified head. A stop keeps the
 committed branch and follows the delivery stop lifecycle.
+In hidden mode apply the handoff proof under "Hidden delivery" before publication. For a kept
+delivery use the verified original source ref for lookup and the final delivery branch for the
+new attempt. After publication bind any recorded attempt to the verified PR number.
 On the pull-request path, withdraw only the run-owned worktree with one `worktree remove` call for its record, which
 removes only the verified clean worktree without force and retains the local branch;
 any not-`ok` item or failed call takes the lifecycle denial fallback to `cleanup-ready`.

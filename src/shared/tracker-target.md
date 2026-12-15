@@ -223,26 +223,25 @@ when: the canonical Effective Flow label strings must be read for the classifica
 
 Keep those exact strings, role labels by their resolved name, and store them in whichever classification primitive the resolved
 connection exposes — labels, tags, workflow states, or a custom field. Report the chosen primitive
-in the run summary. If the connection exposes **no** classification primitive, the lifecycle cannot
-be represented: `{{SKILL:apply-issues}}` and `{{SKILL:plan-issue}}` abort rather than losing
-the `needsPlanning` role label or `effective-flow-issue-done`, and review publication aborts
-rather than creating findings without severity and action.
+in the run summary. Planning and review publication require the classification capabilities
+for the configured labels they write. A delivery is recorded by its verified PR receipt.
 
 Classification values and native workflow states are separate concepts even when a connection
-represents both through one product field. In particular, `effective-flow-issue-done` remains
-orchestration metadata for a secured PR and never substitutes for a terminal native state;
-`tracker.externalStartedState` is a tool-native state value and is never stored as an Effective Flow
-classification.
+represents both through one product field. `tracker.externalStartedState` is a tool-native state
+value and is never stored as an Effective Flow classification.
 
 The `firmo-` read compatibility and the one-time `sf-` migration are forge history. Do not run,
 emulate, or record them against an external target.
 
-For admission closure, map `effective-flow-follow-up-closed` through the chosen classification
-primitive. Resolve a terminal state separately and use it only when the connection proves its
-semantics are cancelled/not planned. A generic terminal or completed state is insufficient; never
-reuse `tracker.externalDoneState` or `wontfix`. Without an unambiguous cancellation state, leave the
-item open and exclude it through the marker/classification receipt. Repeated writes follow the same
-preview, fresh re-read, unchanged-payload, and stale-write discipline as every other mutation.
+For admission closure, resolve a terminal state only when the connection proves its semantics
+are cancelled/not planned. Without an unambiguous cancellation state, preserve the open issue and
+exclude it through the verified runner receipt. Follow the established preview and fresh-read
+discipline for the reason and terminal transition.
+
+```lazy-include
+remote-tracker-operations
+when: an external issue is classified, deduplicated or published through the Finding records contract
+```
 
 ### Container mechanism
 

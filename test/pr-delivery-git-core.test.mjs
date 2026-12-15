@@ -1355,6 +1355,28 @@ test('planCloseoutListing lists the merge-base diff as name-status entries, a mo
   assert.ok(base);
 });
 
+test('plan evidence includes gitlinks even when diff configuration hides submodules', async (t) => {
+  const { root, base } = repository(t);
+  git(root, 'config', 'diff.ignoreSubmodules', 'all');
+  write(root, PLAN, 'plan\n');
+  git(root, 'add', '--', PLAN);
+  git(root, 'update-index', '--add', '--cacheinfo', `160000,${base},vendor/lib`);
+  git(root, 'commit', '-qm', 'plan and gitlink');
+  const head = git(root, 'rev-parse', 'HEAD');
+  assert.equal(git(root, 'diff', '--name-only', base, head), PLAN);
+  const listing = await planCloseoutListing(ROOT_INPUT(root, head), { runner });
+  assert.deepEqual(listing.entries, [
+    { status: 'A', path: PLAN },
+    { status: 'A', path: 'vendor/lib' },
+  ]);
+  const classification = await planOnlyEvidence(
+    { ...ROOT_INPUT(root, head), planPath: PLAN },
+    { runner },
+  );
+  assert.equal(classification.planOnly, false);
+  assert.equal(classification.changedPathCount, 2);
+});
+
 test('planCloseoutListing diffs from the merge base and returns every Git failure as a PrDeliveryGitError', async (t) => {
   const { root, base } = repository(t);
   branchFrom(root, base, 'feature');

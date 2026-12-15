@@ -390,7 +390,7 @@ external target through the connection's proven native-child listing with
 and resolve to exactly one same-parent native child with the recorded identity. The parent then
 remains a container and is not itself an additional work item. Otherwise remove
 the `needsPlanning` role label in every readable spelling the issue carries, `firmo-needs-planning` included on the
-forge target: the issue is ready to plan. Never set `effective-flow-issue-done`.
+forge target: the issue is ready to plan.
 
 Release the issue's planning claim, then set the issue task to `completed`, annotated `[blocked]`
 when it is not ready, and continue with the next selected issue. One blocked issue must not prevent the remaining issues from

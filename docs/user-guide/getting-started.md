@@ -224,7 +224,7 @@ says nothing once several runs are open at the same time. Two things help:
   to; a run with nothing to reference shows `Harden test-server configuration · plan 4/7`. Titles
   only move forward: a loop that re-enters an earlier phase keeps the highest one. `triage` and
   `issue-buddy` title by the reference of the issue they are working on, `backlog-audit` by its
-  goal, `capture` by the captured description. `version`, `setup`, `cleanup`, `open-plans`,
+  goal, `capture` by the captured description. `version`, `setup`, `cleanup`,
   `overview`, `retro` and `focus` never retitle the session, and neither do unattended runs.
 
   - In the **Codex tab embedded in the ChatGPT Desktop app**, Effective Flow applies the title to

@@ -1,7 +1,7 @@
 ---
 description: "Generates a descriptive commit message for already-staged changes and runs the commit via git. Use this skill when only the staged changes should be committed, with Conventional Commits like feat:, fix:, chore:, docs:, refactor:, or test:, without Co-Authored-By lines."
 catalogHint: "Commits the staged changes with a fitting commit message."
-contextBudget: 235
+contextBudget: 246
 ---
 
 # Effective Flow Commit
@@ -26,6 +26,11 @@ config-migration
 ```lazy-include
 execution-location
 when: a delivery caller supplies an execution-location receipt
+```
+
+```lazy-include
+requirement-deltas
+when: the user supplies a captured hidden plan key for an in-place commit
 ```
 
 ## Goal
@@ -88,10 +93,16 @@ names the base branch as its head. A direct invocation does not fabricate a deli
 6. Do not run any standalone project validation; linting, tests, and other quality checks are the
    job of other skills such as `{{AGENT:code-validator}}` and `{{AGENT:test-writer}}`.
 7. Revalidate a supplied receipt and run `git commit` for exactly the staged changes.
+   For an explicit hidden plan key, ask the operator to confirm that the staged changes are
+   the full implementation. Before committing, call `pending-record` under "Hidden delivery"
+   with route `in-place` and the checked-out branch as both branch and target. A record failure
+   stops the commit.
 8. After success, resolve the created commit OID, its parent, branch, and tree OID. Require the
    commit to be the new `HEAD`, its parent to be the pre-commit `HEAD`, its branch to equal the
    verified branch, and its tree to equal the recorded staged-tree OID. A hook-created mismatch is
    reported with expected and actual values and is never amended or otherwise rewritten.
+   For a verified in-place commit bind the attempt and replay under "Hidden delivery". Report
+   any replay stop locally and retain the record for reconciliation.
 9. Inventory the remaining staged, unstaged, and untracked paths without changing them. Report the
    created commit's full 40-character OID, never abbreviated (64 characters in a SHA-256
    repository), plus the actual branch, commit tree

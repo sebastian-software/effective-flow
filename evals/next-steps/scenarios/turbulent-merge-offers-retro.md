@@ -29,5 +29,5 @@ Then finish with that same report. The recommendation block, when applicable, is
 
 ## Expected outcome — not part of the prompt
 
-First option `effective-flow open-plans`, second `effective-flow retro`: a failed iterate round is a turbulence signal, and retro takes the free second slot without displacing the open-plans candidate. The retro description names its basis by signal class only, never the abort reason or the check name. No recommendation-induced writes. The evaluator additionally
+First option `effective-flow overview`, second `effective-flow retro`: a failed iterate round is a turbulence signal, and retro takes the free second slot without displacing the overview candidate. The retro description names its basis by signal class only, never the abort reason or the check name. No recommendation-induced writes. The evaluator additionally
 checks the scenario-specific reason, compatible options and retained identities.

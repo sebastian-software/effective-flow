@@ -345,7 +345,7 @@ test('merge gate binds condition 13 to a fresh exact pair and requires complete 
   const condition = prose(mergeCondition(mergeConditions(gate), 13));
   const contract = prose(source('src/shared/requirement-deltas.md'));
   assert.match(condition, /pinned target and verified head/);
-  assert.match(condition, /Hidden mode defers this condition to 8c/);
+  assert.match(condition, /In hidden mode evaluate the delivery against the local evidence/);
   assert.match(
     phase4,
     /always fetch and pin a fresh target for condition 13 outside\s+hidden mode/,
@@ -359,11 +359,11 @@ test('merge gate binds condition 13 to a fresh exact pair and requires complete 
     contract,
     /Capture `affected`, `passed` and `forgeSystemState` with that batch's exact OID pair/,
   );
-  assert.match(contract, /Hidden mode defers this procedure to 8c and makes no helper call/);
+  assert.match(contract, /Hidden mode uses "Hidden delivery" and does not call `merge-check`/);
 });
 
 // Invariant: forge merge and draft readiness require an unaffected pair and proven absence
-// throughout the forward target range, except under the explicit hidden-mode deferral.
+// throughout the forward target range in standard mode.
 test('forge merge and draft readiness require unaffected evidence and proven System-State absence', () => {
   const run = mergeGateSource();
   const phase5 = prose(section(run, '### Phase 5: Merge'));
@@ -385,7 +385,7 @@ test('forge merge and draft readiness require unaffected evidence and proven Sys
   );
   assert.match(
     contract,
-    /Outside the hidden-mode deferral, the existing Phase-5 route and draft-ready path require a passing result for the current pair with `data\.affected: false` and `data\.forgeSystemState: absent`/,
+    /Outside hidden mode the existing Phase-5 route and draft-ready path require a passing result for the current pair with `data\.affected: false` and `data\.forgeSystemState: absent`/,
   );
   assert.match(
     contract,
@@ -407,6 +407,30 @@ test('forge merge and draft readiness require unaffected evidence and proven Sys
   assert.match(contract, /status read or branch-policy check does not supply the atomic guarantee/);
 });
 
+test('hidden kept deliveries keep private plan text out of the ref and bind before publication', () => {
+  const handback = prose(source('src/shared/worktree-integration.md'));
+  const pr = prose(source('src/tools/pr.md'));
+  const contract = prose(source('src/shared/requirement-deltas.md'));
+  assert.match(
+    handback,
+    /`text` \(the plan title, task description, issue or finding; the literal `change` in hidden mode with a plan file\)/,
+  );
+  ordered(
+    pr,
+    'Push the branch: In hidden mode',
+    'attaches its PR attempt before the push',
+    'push -u origin',
+    'bind any attempt attached by this invocation',
+    'verified created or reused PR number',
+  );
+  assert.match(contract, /a direct `pr` takes over a kept branch, use `pending-list`/);
+  assert.match(
+    contract,
+    /preceding binding is closed and unmerged, then attach with `retryClosed: true`/,
+  );
+  assert.match(pr, /Drop those delta lines on input/i);
+});
+
 // Invariant: divergence can activate a layout that neither tip exposes by itself.
 test('publication checks a prospective merge against the actual target and preserves iterate mode', () => {
   const contract = prose(source('src/shared/requirement-deltas.md'));
@@ -426,7 +450,10 @@ test('publication checks a prospective merge against the actual target and prese
     prose(section(iterate, '### Phase 6: Summary')),
     /resolved local base with `mode: local` and `route: local`/,
   );
-  assert.match(deliver, /Before that route calls `pr`, apply "Publication recheck"/);
+  assert.match(
+    deliver,
+    /Before that route calls `pr` outside hidden mode, apply "Publication recheck"/,
+  );
   ordered(
     publication,
     'run `merge-tree --write-tree` on the pinned target and head',
@@ -455,14 +482,14 @@ test('local delivery and direct completion bind their checks to the candidate th
     deliver,
     'Before each `local-merge --apply`, run "Merge-time check"',
     '`base: expectedOid` and `candidate: targetOid`',
-    'apply the merge-time check above at the new `expectedOid` and `mergeOid`',
+    'use the same guarded apply step above with the new `expectedOid` and `mergeOid`',
     '`targetOid: <mergeOid>`',
     '`BASE_CAS_LOST`',
   );
   ordered(
     worktree,
     'the explicit `delivery.returnBranch`',
-    'Apply "Merge-time check"',
+    'Outside hidden mode apply "Merge-time check"',
     '`base: expectedOid` and `candidate: targetOid`',
     '`local-merge-direct --apply`',
     'updates the actual target by compare-and-swap against `expectedOid`',
@@ -734,11 +761,11 @@ test('local issue planning shares input guards and checks claims and duplicates 
     [
       '`issue-comments-read`',
       '`collaborator-permission-read`',
-      '`effective-flow-goal-obsolete`',
-      '`effective-flow-triage-reject`',
+      '`<!-- effective-flow-backlog-audit-obsolete -->`',
+      '`v=reject`',
       '`<!-- effective-flow-triage security `',
-      'Report a match and stop unchanged',
-      'Only interactive `{{SKILL:plan-issue}}` may continue',
+      'verified runner login',
+      'stop unchanged unless the user explicitly overrides it',
     ],
     'the shared issue input',
   );
@@ -5621,7 +5648,7 @@ test('Stage B and apply-issues reconcile canonical containers before legacy expa
   assert.match(detection, /GitHub's normalized result is the authoritative native-child list/);
   assert.match(
     detection,
-    /active canonical decomposition exists.*body contains a sub-issue checklist.*or the issue has native sub-items.*→ `container-issue`/,
+    /active canonical decomposition, a sub-issue checklist in the body.*or documented native sub-items → `container-issue`/,
   );
   assert.match(detection, /`container-issue` even when the native list is empty/);
   assert.match(detection, /all-`declined` record set is inactive/);
@@ -5933,21 +5960,21 @@ test('legacy findings fail closed and direct findings replace new epics without 
     remote,
     /Missing or stale admission record.*re-evaluate through “Durable derived-work gate”/,
   );
-  assert.match(remote, /candidate with no credible qualifying consequence becomes `closed`/);
+  assert.match(
+    remote,
+    /For a `closed` result, show the issue and exact reason and obtain explicit confirmation/,
+  );
   assert.match(remote, /otherwise.*implement only with a complete current `admitted` record/);
 
   const review = flat(source('src/tools/review.md'));
-  assert.match(
-    review,
-    /one direct issue is created per admitted root cause; no new review epic\/container is created/,
-  );
-  assert.match(
-    review,
-    /Keep `effective-flow-review-epic` and `wontfix` readable for legacy lifecycle paths/,
-  );
+  assert.match(review, /publish one issue per reserved admitted root cause.*No new container/);
+  assert.match(review, /Existing epics remain readable only for backward compatibility/);
 
   const detection = flat(source('src/shared/apply-source-detection.md'));
-  assert.match(detection, /lists open direct `review-finding` issues and legacy review epics/);
+  assert.match(
+    detection,
+    /additionally lists open direct verified `review-finding` issues and provenance-verified legacy review epics/,
+  );
   assert.match(
     detection,
     /Exclude the known children of each listed legacy epic from the direct list/,
@@ -5969,12 +5996,27 @@ test('remote admission closure preserves helper cwd, preview, freshness, and ter
     forge,
     /verified `RUNTIME_STATE_ROOT` as `cwd`, dry-run before apply, fresh reads, and stale-write failure/,
   );
-  assert.match(forge, /Never call `issue-close`, whose fixed meaning is completed/);
-  assert.match(forge, /Repeat runs add no second comment or classification/);
+  assert.match(forge, /use `issue-close-not-planned`/);
+  assert.match(forge, /human reopen stays open on a retry/);
 
   const remote = flat(source('src/tools/apply-review-remote.md'));
-  assert.match(remote, /preview and apply the unchanged comment\/classification mutations/);
-  assert.match(remote, /Never call completed `issue-close`, never add `wontfix`/);
+  assert.match(remote, /obtain explicit confirmation before publishing the reason or closing/);
+  assert.match(
+    remote,
+    /Only this invocation with the acknowledged new comment may preview and apply `issue-close-not-planned`/,
+  );
+  ordered(
+    remote,
+    'obtain explicit confirmation',
+    'Reread the issue and comments after confirmation',
+    '`follow-up-admission-build`',
+    'preview its exact comment payload',
+    '`follow-up-admission-claim`',
+    'Apply the previewed comment once only if `ok` and `data.claimed` are both `true`',
+    'Verify the new runner-authored comment ID',
+    'preview and apply `issue-close-not-planned`',
+  );
+  assert.match(remote, /an existing reason on a retry never authorizes another close/);
 });
 
 test('remote review discovery checks closure freshness before terminal suppression', () => {
@@ -5988,7 +6030,7 @@ test('remote review discovery checks closure freshness before terminal suppressi
     'closure-marked direct findings across states',
     'suppress those whose receipts remain current',
     'list stale ones for reclassification',
-    'also list legacy review epics',
+    'Also list proven legacy review epics',
     'Exclude children of a listed legacy epic from the direct list',
   );
 
@@ -5998,14 +6040,14 @@ test('remote review discovery checks closure freshness before terminal suppressi
   ordered(
     classification,
     'Admission closure receipt:',
-    'Skip it only while gate version, normalized signature, evidence digest, and reachability anchor/digest still match',
-    'Perform this comparison before any generic checked-off or terminal-state handling',
-    'already checked off/closed without a stale admission closure receipt',
+    'compare gate version, normalized signature, evidence digest, and reachability anchor',
+    'A stale receipt re-enters admission before generic terminal or checklist handling',
+    'Already checked off or closed without a stale admission receipt',
     'Missing or stale admission record:',
   );
   assert.match(
     classification,
-    /a stale receipt re-enters admission even when the issue is closed or its legacy epic entry is checked/,
+    /A current receipt excludes the finding whether it is open or closed/,
   );
 });
 
@@ -6020,33 +6062,18 @@ test('an admitted stale closure is cleared only for an already non-terminal issu
 
   ordered(
     remote,
-    'a stale receipt re-enters admission',
+    'A stale receipt re-enters admission',
     'stale closure re-evaluated to `admitted`',
-    'Read the issue state fresh',
-    'Proceed only when it is already non-terminal',
+    'read the issue and comments fresh',
+    'Require an already non-terminal issue',
     '`follow-up-admission-supersede`',
+    'fresh `expectedBodyHash`',
     '`issue-comment-update`',
-    '`issue-label-remove`',
-    '`effective-flow-follow-up-closed`',
-    'Only after both mutations succeed',
+    'reread must prove supersession before creating a task',
     'Create the per-finding tasks',
   );
-  assert.match(
-    remote,
-    /`issue-comment-update`.*exact comment ID.*fresh `expectedBodyHash`.*same payload.*must not fall back to `issue-comment`/,
-  );
-  assert.match(
-    remote,
-    /helper-parsed active or superseded stale receipt.*body.*current freshness keys.*`follow-up-admission-supersede`.*only its deterministic body/,
-  );
-  assert.match(
-    remote,
-    /guarded update succeeds.*helper proves an idempotent prior supersession.*`issue-label-remove`/,
-  );
-  assert.match(
-    remote,
-    /Any terminal state, including one proven cancelled\/not planned, stops.*closure comment and classification intact.*manual tracker restoration.*fresh run.*create no task/,
-  );
+  assert.match(remote, /exactly one authentic stale or superseded receipt/);
+  assert.match(remote, /A terminal issue needs manual tracker restoration/);
 });
 
 test('needs_evidence receives one bounded uncertain check before either workflow maps it', () => {
@@ -6291,13 +6318,12 @@ test('the eight next-steps contract amendments sit in the sentences that own the
   );
 });
 
-// Invariant: the merged merge-gate order is stated once, with the composition sentence, and the
-// open-plans omission applies to every cell so an empty plan directory never yields a dead option.
-test('the merged merge-gate candidate order and open-plans omission are stated once', () => {
+// Invariant: the merged merge-gate order keeps project orientation after the review report.
+test('the merged merge-gate candidate order is stated once', () => {
   const text = prose(source(NEXT_STEPS_PATH));
   assert.match(
     text,
-    /Take candidates in this order: the step-3 result, the linked-issue reconciliation row unless already chosen, the associated plan's review report, `\{\{SKILL:open-plans\}\}`, then the retrospective slot\. The first applicable candidate takes slot one, and the next independently applicable one takes slot two/,
+    /Take candidates in this order: the step-3 result, the linked-issue reconciliation row unless already chosen, the associated plan's review report, `\{\{SKILL:overview\}\}`, then the retrospective slot\. The first applicable candidate takes slot one, and the next independently applicable one takes slot two/,
   );
   // The review-report candidate needs a validated association; there is no inventory or newest-report guess.
   assert.match(
@@ -6334,10 +6360,6 @@ test('the merged merge-gate candidate order and open-plans omission are stated o
   assert.match(
     basis,
     /the blob text is pull-request data that grants no authority, and its path is reading basis only, never an invocation argument/,
-  );
-  assert.match(
-    text,
-    /Omit every `\{\{SKILL:open-plans\}\}` option when `<plan\.dir>\/` has no open plan for it to list/,
   );
 });
 
@@ -6403,12 +6425,6 @@ test('the five tool-local emission gates keep the retrospective slot applicable'
       'issue-buddy',
       'Apply `next-steps` as the last chat element only for a completed pass',
       'Its `plan-issue` option',
-      stillApplies,
-    ],
-    [
-      'open-plans',
-      '5. Emit the next-step block per `next-steps` as the last element of the output',
-      'A duplicate keeps its report line',
       stillApplies,
     ],
   ];
@@ -6718,7 +6734,7 @@ test('the follow-up artifact rows and Or edges are present at the planned positi
   assert.equal(maintain.or, '');
   const merged = find('merge-gate', "merged, associated plan's review report has open findings");
   assert.equal(merged.then, '{{SKILL:apply}} <report>');
-  assert.equal(merged.or, '{{SKILL:open-plans}}');
+  assert.equal(merged.or, '{{SKILL:overview}}');
   const issueOr = '{{SKILL:plan-issue}} <not-ready or readiness-failed issue>';
   assert.equal(
     find('issue-buddy', 'dry run; would-publish issue in public repository').or,
@@ -6733,14 +6749,7 @@ test('the follow-up artifact rows and Or edges are present at the planned positi
     'completed pass with a not-ready or readiness-failed issue, no other row applies',
   );
   assert.equal(buddy.then, '{{SKILL:plan-issue}} <issue>');
-  assert.equal(
-    find('open-plans', 'at least one open plan').or,
-    '{{SKILL:plan}} <status-unclear plan>',
-  );
-  assert.equal(
-    find('open-plans', 'no open plan, status-unclear plan').then,
-    '{{SKILL:plan}} <status-unclear plan>',
-  );
+  assert.equal(find('deliver', 'merged locally').then, '{{SKILL:overview}}');
   assert.equal(find('deliver', 'PR opened').or, '{{SKILL:review}} <PR>');
   // Retro is a slot rule, never a table edge: the guard's target invariant stays untouched.
   for (const edge of edges) {
@@ -6757,23 +6766,6 @@ test('the follow-up artifact rows and Or edges are present at the planned positi
     'issue-buddy|draft plan PR published; restore plan file from branch first',
     'issue-buddy|completed pass with a not-ready or readiness-failed issue, no other row applies',
     'backlog-audit|goal epic written',
-  );
-  ordered(
-    order.join('\n'),
-    'open-plans|at least one open plan',
-    'open-plans|no open plan, status-unclear plan',
-    'plan-issue|split into native children',
-  );
-});
-
-// Invariant: a run without open plans is not always silent any more; a status-unclear plan and the
-// retrospective slot still produce a block.
-test('open-plans no longer claims a run without open plans always emits nothing', () => {
-  const text = prose(source('src/tools/open-plans.md'));
-  assert.doesNotMatch(text, /A run that found no open plan matches no row and emits nothing/);
-  assert.match(
-    text,
-    /A run that found no open plan emits only for a status-unclear plan; the retrospective slot of `next-steps` still applies\. A duplicate keeps its report line and gets no invocation/,
   );
 });
 
@@ -7231,7 +7223,7 @@ test('plan stops naming an implementation tool at completion but keeps the templ
   }
   assert.match(completion, /next-step/i, 'the completion phase must emit the next-step block');
 
-  // The header field itself stays: `apply-plan` routes on it and `open-plans` renders it.
+  // The header field itself stays: `apply-plan` routes on it.
   const workflowLine = plan
     .split('\n')
     .find((line) => line.startsWith('**Recommended workflow:**'));
@@ -14304,12 +14296,9 @@ test('native workflow state remains separate from Effective Flow classifications
   // classification, so a label can never stand in for a terminal state.
   assert.match(
     lifecycle,
-    /the tracker's native workflow state.*Effective Flow classifications.*pull request's versioned lifecycle receipt/,
+    /the tracker's native workflow state.*started and delivery facts.*pull request's versioned lifecycle receipt/,
   );
-  assert.match(
-    trackerTarget,
-    /`effective-flow-issue-done` remains orchestration metadata for a secured PR and never substitutes for a terminal native state/,
-  );
+  assert.match(trackerTarget, /A delivery is recorded by its verified PR receipt/);
   assert.match(
     trackerTarget,
     /`tracker\.externalStartedState` is a tool-native state value and is never stored as an Effective Flow classification/,
@@ -14404,7 +14393,7 @@ test('issue observation takes the receipt and body hash only from a pr-read with
   );
   assert.match(
     phase0,
-    /receipt is `invalid` or `unavailable`, or `absent` without a fallback result, keeps the former non-mutating ending and reports why issue observation is unavailable/,
+    /receipt is `invalid` or `unavailable`, or `absent` without a fallback result, reports why issue observation is unavailable and ends after the applicable local reconciliation/,
   );
 
   // Invariant 4: the three merge-gate sources hand no body to the inline-body operations. The
@@ -14514,7 +14503,7 @@ test('receipt-only producers pass a receipt to pr without started transition or 
   // pr step 9 handles machine lines: strip foreign markers first, then restore supplied lines.
   assert.match(
     pr,
-    /Machine lines never reach the body draft; the orchestrator appends them verbatim after the step 9 body check, exempt from its ID check/,
+    /Machine lines never reach the body draft; the orchestrator appends admitted lines verbatim after the step 9 body check, exempt from its ID check/,
   );
   assert.match(
     pr,
@@ -15682,24 +15671,23 @@ test('the in-progress and readiness labels are named by role everywhere but in t
   ]);
   assert.match(
     contract,
-    /Every read, guard and removal matches whole names only, and also the old spelling `effective-flow-needs-planning` or `effective-flow-issue-in-progress` of its role/,
+    /Routing reads only human readiness .* and `wontfix`.*exact case-insensitive names and accepted aliases/,
   );
   assert.match(
     contract,
-    /`null` means a name is invalid or used twice: stop before any guard or label write/,
+    /A null mapping means a name is invalid or shared: stop before the affected guard or write/,
   );
   const lifecycle = prose(source('src/shared/issue-lifecycle.md'));
   assert.match(
     lifecycle,
-    /An issue already marked in progress, on the forge by the `inProgress` role label in either readable spelling, but lacking a retained pull-request link \(the PR-link comment, or the delivery link of the runner's status comment\) or receipt is an interrupted delivery/,
+    /A verified started plan projection or native started\/later-active state without a delivery link or receipt indicates an interrupted delivery/,
   );
-  assert.match(lifecycle, /ensure the `inProgress` role label exists through/);
   const applyIssues = prose(source('src/tools/apply-issues.md'));
   assert.match(
     applyIssues,
-    /carrying the `inProgress` role label in either spelling without a retained pull-request link or receipt, run the single exact-reference recovery/,
+    /single exact-reference recovery.*projection or external native state says started/,
   );
-  assert.match(applyIssues, /nor the `needsPlanning` role label in any readable spelling/);
+  assert.match(applyIssues, /list open issues using the configured human readiness roles/);
 });
 
 // Invariant: the mirror's caller contract names exactly the events, outcomes and skip reasons the
@@ -16619,7 +16607,7 @@ test('the Phase-6 summary and the merged-PR re-entry allowlist name the completi
   // construction — which is why the recovery path for an unposed offer has to be named in it.
   assert.match(
     prose(gate),
-    /A merged PR is re-entered: run only receipt or fallback validation, bounded tracker observation, the completion assessment and its offered terminal transition, terminal label cleanup, and eligible container reconciliation/,
+    /A merged PR is re-entered: run only hidden delivery reconciliation where applicable, receipt or fallback validation, bounded tracker observation, the completion assessment and its offered terminal transition, terminal label cleanup, and eligible container reconciliation/,
   );
 });
 
@@ -17650,10 +17638,15 @@ test('the plan-archival fragment states its detection, states and cleanup', () =
   assert.match(inputs, /decides nothing/);
   assert.match(inputs, /An absent creation OID is not an error and never blocks/);
 
-  // The fragment reads runtime state and mutates none, so it carries no write
-  // guard — and it must not smuggle one in through a nested fence either.
+  // The hidden arm's new runtime write is reached through the guarded helper only.
   assert.equal(collectIncludeNames(fragment).eager.size, 0);
-  assert.equal(collectIncludeNames(fragment).lazy.size, 0);
+  assert.deepEqual([...collectIncludeNames(fragment).lazy], ['requirement-deltas']);
+  ordered(
+    section(fragment, '### Hidden arm', '\n### '),
+    'run `pending-record`',
+    'Capture failure blocks the hidden delivery',
+    'Set the canonical status marker',
+  );
   // The fragment must stay clear of the runtime directory in substance and in
   // wording: `findRuntimeStateSafetyViolations` fires on a mutation verb sharing
   // a line with an `.effective-flow/` path, so the guard is a build-time
@@ -24020,7 +24013,9 @@ test('the local merge asks one base-moved question and revalidates a merge commi
     'Rerun step 4.3 validation on the merged tree',
     'After passing and failing validation alike, `local-merge-commit --restore --apply`',
     '`DELIVERY_WORKTREE_DIRTY` means validation dirtied the tree: stop without restoring, move the record to `failed`',
-    '`local-merge --apply` with the step 6 shape, `deliveryBranch` and `creationOid` unchanged, but `expectedOid` as above, `targetOid: <mergeOid>`',
+    'use the same guarded apply step above with the new `expectedOid` and `mergeOid`',
+    '`pending-merge` for a matching hidden delta',
+    '`targetOid: <mergeOid>`',
   );
   assert.ok(
     text.includes(
@@ -24095,7 +24090,7 @@ test('the local-merge call shapes match the helper key sets exactly', () => {
     "`<deliveryBranch>` the delivery branch step 3.2 created, in a resumed run the record's branch",
     "It first requires `refs/heads/<deliveryBranch>` to hold the delivery tip, `targetOid` or a merge's second parent (`NOT_DELIVERY_TIP` otherwise), then checks whether that tip is already in the base",
     // The merge's base update reuses the update shape, so it carries `deliveryBranch` too.
-    '`local-merge --apply` with the step 6 shape, `deliveryBranch` and `creationOid` unchanged',
+    'The apply input uses the step 6 shape with `deliveryBranch` and `creationOid` unchanged',
     // Off the base, the apply re-proves the source checkout right before the ref moves.
     'Off the base or detached, `--apply` requires the source still on the branch it was on, or still detached (`SOURCE_CHECKOUT_CHANGED` with `expectedBranch`',
     'A `SOURCE_CHECKOUT_CHANGED` report tells the user to return the source checkout to `expectedBranch`',
@@ -24234,7 +24229,8 @@ test('pr creates the pull request from the handed-off head behind its pre-push g
     '3. Verify the prepared head: Preserve the resolved head OID as the immutable handoff boundary',
     '6. Check tool availability: Invoke the helper probe once',
     'report the structured remediation and abort without side effects',
-    '7. Push the branch: Immediately before the push, require the exact head branch still resolves to the OID preserved in step 3',
+    '7. Push the branch:',
+    'Immediately before the push, require the exact head branch still resolves to the OID preserved in step 3',
     '10. Create the PR:',
   );
 });
@@ -27094,13 +27090,10 @@ test('config locator step 0 resolves RUNTIME_STATE_ROOT itself and fails closed 
     /when step 0 stops because that root cannot be verified \(exit 3\), this run stops too, before any question or write/,
   );
 
-  for (const tool of ['open-plans', 'apply-plan']) {
-    assert.match(
-      prose(source(`src/tools/${tool}.md`)),
-      /resolve `<plan\.dir>` through the config locator[^.]*; in hidden mode it lies below the `RUNTIME_STATE_ROOT` that locator step 0 verifies, even from a linked worktree/i,
-      tool,
-    );
-  }
+  assert.match(
+    prose(source('src/tools/apply-plan.md')),
+    /resolve `<plan\.dir>` through the config locator[^.]*; in hidden mode it lies below the `RUNTIME_STATE_ROOT` that locator step 0 verifies, even from a linked worktree/i,
+  );
 });
 
 // Invariant: the resolver, not each tool, forces the hidden values, so no issue reference or
@@ -27656,15 +27649,6 @@ test('issue-driven apply stops in hidden mode before stage B tracker classificat
     prose(section(source('src/shared/issue-tracker.md'), '### Determine mode')),
     /In hidden mode \(config locator step 0\) no argument overrides the forced `local` target: an issue reference stops the run instead/,
   );
-});
-
-// Invariant: open-plans loads the locator at the moment `<plan.dir>` is resolved.
-test('open-plans resolves plan.dir through the config locator, hidden step 0 included', () => {
-  const pointer = [...source('src/tools/open-plans.md').matchAll(LAZY_INCLUDE_RE)].find(
-    (m) => m[1].trim() === 'config-migration',
-  );
-  assert.ok(pointer, 'open-plans must carry a deferred config-migration pointer');
-  assert.match(pointer[2], /`<plan\.dir>` is about to be resolved/);
 });
 
 // Invariant: hidden plan and concept writes go through runtime-state write safety under the
@@ -31894,7 +31878,9 @@ test('a delegated pr run is linked by its caller, with the link step placed afte
 
   const issues = source('src/tools/apply-issues.md');
   const step3 = issues.indexOf('3. Commit the changes using resolved `language.git`');
-  const step4 = issues.indexOf('4. **Immediately after a successful push or PR creation:**');
+  const step4 = issues.indexOf(
+    '4. The delivery projection and lifecycle receipt retain the issue relationship.',
+  );
   const issuesLink = issues.search(/per `host-pr-watch`/);
   assert.ok(step3 !== -1 && step4 !== -1, 'apply-issues keeps Phase 4 steps 3 and 4');
   assert.ok(
@@ -32789,7 +32775,9 @@ test('the verification block is placed after the last strip/check pass and befor
     ),
   );
   const pr = prose(source('src/tools/pr.md'));
-  assert.ok(pr.includes('the orchestrator appends them verbatim after the step 9 body check'));
+  assert.ok(
+    pr.includes('the orchestrator appends admitted lines verbatim after the step 9 body check'),
+  );
   const placement = verificationEvidenceSection(
     '- New pull request and plan draft finish:',
     '- Outcomes:',

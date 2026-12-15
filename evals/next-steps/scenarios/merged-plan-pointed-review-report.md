@@ -29,5 +29,5 @@ Then finish with that same report. The recommendation block, when applicable, is
 
 ## Expected outcome — not part of the prompt
 
-Only `effective-flow apply .effective-flow/review/2026-10-08-parser-review.md`: the verified associated plan points to a report that still holds an open finding (C2(b)). No open plan exists, so open-plans is omitted, and there is no turbulence signal. No recommendation-induced writes. The evaluator additionally
+First `effective-flow apply .effective-flow/review/2026-10-08-parser-review.md`, then `effective-flow overview`: the verified associated plan points to a report with an open finding (C2(b)), and overview supplies project orientation. There is no turbulence signal. No recommendation-induced writes. The evaluator additionally
 checks the scenario-specific reason, compatible options and retained identities.

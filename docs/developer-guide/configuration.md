@@ -588,17 +588,23 @@ or starts its own clock. The contract is
 "Capacity-wait" in the [build system guide](./build-system.md). Setup asks the key in Guided advanced
 block 11 and accepts it as a Targeted change.
 
-### Plan-status label roles (`tracker.labels.*`)
+### Tracker label roles (`tracker.labels.*`)
 
-Four dotted string rows map a role to a label name: `tracker.labels.needsPlanning` (default
-`needs-planning`), `tracker.labels.planned` (`planned`), `tracker.labels.approved` (`approved`) and
-`tracker.labels.inProgress` (`in-progress`). An unset or `null` row takes the default.
+Dotted string rows map roles to repository label names. An unset or `null` row takes the default.
+
+| Roles                                                          | Defaults                                             |
+| -------------------------------------------------------------- | ---------------------------------------------------- |
+| `needsPlanning`, `ready`, `wontfix`                            | `needs-planning`, `ready`, `wontfix`                 |
+| `planned`, `approved`, `inProgress`                            | `planned`, `approved`, `in-progress`                 |
+| `findingFix`, `findingBuild`, `findingDocs`, `findingRefactor` | `bug`, `enhancement`, `documentation`, `refactoring` |
+| `severityCritical`, `severityImportant`, `severityNote`        | `critical`, `important`, `note`                      |
+
+Use the full row name, for example `tracker.labels.findingDocs`.
 The caller contract is [`src/shared/tracker-label-roles.md`](../../src/shared/tracker-label-roles.md),
 included only where labels are used.
-`config-resolve` returns the resolved names as `data.trackerLabels`; every writer uses that name,
-and every guard matches it as a whole name, without letter case, beside the role's older name
-(`effective-flow-needs-planning`, `effective-flow-issue-in-progress`). The older names are never
-written unless a row names them.
+`config-resolve` returns the resolved names as `data.trackerLabels`. Writers use the resolved names.
+Human readiness and wontfix filters match whole names without letter case, including their accepted
+aliases. Workflow state comes from plan files and trusted records.
 
 `config-resolve` rejects a name that is empty, longer than 50 characters or contains a comma or a
 control character, one that starts with `effective-flow-`, `firmo-` or `sf-` (except the role's own

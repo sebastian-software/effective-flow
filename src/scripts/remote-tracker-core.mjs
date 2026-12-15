@@ -85,6 +85,7 @@ import {
 import {
   WORK_IN_PROGRESS_PREFIX,
   buildForgejoCommandPlan,
+  buildForgejoIssueLabelWritePlan,
   buildForgejoRepositoryReadPlan,
   normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
@@ -126,7 +127,7 @@ import {
   reportablePath,
 } from './pr-delivery-git-core.mjs';
 import { APPENDIX_BEGIN, APPENDIX_END, sanitizeField } from './autopilot-core.mjs';
-import { parseConfigurationDocument } from './config-resolve-core.mjs';
+import { TRACKER_LABEL_ROLES, parseConfigurationDocument } from './config-resolve-core.mjs';
 import { readBoundedFile, sameFileRead } from './runtime-file-primitives.mjs';
 import {
   assertDirectoryChain,
@@ -183,6 +184,7 @@ const MUTATIONS = new Set([
   'issue-sub-issue-create',
   'issue-update-body',
   'issue-close',
+  'issue-close-not-planned',
   'issue-comment',
   'issue-comment-update',
   'issue-labels',
@@ -220,6 +222,7 @@ const REMOTE_OPERATIONS = new Set([
   'issue-sub-issue-create',
   'issue-update-body',
   'issue-close',
+  'issue-close-not-planned',
   'issue-comment',
   'issue-comment-update',
   'issue-labels',
@@ -263,7 +266,11 @@ const LOCAL_OPERATIONS = Object.freeze([
   'reference-parse',
   'signature-parse',
   'finding-build',
+  'finding-marker-build',
+  'finding-candidate',
+  'finding-classify',
   'follow-up-admission-build',
+  'follow-up-admission-claim',
   'follow-up-admission-parse',
   'follow-up-admission-supersede',
   'epic-build',
@@ -298,7 +305,10 @@ const LOCAL_OPERATIONS = Object.freeze([
 // the only operations `--apply` is accepted for, and the local operations that write runtime state
 // without `--apply`. Every other operation reads or computes only.
 export const MUTATION_OPERATIONS = Object.freeze([...MUTATIONS]);
-export const LOCAL_WRITE_OPERATIONS = Object.freeze(['thread-ledger-record']);
+export const LOCAL_WRITE_OPERATIONS = Object.freeze([
+  'follow-up-admission-claim',
+  'thread-ledger-record',
+]);
 // Every operation `executeOperation` accepts: the remote ones, then the local ones.
 export const REMOTE_TRACKER_OPERATIONS = Object.freeze([...REMOTE_OPERATIONS, ...LOCAL_OPERATIONS]);
 
@@ -369,6 +379,7 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'issue-sub-issue-create': 'issueSubIssueCreate',
   'issue-update-body': 'issueUpdate',
   'issue-close': 'issueClose',
+  'issue-close-not-planned': 'issueClose',
   'issue-comment': 'issueComment',
   'issue-comment-update': 'issueCommentUpdate',
   'issue-labels': 'issueLabelAdd',
@@ -921,21 +932,6 @@ export function parseFindingSignature(body) {
   return { value: values[0], normalized: [...normalized][0], legacy: canonical.length === 0 };
 }
 
-function parseFindingDedupSignature(body) {
-  const rootCauses = bodyFieldValues(body, ['Root-cause signature']);
-  if (rootCauses.length > 0) {
-    const normalized = new Set(rootCauses.map(normalizeSignature));
-    if (normalized.size > 1) {
-      fail('INVALID_PAYLOAD', 'finding body contains conflicting Root-cause signature fields', {
-        fields: rootCauses,
-      });
-    }
-    return { value: rootCauses[0], normalized: [...normalized][0], legacy: false };
-  }
-  const legacy = parseFindingSignature(body);
-  return legacy ? { ...legacy, legacy: true } : undefined;
-}
-
 export const FOLLOW_UP_ADMISSION_MARKER = 'effective-flow-follow-up-admission:v1';
 export const FOLLOW_UP_ADMISSION_SUPERSEDED_MARKER =
   'effective-flow-follow-up-admission-superseded:v1';
@@ -1143,25 +1139,72 @@ export function supersedeFollowUpAdmissionReceipt(input) {
   };
 }
 
+const FINDING_ACTION_ROLES = Object.freeze({
+  'effective-flow-fix': 'findingFix',
+  'effective-flow-refactor': 'findingRefactor',
+  'effective-flow-build': 'findingBuild',
+  'effective-flow-docs': 'findingDocs',
+});
+const FINDING_FORMAT = '<!-- effective-flow-review-finding-payload:v1 -->';
+const FINDING_MARKER_NAMESPACE = 'effective-flow-review-finding-';
+const FINDING_MARKER_PREFIX = '<!-- effective-flow-review-finding-record:';
+const FINDING_TITLE = /^\[(R-\d{7})\] \S[^\r\n]*$/;
+const FINDING_ADMISSION_FIELDS = [
+  'Admission outcome',
+  'Admission reason',
+  'Admission gate',
+  'Evidence',
+  'Evidence digest',
+  'Current reachability',
+  'Root-cause signature',
+  'Scope and containment',
+  'Why now',
+  'Completion condition',
+];
+
+function findingLabels(finding, trackerLabels) {
+  if (trackerLabels !== undefined) requireObject(trackerLabels, 'trackerLabels');
+  const roles = [FINDING_ACTION_ROLES[finding.action], `severity${finding.severity}`];
+  const labels = roles.map((role) => {
+    const name =
+      trackerLabels === undefined
+        ? TRACKER_LABEL_ROLES[role].fallback
+        : requireString(trackerLabels[role], `trackerLabels.${role}`);
+    if (
+      name.length > 50 ||
+      name.trim() !== name ||
+      /[\p{Cc}\p{Cf},]/u.test(name) ||
+      /^(?:effective-flow|firmo|sf)-/i.test(name)
+    )
+      fail('INVALID_PAYLOAD', `trackerLabels.${role} is not a valid label name`);
+    return name;
+  });
+  if (labels[0].toLowerCase() === labels[1].toLowerCase())
+    fail('INVALID_PAYLOAD', 'finding kind and severity labels must be distinct');
+  return labels;
+}
+
 function validateFinding(input) {
   requireObject(input, 'finding');
   const allowedSeverity = new Set(['Critical', 'Important', 'Note']);
   const allowedComplexity = new Set(['Low', 'Medium', 'High']);
-  const allowedAction = new Set([
-    'effective-flow-fix',
-    'effective-flow-refactor',
-    'effective-flow-build',
-    'effective-flow-docs',
-  ]);
   for (const field of ['title', 'area', 'file', 'problem', 'recommendation', 'promptSuggestion']) {
     requireString(input[field], `finding.${field}`);
   }
   if (!allowedSeverity.has(input.severity)) fail('INVALID_PAYLOAD', 'invalid finding severity');
   if (!allowedComplexity.has(input.complexity))
     fail('INVALID_PAYLOAD', 'invalid finding complexity');
-  if (!allowedAction.has(input.action)) fail('INVALID_PAYLOAD', 'invalid finding action');
-  input.admission = normalizeAdmission(input.admission);
-  return input;
+  if (!Object.hasOwn(FINDING_ACTION_ROLES, input.action))
+    fail('INVALID_PAYLOAD', 'invalid finding action');
+  return { ...input, admission: normalizeAdmission(input.admission) };
+}
+
+function findingContentSignature(finding) {
+  if (finding.signature !== undefined && finding.signature !== null)
+    return requireString(finding.signature, 'finding.signature');
+  return ['file', 'area', 'problem']
+    .map((key) => requireString(finding[key], `finding.${key}`))
+    .join(' · ');
 }
 
 export function buildFindingPayload(input, options = {}) {
@@ -1169,9 +1212,10 @@ export function buildFindingPayload(input, options = {}) {
   const { strings } = reviewBodyLanguage(options.language ?? finding.language);
   requireString(finding.id, 'finding.id');
   if (!/^R-\d{7}$/.test(finding.id)) fail('INVALID_PAYLOAD', 'finding.id must match R-XXXXXXX');
-  const signature = finding.signature ?? `${finding.file} · ${finding.area} · ${finding.problem}`;
+  const signature = findingContentSignature(finding);
   const admission = finding.admission;
   const lines = [
+    `- **Signature**: ${signature}`,
     `- **${strings.findingFields.severity}**: ${strings.severity[finding.severity]}`,
     `- **${strings.findingFields.complexity}**: ${strings.complexity[finding.complexity]}`,
     `- **${strings.findingFields.area}**: ${finding.area}`,
@@ -1190,20 +1234,31 @@ export function buildFindingPayload(input, options = {}) {
     `- **Scope and containment**: ${admission.scopeAndContainment}`,
     `- **Why now**: ${admission.whyNow}`,
     `- **Completion condition**: ${admission.completionCondition}`,
-    `- **Signature**: ${signature}`,
   ];
-  if (finding.epic !== undefined && finding.epic !== null && finding.epic !== '') {
-    lines.splice(
-      lines.length - 1,
-      0,
-      `- **Epic**: #${requireNumber(finding.epic, 'finding.epic')}`,
-    );
+  if (finding.security !== undefined && finding.security !== 'none') {
+    if (!['external', 'internal'].includes(finding.security))
+      fail('INVALID_PAYLOAD', 'finding.security is unsupported');
+    const securityField = strings === REVIEW_BODY_LANGUAGE.de ? 'Sicherheit' : 'Security';
+    lines.push(`- **${securityField}**: ${finding.security}`);
   }
-  const body = lines.join('\n');
+  if (finding.epic !== undefined && finding.epic !== null && finding.epic !== '') {
+    lines.push(`- **Epic**: #${requireNumber(finding.epic, 'finding.epic')}`);
+  }
+  const title = assertPublishable(`[${finding.id}] ${finding.title}`, 'finding.title');
+  const content = assertPublishable(lines.join('\n'), 'finding.body');
+  if (
+    !FINDING_TITLE.test(title) ||
+    title.includes(FINDING_MARKER_NAMESPACE) ||
+    content.includes(FINDING_MARKER_NAMESPACE) ||
+    inspectFindingFields(content, true)?.signature !== normalizeSignature(signature) ||
+    /[\r\n]|<!--|-->/.test(signature)
+  ) {
+    fail('INVALID_PAYLOAD', 'finding contains invalid or injected workflow fields');
+  }
   return {
-    title: `[${finding.id}] ${finding.title}`,
-    body,
-    labels: ['effective-flow-review-finding', finding.action, finding.severity.toLowerCase()],
+    title,
+    body: `${FINDING_FORMAT}\n${content}`,
+    labels: findingLabels(finding, options.trackerLabels),
     signature,
     normalizedSignature: normalizeSignature(signature),
   };
@@ -1381,40 +1436,337 @@ export function buildEpicPayload(input, options = {}) {
   };
 }
 
-export function deduplicateFindings(existingIssues, findings) {
+// The exact field sequence excludes injected aliases and duplicate control fields, including
+// a duplicated value. A code example's fields provide no provenance or deduplication signal.
+function inspectFindingFields(body, modern) {
+  const { inventory, unclosedFence } = markdownLineInventory(body);
+  if (unclosedFence) return undefined;
+  const keys = new Set(
+    [
+      ...Object.values(REVIEW_BODY_LANGUAGE).flatMap(({ findingFields }) =>
+        Object.values(findingFields),
+      ),
+      ...FINDING_ADMISSION_FIELDS,
+      'Action',
+      'Epic',
+      'Signature',
+      'Signatur',
+      ...(modern ? ['Security', 'Sicherheit'] : []),
+    ].map((key) => key.toLowerCase()),
+  );
+  const fields = new Map();
+  for (const { line, outsideFence, quoted } of inventory) {
+    if (!outsideFence || quoted) continue;
+    const field = line.match(/^\s*-?\s*\*\*([^*]+)\*\*\s*:\s*(.*?)\s*$/);
+    if (!field) continue;
+    const key = field[1].trim().toLowerCase();
+    if (!keys.has(key)) continue;
+    if (fields.has(key) || !field[2]) return undefined;
+    fields.set(key, field[2]);
+  }
+  for (const [language, { findingFields, severity, complexity }] of Object.entries(
+    REVIEW_BODY_LANGUAGE,
+  )) {
+    const {
+      severity: severityKey,
+      complexity: complexityKey,
+      promptSuggestion,
+      ...details
+    } = findingFields;
+    const read = (key) => fields.get(key.toLowerCase());
+    const action = read('Action');
+    const findingSeverity = Object.keys(severity).find(
+      (key) => severity[key] === read(severityKey),
+    );
+    const findingComplexity = Object.keys(complexity).find(
+      (key) => complexity[key] === read(complexityKey),
+    );
+    const signatureKey = !modern && fields.has('signatur') ? 'Signatur' : 'Signature';
+    const signature = read(signatureKey)?.replace(/\s+<!-- Dedup key -->$/, '');
+    const admission = modern || FINDING_ADMISSION_FIELDS.some(read);
+    const securityField = language === 'de' ? 'Sicherheit' : 'Security';
+    const security = read(securityField);
+    const expected = [
+      ...(modern ? [signatureKey] : []),
+      severityKey,
+      complexityKey,
+      ...Object.values(details),
+      'Action',
+      promptSuggestion,
+      ...(admission ? FINDING_ADMISSION_FIELDS : []),
+      ...(security ? [securityField] : []),
+      ...(fields.has('epic') ? ['Epic'] : []),
+      ...(!modern ? [signatureKey] : []),
+    ].map((key) => key.toLowerCase());
+    if (
+      !findingSeverity ||
+      !findingComplexity ||
+      !Object.hasOwn(FINDING_ACTION_ROLES, action) ||
+      !signature ||
+      expected.join('\n') !== [...fields.keys()].join('\n') ||
+      (security && !['external', 'internal'].includes(security)) ||
+      (fields.has('epic') && !/^#[1-9]\d*$/.test(read('Epic')))
+    )
+      continue;
+    if (
+      admission &&
+      (read('Admission outcome') !== 'admitted' ||
+        !ADMISSION_REASONS.has(read('Admission reason')) ||
+        read('Admission gate') !== FOLLOW_UP_ADMISSION_VERSION ||
+        !/^[a-f0-9]{64}$/.test(read('Evidence digest')))
+    )
+      continue;
+    return {
+      action,
+      severity: findingSeverity,
+      signature: normalizeSignature(signature),
+      ...(admission
+        ? { rootCauseSignature: normalizeSignature(read('Root-cause signature')) }
+        : {}),
+      ...(fields.has('epic') ? { epic: Number(read('Epic').slice(1)) } : {}),
+    };
+  }
+  return undefined;
+}
+
+function findingScope(scope) {
+  requireObject(scope, 'scope');
+  if (scope.target === 'forge') {
+    exactObjectKeys(scope, ['target', 'host', 'repository'], 'scope');
+    return {
+      target: 'forge',
+      host: normalizeHost(lifecycleSafeString(scope.host, 'scope.host')),
+      repository: lifecycleRepository(scope.repository),
+    };
+  }
+  if (scope.target === 'external') {
+    exactObjectKeys(scope, ['target', 'tool', 'connection', 'project'], 'scope');
+    return {
+      target: 'external',
+      tool: lifecycleSafeString(scope.tool, 'scope.tool'),
+      connection: lifecycleSafeString(scope.connection, 'scope.connection'),
+      project: lifecycleSafeString(scope.project, 'scope.project'),
+    };
+  }
+  fail('INVALID_PAYLOAD', 'scope.target must be forge or external');
+}
+
+function findingOwner(author, viewer, scope) {
+  if (typeof author?.login !== 'string') return false;
+  const sameLogin =
+    scope.target === 'forge'
+      ? author.login.toLowerCase() === viewer.login.toLowerCase()
+      : author.login === viewer.login;
+  return (
+    sameLogin &&
+    (viewer.type !== 'Bot' || author.isBot === true) &&
+    (viewer.type !== 'User' || author.isBot !== true)
+  );
+}
+
+function findingContext(input) {
+  const scope = findingScope(input.scope);
+  const viewer = normalizeViewer(input.viewer);
+  const issue = requireObject(input.issue, 'issue');
+  const title = requireString(issue.title, 'issue.title', { allowEmpty: true });
+  const body = requireString(issue.body, 'issue.body', { allowEmpty: true });
+  const reference =
+    scope.target === 'forge'
+      ? requireNumber(input.reference, 'reference')
+      : lifecycleSafeString(input.reference, 'reference');
+  let scopeMatches = false;
+  if (
+    scope.target === 'forge' &&
+    issue.repository === scope.repository &&
+    issue.number === reference
+  ) {
+    try {
+      scopeMatches =
+        typeof issue.url === 'string' &&
+        /^https?:\/\//i.test(issue.url) &&
+        normalizeForgeLifecycleReference(issue.url, 'issue.url', {
+          host: scope.host,
+          slug: scope.repository,
+        }) === `#${reference}`;
+    } catch (error) {
+      if (!(error instanceof RemoteTrackerError) && !(error instanceof URIError)) throw error;
+    }
+  } else if (scope.target === 'external') {
+    scopeMatches =
+      issue.identifier === reference &&
+      issue.project === scope.project &&
+      issue.tool === scope.tool &&
+      issue.connection === scope.connection;
+  }
+  return {
+    scope,
+    viewer,
+    title,
+    body,
+    reference,
+    owned: scopeMatches && findingOwner(issue.author, viewer, scope),
+  };
+}
+
+function findingMarker({ scope, reference, title, body }) {
+  const payload = { scope, reference, titleSha256: bodyHash(title), bodySha256: bodyHash(body) };
+  return `${FINDING_MARKER_PREFIX}v1 ${JSON.stringify(payload)} -->`;
+}
+
+function findingCandidate(context) {
+  if (!context.owned) return { candidate: false };
+  if (
+    context.body.startsWith('<!-- effective-flow-review-finding-payload:') ||
+    (FINDING_TITLE.test(context.title) && inspectFindingFields(context.body, true))
+  )
+    return { candidate: true, modern: true };
+  if (context.scope.target !== 'forge') return { candidate: false };
+  if (FINDING_TITLE.test(context.title) && inspectFindingFields(context.body, false))
+    return { candidate: true, modern: false };
+  const date = context.title.match(
+    /^(?:Code review|Code-Review) (\d{4}-\d{2}-\d{2})(?:-\d+)?$/,
+  )?.[1];
+  if (!date) return { candidate: false };
+  const { lines } = markdownLineInventory(context.body);
+  const legacyEpic =
+    (context.title.startsWith('Code review ')
+      ? lines[0]?.startsWith(`Code review of ${date} · Scope: `) && lines[2] === '## Findings'
+      : lines[0]?.startsWith(`Code-Review vom ${date} · Umfang: `) && lines[2] === '## Befunde') &&
+    lines.some((line) => /^- \[[ xX]\] #[1-9]\d* \[R-\d{7}\] /.test(line));
+  return legacyEpic ? { candidate: true, modern: false, epic: true } : { candidate: false };
+}
+
+// A claim survives a lost comment response, deletion of the comment, and a manual reopen.
+async function claimFollowUpClosure(input, options) {
+  const context = findingContext(input);
+  const finding = classifyFinding(input);
+  const { receipt } = buildFollowUpAdmissionReceipt({ receipt: input.receipt });
+  if (
+    input.issue.state !== 'open' ||
+    finding.kind !== 'review-finding' ||
+    receipt.signature !== (finding.rootCauseSignature ?? finding.signature)
+  ) {
+    fail('INVALID_PAYLOAD', 'closure claim requires the matching open tracked finding');
+  }
+  if (
+    input.comments.some(
+      ({ author, body }) =>
+        findingOwner(author, context.viewer, context.scope) &&
+        typeof body === 'string' &&
+        body.startsWith(`<!-- ${FOLLOW_UP_ADMISSION_MARKER} -->`),
+    )
+  ) {
+    return { claimed: false, reason: 'existing-receipt' };
+  }
+
+  const guard = { runner: options.runner, env: gitBaseEnv(options.env ?? process.env) };
+  const { cwd } = await resolveRuntimeRoot(guard, input.cwd);
+  const stateDir = joinPath(cwd, RUNTIME_STATE_DIR);
+  const directory = joinPath(stateDir, 'follow-up-closures');
+  await ensureGuardedDirectory(guard, stateDir);
+  await ensureGuardedDirectory(guard, directory);
+  const key = bodyHash(JSON.stringify([context.scope, context.reference]));
+  const attempt = await createNoClobber(
+    guard,
+    joinPath(directory, `${key}.json`),
+    `${JSON.stringify({ version: 1, receiptHash: bodyHash(JSON.stringify(receipt)) })}\n`,
+    { tempPrefix: '.follow-up-closure-' },
+  );
+  return attempt.created ? { claimed: true } : { claimed: false, reason: 'previous-attempt' };
+}
+
+function buildFindingMarker(input) {
+  const context = findingContext(input);
+  const expected = buildFindingPayload(input.finding, { language: input.language });
+  if (!context.owned || context.title !== expected.title || context.body !== expected.body)
+    fail('INVALID_PAYLOAD', 'fresh issue does not match the owned canonical finding payload');
+  return { body: findingMarker(context) };
+}
+
+function classifyFinding(input) {
+  const context = findingContext(input);
+  if (!Array.isArray(input.comments)) fail('INVALID_PAYLOAD', 'comments must be an array');
+  const candidate = findingCandidate(context);
+  const absent = { kind: 'unknown', status: 'absent' };
+  const invalid = { kind: 'unknown', status: 'invalid' };
+  if (!context.owned) return absent;
+  const records = input.comments.filter(
+    (comment) =>
+      findingOwner(comment?.author, context.viewer, context.scope) &&
+      typeof comment.body === 'string' &&
+      comment.body.includes(FINDING_MARKER_PREFIX),
+  );
+  if (!candidate.modern && records.length > 0) return invalid;
+  if (!candidate.candidate) return absent;
+  if (candidate.epic) return { kind: 'review-epic', status: 'legacy' };
+  const id = context.title.match(FINDING_TITLE)?.[1];
+  if (candidate.modern) {
+    const opening = `${FINDING_FORMAT}\n`;
+    if (!id || !context.body.startsWith(opening) || records.length !== 1) return invalid;
+    const [record] = records;
+    const hasIdentity =
+      context.scope.target === 'forge'
+        ? Number.isSafeInteger(record.id) && record.id > 0
+        : typeof record.id === 'string' && record.id.trim() !== '';
+    if (!hasIdentity || record.body !== findingMarker(context)) return invalid;
+    const content = context.body.slice(opening.length);
+    const fields =
+      !content.includes(FINDING_MARKER_NAMESPACE) && inspectFindingFields(content, true);
+    return fields ? { kind: 'review-finding', status: 'verified', id, ...fields } : invalid;
+  }
+  return {
+    kind: 'review-finding',
+    status: 'legacy',
+    id,
+    ...inspectFindingFields(context.body, false),
+  };
+}
+
+export function deduplicateFindings(existingIssues, findings, { scope, viewer } = {}) {
   if (!Array.isArray(existingIssues) || !Array.isArray(findings)) {
     fail('INVALID_PAYLOAD', 'existingIssues and findings must be arrays');
   }
-  const issuesByNumber = new Map();
-  for (const issue of existingIssues) {
-    requireObject(issue, 'existing issue');
-    const number = requireNumber(issue.number, 'existing issue number');
-    if (!issuesByNumber.has(number)) issuesByNumber.set(number, issue);
+  findingScope(scope);
+  normalizeViewer(viewer);
+  const issuesByReference = new Map();
+  const unresolved = new Set();
+  for (const item of existingIssues) {
+    requireObject(item, 'existing issue');
+    const { reference, issue, comments } = item;
+    const classification = classifyFinding({ scope, viewer, issue, comments, reference });
+    if (classification.status === 'invalid') unresolved.add(reference);
+    if (classification.kind === 'review-finding' && !issuesByReference.has(reference)) {
+      issuesByReference.set(reference, { issue, classification });
+    }
   }
-  const modernSignatures = new Map();
-  const legacySignatures = new Map();
-  for (const issue of issuesByNumber.values()) {
-    const parsed = parseFindingDedupSignature(issue.body ?? '');
-    if (!parsed) continue;
-    const index = parsed.legacy ? legacySignatures : modernSignatures;
-    if (!index.has(parsed.normalized)) index.set(parsed.normalized, issue);
+  for (const reference of unresolved) issuesByReference.delete(reference);
+  const rootCauses = new Map();
+  const oldSignatures = new Map();
+  for (const [reference, { classification }] of issuesByReference) {
+    const { rootCauseSignature, signature } = classification;
+    const index = rootCauseSignature ? rootCauses : oldSignatures;
+    const key = rootCauseSignature ?? signature;
+    if (!index.has(key)) index.set(key, reference);
   }
   const duplicate = [];
   const fresh = [];
   for (const finding of findings) {
     requireObject(finding, 'finding');
     const rootCause = finding.admission?.rootCauseSignature;
-    let issue;
-    if (rootCause !== undefined && rootCause !== null) {
-      issue = modernSignatures.get(normalizeSignature(rootCause));
-    }
-    if (!issue) {
-      issue = legacySignatures.get(normalizeSignature(finding.signature));
-    }
-    if (issue) duplicate.push({ finding, issueNumber: issue.number });
+    const reference =
+      (rootCause == null ? undefined : rootCauses.get(normalizeSignature(rootCause))) ??
+      (oldSignatures.size === 0
+        ? undefined
+        : oldSignatures.get(normalizeSignature(findingContentSignature(finding))));
+    if (reference !== undefined) duplicate.push({ finding, issueNumber: reference });
     else fresh.push(finding);
   }
-  return { existingIssues: [...issuesByNumber.values()], duplicate, fresh };
+  return {
+    existingIssues: [...issuesByReference.values()].map(({ issue }) => issue),
+    duplicate,
+    fresh,
+    unresolved: [...unresolved],
+  };
 }
 
 export function labelQueryVariants(labels) {
@@ -1637,14 +1989,15 @@ const GH_TOKEN_ENV_CLEARED = Object.freeze({
 
 const FOREIGN_HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
 
-// The provider of a repository on `host`, derived from local data only and never from a proposal:
+// The provider of a repository on `host`, derived from a trusted configuration override or local
+// data only and never from a proposal. Automatic classification tries:
 // `github.com`, then a host `gh` holds a credential for, then a host with a tea login. Only the exit
 // status of `gh auth token`, run without environment tokens and bounded at 10 seconds, is read;
 // its stdout is the token and is dropped unread. The Forgejo
 // answer carries the matched login name and a one-entry `teaLogins` of name and host alone, so no
 // configured login URL, which may carry userinfo, leaves this function. A missing or failing CLI is
 // not an error here: an unclassified host answers `null`.
-export async function resolveForeignProvider({ host, runner } = {}) {
+export async function resolveForeignProvider({ host, remoteToolOverride, runner } = {}) {
   if (typeof runner !== 'function') {
     fail('INVALID_PAYLOAD', 'resolveForeignProvider requires an injected process runner');
   }
@@ -1652,21 +2005,26 @@ export async function resolveForeignProvider({ host, runner } = {}) {
   if (!FOREIGN_HOST.test(normalized)) {
     fail('INVALID_PAYLOAD', 'host must be a plain host name', { field: 'host' });
   }
-  if (normalized === 'github.com') return { provider: 'github' };
-  let ghStatus;
-  try {
-    ghStatus = (
-      await runner({
-        executable: 'gh',
-        args: ['auth', 'token', '--hostname', normalized],
-        env: GH_TOKEN_ENV_CLEARED,
-        timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
-      })
-    )?.status;
-  } catch {
-    ghStatus = undefined;
+  const override = normalizeProvider(remoteToolOverride);
+  if (override === 'github' || (!override && normalized === 'github.com')) {
+    return { provider: 'github' };
   }
-  if (ghStatus === 0) return { provider: 'github' };
+  if (!override) {
+    let ghStatus;
+    try {
+      ghStatus = (
+        await runner({
+          executable: 'gh',
+          args: ['auth', 'token', '--hostname', normalized],
+          env: GH_TOKEN_ENV_CLEARED,
+          timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
+        })
+      )?.status;
+    } catch {
+      ghStatus = undefined;
+    }
+    if (ghStatus === 0) return { provider: 'github' };
+  }
   let logins;
   try {
     logins = await readTeaLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
@@ -2369,6 +2727,12 @@ export function buildCommandPlan(operation, input, repository) {
   if (repository.provider === 'github') {
     return buildGithubCommandPlan(operation, input, repository);
   }
+  if (
+    operation === 'issue-read' &&
+    (input.findingProvenance === true || input.requireRevision === true)
+  ) {
+    return buildForgejoCommandPlan('issue-state-wait', input, repository);
+  }
   return buildForgejoCommandPlan(operation, input, repository);
 }
 
@@ -2489,10 +2853,14 @@ function teaApiMessage(body) {
 // belong for the same reason: the forge may store the comment before the response is lost, a blind
 // repeat posts it twice, and their documented recovery (`shared/pr-write-recovery.md`) re-reads the
 // written target before allowing at most one repeat.
+const ISSUE_LABEL_MUTATIONS = new Set(['issue-labels', 'issue-label-add', 'issue-label-remove']);
+
 const POSSIBLY_APPLIED_MUTATIONS = new Set([
   'pr-merge',
   'issue-sub-issue-create',
   'issue-close',
+  'issue-close-not-planned',
+  ...ISSUE_LABEL_MUTATIONS,
   'review-thread-reply',
   'pr-comment',
   'review-create',
@@ -2504,12 +2872,23 @@ function mutationMayHaveApplied(label) {
 
 const PR_WRITE_MUTATIONS = new Set(['review-thread-reply', 'pr-comment', 'review-create']);
 
-// A PR write that `gh api` failed with a stated 4xx other than 408 or 429 was refused, not lost:
-// gh's stderr summary (`gh: Validation Failed (HTTP 422)`) carries the status the forge answered.
-function ghStatedPrWriteRefusal(plan, label, result) {
-  if (plan.executable !== 'gh' || !PR_WRITE_MUTATIONS.has(label)) return false;
-  const status = /\(HTTP (4\d\d)\)/.exec(result?.stderr ?? '')?.[1];
-  return status !== undefined && status !== '408' && status !== '429';
+function definitiveHttpRefusal(status) {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+// The final HTTP status in gh's own stderr summary can prove a refusal. A status quoted
+// inside an error message must not override the status gh received from the forge.
+function ghStatedWriteRefusal(plan, label, result) {
+  if (
+    plan.executable !== 'gh' ||
+    result?.timedOut === true ||
+    !(PR_WRITE_MUTATIONS.has(label) || ISSUE_LABEL_MUTATIONS.has(label))
+  )
+    return false;
+  const status = [
+    ...(result?.stderr ?? '').matchAll(/^gh:[^\r\n]*\(HTTP (\d{3})\)[ \t]*\r?$/gm),
+  ].at(-1)?.[1];
+  return definitiveHttpRefusal(Number(status));
 }
 
 // A non-2xx status becomes a structured error rather than data. A 4xx is never retryable: an auth,
@@ -2521,7 +2900,7 @@ function ghStatedPrWriteRefusal(plan, label, result) {
 // caller that reads that as "the forge did not act" retries a write that already landed and skips
 // the re-read the operation documents. It is reported as possibly applied and non-retryable
 // instead, and its message stops claiming a refusal nobody stated.
-function teaApiSuccess(result, label) {
+function teaApiSuccess(result, label, { reportRefusal = false } = {}) {
   const response = readTeaApiResponse(result, label);
   // The same mapping `runChecked` applies to GitHub's 404: the forge knows no such collaborator.
   if (label === 'collaborator-permission-read' && response.status === 404) {
@@ -2533,13 +2912,14 @@ function teaApiSuccess(result, label) {
     // `INVALID_PAYLOAD` and take the flag below with it.
     const message = teaApiMessage(teaApiDiagnosticBody(result));
     const mayHaveApplied = response.status >= 500 && mutationMayHaveApplied(label);
+    const refused = reportRefusal && definitiveHttpRefusal(response.status);
     fail(
       'COMMAND_FAILED',
       mayHaveApplied ? `${label} left its outcome unstated` : `${label} was refused by the forge`,
       {
         status: response.status,
         ...(message === undefined ? {} : { message }),
-        ...(mayHaveApplied ? { mutationMayHaveSucceeded: true } : {}),
+        ...(mayHaveApplied || refused ? { mutationMayHaveSucceeded: mayHaveApplied } : {}),
       },
       response.status >= 500 && !mayHaveApplied,
     );
@@ -2754,10 +3134,12 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     // documented as "after `mutationMayHaveSucceeded: true`, never re-run without first re-reading
     // the state" — and not by whether a repeat would duplicate anything. The membership itself lives
     // beside `teaApiSuccess`, which applies the same set to a 5xx the forge did state: on the
-    // `tea api` transport that failure exits 0 and never reaches this exit-code path at all. A PR
-    // write that gh reports as a stated 4xx is a refusal like `teaApiSuccess`'s and stays unflagged.
+    // `tea api` transport that failure exits 0 and never reaches this exit-code path at all.
+    // Label callers need explicit proof of a refusal to release their retry guard.
     const member = mutationMayHaveApplied(label);
-    const mayHaveApplied = member && !ghStatedPrWriteRefusal(plan, label, result);
+    const refused = ghStatedWriteRefusal(plan, label, result);
+    const mayHaveApplied = member && !refused;
+    const reportOutcome = mayHaveApplied || (refused && ISSUE_LABEL_MUTATIONS.has(label));
     fail(
       'COMMAND_FAILED',
       `${label} failed`,
@@ -2767,7 +3149,7 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
         status: result?.status,
         ...(slicedWait && result?.signal ? { signal: result.signal } : {}),
         stderr: redact(result?.stderr ?? ''),
-        ...(mayHaveApplied ? { mutationMayHaveSucceeded: true } : {}),
+        ...(reportOutcome ? { mutationMayHaveSucceeded: mayHaveApplied } : {}),
       },
       !member,
     );
@@ -3026,8 +3408,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     issueComments,
     issueCreate,
     issueUpdate,
-    issueLabelAdd,
-    issueLabelRemove,
     pulls,
     pullComments,
     pullCreate,
@@ -3046,8 +3426,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     probeTeaHelp(runner, ['issues'], ['--comments']),
     probeTeaHelp(runner, ['issues', 'create'], ['--title', '--description']),
     probeTeaHelp(runner, ['issues', 'edit'], ['--description']),
-    probeTeaHelp(runner, ['issues', 'edit'], ['--add-labels']),
-    probeTeaHelp(runner, ['issues', 'edit'], ['--remove-labels']),
     probeTeaHelp(runner, ['pulls'], ['--output']),
     probeTeaHelp(runner, ['pulls'], ['--comments']),
     probeTeaHelp(runner, ['pulls', 'create'], ['--head', '--base']),
@@ -3136,9 +3514,9 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       issueClose: teaApiTransport,
       issueComment: teaApiTransport,
       issueCommentUpdate: commentUpdate,
-      issueLabelAdd,
-      issueLabelRemove,
-      labelMigration: issueLabelAdd && issueLabelRemove,
+      issueLabelAdd: teaApiTransport,
+      issueLabelRemove: teaApiTransport,
+      labelMigration: teaApiTransport,
       pullRequests: pulls,
       // The pull-request read, the list and the body update's stale-write guard all read the raw
       // API object over `tea api --include` — the renderer states no head repository — so each
@@ -3172,7 +3550,7 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       pullRequestMarkReady: pullEditTitle && pullCreateDraftWip && apiInclude,
       prComment: teaApiTransport,
       comments: teaApiTransport,
-      labels: labelCreateSupported && issueLabelAdd && issueLabelRemove,
+      labels: labelCreateSupported && teaApiTransport,
       labelList,
       // `labelCreate` is the key the operation gate reads, so the read the create depends on is
       // folded into it rather than exposed as a second per-operation entry. A tea that cannot list
@@ -3511,7 +3889,7 @@ const PLAN_PR_MARKER_LINE = /^<!-- effective-flow-plan-pr:v1 (.*) -->$/s;
 const PLAN_PATH_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\]/u;
 const PLAN_PATH_DRIVE_OR_MAGIC = /^(?:[A-Za-z]:|:)/;
 
-function isSafePlanPath(path) {
+export function isSafePlanPath(path) {
   if (typeof path !== 'string' || path === '' || !path.isWellFormed()) return false;
   if (PLAN_PATH_FORBIDDEN.test(path) || PLAN_PATH_DRIVE_OR_MAGIC.test(path)) return false;
   const segments = path.split('/');
@@ -3689,6 +4067,74 @@ function normalizePullRequestRecord(item, repository, metadata = {}) {
     ...(sameRepository === undefined ? {} : { sameRepository }),
     ...(marker.status === 'valid' ? { planPrMarker: marker.plan } : {}),
     ...(marker.status === 'invalid' ? { planPrMarkerError: marker.error } : {}),
+  };
+}
+
+// Only the internal inventory transport uses this projection. The public pr-list contract stays
+// stable and the inventory can distinguish absent evidence from a definite exclusion.
+function planInventoryRow(item, repository, base) {
+  if (!item || typeof item !== 'object') return { reason: 'forge-record-incomplete' };
+  const draft = item.draft ?? item.isDraft;
+  const baseRef = normalizeBranchRef(item.base);
+  const sameRepository = normalizeSameRepository(item.head, item.base);
+  const baseRepository = repositorySlug(item.base?.repo);
+  const state = typeof item.state === 'string' ? item.state.toLowerCase() : undefined;
+  if (
+    draft === false ||
+    (state !== undefined && state !== 'open') ||
+    (baseRef !== undefined && baseRef !== base) ||
+    sameRepository === false ||
+    (baseRepository !== undefined &&
+      asciiLowerCase(baseRepository) !== asciiLowerCase(repository.slug))
+  )
+    return {};
+
+  const body = Object.hasOwn(item, 'body') ? item.body : item.description;
+  const marker = inspectPlanPrMarker(body);
+  if (marker.status === 'absent' && (typeof body === 'string' || body === null)) return {};
+  if (marker.status === 'invalid') return { reason: 'forge-marker-invalid' };
+  const headSha = item.head?.sha;
+  const number = item.number ?? item.index;
+  if (
+    marker.status !== 'valid' ||
+    draft !== true ||
+    state !== 'open' ||
+    baseRef !== base ||
+    sameRepository !== true ||
+    baseRepository === undefined ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    typeof headSha !== 'string' ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)
+  )
+    return { reason: 'forge-record-incomplete' };
+  return { row: { number, headSha, planPath: marker.plan } };
+}
+
+// The caller supplies one shared bounded runner for listing, evidence and reconfirmation.
+// Return safe fields and counts only. Exhaustion requires an empty page or a proven Forgejo total,
+// since a short Forgejo page may only indicate a server-side cap.
+export async function readPlanInventoryPage(repository, { base, page, limit, number }, runner) {
+  const operation = number === undefined ? 'plan-inventory-page' : 'pr-read';
+  const plan = buildCommandPlan(operation, { base, page, limit, number }, repository);
+  const result = await runChecked(runner, plan, operation);
+  const response = repository.provider === 'forgejo' ? teaApiSuccess(result, operation) : null;
+  const body = response === null ? parseCommandOutput(result, plan, operation).raw : response.body;
+  if (number !== undefined) {
+    const admission = planInventoryRow(body, repository, base);
+    return admission.row?.number === number ? admission.row : null;
+  }
+  const { items, total } =
+    response === null ? { items: body } : forgejoListPage(response, operation, page);
+  if (!Array.isArray(items) || items.length > limit) throw new Error('Invalid inventory page');
+  const admissions = items.map((item) => planInventoryRow(item, repository, base));
+  const exhausted = items.length === 0;
+  return {
+    rows: admissions.flatMap(({ row }) => (row ? [row] : [])),
+    reasons: admissions.flatMap(({ reason }) => (reason ? [reason] : [])),
+    count: items.length,
+    total,
+    exhausted,
   };
 }
 
@@ -4450,6 +4896,28 @@ function flattenPages(value) {
   return Array.isArray(value) && value.every(Array.isArray) ? value.flat() : value;
 }
 
+// An empty filtered list is negative evidence only when no row with the requested
+// source ref lacked the repository identity that the filter needs.
+function sourceIdentityEvidence(operation, input, items) {
+  if (
+    operation !== 'pr-list' ||
+    typeof input.head !== 'string' ||
+    !input.head.includes(':') ||
+    input.state !== 'all'
+  )
+    return {};
+  const ref = input.head.slice(input.head.indexOf(':') + 1);
+  return {
+    sourceIdentityComplete: items.every(
+      (item) =>
+        typeof item?.head?.ref === 'string' &&
+        (item.head.ref !== ref ||
+          (normalizeHeadRepository(item.head) !== undefined &&
+            normalizeSameRepository(item.head, item.base) !== undefined)),
+    ),
+  };
+}
+
 const URL_CANDIDATE = /https?:\/\/[^\s<>"']+/g;
 
 // tea's create commands have no `--output json`, so the result URL has to come out of the human
@@ -4594,14 +5062,14 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
         roleName: typeof flattened.role_name === 'string' ? flattened.role_name : null,
       };
     }
-    // Both providers answer this endpoint with the full updated issue, and `issue-close` is the
-    // same resource under a different field, so it shares the branch its sibling mutation already
-    // uses. A consumer confirming the transition then reads one normalized lowercase `state`
-    // instead of knowing that GitHub says `number`/`html_url` where Forgejo says `index`/`url`.
+    // Both providers answer these mutations with the full updated issue. A consumer confirming
+    // the transition reads one normalized lowercase `state` regardless of whether the provider
+    // uses GitHub's `number`/`html_url` or Forgejo's `index`/`url`.
     // It also fails loudly on a body that is not an issue: `normalizeIssue` requires a number.
     case 'issue-read':
     case 'issue-update-body':
     case 'issue-close':
+    case 'issue-close-not-planned':
       return flattened?.output !== undefined
         ? { ...flattened, repository: repository.slug }
         : normalizeIssue(flattened, repository, metadata);
@@ -4633,8 +5101,13 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
       return (Array.isArray(flattened) ? flattened : (flattened?.reviews ?? [])).map(
         normalizeReview,
       );
-    case 'issue-comment-update':
-      return normalizeComment(flattened);
+    case 'issue-comment-update': {
+      const updatedAt = normalizeTimestamp(flattened?.updated_at, flattened?.updatedAt);
+      return {
+        ...normalizeComment(flattened),
+        ...(updatedAt === undefined ? {} : { updatedAt }),
+      };
+    }
     // Forgejo's raw object states a merged pull request as `state: "closed"` beside `merged: true`,
     // while the tea renderer this read used to go through reported `merged` as the state itself.
     // The state is restored from that flag so the move to the raw API changes no caller's reading
@@ -4642,6 +5115,17 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
     case 'pr-read': {
       if (flattened?.output !== undefined) return { ...flattened, repository: repository.slug };
       const record = normalizePullRequestRecord(flattened, repository, metadata);
+      if (input.deliveryIdentity === true) {
+        return {
+          ...record,
+          deliveryIdentity: {
+            baseRepository: repositorySlug(flattened?.base?.repo),
+            headSha: flattened?.head?.sha,
+            merged: flattened?.merged,
+            nodeId: flattened?.node_id,
+          },
+        };
+      }
       return repository.provider === 'forgejo' && flattened?.merged === true
         ? { ...record, state: 'merged' }
         : record;
@@ -4949,9 +5433,21 @@ function localOperation(operation, input, options) {
     case 'signature-parse':
       return () => parseFindingSignature(input.body);
     case 'finding-build':
-      return () => buildFindingPayload(input.finding ?? input, { language: input.language });
+      return () =>
+        buildFindingPayload(input.finding ?? input, {
+          language: input.language,
+          trackerLabels: input.trackerLabels,
+        });
+    case 'finding-marker-build':
+      return () => buildFindingMarker(input);
+    case 'finding-candidate':
+      return () => findingCandidate(findingContext(input));
+    case 'finding-classify':
+      return () => classifyFinding(input);
     case 'follow-up-admission-build':
       return () => buildFollowUpAdmissionReceipt(input);
+    case 'follow-up-admission-claim':
+      return () => claimFollowUpClosure(input, options);
     case 'follow-up-admission-parse':
       return () => parseFollowUpAdmissionReceipt(input.body, input.current);
     case 'follow-up-admission-supersede':
@@ -4993,7 +5489,7 @@ function localOperation(operation, input, options) {
       return () =>
         buildCommentPayload('pr-review', input.comment ?? input, { visibility: input.visibility });
     case 'finding-deduplicate':
-      return () => deduplicateFindings(input.existingIssues, input.findings);
+      return () => deduplicateFindings(input.existingIssues, input.findings, input);
     case 'label-query-variants':
       return () => labelQueryVariants(input.labels);
     case 'sf-label-migration-plan':
@@ -6777,7 +7273,8 @@ async function executePrWakeWaitCall(input, options) {
 // (older than the Gitea 1.16 API surface) leaves the window itself unguarded, and there is no local
 // substitute for that.
 async function mergeHeadGuard(input, repository, runner) {
-  const expected = expectedHeadSha(input.payload ?? input);
+  const payload = input.payload ?? input;
+  const expected = expectedHeadSha(payload);
   const status = (await readPullRequestStatus(input, repository, runner)).result;
   const actual = typeof status.headSha === 'string' ? status.headSha.toLowerCase() : undefined;
   if (actual !== expected) {
@@ -6785,6 +7282,14 @@ async function mergeHeadGuard(input, repository, runner) {
       number: status.number,
       expectedHeadSha: expected,
       actualHeadSha: actual,
+      merged: false,
+    });
+  }
+  if (payload.expectedBaseRef !== undefined && status.baseRef !== payload.expectedBaseRef) {
+    fail('STALE_WRITE', 'pull-request target moved after the caller verified it', {
+      number: status.number,
+      expectedBaseRef: payload.expectedBaseRef,
+      actualBaseRef: status.baseRef,
       merged: false,
     });
   }
@@ -6838,7 +7343,17 @@ async function executeSfLabelMigration(input, repository, runner, dryRun) {
       repository,
     );
     try {
-      await runChecked(runner, plan, `sf-label-migrate ${step.operation}`);
+      if (repository.provider === 'forgejo') {
+        await executeForgejoIssueLabelChange(
+          operation,
+          { number: step.issue, payload: { label: step.label } },
+          repository,
+          runner,
+          false,
+        );
+      } else {
+        await runChecked(runner, plan, `sf-label-migrate ${step.operation}`);
+      }
       completedSteps.push(step);
     } catch (error) {
       if (error instanceof RemoteTrackerError) {
@@ -6958,11 +7473,122 @@ async function readRepositoryLabels(input, repository, runner, step = 'label-cre
   return { labels, steps: [{ step: 'list', command: redact(plan) }] };
 }
 
+function forgejoLabelId(labels, name) {
+  const folded = name.toLowerCase();
+  const matching = labels.filter(
+    (label) => typeof label?.name === 'string' && label.name.toLowerCase() === folded,
+  );
+  const exact = matching.filter((label) => label.name === name);
+  const ids = new Set(
+    (exact.length ? exact : matching).map((label) => requireNumber(label.id, 'provider label id')),
+  );
+  if (ids.size > 1) fail('INVALID_PAYLOAD', 'label name matches multiple Forgejo IDs', { name });
+  return [...ids][0];
+}
+
+async function executeForgejoIssueLabelChange(operation, input, repository, runner, dryRun) {
+  const number = issueNumber(input);
+  const payload = input.payload ?? input;
+  const remove = operation === 'issue-label-remove';
+  const labels = remove
+    ? [payload.label]
+    : (payload.labels ?? (payload.label ? [payload.label] : []));
+  if (!Array.isArray(labels) || !labels.length)
+    fail('INVALID_PAYLOAD', 'payload.labels must be a non-empty array');
+  const names = labels.map((name) => requireString(name, 'payload label'));
+  if (dryRun) {
+    return {
+      ok: true,
+      operation,
+      provider: repository.provider,
+      data: { command: redact(buildCommandPlan(operation, input, repository)), labels: names },
+      dryRun: true,
+    };
+  }
+  let change;
+  try {
+    change = await planForgejoIssueLabelChange(operation, number, names, repository, runner);
+  } catch (error) {
+    // No write has been sent, even when the lookup timed out or its response was malformed.
+    if (!(error instanceof RemoteTrackerError)) {
+      throw new RemoteTrackerError('COMMAND_FAILED', error?.message ?? 'label lookup failed', {
+        mutationMayHaveSucceeded: false,
+      });
+    }
+    error.details = { ...error.details, mutationMayHaveSucceeded: false };
+    throw error;
+  }
+  const { commands, plan, ids } = change;
+  const envelope = (data) => ({
+    ok: true,
+    operation,
+    provider: repository.provider,
+    data: { commands, ...data },
+    dryRun: false,
+  });
+  // Removing an absent label is already satisfied, including on a replay after a lost response.
+  if (!plan) return envelope({ unchanged: true, result: null });
+  const command = redact(plan);
+  const response = teaApiSuccess(await runChecked(runner, plan, operation), operation, {
+    reportRefusal: true,
+  });
+  if (
+    !remove &&
+    (!Array.isArray(response.body) ||
+      ids.some((id) => !response.body.some((label) => label?.id === id)))
+  ) {
+    fail('INVALID_PAYLOAD', 'Forgejo did not confirm the requested label additions', {
+      mutationMayHaveSucceeded: true,
+    });
+  }
+  return envelope({ command, result: response.body ?? null });
+}
+
+async function planForgejoIssueLabelChange(operation, number, names, repository, runner) {
+  const remove = operation === 'issue-label-remove';
+  const topic = `repos/${repository.slug}/issues/${number}/labels`;
+  const listed = remove
+    ? await readForgejoList(repository, topic, runner, `${operation} attached labels`)
+    : await readForgejoPaginated(
+        repository,
+        `repos/${repository.slug}/labels`,
+        runner,
+        `${operation} repository labels`,
+      );
+  const commands = [...listed.commands];
+  const ids = names.map((name) => forgejoLabelId(listed.items, name));
+  if (!remove && ids.includes(undefined)) {
+    // Organization labels are inherited. Prefer a repository label when both scopes
+    // carry the same name, and query the organization only for unresolved names.
+    let organizationLabels;
+    try {
+      organizationLabels = await readForgejoPaginated(
+        repository,
+        `orgs/${repository.owner}/labels`,
+        runner,
+        `${operation} organization labels`,
+      );
+      commands.push(...organizationLabels.commands);
+    } catch (error) {
+      if (!(error instanceof RemoteTrackerError) || error.details?.status !== 404) throw error;
+    }
+    for (const [index, name] of names.entries()) {
+      ids[index] ??= forgejoLabelId(organizationLabels?.items ?? [], name);
+      if (ids[index] === undefined) fail('TARGET_NOT_FOUND', 'Forgejo label not found', { name });
+    }
+  }
+  const unique = [...new Set(ids)];
+  const plan =
+    remove && ids[0] === undefined
+      ? null
+      : buildForgejoIssueLabelWritePlan(repository, number, unique, remove);
+  return { commands, plan, ids: unique };
+}
+
 // Creating a label is a read-then-write, because neither provider offers an idempotent create and
 // only one of them even rejects a duplicate. Forgejo happily creates a second label of the same
-// name, and `issue-label-add` resolves by name, so every repeated run added another copy and then
-// attached all of them to the issue. The pre-check is what stops that growth on both providers, and
-// it is also what lets this operation report whether it created anything instead of assuming it did.
+// name, which makes the name-to-ID lookup ambiguous. The pre-check stops that growth on both
+// providers and lets this operation report whether it actually created anything.
 async function executeLabelCreate(input, repository, runner, dryRun, probe) {
   const payload = input.payload ?? input;
   const name = requireString(payload.name, 'name');
@@ -11032,6 +11658,19 @@ export async function executeOperation(operation, input = {}, options = {}) {
     };
     // Validated before the first provider call, so a malformed filter never costs a probe or a read
     // and never reaches the list with the filter silently dropped.
+    if (
+      input.findingProvenance !== undefined &&
+      (input.findingProvenance !== true ||
+        !['issue-read', 'issue-comments-read'].includes(operation))
+    ) {
+      fail('INVALID_PAYLOAD', 'findingProvenance may only be true on issue and comment reads');
+    }
+    if (
+      input.requireRevision !== undefined &&
+      (operation !== 'issue-read' || input.requireRevision !== true)
+    ) {
+      fail('INVALID_PAYLOAD', 'requireRevision may only be true on issue reads');
+    }
     if (operation === 'pr-list' && input.planPath !== undefined) requirePlanPath(input.planPath);
     if (operation === 'pr-list' && input.planMarker !== undefined && input.planMarker !== true) {
       fail('INVALID_PAYLOAD', 'planMarker may only be true', { field: 'planMarker' });
@@ -11252,6 +11891,35 @@ async function executeProbedOperation(
         capability,
       });
     }
+    if (
+      (input.findingProvenance === true || input.requireRevision === true) &&
+      activeRepository.provider === 'forgejo'
+    ) {
+      if (probe.capabilities?.issueStateWait === false) {
+        fail('UNSUPPORTED_CAPABILITY', 'forgejo does not support raw issue reads');
+      }
+      if (operation === 'issue-comments-read') {
+        const endpoint = `repos/${activeRepository.slug}/issues/${issueNumber(input)}/comments`;
+        const { items, commands, pagesFetched } = await readForgejoPaginated(
+          activeRepository,
+          endpoint,
+          runner,
+          operation,
+        );
+        return {
+          ok: true,
+          operation,
+          provider: activeRepository.provider,
+          data: {
+            result: normalizeRemoteData(operation, items, activeRepository, input),
+            commands,
+            pagesFetched,
+            conditionalWriteAvailable: false,
+          },
+          dryRun: false,
+        };
+      }
+    }
     if (options[PLAN_MARKER_LOOKUP]) {
       const data = await readPlanApprovalPullRequests(input, activeRepository, runner);
       return { ok: true, operation, provider: activeRepository.provider, data, dryRun: false };
@@ -11419,6 +12087,15 @@ async function executeProbedOperation(
     if (operation === 'label-create') {
       return await executeLabelCreate(input, activeRepository, runner, dryRun, probe);
     }
+    if (activeRepository.provider === 'forgejo' && ISSUE_LABEL_MUTATIONS.has(operation)) {
+      return await executeForgejoIssueLabelChange(
+        operation,
+        input,
+        activeRepository,
+        runner,
+        dryRun,
+      );
+    }
     if (operation === 'issue-state-wait') {
       const observed = await executeIssueStateWait(input, activeRepository, runner, options);
       return {
@@ -11526,6 +12203,7 @@ async function executeProbedOperation(
         provider: activeRepository.provider,
         data: {
           result: normalizeRemoteData(operation, paginated.items, activeRepository, input),
+          ...sourceIdentityEvidence(operation, input, paginated.items),
           commands: paginated.commands,
           pagesFetched: paginated.pagesFetched,
           conditionalWriteAvailable: false,
@@ -11993,11 +12671,21 @@ async function executeProbedOperation(
     if (result.timedOut === true) parsed.timedOut = true;
     if (result.forcedKill === true) parsed.forcedKill = true;
     const normalized = normalizeRemoteData(operation, parsed.raw, activeRepository, input, parsed);
+    if (input.requireRevision === true && normalized.updatedAt === undefined) {
+      fail('INVALID_PAYLOAD', 'provider issue has no usable update timestamp', {
+        reason: 'issue-revision-unavailable',
+      });
+    }
     return {
       ok: true,
       operation,
       provider: activeRepository.provider,
       data: {
+        ...sourceIdentityEvidence(
+          operation,
+          input,
+          Array.isArray(parsed.raw) ? flattenPages(parsed.raw) : [],
+        ),
         // Attached here, not in the shared normalizer, so the internal `pr-read`s of other
         // operations can never emit or drop receipt fields.
         result:

@@ -118,13 +118,9 @@ It can still recommend an unfinished package from its verified associated plan. 
 `build`, `fix`, `refactor`, or `maintain` delivery wrote a findings or offloaded report, it also
 recommends `/effective-flow apply <report>`: after that package if there is one, otherwise first.
 
-`/effective-flow open-plans` lists a plan whose file name exists both at the top level and in
-`archive/` as a duplicate to resolve, and recommends nothing for it. A plan whose status is unclear
-does get `/effective-flow plan <path>`, also when no plan is open.
-
 After a merge, `merge-gate` considers its candidates in a fixed order: the next step from the
 verified associated plan, the linked-issue reconciliation, that plan's review report when it still
-holds an open finding (`/effective-flow apply <report>`), `open-plans`, then `retro`. The first two
+holds an open finding (`/effective-flow apply <report>`), `overview`, then `retro`. The first two
 that apply fill the two slots. A caller that knows the associated
 plan passes it on; without a verified association the gate never searches for a report.
 
@@ -191,8 +187,6 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `plan`          | deep review declined                                                            | `/effective-flow apply <plan-file>`                   | `/effective-flow review <plan-file>`                               |
 | `plan`          | deep review done, ready                                                         | `/effective-flow apply <plan-file>`                   | `/effective-flow plan <plan-file>`                                 |
 | `plan`          | deep review done, open points remain                                            | `/effective-flow review <plan-file>`                  | `/effective-flow plan <plan-file>`                                 |
-| `open-plans`    | at least one open plan                                                          | `/effective-flow apply`                               | `/effective-flow plan <status-unclear plan>`                       |
-| `open-plans`    | no open plan, status-unclear plan                                               | `/effective-flow plan <status-unclear plan>`          | —                                                                  |
 | `plan-issue`    | split into native children                                                      | `/effective-flow plan #<child issue>`                 | —                                                                  |
 | `plan-issue`    | ready to plan                                                                   | `/effective-flow plan #<issue>`                       | —                                                                  |
 | `plan-issue`    | retained with open questions                                                    | `/effective-flow plan-issue <issue>`                  | —                                                                  |
@@ -250,7 +244,7 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `review`        | pull-request mode, at least one published `incomplete` criterion                | `/effective-flow iterate <PR> own-review findings`    | `/effective-flow merge-gate <PR>`                                  |
 | `review`        | pull-request mode                                                               | `/effective-flow merge-gate <PR>`                     | `/effective-flow iterate <PR> own-review findings`                 |
 | `deliver`       | PR opened                                                                       | `/effective-flow merge-gate <PR>`                     | `/effective-flow review <PR>`                                      |
-| `deliver`       | merged locally                                                                  | `/effective-flow open-plans`                          | —                                                                  |
+| `deliver`       | merged locally                                                                  | `/effective-flow overview`                            | —                                                                  |
 | `deliver`       | local merge stopped, branch retained                                            | `/effective-flow deliver`                             | —                                                                  |
 | `autopilot`     | draft PR opened, no blocker                                                     | `/effective-flow review <PR>`                         | `/effective-flow merge-gate <PR>`                                  |
 | `autopilot`     | plan-stage blocker, except a public security blocker                            | `/effective-flow review <plan-file>`                  | `/effective-flow plan <plan-file>`                                 |
@@ -267,8 +261,8 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `merge-gate`    | ended without merge: invalid plan marker or missing mark-ready capability       | `/effective-flow review <PR>`                         | —                                                                  |
 | `merge-gate`    | marked ready, rounds exhausted before the merge                                 | `/effective-flow merge-gate <PR>`                     | —                                                                  |
 | `merge-gate`    | merged but at least one linked issue is open or unobservable                    | `/effective-flow merge-gate <PR>`                     | —                                                                  |
-| `merge-gate`    | merged, associated plan's review report has open findings                       | `/effective-flow apply <report>`                      | `/effective-flow open-plans`                                       |
-| `merge-gate`    | merged                                                                          | `/effective-flow open-plans`                          | —                                                                  |
+| `merge-gate`    | merged, associated plan's review report has open findings                       | `/effective-flow apply <report>`                      | `/effective-flow overview`                                         |
+| `merge-gate`    | merged                                                                          | `/effective-flow overview`                            | —                                                                  |
 | `setup`         | staged changes exist                                                            | `/effective-flow commit`                              | —                                                                  |
 | `setup`         | status report found a setup-fixable problem                                     | `/effective-flow setup <setup argument>`              | `/effective-flow setup <second setup argument>`                    |
 | `cleanup`       | staged removals exist                                                           | `/effective-flow commit`                              | `/effective-flow setup`                                            |
@@ -280,14 +274,16 @@ Most runs live on one spine: **`plan` → `apply` → `merge-gate`**. `plan` tur
 an implementable plan file and recommends revising it further or handing it to `apply`; `apply`
 implements it and, once a pull request is open, recommends `merge-gate`; `merge-gate` either
 merges or sends you to `iterate` when review notes block it. After merging, the associated plan
-guides the next step; `open-plans` remains a fallback when there are open local plans to list.
+guides the next step; `overview` provides project orientation. For a particular local plan,
+inspect the plan directory or pass its reference directly to a plan-aware tool. The `open-plans`
+tool was intentionally removed in 2.0.
 A new project starts before that spine: `setup` records it, `concept` describes it, and once the
 concept is elaborated and approved `foundation` writes the founding documents and a first plan,
 which `review` offers for approval and `build` implements. A project is "not yet founded" while
 its configuration records it as a new project and its system entry does not exist yet.
 
 Everything else in the table – `investigate`, `concept`, `foundation`, `plan-issue`,
-`open-plans`, the direct implementation tools (`build`, `fix`, `refactor`, `docs`, `maintain`),
+the direct implementation tools (`build`, `fix`, `refactor`, `docs`, `maintain`),
 `review`, `deliver`, `commit`, `pr`, `setup`, and `cleanup` – feeds into that same spine from a
 different entry point or closes a smaller loop around one of its stops. `deliver` is the local
 changes entry point: after it opens the confirmed multi-commit pull request, it points directly to

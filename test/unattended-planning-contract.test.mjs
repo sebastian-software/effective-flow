@@ -25,6 +25,24 @@ function eager(body, context = 'test') {
   });
 }
 
+test('approval offer rescans at the advanced delta pin and stops once its shared retry is spent', () => {
+  const offer = shared('plan-overlap-offer').replace(/\s+/g, ' ');
+  assert.match(
+    offer,
+    /successful delta precheck at a different OID than the advisory requires a repeat of the advisory then final view at that OID/,
+  );
+  assert.match(
+    offer,
+    /Allow one such repeat across the whole offer, including after reconfirmation\. Further movement ends the offer with the same retry instruction, even when the retry's inventory was unavailable/,
+  );
+  assert.match(
+    offer,
+    /If refreshed matches contain any new displayed overlap, show the update before recording the decision\. Explicitly ask again about the pending decision with the same digest/,
+  );
+  assert.match(offer, /After reconfirmation repeat the final sequence/);
+  assert.match(offer, /end the offer and tell the person to rerun `review <plan>`/);
+});
+
 function closure() {
   const seen = new Set();
   // The router embeds the session-title checkpoints eagerly in every tool run, so they belong to
@@ -84,7 +102,7 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
-        '- **Unresolvable path:** `ambiguous` → ask or error message; note that',
+        '- **Unresolvable path:** `ambiguous` → ask or error message; point to `<plan.dir>/` for direct lookup.',
       ],
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
@@ -317,15 +335,11 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
       [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
-        '2. Ask once per view digest whether the person approves this view, naming the digest prefix; a',
+        '2. Ask whether the person approves this view, naming the digest prefix. For a concept ask once',
       ],
       [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
         'delegated or non-interactive run never asks, never writes a receipt and treats no answer as',
-      ],
-      [
-        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
-        'digest already asked in this run is not asked again.',
       ],
       [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
@@ -339,6 +353,19 @@ const QUESTION_INVENTORY = Object.freeze(
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
         'refused (`reason: approval-comment-update`), and a run never asks an agent to post it or offers to',
       ],
+    ],
+    'shared/plan-overlap-offer.md': [
+      ...[
+        'identity, shared IDs and capability keys, disregarding head OIDs and display order. Track asked',
+        'refresh at the last successful delta OID when present, otherwise ask the inventory for the live',
+        'changed, display a fresh eligible view and ask for approval of that digest. If the digest is the',
+        'decision. Explicitly ask again about the pending decision with the same digest, even if the',
+        'approval view stayed identical. For a hint after `Not now`, obtain confirmation of the displayed',
+        '`review <plan>`. Never repeat a prompt for an already asked digest and displayed match set.',
+      ].map((line) => [
+        'not-a-site: overlap reconfirmation is part of interactive plan approval only',
+        line,
+      ]),
     ],
     'shared/plan-contract.md': [
       [
@@ -445,6 +472,24 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
         'header: PR review',
+      ],
+    ],
+    'shared/requirement-deltas.md': [
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'and `rollback`. Repeat the exact chosen action after confirmation with the returned version as',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'confirmation with the returned version as `confirmVersion`. An unverified owner keeps the lock in place.',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'commit in cleanup and obtain confirmation that it contains the whole recorded delivery.',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'Supply that exact OID as `reconcileCommit` in the cleanup replay preview and confirmation. A changed',
       ],
     ],
     'shared/review-depth.md': [

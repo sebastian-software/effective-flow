@@ -86,7 +86,10 @@ test('the allowlist step names the rule families, the rule count and no rule for
     text,
     /one per read-only `remote-tracker\.mjs` operation: the forge reads, the pure local computations and `thread-ledger-lookup`/,
   );
-  assert.match(text, /excludes mutations and the local write `thread-ledger-record`/);
+  assert.match(
+    text,
+    /excludes mutations and the local writes `follow-up-admission-claim` and `thread-ledger-record`/,
+  );
   for (const operation of ['pr-round-snapshot', 'merge-gate-entry-snapshot']) {
     assert.ok(REMOTE_TRACKER_READ_OPERATIONS.includes(operation), `${operation} has a read rule`);
     assert.ok(text.includes(`\`${operation}\``), `${operation} is covered in the setup text`);

@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1067
+contextBudget: 1078
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -179,12 +179,20 @@ merge-gate-issue-references
 when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, reports the receipt `absent`
 ```
 
+```lazy-include
+requirement-deltas
+when: Phase 0 inventories hidden deliveries after resolving the effective mode
+```
+
 1. Resolve the pull request from the argument or the current branch through the PR resolution of the
    loaded "PR review comment integration"; here it always ends in a `pr-read` with
    `receiptContext: {}`, also after `pr-list`. Retain that read's body, `bodySha256`,
    `issueLifecycleReceipt`, state, and merge result. A record whose `repository` is not the canonical
    `repository-resolve` slug belongs to another repository: report it without mutation and end the
    run. A closed-but-unmerged pull request also ends with no wait, delegation, or merge.
+   In hidden mode an already-merged pull request also admits "Hidden delivery" reconciliation
+   for that verified repository, independently of any issue receipt. Resolve step 3's mode for
+   this action before writing any delta state. Leave the issue-observation allowlist unchanged.
    Route on the receipt state under "Issue implementation lifecycle":
    - an open pull request continues through the normal gate and retains a `valid` receipt for
      post-merge observation;
@@ -193,12 +201,13 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
      Phase 5.5 after forge preflight; it performs no check wait, delegation, branch provisioning, or
      merge;
    - an already-merged pull request whose receipt is `invalid` or `unavailable`, or `absent` without
-     a fallback result, keeps the former non-mutating ending and reports why issue observation is
-     unavailable. Never parse issue identifiers from its prose yourself: only that helper read may
+     a fallback result, reports why issue observation is unavailable and ends after the applicable
+     local reconciliation. Never parse issue identifiers from its prose yourself: only that helper read may
      stand in for an `absent` receipt.
 
    That path is a closed allowlist, and an action absent from it is out of scope by construction.
-   **A merged PR is re-entered:** run only receipt or fallback validation, bounded tracker observation, the
+   **A merged PR is re-entered:** run only hidden delivery reconciliation where applicable, receipt
+   or fallback validation, bounded tracker observation, the
    completion assessment and its offered terminal transition, terminal label cleanup, and eligible
    container reconciliation. Never repeat checks, repairs, bot triggers, branch writes, or merge.
    This is the intended recovery path for a run that could not pose the offer.
@@ -216,7 +225,7 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
    both are unsupported can any thread be provider-settled (see below); on any other forge none is.
    - Without `pullRequestStatus` nothing in this gate can run: report that and end.
    - Without `pullRequestChecksWait`, the wait step reports and asks instead of waiting (Phase 2).
-   - Without `pullRequestMerge`, the run degrades to `report` and states that reason.
+   - Without `pullRequestMerge`, an open-PR run degrades to `report` and states that reason.
    - Without `prReviewsRead` the reviewers' verdicts cannot be read at all, on any read of this run.
      That is not a failure a later read can repair, so it does not send the run back for another
      round: it mirrors the `pullRequestChecksWait` degradation exactly. Report that the
@@ -268,7 +277,8 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
      confirmed. It is a mutation and is never counted among the required reads; its absence makes
      that offer unavailable for forge issues and never degrades or rejects the run, and neither do
      the absent check-wait, merge, or viewer capabilities that this path never uses.
-3. In observer-only mode skip completion-mode resolution and jump directly to Phase 5.5. Otherwise
+3. In observer-only mode skip completion-mode resolution and jump directly to Phase 5.5, except
+   when resolving mode for hidden delivery reconciliation. Otherwise
    a `no-merge` caller limit ("Caller limits") resolves `report` whatever the configuration says,
    poses no entry gate, and the report names the limit as the source; without one,
    resolve the completion mode from `mergeGate.completion`:
@@ -292,6 +302,11 @@ options:
   - label: No merge
     description: mergeGate.completion = report — still repair failing checks, have the bot threads answered by the delegated iterate run, and resolve a conflict with the base and push that one merge commit, but never merge the pull request; the run ends with a merge-readiness report. Set mergeGate.conflictResolution = off for a run that makes no commit and no push at all.
 ```
+
+In hidden mode run the entry reconciliation under "Hidden delivery" before dispatching or
+returning. For an already-merged PR the completion question concerns local reconciliation
+only. This read-only forge entry needs no merge capability. If the receipt checks excluded
+issue observation, return the reconciliation report here without dispatch.
 
 ### Dispatching the delegated run
 

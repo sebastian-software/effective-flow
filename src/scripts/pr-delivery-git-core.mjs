@@ -304,12 +304,12 @@ async function resolveCommit(context, cwd, rev) {
 }
 
 // The base commit and the verified head, or a PrDeliveryGitError naming the missing one.
-async function resolveRange(context, cwd, baseRef, headSha) {
+async function resolveRange(context, cwd, baseRef, headSha, baseOid) {
   const shallow = await isShallowRepository(context, cwd);
   if (shallow === null) fail('GIT_FAILED', 'cwd is not inside a readable Git repository');
   if (shallow) fail('SHALLOW_REPOSITORY', 'the repository is shallow, so no merge base is proven');
-  const baseCommit = await resolveCommit(context, cwd, `${ORIGIN_REF_PREFIX}${baseRef}`);
-  if (baseCommit === null) {
+  const baseCommit = await resolveCommit(context, cwd, baseOid ?? `${ORIGIN_REF_PREFIX}${baseRef}`);
+  if (baseCommit === null || (baseOid !== undefined && baseCommit !== baseOid)) {
     fail('BASE_REF_MISSING', `${ORIGIN_REF_PREFIX}${baseRef} names no commit`, { baseRef });
   }
   const head = await resolveCommit(context, cwd, headSha);
@@ -369,6 +369,7 @@ export async function planOnlyEvidence(input, deps = {}) {
     '--no-renames',
     '--no-ext-diff',
     '--no-textconv',
+    '--ignore-submodules=none',
     mergeBase,
     headSha,
     '--',
@@ -411,9 +412,13 @@ export function parseCatFileBatchCheck(text, count) {
 // PrDeliveryGitError on invalid input and on every Git failure: a shallow repository, a missing base
 // ref or head, no merge base, or a failed or malformed diff.
 export async function planCloseoutListing(input, deps = {}) {
-  const { cwd, headSha, baseRef } = parseRangeInput(input);
+  const cwd = requireCwd(input?.cwd);
+  const headSha = requireHeadSha(input?.headSha);
+  const baseOid =
+    input?.baseOid === undefined ? undefined : requireObjectId(input.baseOid, 'baseOid');
+  const baseRef = baseOid === undefined ? requireBaseRef(input?.baseRef) : undefined;
   const context = makeContext(deps);
-  const { baseCommit } = await resolveRange(context, cwd, baseRef, headSha);
+  const { baseCommit } = await resolveRange(context, cwd, baseRef, headSha, baseOid);
   const mergeBase = await resolveMergeBase(context, cwd, baseCommit, headSha);
   const entries = await planTreeDiff(context, cwd, mergeBase, headSha);
   return { baseCommit, mergeBase, entries };
@@ -429,7 +434,7 @@ async function planTreeDiff(context, cwd, from, to, directory) {
     '--no-relative',
     '--no-ext-diff',
     '--no-textconv',
-    ...(directory === undefined ? [] : ['--ignore-submodules=none']),
+    '--ignore-submodules=none',
     from,
     to,
     '--',
@@ -613,10 +618,19 @@ export async function readPlanBlobs(input, deps = {}) {
       texts.set(entry.oid, bytes !== null && bytes.length === entry.size ? bytes : null);
     }
     const bytes = texts.get(entry.oid);
+    let text = null;
+    if (bytes !== null) {
+      try {
+        text =
+          deps.strictUtf8 === true
+            ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+            : bytes.toString('utf8');
+      } catch {
+        // A caller asking for exact UTF-8 cannot use a blob containing undecodable bytes.
+      }
+    }
     results.push(
-      bytes === null
-        ? unreadable(request)
-        : { ...request, state: 'text', text: bytes.toString('utf8'), size: entry.size },
+      text === null ? unreadable(request) : { ...request, state: 'text', text, size: entry.size },
     );
   }
   return results;
