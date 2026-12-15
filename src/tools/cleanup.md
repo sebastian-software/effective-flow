@@ -1,7 +1,7 @@
 ---
-description: "Migrates and cleans up legacy runtime remnants and inventories every linked Git worktree in the current project. After dry-run and explicit confirmation, it may remove only clean, registered, unlocked Effective Flow-created worktrees whose receipt and persisted lifecycle prove cleanup readiness, plus stopped merge-gate worktrees proven to hold no unpushed commits, the files of schema-invalid lifecycle records whose worktree is already gone, merge-gate presence markers whose run's wisdom file is gone, and merge-gate report records under the same proof, closed autopilot run ledgers whose pull request is merged, closed or absent, planning claims, autopilot implementation claims or Issue Buddy pass records proven orphaned or confirmed stale with trusted issue text no pass record lists, open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed, orphaned pilot gate observations it removes through the pilot helper once stale and named by no wisdom file, finished triage reports, pull-request wake results named by no wisdom file, and kept issue-planning worktrees once their preserved plan has been moved or discarded or, under a helper proof, is superseded by its Implemented archive copy on the base branch, which cleanup then discards; it never forces removal or prunes worktrees, and deletes a branch only by Git's own rules or a compare-and-delete under a helper proof: a base-validation or issue-planning branch still at its creation commit, or a local delivery branch whose content, squash merges included, is proven to be in the base branch. Every run ends with an individual reason and safe next step for each remaining linked worktree. Migration cleanup remains git-aware, confirmation-gated, idempotent, and without backup or auto-commit."
+description: "Migrates and cleans up legacy runtime remnants and inventories every linked Git worktree in the current project. After dry-run and explicit confirmation, it may remove only clean, registered, unlocked Effective Flow-created worktrees whose receipt and persisted lifecycle prove cleanup readiness, plus stopped merge-gate worktrees proven to hold no unpushed commits, the files of schema-invalid lifecycle records whose worktree is already gone, merge-gate presence markers whose run's wisdom file is gone, and merge-gate report records under the same proof, closed autopilot run ledgers whose pull request is merged, closed or absent, planning claims, autopilot implementation claims or Issue Buddy pass records proven orphaned or confirmed stale with trusted issue text no pass record lists, open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed, orphaned pilot gate observations it removes through the pilot helper once stale and named by no wisdom file, finished triage reports, pull-request wake results named by no wisdom file, and kept issue-planning worktrees once their preserved plan has been moved or discarded or, under a helper proof, is superseded by its Implemented archive copy on the base branch, which cleanup then discards; it never forces removal or prunes worktrees, and deletes a branch only by Git's own rules or a compare-and-delete under a helper proof: a base-validation or issue-planning branch still at its creation commit, or a local delivery branch whose content, squash merges included, is proven to be in the base branch. It also brings issues in line with their published plans: failed label, comment and close writes are repeated and discarded plans are marked. Every run ends with an individual reason and safe next step for each remaining linked worktree. Migration cleanup remains git-aware, confirmation-gated, idempotent, and without backup or auto-commit."
 catalogHint: "Cleans migration remnants and safely reports or removes verified Effective Flow worktrees, stopped merge-gate ones and schema-invalid records included, plus finished merge-gate presence markers and report records, autopilot ledgers, orphaned planning claims, pilot reservations and pilot gate observations."
-contextBudget: 1140
+contextBudget: 1144
 ---
 
 # Effective Flow Cleanup
@@ -90,11 +90,12 @@ issue-tracker-forge
 when: the resolved tracker target is the forge and the Phase 1 inventory is about to list issues carrying `firmo-` labels
 ```
 
-This tool deliberately carries **no** deferred `tracker-target` pointer, unlike every other source
-that embeds the fragment above. It resolves the tracker target only to decide whether its
-`firmo-` label class runs at all, performs no tracker write of any kind, and skips that class
-entirely on an external target. Loading the external contract would therefore be pure context
-cost. Any tracker write added here must load the contract first.
+```lazy-include
+tracker-target
+when: the resolved tracker target is `external`
+```
+
+On an external target only the issue-state class below applies; the `firmo-` label class is skipped.
 
 ## Project conventions
 
@@ -132,6 +133,7 @@ If the project has an `AGENTS.md`, read it before cleaning up and follow its gui
   `.effective-flow/project-setup.md` is current configuration, not a legacy `config.json`, and the
   hidden-mode processed-thread ledger `.effective-flow/merge-gate/thread-ledger.json` that
   `{{SKILL:iterate}}` keeps is current runtime state, never a leftover.
+- **Write to issues only through the issue-state class** and the confirmed `firmo-` relabeling.
 - **Delete only with consent.** Every deletion happens only after a dry run and explicit confirmation.
 
 ## Legacy classes
@@ -203,6 +205,13 @@ the fragment below.
 ```lazy-include
 cleanup-triage-reports
 when: Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/triage/reports/`
+```
+
+Out-of-date issue mirrors of published plans are an eighth class, owned by the fragment below.
+
+```lazy-include
+cleanup-issue-state
+when: Phase 1 step 4 runs outside hidden mode with a resolved `tracker.mode` of `remote` or `external`
 ```
 
 ```lazy-include
@@ -304,6 +313,8 @@ when: `cleanup plan` returns a `worktree:` item with `proof: "preserved-plan-sup
    `cleanup-pilot-reservations` defines, gate observations included.
    **Triage reports:** when `.effective-flow/triage/reports/` exists, inventory them as
    `cleanup-triage-reports` defines.
+   **Issue state:** outside hidden mode and with a remote or external tracker, inventory, list,
+   confirm and reconcile it as `cleanup-issue-state` defines, discarded plans included.
    **Command runs:** when `.effective-flow/command-runs/` exists, inventory, list, confirm and prune
    its records with their log sizes as `cleanup-command-runs` defines; never stop a process.
    **PR wake results:** when `.effective-flow/pr-wake/` exists, inventory, list, confirm and prune
@@ -315,7 +326,7 @@ when: `cleanup plan` returns a `worktree:` item with `proof: "preserved-plan-sup
    - **`info/exclude`:** read `$(git rev-parse --git-common-dir)/info/exclude` read-only and note
      whether it carries the `.effective-flow/` line. Inventory that line as the **active
      counterpart** of hidden mode, never as a legacy remnant and never as a removal candidate.
-   - **`firmo-` labels:** forge history, and therefore only on the forge target with an authenticated CLI (see "Remote helper contract" in `issue-tracker-forge.md`) — list issues with `firmo-` labels separately per prefix. If the forge target, a Git repository, `origin`, or an authenticated CLI is missing, skip this class and report that briefly. On an external target this class is skipped entirely and reported as skipped: `firmo-` recognition and the one-time `sf-` migration are never run, emulated, or recorded against an external tool. Because that skip needs no tracker access, this tool requires no external-target contract.
+   - **`firmo-` labels:** forge history, and therefore only on the forge target with an authenticated CLI (see "Remote helper contract" in `issue-tracker-forge.md`) — list issues with `firmo-` labels separately per prefix. If the forge target, a Git repository, `origin`, or an authenticated CLI is missing, skip this class and report that briefly. On an external target this class is skipped entirely and reported as skipped: `firmo-` recognition and the one-time `sf-` migration are never run, emulated, or recorded against an external tool.
 6. If at least one legacy runtime directory exists, read
    `<RUNTIME_STATE_ROOT>/.effective-flow/memory.json` without mutation and inspect
    `runtimeMigration.directory.version`. When the valid version `1` marker is missing, treat the
@@ -439,9 +450,9 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    every merge-gate branch, remains. Cleanup never runs `git worktree prune` or `git branch -D`.
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
-9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
-   action set a no-op, but continue to Phase 6 so the mandatory retained-worktree report is
-   still produced.
+9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included), no `branch:` item and no issue-state write, call the
+   action set a no-op, still run the issue-state advance step, and continue to Phase 6 so the
+   mandatory retained-worktree report is still produced.
 
 ### Phase 5: Confirm deletion and execute git-aware
 
@@ -583,6 +594,7 @@ Execute per class:
   matching record whose wisdom file remains absent.
 - **Autopilot ledgers:** confirm and prune as `cleanup-autopilot-ledgers` defines.
 - **Triage reports:** confirm and prune as `cleanup-triage-reports` defines.
+- **Issue state:** confirm, apply and advance as `cleanup-issue-state` defines.
 - **Pass records and planning claims:**{{PORTABLE_ROUTE:flat-planning-cleanup}} ask "Claim" above once per listed item, never for all at
   once. First prune each confirmed pass record with
   `node <skill-root>/scripts/issue-buddy.mjs pass-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","passId":"<passId>","acquiredAt":"<acquiredAt from pass-list>","proof":"process-dead"}'`,
@@ -647,6 +659,7 @@ Report to the user:
 - which outdated `.gitignore` lines remain and that `{{SKILL:setup}}` owns their repair, not this run
 - whether the Git common directory's `info/exclude` carries the `.effective-flow/` line, reported as
   hidden mode's active ignore entry that this run left untouched
+- the issue-state result as `cleanup-issue-state` defines
 - which `firmo-` labels were detached from how many issues (or that the label class was skipped)
 - worktrees removed successfully, with their checkout identities and branch outcomes, every stopped
   `merge-gate` worktree released after its no-unpushed-commits proof with its kept head branch,

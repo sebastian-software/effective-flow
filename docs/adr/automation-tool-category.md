@@ -187,6 +187,16 @@ evidence. A pass never launches a pull request it published itself, and the draf
 human review stays the backstop. Outside `build`, a material change other than a new third-party
 data transfer relies on the scope contracts of `fix`, `refactor` and `docs`.
 
+### Amendment 2026-12-14: issue state mirror
+
+The sentences of the approved-plan amendment that gate stops write nothing to the forge and that
+runners coordinate with no forge state are narrowed. Autopilot sends the transitions of its own run
+to `issue-state-sync`: the approval state at the entry gate, the start of the implementation and the
+delivery pull request. They write only the owned role labels and one status comment that repeat
+what the plan file and the pull request already state, they grant no publication, and a failed write
+is reported without changing the run. The implementation claim itself stays local. See
+[plans only in files](file-only-plans-issue-state-sync.md).
+
 ## Consequences
 
 - The earlier decisions keep their rules for every tool outside the category. Each one carries

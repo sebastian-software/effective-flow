@@ -1,7 +1,7 @@
 ---
 description: "Creates or reuses a pull request on GitHub (via gh) or Forgejo (via tea) from a prepared committed branch. Detects the host from the origin URL, verifies the exact head and base, pushes the branch if needed, derives title and description for a new pull request, and reports the PR URL."
 catalogHint: "Opens a pull request from your branch (GitHub or Forgejo)."
-contextBudget: 551
+contextBudget: 565
 ---
 
 # Effective Flow PR
@@ -382,6 +382,23 @@ when: before any call to a host PR-create operation that takes no explicit head 
     neutral value a returning handoff without the line. A direct invocation with a Base branch
     argument adds the `Base:` line of `base-branch-argument`. Emit the next-step block per `next-steps` as
     the last element of that report, unless the caller passed the literal line `Next steps: suppressed`.
+
+**Issue mirror, in step 12.** Outside hidden mode and without a `Plan marker:` line, list
+`git -C <execution root> diff --name-status -z --find-renames --diff-filter=AMR <resolved base ref>...<verified head OID> -- ':(literal)<plan.dir>/'`,
+so neither a deleted plan nor the old half of an archive move counts. Exactly one `.md` file directly in
+`<plan.dir>/` or its `archive/` is the plan this pull request delivers: an archived one only as `A`, or
+as `R` from a path directly in `<plan.dir>/`, because any other change edits a plan delivered
+earlier; an open one directly in `<plan.dir>/` only when the same range also changes something
+outside: `diff --quiet` with `-- . ':(exclude,literal)<plan.dir>/'` exits `1`. Mirror its issue once
+with the `delivery` event, that path and this pull request, created, reused or finished from a plan
+draft. This tool is the only sender of that event, also for autopilot and the plan-PR continuation;
+only `{{SKILL:apply-issues}}` sends it itself when it pushes to an existing pull request. None or
+several send nothing; several are reported.
+
+```lazy-include
+issue-state-sync
+when: step 12 found exactly one delivered plan and its header names an issue
+```
 
 ## Rules
 

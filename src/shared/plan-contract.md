@@ -15,6 +15,7 @@ use it consistently throughout the artifact:
 | Target path          | `**Ziel-Pfad:**`                                    | `**Target path:**`                           |
 | Base branch          | `**Basisbranch:**`                                  | `**Base branch:**`                           |
 | Issue                | `**Issue:**`                                        | `**Issue:**`                                 |
+| External issue       | `**External issue:**`                               | `**External issue:**`                        |
 | Approval view        | `## Freigabeansicht`                                | `## Approval view`                           |
 | Requirement          | `## Anforderung`                                    | `## Requirement`                             |
 | Outcome checkpoint   | `## Ergebnis-Checkpoint`                            | `## Outcome checkpoint`                      |
@@ -82,7 +83,9 @@ Workflow routing values and skill references remain stable: `Feature`, `Bugfix`,
 `user-guide`, `developer-guide`, `operations`, `runbooks`, and their stable paths.
 The optional `**Issue:** #<N>` header uses a machine-stable label and issue reference in both
 languages; it contributes no language evidence and is the last header line, after any Doc category
-and Target path fields. The optional Base branch field, directly before it, names the plan's
+and Target path fields. A plan for an issue of an external tracker carries
+`**External issue:** <id>` there instead, with the exact tool-native identifier and never a bare
+number. A plan has at most one issue header, both kinds counted. The optional Base branch field, directly before it, names the plan's
 integration target as `origin/<branch>`; base-branch resolution prefers it over
 `delivery.baseBranch`.
 
@@ -107,8 +110,7 @@ when: an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, 
 ### Approval view
 
 New local plan files lead with `## Approval view` (German `## Freigabeansicht`), directly after
-the header fields and before Requirement: the part a person approves; issue planning comments carry
-none. It states the intent, the affected
+the header fields and before Requirement: the part a person approves. It states the intent, the affected
 requirement IDs when the plan has any, the non-goals, the decisions taken and the risks, plus one
 summary line per requirement delta once the plan carries deltas —
 `Requirement delta: <operation> <ID> — <name>` (German `Anforderungsdelta: <operation> <ID> — <Name>`,
@@ -132,7 +134,7 @@ when: a plan changes a capability-spec requirement, or its `## Requirement delta
 
 ### Single review-result line
 
-The plan-review section, `##` in a plan file and `###` in a planning comment, holds exactly one
+The plan-review section holds exactly one
 review-result line, directly below its heading and followed by the current summary and findings.
 A pass is one run of `plan` (its Phase 6 review or a re-planning) or of `plan-review`, interactive
 or delegated. At its first write of the section, a pass moves any previous summary and findings
@@ -140,7 +142,7 @@ into one history subsection; later writes in the same pass update the current re
 findings in place. The unattended deep review that follows the internal review in the same `plan`
 run is its own `plan-review` pass, so the internal review becomes history.
 
-A history subsection sits one level below the section (`###` in a file, `####` in a comment) and
+A history subsection sits one level below the section (`###`) and
 carries its own Summary and Findings one level deeper. Its heading is
 `Review history (<YYYY-MM-DD>, <tool>)`, in German `Review-Verlauf (<YYYY-MM-DD>, <tool>)`. The
 heading carries the date and tool of the pass that recorded the moved result, or of the superseding
@@ -160,8 +162,7 @@ current section.
 
 ### Compact outcome checkpoint
 
-New local plans and canonical planning comments include this short section after Requirement
-(a planning comment uses `###`); legacy sources remain valid without it. Keep these prose fields
+New local plans include this short section after Requirement; legacy sources remain valid without it. Keep these prose fields
 in the artifact language, with no JSON fence or schema. Values name the verified repository/target
 and primary reference, original acceptance/safety/support boundaries, evaluated attempt and evidence
 delta, cumulative investment/components/remaining proof, and any bounded decision/authorization:

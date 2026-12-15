@@ -44,6 +44,8 @@ import { decodeCell, flattenJsonConfiguration } from '../src/scripts/config-reso
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 
 const runner = createProcessRunner();
+// The default name of the `needsPlanning` label role.
+const NEEDS_PLANNING = 'needs-planning';
 const NOW = () => new Date('2026-11-13T12:00:00Z');
 const RANDOM = () => Buffer.from('a1b2c3d4', 'hex');
 const FORGE = { kind: 'forge' };
@@ -1064,14 +1066,14 @@ test('a split is offered only where the target decomposes, and a rerun repairs o
       writeSet: built.data,
       selected: selectAll(
         built.data,
-        ({ id }) => id.startsWith('split-') || id === `label-create:${LABELS.needsPlanning}`,
+        ({ id }) => id.startsWith('split-') || id === `label-create:${NEEDS_PLANNING}`,
       ),
     },
     { tracker: fake.tracker },
   );
   assert.deepEqual(
     result.applied.map(({ id }) => id),
-    [`label-create:${LABELS.needsPlanning}`, ...splitIds],
+    [`label-create:${NEEDS_PLANNING}`, ...splitIds],
   );
   assert.deepEqual(
     fake.mutations().map(({ operation }) => operation),
@@ -1564,6 +1566,44 @@ test('a Forgejo proof reads viewer and permission, and its splits are unavailabl
 });
 
 // --- Coverage additions: inventory states, provenance, bounds ----------------------------------
+
+// Invariant: the in-progress guard reads the configured role name and the older name, and matches
+// whole names only. An unusable role map fails the inventory instead of guarding with defaults.
+test('the in-flight state follows the tracker.labels role, its default and its older name', async (t) => {
+  const configured = (rows) => {
+    const root = repository(t);
+    writeFileSync(
+      join(root, 'docs/adr/effective-flow-project-setup.md'),
+      `# Effective Flow project setup\n\n## Status\n\nActive\n\n## Configuration\n\n| Key | Value |\n| --- | --- |\n| delivery.prReview | off |\n${rows}`,
+    );
+    return root;
+  };
+  const issues = [
+    'in-progress',
+    'Doing',
+    'effective-flow-issue-in-progress',
+    'not-in-progress',
+  ].map((label, index) => issue(index + 1, { labels: [label] }));
+  for (const [rows, expected] of [
+    ['', [true, false, true, false]],
+    ['| tracker.labels.inProgress | Doing |\n', [false, true, true, false]],
+  ]) {
+    const { inventory: data } = await inventory(configured(rows), forge({ issues }));
+    assert.deepEqual(
+      data.items.map((item) => item.state === 'in-flight'),
+      expected,
+    );
+  }
+  const root = configured('| tracker.labels.inProgress | planned |\n');
+  const fake = forge({ issues });
+  const permission = await proven(root, fake);
+  const refused = await run(
+    'inventory-build',
+    { cwd: root, runtimeStateRoot: root, target: FORGE, permission, planDir: 'docs/plan' },
+    { tracker: fake.tracker },
+  );
+  assert.equal(refused.ok, false);
+});
 
 test('in-flight labels, containers and their children are classified and counted', async (t) => {
   const root = repository(t);
@@ -2241,7 +2281,7 @@ test('a declined or stale split marker changes the offer, and a pending one keep
   );
   // An already labeled, marked split needs no entry at all.
   const complete = await writeSetFixture(t, {
-    issues: [issue(1, { labels: [LABELS.needsPlanning] }), issue(2), issue(3)],
+    issues: [issue(1, { labels: [NEEDS_PLANNING] }), issue(2), issue(3)],
     comments: { 1: [{ id: 1, body: splitMarkerFor(body), author: { login: 'owner' } }] },
     primary,
     drafts,
@@ -2488,7 +2528,7 @@ test('the full write set is ordered, stable, allowlisted and applies exactly in 
   });
   const order = [
     `label-create:${LABELS.epic}`,
-    `label-create:${LABELS.needsPlanning}`,
+    `label-create:${NEEDS_PLANNING}`,
     `label-create:${LABELS.obsolete}`,
     'epic:create',
     'split-comment:#2',
@@ -2550,7 +2590,7 @@ test('the full write set is ordered, stable, allowlisted and applies exactly in 
       .mutations()
       .filter(({ operation }) => operation === 'label-create')
       .map(({ input }) => input.payload.name),
-    [LABELS.epic, LABELS.needsPlanning, LABELS.obsolete],
+    [LABELS.epic, NEEDS_PLANNING, LABELS.obsolete],
   );
   for (const { operation } of fake.calls)
     assert.doesNotMatch(
@@ -2559,7 +2599,7 @@ test('the full write set is ordered, stable, allowlisted and applies exactly in 
       'no destructive tracker operation is ever called',
     );
   assert.equal(fake.state.issues.get(900).labels.includes(LABELS.epic), true);
-  assert.deepEqual(fake.state.issues.get(2).labels, [LABELS.needsPlanning]);
+  assert.deepEqual(fake.state.issues.get(2).labels, [NEEDS_PLANNING]);
   assert.deepEqual(fake.state.issues.get(3).labels, [LABELS.obsolete]);
   assert.equal(fake.state.issues.get(4).labels.length, 0, 'drift is report-only and gets no label');
   assert.equal(fake.state.issues.get(1).labels.length, 0);
@@ -2671,7 +2711,7 @@ test('a target changed after the gate skips only the entries it affects', async 
   ]);
   // The label appeared elsewhere in the meantime: the comment lands, the label is skipped.
   const labeled = await applyOnly((fake) => {
-    fake.state.issues.get(1).labels.push(LABELS.needsPlanning);
+    fake.state.issues.get(1).labels.push(NEEDS_PLANNING);
   }, 'split-');
   assert.deepEqual(
     labeled.result.applied.map(({ id }) => id),
@@ -2696,6 +2736,18 @@ test('a target changed after the gate skips only the entries it affects', async 
     id: 'split-comment:#1',
     reason: 'target-changed',
   });
+  // The own, undecided record wins over a legacy one, and an untrusted legacy one counts nothing.
+  const legacy = planIssuesComment('#1', [{ number: 31, key: 'a' }]);
+  for (const comments of [
+    [
+      { id: 8, body: legacy, author: owner },
+      { id: 7, body: '<!-- effective-flow-decomposition -->\nPlanned.', author: owner },
+    ],
+    [{ id: 8, body: legacy, author: { login: 'stranger' } }],
+  ]) {
+    const kept = await applyOnly((fake) => fake.state.comments.set(1, comments), 'split-');
+    assert.deepEqual(kept.result.skipped, []);
+  }
   // An obsolete marker appeared after the gate: the comment is never duplicated.
   const obsolete = await applyOnly((fake) => {
     fake.state.comments.set(2, [{ id: 9, body: `${OBSOLETE_MARKER}\nAlready.`, author: owner }]);
@@ -3112,7 +3164,7 @@ test('an external write set gates on proven actions and native containers, repai
     native.set.entries.map(({ id }) => id),
     [
       `label-create:${LABELS.epic}`,
-      `label-create:${LABELS.needsPlanning}`,
+      `label-create:${NEEDS_PLANNING}`,
       'epic:create',
       'epic:label',
       'split-comment:ABC-2',
@@ -3153,12 +3205,7 @@ test('an external write set gates on proven actions and native containers, repai
   );
   assert.deepEqual(
     result.calls.map(({ id }) => id),
-    [
-      `label-create:${LABELS.epic}`,
-      `label-create:${LABELS.needsPlanning}`,
-      'epic:create',
-      'epic:label',
-    ],
+    [`label-create:${LABELS.epic}`, `label-create:${NEEDS_PLANNING}`, 'epic:create', 'epic:label'],
   );
   assert.deepEqual(result.skipped, [{ id: 'split-label:ABC-3', reason: 'hash-mismatch' }]);
   assert.deepEqual(result.applied, []);
@@ -3314,6 +3361,25 @@ test('a split is resolved by a later planning comment or by a decided canonical 
   assert.equal(await resolved([declinedComment, marker]), true, 'an earlier, declined canonical');
   assert.equal(await resolved([plainComment, marker]), false, 'an earlier, undecided canonical');
   assert.equal(await resolved([marker]), false, 'no planning comment');
+  // plan-issue now records a split in its own decomposition comment; it resolves the split the same
+  // way the legacy planning comment did.
+  const decomposition = canonical(`<!-- effective-flow-decomposition -->\n${section}`);
+  assert.equal(await resolved([marker, decomposition]), true, 'a later decomposition comment');
+  assert.equal(await resolved([decomposition, marker]), true, 'an earlier, declined decomposition');
+  // Only the runner's own decomposition comment is the record; another author's never resolves.
+  const foreign = { ...decomposition, author: { login: 'mallory' } };
+  assert.equal(await resolved([marker, foreign]), false, 'a foreign decomposition comment');
+  // The own record wins over any legacy comment, and a legacy one counts only from a trusted author.
+  const undecided = canonical('<!-- effective-flow-decomposition -->\nPlanned.');
+  const later = { ...plainComment, id: 9 };
+  assert.equal(
+    await resolved([undecided, marker, later]),
+    false,
+    'an own record beside a legacy one',
+  );
+  assert.equal(await resolved([decomposition, later, marker]), true, 'a declined own record');
+  const stranger = { ...later, author: { login: 'stranger' } };
+  assert.equal(await resolved([marker, stranger]), false, 'an untrusted legacy comment');
 });
 
 // Invariant: an external write lands only through the helper's check of the target the run

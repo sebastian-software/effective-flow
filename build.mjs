@@ -225,6 +225,14 @@ const RUNTIME_SCRIPT_FILES = [
   'overview-core.mjs',
   'plan-approval.mjs',
   'plan-approval-core.mjs',
+  'issue-plan.mjs',
+  'issue-plan-core.mjs',
+  'issue-state-sync.mjs',
+  'issue-state-sync-core.mjs',
+  'issue-state-sync-discover-core.mjs',
+  'issue-state-sync-forge-core.mjs',
+  'issue-state-sync-mark-core.mjs',
+  'issue-state-sync-session-core.mjs',
   'plan-lint.mjs',
   'plan-lint-core.mjs',
   'plan-publication.mjs',
@@ -477,7 +485,6 @@ const WORKFLOW_EDGES = [
   ...['build', 'fix', 'refactor', 'docs', 'maintain', 'iterate', 'deliver', 'plan'].flatMap(
     (from) => ['commit', 'pr'].map((to) => ({ from, to })),
   ),
-  { from: 'plan', to: 'plan-issue' },
   { from: 'issue-buddy', to: 'plan' },
   // The Automation tool chains these same-session (docs/adr/automation-tool-category.md).
   ...['issue-buddy', 'plan-review', 'build', 'fix', 'refactor', 'docs', 'commit', 'pr'].map(
@@ -494,7 +501,6 @@ const WORKFLOW_EDGES = [
   { from: 'concept', to: 'concept-review' },
   { from: 'review', to: 'concept-review' },
   { from: 'plan', to: 'plan-review' },
-  { from: 'plan-issue', to: 'plan-review' },
   { from: 'review', to: 'plan-review' },
 ];
 // References from a tool source to an internal tool that run nothing: a redirect that ends the run
@@ -513,7 +519,7 @@ const WORKFLOW_POINTER_REFERENCES = [
   { from: 'apply-review-remote', to: 'apply-review' }, // sub-file naming its host
   { from: 'apply-review-commit-mechanics', to: 'apply-review' }, // sub-file naming its host
   { from: 'plan', to: 'apply-plan' }, // the plan's later implementation, started by the user
-  { from: 'plan-issue', to: 'apply-issues' }, // the issue's later implementation
+  { from: 'plan-issue', to: 'apply-issues' }, // `issue-tracker` names the issue-driven flow
   { from: 'backlog-audit', to: 'apply-issues' }, // `tracker-target` names the issue-driven flow
   { from: 'refactor', to: 'apply-review' }, // findings applied later by the user
   { from: 'setup', to: 'apply-review' }, // the owner of the `applyReview` config keys
@@ -551,6 +557,8 @@ const WORKFLOW_POINTER_REFERENCES = [
   // The question-site table of the lazy `scored-decisions` names `src/tools/plan-review.md` as a
   // question source; the implementing workflows and `pr` never run plan-review through it.
   ...['build', 'fix', 'refactor', 'docs', 'pr'].map((from) => ({ from, to: 'plan-review' })),
+  // The lazy `tracker-target` behind `issue-state-sync` names the issue-driven flow.
+  ...['issue-buddy', 'pr'].map((from) => ({ from, to: 'apply-issues' })),
   // autopilot's lazy source detection, worktree and delivery fragments name the apply chain; it
   // routes a non-plain issue to `apply` and never runs these itself.
   ...['apply-plan', 'apply-review', 'apply-issues', 'apply-review-remote'].map((to) => ({

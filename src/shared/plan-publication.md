@@ -360,6 +360,16 @@ normally with `git -C <RUNTIME_STATE_ROOT> push origin '<head-branch>'`. `{{SKIL
 because the open pull request already carries the new commit. A rejected push means the remote head
 moved: stop and report it, and never overwrite remote history.
 
+### Issue mirror
+
+```lazy-include
+issue-state-sync
+when: the plan header names an issue and the publication ended as `published` or `updated`
+```
+
+Mirror that issue once with no `event`, reference and target from the published plan. A failed mirror
+changes neither the publication result nor the plan; it is its own line beside the publication line.
+
 ### Withdrawal
 
 Once the commit is verified, withdraw the worktree after the push and pull-request step, whatever
