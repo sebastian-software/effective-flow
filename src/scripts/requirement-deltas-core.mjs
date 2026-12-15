@@ -1255,7 +1255,7 @@ async function applyOperation(input, deps) {
       const peek = await readWorkingFile(context, layout, entryAbsolute);
       entryNeeded =
         peek.status === 'ok' &&
-        entryStateNamesPlan(splitLines(peek.text), layout.systemRelative, input) !== null;
+        entryStateNamesPlan(splitLines(peek.text), layout.systemRelative, input)?.names === true;
     }
     if (entryNeeded) {
       const entry = await loadFile(entryRelative, entryAbsolute);

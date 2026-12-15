@@ -32,11 +32,13 @@ import { planSectionsByMeaning } from '../src/scripts/plan-lint-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import {
   PAYLOAD_VERSION,
+  entryStateNamesPlan,
   executeOperation,
   parseDeltaSections,
   precheckDeltas,
   renderRequirement,
 } from '../src/scripts/requirement-deltas-core.mjs';
+import { entryStateText } from '../src/scripts/system-state-core.mjs';
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/capability-specs/', import.meta.url));
 const GIT_ENV = {
@@ -1997,4 +1999,111 @@ test('apply: kept Tests: lines follow the parser at the requirement text and bef
     steppedText,
     /- THEN the next invoice carries number `2026-0042`\n\nTests: test\/billing\/numbering\.test\.mjs\n/,
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// The entry `## State` section
+
+const ENTRY_BASE = '# Fixture: test\n\n## Glossary\n\n## Architecture\n\n## Decisions\n';
+const stateEntry = (state) => `${ENTRY_BASE}\n${state}`;
+const OTHER_STATE = entryStateText('Other slice', '../plan/2026-12-01-other.md');
+const OWN_STATE = entryStateText('Demo plan', `../plan/${PLAN_FILE.split('/').pop()}`);
+const MALFORMED_STATE = '## State\n\nImplemented.\n';
+const MODIFY_ONLY = () => [
+  ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+];
+const indexOf = (root) => readFileSync(join(root, 'docs/system/index.md'), 'utf8');
+
+// Invariant: a State section names this plan only by its own path or by the same file name in the
+// plan directory and its `archive/`, so an apply before and after archival both match; another
+// plan, another directory or a malformed section never names it.
+test('entry State: names the plan across plan directory and archive, nothing else', () => {
+  const lines = (state) => stateEntry(state).split('\n');
+  const names = (state, file) =>
+    entryStateNamesPlan(lines(state), 'docs/system', { artifactDir: 'docs/plan', file })?.names;
+  const archived = 'docs/plan/archive/2026-12-14-demo.md';
+  assert.equal(names(OWN_STATE, PLAN_FILE), true);
+  assert.equal(names(OWN_STATE, archived), true, 'an archived plan matches its plan-dir link');
+  assert.equal(
+    names(entryStateText('Demo plan', '../plan/archive/2026-12-14-demo.md'), PLAN_FILE),
+    true,
+    'a plan-dir plan matches its archive link',
+  );
+  assert.equal(names(OTHER_STATE, PLAN_FILE), false);
+  assert.equal(
+    names(entryStateText('Demo plan', '../notes/2026-12-14-demo.md'), PLAN_FILE),
+    false,
+    'the same file name outside the plan homes is another file',
+  );
+  assert.equal(names(OWN_STATE, 'docs/elsewhere/2026-12-14-demo.md'), false);
+  assert.deepEqual(
+    entryStateNamesPlan(lines(MALFORMED_STATE), 'docs/system', {
+      artifactDir: 'docs/plan',
+      file: PLAN_FILE,
+    })?.names,
+    false,
+    'a malformed section is found but never names a plan',
+  );
+  assert.equal(
+    entryStateNamesPlan(ENTRY_BASE.split('\n'), 'docs/system', {
+      artifactDir: 'docs/plan',
+      file: PLAN_FILE,
+    }),
+    null,
+  );
+});
+
+// Invariant: apply removes only a State section that names this plan; a section naming another
+// plan or a malformed one stays byte-identical, and an apply without a capability link leaves such
+// an entry unread and unchanged.
+test('apply: a State naming another plan or a malformed State is kept byte-identical', async (t) => {
+  for (const state of [OTHER_STATE, MALFORMED_STATE]) {
+    // With a capability link due, the entry is read and its State is reported as kept.
+    const { root } = repository(t, { index: stateEntry(state) });
+    const added = await operate(
+      'apply',
+      root,
+      block('add EXP-001', ['Capability: export'], NEW_EXPORT),
+    );
+    assert.equal(added.data.status, 'applied', JSON.stringify(added.data));
+    assert.equal(added.data.entryState, 'kept');
+    assert.ok(indexOf(root).includes(state), 'the State section is left byte-identical');
+    assert.match(indexOf(root), /\(specs\/export\.md\)/);
+
+    // Without one, the entry stays untouched.
+    const { root: plain } = repository(t, { index: stateEntry(state) });
+    const modified = await operate('apply', plain, MODIFY_ONLY());
+    assert.equal(modified.data.status, 'applied', JSON.stringify(modified.data));
+    assert.equal(modified.data.entryState, null);
+    assert.deepEqual(modified.data.touched, [`${SPECS}/billing.md`]);
+    assert.equal(indexOf(plain), stateEntry(state));
+  }
+});
+
+// Invariant: the archival that applies the named plan clears its State even when no capability
+// link is due, and a verify that diverges restores the entry with its State.
+test('apply: a matching State is cleared without a capability link and restored on divergence', async (t) => {
+  const { root } = repository(t, { index: stateEntry(OWN_STATE) });
+  const cleared = await operate('apply', root, MODIFY_ONLY());
+  assert.equal(cleared.data.status, 'applied', JSON.stringify(cleared.data));
+  assert.equal(cleared.data.entryState, 'cleared');
+  assert.deepEqual(cleared.data.touched.sort(), ['docs/system/index.md', `${SPECS}/billing.md`]);
+  assert.equal(indexOf(root), ENTRY_BASE);
+
+  const { root: diverging } = repository(t, { index: stateEntry(OWN_STATE) });
+  const before = indexOf(diverging);
+  const corrupting = {
+    ...nodeFs,
+    writeFile: (target, text, options) =>
+      nodeFs.writeFile(target, String(text).replace('with no gap.', 'with no gap!'), options),
+  };
+  withPlan(diverging, MODIFY_ONLY());
+  const result = await executeOperation('apply', applyInput(diverging), {
+    ...deps(),
+    fs: corrupting,
+  });
+  assert.equal(result.data.status, 'blocked', JSON.stringify(result.data));
+  assert.equal(result.data.code, 'delta-render-diverged');
+  assert.equal(result.data.restored, true);
+  assert.equal(indexOf(diverging), before, 'the entry keeps its State after the restore');
 });

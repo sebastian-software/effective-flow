@@ -626,17 +626,18 @@ is `greenfield`; anything else is `state: invalid` with an `invalid-value` diagn
 key is not reported. Setup writes it together with `structure.version | 2` (in hidden mode into the
 hidden configuration) only on a first installation, when the locator finds no configuration source:
 
-| Classification | Meaning (read-only `foundation.mjs classify`)                                                                                                       | Setup                                                                                   |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `eligible`     | no tracked file beyond the bootstrap set (readme, licence, ignore and editor files, agent instructions, concepts, the setup ADR), no Flow structure | asks "New project" or "Existing product"; only "New project" writes both rows           |
-| `established`  | a tracked product file or Flow structure (plans, system state, a legacy JSON configuration)                                                         | no rows; one line points to the coming `flow-upgrade`                                   |
-| `ambiguous`    | only untracked product files, or Git cannot be read                                                                                                 | names the evidence and asks "Existing product" or "Stop to review", never "New project" |
+| Classification | Meaning (read-only `foundation.mjs classify`)                                                                                                                                       | Setup                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `eligible`     | no tracked file beyond the bootstrap set (readme, licence, ignore and editor files, agent instructions, concepts, the setup ADR), no Flow structure                                 | asks "New project" or "Existing product"; only "New project" writes both rows           |
+| `established`  | a tracked product file or Flow structure (plans, system state, a legacy JSON configuration)                                                                                         | no rows; one line points to the coming `flow-upgrade`                                   |
+| `ambiguous`    | tracked files neither bootstrap nor clearly product (other root Markdown, root dot-files and dot-folders), only untracked product files, or Git or the configuration cannot be read | names the evidence and asks "Existing product" or "Stop to review", never "New project" |
 
 A run that cannot ask never writes the rows. The shipped `greenfield-setup` evidence provider in
 the `setup-proof` slot proves them, so the structure gate reports `current` for that repository.
 The rows are cooperative evidence like a receipt, not a security boundary. Contract:
 [`setup-new-project`](../../src/shared/setup-new-project.md); the founding documents then come from
-the `foundation` tool.
+the `foundation` tool, whose admission requires `structure.initialization | greenfield` and stops
+with `not-a-new-project` without it.
 
 **Structure gate.** Every tool entry but `focus` carries one build-rendered `Structure gate` line,
 and the router requires it before any other step. A gated tool calls the read-only helper

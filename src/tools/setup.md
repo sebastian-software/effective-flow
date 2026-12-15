@@ -507,8 +507,8 @@ selected profile overlay → explicit chat-language choice`; the last two overla
    any equivalent key. A retired `prReview.*` or `worktree.*` row recorded in Step 2 is not an
    unknown key: rewrite it as described below before the before/after list is built. Two recorded
    `mergeGate.bots` entries that denote one reviewer are collapsed just as early, as described under
-   "Collapsing two `mergeGate.bots` spellings of one reviewer" (Step 5). A `New project` answer of
-   `setup-new-project` adds its two structure rows here.
+   "Collapsing two `mergeGate.bots` spellings of one reviewer" (Step 5). Only a `New project`
+   answer of `setup-new-project` adds its two structure rows here, listed in the before/after list.
 2. This also applies to the safe defaults: a default value that would replace an already-present,
    differing config value is set only after explicit confirmation. Before writing, show a
    before/after list of **all** keys to be changed, whether from Profile-owned topology and chat

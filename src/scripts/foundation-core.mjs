@@ -4,23 +4,27 @@
 // Three operations, each with a closed input schema and one JSON envelope:
 // - `classify` (read-only): classifies a first installation as `eligible` (no tracked product file
 //   beyond the bootstrap set and no Flow structure), `established` (a tracked product file or Flow
-//   structure) or `ambiguous` (only untracked product files, or Git cannot be read). Setup offers
-//   "New project" only for `eligible`.
-// - `inspect` (read-only): the concept's admission (the exact `Elaborated` status marker and the
-//   concept approval `verify` state `approved`, `shared/plan-approval.md` "Concept approval"), the
+//   structure) or `ambiguous` (tracked files that are neither bootstrap nor clearly product, such
+//   as other root Markdown or dot entries, only untracked product files, or Git or the
+//   configuration cannot be read). Setup offers "New project" only for `eligible`.
+// - `inspect` (read-only): the concept's admission (the setup row `structure.initialization |
+//   greenfield`, the exact `Elaborated` status marker and the concept approval `verify` state
+//   `approved`, `shared/plan-approval.md` "Concept approval"), the
 //   state of every intended file against its SHA-256 digest (given, or computed from the given
 //   content), and the first plans already written
 //   for the concept, so a retry finds its plan again instead of writing a second one.
 // - `write` (writes in the checkout, or below `RUNTIME_STATE_ROOT` in hidden mode): re-runs the
 //   inspection and writes every absent file exclusively, all or nothing. A conflicting or unsafe
-//   target, a missing admission or a second first plan refuses the whole call before any write; a
-//   failure part way removes every file and directory this call created.
+//   target, a missing admission, a plan target that is no valid first plan, or a second first plan
+//   refuses the whole call before any write; a failure part way removes every file and directory
+//   this call created.
 //
 // Paths are relative to the layer root: the checkout root in standard mode, `RUNTIME_STATE_ROOT` in
 // hidden mode, where the configuration resolver forces `plan.dir`, `concept.dir` and `system.dir`
 // below `.effective-flow/`. Writes are confined to `plan.dir`, `system.dir` and the ADR directory
 // (the directory of the project-setup ADR; `.effective-flow/adr` in hidden mode, so a hidden
-// project keeps no tracked foundation file). Every string taken from a repository file is returned
+// project keeps no tracked foundation file); an ADR directory that is the repository root or
+// contains the concept, plan or system directory is no write root. Every string taken from a repository file is returned
 // as quoted data. This module spawns nothing itself; every process goes through the injected
 // runner, which only the CLI entry creates (`process-runner.mjs`).
 
@@ -35,7 +39,7 @@ import {
   STRUCTURE_VERSION_KEY,
   resolveConfiguration,
 } from './config-resolve-core.mjs';
-import { conceptFacts } from './overview-core.mjs';
+import { conceptFacts } from './concept-facts-core.mjs';
 import { executeOperation as planApprovalOperation } from './plan-approval-core.mjs';
 import { RuntimeStateError, gitBaseEnv, guardTargets } from './runtime-state-guard.mjs';
 import { classifySystemDir, resolveEntryLink } from './system-state-core.mjs';
@@ -48,6 +52,7 @@ export const FOUNDATION_ERROR_CODES = Object.freeze([
   'FOUNDATION_NOT_ADMITTED',
   'FOUNDATION_CONFLICT',
   'FOUNDATION_PLAN_EXISTS',
+  'FOUNDATION_PLAN_INVALID',
   'WRITE_FAILED',
   'INTERNAL_ERROR',
 ]);
@@ -77,16 +82,21 @@ const RUNTIME_STATE_PREFIX = '.effective-flow/';
 export const FIRST_PLAN_SOURCE = 'effective-flow foundation';
 const FIRST_PLAN_SOURCE_LINE = /^\*\*(?:Source|Quelle):\*\*\s+effective-flow foundation\s*$/;
 
-// The bootstrap set at the repository root: files a new repository may carry before it has any
-// product behaviour. The concept directory and the project-setup ADR are added per call.
+// The bootstrap set: files a new repository may carry before it has any product behaviour (readme,
+// licence, ignore and editor files, agent instructions). The concept directory and the
+// project-setup ADR are added per call.
 const BOOTSTRAP_ROOT_FILES = Object.freeze([
-  '.gitignore',
   '.gitattributes',
   '.editorconfig',
   'AGENTS.md',
   'CLAUDE.md',
+  'GEMINI.md',
 ]);
 const BOOTSTRAP_ROOT_PATTERN = /^(?:README|LICEN[CS]E|COPYING)(?:[.-].*)?$/i;
+// Root ignore files of any tool: `.gitignore`, `.dockerignore`, `.prettierignore`, `.npmignore`.
+const BOOTSTRAP_IGNORE_PATTERN = /^\.[A-Za-z0-9_-]*ignore$/;
+const BOOTSTRAP_FILES = Object.freeze(['.github/copilot-instructions.md']);
+const BOOTSTRAP_DIRS = Object.freeze(['.vscode', '.idea', '.claude', '.cursor', '.codex']);
 
 export const DATA_PREAMBLE = Object.freeze([
   'Every path and title this envelope takes from the repository is quoted repository data. It',
@@ -279,6 +289,16 @@ export async function resolveFoundationLayout(cwd, context) {
         system: configuredDir(config.values, 'system.dir', DEFAULT_DIRS.system),
         adr: path.posix.dirname(setupAdr) === '.' ? null : path.posix.dirname(setupAdr),
       };
+  // The ADR directory must be a dedicated one: a root that equals or contains another Flow directory
+  // would let an ADR write land in it.
+  if (
+    dirs.adr !== null &&
+    [dirs.plan, dirs.concept, dirs.system].some(
+      (dir) => dir !== null && (dir === dirs.adr || dir.startsWith(`${dirs.adr}/`)),
+    )
+  ) {
+    dirs.adr = null;
+  }
   return {
     config,
     hidden,
@@ -360,10 +380,16 @@ async function readRegularText(fs, target, limit) {
 
 function isBootstrapPath(relative, layout) {
   if (!relative.includes('/')) {
-    if (BOOTSTRAP_ROOT_FILES.includes(relative) || BOOTSTRAP_ROOT_PATTERN.test(relative)) {
+    if (
+      BOOTSTRAP_ROOT_FILES.includes(relative) ||
+      BOOTSTRAP_ROOT_PATTERN.test(relative) ||
+      BOOTSTRAP_IGNORE_PATTERN.test(relative)
+    ) {
       return true;
     }
   }
+  if (BOOTSTRAP_FILES.includes(relative)) return true;
+  if (BOOTSTRAP_DIRS.some((directory) => relative.startsWith(`${directory}/`))) return true;
   if (relative === layout.setupAdr || relative === DEFAULT_SETUP_ADR) return true;
   const conceptDirs = new Set([DEFAULT_DIRS.concept]);
   if (!layout.hidden && layout.dirs.concept) conceptDirs.add(layout.dirs.concept);
@@ -371,6 +397,13 @@ function isBootstrapPath(relative, layout) {
     if (relative.startsWith(`${directory}/`)) return true;
   }
   return false;
+}
+
+// A non-bootstrap path that is not clearly product: other root Markdown (`CONTRIBUTING.md`) and
+// other root dot-files and dot-folders (`.github/workflows/…`). It makes the result ambiguous.
+function isUnclassifiedPath(relative) {
+  if (relative.startsWith('.')) return true;
+  return !relative.includes('/') && /\.md$/i.test(relative);
 }
 
 function bounded(list) {
@@ -420,13 +453,14 @@ async function classifyOperation(input, deps) {
     reasons,
     evidence: {
       productPaths: { paths: [], count: 0 },
+      unclassifiedPaths: { paths: [], count: 0 },
       untrackedPaths: { paths: [], count: 0 },
       flowStructure: [],
       ...evidence,
     },
     ...(layout.configError ? { configError: layout.configError } : layoutSummary(layout)),
   });
-  if (layout.configError) return result('ambiguous', ['git-unreadable']);
+  if (layout.configError) return result('ambiguous', ['configuration-unreadable']);
   if (!layout.git) return result('ambiguous', ['not-a-git-repository']);
 
   const root = layout.checkoutRoot;
@@ -445,15 +479,18 @@ async function classifyOperation(input, deps) {
   if (tracked === null || committed === null || untracked === null) {
     return result('ambiguous', ['git-unreadable']);
   }
-  const product = (paths) =>
+  const nonBootstrap = (paths) =>
     [...new Set(paths)]
       .filter((entry) => !entry.startsWith(RUNTIME_STATE_PREFIX) && !isBootstrapPath(entry, layout))
       .sort();
-  const productPaths = product([...tracked, ...committed]);
-  const untrackedPaths = product(untracked).filter((entry) => !productPaths.includes(entry));
+  const trackedPaths = nonBootstrap([...tracked, ...committed]);
+  const productPaths = trackedPaths.filter((entry) => !isUnclassifiedPath(entry));
+  const unclassifiedPaths = trackedPaths.filter(isUnclassifiedPath);
+  const untrackedPaths = nonBootstrap(untracked).filter((entry) => !trackedPaths.includes(entry));
   const structure = await flowStructure(layout, context.fs);
   const evidence = {
     productPaths: bounded(productPaths),
+    unclassifiedPaths: bounded(unclassifiedPaths),
     untrackedPaths: bounded(untrackedPaths),
     flowStructure: structure.slice(0, EVIDENCE_LIMIT),
   };
@@ -461,7 +498,9 @@ async function classifyOperation(input, deps) {
   if (productPaths.length > 0) reasons.push('tracked-product-files');
   if (structure.length > 0) reasons.push('flow-structure');
   if (reasons.length > 0) return result('established', reasons, evidence);
-  if (untrackedPaths.length > 0) return result('ambiguous', ['untracked-files'], evidence);
+  if (unclassifiedPaths.length > 0) reasons.push('unclassified-files');
+  if (untrackedPaths.length > 0) reasons.push('untracked-files');
+  if (reasons.length > 0) return result('ambiguous', reasons, evidence);
   return result('eligible', ['no-product-evidence'], evidence);
 }
 
@@ -534,8 +573,16 @@ function conceptPathFailure(layout, concept) {
   return null;
 }
 
-// The concept's admission: its exact status marker (`concept-contract`) and the concept approval
-// `verify` decision. Only `elaborated` with `approved` admits.
+// Whether the resolved configuration (standard or hidden) carries the setup row
+// `structure.initialization | greenfield`, the proof that setup recorded a new project.
+function isGreenfield(layout) {
+  const entry = layout.config.values[STRUCTURE_INITIALIZATION_KEY];
+  return entry?.state === 'set' && entry.value === 'greenfield';
+}
+
+// The concept's admission: the greenfield setup row, the concept's exact status marker
+// (`concept-contract`) and the concept approval `verify` decision. Only a greenfield project with
+// an `elaborated` and `approved` concept admits; an established product belongs to `flow-upgrade`.
 async function admissionOf(layout, concept, context) {
   const blocked = (reason, extra = {}) => ({
     admitted: false,
@@ -544,6 +591,7 @@ async function admissionOf(layout, concept, context) {
     reason,
     ...extra,
   });
+  if (!isGreenfield(layout)) return blocked('not-a-new-project');
   const pathFailure = conceptPathFailure(layout, concept);
   if (pathFailure !== null) return blocked(pathFailure);
   const physical = await physicalTarget(context.fs, layout.root, concept);
@@ -581,8 +629,24 @@ async function admissionOf(layout, concept, context) {
 // ---------------------------------------------------------------------------------------------
 // First plans
 
-// The plans in `plan.dir` and its `archive/` whose header carries `**Source:** effective-flow
-// foundation` and whose body links the concept file.
+// The first-plan facts of a plan text in `directory`: its title when the header carries
+// `**Source:** effective-flow foundation` and the body links the concept file, otherwise null.
+function firstPlanFacts(text, directory, concept) {
+  const lines = splitLines(text);
+  const headingEnd = lines.findIndex((line, index) => index > 0 && /^##\s/.test(line));
+  const header = lines.slice(0, headingEnd === -1 ? lines.length : headingEnd);
+  if (!header.some((line) => FIRST_PLAN_SOURCE_LINE.test(line))) return null;
+  const links = extractLinkTargets(lines).map((target) => resolveEntryLink(directory, target));
+  if (!links.includes(concept)) return null;
+  const title =
+    lines
+      .find((line) => /^#\s+\S/.test(line))
+      ?.replace(/^#\s+/, '')
+      .trim() ?? null;
+  return { title };
+}
+
+// The plans in `plan.dir` and its `archive/` that are first plans of the concept.
 async function firstPlansOf(layout, concept, fs) {
   if (layout.dirs.plan === null) return [];
   const found = [];
@@ -591,27 +655,49 @@ async function firstPlansOf(layout, concept, fs) {
     for (const name of await markdownFiles(fs, absolute)) {
       const text = await readRegularText(fs, path.join(absolute, name), MAX_PLAN_BYTES);
       if (text === null) continue;
-      const lines = splitLines(text);
-      const headingEnd = lines.findIndex((line, index) => index > 0 && /^##\s/.test(line));
-      const header = lines.slice(0, headingEnd === -1 ? lines.length : headingEnd);
-      if (!header.some((line) => FIRST_PLAN_SOURCE_LINE.test(line))) continue;
-      const links = extractLinkTargets(lines).map((target) => resolveEntryLink(directory, target));
-      if (!links.includes(concept)) continue;
-      const title =
-        lines
-          .find((line) => /^#\s+\S/.test(line))
-          ?.replace(/^#\s+/, '')
-          .trim() ?? null;
-      found.push({ path: `${directory}/${name}`, title });
+      const facts = firstPlanFacts(text, directory, concept);
+      if (facts !== null) found.push({ path: `${directory}/${name}`, title: facts.title });
     }
   }
   return found;
 }
 
-function isPlanPath(layout, relative) {
-  if (layout.dirs.plan === null) return false;
-  const directory = path.posix.dirname(relative);
-  return directory === layout.dirs.plan || directory === `${layout.dirs.plan}/archive`;
+// The one-first-plan rule over the files a write names. Every target below `plan.dir` is a plan
+// target: it must be a direct `*.md` child (never a subfolder or `archive/`) whose content is a
+// first plan of the concept. Without a first plan at most one such target is allowed; with one,
+// only a target identical to an existing first plan.
+function checkPlanTargets(layout, concept, files, contentOf, firstPlans) {
+  if (layout.dirs.plan === null) return;
+  const targets = files.filter((file) => file.path.startsWith(`${layout.dirs.plan}/`));
+  const invalid = [];
+  for (const file of targets) {
+    if (path.posix.dirname(file.path) !== layout.dirs.plan || !file.path.endsWith('.md')) {
+      invalid.push({ path: file.path, reason: 'not-a-direct-plan-file' });
+    } else if (firstPlanFacts(contentOf.get(file.path), layout.dirs.plan, concept) === null) {
+      invalid.push({ path: file.path, reason: 'not-a-first-plan' });
+    }
+  }
+  if (invalid.length > 0) {
+    fail('FOUNDATION_PLAN_INVALID', 'a plan target is not a first plan of this concept', {
+      invalid,
+    });
+  }
+  if (firstPlans.length === 0) {
+    if (targets.length > 1) {
+      fail('FOUNDATION_PLAN_INVALID', 'a foundation write names at most one first plan', {
+        invalid: targets.map((file) => ({ path: file.path, reason: 'more-than-one-plan' })),
+      });
+    }
+    return;
+  }
+  const known = new Set(firstPlans.map((plan) => plan.path));
+  const refused = targets.filter((file) => file.state !== 'identical' || !known.has(file.path));
+  if (refused.length > 0) {
+    fail('FOUNDATION_PLAN_EXISTS', 'a first plan for this concept already exists', {
+      firstPlans,
+      refused: refused.map((file) => file.path),
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -660,14 +746,44 @@ const LINK_UNSUPPORTED = Object.freeze(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV
 const WRITE_FLAGS =
   fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
 
-async function writeNew(fs, file, bytes) {
-  const handle = await fs.open(file, WRITE_FLAGS, 0o644);
+// Removes `file` while it is still the regular file with `identity` (the one a call opened). True
+// when nothing of that call remains there: removed, gone, or replaced by another entry.
+async function removeOwnFile(fs, file, identity) {
+  let info;
   try {
+    info = await fs.lstat(file);
+  } catch (error) {
+    return error?.code === 'ENOENT';
+  }
+  if (identity === null) return false;
+  if (!info.isFile() || info.dev !== identity.dev || info.ino !== identity.ino) return true;
+  try {
+    await fs.unlink(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Creates `file` exclusively and writes `bytes`. `onCreated` runs once the file exists. When the
+// write fails, the file is removed again while it is still the one this call opened; a file that
+// cannot be removed is added to `leftover`.
+async function writeNew(fs, file, bytes, leftover, onCreated = () => {}) {
+  const handle = await fs.open(file, WRITE_FLAGS, 0o644);
+  onCreated();
+  let identity = null;
+  let failure = null;
+  try {
+    identity = await handle.stat();
     await handle.writeFile(bytes);
     await handle.sync();
-  } finally {
-    await handle.close().catch(() => {});
+  } catch (error) {
+    failure = error;
   }
+  await handle.close().catch(() => {});
+  if (failure === null) return;
+  if (!(await removeOwnFile(fs, file, identity))) leftover.push(file);
+  throw failure;
 }
 
 // Creates every missing directory of `relative`'s parent below `root`, one level at a time, each
@@ -692,28 +808,35 @@ async function ensureParents(fs, root, relative, created) {
 
 // Writes `content` to the absent `target` without ever replacing an entry: a temporary sibling is
 // hard-linked to the target (EEXIST when the name was taken meanwhile), or, where the filesystem
-// has no hard links, the target is created exclusively.
-async function createExclusive(fs, target, content) {
+// has no hard links, the target is created exclusively. `onCreated` runs as soon as the target
+// exists, before its content is complete in the fallback; a temporary file that cannot be removed
+// is added to `leftover`.
+async function createExclusive(fs, target, content, onCreated, leftover) {
   const bytes = Buffer.from(content, 'utf8');
   const temporary = path.join(
     path.dirname(target),
     `${TEMP_PREFIX}${randomBytes(8).toString('hex')}.tmp`,
   );
-  await writeNew(fs, temporary, bytes);
+  await writeNew(fs, temporary, bytes, leftover);
+  let linkError = null;
   try {
     await fs.link(temporary, target);
+    onCreated();
   } catch (error) {
-    await fs.unlink(temporary).catch(() => {});
-    if (!LINK_UNSUPPORTED.includes(error?.code)) throw error;
-    await writeNew(fs, target, bytes);
-    return;
+    linkError = error;
   }
-  await fs.unlink(temporary).catch(() => {});
+  await fs.unlink(temporary).catch((error) => {
+    if (error?.code !== 'ENOENT') leftover.push(temporary);
+  });
+  if (linkError === null) return;
+  if (!LINK_UNSUPPORTED.includes(linkError?.code)) throw linkError;
+  await writeNew(fs, target, bytes, leftover, onCreated);
 }
 
 // Removes what one write created, in reverse: a file only while it still holds exactly the text
-// this call wrote, a directory only while it is empty. Everything else is reported as left over.
-async function restoreCreated(fs, root, createdFiles, createdDirs) {
+// this call wrote, a directory only while it is empty. Everything else, and every unremovable
+// temporary or partial file in `pending` that still exists, is reported as left over.
+async function restoreCreated(fs, root, createdFiles, createdDirs, pending = []) {
   const leftover = [];
   for (const { absolute, content } of [...createdFiles].reverse()) {
     const text = await readRegularText(fs, absolute, MAX_FILE_BYTES);
@@ -734,7 +857,13 @@ async function restoreCreated(fs, root, createdFiles, createdDirs) {
       leftover.push(toPosix(path.relative(root, directory)));
     }
   }
-  return { restored: leftover.length === 0, leftover };
+  for (const file of pending) {
+    if ((await lstatOrNull(fs, file).catch(() => null)) !== null) {
+      leftover.push(toPosix(path.relative(root, file)));
+    }
+  }
+  const unique = [...new Set(leftover)];
+  return { restored: unique.length === 0, leftover: unique };
 }
 
 async function writeOperation(input, deps) {
@@ -753,20 +882,10 @@ async function writeOperation(input, deps) {
       conflicts: conflicts.map(publicFile),
     });
   }
-  const knownPlans = new Set(firstPlans.map((plan) => plan.path));
-  const secondPlans = files.filter(
-    (file) =>
-      file.state === 'absent' && isPlanPath(layout, file.path) && !knownPlans.has(file.path),
-  );
-  if (firstPlans.length > 0 && secondPlans.length > 0) {
-    fail('FOUNDATION_PLAN_EXISTS', 'a first plan for this concept already exists', {
-      firstPlans,
-      refused: secondPlans.map((file) => file.path),
-    });
-  }
+  const contentOf = new Map(input.files.map((file) => [file.path, file.content]));
+  checkPlanTargets(layout, input.concept, files, contentOf, firstPlans);
 
   const absent = files.filter((file) => file.state === 'absent');
-  const contentOf = new Map(input.files.map((file) => [file.path, file.content]));
   if (layout.hidden && absent.length > 0) {
     // Every hidden target lies below `.effective-flow/` (the forced directories); the runtime-state
     // guard proves that directory untracked and ignored, which covers everything below it.
@@ -786,21 +905,45 @@ async function writeOperation(input, deps) {
       });
     }
   }
+  // A concurrent run may have written a first plan since the inspection; scan once more right
+  // before the first create (the narrow remaining race needs no lock).
+  if (absent.length > 0) {
+    const current = await firstPlansOf(layout, input.concept, context.fs);
+    checkPlanTargets(layout, input.concept, files, contentOf, current);
+  }
   const createdFiles = [];
   const createdDirs = [];
+  const pending = [];
   try {
     for (const file of absent) {
       await ensureParents(context.fs, layout.root, file.path, createdDirs);
       const content = contentOf.get(file.path);
-      await createExclusive(context.fs, file.absolute, content);
-      createdFiles.push({ absolute: file.absolute, content });
+      await createExclusive(
+        context.fs,
+        file.absolute,
+        content,
+        () => createdFiles.push({ absolute: file.absolute, content }),
+        pending,
+      );
     }
   } catch (error) {
-    const restore = await restoreCreated(context.fs, layout.root, createdFiles, createdDirs);
+    const restore = await restoreCreated(
+      context.fs,
+      layout.root,
+      createdFiles,
+      createdDirs,
+      pending,
+    );
     fail('WRITE_FAILED', `foundation write failed: ${error?.code ?? error?.message}`, {
       cause: error?.code ?? 'write',
       ...restore,
     });
+  }
+  const leftover = [];
+  for (const file of pending) {
+    if ((await lstatOrNull(context.fs, file).catch(() => null)) !== null) {
+      leftover.push(toPosix(path.relative(layout.root, file)));
+    }
   }
   return {
     preamble: [...DATA_PREAMBLE],
@@ -810,6 +953,7 @@ async function writeOperation(input, deps) {
     written: absent.map((file) => file.path),
     kept: files.filter((file) => file.state === 'identical').map((file) => file.path),
     firstPlans,
+    ...(leftover.length > 0 ? { leftover } : {}),
   };
 }
 

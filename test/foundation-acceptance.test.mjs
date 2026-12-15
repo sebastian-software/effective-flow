@@ -382,6 +382,11 @@ test('gate: the same repository without the greenfield row is migration-required
     assert.equal(decision.outcome, 'migration-required', tool);
     assert.equal(decision.decision, 'stop', tool);
   }
+  // Foundation's own admission needs the same row, even for an approved concept.
+  await approveConcept(root);
+  const inspected = await foundationOk('inspect', { cwd: root, concept: CONCEPT });
+  assert.equal(inspected.admission.admitted, false);
+  assert.equal(inspected.admission.reason, 'not-a-new-project');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -411,7 +416,11 @@ test('classify: a tracked source file and a plan directory each make it establis
 // Invariant: only an Elaborated concept whose current approval view was approved admits foundation;
 // a changed approval view makes the earlier receipt stale, a Draft never admits.
 test('admission: a stale approval and a Draft concept are not admitted', async (t) => {
-  const root = repository(t, { 'README.md': '# Shop\n', [CONCEPT]: conceptText() });
+  const root = repository(t, {
+    'README.md': '# Shop\n',
+    [SETUP_ADR]: setupAdrText(GREENFIELD_ROWS),
+    [CONCEPT]: conceptText(),
+  });
   await approveConcept(root);
   const files = foundingFiles();
   assert.equal(
@@ -440,6 +449,7 @@ test('admission: a stale approval and a Draft concept are not admitted', async (
 test('write: a differing pre-existing file refuses with every file left byte-identical', async (t) => {
   const root = repository(t, {
     'README.md': '# Shop\n',
+    [SETUP_ADR]: setupAdrText(GREENFIELD_ROWS),
     [CONCEPT]: conceptText(),
     'docs/adr/0001-stack.md': '# A different stack\n',
   });
@@ -460,7 +470,11 @@ test('write: a differing pre-existing file refuses with every file left byte-ide
 // Invariant: a retry is idempotent and the concept keeps exactly one first plan; a different new
 // plan file is refused rather than written beside it.
 test('write: a repeated write keeps one first plan and a second plan file is refused', async (t) => {
-  const root = repository(t, { 'README.md': '# Shop\n', [CONCEPT]: conceptText() });
+  const root = repository(t, {
+    'README.md': '# Shop\n',
+    [SETUP_ADR]: setupAdrText(GREENFIELD_ROWS),
+    [CONCEPT]: conceptText(),
+  });
   await approveConcept(root);
   const files = foundingFiles();
   await foundationOk('write', { cwd: root, concept: CONCEPT, files });

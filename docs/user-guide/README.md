@@ -13,7 +13,7 @@ New to Effective Flow? Read in this order:
    and the typical flow from planning to pull request.
 2. Tool reference, grouped by intent:
    - [Record work](tools-record.md) – `capture`, from a description to approved tracker issues.
-   - [Understand what needs doing](tools-understand.md) – `concept`, `investigate`,
+   - [Understand what needs doing](tools-understand.md) – `concept`, `foundation`, `investigate`,
      `plan`, `open-plans`, `overview`, `plan-issue`, `issue-buddy`, `backlog-audit`.
    - [Implement a change](tools-implement.md) – `apply`, `build`, `fix`,
      `refactor`, `docs`, `maintain`, `iterate`.

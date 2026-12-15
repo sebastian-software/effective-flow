@@ -27219,15 +27219,24 @@ test('setup writes the new-project structure rows only after an eligible New pro
     /When item 2 found no source at all, follow `setup-new-project`/,
     'only a first installation (no configuration source) loads the classification',
   );
-  assert.match(setup, /A `New project` answer of `setup-new-project` adds its two structure rows/);
+  assert.match(
+    setup,
+    /Only a `New project` answer of `setup-new-project` adds its two structure rows here/,
+    'the rows are written only after the explicit New project answer, in Step 6 item 1',
+  );
   assert.match(
     fragment,
     /`structure\.version \| 2` and\s+`structure\.initialization \| greenfield`/,
   );
   assert.match(
     fragment,
-    /Only after `New project`, Step 6 item 1 adds both rows/,
-    'the rows are written only after the explicit New project answer',
+    /Only that choice writes the structure initialization proof/,
+    'the fragment names the choice and leaves the row write to Step 6 item 1',
+  );
+  assert.doesNotMatch(
+    fragment,
+    /Step 6 item 1 adds both rows/,
+    'the row-write instruction is stated once, in setup Step 6',
   );
   assert.match(
     fragment,

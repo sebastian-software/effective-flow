@@ -84,7 +84,7 @@ body. The view holds no approval state, and no heading or field anywhere in the 
 person's approval. `concept` writes the view and `concept-review` keeps it in step with the body.
 A legacy concept without the section stays valid but cannot be approved until it is added. Offer,
 receipt and the read contract for consumers: `shared/plan-approval.md` "Concept approval".
-`{{SKILL:foundation}}` consumes an elaborated concept admitted under it.
+`{{SKILL:foundation}}` consumes an elaborated concept whose approval `verify` returns `approved`.
 
 ### Bilingual field and section mapping
 

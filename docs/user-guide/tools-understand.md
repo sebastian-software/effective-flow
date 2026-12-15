@@ -4,8 +4,9 @@ This group covers analysis and planning – **before** any code is written. The 
 read only or keep their writes within the designated planning surfaces
 (`.effective-flow/investigation/`, `<concept.dir>/`, `<plan.dir>/`, issue comments and labels,
 approved native sub-issues, or `backlog-audit`'s goal epic); none changes source code, tests, or
-configuration. The one write
-beyond those surfaces is `plan`'s optional
+configuration. The writes beyond those surfaces are `foundation`'s founding files of a new project,
+the system state in `<system.dir>/` and the ADRs in the project's ADR directory, and `plan`'s
+optional
 [publication as a draft pull request](#publishing-the-plan-as-a-draft-pull-request), which commits
 the plan file alone onto a new branch from a temporary worktree and never touches your checkout. A
 published plan's status is then [mirrored on its issue](./remote-tracker.md#mirrored-plan-status).
@@ -87,9 +88,16 @@ through the coming `flow-upgrade`.
 **Typical call:** `/effective-flow foundation docs/concept/2026-12-08-volunteer-scheduling.md`.
 Without an argument the tool lists the elaborated concepts and asks.
 
-**Admission:** The concept must carry `Elaborated` and its approval must verify as `approved`. A
-draft or unclear status sends you to `/effective-flow review <concept file>`; a stale or absent
-approval asks you to approve the current view there; anything else stops with its blocker.
+**Admission:** The configuration must carry setup's new-project row
+`structure.initialization | greenfield`; without it the tool stops with `not-a-new-project` and
+points to `setup` for a new project or the coming `flow-upgrade` for an existing product. The
+concept must carry `Elaborated` and its approval must verify as `approved`. A draft or unclear
+status sends you to `/effective-flow review <concept file>`; a stale or absent approval asks you to
+approve the current view there; a missing concept points to `/effective-flow concept`; anything
+else stops with its reason.
+
+The ADR directory is the directory of the project-setup ADR and must be a dedicated one: if it is
+the repository root or contains the concept, plan or system directory, the tool writes no ADR.
 
 **Output:** In `<system.dir>` (default `docs/system`) the system entry `index.md`, the glossary and
 the architecture overview; one concise ADR per ADR candidate of the concept in the project's ADR

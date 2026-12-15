@@ -332,15 +332,19 @@ exists yet – setup classifies the repository read-only before it asks its conf
   whether this is a **New project** or an **Existing product**.
 - **Established:** tracked product files or existing plans or system state. Setup asks nothing,
   continues as usual and points in one line to the coming `flow-upgrade`.
-- **Ambiguous:** for example only untracked product files. Setup names the evidence and asks
-  **Existing product** or **Stop to review**; it never offers New project here.
+- **Ambiguous:** for example only untracked product files, or tracked files that are neither
+  bootstrap nor clearly product, such as a `CONTRIBUTING.md` or a `.github/` folder. Setup names
+  the evidence and asks **Existing product** or **Stop to review**; it never offers New project
+  here.
 
 Only **New project** adds the two rows `structure.version | 2` and
 `structure.initialization | greenfield` to the configuration (in hidden mode to the hidden
 configuration); they appear in the before/after list. The summary then points to
 `/effective-flow concept` and, once the concept is elaborated and approved, to
 `/effective-flow foundation <concept file>`. A run that cannot ask never writes the rows, and a
-repository that already has a configuration is never classified. Details:
+repository that already has a configuration is never classified. After a wrong "Existing product"
+answer or an unattended setup, remove the setup ADR (or the hidden setup file) before any other
+Effective Flow structure exists and run setup again. Details:
 [Structure initialization](../developer-guide/configuration.md#structure-initialization-structureinitialization).
 
 ### Hidden mode

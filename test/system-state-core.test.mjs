@@ -25,6 +25,8 @@ import {
   MAX_LAYER_FILE_BYTES,
   checkSystemState,
   classifySystemDir,
+  entryStateSection,
+  entryStateText,
   executeOperation,
   extractLinkTargets,
   exitCodeFor,
@@ -1277,6 +1279,30 @@ test('the entry State section reports the first plan and a malformed one is a fo
   write(root, 'docs/system/index.md', `${STATE_ENTRY([])}\n`);
   assert.equal((await read(root)).entryState, null);
   assert.deepEqual(formViolations('entry', STATE_ENTRY([])), []);
+});
+
+// Invariant: `entryStateText` only renders a State section its own parser reads back with the
+// same title and link; anything else throws instead of writing an unreadable section.
+test('entryStateText round-trips through entryStateSection or throws', () => {
+  const text = entryStateText('First slice', '../plan/2026-12-15-first-slice.md');
+  const section = entryStateSection(text.trimEnd().split('\n'));
+  assert.deepEqual(section.state, {
+    phase: 'pre-implementation',
+    title: 'First slice',
+    target: '../plan/2026-12-15-first-slice.md',
+  });
+  for (const [title, target] of [
+    ['A ] B', '../plan/a.md'],
+    [' padded ', '../plan/a.md'],
+    ['', '../plan/a.md'],
+    ['Two\nlines', '../plan/a.md'],
+    ['A', '../plan/with space.md'],
+    ['A', '../plan/(a).md'],
+    ['A', ''],
+    [null, '../plan/a.md'],
+  ]) {
+    assert.throws(() => entryStateText(title, target), TypeError, JSON.stringify([title, target]));
+  }
 });
 
 test('hidden mode: the entry State plan path is relative to the runtime-state root', async (t) => {

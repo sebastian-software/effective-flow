@@ -175,9 +175,21 @@ export function entryStateSection(lines) {
 }
 
 // The `## State` section text foundation writes for a first plan `title` at `target`, a link
-// relative to the entry's directory.
+// relative to the entry's directory. Throws when `entryStateSection` would not read the same title
+// and link back.
 export function entryStateText(title, target) {
-  return `## ${ENTRY_STATE_SECTION}\n\n${ENTRY_STATE_PREFIX}[${title}](${target})\n`;
+  const line = `${ENTRY_STATE_PREFIX}[${title}](${target})`;
+  const match = line.match(ENTRY_STATE_LINE);
+  if (
+    typeof title !== 'string' ||
+    typeof target !== 'string' ||
+    !match ||
+    match[1].trim() !== title ||
+    match[2] !== target
+  ) {
+    throw new TypeError('entryStateText: the title or link would not round-trip');
+  }
+  return `## ${ENTRY_STATE_SECTION}\n\n${line}\n`;
 }
 
 const TERM_LINE = /^[-*+] \*\*(.+?)\*\*:\s*(.*)$/;

@@ -227,9 +227,8 @@ greenfield` and `<system.dir>/index.md` does not exist.
 | concept       | deep review declined                                                            | {{SKILL:review}} <concept-file>               | —                                                          |
 | concept       | deep review done, ready, new project not yet founded                            | {{SKILL:foundation}} <concept-file>           | {{SKILL:review}} <concept-file>                            |
 | concept       | deep review done, ready                                                         | {{SKILL:plan}} <work package>                 | {{SKILL:review}} <concept-file>                            |
-| foundation    | first plan written or found                                                     | {{SKILL:review}} <first plan>                 | {{SKILL:build}} <first plan>                               |
-| foundation    | concept not elaborated or not approved                                          | {{SKILL:review}} <concept-file>               | —                                                          |
 | concept       | deep review done, open points remain                                            | {{SKILL:review}} <concept-file>               | —                                                          |
+| foundation    | first plan written or found                                                     | {{SKILL:review}} <first plan>                 | {{SKILL:build}} <first plan>                               |
 | investigate   | admitted defect with a clear cause                                              | {{SKILL:fix}} <report>                        | —                                                          |
 | investigate   | admitted structural problem                                                     | {{SKILL:refactor}} <report>                   | —                                                          |
 | investigate   | admitted missing functionality                                                  | {{SKILL:build}} <report>                      | —                                                          |

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import nodeFs from 'node:fs/promises';
 import {
+  constants as fsConstants,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -43,8 +44,17 @@ const CONCEPT = 'docs/concept/2026-12-08-shop.md';
 const HIDDEN_CONCEPT = '.effective-flow/concept/2026-12-08-shop.md';
 const PLAN = 'docs/plan/2026-12-15-first-slice.md';
 const HIDDEN_PLAN = '.effective-flow/plan/2026-12-15-first-slice.md';
-const HIDDEN_SETUP =
-  '# Effective Flow project setup\n\n## Status\n\nActive\n\n## Configuration\n\n| Key | Value |\n| --- | --- |\n| visibility | hidden |\n';
+const SETUP_ADR = 'docs/adr/effective-flow-project-setup.md';
+const setupText = (rows) =>
+  `# Effective Flow project setup\n\n## Status\n\nActive\n\n## Configuration\n\n| Key | Value |\n| --- | --- |\n${rows.map(([key, value]) => `| ${key} | ${value} |`).join('\n')}\n`;
+const GREENFIELD_ROWS = [
+  ['structure.version', '2'],
+  ['structure.initialization', 'greenfield'],
+];
+// The setup proof of a new project; foundation admits nothing without it.
+const GREENFIELD = Object.freeze({ [SETUP_ADR]: setupText(GREENFIELD_ROWS) });
+const HIDDEN_SETUP = setupText([['visibility', 'hidden']]);
+const HIDDEN_GREENFIELD_SETUP = setupText([['visibility', 'hidden'], ...GREENFIELD_ROWS]);
 
 const deps = () => ({ runner: createProcessRunner(), env: GIT_ENV });
 
@@ -262,6 +272,16 @@ test('classify: an empty repository and a bootstrap-only repository are eligible
       '.editorconfig': 'root = true\n',
       'AGENTS.md': '**Effective Flow project setup:** docs/adr/effective-flow-project-setup.md\n',
       'CLAUDE.md': '@AGENTS.md\n',
+      'GEMINI.md': '@AGENTS.md\n',
+      '.dockerignore': 'node_modules\n',
+      '.prettierignore': 'dist\n',
+      '.npmignore': 'test\n',
+      '.vscode/settings.json': '{}\n',
+      '.idea/workspace.xml': '<project/>\n',
+      '.github/copilot-instructions.md': 'Read AGENTS.md.\n',
+      '.claude/settings.json': '{}\n',
+      '.cursor/rules/flow.mdc': 'Read AGENTS.md.\n',
+      '.codex/config.toml': 'x = 1\n',
       [CONCEPT]: conceptText(),
       'docs/adr/effective-flow-project-setup.md':
         '# Effective Flow project setup\n\n## Status\n\nActive\n\n## Configuration\n\n| Key | Value |\n| --- | --- |\n| review.profile | focused |\n',
@@ -331,6 +351,53 @@ test('classify: only untracked product files, or no Git, is ambiguous', async (t
   const none = await ok('classify', { cwd: plain });
   assert.equal(none.classification, 'ambiguous');
   assert.deepEqual(none.reasons, ['not-a-git-repository']);
+
+  // A configuration that cannot be resolved is named as such, never as a Git failure.
+  const broken = repository(t, { files: { 'README.md': '# Shop\n' } });
+  write(
+    broken.root,
+    '.effective-flow/project-setup.md',
+    setupText([
+      ['visibility', 'hidden'],
+      ['visibility', 'hidden'],
+    ]),
+  );
+  const unreadable = await ok('classify', { cwd: broken.root });
+  assert.equal(unreadable.classification, 'ambiguous');
+  assert.deepEqual(unreadable.reasons, ['configuration-unreadable']);
+  assert.ok(unreadable.configError, JSON.stringify(unreadable));
+});
+
+// Invariant: a tracked file that is neither bootstrap nor clearly product (other root Markdown,
+// other root dot-files and dot-folders) asks instead of counting as eligible or established; a
+// real product file beside it still means established.
+test('classify: unclassified tracked files are ambiguous, product files beside them established', async (t) => {
+  const unclassified = repository(t, {
+    files: {
+      'README.md': '# Shop\n',
+      'CONTRIBUTING.md': '# Contributing\n',
+      'CHANGELOG.md': '# Changelog\n',
+      '.nvmrc': '24\n',
+      '.github/workflows/ci.yml': 'on: push\n',
+    },
+  });
+  const data = await ok('classify', { cwd: unclassified.root });
+  assert.equal(data.classification, 'ambiguous');
+  assert.deepEqual(data.reasons, ['unclassified-files']);
+  assert.deepEqual(data.evidence.unclassifiedPaths, {
+    paths: ['.github/workflows/ci.yml', '.nvmrc', 'CHANGELOG.md', 'CONTRIBUTING.md'],
+    count: 4,
+  });
+  assert.equal(data.evidence.productPaths.count, 0);
+
+  for (const product of ['src/index.js', 'package.json', 'Cargo.toml']) {
+    const established = repository(t, {
+      files: { 'CONTRIBUTING.md': '# Contributing\n', [product]: 'x\n' },
+    });
+    const result = await ok('classify', { cwd: established.root });
+    assert.equal(result.classification, 'established', product);
+    assert.deepEqual(result.evidence.productPaths.paths, [product]);
+  }
 });
 
 test('classify: hidden mode reads plan and system state below the runtime-state root', async (t) => {
@@ -355,7 +422,7 @@ test('classify: hidden mode reads plan and system state below the runtime-state 
 
 // Invariant: foundation admits only an `Elaborated` concept whose approval verifies `approved`.
 test('inspect: an approved elaborated concept is admitted; draft, unclear, stale or absent is not', async (t) => {
-  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   const absent = await ok('inspect', { cwd: root, concept: CONCEPT });
   assert.equal(absent.admission.admitted, false);
   assert.equal(absent.admission.reason, 'approval-absent');
@@ -391,6 +458,57 @@ test('inspect: an approved elaborated concept is admitted; draft, unclear, stale
   assert.equal(missing.admission.reason, 'concept-not-found');
   const outside = await ok('inspect', { cwd: root, concept: 'docs/other/x.md' });
   assert.equal(outside.admission.reason, 'outside-concept-dir');
+});
+
+// Invariant: foundation admits only a project setup recorded as new (`structure.initialization |
+// greenfield`, standard or hidden configuration); an established product belongs to flow-upgrade.
+test('inspect: without the greenfield setup row the project is not a new project', async (t) => {
+  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const none = await ok('inspect', { cwd: root, concept: CONCEPT });
+  assert.equal(none.admission.admitted, false);
+  assert.equal(none.admission.reason, 'not-a-new-project');
+
+  // The version row alone is no proof.
+  write(root, SETUP_ADR, setupText([GREENFIELD_ROWS[0]]));
+  const versionOnly = await ok('inspect', { cwd: root, concept: CONCEPT });
+  assert.equal(versionOnly.admission.reason, 'not-a-new-project');
+  const refusal = await refused(
+    'write',
+    { cwd: root, concept: CONCEPT, files: foundingFiles() },
+    'FOUNDATION_NOT_ADMITTED',
+  );
+  assert.equal(refusal.details.admission.reason, 'not-a-new-project');
+  assert.equal(existsSync(join(root, 'docs/system')), false);
+
+  write(root, SETUP_ADR, GREENFIELD[SETUP_ADR]);
+  assert.equal((await ok('inspect', { cwd: root, concept: CONCEPT })).admission.admitted, true);
+});
+
+// Invariant: the ADR directory is a dedicated one; a setup ADR whose directory contains the plan,
+// concept or system directory gives foundation no ADR write root.
+test('inspect: an ADR directory that contains another Flow directory is no write root', async (t) => {
+  const { root } = repository(t, {
+    files: {
+      'AGENTS.md': '**Effective Flow project setup:** docs/effective-flow-project-setup.md\n',
+      'docs/effective-flow-project-setup.md': setupText(GREENFIELD_ROWS),
+      [CONCEPT]: conceptText(),
+    },
+  });
+  const data = await ok('inspect', {
+    cwd: root,
+    concept: CONCEPT,
+    files: [
+      { path: 'docs/0001-stack.md', content: '# Stack\n' },
+      { path: 'docs/system/index.md', content: '# Shop: sells\n' },
+    ],
+  });
+  assert.equal(data.setupAdr, 'docs/effective-flow-project-setup.md');
+  assert.equal(data.dirs.adr, null);
+  assert.deepEqual(data.files, [
+    { path: 'docs/0001-stack.md', state: 'unsafe', reason: 'outside-write-roots' },
+    { path: 'docs/system/index.md', state: 'absent' },
+  ]);
 });
 
 test('inspect: each intended file is absent, identical, conflict or unsafe', async (t) => {
@@ -430,7 +548,7 @@ test('inspect: each intended file is absent, identical, conflict or unsafe', asy
 // Invariant: `inspect` hashes intended content itself, so the foundation tool can check its drafts
 // without computing a digest by hand, and both input forms decide the same states.
 test('inspect: a content entry is hashed like its digest, and a mixed entry is refused', async (t) => {
-  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   write(root, 'docs/system/glossary.md', '# Glossary\n');
   const files = [
     { path: 'docs/system/glossary.md', content: '# Glossary\n' },
@@ -457,7 +575,7 @@ test('inspect: a content entry is hashed like its digest, and a mixed entry is r
 });
 
 test('inspect: a first plan is found again by its source line and concept link', async (t) => {
-  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   write(root, PLAN, planText());
   write(
     root,
@@ -489,7 +607,7 @@ test('inspect: a first plan is found again by its source line and concept link',
 // write
 
 test('write: a conflict or a missing admission writes nothing', async (t) => {
-  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   const files = foundingFiles();
   const before = snapshot(root);
   const unapproved = await refused(
@@ -517,7 +635,7 @@ test('write: a conflict or a missing admission writes nothing', async (t) => {
 
 // Invariant: a retry keeps identical files and never writes a second first plan.
 test('write: writes once, a retry keeps identical files and refuses a second first plan', async (t) => {
-  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   await approveConcept(root);
   const files = foundingFiles();
   const first = await ok('write', { cwd: root, concept: CONCEPT, files });
@@ -549,7 +667,7 @@ test('write: writes once, a retry keeps identical files and refuses a second fir
 });
 
 test('write: a failure part way removes every file and directory the call created', async (t) => {
-  const { root } = repository(t, { files: { [CONCEPT]: conceptText() } });
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   await approveConcept(root);
   const before = snapshot(root);
   let links = 0;
@@ -575,6 +693,192 @@ test('write: a failure part way removes every file and directory the call create
   assert.equal(existsSync(join(root, 'docs/plan')), false);
 });
 
+// A filesystem whose `nth` exclusive create matching `pick` writes a partial text and then fails;
+// `unlinkFails` makes removing a matching file fail as well.
+function failingCreate({ nth, pick, linkUnsupported = false, unlinkFails = false }) {
+  let creates = 0;
+  return {
+    fs: {
+      open: async (target, flags, mode) => {
+        const handle = await nodeFs.open(target, flags, mode);
+        if (typeof flags !== 'number' || (flags & fsConstants.O_CREAT) === 0) return handle;
+        if (!pick(String(target))) return handle;
+        creates += 1;
+        if (creates !== nth) return handle;
+        return {
+          stat: () => handle.stat(),
+          writeFile: async () => {
+            await handle.write(Buffer.from('partial'));
+            throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+          },
+          sync: () => handle.sync(),
+          close: () => handle.close(),
+        };
+      },
+      ...(linkUnsupported
+        ? {
+            link: async () => {
+              throw Object.assign(new Error('no hard links'), { code: 'EXDEV' });
+            },
+          }
+        : {}),
+      ...(unlinkFails
+        ? {
+            unlink: async (target) => {
+              if (pick(String(target))) {
+                throw Object.assign(new Error('denied'), { code: 'EACCES' });
+              }
+              return nodeFs.unlink(target);
+            },
+          }
+        : {}),
+    },
+  };
+}
+const isTemporary = (target) => /\/\.foundation-[0-9a-f]+\.tmp$/.test(target);
+const temporaries = (root) =>
+  Object.keys(snapshot(root)).filter((relative) => isTemporary(`/${relative}`));
+
+// Invariant: a failure inside a content write (not only at the link) leaves no temporary or partial
+// file: the temporary file, or in the no-hard-link fallback the target this call opened, is removed,
+// and every file and directory the call created before is restored.
+test('write: a failing content write removes its temporary or partial file', async (t) => {
+  for (const [label, options] of [
+    ['temporary', { nth: 3, pick: isTemporary }],
+    ['fallback target', { nth: 3, pick: (target) => !isTemporary(target), linkUnsupported: true }],
+  ]) {
+    const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+    await approveConcept(root);
+    const before = snapshot(root);
+    const error = await refused(
+      'write',
+      { cwd: root, concept: CONCEPT, files: foundingFiles() },
+      'WRITE_FAILED',
+      failingCreate(options),
+    );
+    assert.equal(error.details.cause, 'ENOSPC', label);
+    assert.equal(error.details.restored, true, `${label}: ${JSON.stringify(error.details)}`);
+    assert.deepEqual(error.details.leftover, [], label);
+    assert.deepEqual(snapshot(root), before, label);
+    assert.equal(existsSync(join(root, 'docs/system')), false, label);
+  }
+
+  // A temporary file that cannot be removed is reported, never silently left behind.
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const stuck = await refused(
+    'write',
+    { cwd: root, concept: CONCEPT, files: foundingFiles() },
+    'WRITE_FAILED',
+    failingCreate({ nth: 1, pick: isTemporary, unlinkFails: true }),
+  );
+  assert.equal(stuck.details.restored, false);
+  const left = temporaries(root);
+  assert.equal(left.length, 1);
+  assert.ok(stuck.details.leftover.includes(left[0]), JSON.stringify(stuck.details));
+});
+
+// Invariant: a write names at most one first plan, a direct `plan.dir` file that carries the
+// foundation source line and links the concept; anything else is refused before any write.
+test('write: a plan target must be the one first plan directly in the plan directory', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const before = snapshot(root);
+  const withPlans = (plans) => [...foundingFiles().filter((file) => file.path !== PLAN), ...plans];
+  const cases = [
+    [
+      [
+        {
+          path: PLAN,
+          content: planText().replace(
+            `**Source:** ${FIRST_PLAN_SOURCE}`,
+            '**Source:** effective-flow plan',
+          ),
+        },
+      ],
+      'not-a-first-plan',
+    ],
+    [[{ path: PLAN, content: planText({ concept: '../concept/other.md' }) }], 'not-a-first-plan'],
+    [
+      [
+        {
+          path: 'docs/plan/archive/2026-12-15-first-slice.md',
+          content: planText({ concept: `../../concept/${CONCEPT.split('/').pop()}` }),
+        },
+      ],
+      'not-a-direct-plan-file',
+    ],
+    [
+      [{ path: 'docs/plan/sub/2026-12-15-first-slice.md', content: planText() }],
+      'not-a-direct-plan-file',
+    ],
+    [
+      [
+        { path: PLAN, content: planText() },
+        { path: 'docs/plan/2026-12-15-second.md', content: planText() },
+      ],
+      'more-than-one-plan',
+    ],
+  ];
+  for (const [plans, reason] of cases) {
+    const error = await refused(
+      'write',
+      { cwd: root, concept: CONCEPT, files: withPlans(plans) },
+      'FOUNDATION_PLAN_INVALID',
+    );
+    assert.deepEqual(
+      error.details.invalid.map((entry) => entry.reason),
+      plans.map(() => reason),
+      JSON.stringify(error.details),
+    );
+    assert.deepEqual(snapshot(root), before, reason);
+  }
+
+  // The German source marker is the same first plan.
+  const german = planText().replace('**Source:**', '**Quelle:**');
+  const written = await ok('write', {
+    cwd: root,
+    concept: CONCEPT,
+    files: withPlans([{ path: PLAN, content: german }]),
+  });
+  assert.ok(written.written.includes(PLAN));
+});
+
+// Invariant: a first plan another run wrote after the inspection is found by the scan right before
+// the first create, so the call refuses instead of writing a second first plan.
+test('write: a first plan written meanwhile is found again before the first create', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  const concurrent = 'docs/plan/2026-12-15-concurrent.md';
+  let scans = 0;
+  const racing = {
+    fs: {
+      readdir: async (target, ...rest) => {
+        const names = await nodeFs.readdir(target, ...rest);
+        if (String(target) === join(root, 'docs/plan')) {
+          scans += 1;
+          if (scans === 1) write(root, concurrent, planText());
+        }
+        return names;
+      },
+    },
+  };
+  const error = await refused(
+    'write',
+    { cwd: root, concept: CONCEPT, files: foundingFiles() },
+    'FOUNDATION_PLAN_EXISTS',
+    racing,
+  );
+  assert.deepEqual(
+    error.details.firstPlans.map((plan) => plan.path),
+    [concurrent],
+  );
+  assert.deepEqual(error.details.refused, [PLAN]);
+  assert.equal(existsSync(join(root, PLAN)), false);
+  assert.equal(existsSync(join(root, 'docs/system')), false);
+});
+
 test('write: invalid input exits 2', async () => {
   const envelope = await foundation(
     'write',
@@ -593,7 +897,7 @@ test('write: invalid input exits 2', async () => {
 // by foundation and committed, so the plan's base branch is fetchable for the delta apply.
 async function foundedRepository(t) {
   const { base, root } = repository(t, {
-    files: { 'README.md': '# Shop\n', [CONCEPT]: conceptText() },
+    files: { ...GREENFIELD, 'README.md': '# Shop\n', [CONCEPT]: conceptText() },
   });
   const origin = join(base, 'origin.git');
   spawnSync('git', ['init', '--quiet', '--bare', origin], { env: GIT_ENV });
@@ -693,7 +997,7 @@ test('pair: foundation write, then requirement-deltas apply clears the entry Sta
 
 test('pair: hidden mode writes below the runtime-state root and apply stays pending', async (t) => {
   const { root } = repository(t, { files: { 'README.md': '# Shop\n' } });
-  write(root, '.effective-flow/project-setup.md', HIDDEN_SETUP);
+  write(root, '.effective-flow/project-setup.md', HIDDEN_GREENFIELD_SETUP);
   write(root, HIDDEN_CONCEPT, conceptText());
   await approveConcept(root, { hidden: true });
   const files = foundingFiles().map((file) => ({

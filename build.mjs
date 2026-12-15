@@ -262,6 +262,7 @@ const RUNTIME_SCRIPT_FILES = [
   'requirement-deltas-core.mjs',
   'foundation.mjs',
   'foundation-core.mjs',
+  'concept-facts-core.mjs',
   'requirement-deltas-parse-core.mjs',
   'capture.mjs',
   'capture-core.mjs',

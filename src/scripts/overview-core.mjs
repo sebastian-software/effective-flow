@@ -28,6 +28,7 @@
 
 import nodeFs from 'node:fs';
 import path from 'node:path';
+import { conceptFacts } from './concept-facts-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import { executeOperation as mechanicsOperation } from './effective-flow-mechanics-core.mjs';
 import {
@@ -50,6 +51,8 @@ import { REVIEW_REPORT_DIR } from './effective-flow-state-review-core.mjs';
 import { executeOperation as autopilotOperation } from './autopilot-core.mjs';
 import { RUNTIME_STATE_DIR } from './runtime-state-guard.mjs';
 import { isObject, readBoundedFile } from './runtime-file-primitives.mjs';
+
+export { CONCEPT_STATUS, conceptFacts } from './concept-facts-core.mjs';
 
 export const OVERVIEW_OPERATIONS = Object.freeze(['collect', 'next-step', 'render-html']);
 export const MAX_STDIN_BYTES = 256 * 1024;
@@ -887,18 +890,7 @@ async function resolvePlanReference(reference, planRoot, planDir, deps) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Concepts
-
-const CONCEPT_STATUS = Object.freeze({
-  '**Concept status:** Draft': 'draft',
-  '**Concept status:** Elaborated': 'elaborated',
-  '**Konzeptstatus:** Entwurf': 'draft',
-  '**Konzeptstatus:** Ausgearbeitet': 'elaborated',
-});
-const CONCEPT_ROADMAP_HEADINGS = new Set([
-  '## Roadmap and work packages',
-  '## Roadmap und Arbeitspakete',
-]);
+// Concepts (their status and roadmap parse lives in `concept-facts-core.mjs`)
 
 function conceptRootOrNull(planRoot, conceptDir, fs) {
   const absolute = path.resolve(planRoot, conceptDir);
@@ -958,47 +950,6 @@ function readConceptText(file, fs) {
   } catch {
     return null;
   }
-}
-
-// Title, status and work packages of a concept text. A work package is a top-level numbered item
-// of the roadmap section; its handoff is the first inline code span on its `Handoff:` line.
-export function conceptFacts(text) {
-  const lines = String(text)
-    .replace(/^﻿/, '')
-    .split(/\r\n|\n|\r/);
-  let title = null;
-  const statuses = [];
-  const packages = [];
-  let inRoadmap = false;
-  let inFence = false;
-  for (const line of lines) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    if (title === null && /^#\s+\S/.test(line)) title = line.replace(/^#\s+/, '').trim();
-    if (line.startsWith('**Concept status:**') || line.startsWith('**Konzeptstatus:**')) {
-      statuses.push(CONCEPT_STATUS[line.trimEnd()] ?? 'unclear');
-    }
-    if (/^##\s/.test(line)) {
-      inRoadmap = CONCEPT_ROADMAP_HEADINGS.has(line.trimEnd());
-      continue;
-    }
-    if (!inRoadmap) continue;
-    const item = /^(\d+)\.\s+\S/.exec(line);
-    if (item) {
-      packages.push({ number: Number(item[1]), handoff: null });
-      continue;
-    }
-    const handoff =
-      /^\s+[-*]\s+(?:\*\*(?:Handoff|Übergabe):\*\*|(?:Handoff|Übergabe):)\s+`([^`]+)`/.exec(line);
-    if (handoff && packages.length > 0 && packages.at(-1).handoff === null) {
-      packages.at(-1).handoff = handoff[1];
-    }
-  }
-  const status = statuses.length === 1 ? statuses[0] : 'unclear';
-  return { title, status, packages };
 }
 
 // Words that make a sentence a dependency or follow-up mention rather than a statement of what the

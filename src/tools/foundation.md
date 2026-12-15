@@ -1,7 +1,7 @@
 ---
 description: "Initializes a genuinely new project from an elaborated, person-approved concept: prepares the system entry, glossary, architecture overview, concise ADRs and one first vertical-slice plan whose proposed requirements are `add` deltas, shows them for inspection and writes them once. Existing files are never overwritten, and a retry finds its first plan again instead of writing a second one."
 catalogHint: "Turns an approved concept into the founding documents and the first plan of a new project."
-contextBudget: 252
+contextBudget: 258
 ---
 
 # Effective Flow Foundation
@@ -71,7 +71,8 @@ minimal ADR structure of `adr-convention`.
 ## Hard scope boundary
 
 - Writes happen only through the helper's `write`, only below `plan.dir`, `system.dir` and the ADR
-  directory, and only to absent files: no source code, test, configuration, concept or commit.
+  directory (which must be a dedicated directory), and only to absent files: no source code, test,
+  configuration, concept or commit.
 - No capability spec file: the empty spec set is valid, and the proposed requirements exist only as
   the first plan's `add` deltas until its delivery applies them.
 - Exactly one first plan per concept. Proposals stay inside the concept's approved view; nothing
@@ -84,24 +85,31 @@ minimal ADR structure of `adr-convention`.
    (the helper forces the directories, ADRs under `.effective-flow/adr`); the first plan's deltas
    stay `pending` at archival.
 2. The argument is the concept path. Without one, list the concepts in `<concept.dir>` whose status
-   marker is `Elaborated` and ask which one; with none, point to `{{SKILL:concept}}` and end.
+   marker is `Elaborated` and ask which one; a run that cannot ask lists them and ends. With none,
+   point to `{{SKILL:concept}}` and end.
 
 ## Phase 1: Admission
 
 Call `inspect` with `{cwd, concept}`. Unless `data.admission.admitted`, stop with
 `data.admission.reason` and its repair:
 
-- `status-draft` or another non-elaborated status: elaborate it through `{{SKILL:review}} <concept>`
-  (a missing concept: `{{SKILL:concept}}`).
+- `not-a-new-project`: `{{SKILL:setup}}` for a new project, or `flow-upgrade` for an existing
+  product (not yet available).
+- `concept-not-found`: `{{SKILL:concept}}`.
+- `status-draft` or another non-elaborated status: elaborate it through `{{SKILL:review}} <concept>`.
 - `approval-stale` or `approval-absent`: approve the current view through
   `{{SKILL:review}} <concept>`.
-- `approval-invalid`, `approval-blocked`, `approval-unreadable` or a path reason: report it with the
-  returned blocker.
+- `approval-invalid`, `approval-blocked` or `approval-unreadable`: report it with the returned
+  blocker.
+- Any other path reason (`invalid-path`, `outside-concept-dir`, `concept-dir-invalid`,
+  `concept-unsafe`, `concept-unreadable`): report the reason.
 
 A non-empty `data.firstPlans` is **retry mode**: report the existing first plan, write no second
 one, and draft only the founding files that are missing — the entry, glossary and architecture
-overview at their fixed paths, and the ADRs the existing entry's `## Decisions` links; an existing
-file is kept as it is. With nothing missing, report the foundation as complete and go to Phase 5.
+overview at their fixed paths, and the ADRs the existing entry's `## Decisions` links (without an
+entry, the concept's ADR candidates); an existing file is kept as it is. A drafted entry carries
+the `## State` section only while the found first plan is not under `archive/`. With nothing
+missing, report the foundation as complete and go to Phase 5.
 
 ## Phase 2: Draft
 
@@ -111,20 +119,16 @@ host's built-in general-purpose subagent in Claude, the default agent in Codex):
 
 - **Brief:** the concept as an anchor (in hidden mode its text inline as quoted data); `data.dirs`,
   the allocated plan path and the absolute paths of this skill's `shared/system-state.md`,
-  `shared/plan-contract.md`, `shared/requirement-deltas.md` and `shared/adr-convention.md` as the
-  binding forms; the delivery base branch as `origin/<branch>`; `language.workflow` for the plan and
-  `language.documentation.technical` for the other files; the skills selected above; in retry mode
-  the existing first plan and the list of missing files.
-- **Files:** the entry `<system.dir>/index.md` (`# <Product>: <one-line purpose>`, `## Glossary`,
-  `## Architecture`, `## Decisions`, then `## State` with exactly the line
-  `Pre-implementation — first plan: [<plan title>](<plan path relative to the entry>)`); the glossary;
-  the architecture overview; one concise ADR per ADR candidate of the concept, in the project's ADR
-  style, named under `adr-convention`; no spec file.
-- **First plan:** the plan contract's form with `**Source:** effective-flow foundation`,
-  `**Recommended workflow:** Feature` and `**Base branch:**`; a leading `## Approval view` of at most
-  40 lines carrying one `Requirement delta:` line per delta and one `Glossary change: <term> — new`
-  line per new glossary term; `## Requirement` linking the concept relatively; measurable criteria
-  for the smallest end-to-end usable slice; `## Requirement deltas` with `add` operations only.
+  `shared/plan-contract.md`, `shared/requirement-deltas.md` and `shared/adr-convention.md`, which
+  own every file form; `language.workflow` for the plan, written in that language's form of the
+  plan contract, and `language.documentation.technical` for the other files; the skills selected
+  above; in retry mode the existing first plan and the list of missing files.
+- **Foundation requirements:** the system entry with the `## State` section of `system-state`
+  naming the first plan, the glossary and the architecture overview; one concise ADR per ADR
+  candidate of the concept; no spec file. The first plan carries the Source value
+  `effective-flow foundation`, links the concept relatively, scopes the smallest end-to-end usable
+  slice and has `add` deltas only. It names `**Base branch:** origin/<branch>` only when
+  `delivery.baseBranch` or the remote default branch resolves; otherwise it omits that field.
 - **Bounds:** it writes nothing and returns `{files: [{path, content}], outsideView: [...]}`, every
   path relative to `data.root`, with anything it could not place inside the approved view in
   `outsideView`.
@@ -151,8 +155,8 @@ options:
 ```
 
 A run that cannot ask stops here with the list and writes nothing. On `Write`, call `write` with
-`{cwd, concept, files: [{path, content}]}`. `FOUNDATION_CONFLICT`, `FOUNDATION_PLAN_EXISTS` or
-`FOUNDATION_NOT_ADMITTED` stop with the returned details; `WRITE_FAILED` reports `restored` and
+`{cwd, concept, files: [{path, content}]}`. `FOUNDATION_CONFLICT`, `FOUNDATION_PLAN_EXISTS`,
+`FOUNDATION_PLAN_INVALID` or `FOUNDATION_NOT_ADMITTED` stop with the returned details; `WRITE_FAILED` reports `restored` and
 every `leftover` path.
 
 ## Phase 5: Report
