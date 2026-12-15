@@ -66,8 +66,19 @@ import {
   gitBaseEnv,
   guardTarget,
 } from './runtime-state-guard.mjs';
-import { makeContext, readWorkingFile, resolveSystemLayout } from './system-state-core.mjs';
-import { decode, fenceScan, headingOf, splitLines } from './system-state-forms-core.mjs';
+import {
+  makeContext,
+  readWorkingFile,
+  resolveEntryLink,
+  resolveSystemLayout,
+} from './system-state-core.mjs';
+import {
+  decode,
+  entryStateSection,
+  fenceScan,
+  headingOf,
+  splitLines,
+} from './system-state-forms-core.mjs';
 
 // The pure half, re-exported so every caller of the helper has one import.
 export {
@@ -563,6 +574,29 @@ function entryWithCapability(lines, slug) {
     entry,
     ...(section.end < lines.length ? ['', ...lines.slice(section.end)] : []),
   ];
+}
+
+// The entry's `## State` section as `{ start, end, names }`, or null when the entry has none.
+// `names` is true when its one valid pre-implementation line links the plan this apply reads: the
+// link, resolved against the entry's directory `entryDir`, is the plan's own path or the same file
+// name in the plan directory or its `archive/`, so an apply before and after archival both match.
+// A malformed section, or one naming another plan, is never removed.
+export function entryStateNamesPlan(lines, entryDir, { artifactDir, file }) {
+  const section = entryStateSection(lines);
+  if (section === null) return null;
+  const { start, end, state } = section;
+  if (state === null) return { start, end, names: false };
+  const linked = resolveEntryLink(entryDir, state.target);
+  if (linked === null) return { start, end, names: false };
+  const planDir = path.posix.normalize(artifactDir.replaceAll('\\', '/')).replace(/\/+$/, '');
+  const homes = new Set([planDir, path.posix.join(planDir, 'archive')]);
+  const planPath = path.posix.normalize(file.replaceAll('\\', '/'));
+  const names =
+    linked === planPath ||
+    (homes.has(path.posix.dirname(linked)) &&
+      homes.has(path.posix.dirname(planPath)) &&
+      path.posix.basename(linked) === path.posix.basename(planPath));
+  return { start, end, names };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1186,6 +1220,7 @@ async function applyOperation(input, deps) {
   const entryAdds = [];
   const reconciled = [];
   let entryStatus = null;
+  let entryState = null;
   const unplaced = [];
   try {
     for (const delta of parsed.deltas) {
@@ -1211,12 +1246,32 @@ async function applyOperation(input, deps) {
       state.dirty = true;
     }
     const linked = [...new Set([...entryAdds, ...reconciled])];
-    if (linked.length > 0) {
-      const entry = await loadFile(entryRelative, path.join(layout.systemAbsolute, 'index.md'));
+    const entryAbsolute = path.join(layout.systemAbsolute, 'index.md');
+    // The entry is read when a capability link is due, or when its `## State` section names this
+    // plan: then the archival that applies the plan's deltas clears the pre-implementation state in
+    // the same entry edit. An apply with neither leaves an unreadable entry unread, as before.
+    let entryNeeded = linked.length > 0;
+    if (!entryNeeded) {
+      const peek = await readWorkingFile(context, layout, entryAbsolute);
+      entryNeeded =
+        peek.status === 'ok' &&
+        entryStateNamesPlan(splitLines(peek.text), layout.systemRelative, input) !== null;
+    }
+    if (entryNeeded) {
+      const entry = await loadFile(entryRelative, entryAbsolute);
       if (entry.create) {
         files.delete(entry.relative);
         entryStatus = 'entry-absent';
       } else {
+        const state = entryStateNamesPlan(entry.lines, layout.systemRelative, input);
+        if (state?.names === true) {
+          entry.lines = trimTrailingBlank([
+            ...entry.lines.slice(0, state.start),
+            ...entry.lines.slice(state.end),
+          ]);
+          entry.dirty = true;
+          entryState = 'cleared';
+        } else if (state !== null) entryState = 'kept';
         for (const slug of linked) {
           const next = entryWithCapability(entry.lines, slug);
           if (next !== null) {
@@ -1299,6 +1354,7 @@ async function applyOperation(input, deps) {
     retainedRoot: retainer.root,
     realized: pre.realized,
     entry: entryStatus,
+    entryState,
     changes: comparison.changes,
     unplaced,
     inherited: inheritedOf(after.data),

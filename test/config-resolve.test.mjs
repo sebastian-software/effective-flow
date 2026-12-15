@@ -4266,3 +4266,37 @@ test('a label guard matches whole names only, the older name included', () => {
     assert.equal(carriesLabel([label], names), false, label);
   }
 });
+
+// Invariant: `structure.initialization` (the greenfield setup proof) has exactly one valid value,
+// `greenfield`; anything else is invalid with an `invalid-value` diagnostic, and an absent row is
+// unset. A JSON list carrying the same text is no string and stays invalid.
+test('structure.initialization accepts greenfield only', async (t) => {
+  for (const [raw, state] of [
+    ['greenfield', 'set'],
+    ['Greenfield', 'invalid'],
+    ['brownfield', 'invalid'],
+    ['greenfield, greenfield', 'invalid'],
+  ]) {
+    const { root } = repository(t);
+    write(root, SETUP_ADR, setupDocument({ 'structure.initialization': raw }));
+    const data = await resolved({ cwd: root, tool: 'build' });
+    assert.equal(data.values['structure.initialization'].state, state, raw);
+    const invalid = data.diagnostics.some(
+      (entry) => entry.code === 'invalid-value' && entry.key === 'structure.initialization',
+    );
+    assert.equal(invalid, state === 'invalid', raw);
+  }
+  const { root } = repository(t);
+  write(root, SETUP_ADR, setupDocument({ 'review.profile': 'focused' }));
+  const unset = await resolved({ cwd: root, tool: 'build' });
+  assert.equal(unset.values['structure.initialization'], undefined);
+
+  const json = repository(t);
+  write(
+    json.root,
+    join('.effective-flow', 'config.json'),
+    '{"structure":{"initialization":["greenfield"]}}',
+  );
+  const list = await resolved({ cwd: json.root, tool: 'build' });
+  assert.equal(list.values['structure.initialization'].state, 'invalid');
+});

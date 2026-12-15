@@ -501,6 +501,8 @@ test('read returns content only inside the quoted-data envelope', async (t) => {
     'excerpts[].text',
     'links[].target',
     'links[].path',
+    'entryState.title',
+    'entryState.plan',
     'dropped[].target',
     'formViolations[].subject',
     'failures[].subject',
@@ -510,6 +512,7 @@ test('read returns content only inside the quoted-data envelope', async (t) => {
   }
   assert.deepEqual(Object.keys(envelope.data).sort(), [
     'commit',
+    'entryState',
     'excerpts',
     'files',
     'missingSections',
@@ -1214,4 +1217,80 @@ test('a working-tree link to a FIFO is dropped as not-regular', async (t) => {
     { target: '../adr/pipe.md', reason: 'not-regular' },
     { target: '../adr/pipe-link.md', reason: 'not-regular' },
   ]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Pre-implementation entry state
+
+const STATE_ENTRY = (state) =>
+  [
+    '# Shop: sells things',
+    '',
+    '## Glossary',
+    '',
+    '## Architecture',
+    '',
+    '## Decisions',
+    '',
+    ...state,
+  ].join('\n');
+
+// Invariant: `read` reports the one valid `## State` form with the first plan's repository path,
+// and `check` flags a malformed section as `entry-state` without touching the line budgets.
+test('the entry State section reports the first plan and a malformed one is a form violation', async (t) => {
+  const { root } = repository(t);
+  write(root, 'docs/plan/2026-12-15-first-slice.md', '# First slice\n');
+  write(
+    root,
+    'docs/system/index.md',
+    `${STATE_ENTRY(['## State', '', 'Pre-implementation — first plan: [First slice](../plan/2026-12-15-first-slice.md)'])}\n`,
+  );
+  const data = await read(root);
+  assert.deepEqual(data.entryState, {
+    phase: 'pre-implementation',
+    title: 'First slice',
+    plan: 'docs/plan/2026-12-15-first-slice.md',
+  });
+  assert.deepEqual(file(data, 'entry').formViolations, []);
+  assert.equal(LINE_BUDGETS.entry, 60);
+
+  for (const state of [
+    ['## State', '', 'Implemented.'],
+    [
+      '## State',
+      '',
+      'Pre-implementation — first plan: [A](../plan/a.md)',
+      'Pre-implementation — first plan: [B](../plan/b.md)',
+    ],
+    ['## State', '', 'Pre-implementation — first plan: [A](../plan/a.md)', '', '## State', ''],
+  ]) {
+    write(root, 'docs/system/index.md', `${STATE_ENTRY(state)}\n`);
+    assert.equal((await read(root)).entryState, null, state.join('|'));
+    const checked = await check(root);
+    assert.ok(
+      checked.failures.some((failure) => failure.subject === 'entry-state:State'),
+      state.join('|'),
+    );
+  }
+
+  // Without a State section the entry is implemented: no state, no violation.
+  write(root, 'docs/system/index.md', `${STATE_ENTRY([])}\n`);
+  assert.equal((await read(root)).entryState, null);
+  assert.deepEqual(formViolations('entry', STATE_ENTRY([])), []);
+});
+
+test('hidden mode: the entry State plan path is relative to the runtime-state root', async (t) => {
+  const { root } = hiddenRepository(t);
+  write(
+    root,
+    '.effective-flow/system/index.md',
+    `${STATE_ENTRY(['## State', '', 'Pre-implementation — first plan: [First](../plan/first.md)'])}\n`,
+  );
+  const data = await read(root);
+  assert.equal(data.visibility, 'hidden');
+  assert.deepEqual(data.entryState, {
+    phase: 'pre-implementation',
+    title: 'First',
+    plan: '.effective-flow/plan/first.md',
+  });
 });

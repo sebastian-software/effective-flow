@@ -24,6 +24,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   ConfigResolveError,
+  STRUCTURE_INITIALIZATION_KEY,
   STRUCTURE_VERSION_KEY,
   TOOL_ALIASES,
   resolveConfiguration,
@@ -70,13 +71,41 @@ export const OUTCOME_REASONS = Object.freeze({
 // ---------------------------------------------------------------------------------------------
 // Evidence provider seam
 
-// The declared provider slots. Package 0 ships no producer: `setup-proof` is filled by the
-// greenfield setup proof (work package 10), `activation-record` by the migration activation record
-// (work package 11). A provider is `{ id, slot, read(context) }`; `read` resolves to
-// `{ status: 'proved' | 'absent' | 'unreadable', detail? }` and must not write.
+// The declared provider slots. `setup-proof` is filled by the greenfield setup proof below,
+// `activation-record` by the migration activation record (work package 11), which ships no producer
+// yet. A provider is `{ id, slot, read(context) }`; `read` resolves to
+// `{ status: 'proved' | 'absent' | 'unreadable', detail? }` and must not write. The context is
+// frozen and carries the resolved configuration `values` (deeply frozen) beside the roots.
 export const EVIDENCE_SLOTS = Object.freeze(['setup-proof', 'activation-record']);
 export const EVIDENCE_STATUSES = Object.freeze(['proved', 'absent', 'unreadable']);
-export const SHIPPED_EVIDENCE_PROVIDERS = Object.freeze([]);
+export { STRUCTURE_INITIALIZATION_KEY };
+
+// The greenfield setup proof: setup writes `structure.initialization | greenfield` beside the current
+// `structure.version` only after it classified a first installation as eligible and the person chose
+// a new project. The row is cooperative evidence like a receipt, not a security boundary. An unset
+// row is `absent`; a row the resolver reports invalid is `unreadable`, so a damaged proof fails
+// closed instead of reading as a legacy repository.
+export function readGreenfieldSetupProof(context) {
+  const entry = context?.values?.[STRUCTURE_INITIALIZATION_KEY];
+  if (!entry || entry.state === 'unset') return { status: 'absent' };
+  if (entry.state === 'set' && entry.value === 'greenfield') return { status: 'proved' };
+  return { status: 'unreadable' };
+}
+
+export const GREENFIELD_SETUP_PROVIDER = Object.freeze({
+  id: 'greenfield-setup',
+  slot: 'setup-proof',
+  read: async (context) => readGreenfieldSetupProof(context),
+});
+export const SHIPPED_EVIDENCE_PROVIDERS = Object.freeze([GREENFIELD_SETUP_PROVIDER]);
+
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Allowlist
@@ -349,6 +378,7 @@ export async function resolveStructureOutcome({
     runtimeStateRoot,
     visibility,
     structureVersion: structureVersion.value,
+    values: deepFreeze(structuredClone(values)),
   });
   for (const provider of providers) {
     base.evidence.push({

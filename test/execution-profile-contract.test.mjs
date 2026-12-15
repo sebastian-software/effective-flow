@@ -181,6 +181,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'effective-flow-state-review-core.mjs',
   'effective-flow-state-worktree-core.mjs',
   'effective-flow-state.mjs',
+  'foundation-core.mjs',
+  'foundation.mjs',
   'issue-buddy-core.mjs',
   'issue-buddy.mjs',
   'issue-intake-core.mjs',
