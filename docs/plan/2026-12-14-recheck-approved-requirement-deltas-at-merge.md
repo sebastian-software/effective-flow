@@ -7,30 +7,28 @@
 
 ## Approval view
 
-**Intent:** Every affected merge proves that the pull request's approved requirement deltas still fit the actual target tip, also when Git merges the text cleanly. A merge is affected when the pull request changes a spec hash or a plan with requirement deltas; other merges keep today's head guard. The merge gate refuses a stale or unapproved spec change, merges only over a route that binds the target base, and local delivery checks the same old tip it moves. This plan is package 8b.
+**Intent:** Ship approved requirement deltas with the code that implements them. For every affected merge, verify the approved deltas against the exact target tip and candidate, including clean Git merges. A change to a spec hash, a retirement record or a plan carrying deltas on either side is affected. Other merges keep the existing path.
 
 **Decisions:**
 
-- A new merge-gate Phase 4 condition beside condition 12, without a `Merge anyway` override: every plan the pull request changes, active or archived, that carries requirement deltas must be archived, and its `plan-approval verify` with `commit` at the candidate, against that plan's own plan pull request (looked up in any state), must be `approved` with a digest that covers the delta payload. The gate skips unchanged archived plans whose archival commit the target tip already contains.
-- Every spec hash change needs a covering approved delta, and every such delta must be realized in the candidate. A failed apply in 8a can leave an archived plan with unrealized deltas. The check uses the candidate contents and ignores the PR body's status line.
-- The merge check reuses 8a's spec comparison against the exact target tip and candidate commit. This checks `Base:` and unused IDs at the same target tip the merge uses.
-- A forge route counts as qualified when the forge enforces an up-to-date head: on GitHub required checks with the strict policy, from an active ruleset (`strict_required_status_checks_policy`) or classic branch protection (`required_status_checks.strict`), as a new output field of the existing `pr-required-policy-read`; on Forgejo exactly one protection rule matching the base with `block_on_outdated_branch: true`. The rebase merge method is unqualified for affected pull requests. The gate merges with the head guard.
-- A head that does not contain the target tip takes the existing `BEHIND`/Phase-2 base-merge path; an unqualified or unreadable route hands back the validated pull request with `unqualified-merge-route` without merging.
-- Local delivery runs the check before each `local-merge --apply` against that call's expected old tip, and on the base-moved merge-commit path at the new merge commit; a lost compare-and-swap there still stops unchanged.
-- iterate and deliver rerun the check before each push or handoff; the merge-conflict resolver never resolves a spec conflict by judgment and routes it to stale-delta repair.
-- In hidden mode the condition holds without a helper call; 8c replays after merge.
+- Merge-gate Phase 4 gains a condition beside condition 12 without a `Merge anyway` override. Diff the pinned commits and check active and archived plan blobs on both sides. Unchanged archived plans already proven in the target can be skipped. Deleted delta plans, dropped delta sections, active/archive collisions and missing archives block.
+- Reuse 8a's strict delta preconditions at the pinned target and its exact comparison at the candidate. A previously unproven plan must meet its `Base:` and ID preconditions even if the target already contains its result. Uncovered or unrealized changes, unauthorized retirement edits, new structural failures and incomplete spec reads block. All reads resolve the same original Git objects.
+- Forge merges require forge-only approval. Match each candidate plan's exact approval digest to a uniquely verified plan PR from the same repository, including after republication. Local merges also accept an exact local approval receipt.
+- Affected forge PRs merge automatically only if the server atomically enforces both the checked head and exact target tip and the merge method preserves the checked tree. An up-to-date rule is insufficient. The existing GitHub and Forgejo routes hand back affected PRs with `unqualified-merge-route`. Forgejo can qualify only with proof that its server enforces both checks. Rebase stays unqualified.
+- A confirmed behind head enters round-bounded Phase-2 base repair on either forge, including Forgejo PRs with green checks. After an uncertain merge outcome, confirm the PR is still unmerged before base repair.
+- Both `deliver local-merge` and direct worktree completion, including `delivery.returnBranch`, check the exact candidate before an update that atomically binds the old target tip. A lost compare-and-swap leaves the target unchanged.
+- `iterate` and `deliver` recheck before push or handoff. The conflict resolver sends spec conflicts to stale-delta repair. Hidden-mode replay belongs to 8c.
 
 **Non-goals:**
 
-- No delta format, approval binding or archival apply (8a).
+- No changes to the delta format, approval digest or archival apply (8a).
+- No new forge merge API, CI recipe or protection for merges through the forge web interface.
 - No hidden-mode pending storage or replay (8c).
-- No CI recipe of our own; GitHub repositories without required checks have no qualified forge route.
-- No protection against merges through the forge web interface; they are documented as outside the guarantee.
 
 **Risks:**
 
-- A ruleset read can misjudge a route; an unqualified or unreadable route hands back instead of merging.
-- New Phase 4 text costs prompt lines; it sits behind a lazy pointer into 8a's `requirement-deltas` fragment.
+- Without a route that can enforce both commit IDs, an affected forge PR requires handback even after validation succeeds.
+- Keep the new Phase-4 contract behind a lazy pointer to limit prompt growth.
 
 ## Requirement
 
@@ -48,77 +46,72 @@ Ship code and its approved normative changes together and reject stale edits eve
 ## Architecture decisions
 
 - Use the integration target established in package 0. Verify the base before implementation.
-- The current forge merge binds the head only (`--match-head-commit` in `src/scripts/remote-tracker-github-core.mjs`); the target base is bound by the qualified route plus the head-contains-tip check, never by a second merge API.
-- Each plan's approval is verified against its own plan pull request, found by a new `pr-list` mode that matches the plan marker in any state; a missing or ambiguous plan PR is `blocked`. Receipt-only verification is not used, so any machine can run the gate.
-- The merge gate stays the only consumer of `pr-merge-completion`; the new condition is evaluated in its Phase 4 batch at the same verified head as conditions 1 to 12.
-- Reuse 8a's `compareSpecSets` with the combined approved deltas and package 7's `capability-specs canonical` at the pinned target and candidate OIDs. The comparison already checks `Base:` and unused IDs. The `precheck` command fetches the plan's base branch independently, and the `verify` command takes one plan from a checkout. The merge check composes their shared logic with commit-bound plan inputs.
-- The candidate commit is the verified head on the forge route (it contains the target tip, so merge and squash give its tree), and `targetOid` (fast-forward) or `mergeOid` (merge commit) in local delivery. `git merge-tree --write-tree` is not used: its tree is no commit `canonical` can read, and the real candidate already exists.
-- The target tip is the `origin/<baseRef>` that the Phase 4 batch's ancestry fetch produced after `pr-status-read`. The same commit serves the head-contains-tip check, the precheck and the report; a later forge-side move is left to the strict policy.
-- `merge-check` runs rooted in `RUNTIME_STATE_ROOT`. It reads plans and specs from Git objects and delegates forge evidence reads to `plan-approval verify` with `runtimeRoot`. In hidden mode, where `verify` refuses `commit`, the condition holds without a helper call and the report says so (8c).
-- The contract extends 8a's `src/shared/requirement-deltas.md`; merge-gate and deliver carry only lazy pointers.
+- Phase 4 uses the same verified PR head as conditions 1 to 12 and fixes the target tip from its ancestry fetch. The evidence binds that pair. The current forge merge sends an expected head, and up-to-date protection cannot compare the target to an exact OID. Even a target advance that stays in the head's ancestry invalidates evidence for the old pair.
+- Reuse `deltaPreconditions` from 8a with `allowRealized: false`, then `compareSpecSets` at the pinned target and candidate. Read both spec sets once via `capability-specs canonical` with `oid`. Reuse commit-bound readers and use the same Git object-resolution boundary for ancestry, plan diff and blobs, the approval evidence commits and spec trees. Disable replacements and reject grafts or equivalent state that could change the ancestry proof.
+- The candidate is the verified forge head when it contains the target and the merge method preserves its tree. Local delivery uses the exact fast-forward or merge commit that will land. Use the actual local merge target, including `delivery.returnBranch`, as the source of the expected old OID.
+- `merge-check` runs from `RUNTIME_STATE_ROOT`. It reads plan and spec contents from Git objects. Forge approval uses the existing module-only `forgeOnly` verification and never relies on a local receipt. Local delivery may verify a matching receipt without a forge read and may also use verified forge evidence when available. Both routes require the digest of the candidate's archived plan.
+- Extend `src/shared/requirement-deltas.md` and load its merge-time procedure through lazy pointers. In hidden mode the condition reports that checking is deferred to 8c and does not call the helper.
 
 ## Affected files
 
-| File                                                                                        | Description                                                                                                                  |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `src/shared/merge-gate-delegated-run.md`, `src/tools/merge-gate.md`                         | New Phase 4 condition, hand-back on an unqualified route, report lines.                                                      |
-| `src/scripts/requirement-deltas.mjs`, `src/scripts/requirement-deltas-core.mjs`             | `merge-check` CLI and core: commit-bound plans, approval per plan, exact spec comparison.                                    |
-| `src/scripts/remote-tracker-github-core.mjs`, `src/scripts/remote-tracker-forgejo-core.mjs` | Route qualification read: strict up-to-date policy (ruleset and classic protection), `block_on_outdated_branch`.             |
-| `src/scripts/remote-tracker-core.mjs`, `src/shared/remote-tracker-operations.md`            | `pr-required-policy-read` dispatch and new strictness field; Forgejo no longer `unavailable`; `pr-list` mode by plan marker. |
-| `src/shared/deliver-local-merge.md`, `src/scripts/delivery-selection-core.mjs`              | Delta check before each `--apply` against its expected old tip and at the base-moved merge commit.                           |
-| `src/tools/iterate.md`, `src/tools/deliver.md`                                              | Recheck before push or handoff (lazy pointer).                                                                               |
-| `src/agents/merge-conflict-resolver.md`                                                     | Spec conflicts are reported for stale-delta repair, never resolved.                                                          |
-| `src/shared/requirement-deltas.md`                                                          | Merge-time contract section.                                                                                                 |
-| `contextBudget` lines of the touched `src/tools/*.md`                                       | Updated from the `node build.mjs` report.                                                                                    |
-| `docs/adr/`                                                                                 | ADR "Merging requirement deltas in the delivery branch" (concept ADR candidate).                                             |
-| `test/requirement-deltas-core.test.mjs`, remote-tracker and delivery-selection tests        | Merge check, route qualification, CAS-bound check, evidence bound to one (head, target tip) pair.                            |
+| File                                                                                                                 | Description                                                                    |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `src/shared/merge-gate-delegated-run.md`, `src/tools/merge-gate.md`                                                  | Phase 4 condition, bounded base repair and Phase 5 route check.                |
+| `src/scripts/requirement-deltas.mjs`, `src/scripts/requirement-deltas-core.mjs`                                      | `merge-check` CLI and core, approval per plan and strict spec comparison.      |
+| `src/scripts/pr-delivery-git-core.mjs`, `src/scripts/plan-approval-core.mjs`, `src/scripts/system-state-core.mjs`    | Reuse or extend pinned Git reads under consistent object resolution.           |
+| `src/scripts/remote-tracker-core.mjs`, `src/shared/remote-tracker-operations.md`                                     | Bounded all-state lookup by plan marker and route qualification.               |
+| `src/shared/deliver-local-merge.md`, `src/scripts/delivery-selection-core.mjs`, `src/shared/worktree-integration.md` | Check and compare-and-swap both local merge routes.                            |
+| `src/tools/iterate.md`, `src/tools/deliver.md`                                                                       | Recheck before push or handoff.                                                |
+| `src/agents/merge-conflict-resolver.md`, `src/shared/requirement-deltas.md`                                          | Route spec conflicts to stale-delta repair and define the merge-time contract. |
+| Touched tool `contextBudget` lines                                                                                   | Update from the `node build.mjs` report.                                       |
+| `docs/adr/`                                                                                                          | ADR "Merging requirement deltas in the delivery branch".                       |
+| `test/requirement-deltas-core.test.mjs`, remote-tracker and delivery-selection tests                                 | Pinned comparison, approval matching, route enforcement and local CAS.         |
 
 ## Implementation details
 
 ### Approach
 
-1. **Merge check.** `requirement-deltas merge-check` takes the head, the target tip and the candidate commit. It enumerates every plan the head changes against the merge base, active or archived, reusing `plan-closeout-check`'s merge-base diff, and skips plans whose archival commit the target tip contains if their archived contents match. A plan with a requirement-deltas section that is not archived fails. For each remaining archived plan, read the plan blob at the candidate commit, look up its own plan pull request using the original top-level plan path and run `plan-approval verify` with `commit` at the candidate and the archived path. Collect the approved deltas, reject overlapping IDs and compare the canonical spec sets at the pinned target tip and candidate once. Require `exact: true`, including for archived plans whose delta application was blocked. Return the affected IDs and repair for uncovered, diverged or unrealized changes.
-2. **Phase 4 condition.** The merge gate runs the check at its verified head and the batch's target tip. The condition applies only to affected pull requests. Any failure is an unmet condition with its code and repair path and has no `Merge anyway`. The pull request body is not read.
-3. **Route qualification.** Add the strict up-to-date policy of active rulesets and classic branch protection as a new output field of `pr-required-policy-read`, keeping its current fields; read Forgejo's protection rules and require exactly one rule matching the base with `block_on_outdated_branch: true`. Qualified: the forge enforces it and the merge method is not `rebase` (GitHub's rebase replays only non-merge commits, so the merged tree can differ from the checked head). Only affected pull requests require a qualified route. A head that does not contain the target tip takes the existing `BEHIND`/Phase-2 base-merge path, on Forgejo too. An unqualified, ambiguous or unreadable policy hands back with the validated state and `unqualified-merge-route`.
-4. **Local delivery.** `deliver-local-merge` runs the merge check before each `local-merge --apply` against that call's `expectedOid` and candidate. The base-moved merge-commit path reruns it with the new first parent at `mergeOid`. A `BASE_CAS_LOST` on that path stops unchanged, as today.
-5. **Rechecks.** iterate reruns the check at each round end before push and hand-back; deliver reruns it before the PR handoff (forge route) and before each `--apply` (local route). The check is read-only and needs no stored state. The merge gate already rereads head and base in each round.
-6. **Conflicts.** The merge-conflict resolver lists a conflicted spec file as unresolvable and names stale-delta repair (rebase the delta, renew approval).
+1. **Merge check.** Diff the pinned target and candidate trees directly using the low-level Git listing, with plan-only changes, renames and deletions included. Inspect both active and archived plan blobs on both sides, paired by plan ID. Refuse deleted delta plans, a dropped delta section, an active/archive collision or a changed delta plan lacking its archive. Skip an unchanged archive only when the target contains its archival commit. Verify the remaining archived plan digests, gather the approved deltas and reject duplicate IDs. Run strict preconditions at the target, require `exact: true` for the candidate, and reject introduced structural diagnostics and incomplete spec reads. Compare retirement records too. Only an approved `remove` may add its retirement record in the requirement's original file, and existing retirement records must remain in place. Report inherited diagnostics and give each blocking result its code, affected IDs where available, and repair path.
+2. **Approval lookup.** For a forge merge, enumerate plan-marker PRs in all states under a read bound. Require the exact original path and the same repository. Use `plan-approval verify` at the candidate commit with the archived path and the `forgeOnly` module option. A PR is eligible only when its attributable evidence proves the exact candidate digest from a commit of that PR. Ignore an older PR proven to cover another revision. Return `blocked` when there is no eligible PR, several eligible PRs, or a read fails before uniqueness can be established. Preserve Forgejo's existing approver-login restriction. For a local merge, accept verification of that exact digest by a local receipt or independently verified forge evidence. Keep Git reads bound to the candidate even when the working tree carries another version of the plan.
+3. **Forge gate.** Phase 4 records the evidence for the head and target pair. Phase 5 may consume affected evidence only with a merge route that guarantees an atomic match for both OIDs and preserves the candidate tree. Branch policies and a fresh pre-merge read provide diagnostics and do not supply that guarantee. Existing adapters therefore hand back affected PRs with `unqualified-merge-route`. A future Forgejo route also needs evidence that its server honors the head guard. A confirmed ancestry failure returns to Phase 2 under the existing round limit even with green checks. After a Phase-5 error, a fresh read must confirm that the PR remains unmerged and the head is behind before starting repair. No `Merge anyway` override applies.
+4. **Local delivery.** Run the same check before each `local-merge --apply` against that call's `expectedOid` and candidate. The base-moved merge commit uses its new first parent as the expected OID. Direct worktree completion also prepares a fast-forward or merge candidate from the resolved target, validates it and applies it with an expected-old-tip compare-and-swap on the actual branch. Reuse existing checkout, index alignment, ref safety and conflict handling where applicable. Keep the delivery branch and report the repair when a check or compare-and-swap fails.
+5. **Rechecks.** `iterate` reruns the check at each round end before push and handback. `deliver` reruns it before the PR handoff and each local apply. Rechecking uses no stored merge evidence across rounds. The PR body's `Requirement deltas:` status lines remain informational.
+6. **Conflicts.** Treat a conflicted spec file as unresolvable and route it to stale-delta repair: rebase the delta and renew approval.
 7. **ADR.** Write "Merging requirement deltas in the delivery branch" with the route and recheck decisions.
 
 ### Edge cases
 
-- Two pull requests change different scenarios of one requirement and Git merges both cleanly: the second fails the merge check because 8a's comparison finds that its `Base:` no longer matches the pinned target.
-- Independent requirements in two pull requests both stay mergeable.
-- The target moves after validation while the head stays unchanged: old evidence never completes a merge; the strict policy refuses and the gate rechecks at the new tip.
-- A changed plan with deltas fails if it stays unarchived. An archived plan whose approved delta is still unrealized also fails, even when the candidate changes no spec hashes.
-- A pull request carries deltas from several plans: each unproven plan's approval is checked against its own plan PR; overlapping IDs among unproven plans fail as contradictory.
-- An integration or sync pull request carries plans already checked at an earlier merge: unchanged archived plans whose archival commit the target contains are skipped, so chained same-ID deltas across branches stay mergeable.
-- A pull request without spec or delta changes is unaffected: no route qualification, today's head guard.
-- `delivery.mergeMethod: rebase` on an affected pull request: unqualified, hand back.
-- A forge whose rules cannot be read, or a Forgejo base matched by several rules: unqualified, hand back.
-- Hidden mode: the condition holds without a helper call and the report says so.
+- A clean Git merge of changes to different scenarios of the same requirement can still fail because its `Base:` hash is stale. Independent requirement IDs can pass after rechecking against the new target.
+- A previously unproven delta fails strict preconditions when the target already contains an identical `add`, `modify`, `rename` or `remove` result but its original preconditions no longer hold.
+- A target advance to a commit already in the head's history leaves the head up to date. A route without an atomic target check hands back before the merge call. A qualified route rejects the old OID pair.
+- An archived plan can carry an unrealized delta when apply failed. It fails the check even if the candidate changes no spec hashes.
+- Independent approvals are checked per plan. Unchanged archives whose archival commit is in the target are skipped, so a sync can carry previously proven deltas without reapplying them. Overlapping IDs among unproven plans fail.
+- A closed plan PR for an earlier revision can coexist with a republished PR. Only uniquely attributable evidence for the candidate digest qualifies.
+- Rebase stays unqualified for affected forge PRs. Hidden mode reports that 8c owns replay.
 
 ### Dependencies and handoff
 
 - Prerequisite packages: [8a](archive/2026-12-08-enforce-approved-requirement-deltas-through-merge.md), [1](archive/2026-12-08-record-attributable-plan-intent-approval.md), [7](archive/2026-12-08-define-stable-capability-specs-and-structural-validation.md).
-- Start from `origin/effective-flow/2.0-integration` at or after 8a (PR #1039, `e03dfb68`). Keep the Phase 4 batch and condition 12, `BASE_CAS_LOST` in `delivery-selection-core.mjs`, and `pr-required-policy-read` as integration points.
+- Start from `origin/effective-flow/2.0-integration` at or after 8a (PR #1039, `e03dfb68`). Keep the Phase 4 batch and condition 12 and reuse the expected-old-tip mechanics from `delivery-selection-core.mjs`. Preserve the existing `pr-required-policy-read` behavior for consumers that need branch-policy diagnostics.
 - 8c's merge-gate replay runs after this plan's condition passed and the merge completed.
 
 ## Acceptance criteria
 
-- [ ] Temporary Git history: a clean Git merge of changes to different scenarios of the same requirement makes the second pull request fail `merge-check`; changes to independent requirements both pass (`test/requirement-deltas-core.test.mjs`).
-- [ ] A spec hash change without a covering approved delta, an archived plan whose approval does not verify at the head, an unarchived changed plan with deltas, and a plan without a findable plan PR each fail the merge check with their own code; a plan approved on its own plan PR passes from any machine, and a plan already contained in the target is skipped.
-- [ ] An archived, approved plan with an unrealized delta fails even if the spec hashes are unchanged. The comparison uses the supplied target tip even when the plan's named base ref has moved. The working tree may hold a different plan blob from the candidate.
-- [ ] A target move after validation with an unchanged head cannot complete the merge with the old evidence: a unit test shows Phase-4 evidence bound to one (head, target tip) pair is not reused after the tip changes, and the end-to-end run shows the forge refusing.
-- [ ] Route qualification reports qualified for a GitHub ruleset or classic protection with required checks and strict up-to-date policy and for exactly one matching Forgejo rule with `block_on_outdated_branch`, and unqualified otherwise, including the rebase merge method; an unaffected pull request needs no qualified route; a head behind the tip takes the Phase-2 base-merge path; an unqualified route hands back without merging (remote-tracker tests plus the end-to-end run).
-- [ ] Local delivery runs the check before each `--apply` against its expected old tip and reruns it at the base-moved merge commit; a lost compare-and-swap on that path stops unchanged.
+- [ ] A clean Git merge with stale `Base:` fails. Independent IDs pass. A previously unproven delta fails if its target preconditions no longer hold, including an identical existing `add`.
+- [ ] An archived, approved plan with an unrealized delta, a spec change without a covering approved delta, a deleted delta plan, a dropped delta section and an active/archive collision each fail. An unchanged archive already proven in the target is skipped.
+- [ ] A replacement ref cannot change ancestry, plan approval or specs. The comparison uses the supplied target tip even if the plan's named base ref moves, and the approval uses the candidate blob even if the working tree has a different plan version.
+- [ ] An unauthorized retirement-only edit, an introduced structural diagnostic and a spec read truncated at its bound each fail.
+- [ ] A closed old plan PR and a republished PR select the unique same-repository proof for the current digest. Ambiguous, unreadable, wrong-repository or missing proof blocks. A receipt-only approval fails on the forge route and passes locally for the exact archived digest.
+- [ ] A target advance to a commit already in the checked head's history cannot merge on old evidence. Current GitHub and Forgejo routes hand back without issuing the affected merge, including under strict branch protection. Test a qualified executor double that rejects either a new head or a new target OID. No real forge route can be enabled without corresponding server evidence, including Forgejo head-change refusal.
+- [ ] A clean Forgejo PR with green checks and a confirmed behind head enters round-bounded base repair. After a Phase-5 error, a merged or unreadable PR cannot enter that repair.
+- [ ] Both local merge routes check the exact candidate against their expected old tip, including base-moved retries and the direct `delivery.returnBranch` case. A lost compare-and-swap leaves the target unchanged and keeps the delivery branch.
 - [ ] The merge-conflict resolver never resolves a conflicted spec file.
 
 ## Validation plan
 
-- Unit tests with temporary Git history: concurrent same-ID and different-ID changes, moving base, clean merges, unarchived plan with deltas, base-moved merge commit and lost compare-and-swap.
+- Use temporary Git histories and forge doubles for the commit-pair, object, approval and CAS cases above, including the target advance that leaves the head up to date.
 - Run the applicable source checks through the repository's T3 project runtime in CI order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. Verify the behavioral eval suites whose loaded sources change (`merge-gate`, `iterate`).
-- Before the PR merges, run the merge gate end to end with a build of the PR head against a forge test repository with a qualifying ruleset and one without, following `docs/developer-guide/t3-acceptance-runs.md`. In the qualifying repository, validate, push to the target, then run Phase 5: the forge refuses, nothing merges, and the gate re-evaluates. Record the result on the PR.
+- Before the PR merges, run the merge gate end to end using the PR head against a test repository with strict up-to-date protection. Show that the affected PR is handed back under the existing forge route with its target unchanged. Exercise the unaffected path as a control. Follow `docs/developer-guide/t3-acceptance-runs.md` and record results on the PR. A later real route qualification requires a server-side acceptance run covering both moved-head and moved-target refusal.
 
 ## Assumptions and open points
 
@@ -131,6 +124,37 @@ Ship code and its approved normative changes together and reject stale edits eve
 **Result:** Approved
 
 ### Summary
+
+Deep review of the pushed 8b plan (`0764acb5`) against merged 8a (`e03dfb68`). Four corrections were incorporated directly. Six design decisions were resolved and incorporated. No implementation-blocking points remain.
+
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
+| Architecture    | 1        | 3         | 0    |
+| Security        | 1        | 2         | 0    |
+| Data protection | 0        | 0         | 0    |
+| Error cases     | 0        | 2         | 0    |
+| Testability     | 0        | 0         | 0    |
+| Scope           | 0        | 1         | 0    |
+| Maintainability | 0        | 0         | 0    |
+
+### Findings
+
+- **Architecture · Critical.** Up-to-date protection leaves a race when the target advances within the head's history. Require an atomic check of the exact target OID and hand back affected PRs where it is unavailable.
+- **Security · Critical.** Forgejo branch protection does not prove that the server honors the head guard. Require proof of both server-side checks for any Forgejo qualification.
+- **Scope · Important.** Direct worktree completion could bypass the local delivery check. Apply the same candidate and expected-target check to both local merge paths.
+- **Security · Important.** Default approval verification can select a local receipt even with a PR supplied. Require forge-only evidence on the forge route and allow an exact receipt on the local route.
+- **Error cases · Important.** A plan may be republished while an older PR has the same marker. Select the unique same-repository PR that proves the candidate revision's digest.
+- **Architecture · Important.** A candidate-only read and closeout filtering lose deleted plans, dropped delta sections and plan-only changes. Read both pinned trees and handle those cases and active/archive collisions.
+- **Security · Important.** Different replacement-object handling can make readers disagree about a pinned commit. Apply consistent object resolution throughout.
+- **Architecture · Important.** The 8a comparator can accept already-realized deltas at the target. For every unproven plan, apply strict preconditions before comparison.
+- **Architecture · Important.** Exact live-requirement comparison omits retirement-only edits, incomplete reads and separate structural diagnostics. Add explicit checks and regression cases.
+- **Error cases · Important.** Forgejo lacks a behind state for clean green PRs. A confirmed ancestry failure now enters round-bounded repair, and an uncertain merge first requires a fresh unmerged status.
+
+### Review history (2026-12-14, plan-review)
+
+Result at that time: Approved
+
+#### Summary
 
 Deep review (plan-review, 2026-12-14) against the code on `origin/effective-flow/2.0-integration` and the uncommitted 8a revision. Eleven findings incorporated directly; five decided with the user.
 
@@ -146,7 +170,7 @@ Follow-up against merged 8a (PR #1039): its comparison checks base preconditions
 | Scope           |        0 |         2 |    1 |
 | Maintainability |        0 |         0 |    2 |
 
-### Findings
+#### Findings
 
 - **Security · Important.** `plan-approval verify` named no approval source; forge evidence counts only on the plan's own marker pull request, so a multi-plan or non-plan delivery PR could never pass. Decided: verify each plan against its own plan PR, looked up in any state (Architecture decisions, Approach 1).
 - **Architecture · Important.** The `merge-tree --write-tree` recomputation yields a tree that `capability-specs canonical` cannot read, and is redundant once the head contains the tip. Incorporated: spec set read at the actual candidate commit (Architecture decisions, Approach 1).
