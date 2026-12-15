@@ -230,7 +230,8 @@ and counted in its eligible entry's `unreadableCommentCount`; the report sums th
 The mapped `needsPlanning` role skips as `lifecycle-label`; its questions wait for
 `{{SKILL:plan-issue}}`. The helper resolves the role mapping and stops with
 `CONFIGURATION_INVALID` when `tracker.labels` is unusable. A goal epic with a parsed managed
-section and a trusted triage security notice also skip as `lifecycle-label`.
+section and a trusted triage security notice also skip as `lifecycle-label`. A runner-owned rejection
+or obsolete reason uses that same skip.
 An issue with a current backlog-audit split marker or an active or malformed split record in the
 own decomposition comment or a trusted legacy planning comment skips as `plan-issue-comment`.
 A valid runner status can confirm a linked delivery only with a matching open repository PR.

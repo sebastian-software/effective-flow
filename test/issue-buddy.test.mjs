@@ -526,23 +526,40 @@ test('a declined own record beside a legacy planning comment makes no split pare
     assert.deepEqual(c.skipped, []);
   }
 });
-test('a declined, foreign, malformed, edited or misbound decomposition is not split authority', async (t) => {
-  for (const [comment, foreignRecords] of [
-    [marked(1, 'decomposition', splitSection('declined')), undefined],
-    [marked(1, 'decomposition', 'No records'), undefined],
-    [marked(1, 'decomposition', splitSection('approved', 2)), undefined],
-    [
-      marked(1, 'decomposition', splitSection('approved').replace('Requirement', 'Edited')),
-      undefined,
-    ],
-    [
-      marked(1, 'decomposition', splitSection('approved'), 'owner'),
-      [{ kind: 'decomposition', id: 1, author: 'owner' }],
-    ],
+test('a malformed, edited or misbound admitted split record keeps the parent excluded', async (t) => {
+  for (const comment of [
+    marked(1, 'decomposition', 'No records'),
+    marked(1, 'decomposition', splitSection('approved', 2)),
+    marked(1, 'decomposition', splitSection('approved').replace('Requirement', 'Edited')),
+    marked(1, 'plan-issues', 'No records', 'owner'),
+  ]) {
+    await skip(t, 'plan-issue-comment', { comments: { 1: [comment] } });
+  }
+});
+
+test('a declined own record or a foreign marker permits planning', async (t) => {
+  for (const comment of [
+    marked(1, 'decomposition', splitSection('declined')),
+    marked(1, 'decomposition', splitSection('approved'), 'owner'),
   ]) {
     const c = await collected(await fixture(t, { comments: { 1: [comment] } }));
     assert.deepEqual(c.skipped, []);
-    assert.deepEqual(c.eligible[0].foreignRecords, foreignRecords);
+  }
+});
+
+test('a reopened issue with a runner-owned rejection or obsolete reason stays out of unattended planning', async (t) => {
+  for (const comment of [
+    marked(1, 'backlog-audit-obsolete', 'Obsolete rationale', 'runner'),
+    {
+      id: 1,
+      body: `<!-- effective-flow-triage fp=${'b'.repeat(64)} v=reject -->\nRejected.`,
+      user: { login: 'runner' },
+    },
+  ]) {
+    await skip(t, 'lifecycle-label', { comments: { 1: [comment] } });
+    const foreign = { ...comment, user: { login: 'owner' } };
+    const c = await collected(await fixture(t, { comments: { 1: [foreign] } }));
+    assert.deepEqual(c.skipped, []);
   }
 });
 

@@ -1360,7 +1360,7 @@ test('no tracker write happens without a confirmation', async (t) => {
   assert.equal(fake.mutations().length, 0);
 });
 
-test('successive open verdicts update one reason and preserve existing shared readiness labels', async (t) => {
+test('successive open verdicts update one reason and retire the owned needs-planning label', async (t) => {
   const root = repository(t);
   const fake = forge({ issues: [issue(1)] });
   const first = await triageRun(root, fake, {
@@ -1379,7 +1379,7 @@ test('successive open verdicts update one reason and preserve existing shared re
   assert.equal(second.applied.issues[0].outcome, 'applied');
   assert.equal(managedComments(fake, 1).length, 1);
   assert.match(managedComments(fake, 1)[0].body, /Accepted; the next step is a plan\./);
-  assert.deepEqual(triageLabels(fake, 1), [NEEDS_PLANNING, READY]);
+  assert.deepEqual(triageLabels(fake, 1), [READY]);
   assert.equal(
     fake.mutations().filter(({ operation }) => operation === 'issue-comment-update').length,
     1,
@@ -1516,6 +1516,37 @@ test('a configured ready label leaves existing shared and legacy labels in place
   const writes = fake.mutations().map(({ operation }) => operation);
   assert.deepEqual(writes, ['label-create', 'issue-label-add']);
   assert.deepEqual(fake.state.issues.get(1).labels, [LABELS.reject, 'Clarify', 'Can plan']);
+});
+
+test('accepting an issue removes only triage-owned needs-planning labels', async (t) => {
+  const readinessLabels = { ready: 'Can plan', needsPlanning: 'Clarify' };
+  for (const preexisting of [false, true]) {
+    const root = repository(t);
+    const fake = forge({ issues: [issue(1, { labels: preexisting ? ['Clarify'] : [] })] });
+    const selection = { references: ['#1'] };
+    const first = await triageRun(root, fake, {
+      selection,
+      readinessLabels,
+      assess: needsWork,
+      drafts: () => [{ item: '#1', body: 'Which forge version shows the lost entry?' }],
+    });
+    assert.equal(first.applied.issues[0].outcome, 'applied');
+    const second = await triageRun(root, fake, {
+      selection,
+      readinessLabels,
+      assess: assessment,
+      now: LATER,
+    });
+    assert.equal(second.applied.issues[0].outcome, 'applied');
+    assert.deepEqual(
+      fake.state.issues.get(1).labels,
+      preexisting ? ['Clarify', 'Can plan'] : ['Can plan'],
+    );
+    assert.equal(
+      fake.mutations().filter(({ operation }) => operation === 'issue-label-remove').length,
+      preexisting ? 0 : 1,
+    );
+  }
 });
 
 async function prepareRejection(root, fake) {

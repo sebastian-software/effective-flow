@@ -30,7 +30,7 @@ import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { OBSOLETE_MARKER, parseManagedSection } from './backlog-audit-core.mjs';
 import { carriesLabel, resolveConfiguration, roleLabelNames } from './config-resolve-core.mjs';
-import { partitionRunnerRecords, runnerRecordKind } from './issue-intake-core.mjs';
+import { partitionRunnerRecords, runnerAuthored, runnerRecordKind } from './issue-intake-core.mjs';
 import { readStatusComment } from './issue-state-sync-core.mjs';
 import {
   bodyHash,
@@ -1530,16 +1530,17 @@ function splitParent(record, repository, issue) {
   if (record === null) return false;
   try {
     const parsed = parseDecompositionRecords(record.body);
+    if (!parsed.found) return true;
     return (
-      parsed.active &&
-      parsed.context.target === 'forge' &&
-      parsed.context.host === repository.host &&
-      parsed.context.repository === repository.slug.toLowerCase() &&
-      parsed.context.parent === `#${issue}`
+      parsed.active ||
+      parsed.context.target !== 'forge' ||
+      parsed.context.host !== repository.host ||
+      parsed.context.repository !== repository.slug.toLowerCase() ||
+      parsed.context.parent !== `#${issue}`
     );
   } catch (error) {
     if (!(error instanceof RemoteTrackerError)) throw error;
-    return false;
+    return true;
   }
 }
 
@@ -1801,7 +1802,7 @@ async function currentReads(context, input, repository) {
       continue;
     }
     const comments = [];
-    let securityNotice = false;
+    let disposition = false;
     let backlogSplit = false;
     let legacyDecomposition = null;
     // Comments whose author's permission the forge refused to state are dropped like every
@@ -1812,7 +1813,12 @@ async function currentReads(context, input, repository) {
     );
     // Runner-written status and decomposition comments, and every foreign comment carrying a record
     // marker, never enter trusted text or the fingerprint (`shared/runner-comment-records.md`).
-    const viewerLogin = thread.some((comment) => runnerRecordKind(comment.body) !== null)
+    const viewerLogin = thread.some(
+      (comment) =>
+        runnerRecordKind(comment.body) !== null ||
+        managedMarker(comment.body)?.verdict === 'reject' ||
+        comment.body?.split(/\r\n?|\n/, 1)[0].trim() === OBSOLETE_MARKER,
+    )
       ? await runnerLogin()
       : null;
     const { records, planning, foreign } = partitionRunnerRecords(thread, viewerLogin);
@@ -1821,6 +1827,13 @@ async function currentReads(context, input, repository) {
         ? null
         : readStatusComment(thread, viewerLogin, { issue: issue.number }).record;
     for (const comment of planning) {
+      const firstLine = comment.body?.split(/\r\n?|\n/, 1)[0].trim();
+      const triage = managedMarker(comment.body);
+      if (
+        runnerAuthored(comment.author, viewerLogin) &&
+        (triage?.verdict === 'reject' || firstLine === OBSOLETE_MARKER)
+      )
+        disposition = true;
       const commentTrust = await trust(comment.author);
       if (commentTrust === 'unreadable') unreadableCommentCount += 1;
       if (commentTrust !== 'writer') continue;
@@ -1829,12 +1842,10 @@ async function currentReads(context, input, repository) {
         author: requiredLogin(comment.author.login),
         body: text(comment.body),
       };
-      const triage = managedMarker(entry.body);
       if (triage !== null) {
-        if (triage.kind === 'security') securityNotice = true;
+        if (triage.kind === 'security') disposition = true;
         continue;
       }
-      const firstLine = entry.body.split(/\r\n?|\n/, 1)[0].trim();
       if (firstLine === OBSOLETE_MARKER) continue;
       if (firstLine.startsWith(BACKLOG_AUDIT_SPLIT_MARKER)) {
         if (firstLine.match(BACKLOG_AUDIT_SPLIT_LINE)?.[1] === bodyHash(issue.body))
@@ -1885,7 +1896,7 @@ async function currentReads(context, input, repository) {
     const matching = pulls.filter((pr) =>
       coversIssue(pr, { issue: issue.number, repository, headRef, branch, status }),
     );
-    if (securityNotice) candidate.skip = 'lifecycle-label';
+    if (disposition) candidate.skip = 'lifecycle-label';
     else if (
       // The own split record wins; a legacy planning comment counts only where there is none.
       splitParent(records.decomposition ?? legacyDecomposition, repository, issue.number) ||

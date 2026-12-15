@@ -61,7 +61,7 @@ export const WRITE_ACTIONS = Object.freeze([
   'issue-close-not-planned',
 ]);
 // The closed write-set vocabulary the gate shows; each entry maps onto the actions above.
-// `issue-label-remove` appears only in a security write set, to clear an earlier verdict label.
+// A standalone label removal is only offered for security. A ready addition can also reconcile an owned label.
 export const ENTRY_ACTIONS = Object.freeze([
   'issue-comment-upsert',
   'issue-label-add',
@@ -2898,6 +2898,37 @@ async function rejectionReceipt(deps, runtimeStateRoot, decision, reasonHash) {
   return { previous: null };
 }
 
+// Only an observed addition by this runner creates a claim. Use a separate receipt so a verdict
+// comment update or a cleaned snapshot cannot transfer or erase that ownership.
+async function planningLabelReceipt(deps, root, repository, number, login, name) {
+  const context = runtimeContext(deps);
+  await resolveRuntimeRoot(context, root);
+  const directory = await ensureChain(context, [...TRIAGE_SEGMENTS, 'readiness-labels']);
+  const key = contentHash([
+    repository.provider,
+    repository.host,
+    repository.slug,
+    number,
+    login,
+    name.toLowerCase(),
+  ]);
+  const file = path.join(directory, `${key}.json`);
+  const content = `${JSON.stringify({ version: 1, claim: key })}\n`;
+  const existing = lstatOrNull(file);
+  if (
+    existing &&
+    (!existing.isFile() ||
+      existing.size > 256 ||
+      readRegularFile(file, existing, 'readiness label receipt') !== content)
+  )
+    fail('UNSAFE_RUNTIME_STATE', 'the readiness label receipt is invalid');
+  return {
+    owned: existing !== null,
+    claim: () => createNoClobber(context, file, content, { tempPrefix: '.triage-readiness-' }),
+    release: () => guardedUnlink(context, file),
+  };
+}
+
 async function requireRejectionBinding(set, inventory, closes, deps) {
   const roots = [inventory.runtimeStateRoot];
   const persistedSet = await readReference('writeSet', set.inputFile, deps, roots);
@@ -3330,8 +3361,42 @@ async function writeSetApply(input, deps) {
             }
           } else if (entry.action === 'issue-label-add') {
             const add = entry.payload.label;
-            if (!carriesLabel(current.issue.labels, [add]))
+            const planning = readiness.needsPlanning;
+            const accepting = add === readiness.ready;
+            const receipt = await planningLabelReceipt(
+              deps,
+              inventory.runtimeStateRoot,
+              session.repository,
+              number,
+              runnerLogin,
+              planning,
+            );
+            const fresh = !accepting || receipt.owned ? (await readBack()).issue : current.issue;
+            if (fresh.state !== 'open')
+              fail('STALE_WRITE', 'the issue closed before the readiness update');
+            if (receipt.owned && !carriesLabel(fresh.labels, [planning])) await receipt.release();
+            if (!carriesLabel(fresh.labels, [add])) {
               await write('issue-label-add', { number, payload: { labels: [add] } });
+              if (!accepting && carriesLabel((await readBack()).issue.labels, [add])) {
+                const claim = await receipt.claim();
+                if (!claim.created)
+                  fail('UNSAFE_RUNTIME_STATE', 'the readiness label receipt appeared concurrently');
+              }
+            }
+            if (accepting && receipt.owned && carriesLabel(fresh.labels, [planning])) {
+              const observed = (await readBack()).issue;
+              // Consume before removal so an uncertain removal cannot replay over a later edit.
+              if (observed.state !== 'open' || !carriesLabel(observed.labels, [add]))
+                fail('STALE_WRITE', 'the readiness update could not be verified');
+              const owned = observed.labels.find((label) => carriesLabel([label], [planning]));
+              if (owned && !permission.capabilities['issue-label-remove'])
+                fail(
+                  'UNSUPPORTED_CAPABILITY',
+                  'the forge cannot remove the triage-owned readiness label',
+                );
+              await receipt.release();
+              if (owned) await write('issue-label-remove', { number, payload: { label: owned } });
+            }
           } else {
             for (const name of entry.payload.labels)
               if (current.issue.labels.includes(name))
