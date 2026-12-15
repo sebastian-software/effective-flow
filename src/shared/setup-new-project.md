@@ -32,7 +32,6 @@ options:
 A run that cannot ask treats `eligible` as `Existing product` and ends an `ambiguous` result before
 any write, naming the evidence.
 
-**Summary.** After `New project`, one line: the next steps are
-`{{SKILL:concept}}`, then `{{SKILL:foundation}} <concept-file>` once the concept is elaborated and
-approved. For an existing product, one line: `flow-upgrade` (not yet available) will move it to the
-new structure.
+**Summary.** After `New project`, one line: the next steps are `{{SKILL:concept}}`, then
+`{{SKILL:foundation}} <concept-file>` once the concept is elaborated and approved. For an existing
+product, one line: `flow-upgrade` (not yet available) will move it to the new structure.

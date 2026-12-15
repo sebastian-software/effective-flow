@@ -97,7 +97,8 @@ approve the current view there; a missing concept points to `/effective-flow con
 else stops with its reason.
 
 The ADR directory is the directory of the project-setup ADR and must be a dedicated one: if it is
-the repository root or contains the concept, plan or system directory, the tool writes no ADR.
+the repository root, contains the concept, plan or system directory, or lies inside the plan or
+system directory, the tool writes no ADR.
 
 **Output:** In `<system.dir>` (default `docs/system`) the system entry `index.md`, the glossary and
 the architecture overview; one concise ADR per ADR candidate of the concept in the project's ADR

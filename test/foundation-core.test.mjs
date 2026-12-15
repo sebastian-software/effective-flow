@@ -511,6 +511,24 @@ test('inspect: an ADR directory that contains another Flow directory is no write
   ]);
 });
 
+// Invariant: the ADR directory is a dedicated one in the other direction too; a setup ADR inside
+// the plan or system directory gives foundation no ADR write root.
+test('inspect: an ADR directory inside the plan or system directory is no write root', async (t) => {
+  for (const adrDir of ['docs/plan/adr', 'docs/system/adr']) {
+    const setupAdr = `${adrDir}/effective-flow-project-setup.md`;
+    const { root } = repository(t, {
+      files: {
+        'AGENTS.md': `**Effective Flow project setup:** ${setupAdr}\n`,
+        [setupAdr]: setupText(GREENFIELD_ROWS),
+        [CONCEPT]: conceptText(),
+      },
+    });
+    const data = await ok('inspect', { cwd: root, concept: CONCEPT });
+    assert.equal(data.setupAdr, setupAdr);
+    assert.equal(data.dirs.adr, null, adrDir);
+  }
+});
+
 test('inspect: each intended file is absent, identical, conflict or unsafe', async (t) => {
   const { base, root } = repository(t, {
     files: { [CONCEPT]: conceptText(), 'docs/adr/0001-stack.md': '# Old stack\n' },
@@ -842,6 +860,66 @@ test('write: a plan target must be the one first plan directly in the plan direc
     files: withPlans([{ path: PLAN, content: german }]),
   });
   assert.ok(written.written.includes(PLAN));
+});
+
+// Invariant: a system entry written beside a first plan carries a `## State` section that parses
+// and links that plan; only a retry whose first plan is already archived may write an entry
+// without one. A refused entry writes nothing.
+test('write: the system entry State must name the first plan', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const before = snapshot(root);
+  const ENTRY = 'docs/system/index.md';
+  const stateless = `${entryText().split('## State')[0].trimEnd()}\n`;
+  const withEntry = (content) =>
+    foundingFiles().map((file) => (file.path === ENTRY ? { ...file, content } : file));
+  const cases = [
+    [
+      entryText().replace('[First slice]', '[First ] slice]'),
+      'state-malformed',
+      'a title with `]` does not parse',
+    ],
+    [entryText('../plan/2026-12-01-other.md'), 'state-names-another-plan', 'another plan'],
+    [stateless, 'state-missing', 'no State beside a new first plan'],
+  ];
+  for (const [content, reason, label] of cases) {
+    const error = await refused(
+      'write',
+      { cwd: root, concept: CONCEPT, files: withEntry(content) },
+      'FOUNDATION_ENTRY_STATE_INVALID',
+    );
+    assert.equal(error.details.reason, reason, label);
+    assert.deepEqual(error.details.plans, [PLAN], label);
+    assert.deepEqual(snapshot(root), before, label);
+  }
+
+  // Retry with the first plan still active: a drafted entry without State is refused too.
+  write(root, PLAN, planText());
+  const retry = [{ path: ENTRY, content: stateless }];
+  const active = await refused(
+    'write',
+    { cwd: root, concept: CONCEPT, files: retry },
+    'FOUNDATION_ENTRY_STATE_INVALID',
+  );
+  assert.equal(active.details.reason, 'state-missing');
+  assert.equal(existsSync(join(root, ENTRY)), false);
+
+  // Retry after delivery: the archived first plan lets the entry go without State.
+  rmSync(join(root, PLAN));
+  write(
+    root,
+    'docs/plan/archive/2026-12-15-first-slice.md',
+    planText({ concept: `../../concept/${CONCEPT.split('/').pop()}` }),
+  );
+  const archived = await ok('write', { cwd: root, concept: CONCEPT, files: retry });
+  assert.deepEqual(archived.written, [ENTRY]);
+  rmSync(join(root, 'docs/plan'), { recursive: true });
+  rmSync(join(root, 'docs/system'), { recursive: true });
+
+  // The valid entry names the new first plan and is written with it.
+  const valid = await ok('write', { cwd: root, concept: CONCEPT, files: foundingFiles() });
+  assert.ok(valid.written.includes(ENTRY));
+  assert.ok(valid.written.includes(PLAN));
 });
 
 // Invariant: a first plan another run wrote after the inspection is found by the scan right before

@@ -156,11 +156,11 @@ options:
 
 A run that cannot ask stops here with the list and writes nothing. On `Write`, call `write` with
 `{cwd, concept, files: [{path, content}]}`. `FOUNDATION_CONFLICT`, `FOUNDATION_PLAN_EXISTS`,
-`FOUNDATION_PLAN_INVALID` or `FOUNDATION_NOT_ADMITTED` stop with the returned details; `WRITE_FAILED` reports `restored` and
-every `leftover` path.
+`FOUNDATION_PLAN_INVALID`, `FOUNDATION_ENTRY_STATE_INVALID` or `FOUNDATION_NOT_ADMITTED` stop with
+the returned details; `WRITE_FAILED` reports `restored` and every `leftover` path.
 
 ## Phase 5: Report
 
-Report `written` and `kept`, the first plan's path, and that the entry stays pre-implementation
-until the first plan's deltas are delivered (in hidden mode they stay pending). Then emit the
-next-step block per `next-steps`.
+Report `written` and `kept`, every `leftover` path the write returned, the first plan's path, and
+that the entry stays pre-implementation until the first plan's deltas are delivered (in hidden mode
+they stay pending). Then emit the next-step block per `next-steps`.

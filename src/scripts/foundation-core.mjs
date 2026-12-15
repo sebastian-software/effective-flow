@@ -15,18 +15,19 @@
 //   for the concept, so a retry finds its plan again instead of writing a second one.
 // - `write` (writes in the checkout, or below `RUNTIME_STATE_ROOT` in hidden mode): re-runs the
 //   inspection and writes every absent file exclusively, all or nothing. A conflicting or unsafe
-//   target, a missing admission, a plan target that is no valid first plan, or a second first plan
-//   refuses the whole call before any write; a failure part way removes every file and directory
-//   this call created.
+//   target, a missing admission, a plan target that is no valid first plan, a second first plan, or
+//   a system entry whose `## State` section does not name the first plan refuses the whole call
+//   before any write; a failure part way removes every file and directory this call created.
 //
 // Paths are relative to the layer root: the checkout root in standard mode, `RUNTIME_STATE_ROOT` in
 // hidden mode, where the configuration resolver forces `plan.dir`, `concept.dir` and `system.dir`
 // below `.effective-flow/`. Writes are confined to `plan.dir`, `system.dir` and the ADR directory
 // (the directory of the project-setup ADR; `.effective-flow/adr` in hidden mode, so a hidden
-// project keeps no tracked foundation file); an ADR directory that is the repository root or
-// contains the concept, plan or system directory is no write root. Every string taken from a repository file is returned
-// as quoted data. This module spawns nothing itself; every process goes through the injected
-// runner, which only the CLI entry creates (`process-runner.mjs`).
+// project keeps no tracked foundation file); an ADR directory that is the repository root,
+// contains the concept, plan or system directory, or lies inside the plan or system directory is
+// no write root. Every string taken from a repository file is returned as quoted data. This module
+// spawns nothing itself; every process goes through the injected runner, which only the CLI entry
+// creates (`process-runner.mjs`).
 
 import { createHash, randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
@@ -43,7 +44,7 @@ import { conceptFacts } from './concept-facts-core.mjs';
 import { executeOperation as planApprovalOperation } from './plan-approval-core.mjs';
 import { RuntimeStateError, gitBaseEnv, guardTargets } from './runtime-state-guard.mjs';
 import { classifySystemDir, resolveEntryLink } from './system-state-core.mjs';
-import { extractLinkTargets, splitLines } from './system-state-forms-core.mjs';
+import { entryStateSection, extractLinkTargets, splitLines } from './system-state-forms-core.mjs';
 
 export const FOUNDATION_OPERATIONS = Object.freeze(['classify', 'inspect', 'write']);
 export const FOUNDATION_ERROR_CODES = Object.freeze([
@@ -53,6 +54,7 @@ export const FOUNDATION_ERROR_CODES = Object.freeze([
   'FOUNDATION_CONFLICT',
   'FOUNDATION_PLAN_EXISTS',
   'FOUNDATION_PLAN_INVALID',
+  'FOUNDATION_ENTRY_STATE_INVALID',
   'WRITE_FAILED',
   'INTERNAL_ERROR',
 ]);
@@ -289,13 +291,14 @@ export async function resolveFoundationLayout(cwd, context) {
         system: configuredDir(config.values, 'system.dir', DEFAULT_DIRS.system),
         adr: path.posix.dirname(setupAdr) === '.' ? null : path.posix.dirname(setupAdr),
       };
-  // The ADR directory must be a dedicated one: a root that equals or contains another Flow directory
-  // would let an ADR write land in it.
+  // The ADR directory must be a dedicated one: a root that equals or contains another Flow
+  // directory would let an ADR write land in it, and one inside the plan or system directory would
+  // let an ADR write pass as a plan or system file.
+  const within = (inner, outer) => inner === outer || inner.startsWith(`${outer}/`);
   if (
     dirs.adr !== null &&
-    [dirs.plan, dirs.concept, dirs.system].some(
-      (dir) => dir !== null && (dir === dirs.adr || dir.startsWith(`${dirs.adr}/`)),
-    )
+    ([dirs.plan, dirs.concept, dirs.system].some((dir) => dir !== null && within(dir, dirs.adr)) ||
+      [dirs.plan, dirs.system].some((dir) => dir !== null && within(dirs.adr, dir)))
   ) {
     dirs.adr = null;
   }
@@ -700,6 +703,49 @@ function checkPlanTargets(layout, concept, files, contentOf, firstPlans) {
   }
 }
 
+// Whether an entry link resolved to `linked` names the plan at `planPath`: the plan's own path or
+// the same file name in the plan directory or its `archive/` (as `requirement-deltas` reads it).
+function linkNamesPlan(layout, linked, planPath) {
+  if (linked === null) return false;
+  if (linked === planPath) return true;
+  const homes = new Set([layout.dirs.plan, `${layout.dirs.plan}/archive`]);
+  return (
+    homes.has(path.posix.dirname(linked)) &&
+    homes.has(path.posix.dirname(planPath)) &&
+    path.posix.basename(linked) === path.posix.basename(planPath)
+  );
+}
+
+// The entry rule over the files a write names: a `<system.dir>/index.md` target written beside a
+// first plan (a plan target, else the first plan already found) carries a `## State` section whose
+// one valid line links that plan. Without a `## State` section the entry passes only when no first
+// plan is involved or the first plan is already under `archive/` (a retry after delivery).
+function checkEntryState(layout, files, contentOf, firstPlans) {
+  if (layout.dirs.system === null || layout.dirs.plan === null) return;
+  const entryPath = `${layout.dirs.system}/index.md`;
+  if (!files.some((file) => file.path === entryPath)) return;
+  const targets = files
+    .filter((file) => file.path.startsWith(`${layout.dirs.plan}/`))
+    .map((file) => file.path);
+  const plans = targets.length > 0 ? targets : firstPlans.map((plan) => plan.path);
+  if (plans.length === 0) return;
+  const refuse = (reason) =>
+    fail('FOUNDATION_ENTRY_STATE_INVALID', `the system entry ${entryPath} is invalid: ${reason}`, {
+      path: entryPath,
+      reason,
+      plans,
+    });
+  const section = entryStateSection(splitLines(contentOf.get(entryPath)));
+  if (section === null) {
+    if (plans.every((plan) => plan.startsWith(`${layout.dirs.plan}/archive/`))) return;
+    refuse('state-missing');
+  }
+  if (section.state === null) refuse('state-malformed');
+  const linked = resolveEntryLink(layout.dirs.system, section.state.target);
+  if (!plans.some((plan) => linkNamesPlan(layout, linked, plan)))
+    refuse('state-names-another-plan');
+}
+
 // ---------------------------------------------------------------------------------------------
 // inspect
 
@@ -884,6 +930,7 @@ async function writeOperation(input, deps) {
   }
   const contentOf = new Map(input.files.map((file) => [file.path, file.content]));
   checkPlanTargets(layout, input.concept, files, contentOf, firstPlans);
+  checkEntryState(layout, files, contentOf, firstPlans);
 
   const absent = files.filter((file) => file.state === 'absent');
   if (layout.hidden && absent.length > 0) {
