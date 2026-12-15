@@ -184,8 +184,6 @@ function teaProbeResults(overrides = {}) {
     help('issueComments', '--comments'),
     help('issueCreate', '--title --description'),
     help('issueUpdate', '--description'),
-    help('issueLabelAdd', '--add-labels'),
-    help('issueLabelRemove', '--remove-labels'),
     help('pulls', '--output'),
     help('pullComments', '--comments'),
     help('pullCreate', '--head --base'),
@@ -1062,27 +1060,18 @@ test('provider label plans support add and remove with documented argument forms
 
   const forgejoAdd = buildCommandPlan(
     'issue-label-add',
-    { number: 9, payload: { labels: ['effective-flow-fix'] } },
+    { number: 9, payload: { labels: ['Sandbox clarify'] } },
     forgejoRepository,
   );
-  assert.deepEqual(forgejoAdd.args, [
-    'issues',
-    'edit',
-    '9',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
-    '--add-labels',
-    'effective-flow-fix',
-  ]);
+  assert.match(forgejoAdd.args[1], /^repos\/team\/flow\/labels\?/);
+  assert.ok(forgejoAdd.args.includes('--include'));
   const forgejoRemove = buildCommandPlan(
     'issue-label-remove',
-    { number: 9, payload: { label: 'sf-fix' } },
+    { number: 9, payload: { label: 'Sandbox clarify' } },
     forgejoRepository,
   );
-  assert.equal(forgejoRemove.args.at(-2), '--remove-labels');
-  assert.equal(forgejoRemove.args.at(-1), 'sf-fix');
+  assert.equal(forgejoRemove.args[1], 'repos/team/flow/issues/9/labels');
+  assert.ok(forgejoRemove.args.includes('--include'));
 });
 
 test('Forgejo command plans use supported tea forms and filter PR heads after reads', async () => {
@@ -1301,18 +1290,7 @@ test('tea create keeps failing closed when no valid result URL is present', asyn
   }
 });
 
-test('escape sanitization covers every non-JSON tea result and leaves JSON untouched', async () => {
-  const labelEnvelope = await executeOperation(
-    'issue-label-add',
-    { repository: forgejoRepository, number: 17, payload: { labels: ['effective-flow-fix'] } },
-    {
-      runner: fakeRunner([{ status: 0, stdout: `${ESC}[32mdone${ESC}[0m`, stderr: '' }]),
-      skipProbe: true,
-      apply: true,
-    },
-  );
-  assert.equal(labelEnvelope.data.result.output, 'done');
-
+test('escape sanitization leaves JSON untouched', async () => {
   // Structured output is parsed as-is: a stripper over JSON could corrupt string content.
   const body = `${ESC}]8;id=1;https://code.example.test${BEL}link${ESC}]8;;${BEL}`;
   const readEnvelope = await executeOperation(
@@ -1330,6 +1308,81 @@ test('escape sanitization covers every non-JSON tea result and leaves JSON untou
     },
   );
   assert.equal(readEnvelope.data.result.body, body);
+});
+
+test('Forgejo resolves spaced repository and inherited labels to IDs before adding them', async () => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const inherited = { id: 42, name: 'Shared team label' };
+  const unrelated = { id: 99, name: 'Existing label' };
+  const runner = fakeRunner([
+    teaApiResult(200, [local], { 'X-Total-Count': '1' }),
+    teaApiResult(200, [inherited], { 'X-Total-Count': '1' }),
+    teaApiResult(200, [unrelated, inherited, local]),
+  ]);
+  const response = await executeOperation(
+    'issue-label-add',
+    {
+      repository: forgejoRepository,
+      number: 17,
+      payload: { labels: [local.name, inherited.name] },
+    },
+    { runner, skipProbe: true, apply: true },
+  );
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const [repoRead, orgRead, write] = runner.calls;
+  assert.match(repoRead.args[1], /^repos\/team\/flow\/labels\?/);
+  assert.match(orgRead.args[1], /^orgs\/team\/labels\?/);
+  assert.equal(write.args[1], 'repos/team/flow/issues/17/labels');
+  assert.equal(write.args[write.args.indexOf('--method') + 1], 'POST');
+  assert.deepEqual(JSON.parse(write.stdin), { labels: [41, 42] });
+  assert.deepEqual(response.data.result, [unrelated, inherited, local]);
+});
+
+test('Forgejo label removal deletes only the matching attached ID and is replayable', async () => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const unrelated = { id: 99, name: 'Existing label' };
+  const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
+  const runner = fakeRunner([teaApiResult(200, [local, unrelated]), teaApiResult(204, null)]);
+  const response = await executeOperation('issue-label-remove', input, {
+    runner,
+    skipProbe: true,
+    apply: true,
+  });
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(runner.calls[1].args[1], 'repos/team/flow/issues/17/labels/41');
+  assert.equal(runner.calls[1].args.at(-1), 'DELETE');
+
+  const replay = fakeRunner([teaApiResult(200, [unrelated])]);
+  const result = await executeOperation('issue-label-remove', input, {
+    runner: replay,
+    skipProbe: true,
+    apply: true,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.data.unchanged, true);
+  assert.equal(replay.calls.length, 1);
+});
+
+test('Forgejo label preview shows the planned lookup, and missing mappings fail closed', async () => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
+  const runner = fakeRunner([]);
+  const preview = await executeOperation('issue-labels', input, { runner, skipProbe: true });
+  assert.equal(preview.ok, true, JSON.stringify(preview.error));
+  assert.equal(preview.dryRun, true);
+  assert.match(preview.data.command.args[1], /^repos\/team\/flow\/labels\?/);
+  assert.deepEqual(preview.data.labels, [local.name]);
+  assert.equal(runner.calls.length, 0);
+
+  const missing = fakeRunner([teaApiResult(200, []), teaApiResult(404, { message: 'Not Found' })]);
+  const result = await executeOperation('issue-label-add', input, {
+    runner: missing,
+    skipProbe: true,
+    apply: true,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'TARGET_NOT_FOUND');
+  assert.equal(missing.calls.length, 2);
 });
 
 test('the ported Forgejo lists read labels as the array the raw API states', async () => {
@@ -1580,6 +1633,26 @@ test('sf label migration executes add before remove and reports partial completi
   assert.deepEqual(partial.error.details.completedSteps, [
     { operation: 'add', issue: 9, label: 'effective-flow-fix' },
   ]);
+});
+
+test('Forgejo legacy migration adds and removes labels through the ID-based adapter', async () => {
+  const old = { id: 8, name: 'sf-fix' };
+  const current = { id: 12, name: 'effective-flow-fix' };
+  const runner = fakeRunner([
+    teaApiResult(200, [current], { 'X-Total-Count': '1' }),
+    teaApiResult(200, [old, current]),
+    teaApiResult(200, [old, current]),
+    teaApiResult(204, null),
+  ]);
+  const result = await executeOperation(
+    'sf-label-migrate',
+    { repository: forgejoRepository, issues: [{ number: 9, labels: [old.name] }] },
+    { runner, skipProbe: true, apply: true },
+  );
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.deepEqual(result.data.marker, { done: true });
+  assert.deepEqual(JSON.parse(runner.calls[1].stdin), { labels: [current.id] });
+  assert.equal(runner.calls[3].args[1], 'repos/team/flow/issues/9/labels/8');
 });
 
 const githubLabelPage = (labels) => ({
@@ -3752,7 +3825,7 @@ for (const [missing, overrides] of [
   test(`Forgejo comment creation requires API ${missing} support before any write`, async () => {
     const probeRunner = fakeRunner(teaProbeResults(overrides));
     const probe = await probeProvider(forgejoRepository, probeRunner);
-    assert.equal(probeRunner.calls.length, 20);
+    assert.equal(probeRunner.calls.length, 18);
     for (const capability of ['issueComment', 'prComment', 'comments']) {
       assert.equal(probe.capabilities[capability], false, capability);
     }
@@ -3798,15 +3871,13 @@ test('Forgejo comment creation stays available without the human comment rendere
 test('Forgejo comment API capabilities preserve the positional help-probe order', async () => {
   const runner = fakeRunner(teaProbeResults());
   const probe = await probeProvider(forgejoRepository, runner);
-  assert.equal(runner.calls.length, 20);
+  assert.equal(runner.calls.length, 18);
   assert.deepEqual(
     runner.calls.slice(2).map((plan) => plan.args),
     [
       ['issues', '--help'],
       ['issues', '--help'],
       ['issues', 'create', '--help'],
-      ['issues', 'edit', '--help'],
-      ['issues', 'edit', '--help'],
       ['issues', 'edit', '--help'],
       ['pulls', '--help'],
       ['pulls', '--help'],
@@ -5170,16 +5241,16 @@ test('Forgejo probe reports missing commands and flags as unsupported capabiliti
     forgejoRepository,
     fakeRunner(
       teaProbeResults({
-        issueLabelRemove: { status: 1, stdout: '', stderr: 'unknown flag' },
+        apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' },
       }),
     ),
   );
   assert.equal(probe.capabilities.issueUpdate, true);
-  assert.equal(probe.capabilities.issueLabelAdd, true);
+  assert.equal(probe.capabilities.issueLabelAdd, false);
   assert.equal(probe.capabilities.issueLabelRemove, false);
   assert.equal(probe.capabilities.labelMigration, false);
-  assert.equal(probe.capabilities.pullRequestRead, true);
-  assert.equal(probe.capabilities.reviewThreads, true);
+  assert.equal(probe.capabilities.pullRequestRead, false);
+  assert.equal(probe.capabilities.reviewThreads, false);
   assert.equal(probe.capabilities.reviewThreadResolution, false);
 
   const envelope = await executeOperation(

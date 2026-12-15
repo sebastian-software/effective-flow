@@ -156,6 +156,26 @@ export function buildForgejoRepositoryReadPlan(step, repository, params = {}) {
   }
 }
 
+// Only IDs resolved from a fresh forge read enter the write plan. POST adds to the current
+// label set and DELETE targets one member, so neither rewrites unrelated labels.
+export function buildForgejoIssueLabelWritePlan(repository, number, ids, remove) {
+  const endpoint = `repos/${repository.slug}/issues/${number}/labels`;
+  const args = [
+    'api',
+    remove ? `${endpoint}/${ids[0]}` : endpoint,
+    '--include',
+    '--login',
+    repository.login ?? repository.host,
+  ];
+  return remove
+    ? mutationPlan('tea', [...args, '--method', 'DELETE'])
+    : mutationPlan(
+        'tea',
+        [...args, '--method', 'POST', '--data', '@-'],
+        jsonStdin({ labels: ids }),
+      );
+}
+
 export function buildForgejoCommandPlan(operation, input, repository) {
   const { owner, repository: repo, slug, host } = repository;
   // Both provider CLIs address the same REST path shape, so this builder and the one in
@@ -362,37 +382,10 @@ export function buildForgejoCommandPlan(operation, input, repository) {
         }),
       );
     case 'issue-labels':
-    case 'issue-label-add': {
-      const labels = payload.labels ?? (payload.label ? [payload.label] : []);
-      if (labels.length === 0) fail('INVALID_PAYLOAD', 'payload.labels must not be empty');
-      return mutationPlan(
-        'tea',
-        [
-          'issues',
-          'edit',
-          String(issueNumber(input)),
-          ...teaTarget,
-          '--add-labels',
-          labels.map((label) => requireString(label, 'payload label')).join(','),
-        ],
-        undefined,
-        { expectsJson: false },
-      );
-    }
+    case 'issue-label-add':
+      return teaApiReadPlan(repository, forgejoPagedEndpoint(apiEndpoint('labels'), 1));
     case 'issue-label-remove':
-      return mutationPlan(
-        'tea',
-        [
-          'issues',
-          'edit',
-          String(issueNumber(input)),
-          ...teaTarget,
-          '--remove-labels',
-          requireString(payload.label, 'payload.label'),
-        ],
-        undefined,
-        { expectsJson: false },
-      );
+      return teaApiReadPlan(repository, apiEndpoint(`issues/${issueNumber(input)}/labels`));
     // Class A: raw API JSON (`modules/structs.PullRequest`), the object `pr-list` already reads.
     // It moved off tea's detail renderer because that surface cannot state the head repository at
     // all: `head` there is `formatPRHead`'s display string, `owner:branch` for a fork with the

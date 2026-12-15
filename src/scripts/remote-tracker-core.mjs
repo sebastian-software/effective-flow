@@ -85,6 +85,7 @@ import {
 import {
   WORK_IN_PROGRESS_PREFIX,
   buildForgejoCommandPlan,
+  buildForgejoIssueLabelWritePlan,
   buildForgejoRepositoryReadPlan,
   normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
@@ -2851,6 +2852,9 @@ const POSSIBLY_APPLIED_MUTATIONS = new Set([
   'issue-sub-issue-create',
   'issue-close',
   'issue-close-not-planned',
+  'issue-labels',
+  'issue-label-add',
+  'issue-label-remove',
   'review-thread-reply',
   'pr-comment',
   'review-create',
@@ -3384,8 +3388,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     issueComments,
     issueCreate,
     issueUpdate,
-    issueLabelAdd,
-    issueLabelRemove,
     pulls,
     pullComments,
     pullCreate,
@@ -3404,8 +3406,6 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     probeTeaHelp(runner, ['issues'], ['--comments']),
     probeTeaHelp(runner, ['issues', 'create'], ['--title', '--description']),
     probeTeaHelp(runner, ['issues', 'edit'], ['--description']),
-    probeTeaHelp(runner, ['issues', 'edit'], ['--add-labels']),
-    probeTeaHelp(runner, ['issues', 'edit'], ['--remove-labels']),
     probeTeaHelp(runner, ['pulls'], ['--output']),
     probeTeaHelp(runner, ['pulls'], ['--comments']),
     probeTeaHelp(runner, ['pulls', 'create'], ['--head', '--base']),
@@ -3494,9 +3494,9 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       issueClose: teaApiTransport,
       issueComment: teaApiTransport,
       issueCommentUpdate: commentUpdate,
-      issueLabelAdd,
-      issueLabelRemove,
-      labelMigration: issueLabelAdd && issueLabelRemove,
+      issueLabelAdd: teaApiTransport,
+      issueLabelRemove: teaApiTransport,
+      labelMigration: teaApiTransport,
       pullRequests: pulls,
       // The pull-request read, the list and the body update's stale-write guard all read the raw
       // API object over `tea api --include` — the renderer states no head repository — so each
@@ -3530,7 +3530,7 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       pullRequestMarkReady: pullEditTitle && pullCreateDraftWip && apiInclude,
       prComment: teaApiTransport,
       comments: teaApiTransport,
-      labels: labelCreateSupported && issueLabelAdd && issueLabelRemove,
+      labels: labelCreateSupported && teaApiTransport,
       labelList,
       // `labelCreate` is the key the operation gate reads, so the read the create depends on is
       // folded into it rather than exposed as a second per-operation entry. A tea that cannot list
@@ -7208,7 +7208,17 @@ async function executeSfLabelMigration(input, repository, runner, dryRun) {
       repository,
     );
     try {
-      await runChecked(runner, plan, `sf-label-migrate ${step.operation}`);
+      if (repository.provider === 'forgejo') {
+        await executeForgejoIssueLabelChange(
+          operation,
+          { number: step.issue, payload: { label: step.label } },
+          repository,
+          runner,
+          false,
+        );
+      } else {
+        await runChecked(runner, plan, `sf-label-migrate ${step.operation}`);
+      }
       completedSteps.push(step);
     } catch (error) {
       if (error instanceof RemoteTrackerError) {
@@ -7328,11 +7338,98 @@ async function readRepositoryLabels(input, repository, runner, step = 'label-cre
   return { labels, steps: [{ step: 'list', command: redact(plan) }] };
 }
 
+function forgejoLabelId(labels, name) {
+  const folded = name.toLowerCase();
+  const matching = labels.filter(
+    (label) => typeof label?.name === 'string' && label.name.toLowerCase() === folded,
+  );
+  const exact = matching.filter((label) => label.name === name);
+  const ids = new Set(
+    (exact.length ? exact : matching).map((label) => requireNumber(label.id, 'provider label id')),
+  );
+  if (ids.size > 1) fail('INVALID_PAYLOAD', 'label name matches multiple Forgejo IDs', { name });
+  return [...ids][0];
+}
+
+async function executeForgejoIssueLabelChange(operation, input, repository, runner, dryRun) {
+  const number = issueNumber(input);
+  const payload = input.payload ?? input;
+  const remove = operation === 'issue-label-remove';
+  const labels = remove
+    ? [payload.label]
+    : (payload.labels ?? (payload.label ? [payload.label] : []));
+  if (!Array.isArray(labels) || !labels.length)
+    fail('INVALID_PAYLOAD', 'payload.labels must be a non-empty array');
+  const names = labels.map((name) => requireString(name, 'payload label'));
+  if (dryRun) {
+    return {
+      ok: true,
+      operation,
+      provider: repository.provider,
+      data: { command: redact(buildCommandPlan(operation, input, repository)), labels: names },
+      dryRun: true,
+    };
+  }
+  const topic = `repos/${repository.slug}/issues/${number}/labels`;
+  const listed = remove
+    ? await readForgejoList(repository, topic, runner, `${operation} attached labels`)
+    : await readForgejoPaginated(
+        repository,
+        `repos/${repository.slug}/labels`,
+        runner,
+        `${operation} repository labels`,
+      );
+  const commands = [...listed.commands];
+  const ids = names.map((name) => forgejoLabelId(listed.items, name));
+  if (!remove && ids.includes(undefined)) {
+    // Organization labels are inherited. Prefer a repository label when both scopes
+    // carry the same name, and query the organization only for unresolved names.
+    let organizationLabels;
+    try {
+      organizationLabels = await readForgejoPaginated(
+        repository,
+        `orgs/${repository.owner}/labels`,
+        runner,
+        `${operation} organization labels`,
+      );
+      commands.push(...organizationLabels.commands);
+    } catch (error) {
+      if (!(error instanceof RemoteTrackerError) || error.details?.status !== 404) throw error;
+    }
+    for (const [index, name] of names.entries()) {
+      ids[index] ??= forgejoLabelId(organizationLabels?.items ?? [], name);
+      if (ids[index] === undefined) fail('TARGET_NOT_FOUND', 'Forgejo label not found', { name });
+    }
+  }
+  const envelope = (data) => ({
+    ok: true,
+    operation,
+    provider: repository.provider,
+    data: { commands, ...data },
+    dryRun: false,
+  });
+  // Removing an absent label is already satisfied, including on a replay after a lost response.
+  if (remove && ids[0] === undefined) return envelope({ unchanged: true, result: null });
+  const unique = [...new Set(ids)];
+  const plan = buildForgejoIssueLabelWritePlan(repository, number, unique, remove);
+  const command = redact(plan);
+  const response = teaApiSuccess(await runChecked(runner, plan, operation), operation);
+  if (
+    !remove &&
+    (!Array.isArray(response.body) ||
+      unique.some((id) => !response.body.some((label) => label?.id === id)))
+  ) {
+    fail('INVALID_PAYLOAD', 'Forgejo did not confirm the requested label additions', {
+      mutationMayHaveSucceeded: true,
+    });
+  }
+  return envelope({ command, result: response.body ?? null });
+}
+
 // Creating a label is a read-then-write, because neither provider offers an idempotent create and
 // only one of them even rejects a duplicate. Forgejo happily creates a second label of the same
-// name, and `issue-label-add` resolves by name, so every repeated run added another copy and then
-// attached all of them to the issue. The pre-check is what stops that growth on both providers, and
-// it is also what lets this operation report whether it created anything instead of assuming it did.
+// name, which makes the name-to-ID lookup ambiguous. The pre-check stops that growth on both
+// providers and lets this operation report whether it actually created anything.
 async function executeLabelCreate(input, repository, runner, dryRun, probe) {
   const payload = input.payload ?? input;
   const name = requireString(payload.name, 'name');
@@ -11830,6 +11927,18 @@ async function executeProbedOperation(
     }
     if (operation === 'label-create') {
       return await executeLabelCreate(input, activeRepository, runner, dryRun, probe);
+    }
+    if (
+      activeRepository.provider === 'forgejo' &&
+      ['issue-labels', 'issue-label-add', 'issue-label-remove'].includes(operation)
+    ) {
+      return await executeForgejoIssueLabelChange(
+        operation,
+        input,
+        activeRepository,
+        runner,
+        dryRun,
+      );
     }
     if (operation === 'issue-state-wait') {
       const observed = await executeIssueStateWait(input, activeRepository, runner, options);

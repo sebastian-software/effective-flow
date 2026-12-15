@@ -164,6 +164,7 @@ or routing. Bind every read to the same resolved repository or connector and exa
 
 Notes that need more than a phrase:
 
+- Forgejo `issue-label-add` and `issue-labels` resolve names against repository labels, then inherited organization labels. `issue-label-remove` resolves the name against the issue’s attached labels and treats an absent match as unchanged. Previews show the requested labels and the first planned lookup. Only apply resolves IDs and sends the write.
 - `issue-update-body`, `pr-update-body`, `issue-comment-update`: `expectedBodyHash` is the
   `body-hash` of the body a fresh read returned, and `expectedVersion` that read's `version`.
 - `pr-list`, `pr-read`, `pr-update-title`: `omitBody: true` returns the record without `body`; `pr-read`
