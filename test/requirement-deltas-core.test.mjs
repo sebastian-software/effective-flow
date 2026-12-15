@@ -1405,6 +1405,7 @@ test('apply: a partial write is restored, and a failed restore lists what is lef
 
   // Every link after the first fails, so restoring billing.md fails as well.
   let links = 0;
+  // The exclusive copy that stands in for the link is refused for billing.md only.
   const restoreFails = {
     ...nodeFs,
     link: async (from, to) => {
@@ -1412,12 +1413,20 @@ test('apply: a partial write is restored, and a failed restore lists what is lef
       if (links >= 2) throw refused();
       return nodeFs.link(from, to);
     },
+    copyFile: async (from, to, mode) => {
+      if (String(to).endsWith('billing.md')) throw refused();
+      return nodeFs.copyFile(from, to, mode);
+    },
   };
   const stuck = await executeOperation('apply', applyInput(root), { ...deps(), fs: restoreFails });
   assert.equal(stuck.data.code, 'delta-apply-failed');
   assert.equal(stuck.data.restored, false);
   assert.deepEqual(stuck.data.leftover, [`${SPECS}/billing.md`]);
   for (const name of readdirSync(join(root, SPECS))) assert.doesNotMatch(name, /\.tmp$/);
+  // The file whose put-back failed is not lost: its earlier text stays at the aside path.
+  const aside = readdirSync(join(root, SPECS)).filter((name) => name.endsWith('.aside'));
+  assert.equal(aside.length, 1);
+  assert.equal(readFileSync(join(root, SPECS, aside[0]), 'utf8').length > 0, true);
 
   // A spec directory apply created is removed again when the write into it fails.
   const { root: bare } = repository(t);
@@ -1570,6 +1579,89 @@ test('apply: an edit inside the swap window is kept, not renamed over', async (t
   assert.equal(third.data.restored, false);
   assert.deepEqual(third.data.leftover, [`${SPECS}/export.md`]);
   assert.match(readFileSync(exportFile, 'utf8'), /Edited by hand\./);
+});
+
+// Invariant: the text a delta is rendered over is the text its `Base:` was checked against, so an
+// edit between the precheck snapshot and the read of the file blocks the apply instead of being
+// overwritten with a passing verification.
+test('apply: a spec edited after the snapshot is not rendered over', async (t) => {
+  const { root } = repository(t);
+  const file = join(root, SPECS, 'billing.md');
+  const original = readFileSync(file, 'utf8');
+  const edited = original.replace('Every issued invoice', 'Each issued invoice');
+  assert.notEqual(edited, original);
+  withPlan(root, [
+    ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+  ]);
+  // The edit lands after the snapshot read, before the file is read for rendering.
+  let reads = 0;
+  const lateEdit = {
+    ...nodeFs,
+    open: async (target, ...rest) => {
+      if (String(target) === file) {
+        reads += 1;
+        if (reads === 2) writeFileSync(file, edited);
+      }
+      return nodeFs.open(target, ...rest);
+    },
+  };
+  const result = await executeOperation('apply', applyInput(root), { ...deps(), fs: lateEdit });
+  assert.equal(result.data.status, 'blocked', JSON.stringify(result.data));
+  assert.equal(result.data.code, 'delta-apply-failed');
+  assert.match(JSON.stringify(result.data), /changed since its requirements were checked/);
+  assert.equal(readFileSync(file, 'utf8'), edited);
+});
+
+// Invariant: a put-back never renames over a file a writer recreated after a non-EEXIST link error,
+// and a failure after the new text was linked in is still restored or reported, never skipped.
+test('apply: a failed swap is restored or reported, never overwritten', async (t) => {
+  const refused = () => Object.assign(new Error('refused'), { code: 'EIO' });
+  const plan = (root) =>
+    withPlan(root, [
+      ...block('modify BILL-001', [`Base: ${hashOf(billing, 'BILL-001')}`], MODIFIED_BILL_001),
+    ]);
+
+  // The link into the vacated place fails and a writer recreated the file: its file stays.
+  const { root } = repository(t);
+  const file = join(root, SPECS, 'billing.md');
+  const rewritten = `${readFileSync(file, 'utf8')}\nRewritten while moved aside.\n`;
+  plan(root);
+  const recreated = {
+    ...nodeFs,
+    link: async (from, to) => {
+      if (String(to).endsWith('billing.md')) {
+        writeFileSync(file, rewritten);
+        throw refused();
+      }
+      return nodeFs.link(from, to);
+    },
+  };
+  const first = await executeOperation('apply', applyInput(root), { ...deps(), fs: recreated });
+  assert.equal(first.data.status, 'blocked', JSON.stringify(first.data));
+  assert.equal(readFileSync(file, 'utf8'), rewritten);
+  assert.equal(first.data.restored, false);
+  assert.deepEqual(first.data.leftover, [`${SPECS}/billing.md`]);
+  assert.equal(readdirSync(join(root, SPECS)).filter((name) => name.endsWith('.aside')).length, 1);
+
+  // The new text is in place, but its moved-aside original cannot be removed: apply fails, the file
+  // is restored, and the leftover file is reported.
+  const { root: other } = repository(t);
+  const otherFile = join(other, SPECS, 'billing.md');
+  const original = readFileSync(otherFile, 'utf8');
+  plan(other);
+  const stuck = {
+    ...nodeFs,
+    rm: async (target, ...rest) => {
+      if (String(target).endsWith('.aside')) throw refused();
+      return nodeFs.rm(target, ...rest);
+    },
+  };
+  const second = await executeOperation('apply', applyInput(other), { ...deps(), fs: stuck });
+  assert.equal(second.data.status, 'blocked', JSON.stringify(second.data));
+  assert.equal(second.data.restored, false);
+  assert.equal(readFileSync(otherFile, 'utf8'), original);
+  assert.ok(second.data.leftover.length > 0);
+  for (const entry of second.data.leftover) assert.match(entry, /\.aside$/);
 });
 
 // Invariant: a retry after a first add that wrote its capability file but not the entry link

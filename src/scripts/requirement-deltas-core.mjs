@@ -32,7 +32,10 @@ import {
   MARKERS,
   SPECS_SEGMENT,
   canonicalCapabilitySpecs,
+  canonicalRecord,
   normalizeInline,
+  parseSpec,
+  requirementHash,
 } from './capability-specs-core.mjs';
 import { approvalViewFromText } from './plan-approval-core.mjs';
 import {
@@ -47,6 +50,7 @@ import {
   DELTA_DATA_PREAMBLE,
   DELTA_SECTION_MEANING,
   PAYLOAD_VERSION,
+  capabilityOfPath,
   deltaPreconditions,
   deltaSummary,
   failure,
@@ -601,28 +605,51 @@ function siblingName(target, suffix) {
   );
 }
 
+// Removes a leftover file this apply owns, never throwing: a file that cannot be removed is recorded
+// in `track.strays` so a restore reports it instead of failing half way through a swap.
+async function discard(fs, file, track) {
+  try {
+    await fs.rm(file, { force: true });
+  } catch {
+    track.strays.push(file);
+  }
+}
+
 // Puts a moved-aside file back where it was without ever replacing what a writer put there since:
-// a link fails when the target exists, and then the moved file stays at `aside`, named in the error.
-async function putBack(fs, aside, target) {
+// a link fails when the target exists, and so does the exclusive copy that stands in when the
+// filesystem refuses the link; no step renames over the target. Then the moved file stays at
+// `aside`, recorded in `track.aside` and named in the error.
+async function putBack(fs, aside, target, track) {
+  let refused = null;
   try {
     await fs.link(aside, target);
   } catch (error) {
-    if (error?.code === 'EEXIST') {
-      fail('APPLY_UNSAFE', `${path.basename(target)} was written again; its earlier text is kept`, {
-        aside,
-      });
+    refused = error;
+    if (error?.code !== 'EEXIST') {
+      try {
+        await fs.copyFile(aside, target, nodeFsSync.constants.COPYFILE_EXCL);
+        refused = null;
+      } catch (copyError) {
+        refused = copyError;
+      }
     }
-    await fs.rename(aside, target);
-    return;
   }
-  await fs.unlink(aside);
+  if (refused !== null) {
+    track.aside = aside;
+    const reason =
+      refused?.code === 'EEXIST'
+        ? 'was written again'
+        : `could not be put back (${refused?.code ?? 'unknown'})`;
+    fail('APPLY_UNSAFE', `${path.basename(target)} ${reason}; its earlier text is kept`, { aside });
+  }
+  await discard(fs, aside, track);
 }
 
 // Takes a regular file out of its place by renaming it aside, which is atomic, and proves the moved
 // file holds `expected`. A file that holds anything else was edited after it was read: it goes back
 // without replacing a newer file and the call fails, so an edit is never discarded. Returns the
 // aside path, or null when `expected` is undefined and nothing is checked.
-async function claimFile(fs, target, expected) {
+async function claimFile(fs, target, expected, track) {
   const info = await fs.lstat(target);
   if (info.isSymbolicLink() || !info.isFile()) {
     fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
@@ -635,18 +662,27 @@ async function claimFile(fs, target, expected) {
     moved = await fs.lstat(aside);
     text = decode(await fs.readFile(aside));
   } catch (error) {
-    await putBack(fs, aside, target);
+    await putBack(fs, aside, target, track);
     throw error;
   }
   if (moved.isSymbolicLink() || !moved.isFile()) {
-    await putBack(fs, aside, target);
+    await putBack(fs, aside, target, track);
     fail('UNSAFE_TARGET', 'a spec file to replace is no regular file');
   }
   if (expected !== undefined && text !== expected) {
-    await putBack(fs, aside, target);
+    await putBack(fs, aside, target, track);
     fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
   }
   return aside;
+}
+
+// The progress of one guarded write or removal, recorded before any step that can fail after the
+// target was touched, so a restore never loses track of a file: `output` is the text this call
+// links in, `linked` is true once it is in place, `removed` once a created file is gone, `aside` is
+// the moved-aside original that could not be put back, `strays` are leftover files that could not
+// be removed. No step after the target changed throws.
+function newTrack() {
+  return { output: null, linked: false, removed: false, aside: null, strays: [] };
 }
 
 // Writes one file through a temporary file beside it. A new file is linked into place and fails when
@@ -654,47 +690,46 @@ async function claimFile(fs, target, expected) {
 // holds `expected`, the text it was planned from, and links the new file into the vacated place; a
 // writer that created the target meanwhile makes the link fail and keeps its file. No step renames
 // over a file, so no edit is discarded; only a writer already holding the old file open can still
-// write into the moved-aside copy. Returns the text the file holds as written, read from the private
-// temporary file before it is linked in, so it can never hold a later edit.
-async function writeGuarded(fs, target, text, { create, expected }) {
+// write into the moved-aside copy. `track.output` is the text the file holds as written, read from
+// the private temporary file before it is linked in, so it can never hold a later edit.
+async function writeGuarded(fs, target, text, { create, expected, track = newTrack() }) {
   const temporary = siblingName(target, 'tmp');
   await fs.writeFile(temporary, text, { flag: 'wx', mode: 0o644 });
-  let aside = null;
   try {
-    const output = decode(await fs.readFile(temporary));
+    track.output = decode(await fs.readFile(temporary));
     if (create) {
       await fs.link(temporary, target);
-      await fs.unlink(temporary);
-      return output;
+      track.linked = true;
+      await discard(fs, temporary, track);
+      return track.output;
     }
-    aside = await claimFile(fs, target, expected);
+    const aside = await claimFile(fs, target, expected, track);
     try {
       await fs.link(temporary, target);
     } catch (error) {
       if (error?.code === 'EEXIST') {
-        await fs.rm(aside, { force: true });
-        aside = null;
+        await discard(fs, aside, track);
         fail('APPLY_UNSAFE', `${path.basename(target)} changed since it was read`);
       }
-      await putBack(fs, aside, target);
-      aside = null;
+      await putBack(fs, aside, target, track);
       throw error;
     }
-    await fs.rm(aside, { force: true });
-    aside = null;
-    await fs.unlink(temporary);
-    return output;
+    track.linked = true;
+    await discard(fs, aside, track);
+    await discard(fs, temporary, track);
+    return track.output;
   } catch (error) {
-    await fs.rm(temporary, { force: true });
+    await discard(fs, temporary, track);
     throw error;
   }
 }
 
 // Removes a file this apply created, only while it still holds `expected`: it moves aside first, so
 // a file edited since is put back, never deleted, and the call fails.
-async function removeGuarded(fs, target, expected) {
-  const aside = await claimFile(fs, target, expected);
-  await fs.rm(aside, { force: true });
+async function removeGuarded(fs, target, expected, track = newTrack()) {
+  const aside = await claimFile(fs, target, expected, track);
+  track.removed = true;
+  await discard(fs, aside, track);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -884,31 +919,69 @@ function blockedApply(base, failures, extra = {}) {
 // Undoes the writes of one apply in reverse order: every replaced file gets its original bytes
 // back, every created file and directory is removed. A file that no longer holds the text this
 // apply left in it was edited since, so it is never overwritten or removed and is reported as
-// left over, like a step that fails. Nothing is hidden.
+// left over, like a step that fails, a moved-aside original that could not be put back, and a
+// temporary or aside file that could not be removed. A state counts as written from the moment its
+// write began, so a failure half way through a swap is restored or reported, never skipped.
 async function restoreWrites(fs, written, created, relativeOf) {
   const leftover = [];
+  const report = (relative) => {
+    if (!leftover.includes(relative)) leftover.push(relative);
+  };
   for (const state of [...written].reverse()) {
+    const write = state.track;
+    for (const stray of write.strays) report(relativeOf(stray));
+    if (write.aside !== null) {
+      report(state.relative);
+      continue;
+    }
+    if (!write.linked) continue;
+    const undo = newTrack();
     try {
       if (state.create) {
-        await removeGuarded(fs, state.absolute, state.output);
+        await removeGuarded(fs, state.absolute, write.output, undo);
       } else {
         await writeGuarded(fs, state.absolute, state.original, {
           create: false,
-          expected: state.output,
+          expected: write.output,
+          track: undo,
         });
       }
     } catch {
-      leftover.push(state.relative);
+      report(state.relative);
     }
+    for (const stray of undo.strays) report(relativeOf(stray));
+    if (undo.aside !== null) report(state.relative);
   }
   for (const directory of [...created].reverse()) {
     try {
       await fs.rmdir(directory);
     } catch {
-      leftover.push(relativeOf(directory));
+      report(relativeOf(directory));
     }
   }
   return { restored: leftover.length === 0, leftover };
+}
+
+// Whether the spec file text just read still is the text the preconditions were judged on: every
+// requirement in it has the hash the snapshot recorded for it in this capability, and every
+// requirement the snapshot lists for this capability is still in it. A file edited between the
+// snapshot and this read fails here, so a delta is never rendered over text its `Base:` was not
+// checked against.
+function matchesSnapshot(text, slug, index) {
+  const parsed = parseSpec(text);
+  const seen = new Set();
+  for (const requirement of parsed.requirements) {
+    const entry = index.live.get(requirement.id);
+    if (entry === undefined || entry.capability !== slug) return false;
+    if (entry.hash !== null && entry.hash !== requirementHash(canonicalRecord(requirement))) {
+      return false;
+    }
+    seen.add(requirement.id);
+  }
+  for (const [id, entry] of index.live) {
+    if (entry.capability === slug && !seen.has(id)) return false;
+  }
+  return true;
 }
 
 async function applyOperation(input, deps) {
@@ -976,11 +1049,18 @@ async function applyOperation(input, deps) {
   // its own, so every block in it is rendered in that language.
   const languages = new Map(before.data.files.map((file) => [file.path, file.language]));
   const files = new Map();
+  const entryRelative = `${layout.systemRelative}/index.md`;
   const loadFile = async (relative, absolute) => {
     if (files.has(relative)) return files.get(relative);
     const result = await readWorkingFile(context, layout, absolute);
     let state;
     if (result.status === 'ok') {
+      if (
+        relative !== entryRelative &&
+        !matchesSnapshot(result.text, capabilityOfPath(relative), beforeIndex)
+      ) {
+        fail('APPLY_UNSAFE', `${relative} changed since its requirements were checked`);
+      }
       state = {
         relative,
         absolute,
@@ -1025,10 +1105,7 @@ async function applyOperation(input, deps) {
     }
     const linked = [...new Set([...entryAdds, ...reconciled])];
     if (linked.length > 0) {
-      const entry = await loadFile(
-        `${layout.systemRelative}/index.md`,
-        path.join(layout.systemAbsolute, 'index.md'),
-      );
+      const entry = await loadFile(entryRelative, path.join(layout.systemAbsolute, 'index.md'));
       if (entry.create) {
         files.delete(entry.relative);
         entryStatus = 'entry-absent';
@@ -1060,13 +1137,20 @@ async function applyOperation(input, deps) {
     if (changed.length > 0) await ensureSpecDir(fs, checkoutRoot, specDir, created);
     for (const state of changed) {
       const next = `${state.lines.join('\n')}\n`;
-      // The text this operation wrote, never a read-back that could hold a later edit; a restore
-      // touches a file only while it still holds exactly this.
-      state.output = await writeGuarded(fs, state.absolute, next, {
+      // The state is recorded before the write starts, and `track.output` is the text this operation
+      // wrote, never a read-back that could hold a later edit; a restore touches a file only while
+      // it still holds exactly this.
+      state.track = newTrack();
+      written.push(state);
+      await writeGuarded(fs, state.absolute, next, {
         create: state.create,
         expected: state.original,
+        track: state.track,
       });
-      written.push(state);
+      // A leftover file that cannot be removed fails the apply, so the restore reports it.
+      if (state.track.strays.length > 0) {
+        fail('APPLY_UNSAFE', `${path.basename(state.absolute)} left a temporary file behind`);
+      }
     }
   } catch (error) {
     const restore = await restoreWrites(fs, written, created, relativeOf);
