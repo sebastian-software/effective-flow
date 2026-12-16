@@ -1759,8 +1759,10 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   `requirement-deltas-merge-core.mjs` implements the pinned merge-time comparison and approval
   checks; the [merge decision](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
   explains its delivery boundaries. `requirement-deltas-hidden-core.mjs` owns the private
-  pending records and replay journal for hidden deliveries. `requirement-deltas-delivery-core.mjs` supplies fresh
-  delivery evidence and invokes the existing guarded delivery operations. The
+  pending records and replay journal for hidden deliveries. `requirement-deltas-delivery-core.mjs`
+  supplies fresh delivery evidence and invokes the guarded delivery operations.
+  `requirement-deltas-forge-squash-core.mjs` qualifies and verifies GitHub squash delivery, and
+  `requirement-deltas-forge-attempt-core.mjs` holds the PR-scoped attempt and verdict across sessions. The
   `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
   the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. The runtime
   modules are in `RUNTIME_SCRIPT_FILES` and pinned by the distribution smoke suite.

@@ -19,7 +19,7 @@ import {
   isAncestor,
   isReference,
   readMark,
-  readRepository,
+  repositoryKey,
   referenceOf,
   uniqueReferences,
   unsettledEntry,
@@ -32,13 +32,16 @@ import {
   isNumber,
   isObject,
   issueNotFound,
+  openPlanPath,
   readConfiguration,
   readDefaultBase,
   readInventory,
   readLogin,
   readMerge,
+  readSquashAttempts,
   requireRoles,
   skipReason,
+  squashDeliveryCheck,
   trackerReader,
 } from './issue-state-sync-session-core.mjs';
 
@@ -219,7 +222,7 @@ function unsettled(record, closed) {
 // record settles it or the closed issue is settled; a failed read keeps the stored entries as they
 // are. Returns the last issue read when more are left, else null.
 async function recordedIssues(page, at) {
-  const { reader, common, stored, found, book } = page;
+  const { reader, common, stored, found, book, attempts, input } = page;
   const listed = new Map(
     (
       await reader.read('issue-list', {
@@ -246,15 +249,50 @@ async function recordedIssues(page, at) {
     if (comments === undefined) continue;
     const { record } = readStatusComment(comments, await page.login(), reference);
     for (const entry of own) {
-      if (isReference(entry) || record?.settled.includes(entry.event.pullRequest)) continue;
-      if (state !== 'open' && record !== null && !unsettled(record, true)) continue;
-      page.revisit(entry);
+      if (isReference(entry)) continue;
+      const { pullRequest, commit } = entry.event;
+      const guarded = attempts.find((attempt) => attempt.number === pullRequest);
+      if (guarded === undefined && commit === undefined) continue;
+      const blocked = (await page.check(guarded)) !== null;
+      if (!blocked && record?.settled.includes(pullRequest)) continue;
+      if (
+        guarded === undefined &&
+        commit !== undefined &&
+        state !== 'open' &&
+        record !== null &&
+        !unsettled(record, true)
+      ) {
+        continue;
+      }
+      page.revisit(entry, guarded?.target, blocked);
     }
-    if (!unsettled(record, state !== 'open')) continue;
+    const storedReference = own.some(isReference);
+    const pendingSquash = (record?.plans ?? []).some((plan) =>
+      attempts.some(
+        (attempt) =>
+          (attempt.status !== 'verified' ||
+            (storedReference && !record.settled.includes(attempt.number))) &&
+          (attempt.number === plan.delivery ||
+            attempt.number === plan.planPullRequest ||
+            attempt.plans.some(
+              ({ original }) => original === openPlanPath(input.planDir, plan.path),
+            )),
+      ),
+    );
+    if (!unsettled(record, state !== 'open') && !pendingSquash) {
+      // A blocked archive may have supplied only a bare reference before it could be mirrored.
+      if (
+        record === null &&
+        storedReference &&
+        attempts.some(({ status }) => status === 'verified')
+      ) {
+        found.add(reference, input.baseBranch);
+      }
+      continue;
+    }
     book.unsettled.push(reference);
-    const bases = new Set(record.plans.map((plan) => plan.base));
-    for (const base of bases.size === 0 ? [page.input.baseBranch] : bases)
-      found.add(reference, base);
+    const bases = new Set((record?.plans ?? []).map((plan) => plan.base));
+    for (const base of bases.size === 0 ? [input.baseBranch] : bases) found.add(reference, base);
   }
   return left.length > read.length ? read.at(-1) : null;
 }
@@ -456,6 +494,21 @@ async function deliveryMerges(page, at, external) {
   for (const { commit, subject, archived } of entries.slice(at, at + MAX_DELIVERY_ENTRIES)) {
     if (failed.has(commit)) continue;
     const planFile = `${input.planDir}/${path.posix.basename(archived)}`;
+    const guarded = page.attempts.filter(({ plans }) =>
+      plans.some(({ original }) => original === planFile),
+    );
+    const statuses = await Promise.all(guarded.map(page.check));
+    if (statuses.some((status) => status !== null)) {
+      // The first page already scans guarded plans. A later page may observe a new claim.
+      if (at > 0) {
+        for (const [index, status] of statuses.entries()) {
+          if (status !== null) {
+            await rememberBlockedSquash(page, external, planFile, guarded[index]);
+          }
+        }
+      }
+      continue;
+    }
     const named = mergedPullRequest(subject);
     let number = named;
     let merge = named === null ? null : await evidence(named, commit);
@@ -499,6 +552,36 @@ async function deliveryMerges(page, at, external) {
     found.add(reference, facts.base ?? input.baseBranch, { type: 'merged', pullRequest: number });
   }
   return at + MAX_DELIVERY_ENTRIES < entries.length ? at + MAX_DELIVERY_ENTRIES : null;
+}
+
+// A blocked archive may predate the scan mark, and its Git history may never name the guarded
+// pull request on this branch. Recover the issue directly from the attempt's plan identity.
+async function rememberBlockedSquash(page, external, original, attempt) {
+  const { input, git, common, book, found, check } = page;
+  const blocker = 'target-read-failed';
+  const blob = await planBlobAt(git, common.target, original, blocker);
+  if (blob === null) return;
+  const bytes = await git(['cat-file', 'blob', blob.oid], blocker);
+  const facts = planFacts(bytes, input.defaultBase);
+  const issue = external ? facts?.externalIssue : facts?.issue;
+  if (issue === null || issue === undefined) return;
+  const reference = external ? { externalIssue: issue } : { issue };
+  if (book.gone.has(JSON.stringify(reference))) return;
+  const status = await check(attempt);
+  if (status === null) return;
+  const pullRequest = attempt.number;
+  book.failIssue({ blocker: 'squash-delivery-blocked', detail: status }, reference, [
+    unsettledEntry(reference, { pullRequest }),
+  ]);
+  found.add(reference, facts.base ?? input.baseBranch, { type: 'merged', pullRequest });
+}
+
+async function blockedSquashPlans(page, external) {
+  for (const attempt of page.attempts) {
+    for (const { original } of attempt.plans) {
+      await rememberBlockedSquash(page, external, original, attempt);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -557,12 +640,15 @@ export async function discoverIssues(rawInput, deps) {
   const addPlan = takePlan(found.add);
   try {
     input.defaultBase = await readDefaultBase(configuration, reader);
+    const repository = await reader.read('repository-resolve');
     const identity = {
-      repository: await readRepository(reader),
+      repository: repositoryKey(repository),
       baseBranch: input.baseBranch,
       planDir: input.planDir,
     };
     const inventory = await readInventory(input, [], reader, deps);
+    const attempts = await readSquashAttempts(input, repository, deps);
+    const check = squashDeliveryCheck(input, inventory.targetOid, deps);
     // A continued call was preceded by one that returned every open plan.
     inventory.plans.forEach(continued ? takePlan(found.returned) : addPlan);
     const git = gitReader(deps.runner, input.cwd);
@@ -592,16 +678,18 @@ export async function discoverIssues(rawInput, deps) {
       common,
       found,
       book,
+      attempts,
+      check,
       keep: false,
       stored: stored?.unsettled ?? [],
       // The merge commit of each delivery pull request an entry names.
       commits: new Map(),
       // A stored delivery visited again: returned with its event and reported unsettled, so
       // `advance` stores it again unless its result settles it.
-      revisit(entry) {
+      revisit(entry, baseBranch = input.baseBranch, blocked = false) {
         const { pullRequest, commit } = entry.event;
-        found.add(entry.reference, input.baseBranch, { type: 'merged', pullRequest });
-        page.commits.set(pullRequest, commit);
+        found.add(entry.reference, baseBranch, { type: 'merged', pullRequest });
+        if (!blocked && commit !== undefined) page.commits.set(pullRequest, commit);
         book.unsettled.push(entry);
       },
       login: async () => (login ??= await readLogin(reader)),
@@ -612,7 +700,7 @@ export async function discoverIssues(rawInput, deps) {
         }
         return comments.get(number);
       },
-      merge: (number) => readMerge(reader, input, { issue: 1 }, number),
+      merge: (number) => readMerge(reader, input, { issue: 1 }, number, attempts, check),
     };
     let next = null;
     if (!continued || cursor !== null) {
@@ -621,8 +709,14 @@ export async function discoverIssues(rawInput, deps) {
         // delivery here, so each stays until its result does.
         if (!continued) {
           for (const entry of page.stored) {
-            if (isReference(entry)) found.add(entry, input.baseBranch);
-            else page.revisit(entry);
+            if (isReference(entry)) {
+              found.add(entry, input.baseBranch);
+              continue;
+            }
+            const guarded = attempts.find((attempt) => attempt.number === entry.event.pullRequest);
+            if (entry.event.commit !== undefined || guarded !== undefined) {
+              page.revisit(entry, guarded?.target, (await check(guarded)) !== null);
+            }
           }
         }
         next = await closedPlanPulls(page, cursor?.at ?? null, addPlan);
@@ -630,6 +724,7 @@ export async function discoverIssues(rawInput, deps) {
         next = await recordedIssues(page, cursor?.at ?? 0);
       }
     }
+    if (!continued) await blockedSquashPlans(page, external);
     const deliveryNext =
       !continued || deliveryCursor !== null
         ? await deliveryMerges(page, deliveryCursor?.at ?? 0, external)

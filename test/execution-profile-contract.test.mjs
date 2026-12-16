@@ -228,6 +228,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'repair-attempt.mjs',
   'requirement-deltas-core.mjs',
   'requirement-deltas-delivery-core.mjs',
+  'requirement-deltas-forge-attempt-core.mjs',
+  'requirement-deltas-forge-squash-core.mjs',
   'requirement-deltas-hidden-core.mjs',
   'requirement-deltas-merge-core.mjs',
   'requirement-deltas-parse-core.mjs',

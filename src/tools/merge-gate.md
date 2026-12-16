@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1078
+contextBudget: 1081
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -181,7 +181,7 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
 
 ```lazy-include
 requirement-deltas
-when: Phase 0 inventories hidden deliveries after resolving the effective mode
+when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries after resolving the effective mode
 ```
 
 1. Resolve the pull request from the argument or the current branch through the PR resolution of the
@@ -190,6 +190,9 @@ when: Phase 0 inventories hidden deliveries after resolving the effective mode
    `issueLifecycleReceipt`, state, and merge result. A record whose `repository` is not the canonical
    `repository-resolve` slug belongs to another repository: report it without mutation and end the
    run. A closed-but-unmerged pull request also ends with no wait, delegation, or merge.
+   For the verified GitHub.com repository, apply "Qualified GitHub squash" before receipt routing.
+   Hold unresolved attempts except for its authoritative-refusal re-entry rule. Report any blocked
+   merge verdict before local replay or tracker access. A verified merge may enter observer-only.
    In hidden mode an already-merged pull request also admits "Hidden delivery" reconciliation
    for that verified repository, independently of any issue receipt. Resolve step 3's mode for
    this action before writing any delta state. Leave the issue-observation allowlist unchanged.

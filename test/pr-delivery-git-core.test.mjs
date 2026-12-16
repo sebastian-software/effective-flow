@@ -18,6 +18,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { readForgeSquashAttempts } from '../src/scripts/requirement-deltas-forge-attempt-core.mjs';
+import { executeForgeSquash } from '../src/scripts/requirement-deltas-forge-squash-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import {
   BRANCH_PROOF_REASONS,
@@ -1618,4 +1620,336 @@ test('reportablePath refuses empty, over-long, control-character, backtick and n
     assert.equal(reportablePath(bad), false, JSON.stringify(bad));
   }
   assert.equal(reportablePath('a'.repeat(512)), true);
+});
+
+function squashFixture(t) {
+  const { root, base } = repository(t, { files: { '.gitignore': '.effective-flow/\n' } });
+  git(root, 'remote', 'add', 'origin', 'https://github.com/example/flow.git');
+  branchFrom(root, base, 'feature');
+  const head = commit(root, 'source subject', { 'feature.txt': 'approved\n' });
+  git(root, 'checkout', '-q', 'develop');
+  const target = commit(root, 'unrelated advance', { 'target.txt': 'unrelated\n' });
+  const repositoryId = 17;
+  const repo = { id: repositoryId, full_name: 'example/flow' };
+  const pr = {
+    number: 7,
+    node_id: 'PR_fixture',
+    state: 'open',
+    merged: false,
+    draft: false,
+    mergeable_state: 'clean',
+    title: 'fix: keep the approved subject',
+    head: { sha: head, ref: 'feature', repo },
+    base: { sha: target, ref: 'develop', repo },
+  };
+  const state = {
+    tip: target,
+    calls: 0,
+    inputs: [],
+    merge: null,
+    target: 'develop',
+    timelineAvailable: true,
+    semanticFailure: null,
+  };
+  const oid = (args, stdin) => {
+    const process = spawnSync('git', ['-C', root, ...args], { env: GIT_ENV, input: stdin });
+    assert.equal(process.status, 0, String(process.stderr));
+    return String(process.stdout).trim();
+  };
+  const resultOn = (parent) => {
+    const tree = oid(['merge-tree', '--write-tree', parent, head]);
+    return oid(['commit-tree', tree, '-p', parent], 'fix: keep the approved subject\n');
+  };
+  const deps = {
+    resolveForgeSquashLayout: async () => ({ stop: null, layout: { hidden: false } }),
+    checkForgeSquashIntegration: async (input) => {
+      state.inputs.push(input);
+      const failures = state.semanticFailure?.(input) ?? [];
+      return {
+        passed: failures.length === 0,
+        affected: true,
+        failures,
+        changes: [],
+        plans: input.approvedPlans ?? [
+          {
+            original: PLAN,
+            file: ARCHIVE,
+            digest: 'c'.repeat(64),
+            ids: ['BILL-001'],
+          },
+        ],
+      };
+    },
+    runner: async (call) => {
+      if (call.executable === 'git') {
+        if (call.args[0] === 'ls-remote')
+          return { status: 0, stdout: `${state.tip}\trefs/heads/develop\n` };
+        assert.notEqual(call.args[0], 'fetch', 'the fixture has no external remote calls');
+        return runner(call);
+      }
+      assert.equal(call.executable, 'gh');
+      if (call.args.includes('graphql')) {
+        if (!state.timelineAvailable) return { status: 1, stderr: 'timeline unavailable' };
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            data: {
+              node: {
+                id: pr.node_id,
+                number: pr.number,
+                merged: pr.merged,
+                mergeCommit: { oid: pr.merge_commit_sha },
+                headRefOid: pr.head.sha,
+                headRefName: pr.head.ref,
+                repository: { databaseId: repositoryId, nameWithOwner: repo.full_name },
+                timelineItems: {
+                  pageInfo: { hasNextPage: false },
+                  nodes: [{ commit: { oid: pr.merge_commit_sha }, mergeRefName: state.target }],
+                },
+              },
+            },
+          }),
+        };
+      }
+      if (call.args.includes('PUT')) {
+        state.calls++;
+        assert.deepEqual(JSON.parse(call.stdin), {
+          sha: head,
+          merge_method: 'squash',
+          commit_title: pr.title,
+        });
+        if (state.merge) return state.merge();
+        const result = resultOn(state.tip);
+        pr.state = 'closed';
+        pr.merged = true;
+        pr.merge_commit_sha = result;
+        state.tip = result;
+        return {
+          status: 0,
+          stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify({ merged: true, sha: result })}`,
+        };
+      }
+      assert.ok(call.args.includes('repos/example/flow/pulls/7'));
+      return { status: 0, stdout: JSON.stringify(pr) };
+    },
+  };
+  const verifyInput = { cwd: root, tool: 'merge-gate', number: 7 };
+  const mergeInput = {
+    ...verifyInput,
+    artifactDir: 'docs/plan',
+    expectedHead: head,
+    expectedTarget: 'develop',
+  };
+  return {
+    root,
+    target,
+    head,
+    pr,
+    state,
+    resultOn,
+    deps,
+    verifyInput,
+    mergeInput,
+    check: () => executeForgeSquash('forge-squash-precheck', mergeInput, deps),
+    merge: () =>
+      executeForgeSquash('forge-squash-merge', { ...mergeInput, mergeSubject: pr.title }, deps),
+    verify: () => executeForgeSquash('forge-squash-verify', verifyInput, deps),
+  };
+}
+
+test('direct squash verifies its original result after the unrelated target moves again', async (t) => {
+  const f = squashFixture(t);
+  f.pr.mergeable_state = 'behind';
+  const local = git(f.root, 'show-ref');
+  const check = await f.check();
+  assert.equal(check.status, 'qualified');
+  assert.equal(check.base, f.target);
+  assert.equal(git(f.root, 'show', '-s', '--format=%P', check.candidate), `${f.target} ${f.head}`);
+  const merge = await f.merge();
+  assert.equal(merge.status, 'acknowledged');
+  git(f.root, 'update-ref', 'refs/heads/newer', merge.resultOid);
+  git(f.root, 'checkout', '-q', 'newer');
+  f.state.tip = commit(f.root, 'advance after the original squash', { 'later.txt': 'later\n' });
+  const verdict = await f.verify();
+  assert.equal(verdict.status, 'verified');
+  assert.equal(verdict.resultOid, merge.resultOid);
+  assert.equal(verdict.parent, f.target);
+  assert.equal(f.state.inputs.at(-1).approvedPlans[0].file, ARCHIVE);
+  assert.equal((await f.merge()).status, 'verified');
+  assert.equal(f.state.calls, 1);
+  assert.equal(
+    git(f.root, 'show-ref')
+      .split('\n')
+      .filter((line) => !line.endsWith('/newer'))
+      .join('\n'),
+    local,
+  );
+  const records = await readForgeSquashAttempts(
+    {
+      cwd: f.root,
+      repository: 'github.com/example/flow',
+      number: 7,
+      plan: ARCHIVE,
+    },
+    f.deps,
+  );
+  assert.equal(records[0].status, 'verified');
+});
+
+test('a rewritten target blocks cached squash verification without changing the historical verdict', async (t) => {
+  const f = squashFixture(t);
+  const merge = await f.merge();
+  assert.equal(merge.status, 'acknowledged');
+  const verified = await f.verify();
+  assert.equal(verified.status, 'verified');
+
+  f.state.tip = f.target;
+  const blocked = await f.verify();
+  assert.equal(blocked.status, 'unverified');
+  assert.equal(blocked.reason, 'result-reachability-unproven');
+  assert.equal(blocked.resultOid, merge.resultOid);
+  assert.deepEqual(await f.merge(), blocked);
+  assert.equal(f.state.calls, 1);
+
+  f.state.tip = merge.resultOid;
+  assert.deepEqual(await f.verify(), verified);
+});
+
+test('a known overlap stops before submission and a strict branch refusal is forge policy', async (t) => {
+  const f = squashFixture(t);
+  f.state.semanticFailure = () => [{ code: 'delta-base-stale', id: 'BILL-001' }];
+  assert.equal((await f.merge()).reason, 'prospective-deltas');
+  assert.equal((await f.verify()).status, 'absent');
+  assert.equal(f.state.calls, 0);
+  f.state.semanticFailure = null;
+  f.pr.mergeable_state = 'behind';
+  f.state.merge = () => ({
+    status: 1,
+    stdout: 'HTTP/2 405 Method Not Allowed\r\n\r\n{"message":"The head branch is not up to date"}',
+  });
+  assert.equal((await f.check()).status, 'qualified');
+  const refusal = await f.merge();
+  assert.equal(refusal.reason, 'forge-policy');
+  assert.equal(refusal.httpStatus, 405);
+  assert.equal(refusal.mergeState, 'behind');
+  assert.equal(f.state.calls, 1);
+});
+
+test('concurrent submission and an open read after a lost response never resend the merge', async (t) => {
+  const f = squashFixture(t);
+  f.state.merge = () => ({ status: 1, stdout: '', error: new Error('lost response') });
+  const results = await Promise.all([f.merge(), f.merge()]);
+  assert.deepEqual(
+    results.map(({ status }) => status),
+    ['unresolved', 'unresolved'],
+  );
+  assert.equal((await f.verify()).status, 'unresolved');
+  assert.equal((await f.merge()).status, 'unresolved');
+  f.pr.merged = true;
+  f.pr.state = 'closed';
+  f.pr.merge_commit_sha = f.resultOn(f.target);
+  assert.equal((await f.verify()).status, 'unverified');
+  assert.equal((await f.merge()).status, 'unverified');
+  assert.equal(f.state.calls, 1);
+});
+
+test('an acknowledged squash reports a proven wrong historical target', async (t) => {
+  const f = squashFixture(t);
+  f.state.merge = () => {
+    const result = f.resultOn(f.target);
+    f.pr.merged = true;
+    f.pr.state = 'closed';
+    f.pr.merge_commit_sha = result;
+    f.state.target = 'refs/heads/another-target';
+    return {
+      status: 0,
+      stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify({ merged: true, sha: result })}`,
+    };
+  };
+  const acknowledgement = await f.merge();
+  const verdict = await f.verify();
+  assert.equal(verdict.status, 'wrong-target');
+  assert.equal(verdict.expectedTarget, 'develop');
+  assert.equal(verdict.actualTarget, 'another-target');
+  assert.equal(verdict.resultOid, acknowledgement.resultOid);
+  assert.equal((await f.merge()).status, 'wrong-target');
+  assert.equal(f.state.calls, 1);
+});
+
+test('recovered history records a wrong target after a lost acknowledgement and unavailable timeline', async (t) => {
+  const f = squashFixture(t);
+  f.state.merge = () => {
+    f.pr.merged = true;
+    f.pr.state = 'closed';
+    f.pr.merge_commit_sha = f.resultOn(f.target);
+    f.pr.head.sha = f.target;
+    f.state.target = 'refs/heads/another-target';
+    return { status: 1, stdout: '', error: new Error('lost response') };
+  };
+  assert.equal((await f.merge()).status, 'unresolved');
+  f.state.timelineAvailable = false;
+  const initial = await f.verify();
+  assert.equal(initial.status, 'unverified');
+  assert.equal(initial.reason, 'historical-merge-event-unavailable');
+  assert.equal(initial.actualTarget, null);
+  assert.equal(initial.resultOid, f.pr.merge_commit_sha);
+
+  f.state.timelineAvailable = true;
+  const verdict = await f.verify();
+  assert.equal(verdict.status, 'unverified');
+  assert.equal(verdict.expectedTarget, 'develop');
+  assert.equal(verdict.actualTarget, 'another-target');
+  assert.equal(verdict.resultOid, f.pr.merge_commit_sha);
+  assert.match(verdict.reason, /head-or-method-unverified/);
+  f.state.target = 'refs/heads/contradictory-target';
+  assert.deepEqual(await f.verify(), verdict);
+  f.state.timelineAvailable = false;
+  assert.deepEqual(await f.merge(), verdict);
+  assert.equal(f.state.calls, 1);
+});
+
+test('a recovered timeline cannot enrich an observation for a different result', async (t) => {
+  const f = squashFixture(t);
+  f.state.merge = () => ({ status: 1, stdout: '', error: new Error('lost response') });
+  assert.equal((await f.merge()).status, 'unresolved');
+  f.pr.merged = true;
+  f.pr.state = 'closed';
+  f.pr.merge_commit_sha = f.resultOn(f.target);
+  f.state.timelineAvailable = false;
+  const initial = await f.verify();
+  assert.equal(initial.reason, 'historical-merge-event-unavailable');
+
+  f.state.timelineAvailable = true;
+  f.state.target = 'refs/heads/another-target';
+  f.pr.merge_commit_sha = f.resultOn(f.head);
+  assert.notEqual(f.pr.merge_commit_sha, initial.resultOid);
+  assert.deepEqual(await f.verify(), initial);
+  assert.deepEqual(await f.merge(), initial);
+  assert.equal(f.state.calls, 1);
+});
+
+test('a late clean overlap is checked against the original result parent', async (t) => {
+  const f = squashFixture(t);
+  f.state.merge = () => {
+    const parent = commit(f.root, 'late change', {
+      'elsewhere.txt': 'different requirement scenario\n',
+    });
+    f.pr.merge_commit_sha = f.resultOn(parent);
+    f.pr.merged = true;
+    f.pr.state = 'closed';
+    f.state.tip = f.pr.merge_commit_sha;
+    f.state.semanticFailure = (input) =>
+      input.base === parent ? [{ code: 'delta-base-stale', id: 'BILL-001' }] : [];
+    return {
+      status: 0,
+      stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify({ merged: true, sha: f.state.tip })}`,
+    };
+  };
+  assert.equal((await f.merge()).status, 'acknowledged');
+  const verdict = await f.verify();
+  assert.equal(verdict.status, 'mismatch');
+  assert.notEqual(verdict.parent, f.target);
+  assert.deepEqual(verdict.failures, [{ code: 'delta-base-stale', id: 'BILL-001' }]);
+  assert.equal((await f.merge()).status, 'mismatch');
+  assert.equal(f.state.calls, 1);
 });

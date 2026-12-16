@@ -1246,13 +1246,56 @@ async function forgeDecision(input, artifact, identity, view, runner, mergeEvide
     return blocked(unsupported ? 'forge-approval-unsupported' : 'forge-read-failed');
   }
   const evidence = envelope.data.result;
+  const receiptHead = mergeEvidence?.receiptHead;
+  // A delivery PR made from a local plan can omit the marker. In that case the checked head and
+  // its newly archived plan supply the binding. Published-plan approval still requires its marker.
+  const markerMatches = (pr) =>
+    pr?.planPrMarkerError == null &&
+    (pr?.planPrMarker === mergePlanPath || (receiptHead !== undefined && pr?.planPrMarker == null));
   if (
     mergePlanPath !== undefined &&
     (evidence.pullRequest?.sameRepository !== true ||
       evidence.pullRequest?.number !== number ||
-      evidence.pullRequest?.planPrMarker !== mergePlanPath)
+      !markerMatches(evidence.pullRequest))
   ) {
     return blocked('pull-request-identity-unproven');
+  }
+  if (receiptHead !== undefined) {
+    const repository =
+      `${evidence.repository?.host}/${evidence.repository?.owner}/${evidence.repository?.repository}`.toLowerCase();
+    if (repository !== identity || evidence.provider !== 'github') {
+      return blocked('pull-request-identity-unproven');
+    }
+    if (evidence.trusted !== true) {
+      return blocked(
+        evidence.reason === 'author-permission-unavailable'
+          ? 'pull-request-trust-unavailable'
+          : 'pull-request-untrusted',
+      );
+    }
+    if (evidence.commitsComplete !== true) return blocked('forge-evidence-incomplete');
+    // Membership in the paged commit list alone cannot distinguish the PR head from an ancestor.
+    const current = await executeTrackerOperation(
+      'pr-read',
+      { cwd: artifact.cwdReal, number, remote: remoteUrl, deliveryIdentity: true },
+      { runner },
+    );
+    if (!current.ok) return blocked('forge-read-failed');
+    const pr = current.data.result;
+    if (
+      pr?.number !== number ||
+      pr?.state !== 'open' ||
+      pr?.sameRepository !== true ||
+      !markerMatches(pr) ||
+      pr?.base !== mergeEvidence.receiptTarget ||
+      pr?.deliveryIdentity?.baseRepository?.toLowerCase() !==
+        identity.slice(identity.indexOf('/') + 1) ||
+      pr?.deliveryIdentity?.headSha !== receiptHead ||
+      !evidence.commits.includes(receiptHead)
+    ) {
+      return blocked('pull-request-identity-unproven');
+    }
+    return { decision: { ...base, state: 'absent', source: null }, diagnostics: [], evidence };
   }
   const fetchHead = async () => {
     const fetched = await runGit(
@@ -1677,7 +1720,12 @@ async function verifyOperation(input, deps) {
         receiptDecision = { ...identity, state: 'blocked', source: null, blocker: withdrawal };
       }
     }
-    decision = mergeDecisions(receiptDecision, forge.decision);
+    decision =
+      deps.mergeEvidence?.receiptHead === undefined
+        ? mergeDecisions(receiptDecision, forge.decision)
+        : forge.evidence === undefined
+          ? forge.decision
+          : receiptDecision;
   }
   return {
     ...decision,
@@ -1725,6 +1773,32 @@ export function resolveMergeApprovalRemote(input, { runner }) {
     ['remote', 'get-url', requireRemote(input.remote)],
     { timeoutMs: GIT_TIMEOUT_MS },
   );
+}
+
+// Squash qualification requires a receipt and uses the named delivery PR to check its scope
+// and withdrawals. A review or approval comment cannot substitute for the receipt.
+export async function verifySquashPlanReceipt(
+  input,
+  { planPath, digest, remoteUrl, target },
+  deps,
+) {
+  const result = await executeOperation('verify', input, {
+    ...deps,
+    forgeOnly: false,
+    mergeEvidence: { planPath, remoteUrl, receiptHead: input.commit, receiptTarget: target },
+  });
+  if (!result.ok) return { approved: false, blocker: 'plan-approval-read-failed' };
+  const data = result.data;
+  if (data.state === 'approved' && data.source === 'receipt') {
+    if (data.digest !== digest || data.commit !== input.commit) {
+      return { approved: false, blocker: 'approval-digest-mismatch' };
+    }
+    return { approved: true, source: data.source, pullRequest: input.pullRequest };
+  }
+  return {
+    approved: false,
+    blocker: data.blocker ?? (data.state === 'stale' ? 'receipt-stale' : 'receipt-required'),
+  };
 }
 
 // Verify the exact archived view, first against an offline receipt on the local route, then

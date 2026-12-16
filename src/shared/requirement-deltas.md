@@ -157,13 +157,13 @@ The helper resolves and checks the private runtime root from either entry. Keep 
   leaves the unbound attempt for lookup. Report it locally and preserve the delivery evidence.
 - In hidden condition 13 use `pending-check` with `{cwd, tool, number, expectedHead, expectedTarget}`.
   Take `headSha` and the forge's unqualified `baseRef` branch from the same verified PR batch.
-  A passing delta precheck
-  is a pending delivery and takes the manual handback. Only `status: no-delta` admits the existing
-  merge checks. Before reporting readiness, re-read with `pending-check`. At the Phase-5 apply
-  boundary use `pending-merge` with the same fields and the resolved `delivery.mergeMethod`,
-  plus `mergeSubject` only if authorized by that route. Consume its verified success as the
-  result of the forge mutation. Never issue a second
-  merge call in response to a failure or unknown result.
+  For qualified GitHub squash use "Qualified GitHub squash" below. On the existing route a passing
+  delta precheck is a pending delivery and takes the manual handback. Only `status: no-delta`
+  admits the existing merge checks. Before reporting readiness, re-read with `pending-check`.
+  At the Phase-5 apply boundary use `pending-merge` with the same fields and the resolved
+  `delivery.mergeMethod`, plus `mergeSubject` only if authorized by that route. Consume its verified
+  success as the result of the forge mutation. Never issue a second merge call in response to a
+  failure or unknown result.
 - To apply an eligible local candidate with pending deltas, call `pending-merge` with
   `{cwd, tool, key, attemptId, localMerge: {operation, input}}`. Pass the exact 8b apply input
   for `local-merge` or `local-merge-direct`, including `targetOid`. The helper checks the pending
@@ -210,7 +210,8 @@ If the inspected candidate is already attached by the caller, carry that attempt
 publication and leave its bind to the caller. A record's planned target is checked after
 source lookup; a conflicting or ambiguous attempt stops publication.
 
-The current forge routes hand back a PR with pending deltas before a merge preview or mutation.
+The qualified GitHub squash route merges pending deltas under its guarded attempt. The other
+forge routes hand back a PR with pending deltas before a merge preview or mutation.
 After a manual merge, replay requires evidence binding the merge commit to its actual target
 branch at merge time, verified delivery lineage and a fresh local precheck. For GitHub use the
 verified PR's historical merge event and compare its commit and merge ref. A current PR base
@@ -235,7 +236,7 @@ slug joined by a slash, and `observe: true`, including for an
 already-merged PR without an issue receipt. Report matched records and observation gaps
 locally. In effective `merge`, pass confirmed merged attempts for that repository to keyed
 `replay`, oldest proven merge first. Skip no-delta and completed records. Skip overlapping
-deliveries whose order cannot be proved. The helper re-verifies every replay. For the
+deliveries whose order cannot be proved. The helper re-verifies every replay, including the durable squash verdict for qualified deliveries. For the
 explicitly named, already-merged PR also use its number to recover an unbound attempt.
 In `report`, perform no replay or bind. A `no-merge` limit or an unanswered offer keeps it
 report-only. Cleanup previews replay, discard and journal repair.
@@ -287,27 +288,69 @@ Reject a shallow repository, an inherited grafts override, a grafts file at
 Then require each OID to resolve to itself as a commit before using ancestry. For a fresh
 `state: open` read, exit 1 from `git --no-replace-objects merge-base --is-ancestor <target OID>
 <head OID>` confirms behind even when checks are green and Forgejo reports clean mergeability.
-Before evaluating the stale head as a candidate, return once to a new Phase-2 round under the
-existing whole-run limit. Carry the open status and pinned proof into trigger (a), which verifies
-ancestry again. If repair is unavailable or the budget is exhausted, hand back with the reason.
-After a Phase-5 error, use a fresh `pr-status-read` and a fresh fetch and proof for this return.
-Repair requires an explicit `state: open` from that read. A merged, closed, missing
-or unreadable state never starts repair.
+Apply the GitHub squash route below before selecting repair. On the existing route, confirmed
+behind returns once to a new Phase-2 round under the whole-run limit. Carry the open status and
+pinned proof into trigger (a), which verifies ancestry again. If repair is unavailable or the
+budget is exhausted, hand back with the reason. After an existing-route Phase-5 error, require
+a fresh `pr-status-read`, fetch and proof for this return. Repair requires an explicit
+`state: open` from that read. A merged, closed, missing or unreadable state never starts repair.
 
-Once the head contains the pinned target, evaluate condition 13 with `tool: merge-gate` and
-`route: forge`. Capture `affected`, `passed` and `forgeSystemState` with that batch's exact OID
-pair. A blocking result stops the run and admits no plan-closeout override. Outside hidden mode the
-existing Phase-5 route and draft-ready path require a passing result for the current pair with
-`data.affected: false` and `data.forgeSystemState: absent`. Only the helper's explicit `absent`
-proves that the pinned range lacks a System-State layer and that a possible forward target
-cannot expose a delta plan hidden by a later edit or revert.
-An affected pass, `present` or `unproven` hands back with `unqualified-merge-route` before any
-merge preview or mutation, even under strict up-to-date protection. A missing or unrecognized
-classification cannot establish absence and takes the same handback. Include any blocking
-check's own code and repair in that handback. Qualification for a guarded merge requires the
-server to atomically compare the exact head and target OIDs and preserve the checked tree.
-Neither current provider qualifies. Rebase stays unqualified on
-the guarded route. A status read or branch-policy check does not supply the atomic guarantee.
+On the existing route, once the head contains the pinned target, evaluate condition 13 with
+`tool: merge-gate` and `route: forge`. Capture `affected`, `passed` and `forgeSystemState` with that
+batch's exact OID pair. Outside hidden mode the existing Phase-5 route and draft-ready path require
+a passing result for the current pair with `data.affected: false` and `data.forgeSystemState: absent`.
+Only the helper's explicit `absent` proves that the pinned range lacks a System-State layer and that
+a possible forward target cannot expose a delta plan hidden by a later edit or revert.
+A missing or unrecognized classification cannot establish absence. On the remaining routes,
+an affected pass, `present` or `unproven` hands back with `unqualified-merge-route` before any
+merge preview or mutation, even under strict up-to-date protection. Include any blocking check's
+own code and repair. An atomic route would need to atomically compare the exact head and target
+OIDs and preserve the checked tree. A status read or branch-policy check does not supply the atomic guarantee.
+
+##### Qualified GitHub squash
+
+Only a repository identified by the forge adapter as GitHub on `github.com`, with
+`delivery.mergeMethod: squash`, can use this route. Gitea/Forgejo and the other merge methods keep their existing routes. At
+Phase 2 repair and loop exit where behind is the issue, and at condition 13 before any ready
+action, call
+`forge-squash-precheck` with `{cwd, tool: "merge-gate", artifactDir, number, expectedHead, expectedTarget}`.
+Use the verified runtime checkout, configured `plan.dir`, exact fresh PR head SHA and unqualified
+forge base ref. For a merge-ready evaluation, bind the head to `VERIFIED_HEAD_SHA`. A successful
+`data.status: qualified` with matching `expectedHead` and `expectedTarget` proves the clean
+prospective integration with the approved affected deltas for that batch. A clean unrelated
+advance needs no head update. Preserve forge policy,
+including a strict up-to-date requirement, and the normal genuine-conflict path. A strict
+up-to-date block is forge policy. On precheck failure retain the diagnostic and take only an
+independently eligible existing route or genuine-conflict repair. A policy block stops the
+affected route before repair or ready actions. The ordinary route may repair a strict behind
+branch only with evidence that its range is unaffected and System-State is absent: if needed,
+use "Publication recheck" on the pinned tips to prove both. A failed affected-delta check
+requires its stated repair before any merge. Overlap or missing approval requires that repair
+before a base sync can authorize delivery. Hidden Mode uses this route for qualified pending deltas and keeps
+`pending-check` / `pending-merge` for the established no-delta route.
+
+At the Phase-5 boundary call `forge-squash-merge` with the same fields and `mergeSubject` set to
+the current title checked by condition 9. The operation reruns qualification and persists the
+guarded attempt before sending the single head-guarded squash request. For Hidden Mode it holds
+the pending-state lock from the fresh check through submission. After submission or an ambiguous
+return, call `forge-squash-verify` with `{cwd, tool: "merge-gate", number}` to reconcile the original
+attempt. Use the same verifier on fresh-session entry and before post-merge effects. Only a
+successful `verified` permits verified closeout and, in Hidden Mode, replay before issue observation.
+On a later run, a successful `unresolved` verdict with `reason: authoritative-refusal` and
+`retryAllowed: true`, together with a fresh open unmerged PR read, permits a new qualification
+for this route only. Require the complete gate again and allow no automatic retry in the
+dispatch that received the refusal. A successful `absent` is an exact guarded store read proving
+no attempt. It admits existing manual and unaffected flows only on entry or observation without
+a qualified dispatch.
+
+A wrong-target or mismatch report names the actual merge result, expected and observed refs
+or affected IDs and states, and a follow-up PR when the correction is clear or an issue when
+it needs a decision. A known merge with unverified evidence reports its result and missing proof,
+including both refs where the historical target is known to differ. An unresolved attempt reports
+the uncertainty. All these outcomes, or an unreadable or unknown
+verdict, stop replay, issue-state mirroring and verified closeout. Keep Hidden Mode details local.
+Retain the original attempt and reconcile it on re-entry. No outcome authorizes a duplicate
+request, a fallback merge, a branch-repair retry after dispatch, or an automatic revert.
 
 #### Publication recheck
 

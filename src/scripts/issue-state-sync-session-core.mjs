@@ -5,7 +5,10 @@
 // import this module; it imports neither of them back.
 
 import { resolveConfiguration as resolveProjectConfiguration } from './config-resolve-core.mjs';
-import { ReadFailure, readPlanInventory } from './issue-plan-core.mjs';
+import { ReadFailure, gitReader, readPlanInventory } from './issue-plan-core.mjs';
+import { assertPinnedMergePair, originalObjectRunner } from './pr-delivery-git-core.mjs';
+import { forgeAttemptStore, isForgeOid } from './requirement-deltas-forge-attempt-core.mjs';
+import { forgeSquashResultReachable } from './requirement-deltas-forge-squash-core.mjs';
 import { executeOperation as trackerOperation } from './remote-tracker-core.mjs';
 
 // The most issues one `plan` or `apply` call takes.
@@ -158,6 +161,80 @@ export async function readInventory(input, references, reader, deps) {
   return inventory;
 }
 
+// A guarded store read precedes archive-based projection, even for an issue-only request.
+export async function readSquashAttempts(input, repository, deps) {
+  if (repository.provider !== 'github' || repository.host !== 'github.com') return [];
+  try {
+    const store = await forgeAttemptStore(
+      {
+        cwd: input.cwd,
+        runtimeRoot: input.runtimeRoot,
+        repository: `${repository.host}/${repository.slug.toLowerCase()}`,
+      },
+      { runner: deps.runner },
+    );
+    const records = (await store.list()).toReversed();
+    // A later qualification may cover only some of the plans of a refused attempt.
+    const seen = new Map();
+    return records.flatMap(({ number, target, plans, status, verdict, hiddenKey, replay }) => {
+      const known = seen.get(number) ?? new Set();
+      const relevant = plans.filter(({ original }) => !known.has(original));
+      relevant.forEach(({ original }) => known.add(original));
+      seen.set(number, known);
+      if (relevant.length === 0) return [];
+      return [
+        {
+          number,
+          target,
+          plans: relevant,
+          resultOid: verdict?.resultOid ?? null,
+          status:
+            hiddenKey !== null && status === 'verified' && !replay ? 'replay-pending' : status,
+        },
+      ];
+    });
+  } catch (error) {
+    throw new ReadFailure('squash-attempt-unreadable', error?.code ?? null);
+  }
+}
+
+// An archived plan and its former open path name the same plan.
+export function openPlanPath(planDir, file) {
+  const prefix = `${planDir}/archive/`;
+  return file.startsWith(prefix) ? `${planDir}/${file.slice(prefix.length)}` : file;
+}
+
+// Use the original commit graph of the target the session already fetched. Only a different
+// recorded target needs its own remote read.
+export function squashDeliveryCheck(input, targetOid, deps) {
+  const git = gitReader(originalObjectRunner(deps.runner), input.cwd);
+  const checked = new Map();
+  const reachable = async ({ target, resultOid }) => {
+    if (!isForgeOid(resultOid)) return false;
+    if (target !== input.baseBranch) {
+      return forgeSquashResultReachable({ cwd: input.cwd, target, resultOid }, deps);
+    }
+    try {
+      await assertPinnedMergePair({ cwd: input.cwd, base: resultOid, candidate: targetOid }, deps);
+      await git(['merge-base', '--is-ancestor', resultOid, targetOid], 'target-read-failed');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return async (attempt) => {
+    if (attempt === undefined) return null;
+    if (attempt.status !== 'verified') return attempt.status;
+    if (!checked.has(attempt)) checked.set(attempt, reachable(attempt));
+    return (await checked.get(attempt)) ? null : 'result-unreachable';
+  };
+}
+
+export async function requireVerifiedSquash(attempt, check) {
+  const blocker = attempt === undefined ? null : await check(attempt);
+  if (blocker !== null) throw new ReadFailure('squash-delivery-blocked', blocker);
+}
+
 // Rejections of `pr-merged-plan-evidence` that concern only the plan's recorded test results or an
 // issue header this module checks itself, so the merge still carries the plan.
 export const STILL_CARRIED = Object.freeze([
@@ -169,13 +246,23 @@ export const STILL_CARRIED = Object.freeze([
 ]);
 
 // What a merged pull request delivered for one issue, and the commit it left on its base.
-export async function readMerge(reader, input, reference, number) {
+export async function readMerge(reader, input, reference, number, attempts, check) {
+  const guarded = attempts.find((attempt) => attempt.number === number);
+  await requireVerifiedSquash(guarded, check);
   const evidence = await reader.read('pr-merged-plan-evidence', {
     number,
     // An external plan names no forge issue; its header is checked on the target copy.
     issues: [reference.issue ?? 1],
     planDir: input.planDir,
   });
+  if (
+    guarded !== undefined &&
+    evidence.outcome === 'evaluated' &&
+    (evidence.pullRequest?.mergeCommit !== guarded.resultOid ||
+      evidence.pullRequest?.base !== guarded.target)
+  ) {
+    throw new ReadFailure('squash-delivery-blocked', 'merge-evidence-mismatch');
+  }
   const archive = `${input.planDir}/archive/`;
   const paths = [
     ...evidence.issues.flatMap((issue) => issue.plans.map((plan) => plan.path)),

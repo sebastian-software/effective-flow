@@ -32,21 +32,27 @@ its own pinned pair. For diverged tips, the check compares the prospective merge
 against the actual target tip. An ordinary content conflict can still allow publication if
 the pinned layout proves System-State is absent, the conflict cannot affect delta inputs, and
 the check proves the combined result is unaffected. A conflicted spec requires stale-delta
-repair. A confirmed behind forge head returns to bounded base repair, even when checks are
-green. After an uncertain merge outcome, repair requires fresh confirmation that the PR is
-open and unmerged.
+repair. On the ordinary forge route a confirmed behind head returns to bounded base repair, even when
+checks are green. After an uncertain outcome on that route, repair requires a fresh read proving
+the PR is open and unmerged.
 
-An affected forge PR or one whose pinned range contains System-State requires a server route
-that atomically compares both the checked head and exact target tip and preserves the checked
-candidate tree. An up-to-date rule permits the target to advance to a commit already in the
-head's history, where the delta check could give a different result. The current GitHub and
-Forgejo routes hand back with `unqualified-merge-route` when the check finds a delta change,
-finds System-State or cannot prove its absence. Rebase remains unqualified on this guarded
-route because it may change the checked tree. A future route needs evidence of both server-side
-checks, including Forgejo's head guard. The ordinary merge and draft-ready paths require an
-unaffected check and proven System-State absence at both commits and every possible forward
-target in the checked head's history. An intermediate commit must also be clear of delta plan
-changes that the head reverses. The guarantee applies to Effective Flow's merge paths.
+For GitHub squash, first require a clean prospective integration of the exact PR head with the
+fresh target, and check approved affected deltas against that candidate. Unrelated target
+advances can pass without changing the PR head or invalidating its approval. The forge still
+enforces strict up-to-date policy. The direct merge request checks the head SHA and uses the
+validated PR title as the squash subject. Effective Flow persists a guarded attempt before the
+request and checks the historical target, actual parent and result against the approval before
+reporting verified delivery or applying issue-state effects. A lost acknowledgement with
+insufficient historical evidence stays unverified. Re-entry reconciles the original attempt.
+A wrong target, delta mismatch or unknown result blocks closeout, issue mirroring and private
+replay. Issue-state reconciliation checks the same attempt, including from linked worktrees that
+share the runtime root and when the only delivery evidence available is an implemented archive.
+
+Other forge routes require an unaffected check and proven System-State absence at both commits
+and every possible forward target in the checked head's history. Intermediate commits must also
+be clear of delta plan changes that the head reverses. Gitea/Forgejo and other merge methods hand
+back with `unqualified-merge-route` when the check finds deltas, System-State or cannot prove
+its absence. A status read or up-to-date rule cannot pin the target and result tree.
 
 Both local delivery and direct worktree completion check the exact fast-forward or merge candidate
 against the actual target's expected old tip, including `delivery.returnBranch`. The target update
@@ -55,8 +61,10 @@ delivery branch is retained; the caller must refresh the target, prepare and che
 Check failures likewise retain the branch and report the failure and repair. A stale delta requires
 rebasing the delta and renewed approval before rechecking.
 
-Hidden mode defers this merge-time check and its replay to work package 8c; it does not call the
-helper at this boundary. It is not evidence that the check passed.
+In Hidden Mode, qualified GitHub squash holds the private-state lock from the final precheck
+through submission. After verified delivery, replay rechecks private state under its own lock
+and must finish before issue observation. Manual recovery for deliveries without a guarded
+attempt continues to require independently verified merge lineage.
 
 ## Consequences
 
@@ -66,7 +74,7 @@ handback when the branch history contains System-State.
 
 ## Review triggers
 
-Review this decision when a forge route can demonstrate atomic enforcement of both OIDs and
-preservation of the checked tree, or when hidden-mode replay is implemented. The
+Review this decision when another forge route can supply equivalent historical proof, or a
+forge can atomically enforce both OIDs and preserve the checked tree. The
 [system-state concept](../concept/2026-12-08-living-system-state-and-lightweight-approval.md)
 records the broader outcome.

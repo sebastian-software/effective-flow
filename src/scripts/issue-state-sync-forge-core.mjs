@@ -50,14 +50,18 @@ import {
   isNumber,
   isObject,
   issueNotFound,
+  openPlanPath,
   STILL_CARRIED,
   readConfiguration,
   readDefaultBase,
   readInventory,
   readLogin,
   readMerge,
+  readSquashAttempts,
+  requireVerifiedSquash,
   requireRoles,
   skipReason,
+  squashDeliveryCheck,
   trackerReader,
 } from './issue-state-sync-session-core.mjs';
 
@@ -291,7 +295,19 @@ async function verifyApproval({ input, deps }, planPath, commit, pullRequest) {
 // state undecided: `{ carriers, undecided, behind }`. `behind` is whether a fresher target read may
 // decide it.
 async function planCarriers(context, planPath, { inPull, known, target }) {
-  const { git, heads, carriers, event, input, reader, reference, targetOid, merges } = context;
+  const {
+    git,
+    heads,
+    carriers,
+    event,
+    input,
+    reader,
+    reference,
+    targetOid,
+    merges,
+    attempts,
+    check,
+  } = context;
   const found = [];
   let undecided = false;
   if (inPull !== undefined) {
@@ -337,7 +353,7 @@ async function planCarriers(context, planPath, { inPull, known, target }) {
     else {
       const merge =
         merges.find((entry) => entry.number === number) ??
-        (await readMerge(reader, input, reference, number));
+        (await readMerge(reader, input, reference, number, attempts, check));
       if (!(await targetContains(git, merge.commit, targetOid))) behind = true;
     }
   }
@@ -359,7 +375,9 @@ async function gatherFacts(session, entry) {
         }
       : { login: external.login, issue: null, comments: external.comments };
   const { record } = readStatusComment(thread.comments, thread.login, reference);
-  const recorded = new Map((record?.plans ?? []).map((plan) => [plan.path, plan]));
+  const recorded = new Map(
+    (record?.plans ?? []).map((plan) => [openPlanPath(input.planDir, plan.path), plan]),
+  );
   // Another branch's merges and pull requests decide nothing here.
   const judged = [...recorded.values()].filter((plan) => plan.base === input.baseBranch);
 
@@ -375,6 +393,20 @@ async function gatherFacts(session, entry) {
   }
   const inventory = await session.inventory(entry);
   const { targetOid } = inventory;
+  // A claim precedes its merge request. Read attempts after pinning the target and carrier
+  // states, so a concurrent merge first observed by those reads cannot bypass the verdict.
+  const attempts = await readSquashAttempts(input, session.repository, deps);
+  const check = squashDeliveryCheck(input, targetOid, deps);
+  const checkNumber = (number) =>
+    requireVerifiedSquash(
+      attempts.find((attempt) => attempt.number === number),
+      check,
+    );
+  await checkNumber(event?.pullRequest);
+  for (const plan of judged) {
+    await checkNumber(plan.delivery);
+    await checkNumber(plan.planPullRequest);
+  }
   // A plan pull request can itself merge as the delivery, with no `delivery` in the record; while
   // the target still holds its plan as open, its merge only published it and is not read.
   const openOnTarget = new Set(
@@ -393,11 +425,47 @@ async function gatherFacts(session, entry) {
   const merges = [];
   for (const number of deliveries) {
     if (carriers.get(number)?.state !== 'merged') continue;
-    merges.push(await readMerge(reader, input, reference, number));
+    merges.push(await readMerge(reader, input, reference, number, attempts, check));
   }
 
   const linked = linkedPlans(inventory, reference);
   const git = gitReader(deps.runner, input.cwd);
+  const candidates = new Set([
+    ...recorded.keys(),
+    ...linked.map((plan) => openPlanPath(input.planDir, plan.path)),
+  ]);
+  if (event?.plan !== undefined) candidates.add(event.plan);
+  for (const merge of merges) merge.candidates.forEach((file) => candidates.add(file));
+
+  const targetPlans = new Map();
+  for (const attempt of attempts) {
+    for (const { original: planPath } of attempt.plans) {
+      if (candidates.has(planPath)) await requireVerifiedSquash(attempt, check);
+      if (!targetPlans.has(planPath)) {
+        targetPlans.set(
+          planPath,
+          await planAt(git, targetOid, planPath, {
+            reference,
+            input,
+            blocker: 'target-read-failed',
+          }),
+        );
+      }
+      const target = targetPlans.get(planPath);
+      if (target?.linked !== true) continue;
+      await requireVerifiedSquash(attempt, check);
+      if (target.base === input.baseBranch && target.status === 'implemented') {
+        candidates.add(planPath);
+        if (
+          !record?.settled.includes(attempt.number) &&
+          !merges.some((item) => item.number === attempt.number)
+        ) {
+          merges.push(await readMerge(reader, input, reference, attempt.number, attempts, check));
+        }
+      }
+    }
+  }
+
   const heads = await fetchHeads(
     git,
     [...carriers.values()]
@@ -405,13 +473,22 @@ async function gatherFacts(session, entry) {
       .map((carrier) => carrier.number),
     'forge-read-failed',
   );
-  const context = { git, heads, carriers, event, input, reader, reference, targetOid, merges };
+  const context = {
+    git,
+    heads,
+    carriers,
+    event,
+    input,
+    reader,
+    reference,
+    targetOid,
+    merges,
+    attempts,
+    check,
+  };
 
-  const candidates = new Set([...recorded.keys(), ...linked.map((plan) => plan.path)]);
-  if (event?.plan !== undefined) candidates.add(event.plan);
-  for (const merge of merges) merge.candidates.forEach((file) => candidates.add(file));
   const plans = [];
-  const openLinks = new Set(linked.map((plan) => plan.path));
+  const openLinks = new Set(linked.map((plan) => openPlanPath(input.planDir, plan.path)));
   // A revision of a linked plan in an open pull request, marked or not, is still pending work.
   // A plan archived on the target changes under its archive path; its open path names it elsewhere.
   const archiveDirectory = `${input.planDir}/archive/`;
@@ -421,7 +498,7 @@ async function gatherFacts(session, entry) {
     const revised = archived
       ? `${input.planDir}/${changed.slice(archiveDirectory.length)}`
       : changed;
-    if (candidates.has(revised) || linked.some((plan) => plan.path === revised)) {
+    if (candidates.has(revised)) {
       openLinks.add(revised);
     }
   }
@@ -430,18 +507,21 @@ async function gatherFacts(session, entry) {
   for (const planPath of candidates) {
     const known = recorded.get(planPath) ?? null;
     const blocker = 'target-read-failed';
-    const read = await planAt(git, targetOid, planPath, { reference, input, blocker });
+    const read = targetPlans.has(planPath)
+      ? targetPlans.get(planPath)
+      : await planAt(git, targetOid, planPath, { reference, input, blocker });
     const target = read === 'unreadable' ? null : read;
     // A merge evidence candidate of another issue is no plan of this one.
     if (known === null && event?.plan !== planPath && target?.linked === false) continue;
     const inPull = linked.find(
-      (plan) => plan.path === planPath && plan.location === 'pull-request',
+      (plan) =>
+        openPlanPath(input.planDir, plan.path) === planPath && plan.location === 'pull-request',
     );
     const own = await planCarriers(context, planPath, { inPull, known, target });
     const copy = target ?? own.carriers.find((carrier) => carrier.plan !== null)?.plan;
     const base = copy === undefined ? (known?.base ?? input.baseBranch) : copy.base;
     if (base !== input.baseBranch) {
-      plans.push({ path: planPath, elsewhere: true, base });
+      plans.push({ path: planPath, recordedPath: known?.path, elsewhere: true, base });
       if (known?.state === 'open') openLinks.add(planPath);
       continue;
     }
@@ -456,6 +536,7 @@ async function gatherFacts(session, entry) {
       (event.type === 'delivery' || event.pullRequest !== inPull?.pullRequest);
     const facts = {
       path: planPath,
+      recordedPath: known?.path,
       unreadable: read === 'unreadable' || own.undecided,
       target,
       carriers: own.carriers.filter((carrier) => carrier.plan !== null || carrier.state !== 'open'),

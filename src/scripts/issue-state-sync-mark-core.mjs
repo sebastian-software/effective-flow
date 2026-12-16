@@ -31,7 +31,9 @@ import {
   isNumber,
   isObject,
   readConfiguration,
+  readSquashAttempts,
   skipReason,
+  squashDeliveryCheck,
   trackerReader,
 } from './issue-state-sync-session-core.mjs';
 
@@ -60,24 +62,31 @@ export const isReference = (value) =>
   (isNumber(value.issue) || externalIssueValueValid(value.externalIssue));
 
 // An unsettled entry: a bare reference, an issue whose record is unsettled, or `{ reference, event }`
-// for a delivery not yet settled on that issue, whose `event` keeps the merge evidence a later run
-// revisits it from.
+// for a delivery not yet settled on that issue. A guarded attempt may have only a PR number
+// until its result is known and reachable.
 export const isUnsettledEntry = (value) =>
   isReference(value) ||
   (isObject(value) &&
     Object.keys(value).sort().join() === 'event,reference' &&
     isReference(value.reference) &&
     isObject(value.event) &&
-    Object.keys(value.event).sort().join() === 'commit,pullRequest' &&
     isNumber(value.event.pullRequest) &&
-    typeof value.event.commit === 'string' &&
-    OBJECT_ID.test(value.event.commit));
+    (Object.keys(value.event).join() === 'pullRequest' ||
+      (Object.keys(value.event).sort().join() === 'commit,pullRequest' &&
+        typeof value.event.commit === 'string' &&
+        OBJECT_ID.test(value.event.commit))));
 
 // The same entry in its one key order, so equal entries serialize equally.
 export const unsettledEntry = (reference, event) =>
   event === undefined
     ? reference
-    : { reference, event: { pullRequest: event.pullRequest, commit: event.commit } };
+    : {
+        reference,
+        event: {
+          pullRequest: event.pullRequest,
+          ...(event.commit === undefined ? {} : { commit: event.commit }),
+        },
+      };
 
 export const referenceOf = (entry) => (isReference(entry) ? entry : entry.reference);
 
@@ -87,8 +96,7 @@ export const uniqueReferences = (references) => [
 ];
 
 // The identity a mark belongs to: the repository the forge names for `cwd`, as `<host>/<slug>`.
-export async function readRepository(reader) {
-  const { host, slug } = await reader.read('repository-resolve');
+export function repositoryKey({ host, slug }) {
   if (typeof host !== 'string' || typeof slug !== 'string' || host === '' || slug === '') {
     throw new ReadFailure('repository-resolve-failed', null);
   }
@@ -194,10 +202,10 @@ const isResult = (value) =>
 // external done state unset, keeps its event when no readable record of the runner's own holds it:
 // on an external tracker, or beside a `writable: false` result, whose status comment a guard or
 // another login's comment kept from being written. Otherwise the record holds it, so only its issue
-// is stored. A kept event goes once a later result settles its delivery. A bare reference the
-// discovery reported stays unless its issue is gone or an evented entry of it is stored; discovery
-// reports it again only while its record is unsettled.
-export function storedEntries(results, deliveries, unsettled, external) {
+// is stored. An attempt with no known commit keeps its PR number until that delivery settles.
+// A bare reference the discovery reported stays unless its issue is gone or an evented entry of it
+// is stored; discovery reports it again only while its record is unsettled.
+export function storedEntries(results, deliveries, unsettled, external, attempts = []) {
   const key = (reference) => JSON.stringify(reference);
   const ownOf = (reference) => results.filter((result) => key(result.reference) === key(reference));
   const notCarried = (result) =>
@@ -224,12 +232,24 @@ export function storedEntries(results, deliveries, unsettled, external) {
   ]);
   for (const entry of candidates) {
     const own = ownOf(entry.reference);
+    const attemptOnly = entry.event.commit === undefined;
     const settles = (result) => (result.settled ?? []).includes(entry.event.pullRequest);
     const open = own.some((result) => unjudged(result, entry.event)) && !own.some(settles);
-    if (own.length === 0 || own.some(notCarried) || open) evented.push(entry);
-    else if (own.some((result) => result.outcome === 'skipped' || settles(result))) continue;
-    else if (external || own.some((result) => result.writable === false)) evented.push(entry);
-    else handled.push(entry.reference);
+    const blocked = attempts.some(
+      (attempt) => attempt.number === entry.event.pullRequest && attempt.status !== 'verified',
+    );
+    if (own.some((result) => result.reason === 'issue-not-found')) continue;
+    if (blocked || own.length === 0 || own.some(notCarried) || open) {
+      evented.push(entry);
+    } else if (
+      own.some((result) => settles(result) || (!attemptOnly && result.outcome === 'skipped'))
+    ) {
+      continue;
+    } else if (attemptOnly || external || own.some((result) => result.writable === false)) {
+      evented.push(entry);
+    } else {
+      handled.push(entry.reference);
+    }
   }
   const covered = new Set(evented.map((entry) => key(entry.reference)));
   const reported = [
@@ -313,14 +333,17 @@ export async function advanceMark(rawInput, deps) {
   if (skipped !== null) return { skipped };
   if (from === undefined) invalid('from must be the mark a final discovery page returned', 'from');
   const hold = [...new Set(input.hold)];
-  const references = storedEntries(results, deliveries, input.unsettled, external);
   const git = gitReader(deps.runner, checked.cwd);
   const text = async (args) => (await git(args, 'target-read-failed')).toString('utf8').trim();
   let identity;
   let target;
+  let attempts;
   try {
+    const reader = trackerReader(checked, configuration, deps);
+    const repository = await reader.read('repository-resolve');
+    attempts = await readSquashAttempts(checked, repository, deps);
     identity = {
-      repository: await readRepository(trackerReader(checked, configuration, deps)),
+      repository: repositoryKey(repository),
       baseBranch: checked.baseBranch,
       planDir: checked.planDir,
     };
@@ -366,6 +389,20 @@ export async function advanceMark(rawInput, deps) {
       }
     }
   }
+  const pending = new Set([
+    ...deliveries.map(({ pullRequest }) => pullRequest),
+    ...input.unsettled.filter((entry) => !isReference(entry)).map(({ event }) => event.pullRequest),
+  ]);
+  const check = squashDeliveryCheck(checked, target, deps);
+  const checkedAttempts = await Promise.all(
+    attempts
+      .filter(({ number }) => pending.has(number))
+      .map(async (attempt) => ({
+        number: attempt.number,
+        status: (await check(attempt)) ?? 'verified',
+      })),
+  );
+  const references = storedEntries(results, deliveries, input.unsettled, external, checkedAttempts);
   const size = Buffer.byteLength(JSON.stringify({ identity, mark, scannedAt, references }));
   if (size > MAX_STATE_BYTES - 1024) invalid('unsettled lists too many entries', 'unsettled');
   if (mark !== null) {

@@ -48,7 +48,7 @@ criteria are none: they never make condition 12 unmet.
   own dispatch.
 - **`Merge anyway`** appends the instance's digest and option to the wisdom file, so condition 12
   holds per its own hold rule. A changed head or merge base is a new instance with a new question;
-  a base merge the gate makes itself, such as after a `BEHIND` state at the ready step, therefore
+  a base merge the gate makes itself, such as after an unqualified `BEHIND` state at the ready step, therefore
   costs one more question.
 - **`Stop`** ends the run with the gap report and Phase 6, and nothing merges.
 
@@ -103,7 +103,8 @@ otherwise fresh fetches of the base and the pull-request head and another gate r
   `criteriaTruncated` is true;
 - every gap with its missing close-out step and the re-entry, and, where a `Merge anyway` covered
   it, that the pull request was merged with those plans not closed out;
-- after a merge only, from the recorded result of the evaluation that authorized it: each
+- after a merge, with verified delivery and completed Hidden Mode replay where the qualified squash
+  route applies, from the recorded result of the evaluation that authorized it: each
   `postMergeCriteria` entry with its plan path, its verifier and its text, quoted as data and marked
   as shortened where `truncated`; where `textWithheld` is true, per plan the count and the `key8`s
   with "text withheld: untrusted author". A run that did not merge lists no post-merge criteria;

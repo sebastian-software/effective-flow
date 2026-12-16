@@ -940,6 +940,18 @@ a re-read shows a new failure – the current round **ends** there and the run c
 round under "Round accounting". Every wait and every repair is therefore counted and bounded, and no
 run can push an unbounded number of commits onto someone's pull request.
 
+```lazy-include
+requirement-deltas
+when: Phase 2 assesses a behind GitHub squash head for repair or loop exit
+```
+
+For provider-identified GitHub.com squash, evaluate "Qualified GitHub squash" against the fresh head
+and base when considering behind-only repair and loop exit. A clean prospective integration
+with unrelated target advances needs no change to the head branch. On qualified evidence
+skip the behind-only triggers (a) and (b), and accept that evidence with forge-reported
+`MERGEABLE` for the loop's integrability test. Keep strict forge policy and genuine conflicts
+binding, including trigger (c).
+
 1. **Bring the head branch forward.** First apply "Repair stop". One local
    operation – merge `origin/<base>` into the head branch – has three triggers. Then, before any is
    evaluated, where the wisdom file holds a
@@ -1136,8 +1148,10 @@ when: Phase 2 step 2 needs the foreground checks wait outside the host-pr-watch 
    read shows a check failing as step 4 defines it, reports neither `BEHIND` nor `DIRTY`, and the
    wisdom file holds neither a trigger-(b) record nor a base-merge-unavailable record, run step
    1's ancestry check against that read's
-   `headSha` and `baseRef`. Where it states "behind", delegate nothing and end the round under "A
-   round runs forward only": the next round's step 1 fires trigger (b). An undetermined ancestry
+   `headSha` and `baseRef`. Where it states "behind" outside the qualified squash route,
+   delegate nothing and end the round under "A round runs forward only": the next round's step 1
+   fires trigger (b). For an eligible GitHub.com squash, apply the precheck to that read before
+   selecting this return. A qualified result preserves the ordinary failed-check delegation. An undetermined ancestry
    check does not hold the delegation back. Where that read reports `BEHIND` or `DIRTY` and the
    wisdom file holds the base-merge-unavailable record, delegate nothing and apply step 1's
    report-only run end; this also covers a `host-pr-watch` checks resume that re-enters at step 2.
@@ -1266,8 +1280,8 @@ any other unmet condition still ends the run. Its `missing` wait and the evaluat
 happen once per round and open no round; the `pending` route below starts a counted Phase-2 round.
 
 **The ready-step return** of "Draft ready for review" starts a Phase-2 round, counted like any
-other, and is that subsection's only exception to ending the run; on a merge state `BEHIND` – which
-starts it even where every condition holds, as its step 7 states – that round's trigger (a) brings
+other, and is that subsection's only exception to ending the run. On an unqualified merge state `BEHIND` – which
+starts it as its step 7 states – that round's trigger (a) brings
 the branch forward. Where the counter reaches
 `mergeGate.maxRounds` after the ready step, the report names the pull request as ready for review
 but not merged.
@@ -1349,7 +1363,7 @@ review surfaces, merge its candidates into the wisdom record, and evaluate every
 four results; never evaluate a partial batch. Any unmet condition ends the run with a report naming
 exactly that condition, and merges nothing – with the exceptions condition 11 states for itself,
 the ready-step return of "Draft ready for review" – pending checks or bots, absent or `UNKNOWN`
-mergeability, or a merge state `BEHIND` even where every condition holds, as its step 7 states –
+mergeability, or an unqualified merge state `BEHIND`, as its step 7 states –
 which starts a new Phase-2 round, and the
 **returning conditions**, which send the run back into Phase 3 while rounds
 remain instead of ending it. Two are returning conditions – condition 7 for a reviewer thread no
@@ -1490,8 +1504,9 @@ the draft-ready path, including a new batch after marking ready.
     failed call, nonzero exit or `ok: false` leaves it unmet.
 
 13. the requirement-delta merge check passes at the pinned target and verified head. In hidden mode
-    evaluate the delivery against the local evidence under "Hidden delivery". A failed or unknown
-    check leaves this condition unmet.
+    evaluate the delivery against the local evidence under "Hidden delivery". Apply "Qualified GitHub
+    squash" where eligible in either visibility mode. A failed or unknown check leaves this
+    condition unmet.
 
 ```lazy-include
 requirement-deltas
@@ -1540,17 +1555,23 @@ helper code and supplied mutation flag and HTTP status, and the actual observed 
 ### Phase 5: Merge
 
 If all Phase-4 conditions hold, apply the requirement-delta merge-route decision for that
-batch before reporting readiness or making any `pr-merge` call. In hidden mode apply "Hidden
-delivery" instead. Hand back a pending or unverified delivery before a forge merge preview.
+batch before reporting readiness or making any `pr-merge` call. On the remaining hidden route,
+apply "Hidden delivery" and hand back a pending or unverified delivery before a forge merge preview.
 In mode `report`, or when any Phase-4 condition failed, report the exact unmet condition and perform
 no merge. In mode `report` that is the only thing withheld: the repairs, any conflict resolution and
 its pushed merge commit, any bot trigger Phase 3 posted, and the delegated `{{SKILL:iterate}}` rounds
 of the earlier phases have already happened, and the run ends by reporting whether the pull request
 is merge-ready and what a merge run would still need.
 
-On the eligible merge path call `pr-merge` with `delivery.mergeMethod` and `VERIFIED_HEAD_SHA`
-as the expected head outside hidden mode. Inspect the dry-run preview and repeat with `--apply`.
-In hidden mode use only `pending-merge` as specified in "Hidden delivery", which holds its lock
+For the qualified route, run `forge-squash-merge` then `forge-squash-verify` under "Qualified GitHub
+squash". Retain both results for Phase 6, including a failure before a claim. Only a verified
+outcome continues to Phase 5.5. Any other outcome ends at Phase 6, with no fallthrough or duplicate
+request. Report a definitive policy refusal as policy, even when the verifier reports no delivery.
+
+The following steps apply to the existing routes. On the eligible merge path call `pr-merge` with
+`delivery.mergeMethod` and `VERIFIED_HEAD_SHA` as the expected head outside hidden mode.
+Inspect the dry-run preview and repeat with `--apply`.
+On the remaining hidden route use only `pending-merge` as specified in "Hidden delivery", which holds its lock
 from the fresh local evidence check through mutation.
 
 - If the expected head SHA no longer matches the current head, the operation **fails closed**: a
@@ -1564,8 +1585,16 @@ from the fresh local evidence check through mutation.
 
 Enter this phase only after a fresh PR read proves either that Phase 5 merged the pull request or
 that Phase 0 selected observer-only mode. That read is a `pr-read` with `receiptContext: {}`.
-After a successful hidden Phase-5 merge reconcile the corresponding local record under
-"Hidden delivery", before the issue-receipt allowlist. A verified no-delta receipt has no changes
+
+```lazy-include
+requirement-deltas
+when: Phase 5.5 starts for a PR on the verified GitHub.com repository or for a Hidden Mode delivery
+```
+
+Before any replay or issue access, apply "Qualified GitHub squash" verification for GitHub.com PRs,
+including observer-only re-entry. Reconcile a verified hidden delivery under "Hidden delivery"
+and require completed replay before the issue-receipt allowlist. Report a merge awaiting replay
+as partial delivery. With no guarded attempt preserve manual reconciliation. A verified no-delta receipt has no changes
 to replay. Every ending below preserves the merge result and makes no tracker access. After a `valid` Phase 0
 receipt, a non-`valid` entry read makes the Phase 6 result `changed`. A digest mismatch Entry step
 4 recorded makes the Phase 6 result `changed` and ends this phase. Without a `valid` Phase 0
@@ -1695,9 +1724,10 @@ only `wait` for the report-and-stop path and retains its existing structured ret
      merge, that the pull request is ready for review but not merged;
    - condition 12: in hidden mode that it did not apply; otherwise, where `merge-gate-plan-closeout`
      was loaded, its "Phase 6 report lines";
-   - condition 13's checked OID pair, affected status and System-State classification, any
-     failure and repair, or its local evidence outcome. Report a route refusal as
-     `unqualified-merge-route`.
+   - condition 13's checked OID pair, affected status and System-State classification, failure
+     and repair, or its local evidence outcome. For a qualified squash report the durable verdict
+     and facts under "Qualified GitHub squash", including a known merge even when delivery is
+     blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`.
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
      `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed
      (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback
@@ -1724,7 +1754,8 @@ only `wait` for the report-and-stop path and retains its existing structured ret
      changed neither this gate result nor the pull request. With no retained candidate, emit nothing.
 3. Emit the next-step block per the shared selection in `next-steps` as the last element of that
    chat report, with the verified source association, complete retained planning basis and observed
-   merge/issue outcomes; after a merge, apply its merged merge-gate candidate order. Only for
+   merge/issue outcomes. After verified delivery, apply its merged merge-gate candidate order.
+   For a guarded attempt with blocked closeout, use only its stated verification or follow-up. Only for
    generic fallback, prefer the merged-but-linked-issues-open row when an open, timed out,
    unobservable, or `terminal (cancelled)` outcome leaves actual reconciliation that observer-only
    re-entry can address. An intentionally open parent for later packages does not qualify by

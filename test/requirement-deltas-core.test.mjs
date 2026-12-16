@@ -33,6 +33,7 @@ import { planSectionsByMeaning } from '../src/scripts/plan-lint-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import {
   PAYLOAD_VERSION,
+  checkForgeSquashIntegration,
   entryStateNamesPlan,
   executeOperation,
   parseDeltaSections,
@@ -2530,6 +2531,169 @@ test('merge-check: an independent delta passes after merging a proven archive fr
     result.data.plans.map(({ file }) => file),
     ['docs/plan/archive/2026-12-14-export.md'],
   );
+});
+
+test('squash integration: an unchanged approved head survives target movement but archive and requirement drift block', async (t) => {
+  const { root } = repository(t);
+  git(root, 'remote', 'set-url', 'origin', 'https://github.com/acme/delta-fixture.git');
+  const start = git(root, 'rev-parse', 'HEAD');
+  const artifactDir = 'docs/plan';
+  const file = `${artifactDir}/2026-12-14-billing.md`;
+  const archive = `${artifactDir}/archive/2026-12-14-billing.md`;
+  const spec = `${SPECS}/billing.md`;
+  const approvedBase = hashOf(fixture('billing.md'), 'BILL-001');
+  const plan = planText({
+    deltas: block('modify BILL-001', [`Base: ${approvedBase}`], MODIFIED_BILL_001),
+  });
+  const digest = approvalViewFromText(plan, { kind: 'plan' }).digest;
+  git(root, 'switch', '-c', 'delivery');
+  write(root, file, plan);
+  const local = deps();
+  const receipt = await approval(
+    'receipt-write',
+    {
+      cwd: root,
+      kind: 'plan',
+      artifactDir,
+      file,
+      runState: 'interactive',
+      invocation: 'top-level',
+      confirmedDigest: digest,
+    },
+    local,
+  );
+  assert.equal(receipt.ok, true, JSON.stringify(receipt));
+  const applied = await executeOperation(
+    'apply',
+    { cwd: root, tool: 'build', artifactDir, file, approvalDigest: digest },
+    local,
+  );
+  assert.equal(applied.data?.status, 'applied', JSON.stringify(applied));
+  write(root, archive, plan.replace('Not implemented', 'Implemented'));
+  rmSync(join(root, file));
+  const commit = (subject) => {
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', subject);
+    return git(root, 'rev-parse', 'HEAD');
+  };
+  const head = commit('implement approved billing delta');
+  git(root, 'switch', 'main');
+  write(root, 'README.md', '# New target documentation\n');
+  const base = commit('advance target');
+  git(root, 'merge', '--squash', head);
+  const candidate = commit('squash approved delivery');
+  assert.deepEqual(git(root, 'rev-list', '--parents', '-1', candidate).split(' '), [
+    candidate,
+    base,
+  ]);
+  assert.equal(git(root, 'rev-parse', 'delivery'), head);
+  assert.equal(git(root, 'merge-base', base, head), start);
+
+  const repoIdentity = { id: 1, full_name: 'acme/delta-fixture' };
+  const pullRequest = 19;
+  const precheckDeps = {
+    ...local,
+    runner(call) {
+      if (call.executable !== 'gh') return local.runner(call);
+      const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+      if (call.args[0] === '--version') return ok('gh version 2.50.0 (2024-05-01)\n');
+      if (call.args[0] === 'auth' || call.args.includes('--help')) return ok();
+      if (call.args.includes('graphql')) {
+        const { query } = JSON.parse(call.stdin);
+        const field = ['comments', 'reviews', 'commits'].find((name) =>
+          query.includes(`${name}(first:100`),
+        );
+        assert.ok(field, query);
+        const nodes = field === 'commits' ? [{ commit: { oid: head } }] : [];
+        return ok(
+          JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  [field]: { nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } },
+                },
+              },
+            },
+          }),
+        );
+      }
+      const command = call.args.join(' ');
+      if (command.includes('/collaborators/alice/permission')) return ok('{"permission":"write"}');
+      if (call.args.at(-1) === 'user') return ok('{"login":"alice"}');
+      assert.match(command, /\/pulls\/19(?:\s|$)/);
+      const pull = {
+        number: pullRequest,
+        title: 'Deliver billing',
+        body: `<!-- effective-flow-plan-pr:v1 ${JSON.stringify({ plan: file })} -->`,
+        state: 'open',
+        merged: false,
+        user: { login: 'alice' },
+        head: { ref: 'delivery', sha: head, repo: repoIdentity },
+        base: { ref: 'main', repo: repoIdentity },
+      };
+      return ok(`HTTP/2 200\r\n\r\n${JSON.stringify(pull)}`);
+    },
+  };
+  const input = {
+    cwd: root,
+    artifactDir,
+    base,
+    candidate,
+    head,
+    pullRequest,
+    expectedTarget: 'main',
+  };
+  const precheck = await checkForgeSquashIntegration(input, precheckDeps);
+  assert.equal(precheck.passed, true, JSON.stringify(precheck));
+  assert.equal(precheck.affected, true);
+  assert.deepEqual(precheck.plans, [
+    {
+      file: archive,
+      original: file,
+      digest,
+      ids: ['BILL-001'],
+      approval: { approved: true, source: 'receipt', pullRequest },
+    },
+  ]);
+
+  const offline = {
+    ...local,
+    runner(call) {
+      assert.equal(call.executable, 'git', 'historical verification uses the captured binding');
+      return local.runner(call);
+    },
+  };
+  const postcheck = (overrides = {}) =>
+    checkForgeSquashIntegration({ ...input, approvedPlans: precheck.plans, ...overrides }, offline);
+  assert.equal((await postcheck()).passed, true);
+  assert.equal(
+    (await postcheck({ approvedPlans: [] })).failures[0].blocker,
+    'unapproved-integration-plan',
+  );
+
+  // Only the archive changed. The requirement still matches the approved after-state.
+  git(root, 'switch', '-c', 'modified-archive');
+  write(root, archive, plan.replace('Change billing.', 'Change invoice numbering.'));
+  const changedArchive = await postcheck({ candidate: commit('edit approved archive') });
+  assert.equal(changedArchive.passed, false);
+  assert.equal(changedArchive.failures[0].blocker, 'integration-archive-mismatch');
+  assert.equal(changedArchive.changes[0].covered, true);
+
+  git(root, 'switch', '-c', 'late-overlap', base);
+  const overlap = fixture('billing.md').replace('carries number', 'uses number');
+  assert.notEqual(overlap, fixture('billing.md'));
+  write(root, spec, overlap);
+  const historicalBase = commit('advance the same requirement');
+  write(root, spec, git(root, 'show', `${candidate}:${spec}`));
+  write(root, archive, git(root, 'show', `${candidate}:${archive}`) + '\n');
+  const historicalResult = commit('deliver approved after-state over a stale before-state');
+  const stale = await postcheck({ base: historicalBase, candidate: historicalResult });
+  assert.equal(stale.passed, false);
+  const mismatch = stale.failures.find(({ code }) => code === 'delta-base-stale');
+  assert.equal(mismatch.id, 'BILL-001');
+  assert.equal(mismatch.expectedBefore, approvedBase);
+  assert.equal(mismatch.observedBefore, hashOf(overlap, 'BILL-001'));
+  assert.equal(mismatch.observedAfter, mismatch.expectedAfter);
 });
 
 test('merge-check: all plans use the first origin URL even after the alias changes', async (t) => {
