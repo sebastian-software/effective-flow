@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 2017
+contextBudget: 2022
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -613,11 +613,11 @@ when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` 
   surfaces that did read.
 
   If the PR is already merged/closed, report that and optionally offer local mode.
-  In Hidden Mode, before fetching or provisioning the PR checkout, run `pending-check` per
-  "Hidden delivery" in the deferred `requirement-deltas` fragment. Use `headSha` and `baseRef`
-  from the status snapshot as `expectedHead` and `expectedTarget`. Stop locally if either is
-  unavailable or the helper returns no valid envelope. On `delivery-replaced`, take the terminal
-  local handback.
+  **Hidden PR handover check.** In Hidden Mode, before fetching or provisioning the PR checkout, run
+  `pending-check` per "Hidden delivery" in the deferred `requirement-deltas` fragment. Use
+  `headSha` and `baseRef` from the status snapshot as `expectedHead` and `expectedTarget`.
+  Stop locally if either is unavailable or the helper returns no valid envelope. On
+  `delivery-replaced`, take the terminal local handback.
 
   Take the free-text instructions in as additional items.
   Fetch the PR head branch (update via fetch/pull without rebase or force). When the invocation
@@ -637,7 +637,7 @@ when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` 
 
 ```lazy-include
 requirement-deltas
-when: Phase 1 checks a Hidden Mode PR before fetching or provisioning, or an iterate round is about to push a verified result or hand back local commits
+when: Phase 1 or a Phase 4 capacity resume checks a Hidden Mode PR, or an iterate round is about to push a verified result or hand back local commits
 ```
 
 - **Local mode:** Take the complete open diff of the current branch against
@@ -1034,6 +1034,12 @@ This phase is the round's full-suite point. Its mode is `full` unless Phase 0 ho
 `Review-fix validation:` line, which {{SKILL:merge-gate}} never sends for a CI repair: a standalone
 run in local or PR mode and a CI repair therefore always validate `full`, reported with one reason
 line.
+
+When a Hidden Mode PR `Capacity resume:` enters Phase 4, read `pr-status-read` fresh for the
+verified provider and PR number before starting validation or correction. Stop locally if either
+identity is unverified, the read fails or the PR is no longer open. Load the deferred
+`requirement-deltas` fragment and apply Phase 1's "Hidden PR handover check" with this fresh
+status before continuing.
 
 ```lazy-include
 iterate-review-fix-validation
