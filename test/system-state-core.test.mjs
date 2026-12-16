@@ -383,7 +383,8 @@ test('a symlinked or non-regular layer file is unsafe-path in standard mode', as
 
 // Invariant: hidden-mode reads pass the runtime-state guard: a symlinked or non-regular layer file
 // is `unsafe-path`, an unsafe directory chain fails the whole call, and a guard refusal (here an
-// `.effective-flow/` that is not ignored) is `unreadable`.
+// `.effective-flow/` that is not ignored) is `unreadable`. A stopped hidden call, though its layout
+// resolved an ADR directory, names no `adrDir`.
 test('hidden mode applies the directory-chain guard and classifies layer files before the guarded read', async (t) => {
   const { base, root } = hiddenRepository(t);
   unlinkSync(join(root, '.effective-flow/system/glossary.md'));
@@ -411,6 +412,10 @@ test('hidden mode applies the directory-chain guard and classifies layer files b
   assert.equal(unsafe.status, 'unsafe-path');
   assert.equal(unsafe.reason, 'hidden-directory-chain');
   assert.deepEqual(unsafe.files, []);
+  assert.equal(unsafe.adrDir, null);
+  const unsafeCheck = await check(chained);
+  assert.equal(unsafeCheck.reason, 'hidden-directory-chain');
+  assert.equal(unsafeCheck.adrDir, null);
 });
 
 // ---------------------------------------------------------------------------------------------
