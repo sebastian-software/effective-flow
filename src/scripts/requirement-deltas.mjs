@@ -20,6 +20,12 @@
 //   checks approved requirement deltas at two pinned commits for the chosen delivery route.
 //   Forge results report forgeSystemState: absent, present or unproven for merge routing.
 //
+//   forge-squash-precheck / forge-squash-merge
+//     {cwd, tool:"merge-gate", artifactDir, number, expectedHead, expectedTarget, mergeSubject?}
+//     qualify or submit a direct, head-guarded GitHub squash. Merge requires the checked subject.
+//   forge-squash-verify {cwd, tool:"merge-gate", number}
+//     reconciles the original durable attempt and verifies its historical Git result.
+//
 // Hidden-mode operations also take {cwd, tool, mode?}. They return private data.
 //   pending-record {artifactDir, file, planCwd?, supersedes?}
 //     captures before archive. Data: {status:"captured", key, noDelta}.
@@ -90,10 +96,18 @@ import {
   executeHiddenDelivery,
   HIDDEN_DELIVERY_OPERATIONS,
 } from './requirement-deltas-delivery-core.mjs';
+import {
+  executeForgeSquash,
+  FORGE_SQUASH_OPERATIONS,
+} from './requirement-deltas-forge-squash-core.mjs';
 import { HiddenRequirementDeltasError } from './requirement-deltas-hidden-core.mjs';
 import { MAX_INPUT_BYTES } from './runtime-state-guard.mjs';
 
-const OPERATIONS = [...REQUIREMENT_DELTAS_OPERATIONS, ...HIDDEN_DELIVERY_OPERATIONS];
+const OPERATIONS = [
+  ...REQUIREMENT_DELTAS_OPERATIONS,
+  ...HIDDEN_DELIVERY_OPERATIONS,
+  ...FORGE_SQUASH_OPERATIONS,
+];
 
 // Reads stdin as one JSON object, at most `MAX_STDIN_BYTES`; anything else is `INVALID_INPUT`.
 async function readStdin(stream = process.stdin, limit = MAX_STDIN_BYTES) {
@@ -143,9 +157,18 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       env: process.env,
       ...io.deps,
     };
-    envelope = HIDDEN_DELIVERY_OPERATIONS.includes(operation)
-      ? { ok: true, operation, data: await executeHiddenDelivery(operation, input, deps) }
-      : await executeOperation(operation, input, deps);
+    if (FORGE_SQUASH_OPERATIONS.includes(operation)) {
+      const data = await executeForgeSquash(operation, input, {
+        ...deps,
+        authorizeHiddenSquash: (fields, _mutation, qualify) =>
+          executeHiddenDelivery(operation, fields, deps, qualify),
+      });
+      envelope = { ok: true, operation, data };
+    } else {
+      envelope = HIDDEN_DELIVERY_OPERATIONS.includes(operation)
+        ? { ok: true, operation, data: await executeHiddenDelivery(operation, input, deps) }
+        : await executeOperation(operation, input, deps);
+    }
   } catch (error) {
     if (HIDDEN_DELIVERY_OPERATIONS.includes(operation)) {
       const known =
@@ -169,6 +192,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
             : {}),
         },
       };
+    } else if (FORGE_SQUASH_OPERATIONS.includes(operation)) {
+      envelope = { ...errorEnvelope(operation, error), operation };
     } else envelope = errorEnvelope(operation, error);
   }
   stdout.write(`${JSON.stringify(envelope)}\n`);

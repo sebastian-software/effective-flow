@@ -4,7 +4,8 @@ This fragment carries the body of Phase 5.5: steps 1 to 7 and the transition gat
 under its closing heading, the per-issue items Phase 6 reports for what those steps observed. It
 loads at the moment Phase 5.5 begins, and what decides that moment stays in
 `{{SKILL:merge-gate}}`'s always-loaded core – the entry condition requiring a fresh read that proves
-the merge or observer-only mode, and the missing-receipt rule that ends the phase without heuristic
+the merge or observer-only mode, the durable qualified-squash verdict and Hidden Mode replay, and
+the missing-receipt rule that ends the phase without heuristic
 tracker access. Those two are the reason this fragment is the steps and not the whole section: the
 entry condition is stated a third time inside the region below, so moving all of it would leave the
 run deciding whether it may enter this phase from text it has not loaded.

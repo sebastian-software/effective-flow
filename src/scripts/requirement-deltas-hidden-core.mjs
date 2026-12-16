@@ -23,6 +23,7 @@ import {
   specIndex,
   writeHiddenSpecEdit,
 } from './requirement-deltas-core.mjs';
+import { archivePathFor } from './pr-delivery-git-core.mjs';
 import {
   MAX_INPUT_BYTES,
   O_NOFOLLOW,
@@ -416,7 +417,9 @@ function verifyRecord(state, name) {
     if (
       digest(delivery) !== digest(attempt.delivery) ||
       digest({ delivery, ordinal }) !== attempt.id ||
-      (attempt.binding !== null && !validBinding(attempt.binding, attempt.delivery))
+      (attempt.binding !== null && !validBinding(attempt.binding, attempt.delivery)) ||
+      (attempt.forgeSquash !== undefined &&
+        (attempt.forgeSquash !== true || delivery.route !== 'pr' || attempt.binding === null))
     )
       fail('invalid-record', 'A delivery attempt does not match its stored identity');
   }
@@ -1383,8 +1386,31 @@ function mergeObservation(observed) {
   };
 }
 
+async function requireSquashReplay(runtime, record, attempt, observation) {
+  if (attempt.delivery.route !== 'pr') return;
+  if (typeof runtime.deps.requireSquashReplay === 'function')
+    return runtime.deps.requireSquashReplay(runtime, record, attempt, observation);
+  if (attempt.forgeSquash === true)
+    fail('delivery-unverified', 'The qualified squash verdict is unavailable');
+}
+
+async function confirmCompletedReplay(runtime, record) {
+  const observation = record.completion;
+  if (observation?.route !== 'pr') return;
+  const attempt = record.attempts.find(({ binding }) => binding?.number === observation.number);
+  if (!attempt) return;
+  const complete = await requireSquashReplay(runtime, record, attempt, observation);
+  await complete?.();
+}
+
 async function replay(runtime, record, attempt, observation, prepared) {
   let { journal } = record;
+  const complete = await requireSquashReplay(
+    runtime,
+    record,
+    attempt,
+    journal?.confirmation ?? observation,
+  );
   if (journal === null) {
     if (!delivered(observation)) fail('delivery-unverified', 'The delivery has not completed');
     journal = {
@@ -1413,6 +1439,7 @@ async function replay(runtime, record, attempt, observation, prepared) {
     changes = await verifyReplay(runtime, record, journal);
   }
   const terminal = await finish(runtime, record, 'completed', journal.confirmation);
+  await complete?.();
   return {
     ...terminal,
     changes,
@@ -1444,6 +1471,8 @@ async function runDelivery(runtime, records, record, input, operation) {
     fail('delivery-mismatch', 'The pull request changed after the authorization read');
   if (record.status === 'discarded') {
     if (!delivered(observation) && observation.state !== 'open') return terminalStatus(record);
+    if (delivered(observation) && !record.noDelta)
+      await requireSquashReplay(runtime, record, attempt, observation);
     if (operation !== 'precheck') {
       record = { ...record, status: 'pending' };
       await save(runtime, recordName(record.key), record);
@@ -1613,6 +1642,7 @@ export async function processHiddenDelivery(operation, input, deps) {
     const records = await scan(runtime);
     const state = requireRecord(records, input.key);
     if (state.value.status === 'completed') {
+      if (operation === 'replay') await confirmCompletedReplay(runtime, state.value);
       // Cleanup interrupted after publishing the receipt, before deleting the private payload.
       if (operation !== 'precheck') await readState(runtime, recordName(input.key), true);
       return terminalStatus(state.value);
@@ -1624,9 +1654,59 @@ export async function processHiddenDelivery(operation, input, deps) {
   return operation === 'precheck' ? run() : locked(runtime, run);
 }
 
+async function qualifyHiddenSquash(runtime, records, record, attempt, current, authorize) {
+  if (
+    record.status !== 'pending' ||
+    record.journal !== null ||
+    attempt.mergeAttempt ||
+    supersededBy(records, record.key) ||
+    !record.plan ||
+    record.plan.artifactDir !== runtime.input.artifactDir
+  )
+    fail('delivery-unresolved', 'The pending delta record cannot authorize this request');
+  const observation = await observe(runtime, attempt, current.number);
+  if (
+    observation.state !== 'open' ||
+    observation.head !== runtime.input.expectedHead ||
+    observation.target !== runtime.input.expectedTarget
+  )
+    fail('delivery-mismatch', 'The exact pending delivery changed');
+  const captured = await capture({
+    ...runtime,
+    input: { ...runtime.input, cwd: runtime.root, ...record.plan },
+  });
+  if (
+    captured.key !== record.key ||
+    digest(captured.snapshot) !== record.payloadHash ||
+    captured.base !== `origin/${current.target}` ||
+    captured.noDelta
+  )
+    fail('approval-mismatch', 'The current hidden plan approval differs from the pending delivery');
+  const repaired =
+    record.supersedes === null ? new Set() : await checkRepair(runtime, records, record);
+  const prepared = await prepare(runtime, record);
+  await checkOverlaps(runtime, records, record, prepared.targets, observation, repaired);
+  return authorize({
+    key: record.key,
+    attemptId: attempt.id,
+    branch: current.branch,
+    plan: {
+      original: record.plan.file,
+      file: archivePathFor(record.plan.file),
+      digest: record.key.split('@').at(-1),
+      ids: [...idsOf(record)],
+    },
+    async claimHidden() {
+      const bound = recordWithBinding(record, attempt, observation);
+      const next = { ...attemptOf(bound, attempt.id), forgeSquash: true };
+      await save(runtime, recordName(record.key), withAttempt(bound, next));
+    },
+  });
+}
+
 // Discover by PR number or source before making any decision about its target or head. Use the
 // fresh observation and the same store lock for the final positive-receipt authorization.
-export async function processHiddenPullRequest(operation, input, deps) {
+export async function processHiddenPullRequest(operation, input, deps, qualifySquash) {
   const runtime = await openRuntime(input, deps);
   const run = async () => {
     const current = await deps.readPullRequest(runtime, input.number);
@@ -1674,8 +1754,12 @@ export async function processHiddenPullRequest(operation, input, deps) {
       if (applicable.length !== 1)
         fail('delivery-conflict', 'Multiple pending attempts match this pull request');
       const [{ record, attempt }] = applicable;
+      if (qualifySquash)
+        return qualifyHiddenSquash(runtime, records, record, attempt, current, qualifySquash);
       return runDelivery(runtime, records, record, { ...input, attemptId: attempt.id }, operation);
     }
+    if (qualifySquash)
+      fail('receipt-missing', 'A unique approved pending delta record is required');
     const receipts = applicableMatches.filter(
       ({ record, attempt }) =>
         record.noDelta &&
@@ -1686,7 +1770,10 @@ export async function processHiddenPullRequest(operation, input, deps) {
     );
     if (operation === 'replay') {
       const completed = applicableMatches.find(({ record }) => record.status === 'completed');
-      if (completed) return terminalStatus(completed.record);
+      if (completed) {
+        await confirmCompletedReplay(runtime, completed.record);
+        return terminalStatus(completed.record);
+      }
     }
     if (
       receipts.length !== 1 ||
@@ -1720,11 +1807,12 @@ export async function cleanHiddenDeltas(input, deps) {
   const run = async () => {
     const records = await scan(runtime);
     let { value: record, version } = requireRecord(records, input.key);
-    if (
-      record.status === 'completed' ||
-      (record.status === 'discarded' && input.action === 'discard')
-    )
+    if (record.status === 'completed') {
+      if (input.confirmVersion !== undefined && ['replay', 'forward'].includes(input.action))
+        await confirmCompletedReplay(runtime, record);
       return terminalStatus(record);
+    }
+    if (record.status === 'discarded' && input.action === 'discard') return terminalStatus(record);
     const confirmed = input.confirmVersion !== undefined;
     if (input.action === 'replay') {
       if (supersededBy(records, record.key))
@@ -1740,6 +1828,7 @@ export async function cleanHiddenDeltas(input, deps) {
       );
       if (!delivered(observation)) fail('delivery-unverified', 'The delivery has not completed');
       if (record.noDelta) return { status: 'no-delta', key: record.key, attemptId: attempt.id };
+      await requireSquashReplay(runtime, record, attempt, observation);
       const confirmation = digest({
         version,
         attemptId: attempt.id,
@@ -1788,7 +1877,10 @@ export async function cleanHiddenDeltas(input, deps) {
       if (!supersededBy(records, record.key)) {
         if (record.attempts.length === 0)
           fail('discard-unconfirmed', 'The approved snapshot has no closed pull request binding');
-        if (journal || record.attempts.some((attempt) => attempt.mergeAttempt))
+        if (
+          journal ||
+          record.attempts.some((attempt) => attempt.mergeAttempt || attempt.forgeSquash)
+        )
           fail('delivery-unresolved', 'A journal or merge attempt prevents discard');
         for (const attempt of record.attempts) {
           const result = await observe(runtime, attempt);
@@ -1803,6 +1895,13 @@ export async function cleanHiddenDeltas(input, deps) {
     }
     if (!journal || !['rollback', 'forward'].includes(input.action))
       fail('invalid-operation', 'Journal repair requires an explicit direction');
+    if (input.action === 'forward')
+      await requireSquashReplay(
+        runtime,
+        record,
+        attemptOf(record, journal.attemptId),
+        journal.confirmation,
+      );
     const states = await inspectTargets(runtime, journal);
     const confirmation = digest({
       version,

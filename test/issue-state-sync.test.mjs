@@ -28,6 +28,7 @@ import {
   executeOperation as approvalOperation,
 } from '../src/scripts/plan-approval-core.mjs';
 import { buildPlanPrMarkerLine } from '../src/scripts/plan-publication-core.mjs';
+import { forgeAttemptStore } from '../src/scripts/requirement-deltas-forge-attempt-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import {
   MERGED_PLAN_REJECTION_REASONS,
@@ -1911,6 +1912,184 @@ async function advanceAfter(
   );
 }
 
+async function guardedSquash(world, number = 20, plan = PLAN) {
+  const files = { [archived(plan)]: implemented() };
+  world.pull(number, { files });
+  world.merge(number, files, Object.keys(files));
+  const resultOid = world.pulls.get(number).mergeCommit;
+  assert.equal((await discover(world)).ok, true);
+  const base = parentOf(world, resultOid);
+  const repository = 'github.com/acme/widgets';
+  const store = await forgeAttemptStore(
+    { cwd: world.repo, repository, number },
+    dependencies(world),
+  );
+  const claim = {
+    schema: 1,
+    provider: 'github',
+    method: 'squash',
+    repository,
+    repositoryId: 1,
+    number,
+    generation: 1,
+    nodeId: `PR_${number}`,
+    branch: 'delivery',
+    target: 'develop',
+    head: world.pulls.get(number).sha,
+    base,
+    candidate: resultOid,
+    artifactDir: 'docs/plan',
+    plans: [{ original: plan, file: archived(plan), digest: DIGEST, ids: ['R-1'] }],
+    hiddenKey: null,
+    hiddenAttempt: null,
+  };
+  await store.claim(claim);
+  return {
+    resultOid,
+    async verify() {
+      await store.response(claim, { status: 'acknowledged', resultOid });
+      await store.verdict(claim, {
+        status: 'verified',
+        actualTarget: claim.target,
+        resultOid,
+        parent: base,
+        reason: null,
+        failures: [],
+        changes: [],
+      });
+    },
+  };
+}
+
+function linkedSession(world) {
+  const linked = join(world.repo, '..', 'linked');
+  git(world.repo, 'worktree', 'add', '--detach', linked, 'refs/remotes/origin/develop');
+  const setup = 'docs/adr/effective-flow-project-setup.md';
+  mkdirSync(dirname(join(linked, setup)), { recursive: true });
+  writeFileSync(join(linked, setup), readFileSync(join(world.repo, setup)));
+  return { cwd: linked, runtimeRoot: world.repo };
+}
+
+// Invariant: the guarded verdict, including across worktrees and cursor advancement, decides
+// whether an archive can change issue state. No status comment or input merge event is needed.
+test('a guarded squash blocks issue-only apply and survives cleanup cursor advancement', async (t) => {
+  const world = createWorld(t);
+  const number = 20;
+  const claim = await guardedSquash(world, number);
+  const first = await world.apply();
+  assert.equal(first.blocker, 'squash-delivery-blocked');
+  assert.equal(world.writes.length, 0);
+  assert.equal(world.status().length, 0);
+  const inWorktree = linkedSession(world);
+  const discovery = await sweep(world, inWorktree);
+  assert.deepEqual(discovery.entries, [
+    { reference: ISSUE, event: { type: 'merged', pullRequest: number } },
+  ]);
+  assert.deepEqual(discovery.deliveries, []);
+  assert.equal(discovery.failures[0]?.blocker, 'squash-delivery-blocked');
+  const advanced = await advanceAfter(world, discovery, { results: [first] });
+  assert.equal(advanced.data.mark, claim.resultOid);
+  assert.deepEqual(storedEntry(world, ISSUE), { reference: ISSUE, event: { pullRequest: number } });
+  const again = await sweep(world, inWorktree);
+  assert.deepEqual(again.entries, discovery.entries);
+  const direct = await world.call('apply', {}, inWorktree);
+  assert.equal(direct.data.results[0].blocker, 'squash-delivery-blocked');
+  assert.deepEqual(world.writes, []);
+
+  await claim.verify();
+  const later = world.target({ 'unrelated.md': 'later target change\n' });
+  world.pulls.get(number).mergeCommit = later;
+  const contradictory = await world.call(
+    'apply',
+    { event: { type: 'merged', pullRequest: number } },
+    inWorktree,
+  );
+  assert.equal(contradictory.data.results[0].detail, 'merge-evidence-mismatch');
+  assert.deepEqual(world.writes, []);
+  world.pulls.get(number).mergeCommit = claim.resultOid;
+  const verified = await world.call('apply', {}, inWorktree);
+  assert.equal(verified.data.results[0].close, number);
+  assert.equal(world.issue.state, 'closed');
+
+  const attemptDir = join(world.repo, '.effective-flow', 'requirement-delta-forge-attempts');
+  const receipt = readdirSync(attemptDir).find((file) => file.endsWith('-terminal.json'));
+  writeFileSync(join(attemptDir, receipt), '{}');
+  const unreadable = await world.call('apply', {}, inWorktree);
+  assert.equal(unreadable.data.results[0].blocker, 'squash-attempt-unreadable');
+  assert.deepEqual(world.writes, []);
+  const blockedDiscovery = await discover(world, inWorktree);
+  assert.equal(blockedDiscovery.data.blocker, 'squash-attempt-unreadable');
+  assert.equal(blockedDiscovery.data.advance, undefined);
+});
+
+test('a fresh apply blocks a verified squash dropped by a rewrite that keeps its archive', async (t) => {
+  const world = createWorld(t);
+  const number = 20;
+  const claim = await guardedSquash(world, number);
+  await claim.verify();
+  const inWorktree = linkedSession(world);
+  const rewritten = world.rewriteTarget(
+    { [archived(PLAN)]: implemented() },
+    'docs: rewritten (#20)',
+  );
+  const blocked = async (entry) => {
+    const result = await world.call('apply', entry, inWorktree);
+    assert.deepEqual(result.data.results, [
+      {
+        reference: ISSUE,
+        outcome: 'blocked',
+        blocker: 'squash-delivery-blocked',
+        detail: 'result-unreachable',
+      },
+    ]);
+    assert.ok(!world.trackerCalls.includes('pr-merged-plan-evidence'));
+    assert.deepEqual(world.writes, []);
+  };
+  await blocked({});
+  // A local replacement making the old result appear reachable cannot authorize issue writes.
+  git(world.repo, 'replace', '--graft', rewritten, claim.resultOid);
+  await blocked({});
+  await blocked({ event: { type: 'merged', pullRequest: number } });
+  assert.equal(world.status().length, 0);
+  assert.equal(world.issue.state, 'open');
+  const run = await sweep(world, inWorktree);
+  assert.deepEqual(run.deliveries, []);
+  assert.equal(run.failures[0]?.detail, 'result-unreachable');
+  assert.deepEqual(run.unsettled, [{ reference: ISSUE, event: { pullRequest: number } }]);
+});
+
+test('a guarded archive reconciles after verification beside an unrelated settled delivery', async (t) => {
+  const world = createWorld(t);
+  deliver(world, 9, { issue: ISSUE.issue });
+  await world.apply({ type: 'merged', pullRequest: 9 });
+  assert.deepEqual(world.record().settled, [9]);
+  assert.equal(world.issue.state, 'closed');
+
+  const claim = await guardedSquash(world, 20, SECOND);
+  const run = await sweep(world);
+  const entry = run.entries.find((entry) => entry.event?.pullRequest === 20);
+  assert.ok(entry);
+  const blocked = await world.call('apply', entry);
+  assert.equal(blocked.data.results[0].blocker, 'squash-delivery-blocked');
+  assert.deepEqual(world.writes, []);
+  const advanced = await advanceAfter(world, run, { results: blocked.data.results });
+  assert.equal(advanced.data.mark, claim.resultOid);
+  assert.deepEqual(storedEntry(world, ISSUE), { reference: ISSUE, event: { pullRequest: 20 } });
+
+  await claim.verify();
+  const next = await sweep(world);
+  assert.equal(next.last.scan, 'incremental');
+  assert.deepEqual(next.entries, [
+    { reference: ISSUE, event: { type: 'merged', pullRequest: 20 } },
+  ]);
+  const reconciled = await world.call('apply', next.entries[0]);
+  assert.deepEqual(reconciled.data.results[0].settled, [9, 20]);
+  assert.deepEqual(world.record().settled, [9, 20]);
+  const settled = await advanceAfter(world, next, { results: reconciled.data.results });
+  assert.equal(settled.data.unsettled, 0);
+  assert.deepEqual((await sweep(world)).entries, []);
+});
+
 // Invariant: a discovery is read-only; only `advance` stores the mark, and it stores the target the
 // whole discovery was pinned to. After it the next discovery is incremental and returns nothing that
 // was already advanced past.
@@ -3037,6 +3216,7 @@ test('an incomplete changed-file listing is retryable, a listing beyond its boun
       { planDir: 'docs/plan', baseBranch: 'develop' },
       { issue: 1 },
       7,
+      [],
     );
   const listing = (bound) => [{ source: 'file-listing', bound }];
   assert.equal((await read(listing('changedFiles'))).retry, true);

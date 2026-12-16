@@ -23,6 +23,8 @@ import {
   validOwnedPaths,
 } from './requirement-deltas-hidden-core.mjs';
 import { executeOperation as remote, parseRemoteLocation } from './remote-tracker-core.mjs';
+import { forgeAttemptStore } from './requirement-deltas-forge-attempt-core.mjs';
+import { forgeSquashResultReachable } from './requirement-deltas-forge-squash-core.mjs';
 import { commonDir, gitBaseEnv } from './runtime-state-guard.mjs';
 
 const OID = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
@@ -665,8 +667,8 @@ async function localArguments(input, delivery, root, proof) {
   return { operation, args };
 }
 
-export async function executeHiddenDelivery(operation, input, deps) {
-  validate(operation, input);
+export async function executeHiddenDelivery(operation, input, deps, qualifySquash) {
+  if (qualifySquash === undefined) validate(operation, input);
   const proof = gitProof(deps);
   const forge = forgeAdapter(proof);
   const localRunner = ({ timeout, ...call }) =>
@@ -717,6 +719,47 @@ export async function executeHiddenDelivery(operation, input, deps) {
         : observeLocal(runtime, evidence, proof, inspect),
     readPullRequest: forge.read,
     mergeNoDelta: (runtime, current) => forge.merge(runtime, current, input),
+    async requireSquashReplay(runtime, record, attempt, observation) {
+      const repository = attempt.delivery.repository;
+      if (!repository.startsWith('github.com/')) return;
+      if (!isNumber(observation?.number) || observation?.state !== 'merged')
+        stop('delivery-unverified', 'The PR replay is missing its original merge observation');
+      const store = await forgeAttemptStore(
+        {
+          cwd: runtime.input.cwd,
+          runtimeRoot: runtime.root,
+          repository,
+          number: observation.number,
+        },
+        { runner: deps.runner },
+      );
+      const claim = (await store.list()).at(-1);
+      if (!claim && attempt.forgeSquash !== true) return;
+      if (
+        claim?.status !== 'verified' ||
+        claim.hiddenKey !== record.key ||
+        claim.hiddenAttempt !== attempt.id ||
+        claim.head !== observation.head ||
+        claim.target !== observation.target ||
+        claim.branch !== observation.branch ||
+        claim.verdict?.resultOid !== observation.mergeOid
+      )
+        stop('delivery-unverified', 'Hidden replay requires the matching durable squash verdict');
+      const cwd = runtime.input.cwd;
+      const origin = await originOf({ root: cwd }, proof, false).catch(() => null);
+      if (
+        origin?.identity !== repository ||
+        !(await forgeSquashResultReachable(
+          { cwd, target: claim.target, resultOid: claim.verdict.resultOid },
+          { runner: deps.runner },
+        ))
+      )
+        stop('delivery-unverified', 'The original squash result is no longer proven reachable', {
+          reason: 'result-reachability-unproven',
+        });
+      if (claim.replay) return;
+      return () => store.completeReplay(claim, observation.mergeOid);
+    },
     async qualifyDelivery({ delivery, runtimeRoot }) {
       if (delivery.route !== 'local-merge') return false;
       const call = await localArguments(input, delivery, runtimeRoot, proof);
@@ -790,6 +833,13 @@ export async function executeHiddenDelivery(operation, input, deps) {
       return result;
     },
   };
+  if (qualifySquash)
+    return processHiddenPullRequest(
+      operation === 'forge-squash-precheck' ? 'precheck' : 'merge',
+      input,
+      adapters,
+      qualifySquash,
+    );
   switch (operation) {
     case 'pending-record':
       return recordHiddenDeltas(input, adapters);
