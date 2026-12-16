@@ -335,6 +335,7 @@
                 "startedAt": "2026-11-14T08:13:20.000Z",
                 "completedAt": "2026-11-14T08:16:41.000Z",
                 "typename": "CheckRun",
+                "providerStatus": "COMPLETED",
                 "appSlug": "github-actions",
                 "event": "push",
                 "workflowPath": ".github/workflows/ci.yml",

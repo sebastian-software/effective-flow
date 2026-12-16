@@ -15,6 +15,7 @@
 //   node effective-flow-state.mjs command-run <eligibility|register|attach|complete|release|show|
 //     list|prune> <<< '<json>'
 //   node effective-flow-state.mjs pr-wake <list|prune> <<< '<json>'
+//   node effective-flow-state.mjs pr-watch qualification <<< '<json>'
 //   node effective-flow-state.mjs merge-gate run-record <append|read|delete|prune> <<< '<json>'
 //   node effective-flow-state.mjs merge-gate render-report <<< '<json>'
 // The operation is exactly the listed argv tokens; any other argv, an extra token included, is

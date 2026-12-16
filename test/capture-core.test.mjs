@@ -945,7 +945,7 @@ const DEFAULT_HOSTS = {
     provider: 'forgejo',
     login: 'work',
     token: TOKEN_SENTINEL,
-    teaLogins: [{ name: 'work', host: 'code.example.test', token: TOKEN_SENTINEL }],
+    gtLogins: [{ name: 'work', host: 'code.example.test', token: TOKEN_SENTINEL }],
   },
 };
 function foreignRecord(owner, repository, overrides = {}) {
@@ -1253,7 +1253,7 @@ test('target-probe derives a Forgejo provider and passes its login to the helper
     .named('repository-base-read')
     .find((entry) => entry.input.repository.owner === 'team');
   assert.equal(read.input.repository.login, 'work');
-  assert.deepEqual(read.input.teaLogins, DEFAULT_HOSTS['code.example.test'].teaLogins);
+  assert.deepEqual(read.input.gtLogins, DEFAULT_HOSTS['code.example.test'].gtLogins);
   assert.doesNotMatch(JSON.stringify(result), new RegExp(TOKEN_SENTINEL));
 });
 
@@ -1459,10 +1459,10 @@ test('a foreign context is a further file of the run with the target inventory a
   assert.ok(stored.issues[0].tokens.length);
   assert.equal(stored.issues[0].title, undefined);
   assert.equal(stored.target, undefined);
-  // Locally derived tea data and credentials are used for the calls and never stored.
+  // Locally derived gt data and credentials are used for the calls and never stored.
   const raw = readFileSync(opened.contextFile, 'utf8');
-  assert.equal(stored.teaLogins, undefined);
-  assert.doesNotMatch(raw, new RegExp(`teaLogins|${TOKEN_SENTINEL}`));
+  assert.equal(stored.gtLogins, undefined);
+  assert.doesNotMatch(raw, new RegExp(`gtLogins|${TOKEN_SENTINEL}`));
   // Labels and duplicates come from the target; the label filter keeps its exact-name rules.
   const reads = f.calls.filter((entry) => entry.input.repository?.owner === 'upstream');
   assert.deepEqual(
@@ -1473,7 +1473,7 @@ test('a foreign context is a further file of the run with the target inventory a
   assert.equal(f.writes().length, 0);
 });
 
-test('a foreign Forgejo context keeps the login and the tea logins are not stored', async (t) => {
+test('a foreign Forgejo context keeps the login and the gt logins are not stored', async (t) => {
   const f = await foreignFixture(t, { targets: { 'team/tool': {} } });
   const opened = await f.confirm({ host: 'code.example.test', owner: 'team', repository: 'tool' });
   assert.equal(opened.repository.provider, 'forgejo');
@@ -1481,14 +1481,14 @@ test('a foreign Forgejo context keeps the login and the tea logins are not store
   assert.equal(stored.repository.login, 'work');
   assert.doesNotMatch(
     readFileSync(opened.contextFile, 'utf8'),
-    new RegExp(`teaLogins|${TOKEN_SENTINEL}`),
+    new RegExp(`gtLogins|${TOKEN_SENTINEL}`),
   );
   const inventory = f.calls.filter(
     (entry) => entry.operation === 'issue-list' && entry.input.repository.owner === 'team',
   );
   assert.equal(inventory.length, 2);
   for (const entry of inventory)
-    assert.deepEqual(entry.input.teaLogins, DEFAULT_HOSTS['code.example.test'].teaLogins);
+    assert.deepEqual(entry.input.gtLogins, DEFAULT_HOSTS['code.example.test'].gtLogins);
 });
 
 test('context-read honours a language override and pins the base given by the probe', async (t) => {
@@ -2123,7 +2123,7 @@ test('a foreign apply writes only to the sealed repository without any path chec
   assert.equal(f.writes().length, 1);
 });
 
-test('a foreign Forgejo apply writes with the stored login and no tea login data', async (t) => {
+test('a foreign Forgejo apply writes with the stored login and no gt login data', async (t) => {
   const f = await foreignFixture(t, { targets: { 'team/tool': {} } });
   const { contextFile } = await f.confirm({
     host: 'code.example.test',
@@ -2136,7 +2136,7 @@ test('a foreign Forgejo apply writes with the stored login and no tea login data
   const [write] = f.writes();
   assert.equal(write.input.repository.provider, 'forgejo');
   assert.equal(write.input.repository.login, 'work');
-  assert.equal(write.input.teaLogins, undefined);
+  assert.equal(write.input.gtLogins, undefined);
   assert.doesNotMatch(JSON.stringify(write), new RegExp(TOKEN_SENTINEL));
 });
 

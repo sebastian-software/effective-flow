@@ -12,8 +12,8 @@
     "provider": "forgejo"
   },
   "probe": {
-    "executable": "tea",
-    "login": "work",
+    "executable": "gt",
+    "login": "https://code.example.test",
     "capabilities": {
       "viewerRead": true,
       "pullRequestStatus": true,
@@ -117,8 +117,8 @@
             "slug": "example/flow",
             "provider": "forgejo"
           },
-          "executable": "tea",
-          "login": "work",
+          "executable": "gt",
+          "login": "https://code.example.test",
           "capabilities": {
             "viewerRead": true,
             "pullRequestStatus": true,
@@ -178,15 +178,13 @@
             }
           },
           "command": {
-            "executable": "tea",
+            "executable": "gt",
             "args": [
               "api",
               "repos/example/flow/pulls/42",
               "--include",
-              "--login",
-              "work",
-              "--repo",
-              "example/flow"
+              "--host",
+              "https://code.example.test"
             ]
           },
           "conditionalWriteAvailable": false
@@ -210,8 +208,8 @@
             "login": "flow-gate"
           },
           "command": {
-            "executable": "tea",
-            "args": ["api", "user", "--include", "--login", "work"]
+            "executable": "gt",
+            "args": ["api", "user", "--include", "--host", "https://code.example.test"]
           },
           "conditionalWriteAvailable": false
         },
@@ -270,39 +268,33 @@
           },
           "commands": [
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/pulls/42",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ]
             },
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/commits/4b74f096b3ac20c587cc25c89fe4990d1fec349a/status?limit=100",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ]
             },
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/git/commits/4b74f096b3ac20c587cc25c89fe4990d1fec349a",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ]
             }
           ],
@@ -363,57 +355,49 @@
           },
           "commands": [
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/pulls/42",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ],
               "timeoutMs": 1020000,
               "processGroup": true
             },
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/commits/4b74f096b3ac20c587cc25c89fe4990d1fec349a/status?limit=100",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ],
               "timeoutMs": 960000,
               "processGroup": true
             },
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/git/commits/4b74f096b3ac20c587cc25c89fe4990d1fec349a",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ],
               "timeoutMs": 900000,
               "processGroup": true
             },
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/pulls/42",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ],
               "timeoutMs": 780000,
               "processGroup": true
@@ -428,7 +412,11 @@
       "input": {
         "number": 42
       },
-      "provider": "[]",
+      "provider": {
+        "exit": 0,
+        "stdout": "[]",
+        "stderr": "HTTP/1.1 200 OK\r\nX-Total-Count: 0\r\n\r\n"
+      },
       "envelope": {
         "ok": true,
         "operation": "pr-comments-read",
@@ -436,19 +424,13 @@
         "data": {
           "result": [],
           "command": {
-            "executable": "tea",
+            "executable": "gt",
             "args": [
-              "pulls",
-              "42",
-              "--login",
-              "work",
-              "--repo",
-              "example/flow",
-              "--output",
-              "json",
-              "--comments",
-              "--fields",
-              "index,comments"
+              "api",
+              "repos/example/flow/issues/42/comments",
+              "--include",
+              "--host",
+              "https://code.example.test"
             ]
           },
           "conditionalWriteAvailable": false
@@ -473,15 +455,13 @@
           "result": [],
           "commands": [
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/pulls/42/reviews?limit=100&page=1",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ]
             }
           ],
@@ -508,15 +488,13 @@
           "result": [],
           "commands": [
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/pulls/42/reviews?limit=100&page=1",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ]
             }
           ],
@@ -564,27 +542,23 @@
           },
           "commands": [
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/pulls/42",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ]
             },
             {
-              "executable": "tea",
+              "executable": "gt",
               "args": [
                 "api",
                 "repos/example/flow/collaborators/flow-gate/permission",
                 "--include",
-                "--login",
-                "work",
-                "--repo",
-                "example/flow"
+                "--host",
+                "https://code.example.test"
               ]
             }
           ],

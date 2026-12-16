@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.93.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.92.1...effective-flow-v1.93.0) (2026-12-16)
+
+
+### Features
+
+* **evals:** verify all eval suites against one build ([#1058](https://github.com/sebastian-software/effective-flow/issues/1058)) ([f2676ae](https://github.com/sebastian-software/effective-flow/commit/f2676ae80b140b41a81037c746417ebaa90a4f96)), closes [#1057](https://github.com/sebastian-software/effective-flow/issues/1057)
+* **merge-gate:** rely on the PR-watch wake for N1 and N2 on a qualified T3 Code build ([#1035](https://github.com/sebastian-software/effective-flow/issues/1035)) ([fb6ec5d](https://github.com/sebastian-software/effective-flow/commit/fb6ec5d535a4ec544d46bd9814677e58d66d7ad4)), closes [#1032](https://github.com/sebastian-software/effective-flow/issues/1032) [#1033](https://github.com/sebastian-software/effective-flow/issues/1033)
+
+## [1.92.1](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.92.0...effective-flow-v1.92.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* suggest the dollar invocation prefix on T3 Code with Claude ([#1020](https://github.com/sebastian-software/effective-flow/issues/1020)) ([8ff1739](https://github.com/sebastian-software/effective-flow/commit/8ff1739d31c4c78104fdddcd607df51a2e241895))
+* **tracker:** replace the retired tea CLI with gt for Gitea and Forgejo ([#1026](https://github.com/sebastian-software/effective-flow/issues/1026)) ([765c289](https://github.com/sebastian-software/effective-flow/commit/765c28905e92c9e06308956c9ef16675f4890017))
+
 ## [1.92.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.91.0...effective-flow-v1.92.0) (2026-12-13)
 
 

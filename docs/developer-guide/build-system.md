@@ -610,8 +610,15 @@ even when the pointer is conditional and a scenario skips its branch. A fragment
 `iterate` can stale both `iterate` and `merge-gate` evidence. Changing shared `next-steps` affects its
 suite and any suite whose seeds reach the fragment.
 
-The unit suite checks archive structure. CI runs `pnpm eval <tool> verify --mode report` for all five
-suites on ordinary and release PRs. The
+The unit suite checks archive structure. CI runs one `pnpm eval all verify --mode report
+--verdict-dir "$RUNNER_TEMP/eval-verdicts"` for all five suites on ordinary and release PRs. `all`
+(reserved, `verify` only) builds the portable skill once per process into a unique temp root,
+removed afterwards and never cached across processes, and verifies every suite in `EVAL_SUITES`
+against it. Each suite prints under a `== <suite> ==` header with the verdict `pnpm eval <suite>
+verify` prints. `--verdict-dir` writes `<dir>/<suite>.txt`, deleting stale files first. The exit
+status is 1 when any suite fails, throws or cannot load, a verdict file cannot be written, or the
+build fails.
+`EFFECTIVE_FLOW_EVAL_VERIFY_RESULTS_DIR` is rejected for `all`; verify one suite for that. The
 [release policy](../adr/pragmatic-test-release-policy.md#recording-scope-and-capability-re-entry)
 defines when to re-record cases and when a full acceptance is due. A release-please version bump
 can preserve evidence through the version-neutral skill digest when only the router's version token
@@ -726,6 +733,18 @@ The build aborts with an error message if any of these guards is violated:
   ordinary run admits only a `qualified` row, and a follow-up commit qualifies a row after an acceptance run
   ([procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); rationale in
   [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md).
+- **T3 PR-watch qualification guard:** `src/scripts/t3-pr-watch-qualification.json` holds one row
+  per host, driver and host line (`hostLine` major.minor, `minimumBuild`), the qualified
+  `candidates` (`N1`, `N2`), the `assumptions` the qualification rests on and an `acceptance` entry
+  (`doc`, `anchor`). `validateT3PrWatchQualification`, exported by
+  `effective-flow-state-pr-watch-qualification-core.mjs` and called by `build.mjs`, checks the
+  closed schema and that each row's document below `docs/` and heading anchor resolve in the
+  checkout; the record carries no released version, because its acceptance observed T3 Code without
+  an Effective Flow tool running. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte to
+  every target. The table is read only through `pr-watch qualification`, whose answer names a
+  refusal reason; an invalid shipped record answers `record-invalid`, and only a core-function
+  parameter replaces it in tests. Rationale in
+  [`t3-background-pr-wake.md`](../adr/t3-background-pr-wake.md).
 - **Native profile-mapping guard:** Every registered base worker resolves a native model and
   effort from its `tier:` (the guards below). The centralized Fast mapping is complete for Claude
   and Codex, Claude effort uses the supported vocabulary, and each Codex model/reasoning
@@ -853,7 +872,7 @@ The build aborts with an error message if any of these guards is violated:
   (such as `remote-tracker.mjs`, `plan-publication.mjs` and `effective-flow-mechanics.mjs`) import it and inject the runner into their cores is
   no build guard: the unit test "no core imports the shared process runner" in
   `test/plan-publication.test.mjs` enforces it. The remote-tracker's runtime prompts are
-  additionally scanned with the unit-tested `findRemoteTrackerRecipeViolations` detector so direct `gh`/`tea` recipes, manual origin
+  additionally scanned with the unit-tested `findRemoteTrackerRecipeViolations` detector so direct `gh`/`gt` recipes (and the retired `tea` form), manual origin
   parsing, GraphQL assembly, and runtime flag discovery cannot return.
 
 - **Setup-status ownership projection (#485):** the build derives
@@ -1185,7 +1204,9 @@ identity through completion; changed history or closure requires a fresh attempt
 Dependency-free script subsystems ship as consumer runtime code in the skill payload. The
 `RUNTIME_SCRIPT_FILES` allowlist in `build.mjs` names every file: two-file subsystems, the
 runtime-state helper's family (including `effective-flow-state-command-run-core.mjs`, the
-`command-run` operations, with the `long-check-host-qualification.json` table it reads), the remote
+`command-run` operations, with the `long-check-host-qualification.json` table it reads, and
+`effective-flow-state-pr-watch-qualification-core.mjs`, the `pr-watch qualification` operation, with
+the `t3-pr-watch-qualification.json` record it reads), the remote
 tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
 `runtime-state-guard.mjs` and `dated-name-allocation.mjs`, with the `system-state` and
@@ -2187,14 +2208,20 @@ verify` itself on the plan the ledger records (entry: a plan pull request at its
 
 Unit tests exercise remote-tracker parsing, payloads, provider plans, redaction, capabilities,
 compatibility, and stale writes with fake runners and fixtures. Forgejo capabilities are derived
-once per run from authenticated login JSON plus documented `tea ... --help` command/flag surfaces;
-the two review-thread writes additionally require both of their `POST` routes in the instance's
-`/swagger.v1.json`, read through `tea api` from the selected login's URL, and one route alone enables
-neither. Absent commands or routes become `UNSUPPORTED_CAPABILITY` before mutation. GitHub reads
+once per run from the `gt auth status` account JSON (the active account with an available
+credential per host) plus documented `gt ... --help` command/flag surfaces, with one `gt api --help`
+probe for `--include`, `--method` and `--input`; the two review-thread writes additionally require
+both of their `POST` routes in the instance's `/swagger.v1.json`, read anonymously with `curl` over
+HTTPS from the selected account's instance URL because `gt api` refuses URLs outside `/api/v1`,
+and one route alone enables neither. Absent commands or routes become `UNSUPPORTED_CAPABILITY` before mutation. GitHub reads
 retain ETags for diagnostics, but body writes are reported as non-atomic because GitHub does not
 support conditional requests for these unsafe endpoints. Forgejo list reads page until an empty
-page, and create results are normalized from the final URL that supported `tea` versions print
-after a successful issue or pull-request creation. CLI-level tests spawn the real entry points; the build and distribution
+page. Issues are created through `gt api` with resolved label ids, pull requests through
+`gt pr create --json number,url`; both results are validated as a reference of this repository and
+kind, and a create that may have landed – any stated number or URL, a response without the sent
+labels, a 5xx – fails as non-retryable with `mutationMayHaveSucceeded: true`. Every
+`gt api --include` outcome is decided by the HTTP status on stderr, with the exit code used only
+when no status line was printed. CLI-level tests spawn the real entry points; the build and distribution
 checks prove that all three installed payloads contain every allowlisted script, identical and usable,
 that the pilot helper reports its protocol from an isolated distribution, that
 `plan-lint lint` and `plan-publication scan` run against a fixture plan in every target, that
@@ -2643,10 +2670,12 @@ Legacy reads do not authorize schema-1 or schema-2 generation or omit `standardW
 Portable tool references use the harness-neutral notation `effective-flow <tool>`. Its router
 also states the executable forms `/effective-flow` (Claude Code) and `$effective-flow` (Codex,
 and T3 Code with any provider), so both managers install the same bytes instead of selecting by
-traversal order. The router tells the model to pick the
-prefix by the client surface the user types into, identified only from context signals (never a
-shell or environment check); `invocationGuidanceForHarness` in `build-lib.mjs` owns the rule and
-its wording.
+traversal order. The portable and the native Claude router tell the model to pick the prefix for
+chat text by the client surface the user types into, identified only from context signals (never a
+shell or environment check): `/effective-flow` only for Claude Code itself with no wrapping host,
+`$effective-flow` for T3 Code, any other wrapping host and whenever the signal is unclear. Only the
+Codex router bakes its prefix in. `invocationGuidanceForHarness` in `build-lib.mjs` owns the rule
+and its wording.
 
 **Context budget.** The always-loaded core of every tool is measured and enforced during the
 build (see "Guards"), each against its own per-tool budget: the `contextBudget: <n>` line that ends

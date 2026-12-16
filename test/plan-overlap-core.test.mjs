@@ -202,10 +202,10 @@ test('Forgejo exhaustion carries forward an earlier total when the empty page om
   let finalHeaders = 'HTTP/1.1 200 OK\r\n';
   const runner = (call) => {
     if (call.executable === 'gh') return { status: 1, stdout: '', stderr: '' };
-    if (call.executable === 'tea' && call.args[0] === 'logins') {
-      return ok(JSON.stringify([{ host, name: 'work' }]));
+    if (call.executable === 'gt' && call.args[0] === 'auth') {
+      return ok(JSON.stringify([{ host, active: true, credential_available: true }]));
     }
-    if (call.executable === 'tea') {
+    if (call.executable === 'gt') {
       const first = call.args.some((arg) => /[?&]page=1(?:&|$)/.test(arg));
       const rows = first ? Array.from({ length: 20 }, () => ({ body: '' })) : [];
       return ok(

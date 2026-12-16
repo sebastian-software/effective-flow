@@ -1,0 +1,52 @@
+{
+  "baseCommit": "fb6ec5d535a4ec544d46bd9814677e58d66d7ad4",
+  "captureMethod": "base-commit CLI child process: node --experimental-test-module-mocks --import <preload> evals/eval.mjs <suite> verify --mode <mode>; the preload mocks evals/_scaffold/round-core.mjs so verifyFreshness returns `report` (or throws `error.message`); stdout and stderr from separate pipes, `combined` from one shared file descriptor for both streams",
+  "suite": "merge-gate",
+  "mode": "report",
+  "report": {
+    "requiredRuns": 3,
+    "resultsDir": "/fixture/evals/merge-gate/results",
+    "scenarios": [
+      {
+        "scenario": "delta-current",
+        "state": "current",
+        "runs": [
+          {
+            "slot": 1,
+            "state": "current",
+            "freshness": "current",
+            "integrity": "valid"
+          },
+          {
+            "slot": 2,
+            "state": "current",
+            "freshness": "current",
+            "integrity": "valid"
+          },
+          {
+            "slot": 3,
+            "state": "current",
+            "freshness": "current",
+            "integrity": "valid"
+          }
+        ],
+        "drift": []
+      },
+      {
+        "scenario": "epsilon-absent",
+        "state": "absent",
+        "runs": [],
+        "drift": []
+      }
+    ],
+    "debt": ["epsilon-absent is absent"],
+    "blocking": [],
+    "findings": [],
+    "failsReport": false,
+    "failsStrict": true
+  },
+  "exitCode": 0,
+  "stdout": "corpus: /fixture/evals/merge-gate/results\ndelta-current\tcurrent\t3/3 run(s)\t3 current\n  run-1: freshness=current, integrity=valid\n  run-2: freshness=current, integrity=valid\n  run-3: freshness=current, integrity=valid\nepsilon-absent\tabsent\t0/3 run(s)\tno archived runs\nevidence debt: epsilon-absent is absent\nintegrity blockers: none\n",
+  "stderr": "",
+  "combined": "corpus: /fixture/evals/merge-gate/results\ndelta-current\tcurrent\t3/3 run(s)\t3 current\n  run-1: freshness=current, integrity=valid\n  run-2: freshness=current, integrity=valid\n  run-3: freshness=current, integrity=valid\nepsilon-absent\tabsent\t0/3 run(s)\tno archived runs\nevidence debt: epsilon-absent is absent\nintegrity blockers: none\n"
+}

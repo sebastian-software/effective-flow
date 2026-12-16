@@ -344,7 +344,7 @@ For new functionality or a larger change, this is the usual three-step process:
    directly. One unambiguous affirmative request for `pr`, `merge`, or `branch` in the current
    invocation overrides that setting for the run and is reported as an override. A left-standing
    clean branch whose intended changes are already committed can be published afterwards with
-   **`/effective-flow pr`** on GitHub (`gh`) or Forgejo (`tea`), including a title and description
+   **`/effective-flow pr`** on GitHub (`gh`) or Forgejo (`gt`), including a title and description
    derived from the commits.
 
 In Codex the syntax is identical – only the prefix changes from `/effective-flow` to

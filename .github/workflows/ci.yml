@@ -90,21 +90,33 @@ jobs:
       - name: Behavioural eval evidence
         id: behavioural
         run: |
-          status=0
+          # One build for all suites. The default `bash -e` shell has no pipefail, so this line
+          # never aborts the step; PIPESTATUS keeps the eval exit status, not tee's.
+          verdicts="$RUNNER_TEMP/eval-verdicts"
+          log="$RUNNER_TEMP/eval-all.log"
+          pnpm eval all verify --mode report --verdict-dir "$verdicts" 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          # The log already streamed every verdict; files go only into the summary. A missing
+          # file fails the step itself, even if the call exited 0; a non-zero eval status is kept.
           for suite in merge-gate iterate next-steps build-context focus; do
-            verdict="$RUNNER_TEMP/$suite-eval-verify.txt"
-            suite_status=0
-            pnpm eval "$suite" verify --mode report > "$verdict" 2>&1 || suite_status=$?
-            cat "$verdict"
+            verdict="$verdicts/$suite.txt"
             {
               echo "### $suite eval evidence (package report; capability qualification separate)"
               echo
-              echo '```'
-              cat "$verdict"
-              echo '```'
+              if [ -f "$verdict" ]; then
+                echo '```'
+                cat "$verdict"
+                echo '```'
+              else
+                echo "Verdict not reached: no $suite verdict was written. Tail of the eval log:"
+                echo
+                echo '```'
+                tail -n 40 "$log" || true
+                echo '```'
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
-            if [ "$suite_status" -ne 0 ]; then
-              status=$suite_status
+            if [ ! -f "$verdict" ] && [ "$status" -eq 0 ]; then
+              status=1
             fi
           done
           exit "$status"

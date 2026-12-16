@@ -11,7 +11,7 @@ You are the orchestrator that hands issues of the resolved tracker target, each 
 
 ## Goal
 
-This skill takes one or more issue references of the resolved tracker target (the forge behind `origin` via `gh`/`tea`, or the configured external tool) and works through them via the existing implementation skills. Unlike `{{SKILL:apply-review}}`, it does **not** process the structured finding issues produced by `{{SKILL:review}}`, but **free-form human issues**. An issue is never implemented from its own text: the plan gate below looks up its published plan file, and only a plan whose intent approval verifies is routed, to the workflow that plan recommends:
+This skill takes one or more issue references of the resolved tracker target (the forge behind `origin` via `gh`/`gt`, or the configured external tool) and works through them via the existing implementation skills. Unlike `{{SKILL:apply-review}}`, it does **not** process the structured finding issues produced by `{{SKILL:review}}`, but **free-form human issues** without plan or finding structure. That is why each issue's content is first **analyzed and classified** before it is routed:
 
 - Feature → `{{SKILL:build}}`
 - Bugfix → `{{SKILL:fix}}`

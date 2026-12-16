@@ -74,7 +74,10 @@ during a run. Launched T3 threads keep `t3_thread_wait`, and PR waits keep the r
 needs its own thread"; `Monitor` and background waits are not PR waits, with one exception: where
 the host rejects `watch_pull_request`, or a `merge-gate` wait takes the no-wake switch because only
 non-required checks or bots are pending, the owning thread's bounded `pr-wake-wait` background wake
-is the one sanctioned PR wake ([ADR](../adr/t3-background-pr-wake.md)).
+is the sanctioned PR wake. A further exception applies to the no-wake stop, not to background
+waits: on a build and driver the qualification record admits, a `merge-gate` wait of case N1 or N2
+suspends under the ordinary host watch and starts no background wake
+([ADR](../adr/t3-background-pr-wake.md)).
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -125,8 +128,9 @@ When the native wait is unavailable, report the blocker instead of improvising o
 
 That a passing measurement job that is not required is not guaranteed to wake a watching session,
 and the hand-back for such a wait, are stated in the T3 section of
-[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md); this section covers only the
-setup that is specific to this repository.
+[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md), which stays the governing
+contract; this section holds the setup that is specific to this repository and the host events
+observed so far.
 
 To make the required gate wait for the job, use this workaround on a throwaway branch only, never
 on a branch meant to merge:
@@ -142,8 +146,160 @@ on a branch meant to merge:
   failed-check wake, which usually has nothing to act on. The wake that matters is the later
   failure of the required "Format, test and build". The gate does not read the measurement job's
   result, so read the outcome from that job's own log.
+- Because the failing `unit-tests` shard makes the required `build` job fail (it has
+  `if: always()`), the required checks never all pass in this setup. Expect no "required checks
+  passed" wake.
 - A wake for the first required check to pass (for example `Shellcheck`, which usually finishes
-  first) is an ordinary no-op wake in such runs.
+  first), if one arrives, is an ordinary no-op wake in such runs.
+
+### Observed watch events
+
+These are observations from December 2026, not guarantees. The host build is attributed per
+source. The fixture run (E3) read T3 Code 0.1.15 from the `_meta` serverInfo of the watch tool
+result in the launching thread; the executing thread's tool result did not show it, which that run
+records as a deviation. The other two older sources recorded no host version. The Claude driver and
+the portable install were recorded for the first source only.
+
+Eight dedicated passes for #1024 ran on 2026-12-14, all on T3 Code 0.1.15 with the Claude driver.
+The parent thread read the build from `t3_environment_read` (`serverVersion`); the executing
+threads saw the same version in the `_meta` serverInfo of their watch and unwatch results in the
+activity log. The passes ran on `sebastian-software/sf-test-repo` PRs #20–#27 with no Effective
+Flow tool running, watching with `watch_pull_request` (`until: "merged"`). Requiredness came from a
+temporary repository ruleset requiring `req`. Wake texts carry a head suffix, ` on <sha7>.`
+
+- **No required checks, the only check passes:** a wake, "All 1 check passed" (`slow` on
+  `sebastian-software/sf-test-repo#18`, Claude driver, portable install; a background wake ran in
+  parallel, so this was not a dedicated run). Source:
+  [#991 comment](https://github.com/sebastian-software/effective-flow/issues/991#issuecomment-7660572077).
+- **No required checks, a non-required check passes while another non-required check is
+  pending** (`opt-a`, 60 s): no wake, 2 of 2 passes.
+- **No required checks, the last non-required check passes and turns the rollup green**
+  (`opt-b`): a wake, "All 2 checks passed on <sha7>.", 2 of 2 passes (variant C). Together with the
+  first bullet ("All 1 check passed") this is the no-required-checks case.
+- **A non-required check passes while a required check is pending** (`opt-early`): no wake in any
+  pass. Seen in three merge-gate episodes (#1011 at heads `09d6581d` and `d2c1f165`, #1010 at head
+  `ffdeda24`) and in the fixture run. A wake followed the required pass; the episodes show only the
+  activity summary "checks passed". Source:
+  [#1009 comment, episodes](https://github.com/sebastian-software/effective-flow/issues/1009#issuecomment-7691203937).
+- **The required check passes while a non-required check is pending:** a wake, "All 1 required
+  check passed on <sha7>.", 6 of 6 passes (rollup repeat, failing non-required, busy turn), plus
+  the fixture run (`sebastian-software/sf-test-repo#19`, head `dd017640`, required check `req`).
+  Source:
+  [#1009 comment, fixture run](https://github.com/sebastian-software/effective-flow/issues/1009#issuecomment-7691585775).
+- **The required check has passed and the last non-required check passes** (`opt-late`): a second
+  wake, "All 3 checks passed on <sha7>.", 2 of 2 passes on an idle thread (rollup repeat), plus the
+  fixture run (`opt-late` there too, "All 3 checks passed on dd01764."), so three idle-thread runs
+  in total. No further wakes came.
+- **A non-required check fails** as the last pending check and as the first failure
+  (`opt-fail-late`, `sleep 540 && exit 1`): a wake whose text names the failed check and links its
+  job, "Checks failed on <sha7>: opt-fail-late <job URL>", 2 of 2 passes. The activity log's item
+  title was "#<n>: checks failed".
+- **Busy thread:** in the turn woken by the required-check wake, the executing thread ran one
+  declared fixed-duration fixture command (`node -e "setTimeout(() => {}, 540000)"`, an approved
+  fixture exception to the keep-alive rule in this guide, not a wait) while `opt-late` completed.
+  In both passes T3 Code requested the rollup wake inside the busy turn: the woken run's
+  `requestedAt` was 53 s and 40 s after the completion. It queued the wake and delivered it as a
+  separate run right after the turn ended ("All 3 checks passed on <sha7>."), about 6 min after the
+  event. The notification item's own timestamp was the moment the queued run started, 0.2 s after
+  the turn ended, so on a queued wake the item time and `requestedAt` differ. A self-authored PR
+  comment posted through the forge CLI 3–4 min after the busy turn ended produced no wake in either
+  pass.
+- **Latency:** the observed wakes on idle threads arrived 4–107 s after the check completion
+  across all sources (twelve timed wakes in the dedicated passes, 14–88 s in the older ones).
+- **Notification text:** the activity log stores a short item title ("#<n>: checks passed"), while
+  the wake prompt carries the full text quoted above.
+
+Unresolved: the earlier busy-thread question is answered for the rollup event, which was queued
+and delivered after the turn. Two observations stay unexplained. On #1011 at head `41cd41cc`, a
+thread in a busy turn received only "new comments" and no checks event. At head `09d6581d`,
+`recensor/review` passed just before a switched background wait started; the thread was busy
+throughout and no watch notification arrived before the unwatch. Whether comments by other
+accounts, or comments on an idle thread, wake the thread is open.
+
+Not observed: case (b) of the no-wake stop (only bots pending), status contexts as the last pending
+item (for example `recensor/review`), check conclusions other than success and failure (cancelled,
+timed_out, skipped, neutral, action_required, stale), other host builds, and the Codex driver.
+These are tracked in
+[#1031](https://github.com/sebastian-software/effective-flow/issues/1031).
+
+None of this is a guarantee; the contract in
+[`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md) still governs. #1024 applied a
+decision rule fixed in advance (a prediction table) and found both narrowing candidates supported
+on T3 Code 0.1.15 with the Claude driver: N1, no required checks, and N2, every required check has
+already passed. In both, every pending check is a non-required GitHub Actions check run concluding
+in success or failure. For the busy-turn validity condition, the decision counted the woken run's
+`requestedAt` as the notification's creation time; the maintainer decided this before the decision
+comment. N1 relies on the assumption that failure and busy-turn delivery do not depend on whether
+required checks exist. Any narrowing is tracked as a host-build- and driver-gated proposal in
+[#1032](https://github.com/sebastian-software/effective-flow/issues/1032) (N1) and
+[#1033](https://github.com/sebastian-software/effective-flow/issues/1033) (N2). The contract
+and the record now carry the qualified wake: `src/scripts/t3-pr-watch-qualification.json` holds one
+row, T3 Code `0.1` from `0.1.15` with the Claude driver, listing N1 and N2, and its `acceptance`
+entry points at this section; the build checks that the document and anchor resolve. One
+`/effective-flow merge-gate` acceptance pass per candidate on T3 Code 0.1.15 with the Claude driver
+is required before the merge; both passed on 2026-12-14, recorded below. The no-guarantee sentence
+above stands: the wake is still unbounded and unguaranteed, and only a pending check that later
+concludes in success or failure was observed to wake the session.
+
+#### Qualified-wake acceptance passes
+
+Both passes ran on 2026-12-14 on T3 Code 0.1.15 with the Claude driver, with the candidate build
+of [#1035](https://github.com/sebastian-software/effective-flow/pull/1035) (1.92.1, `c20c3601`)
+linked for Claude. Each ran `/effective-flow merge-gate` interactively in its own announced top-level
+thread, which the parent thread linked, and in a fresh clone of `sebastian-software/sf-test-repo`.
+Each fixture branch set `mergeGate.completion` to `report`. The executing threads read the build from
+`t3_environment_read` (`serverVersion: 0.1.15`), at the probe and again at the resume; their watch and
+unwatch results showed no `_meta` serverInfo. Times are UTC, from host and check-run timestamps.
+
+- **N1** (`sebastian-software/sf-test-repo#28`, head `ab57a7f`, base `main`, no ruleset and no
+  protection): the checks were `opt-a` (60 s) and `opt-b` (1200 s), both non-required. The policy read
+  was verified with an empty `required`, and `pr-watch qualification` answered `qualified` for N1. The
+  delegated run returned `Wait reason: qualified-wake; candidate=N1` with no `Wake baseline:` line at
+  19:53:01, while `opt-b` was `IN_PROGRESS`. The Watch line named `opt-b`, the candidate, the missing
+  time bound and the other-conclusions warning. `opt-b` passed at 20:09:12. The wake "All 2 checks
+  passed on ab57a7f." arrived at 20:10:36, 84 s later. The resume found an empty pending set and a
+  clean merge state, skipped Phase 3 (no bots configured), and reached Phase 4. It ended with a
+  merge-readiness report, unmerged only because of `report`.
+- **N2** (`sebastian-software/sf-test-repo#29`, head `1401cd8`, base `acceptance-1035-n2-base`): a
+  temporary active ruleset with empty bypass actors required `req` on that base. The checks were `req`
+  (30 s, required, passed at 19:49:43) and `opt-late` (1200 s, non-required). The policy read was
+  verified with `required` `[req]` and an empty `missing`, and the helper answered `qualified` for N2.
+  The delegated run returned `Wait reason: qualified-wake; candidate=N2` with no `Wake baseline:` line
+  at 19:52:31, with the matching Watch line. `opt-late` passed at 20:09:11. The wake "All 2 checks
+  passed on 1401cd8." arrived at 20:10:35, 84 s later. The resume continued through Phases 3 and 4
+  exactly as in N1 and ended with the same report.
+
+Neither gate asked a question, committed, pushed, commented or merged. In both runs the caller
+passed `Issue references digest: none`, while the delegated run read a trusted digest without items.
+The run logged this as a Phase 5.5 mismatch; it affected neither the suspension nor merge eligibility.
+Afterwards both fixture pull requests were closed unmerged, and their branches, the N2 base branch
+and the ruleset were deleted.
+
+Adding a build line takes an acceptance pass with the production probe (`watch_pull_request` with
+`until: "merged"`) on that build and driver, recorded here, and then a row in the record; removing a
+line is deleting its row, which restores the no-wake switch. The reach is narrow on purpose: the
+wake needs a verified required-policy read, which only active required-check rulesets with
+explicitly empty bypass actors and classic protection with `enforce_admins` and explicit check
+identities give, and proving that no protection exists needs admin rights. A repository with bypass
+actors, classic protection without `enforce_admins`, or a gate account without admin rights on an
+unprotected repository gets `unavailable`, and the switch stays.
+
+Sources for #1024, all comments on
+[issue 1024](https://github.com/sebastian-software/effective-flow/issues/1024):
+[prediction table](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7700230260);
+variant C passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7700715589) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7701198852);
+rollup repeat passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7701855130) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7702610029);
+failing non-required passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7703249375) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7703919861);
+busy-turn passes
+[1](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7704864268) and
+[2](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7705877653);
+[decision](https://github.com/sebastian-software/effective-flow/issues/1024#issuecomment-7706226018).
 
 ## Long-gate acceptance per host row
 
