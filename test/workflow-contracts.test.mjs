@@ -567,6 +567,40 @@ test('pinned ancestry returns to bounded repair only for a confirmed unmerged be
   );
 });
 
+test('hidden PR handover fences repair at entry and checks publication again before push', () => {
+  const gate = mergeGateSource();
+  const entry = prose(section(gate, '### Before Phase 1'));
+  const gateRepair = prose(section(gate, '### Phase 2: Check gate (bounded)'));
+  const iterate = source('src/tools/iterate.md');
+  const gather = prose(section(iterate, '### Phase 1: Gather context'));
+  const validation = prose(section(iterate, '### Phase 4: Validation'));
+  const delivery = prose(section(iterate, '### Phase 5: Delivery back (PR mode only)'));
+
+  ordered(entry, 'run `pending-check`', 'starting or resuming', '`delivery-replaced`');
+  ordered(
+    gather,
+    'before fetching or provisioning',
+    'run `pending-check`',
+    '`delivery-replaced`',
+    'Fetch the PR head branch',
+  );
+  assert.match(gather, /requirement-deltas when: Phase 1 or a Phase 4 capacity resume/);
+  ordered(
+    validation,
+    'Hidden Mode PR `Capacity resume:`',
+    'read `pr-status-read` fresh',
+    'apply Phase 1\'s "Hidden PR handover check"',
+    'Start {{AGENT:code-validator}}',
+  );
+  ordered(
+    gateRepair,
+    'both paths run "Hidden delivery"',
+    '`pending-publication-check`',
+    'immediately before pushing',
+  );
+  ordered(delivery, '`pending-publication-check`', 'Push the head branch normally');
+});
+
 function configuredReviewerRoute() {
   return source('src/shared/merge-gate-configured-reviewer.md');
 }

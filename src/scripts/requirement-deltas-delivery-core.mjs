@@ -760,6 +760,24 @@ export async function executeHiddenDelivery(operation, input, deps, qualifySquas
       if (claim.replay) return;
       return () => store.completeReplay(claim, observation.mergeOid);
     },
+    // Reads the same durable claim store as requireSquashReplay. Only a latest claim of this
+    // record and attempt whose stored forge response is an explicit refusal qualifies.
+    async forgeSquashRefused(runtime, record, attempt) {
+      const repository = attempt.delivery.repository;
+      const number = attempt.binding?.number;
+      if (!repository.startsWith('github.com/') || !isNumber(number)) return false;
+      const store = await forgeAttemptStore(
+        { cwd: runtime.input.cwd, runtimeRoot: runtime.root, repository, number },
+        { runner: deps.runner },
+      );
+      const claim = (await store.list()).at(-1);
+      return (
+        claim?.status === 'refused' &&
+        claim.response?.status === 'refused' &&
+        claim.hiddenKey === record.key &&
+        claim.hiddenAttempt === attempt.id
+      );
+    },
     async qualifyDelivery({ delivery, runtimeRoot }) {
       if (delivery.route !== 'local-merge') return false;
       const call = await localArguments(input, delivery, runtimeRoot, proof);

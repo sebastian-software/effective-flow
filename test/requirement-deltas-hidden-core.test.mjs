@@ -2096,3 +2096,769 @@ test('qualified hidden squash holds the lock and requires durable proof on journ
   assert.equal(reads.merge, 1);
   assert.equal(await readFile(f.system(BILLING), 'utf8'), after);
 });
+
+// Open PR handover fixtures. The PR targets the unchecked-out branch `return`, so the real
+// local-merge-direct helper moves that ref without touching the checked-out working tree.
+async function handoverFixture(t, { bind = true } = {}) {
+  const f = await fixture(t);
+  const forge = githubFixture(f);
+  const { run, state, reads } = forge;
+  const base = f.delivery.head;
+  f.git('branch', 'return', base);
+  state.base.ref = 'return';
+  const descend = (parent, message) =>
+    commit(f, 'commit-tree', `${base}^{tree}`, '-p', parent, '-m', message);
+  // Moves the PR head. A branch move also moves the local source ref, as a fetched push would.
+  const push = (head, { branch = true } = {}) => {
+    if (branch) f.git('update-ref', 'refs/heads/feature', head);
+    state.head.sha = head;
+  };
+  // The PR delivery is a real commit above the base, so every lineage proof is non-trivial.
+  const first = descend(base, 'first');
+  push(first);
+  const plan = await f.plan(
+    f.change('BILL-001', 'Handover delivery'),
+    'handover',
+    '**Base branch:** origin/return\n\n',
+  );
+  const prDelivery = { ...forge.delivery, target: 'return', head: first };
+  const recorded = await run('pending-record', {
+    artifactDir: plan.artifactDir,
+    file: plan.file,
+    delivery: prDelivery,
+  });
+  assert.equal(recorded.data?.status, 'recorded', JSON.stringify(recorded));
+  const { key, attemptId } = recorded.data;
+  if (bind) {
+    const bound = await run('pending-bind', { key, attemptId, number: 7 });
+    assert.equal(bound.data?.status, 'bound', JSON.stringify(bound));
+    push(descend(first, 'tip'));
+  }
+  const local = (head = state.head.sha, extra = {}) => ({
+    route: 'local-merge',
+    branch: 'feature',
+    target: 'return',
+    head,
+    expectedOld: base,
+    ...extra,
+  });
+  const handOver = (head, extra) => run('pending-record', { key, delivery: local(head, extra) });
+  const localMerge = (head) => ({
+    operation: 'local-merge-direct',
+    input: {
+      runtimeStateRoot: f.root,
+      localBranch: 'return',
+      deliveryBranch: 'feature',
+      deliveryTipOid: head,
+      expectedOid: base,
+      targetOid: head,
+    },
+  });
+  const attempts = async () => (await run('pending-list')).data.records[0].attempts;
+  const merge = (attempt, head) =>
+    run('pending-merge', { key, attemptId: attempt, localMerge: localMerge(head) });
+  return {
+    ...forge,
+    f,
+    base,
+    first,
+    key,
+    attemptId,
+    prDelivery,
+    descend,
+    push,
+    local,
+    handOver,
+    localMerge,
+    attempts,
+    merge,
+    head: () => state.head.sha,
+    mergeOnForge() {
+      state.state = 'closed';
+      state.merged = true;
+      state.merged_at = '2026-12-16T12:00:00Z';
+      state.merge_commit_sha = state.head.sha;
+      reads.historicalTarget = 'return';
+    },
+  };
+}
+
+async function editPending(f, mutate) {
+  const directory = join(f.root, LOCK_DIRECTORY);
+  const name = (await readdir(directory)).find((entry) => entry.startsWith('pending-'));
+  const file = join(directory, name);
+  const original = await readFile(file, 'utf8');
+  const { value } = JSON.parse(original);
+  mutate(value);
+  const version = createHash('sha256').update(canonicalJson(value)).digest('hex');
+  await writeFile(file, canonicalJson({ value, version }));
+  return () => writeFile(file, original);
+}
+
+const refusal = (result, code) => {
+  assert.equal(result.error?.code, code, JSON.stringify(result));
+  return result.error;
+};
+
+test('an open PR attempt hands over to a local merge of exactly its current head', async (t) => {
+  const h = await handoverFixture(t);
+  const { f, run, reads, state, base, key } = h;
+  const tip = h.head();
+  assert.notEqual(tip, base);
+  const handed = await h.handOver(tip);
+  assert.equal(handed.data?.status, 'recorded', JSON.stringify(handed));
+  const [replaced, local] = await h.attempts();
+  assert.equal(replaced.replaced, true);
+  assert.deepEqual(replaced.handedOver, { number: 7, head: tip });
+  assert.equal(replaced.binding.number, 7);
+  assert.equal(local.delivery.route, 'local-merge');
+  assert.equal(local.delivery.head, tip);
+  assert.equal(handed.data.attemptId, local.id);
+  assert.equal(reads.merge, 0);
+
+  const merged = await h.merge(local.id, tip);
+  assert.equal(merged.data?.status, 'completed', JSON.stringify(merged));
+  assert.equal(f.git('rev-parse', 'refs/heads/return'), tip);
+  assert.match(await readFile(f.system(BILLING), 'utf8'), /Handover delivery/);
+  assert.equal(reads.merge, 0);
+
+  // The forge marks the PR merged after the push of the base. Replay by number is the terminal
+  // status of the completed record.
+  h.mergeOnForge();
+  const replayed = await run('replay', { number: 7 });
+  assert.equal(replayed.data?.status, 'completed', JSON.stringify(replayed));
+  assert.equal(replayed.data.key, key);
+  assert.equal(reads.merge, 0);
+  assert.equal(state.merged, true);
+});
+
+test('an unbound open PR attempt is bound by its handover', async (t) => {
+  const h = await handoverFixture(t, { bind: false });
+  const tip = h.head();
+  const [before] = await h.attempts();
+  assert.equal(before.binding, null);
+  const handed = await h.handOver(tip);
+  assert.equal(handed.data?.status, 'recorded', JSON.stringify(handed));
+  const [replaced, local] = await h.attempts();
+  assert.deepEqual(replaced.binding, { number: 7, head: tip });
+  assert.deepEqual(replaced.handedOver, { number: 7, head: tip });
+  assert.equal(replaced.replaced, true);
+  assert.equal(local.delivery.head, tip);
+  assert.equal(h.reads.merge, 0);
+  const merged = await h.merge(local.id, tip);
+  assert.equal(merged.data?.status, 'completed', JSON.stringify(merged));
+});
+
+async function squashFixture(t) {
+  const f = await fixture(t);
+  f.git('checkout', '-q', '-b', 'source');
+  await write(join(f.root, 'feature.txt'), 'approved code\n');
+  f.git('add', 'feature.txt');
+  commit(f, 'commit', '-qm', 'source commit subject');
+  const head = f.git('rev-parse', 'HEAD');
+  f.git('checkout', '-q', 'main');
+  const forge = githubFixture(f, { squashHead: head });
+  const plan = await f.plan(f.change('BILL-001', 'Invoice numbers follow the agreed sequence'));
+  const recorded = (
+    await forge.run('pending-record', {
+      artifactDir: plan.artifactDir,
+      file: plan.file,
+      delivery: forge.delivery,
+    })
+  ).data;
+  assert.equal(recorded.status, 'recorded');
+  const gate = { tool: 'merge-gate', number: 7 };
+  const expected = { artifactDir: plan.artifactDir, expectedHead: head, expectedTarget: 'main' };
+  const squash = async () => {
+    assert.equal(
+      (await forge.run('forge-squash-precheck', { ...gate, ...expected })).data?.status,
+      'qualified',
+    );
+    return forge.run('forge-squash-merge', {
+      ...gate,
+      ...expected,
+      mergeSubject: forge.state.title,
+    });
+  };
+  const local = {
+    route: 'local-merge',
+    branch: 'feature',
+    target: 'main',
+    head,
+    expectedOld: f.delivery.head,
+  };
+  return { f, ...forge, recorded, gate, expected, squash, head, local };
+}
+
+test('a refused forge squash permits the handover and an unresolved one does not', async (t) => {
+  await t.test('a refused squash', async (t) => {
+    const s = await squashFixture(t);
+    s.reads.onMerge = async () => ({
+      status: 0,
+      stdout: 'HTTP/2 403 Forbidden\r\n\r\n{"message":"Merge blocked by branch policy"}',
+      stderr: '',
+    });
+    const refused = await s.squash();
+    assert.equal(refused.data?.status, 'blocked', JSON.stringify(refused));
+    assert.equal(refused.data.reason, 'forge-policy');
+    assert.equal(s.reads.merge, 1);
+    const handed = await s.run('pending-record', { key: s.recorded.key, delivery: s.local });
+    assert.equal(handed.data?.status, 'recorded', JSON.stringify(handed));
+    const [replaced] = (await s.run('pending-list')).data.records[0].attempts;
+    assert.deepEqual(replaced.handedOver, { number: 7, head: s.head });
+    assert.equal(replaced.forgeSquash, true);
+    assert.equal(s.reads.merge, 1);
+  });
+
+  // Replay by number needs a verified squash claim, so a PR merged on the forge after a refused
+  // squash names manual reconciliation instead of a replay that always fails.
+  const refusedThenMerged = async (t) => {
+    const s = await squashFixture(t);
+    s.reads.onMerge = async () => ({
+      status: 0,
+      stdout: 'HTTP/2 403 Forbidden\r\n\r\n{"message":"Merge blocked by branch policy"}',
+      stderr: '',
+    });
+    assert.equal((await s.squash()).data?.status, 'blocked');
+    const mergeOnForge = () => {
+      s.state.state = 'closed';
+      s.state.merged = true;
+      s.state.merged_at = '2026-12-16T12:00:00Z';
+      s.state.merge_commit_sha = s.head;
+    };
+    return { s, mergeOnForge };
+  };
+
+  await t.test('a refused squash merged on the forge before the handover', async (t) => {
+    const { s, mergeOnForge } = await refusedThenMerged(t);
+    mergeOnForge();
+    const error = refusal(
+      await s.run('pending-record', { key: s.recorded.key, delivery: s.local }),
+      'delivery-unresolved',
+    );
+    assert.equal(error.details.reason, 'squash-refused');
+    assert.equal(error.details.state, 'merged');
+    assert.match(error.message, /Reconcile it manually/);
+    assert.doesNotMatch(error.message, /Replay it by number/);
+    const [only, ...rest] = (await s.run('pending-list')).data.records[0].attempts;
+    assert.equal(rest.length, 0);
+    assert.equal(only.handedOver, undefined);
+  });
+
+  await t.test('a refused squash merged on the forge after the handover', async (t) => {
+    const { s, mergeOnForge } = await refusedThenMerged(t);
+    const handed = await s.run('pending-record', { key: s.recorded.key, delivery: s.local });
+    assert.equal(handed.data?.status, 'recorded', JSON.stringify(handed));
+    mergeOnForge();
+    const result = await s.run('pending-merge', {
+      key: s.recorded.key,
+      attemptId: handed.data.attemptId,
+      localMerge: {
+        operation: 'local-merge-direct',
+        input: {
+          runtimeStateRoot: s.f.root,
+          localBranch: 'main',
+          deliveryBranch: 'feature',
+          deliveryTipOid: s.head,
+          expectedOid: s.local.expectedOld,
+          targetOid: s.head,
+        },
+      },
+    });
+    const error = refusal(result, 'delivery-conflict');
+    assert.equal(error.details.reason, 'squash-refused');
+    assert.equal(error.details.state, 'merged');
+    assert.match(error.message, /Reconcile it manually/);
+    assert.equal(s.f.git('rev-parse', 'refs/heads/main'), s.local.expectedOld);
+    assert.equal(s.reads.merge, 1);
+  });
+
+  await t.test('an unresolved squash', async (t) => {
+    const s = await squashFixture(t);
+    s.reads.onMerge = async () => ({ status: 1, stdout: '', stderr: 'connection lost' });
+    const unresolved = await s.squash();
+    assert.equal(unresolved.data?.status, 'unresolved', JSON.stringify(unresolved));
+    const error = refusal(
+      await s.run('pending-record', { key: s.recorded.key, delivery: s.local }),
+      'delivery-unresolved',
+    );
+    assert.equal(error.details.unmet, 'forge-squash');
+    assert.equal(error.details.route, 'pr');
+    assert.match(error.message, /wait for the forge/i);
+    assert.match(error.message, /replay the pull request by number/);
+    const [only, ...rest] = (await s.run('pending-list')).data.records[0].attempts;
+    assert.equal(rest.length, 0);
+    assert.equal(only.handedOver, undefined);
+    assert.equal(only.replaced, false);
+  });
+
+  await t.test('a squash claim of another kind', async (t) => {
+    // A refusal that the forge did not answer authoritatively (a rate limit) stays unresolved.
+    const s = await squashFixture(t);
+    s.reads.onMerge = async () => ({
+      status: 0,
+      stdout: 'HTTP/2 403 Forbidden\r\n\r\n{"message":"You have exceeded a rate limit"}',
+      stderr: '',
+    });
+    await s.squash();
+    const error = refusal(
+      await s.run('pending-record', { key: s.recorded.key, delivery: s.local }),
+      'delivery-unresolved',
+    );
+    assert.equal(error.details.unmet, 'forge-squash');
+  });
+});
+
+test('a handed-over PR still constrains a later recording', async (t) => {
+  const h = await handoverFixture(t);
+  const { f, base } = h;
+  const first = h.head();
+  assert.equal((await h.handOver(first)).data?.status, 'recorded');
+
+  // A new PR attempt is refused: the handover cannot be undone while the PR is open.
+  const again = refusal(
+    await h.run('pending-record', { key: h.key, delivery: { ...h.prDelivery, head: first } }),
+    'delivery-unresolved',
+  );
+  assert.equal(again.details.unmet, 'route');
+  assert.equal(again.details.number, 7);
+  assert.match(again.message, /cannot be undone/);
+  assert.equal((await h.attempts()).length, 2);
+
+  // A push after the handover: the first head no longer qualifies.
+  const second = h.descend(first, 'second');
+  h.push(second, { branch: false });
+  const third = h.descend(h.first, 'third');
+  f.git('update-ref', 'refs/heads/feature', third);
+  const stale = refusal(await h.handOver(third), 'delivery-unresolved');
+  assert.equal(stale.details.unmet, 'head');
+  assert.equal(stale.details.state, 'open');
+  assert.equal((await h.attempts()).length, 2);
+
+  h.f.git('update-ref', 'refs/heads/feature', second);
+  // Exactly the new head is admitted again and keeps the PR handed over, at the new head.
+  const next = await h.handOver(second);
+  assert.equal(next.data?.status, 'recorded', JSON.stringify(next));
+  const attempts = await h.attempts();
+  assert.equal(attempts.length, 3);
+  assert.deepEqual(attempts[0].handedOver, { number: 7, head: second });
+  assert.deepEqual(
+    attempts.map(({ replaced }) => replaced),
+    [true, true, false],
+  );
+  assert.equal(f.git('rev-parse', 'refs/heads/return'), base);
+  assert.equal(h.reads.merge, 0);
+
+  // Once the PR is closed, the ordinary path applies again.
+  h.state.state = 'closed';
+  const fresh = await h.run('pending-record', {
+    key: h.key,
+    delivery: { ...h.prDelivery, head: second },
+  });
+  assert.equal(fresh.data?.status, 'recorded', JSON.stringify(fresh));
+});
+
+test('a handed-over PR cannot be checked or merged through the workflow', async (t) => {
+  const h = await handoverFixture(t);
+  const { f, base } = h;
+  const tip = h.head();
+  const identity = { number: 7, expectedHead: tip, expectedTarget: 'return' };
+  assert.equal((await h.run('pending-check', identity)).data?.status, 'passed');
+  const handed = await h.handOver(tip);
+  const localId = handed.data.attemptId;
+  const fenced = async (completed = false) => {
+    for (const operation of ['pending-check', 'pending-merge']) {
+      const extra = operation === 'pending-merge' ? { mergeMethod: 'squash' } : {};
+      const error = refusal(await h.run(operation, { ...identity, ...extra }), 'delivery-replaced');
+      assert.match(error.message, /handed over to a local merge/);
+      const byKey = await h.run(operation, {
+        key: h.key,
+        attemptId: h.attemptId,
+        ...(operation === 'pending-merge' ? { localMerge: h.localMerge(tip) } : {}),
+      });
+      // A completed record answers a keyed call with its terminal status, before any fence.
+      if (completed) assert.equal(byKey.data?.status, 'completed', JSON.stringify(byKey));
+      else refusal(byKey, 'delivery-replaced');
+    }
+  };
+  await fenced();
+  assert.equal(h.reads.merge, 0);
+  assert.equal((await h.attempts())[1].mergeAttempt, null);
+  assert.equal(f.git('rev-parse', 'refs/heads/return'), base);
+
+  // The completed record is fenced as well, and replay by number stays allowed.
+  const merged = await h.merge(localId, tip);
+  assert.equal(merged.data?.status, 'completed', JSON.stringify(merged));
+  await fenced(true);
+  assert.equal(h.reads.merge, 0);
+  h.mergeOnForge();
+  assert.equal((await h.run('replay', { number: 7 })).data?.status, 'completed');
+});
+
+test('a handed-over PR refuses publication, completed receipts included, until it closes', async (t) => {
+  const h = await handoverFixture(t);
+  const tip = h.head();
+  const candidate = { ...h.prDelivery, head: tip };
+  const check = () => h.run('pending-publication-check', { delivery: candidate, texts: {} });
+  assert.equal((await check()).data?.status, 'clear');
+  const handed = await h.handOver(tip);
+  refusal(await check(), 'delivery-replaced');
+  const merged = await h.merge(handed.data.attemptId, tip);
+  assert.equal(merged.data?.status, 'completed', JSON.stringify(merged));
+  refusal(await check(), 'delivery-replaced');
+  h.state.state = 'closed';
+  assert.equal((await check()).data?.status, 'clear');
+});
+
+test('a handed-over PR is blocked at the qualified squash precheck and merge', async (t) => {
+  const s = await squashFixture(t);
+  s.reads.onMerge = async () => ({
+    status: 0,
+    stdout: 'HTTP/2 422 Unprocessable Entity\r\n\r\n{"message":"Required status check missing"}',
+    stderr: '',
+  });
+  assert.equal((await s.squash()).data?.status, 'blocked');
+  assert.equal(s.reads.merge, 1);
+  const handed = await s.run('pending-record', { key: s.recorded.key, delivery: s.local });
+  assert.equal(handed.data?.status, 'recorded', JSON.stringify(handed));
+  for (const operation of ['forge-squash-precheck', 'forge-squash-merge']) {
+    const blocked = await s.run(operation, {
+      ...s.gate,
+      ...s.expected,
+      mergeSubject: s.state.title,
+    });
+    assert.equal(blocked.ok, true, JSON.stringify(blocked));
+    assert.deepEqual(blocked.data, { status: 'blocked', reason: 'delivery-replaced' });
+  }
+  assert.equal(s.reads.merge, 1);
+});
+
+test('the race guard stops the local merge before mutation', async (t) => {
+  const stopped = async (h, localId, code) => {
+    const result = await h.merge(localId, h.local().head);
+    assert.equal(result.error?.code, code, JSON.stringify(result));
+    assert.equal(h.f.git('rev-parse', 'refs/heads/return'), h.base);
+    assert.equal((await h.attempts()).at(-1).mergeAttempt, null);
+    assert.equal(await readFile(h.f.system(BILLING), 'utf8'), h.f.billing);
+    assert.equal(h.reads.merge, 0);
+    return result.error;
+  };
+  const prepare = async (t) => {
+    const h = await handoverFixture(t);
+    const handed = await h.handOver(h.head());
+    return { h, localId: handed.data.attemptId, tip: h.head() };
+  };
+
+  await t.test('the PR is merged on the forge', async (t) => {
+    const { h, localId } = await prepare(t);
+    h.mergeOnForge();
+    const error = await stopped(h, localId, 'delivery-conflict');
+    assert.match(error.message, /Replay it by number/);
+    assert.equal(error.details.state, 'merged');
+    assert.equal(error.details.number, 7);
+  });
+
+  await t.test('the PR is open at a fetched descendant head', async (t) => {
+    const { h, localId, tip } = await prepare(t);
+    h.push(h.descend(tip, 'later push'), { branch: false });
+    const error = await stopped(h, localId, 'delivery-conflict');
+    assert.match(error.message, /fresh handover/);
+    assert.equal(error.details.state, 'open');
+  });
+
+  await t.test('a stale local attempt after a fresh handover', async (t) => {
+    // The PR stays open at the handed-over head, but that head belongs to the newer handover, so
+    // only the guard's stale-attempt comparison stops the older local attempt.
+    const { h, localId: stale, tip } = await prepare(t);
+    const later = h.descend(tip, 'fetched push');
+    h.push(later);
+    const fresh = await h.handOver(later);
+    assert.equal(fresh.data?.status, 'recorded', JSON.stringify(fresh));
+    assert.notEqual(fresh.data.attemptId, stale);
+    assert.deepEqual((await h.attempts())[0].handedOver, { number: 7, head: later });
+    const result = await h.merge(stale, tip);
+    const error = refusal(result, 'delivery-conflict');
+    assert.match(error.message, /fresh handover/);
+    assert.equal(error.details.state, 'open');
+    assert.equal(h.f.git('rev-parse', 'refs/heads/return'), h.base);
+    const attempts = await h.attempts();
+    assert.equal(attempts.find(({ id }) => id === stale).mergeAttempt, null);
+    assert.equal(attempts.at(-1).mergeAttempt, null);
+    assert.equal(h.reads.merge, 0);
+  });
+
+  await t.test('the PR is force-pushed to an unrelated history', async (t) => {
+    const { h, localId } = await prepare(t);
+    // The adapter proves containment of the originally recorded delivery. A head outside that
+    // history fails the observation itself with the lineage code, before the guard compares heads.
+    const orphan = commit(h.f, 'commit-tree', `${h.base}^{tree}`, '-m', 'orphan');
+    h.push(orphan, { branch: false });
+    await stopped(h, localId, 'delivery-lineage');
+  });
+
+  await t.test('the PR is force-pushed to a rewrite of the recorded delivery', async (t) => {
+    const { h, localId } = await prepare(t);
+    // A sibling of the handed-over head: it still contains the recorded delivery but not the
+    // handed-over head, so the observation passes and the guard itself refuses it.
+    h.push(h.descend(h.first, 'rewritten'), { branch: false });
+    await stopped(h, localId, 'delivery-conflict');
+  });
+
+  await t.test('an unfetched PR head is unverified', async (t) => {
+    const { h, localId } = await prepare(t);
+    h.push('c'.repeat(40), { branch: false });
+    await stopped(h, localId, 'delivery-unverified');
+  });
+
+  await t.test('a closed PR continues to the merge', async (t) => {
+    const { h, localId, tip } = await prepare(t);
+    h.state.state = 'closed';
+    const merged = await h.merge(localId, tip);
+    assert.equal(merged.data?.status, 'completed', JSON.stringify(merged));
+    assert.equal(h.f.git('rev-parse', 'refs/heads/return'), tip);
+  });
+});
+
+test('a non-qualifying handover names the unmet condition and its recovery', async (t) => {
+  const open = async (t) => {
+    const h = await handoverFixture(t);
+    h.f.git('branch', 'other-target', h.base);
+    h.f.git('branch', 'other-feature', h.head());
+    return h;
+  };
+  const cases = [
+    ['route', (h) => ({ route: 'keep', branch: 'feature', target: 'return', head: h.head() })],
+    ['target', (h) => h.local(h.head(), { target: 'other-target' })],
+    ['branch', (h) => h.local(h.head(), { branch: 'other-feature' })],
+  ];
+  for (const [unmet, delivery] of cases) {
+    await t.test(unmet, async (t) => {
+      const h = await open(t);
+      const error = refusal(
+        await h.run('pending-record', { key: h.key, delivery: delivery(h) }),
+        'delivery-unresolved',
+      );
+      assert.equal(error.details.unmet, unmet);
+      assert.equal(error.details.state, 'open');
+      assert.equal(error.details.number, 7);
+      assert.equal(error.details.attemptId, h.attemptId);
+      assert.match(error.message, /confirmed local merge of exactly its current head/);
+      assert.match(error.message, /close the pull request and record again/);
+      const [only, ...rest] = await h.attempts();
+      assert.equal(rest.length, 0);
+      assert.equal(only.handedOver, undefined);
+      assert.equal(only.replaced, false);
+    });
+  }
+
+  await t.test('head', async (t) => {
+    const h = await open(t);
+    // The PR head moved past the local source ref: only the exact PR head qualifies.
+    h.push(h.descend(h.head(), 'remote push'), { branch: false });
+    const error = refusal(await h.handOver(h.head()), 'delivery-mismatch');
+    assert.match(error.message, /pinned candidate/);
+    h.f.git('update-ref', 'refs/heads/feature', h.head());
+    const older = h.descend(h.first, 'local-only');
+    h.f.git('update-ref', 'refs/heads/feature', older);
+    const unmet = refusal(await h.handOver(older), 'delivery-unresolved');
+    assert.equal(unmet.details.unmet, 'head');
+    assert.match(unmet.message, /confirmed local merge of exactly its current head/);
+  });
+
+  await t.test('repository', async (t) => {
+    // The shell adapter proves the repository before the predicate, so this runs on the core.
+    const f = await fixture(t);
+    const key = await f.record(await f.plan(f.change('BILL-001', 'Repository mismatch')));
+    await bindHiddenDeltas(key, f.deps);
+    await assert.rejects(
+      recordHiddenDeltas(
+        {
+          ...f.input,
+          key: key.key,
+          delivery: {
+            ...f.delivery,
+            route: 'local-merge',
+            repository: 'example.invalid/project/other',
+            expectedOld: f.delivery.head,
+          },
+        },
+        f.deps,
+      ),
+      (error) =>
+        error.code === 'delivery-unresolved' &&
+        error.details.unmet === 'repository' &&
+        error.details.route === 'pr',
+    );
+  });
+
+  await t.test('an unresolved merge attempt', async (t) => {
+    const f = await fixture(t);
+    const key = await f.record(await f.plan(f.change('BILL-001', 'Unresolved merge')));
+    await assert.rejects(
+      f.run('merge', key, {
+        async qualifyDelivery() {
+          return true;
+        },
+        async mutateDelivery() {
+          f.stub.errors = true;
+          throw new Error('timeout');
+        },
+      }),
+      { code: 'delivery-unverified' },
+    );
+    f.stub.errors = false;
+    await assert.rejects(
+      recordHiddenDeltas(
+        {
+          ...f.input,
+          key: key.key,
+          delivery: { ...f.delivery, route: 'local-merge', expectedOld: f.delivery.head },
+        },
+        f.deps,
+      ),
+      (error) =>
+        error.code === 'delivery-unresolved' &&
+        /earlier merge attempt is unresolved/.test(error.message) &&
+        error.details.route === 'pr' &&
+        typeof error.details.attemptId === 'string' &&
+        error.details.unmet === undefined,
+    );
+  });
+
+  await t.test('a merged PR', async (t) => {
+    const h = await open(t);
+    h.mergeOnForge();
+    const error = refusal(await h.handOver(h.head()), 'delivery-unresolved');
+    assert.match(error.message, /merged\. Replay it by number/);
+    assert.deepEqual(
+      { state: error.details.state, number: error.details.number, route: error.details.route },
+      { state: 'merged', number: 7, route: 'pr' },
+    );
+    assert.equal(error.details.unmet, undefined);
+  });
+});
+
+test('an invalid handover marker is rejected', async (t) => {
+  const h = await handoverFixture(t);
+  const tip = h.head();
+  assert.equal((await h.handOver(tip)).data?.status, 'recorded');
+  const mutations = {
+    'a different PR number': ([pr]) => (pr.handedOver.number = 8),
+    'a malformed head': ([pr]) => (pr.handedOver.head = 'not-a-commit'),
+    'an extra marker field': ([pr]) => (pr.handedOver.extra = true),
+    'a missing binding': ([pr]) => (pr.binding = null),
+    'an attempt that is not replaced': ([pr]) => (pr.replaced = false),
+    'a marker on a local merge attempt': ([, local]) =>
+      (local.handedOver = { number: 7, head: tip }),
+    'no later local merge of the handed-over head': (attempts) => attempts.pop(),
+  };
+  for (const [title, mutate] of Object.entries(mutations)) {
+    const restore = await editPending(h.f, (value) => mutate(value.attempts));
+    const result = await h.run('pending-list');
+    assert.equal(result.error?.code, 'invalid-record', `${title}: ${JSON.stringify(result)}`);
+    assert.match(result.error.message, /handed-over/, title);
+    await restore();
+  }
+  // The same rewrite without a mutation is accepted, so only the marker rules reject above.
+  const restore = await editPending(h.f, () => {});
+  assert.equal((await h.run('pending-list')).data?.records.length, 1);
+  await restore();
+});
+
+test('a kept branch hands over to a PR', async (t) => {
+  const f = await fixture(t);
+  const { run, delivery } = githubFixture(f);
+  const kept = commit(f, 'commit-tree', `${delivery.head}^{tree}`, '-p', delivery.head, '-m', 'k');
+  f.git('update-ref', 'refs/heads/feature', kept);
+  const { artifactDir, file } = await f.plan(f.change('BILL-001', 'Kept delivery'));
+  const first = await run('pending-record', {
+    artifactDir,
+    file,
+    delivery: { ...delivery, route: 'keep', head: kept },
+  });
+  assert.equal(first.data?.status, 'recorded', JSON.stringify(first));
+  // A different route and head over the same kept branch is refused as still active.
+  const unrelated = commit(
+    f,
+    'commit-tree',
+    `${delivery.head}^{tree}`,
+    '-p',
+    delivery.head,
+    '-m',
+    'unrelated',
+  );
+  f.git('branch', 'unrelated', unrelated);
+  const refused = refusal(
+    await run('pending-record', {
+      key: first.data.key,
+      delivery: { ...delivery, route: 'pr', branch: 'unrelated', head: unrelated },
+    }),
+    'delivery-unresolved',
+  );
+  assert.equal(refused.details.route, 'keep');
+  assert.equal(refused.details.state, 'open');
+  assert.match(refused.message, /still active/);
+  // The same branch at the same head is the handover to a PR.
+  const handed = await run('pending-record', {
+    key: first.data.key,
+    delivery: { ...delivery, head: kept },
+  });
+  assert.equal(handed.data?.status, 'recorded', JSON.stringify(handed));
+  const [keep, pr] = (await run('pending-list')).data.records[0].attempts;
+  assert.equal(keep.delivery.route, 'keep');
+  assert.equal(keep.replaced, true);
+  assert.equal(keep.handedOver, undefined);
+  assert.equal(pr.delivery.route, 'pr');
+  assert.equal(pr.replaced, false);
+});
+
+test('a kept branch hands over to a containing local merge', async (t) => {
+  const f = await fixture(t);
+  const { run, delivery } = githubFixture(f);
+  const kept = commit(f, 'commit-tree', `${delivery.head}^{tree}`, '-p', delivery.head, '-m', 'k');
+  f.git('update-ref', 'refs/heads/feature', kept);
+  const containing = commit(f, 'commit-tree', `${kept}^{tree}`, '-p', kept, '-m', 'containing');
+  f.git('branch', 'containing', containing);
+  const { artifactDir, file } = await f.plan(f.change('BILL-001', 'Kept delivery'));
+  const first = await run('pending-record', {
+    artifactDir,
+    file,
+    delivery: { ...delivery, route: 'keep', head: kept },
+  });
+  assert.equal(first.data?.status, 'recorded', JSON.stringify(first));
+  const local = {
+    route: 'local-merge',
+    branch: 'containing',
+    target: 'main',
+    head: containing,
+    expectedOld: delivery.head,
+  };
+  const elsewhere = commit(
+    f,
+    'commit-tree',
+    `${delivery.head}^{tree}`,
+    '-p',
+    delivery.head,
+    '-m',
+    'x',
+  );
+  f.git('branch', 'elsewhere', elsewhere);
+  const refused = refusal(
+    await run('pending-record', {
+      key: first.data.key,
+      delivery: { ...local, branch: 'elsewhere', head: elsewhere },
+    }),
+    'delivery-unresolved',
+  );
+  assert.equal(refused.details.route, 'keep');
+  const handed = await run('pending-record', { key: first.data.key, delivery: local });
+  assert.equal(handed.data?.status, 'recorded', JSON.stringify(handed));
+  const attempts = (await run('pending-list')).data.records[0].attempts;
+  assert.deepEqual(
+    attempts.map(({ delivery: { route }, replaced }) => [route, replaced]),
+    [
+      ['keep', true],
+      ['local-merge', false],
+    ],
+  );
+});
