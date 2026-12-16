@@ -11,7 +11,7 @@
 
 **Decisions:**
 
-- There is one implementation PR against `effective-flow/2.0-integration`. It starts after two things: a merge-commit sync from `develop` (1.92.1 and five further commits), and the separate fixes for #1052 and #1053 on the integration branch.
+- There is one implementation PR against `effective-flow/2.0-integration`. It starts from an integration head that contains the verified 1.93.0 sync baseline (`f26c2ca4`, #1060) and the fixes for #1052 and #1053.
 - The gate admits `flow-upgrade` through the allowlist extension (`migration-required`, `evidence-unavailable`) and gains an `activation-record` provider. `STRUCTURE_GATE_ACTIVE = true` is the PR's last change; rollback is a one-line PR.
 - Confirmation reuses `plan-approval` with a new kind `migration`. Its digest covers the staged files and every per-item decision. A person confirms through an interactive receipt, through an attributable PR confirmation, or interactively right before a local merge.
 - The visible proof is a tracked migration record holding the approval view, the decisions and the blob IDs of the staged files (deletions as `absent`). The gate reads it from the target ref, walks first-parent history to the commit that introduced the record's current version and compares content there, so a squash still proves it. A `restamp` mode refreshes it when recorded files must change later.
@@ -149,7 +149,7 @@ Packages 0–10 are merged on `effective-flow/2.0-integration`. The last of them
 
 ### Approach
 
-1. **Sync and prerequisites first.** Confirm three things on the integration head: the merge-commit sync from `develop` has landed with CI green, the manifest reads 1.92.1, and the fixes for #1052 and #1053 are contained. Branch from that head and verify the plan base before writing.
+1. **Verify the integration baseline.** Confirm the integration head contains `f26c2ca4` (the CI-green merge of `develop` in #1060, with manifest version 1.93.0) and the fixes for #1052 (#1054) and #1053 (#1055). Branch from the current integration head and verify the plan base before writing.
 2. **Residual fixes and registration.** Fix the three remaining package 10 findings with regression tests. Then register `flow-upgrade` in the build lists, the configuration sets, the gate allowlist and the settings allowlist, and replace the placeholder pointers.
 3. **Inventory.** The step is read-only, and the forge is read-only too. Inventory:
    - docs, ADRs and the plan archive;
