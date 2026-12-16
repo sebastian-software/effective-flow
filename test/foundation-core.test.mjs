@@ -695,6 +695,35 @@ test('write: concurrent writes with different plan names create one first plan',
   assert.equal(plans.length, 1);
 });
 
+// Invariant: the write lock recovers a crashed owner's entry without ever letting two contenders
+// proceed together, so many concurrent writers beside leftover entries create one first plan.
+test('write: concurrent writers beside crashed lock owners create one first plan', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const gitDir = join(root, '.git');
+  for (const name of ['aaaa', 'bbbb']) {
+    // A pid no process holds.
+    write(root, `.git/foundation-first-plan.lock.entry-dead${name}`, '{"pid":2147483646}');
+  }
+  const named = (name) => [
+    ...foundingFiles().filter((file) => file.path !== PLAN && file.path !== 'docs/system/index.md'),
+    { path: `docs/plan/${name}.md`, content: planText() },
+  ];
+  const names = ['a', 'b', 'c', 'd', 'e', 'f'].map((letter) => `2026-12-15-${letter}`);
+  const results = await Promise.all(
+    names.map((name) =>
+      foundation('write', { cwd: root, concept: CONCEPT, files: named(name) }, deps()),
+    ),
+  );
+  assert.equal(results.filter((result) => result.ok).length, 1, JSON.stringify(results));
+  const plans = readdirSync(join(root, 'docs/plan')).filter((name) => name.endsWith('.md'));
+  assert.equal(plans.length, 1);
+  assert.deepEqual(
+    readdirSync(gitDir).filter((name) => name.startsWith('foundation-first-plan.lock')),
+    [],
+  );
+});
+
 // ---------------------------------------------------------------------------------------------
 // write
 
