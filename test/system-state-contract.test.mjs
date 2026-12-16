@@ -137,6 +137,32 @@ test('the hidden-mode handoff passes excerpts inline and published text omits th
   );
 });
 
+// Invariant: hidden ADRs are an allowed hidden link root (`root: adr` against the envelope's
+// `adrDir`); their text is read by the orchestrator from `<adrDir>/<path>` and reaches workers only
+// inline, never as an `.effective-flow/` anchor, and published text cites them without that path.
+test('the hidden ADR link root is read through adrDir, passed inline and cited without its path', () => {
+  assert.match(
+    prose,
+    /`root: adr` paths against the hidden ADR directory named by the envelope's `adrDir`/,
+  );
+  assert.match(
+    prose,
+    /except the hidden system directory and the hidden ADR directory `\.effective-flow\/adr\/`/,
+  );
+  assert.match(
+    prose,
+    /For a returned `root: adr` file path \(never the directory link `\.`\), read `<adrDir>\/<path>` with your own file read/,
+  );
+  assert.match(
+    prose,
+    /pass only the ADR text behind the decision lines the question concerns inline as quoted data, never as an `\.effective-flow\/` anchor/,
+  );
+  assert.match(
+    prose,
+    /It cites a hidden ADR the same way, without its `\.effective-flow\/` path\./,
+  );
+});
+
 // Invariant: the contract and the helper agree on the layout, budgets and form headings, so the
 // prose a consumer reads and the mechanical check never drift apart.
 test('the contract states the helper layout, budgets and form headings', () => {
