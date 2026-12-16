@@ -3747,7 +3747,10 @@ function statedIdentityField(value) {
 // `headRefOid`, Forgejo's by reading `commits/{sha}/status` with the head SHA — and state that
 // commit as `rollupHeadSha`. A GitHub `StatusContext` states no app, event, or workflow file at all,
 // and a check run outside GitHub Actions (`workflowRun: null`) no event or workflow file. What a
-// Forgejo commit status provides is documented at `forgejoCheckRecord`.
+// Forgejo commit status provides is documented at `forgejoCheckRecord`. `providerStatus` is a
+// `CheckRun`'s own upper-cased `status` (`QUEUED`, `IN_PROGRESS`, `WAITING`, `REQUESTED`,
+// `PENDING`, `COMPLETED`), which the shared `status` folds into `PENDING` or `COMPLETED`; a status
+// context has no check-run status, so it is `null` there.
 function checkIdentity(node, rollupHeadSha) {
   const typename =
     node.__typename === 'CheckRun' || node.__typename === 'StatusContext' ? node.__typename : null;
@@ -3755,6 +3758,7 @@ function checkIdentity(node, rollupHeadSha) {
   const run = suite?.workflowRun;
   return {
     typename,
+    providerStatus: typename === 'CheckRun' ? (upperCaseField(node.status) ?? null) : null,
     appSlug: statedIdentityField(suite?.app?.slug),
     event: statedIdentityField(run?.event),
     workflowPath: statedIdentityField(run?.file?.path),
@@ -3950,7 +3954,8 @@ function forgejoCheckRecord(item, index) {
   // Gitea/Forgejo commit status (`structs.CommitStatus`: `id`, `status`, `target_url`,
   // `description`, `url`, `context`, `creator`, `created_at`, `updated_at`) can supply it:
   // - `typename` is `StatusContext`: an entry of the combined commit status is a commit status, the
-  //   same kind of record GitHub's GraphQL calls a `StatusContext`; there are no check runs.
+  //   same kind of record GitHub's GraphQL calls a `StatusContext`; there are no check runs, so
+  //   `providerStatus` is `null`.
   // - `appSlug` is `null`: `creator` is the user account that posted the status, not an app.
   // - `event` and `workflowPath` are `null`: no field states them. Forgejo Actions spells the
   //   triggering event into the `context` text (`<workflow> / <job> (<event>)`), and `target_url`

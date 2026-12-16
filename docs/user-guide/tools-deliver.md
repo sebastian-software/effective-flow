@@ -793,12 +793,17 @@ naming the pending checks or reviewer and the re-entry command, unless the only 
 reviewer's answer to a stale-verdict re-trigger: then the gate hands that verdict's items to
 `iterate`, as on every other host. Where every pending check is non-required (`required: false`) under
 `mergeGate.requireAllChecks: true`, or every pending reviewer is still running only on a non-required
-check, a passing check is not guaranteed to wake the host watch, and the gate never relies on such
-a wake. When your own top-level thread started the gate,
+check, a passing check is not guaranteed to wake the host watch, and, outside the narrow exception below,
+the gate never relies on such a wake. When your own top-level thread started the gate,
 that one wait switches to the bounded background wake: the gate continues by itself in the same
 thread when the check finishes, with `mergeGate.checkWaitMinutes` or `mergeGate.botWaitMinutes` as
 its timeout, and ends after about three timeouts without progress. The host watch stays on, and later
-waits keep the unbounded watch. A gate run whose caller is itself delegated, with no top-level
+waits keep the unbounded watch. One exception keeps the unbounded watch: on T3 Code 0.1.15 or later
+with the Claude driver, the gate may wait on the host watch alone when no check is required, or every
+required check has already passed, and every other check has passed so far. That needs a verified
+required-check policy, which few repositories give, so the exception is narrow. Such a wait has no
+time bound and carries a warning; you can continue or stop. The `merge-gate` watch uses
+`until: "merged"`, so the thread stays working until the pull request merges or closes. A gate run whose caller is itself delegated, with no top-level
 thread to wake, ends at once with a report instead of waiting. The report names what is already
 actionable – failing checks, or a finished reviewer's open items by count – and re-running
 `/effective-flow merge-gate <PR>` helps once those checks or reviewers have finished. Where the
