@@ -976,6 +976,7 @@ const WRITE_LOCK_NAME = 'foundation-first-plan.lock';
 const WRITE_LOCK_ATTEMPTS = 100;
 const WRITE_LOCK_DELAY_MS = 100;
 const WRITE_LOCK_STALE_MS = 10 * 60 * 1000;
+const WRITE_LOCK_GUARD_STALE_MS = 30 * 1000;
 
 function lockFailure(cause) {
   return fail('WRITE_FAILED', `foundation write lock unavailable: ${cause}`, {
@@ -994,55 +995,80 @@ function processAlive(pid) {
   }
 }
 
+function lockIsStale(held, staleMs) {
+  if (held === null) return true;
+  try {
+    const parsed = JSON.parse(held);
+    return (
+      !Number.isInteger(parsed.pid) || !processAlive(parsed.pid) || Date.now() - parsed.at > staleMs
+    );
+  } catch {
+    return true;
+  }
+}
+
+// Exclusively creates `target` holding this call's owner record; returns a release function that
+// removes only this call's own file, or `null` when the file exists. Other failures throw.
+async function createOwnedFile(context, target, owner) {
+  let handle;
+  try {
+    handle = await context.fs.open(target, WRITE_FLAGS, 0o600);
+  } catch (error) {
+    return error?.code === 'EEXIST' ? null : lockFailure(error?.code ?? 'lock-open');
+  }
+  try {
+    await handle.writeFile(owner);
+  } catch (error) {
+    await handle.close().catch(() => {});
+    await context.fs.unlink(target).catch(() => {});
+    return lockFailure(error?.code ?? 'lock-write');
+  }
+  await handle.close().catch(() => {});
+  return async () => {
+    if ((await readRegularText(context.fs, target, 4096)) === owner) {
+      await context.fs.unlink(target).catch(() => {});
+    }
+  };
+}
+
 // One exclusive lock file in the Git directory of the layer root, so no tracked or ignored
-// checkout file is added. A lock whose owner process is gone, or that is older than the stale
-// bound, is taken over. Returns the release function, which removes only this call's own lock.
+// checkout file is added. A stale lock (owner process gone, or older than the stale bound) is
+// removed only while holding a second exclusive takeover guard and after re-reading it there, so
+// two waiters can never both unlink and one of them delete a lock the other just created.
+// Returns the release function, which removes only this call's own lock.
 async function acquireWriteLock(context, layout) {
   const lines = await gitLines(context, layout.root, ['rev-parse', '--git-path', WRITE_LOCK_NAME]);
   const relative = lines?.[0]?.trim();
   if (!relative) return lockFailure('lock-path');
   const lockPath = path.resolve(layout.root, relative);
+  const guardPath = `${lockPath}.takeover`;
   const token = randomBytes(16).toString('hex');
   const owner = JSON.stringify({ pid: process.pid, token, at: Date.now() });
   for (let attempt = 0; attempt < WRITE_LOCK_ATTEMPTS; attempt += 1) {
-    let handle;
-    try {
-      handle = await context.fs.open(lockPath, WRITE_FLAGS, 0o600);
-    } catch (error) {
-      if (error?.code !== 'EEXIST') return lockFailure(error?.code ?? 'lock-open');
-      const held = await readRegularText(context.fs, lockPath, 4096);
-      let stale = held === null;
-      if (held !== null) {
+    const created = await createOwnedFile(context, lockPath, owner);
+    if (created !== null) return created;
+    if (lockIsStale(await readRegularText(context.fs, lockPath, 4096), WRITE_LOCK_STALE_MS)) {
+      const guard = await createOwnedFile(context, guardPath, owner);
+      if (typeof guard === 'function') {
         try {
-          const parsed = JSON.parse(held);
-          stale =
-            !Number.isInteger(parsed.pid) ||
-            !processAlive(parsed.pid) ||
-            Date.now() - parsed.at > WRITE_LOCK_STALE_MS;
-        } catch {
-          stale = true;
+          // Re-read under the guard: only a lock that is still stale now is removed.
+          if (lockIsStale(await readRegularText(context.fs, lockPath, 4096), WRITE_LOCK_STALE_MS)) {
+            await context.fs.unlink(lockPath).catch(() => {});
+          }
+        } finally {
+          await guard();
         }
+        continue;
       }
-      if (stale) {
-        await context.fs.unlink(lockPath).catch(() => {});
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, WRITE_LOCK_DELAY_MS));
+      // A crashed guard holder must not block forever.
+      if (
+        lockIsStale(await readRegularText(context.fs, guardPath, 4096), WRITE_LOCK_GUARD_STALE_MS)
+      ) {
+        await context.fs.unlink(guardPath).catch(() => {});
+        continue;
       }
-      continue;
     }
-    try {
-      await handle.writeFile(owner);
-    } catch (error) {
-      await handle.close().catch(() => {});
-      await context.fs.unlink(lockPath).catch(() => {});
-      return lockFailure(error?.code ?? 'lock-write');
-    }
-    await handle.close().catch(() => {});
-    return async () => {
-      if ((await readRegularText(context.fs, lockPath, 4096)) === owner) {
-        await context.fs.unlink(lockPath).catch(() => {});
-      }
-    };
+    await new Promise((resolve) => setTimeout(resolve, WRITE_LOCK_DELAY_MS));
   }
   return lockFailure('lock-held');
 }
