@@ -51,6 +51,8 @@
 //   pending-publication-check {delivery:{route:"pr",branch,target,head},
 //                              texts:{title?,body?,commits?:string[],comments?:string[]}}
 //     checks the actual outgoing surfaces and branch. Read-only, returns only {status:"clear"}.
+//     A private match refuses with code publication-private and details.matches:
+//     [{surface,index?,class}], never private text; index only for commits and comments.
 //   pending-check {number, expectedHead, expectedTarget}
 //     discovers by source and PR number. Returns status:"passed" for pending deltas or
 //     status:"no-delta" for an exact receipt. A keyed local check takes {key, attemptId}.
@@ -100,7 +102,10 @@ import {
   executeForgeSquash,
   FORGE_SQUASH_OPERATIONS,
 } from './requirement-deltas-forge-squash-core.mjs';
-import { HiddenRequirementDeltasError } from './requirement-deltas-hidden-core.mjs';
+import {
+  HiddenRequirementDeltasError,
+  publicationMatches,
+} from './requirement-deltas-hidden-core.mjs';
 import { MAX_INPUT_BYTES } from './runtime-state-guard.mjs';
 
 const OPERATIONS = [
@@ -189,6 +194,18 @@ export async function main(argv = process.argv.slice(2), io = {}) {
               : 'The hidden delivery could not be verified',
           ...(!publication && known && Object.keys(error.details).length > 0
             ? { details: error.details }
+            : {}),
+          // A publication refusal names only the surface and class to rephrase, rebuilt from
+          // the allowed values; every other publication error carries no details.
+          ...(publication && code === 'publication-private'
+            ? {
+                details: {
+                  matches:
+                    error instanceof HiddenRequirementDeltasError
+                      ? publicationMatches(error.details)
+                      : [],
+                },
+              }
             : {}),
         },
       };
