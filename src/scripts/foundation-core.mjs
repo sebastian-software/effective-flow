@@ -975,8 +975,7 @@ async function restoreCreated(fs, root, createdFiles, createdDirs, pending = [])
 const WRITE_LOCK_NAME = 'foundation-first-plan.lock';
 const WRITE_LOCK_ATTEMPTS = 100;
 const WRITE_LOCK_DELAY_MS = 100;
-const WRITE_LOCK_STALE_MS = 10 * 60 * 1000;
-const WRITE_LOCK_GUARD_STALE_MS = 30 * 1000;
+const WRITE_LOCK_PARTIAL_MS = 30 * 1000;
 
 function lockFailure(cause) {
   return fail('WRITE_FAILED', `foundation write lock unavailable: ${cause}`, {
@@ -995,16 +994,23 @@ function processAlive(pid) {
   }
 }
 
-function lockIsStale(held, staleMs) {
-  if (held === null) return true;
+// 'free' when the file is gone, 'stale' when its owner process is gone, or when its content is
+// not a complete owner record after `partialMs` (an owner that died between create and write), and
+// 'held' otherwise. A live owner never expires, and a record still being written is waited for.
+async function lockState(context, target, partialMs) {
+  const info = await lstatOrNull(context.fs, target).catch(() => undefined);
+  if (info === null) return 'free';
+  if (info === undefined) return 'held';
+  const held = await readRegularText(context.fs, target, 4096);
+  let pid = null;
   try {
-    const parsed = JSON.parse(held);
-    return (
-      !Number.isInteger(parsed.pid) || !processAlive(parsed.pid) || Date.now() - parsed.at > staleMs
-    );
+    const parsed = held === null ? null : JSON.parse(held);
+    if (Number.isInteger(parsed?.pid)) pid = parsed.pid;
   } catch {
-    return true;
+    // incomplete record
   }
+  if (pid !== null) return processAlive(pid) ? 'held' : 'stale';
+  return Date.now() - info.mtimeMs > partialMs ? 'stale' : 'held';
 }
 
 // Exclusively creates `target` holding this call's owner record; returns a release function that
@@ -1032,7 +1038,7 @@ async function createOwnedFile(context, target, owner) {
 }
 
 // One exclusive lock file in the Git directory of the layer root, so no tracked or ignored
-// checkout file is added. A stale lock (owner process gone, or older than the stale bound) is
+// checkout file is added. A stale lock (owner process gone, or an owner record never completed) is
 // removed only while holding a second exclusive takeover guard and after re-reading it there, so
 // two waiters can never both unlink and one of them delete a lock the other just created.
 // Returns the release function, which removes only this call's own lock.
@@ -1047,12 +1053,12 @@ async function acquireWriteLock(context, layout) {
   for (let attempt = 0; attempt < WRITE_LOCK_ATTEMPTS; attempt += 1) {
     const created = await createOwnedFile(context, lockPath, owner);
     if (created !== null) return created;
-    if (lockIsStale(await readRegularText(context.fs, lockPath, 4096), WRITE_LOCK_STALE_MS)) {
+    if ((await lockState(context, lockPath, WRITE_LOCK_PARTIAL_MS)) === 'stale') {
       const guard = await createOwnedFile(context, guardPath, owner);
       if (typeof guard === 'function') {
         try {
           // Re-read under the guard: only a lock that is still stale now is removed.
-          if (lockIsStale(await readRegularText(context.fs, lockPath, 4096), WRITE_LOCK_STALE_MS)) {
+          if ((await lockState(context, lockPath, WRITE_LOCK_PARTIAL_MS)) === 'stale') {
             await context.fs.unlink(lockPath).catch(() => {});
           }
         } finally {
@@ -1061,9 +1067,7 @@ async function acquireWriteLock(context, layout) {
         continue;
       }
       // A crashed guard holder must not block forever.
-      if (
-        lockIsStale(await readRegularText(context.fs, guardPath, 4096), WRITE_LOCK_GUARD_STALE_MS)
-      ) {
+      if ((await lockState(context, guardPath, WRITE_LOCK_PARTIAL_MS)) === 'stale') {
         await context.fs.unlink(guardPath).catch(() => {});
         continue;
       }
