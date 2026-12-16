@@ -1622,10 +1622,10 @@ function isGitWrite(call) {
 }
 
 // Binding decision D3: the unattended path runs on GitHub and Forgejo origins only, an allow-list.
-// The tracker classifies github.com and any host a configured tea login matches; it answers
+// The tracker classifies github.com and any host a configured gt login matches; it answers
 // AMBIGUOUS_HOST for any other host, which the core reports as UNSUPPORTED_PROVIDER before any Git
-// write or forge command, for both mutating operations. The tea login lookup is a local read.
-function providerRunner(cwd, url, { gh, tea } = {}) {
+// write or forge command, for both mutating operations. The gt login lookup is a local read.
+function providerRunner(cwd, url, { gh, gt } = {}) {
   return recordingRunner(({ executable, args }) => {
     if (executable === 'git' && args[0] === 'rev-parse' && args[1] === '--show-toplevel') {
       return { status: 0, stdout: `${cwd}\n`, stderr: '' };
@@ -1634,14 +1634,14 @@ function providerRunner(cwd, url, { gh, tea } = {}) {
       return { status: 0, stdout: `${url}\n`, stderr: '' };
     }
     if (executable === 'gh' && gh) return gh(args);
-    if (executable === 'tea' && tea) return tea(args);
+    if (executable === 'gt' && gt) return gt(args);
     return { status: 1, stdout: '', stderr: 'unexpected call' };
   });
 }
 
-// Whether a call reads the locally configured tea logins, which contacts no forge.
-function isTeaLoginLookup(call) {
-  return call.executable === 'tea' && call.args[0] === 'logins';
+// Whether a call reads the locally configured gt logins, the one forge-CLI call allowed here.
+function isGtLoginLookup(call) {
+  return call.executable === 'gt' && call.args[0] === 'auth' && call.args[1] === 'status';
 }
 
 for (const [operation, makeInput] of MUTATING) {
@@ -1666,10 +1666,9 @@ for (const [operation, makeInput] of MUTATING) {
         assert.equal(envelope.error.details.host, host);
         assert.equal(runner.calls.filter(isGitWrite).length, 0, 'zero Git writes');
         assert.equal(
-          runner.calls.filter((call) => call.executable !== 'git' && !isTeaLoginLookup(call))
-            .length,
+          runner.calls.filter((call) => call.executable !== 'git' && !isGtLoginLookup(call)).length,
           0,
-          'no forge command (the provider is learned from the remote URL and local tea logins)',
+          'no forge command (the provider is learned from the remote URL and local gt logins)',
         );
         assert.ok(
           !runner.calls.some((call) => call.executable === 'git' && call.args[0] === 'fetch'),
@@ -1679,19 +1678,31 @@ for (const [operation, makeInput] of MUTATING) {
   }
 }
 
-// A fake tea for a Forgejo origin whose login matches `code.example.test`. Every help probe answers
+// A fake gt for a Forgejo origin whose login matches `code.example.test`. Every help probe answers
 // with the flags it asks for; `help` overrides the output of one `<subcommand> <verb>` pair, which
 // is how an installation without one of the three draft capabilities is simulated.
-const TEA_FLAGS =
-  '--output --comments --title --description --add-labels --remove-labels --head --base --method --data --name --exclude-org --page --limit --include --draft  Create as a draft (prepends "WIP: " to the title; Gitea treats WIP-prefixed PRs as drafts)';
-function fakeTea(help = {}) {
+const GT_FLAGS =
+  '--include --method --input --title --body --label --add-label --remove-label --head --base --draft --json --color --description --page --limit; a title that starts with "WIP:" is a draft';
+function fakeGt(help = {}) {
   const ok = (stdout) => ({ status: 0, stdout, stderr: '' });
   return (args) => {
-    if (args[0] === '--version') return ok('Version: 0.16.0\n');
-    if (args[0] === 'logins')
-      return ok(JSON.stringify([{ name: 'work', url: 'https://code.example.test' }]));
-    if (args.at(-1) === '--help') return ok(help[args.slice(0, -1).join(' ')] ?? TEA_FLAGS);
-    return { status: 1, stdout: '', stderr: 'unexpected tea call' };
+    if (args[0] === '--version')
+      return ok(
+        'gt version 2.1.0 (2026-11-30)\nhttps://gitea.com/gitea/cli/releases/tag/v2.1.0\nbuilt with go1.27.4\n',
+      );
+    if (args[0] === 'auth')
+      return ok(
+        JSON.stringify([
+          {
+            active: true,
+            credential_available: true,
+            host: 'https://code.example.test',
+            user: 'me',
+          },
+        ]),
+      );
+    if (args.at(-1) === '--help') return ok(help[args.slice(0, -1).join(' ')] ?? GT_FLAGS);
+    return { status: 1, stdout: '', stderr: 'unexpected gt call' };
   };
 }
 
@@ -1703,7 +1714,7 @@ for (const [operation, makeInput] of MUTATING) {
   test(`${operation}: a Forgejo origin with every draft capability passes the provider rule`, async (t) => {
     const cwd = tempDirectory(t);
     write(cwd, 'docs/plan/2026-10-17-issue-12-demo.md', '# Plan\n');
-    const runner = providerRunner(cwd, FORGEJO_URL, { tea: fakeTea() });
+    const runner = providerRunner(cwd, FORGEJO_URL, { gt: fakeGt() });
     const envelope = await executeOperation(operation, makeInput({ cwd }), { apply: true, runner });
     assert.equal(envelope.ok, false, 'the fake stops the run after the provider rule');
     assert.ok(
@@ -1711,19 +1722,19 @@ for (const [operation, makeInput] of MUTATING) {
       `${envelope.error.code}: ${envelope.error.message}`,
     );
     assert.ok(
-      runner.calls.some((call) => call.executable === 'tea' && call.args[0] === '--version'),
+      runner.calls.some((call) => call.executable === 'gt' && call.args[0] === '--version'),
     );
   });
 
   for (const [capability, help] of [
-    ['pullRequestDraftCreate', { 'pulls create': '--head --base' }],
-    ['pullRequestTitleUpdate', { 'pulls edit': '--description' }],
-    ['pullRequestMarkReady', { 'pulls create': '--head --base --draft  Create as a draft' }],
+    ['pullRequestDraftCreate', { 'pr create': '--title --body --head --base --json' }],
+    ['pullRequestTitleUpdate', { 'pr edit': '--body' }],
+    ['pullRequestMarkReady', { 'pr ready': 'Mark a pull request as ready for review' }],
   ]) {
     test(`${operation}: a Forgejo probe without ${capability} stops before any write`, async (t) => {
       const cwd = tempDirectory(t);
       write(cwd, 'docs/plan/2026-10-17-issue-12-demo.md', '# Plan\n');
-      const runner = providerRunner(cwd, FORGEJO_URL, { tea: fakeTea(help) });
+      const runner = providerRunner(cwd, FORGEJO_URL, { gt: fakeGt(help) });
       const envelope = await executeOperation(operation, makeInput({ cwd }), {
         apply: true,
         runner,

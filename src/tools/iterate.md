@@ -667,7 +667,7 @@ because classification is the thing being protected.
      **report that this run is unguarded and why** rather than letting the guard evaporate silently.
      `pr-status-read` is supported on **both** providers, so this is a genuine failure or an
      out-of-date CLI rather than a provider's permanent state. On Forgejo it composes three
-     `tea api` reads instead of one query, so any of the three failing lands here.
+     API reads instead of one query, so any of the three failing lands here.
 2. **Observe** the state of every configured reviewer through "Automatic reviewer state" – read the
    deferred `review-bot-state` fragment now – against the head SHA and the status read Phase 1
    carried in, and the threads **and submitted reviews** read at that same instant. Record each

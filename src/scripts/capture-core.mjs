@@ -205,7 +205,7 @@ async function remote(operation, context, payload, deps, apply = false) {
     {
       cwd: context.cwd,
       ...(context.repository ? { repository: context.repository } : {}),
-      ...(context.teaLogins ? { teaLogins: context.teaLogins } : {}),
+      ...(context.gtLogins ? { gtLogins: context.gtLogins } : {}),
       // A foreign target carries its own locally derived provider; the origin override never applies.
       ...(!context.foreign && context.target?.provider
         ? { provider: context.target.provider }
@@ -273,7 +273,7 @@ async function inspectForeign(origin, requested, visibility, deps, baseSha) {
     visibility,
     foreign: true,
     repository,
-    ...(Array.isArray(resolved.teaLogins) ? { teaLogins: resolved.teaLogins } : {}),
+    ...(Array.isArray(resolved.gtLogins) ? { gtLogins: resolved.gtLogins } : {}),
   };
   const base = resultOf(await remote('repository-base-read', context, {}, deps));
   if (!object(base) || !/^[a-f0-9]{40,64}$/.test(base.headOid ?? ''))
@@ -941,7 +941,7 @@ async function foreignContextRead(input, deps) {
     const { labels, notices, issues } = await inventory(probe.context, start, deps);
     const slot = Math.max(0, ...known.map((entry) => entry.slot)) + 1;
     const file = fileAt(dir, 'context', id, `t${slot}`);
-    const { teaLogins: _local, ...context } = probe.context;
+    const { gtLogins: _local, ...context } = probe.context;
     const persisted = await persist(
       lockCtx,
       file,

@@ -310,7 +310,7 @@ Forgejo accepts only an unedited self-confirmation by the runner's own login as 
 and anything else is `forge-approval-unsupported`. A withdrawal on the pull request also revokes
 your local receipt, and a later comment of yours that was edited blocks it until you confirm
 again. With a plan pull request, a forge read that fails, for example on Forgejo without the
-`tea api` transport or with an unauthenticated `gh`, blocks even a valid local receipt: the
+`gt api` transport or with an unauthenticated `gh`, blocks even a valid local receipt: the
 receipt never stands in for an unread forge.
 Effective Flow never posts that syntax for you. An agent that calls a forge CLI directly with your
 credential is outside this protection. Rationale:

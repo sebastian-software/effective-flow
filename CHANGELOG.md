@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.92.1](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.92.0...effective-flow-v1.92.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* suggest the dollar invocation prefix on T3 Code with Claude ([#1020](https://github.com/sebastian-software/effective-flow/issues/1020)) ([8ff1739](https://github.com/sebastian-software/effective-flow/commit/8ff1739d31c4c78104fdddcd607df51a2e241895))
+* **tracker:** replace the retired tea CLI with gt for Gitea and Forgejo ([#1026](https://github.com/sebastian-software/effective-flow/issues/1026)) ([765c289](https://github.com/sebastian-software/effective-flow/commit/765c28905e92c9e06308956c9ef16675f4890017))
+
 ## [1.92.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.91.0...effective-flow-v1.92.0) (2026-12-13)
 
 

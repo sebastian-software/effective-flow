@@ -151,6 +151,9 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   // `pr-wake list` only reads the background wake result files below `.effective-flow/pr-wake/` and
   // the wisdom files that name them (see `effective-flow-state-pr-wake-core.mjs`).
   'pr-wake list',
+  // `pr-watch qualification` only reads the shipped T3 PR-watch qualification record beside the
+  // helper (see `effective-flow-state-pr-watch-qualification-core.mjs`).
+  'pr-watch qualification',
 ]);
 // The runtime-state helper operations that never get a rule: destructive (`lock break`, the
 // worktree and branch removal of `worktree remove`, the confirmed removals of `cleanup apply`, the

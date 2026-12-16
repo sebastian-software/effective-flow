@@ -1,6 +1,6 @@
 ## Issue-tracker integration (remote mode)
 
-This shared fragment connects `{{SKILL:review}}` and `{{SKILL:apply-review}}` with an issue tracker. Its own mechanics describe the **forge** target: the issue tracker of the Git forge behind the `origin` remote (GitHub via `gh`, Forgejo via `tea`). A project may instead resolve the `external` target, whose contract is named under "Tracker target" below. Publication is **opt-in** via the Effective Flow configuration (project setup ADR) and disabled by default (`local`). On the `local` target both skills behave unchanged – findings run through the Markdown report file under `.effective-flow/review/`, no issues are created and no CLI is invoked. On a publishing target a local report is written only for findings withheld by the "Security disclosure gate" in `issue-tracker-forge.md`.
+This shared fragment connects `{{SKILL:review}}` and `{{SKILL:apply-review}}` with an issue tracker. Its own mechanics describe the **forge** target: the issue tracker of the Git forge behind the `origin` remote (GitHub via `gh`, Forgejo via `gt`). A project may instead resolve the `external` target, whose contract is named under "Tracker target" below. Publication is **opt-in** via the Effective Flow configuration (project setup ADR) and disabled by default (`local`). On the `local` target both skills behave unchanged – findings run through the Markdown report file under `.effective-flow/review/`, no issues are created and no CLI is invoked. On a publishing target a local report is written only for findings withheld by the "Security disclosure gate" in `issue-tracker-forge.md`.
 
 The tracker target (`tracker.mode`) affects exclusively **reviews**. **Investigations** (`{{SKILL:investigate}}`) are exempt from it and remain purely local on every target under `.effective-flow/investigation/` (never committed, never as an issue). Of the Effective Flow artifacts, only **plans** are committed.
 
@@ -67,7 +67,7 @@ options:
   - label: Local
     description: tracker.mode = local — Markdown report under .effective-flow/review/ (previous behavior)
   - label: Remote
-    description: tracker.mode = remote — findings as issues, tool automatically from origin (gh/tea)
+    description: tracker.mode = remote — findings as issues, tool automatically from origin (gh/gt)
 ```
 
 Use the chosen answer as the tracker mode **for this run**. Do **not** write it into the configuration yourself — permanently pinning `tracker.mode` in the project setup ADR is handled exclusively by `{{SKILL:setup}}`. Briefly point this out to the user, e.g. "Tracker mode `remote` used for this run; pin permanently via `{{SKILL:setup}}`."

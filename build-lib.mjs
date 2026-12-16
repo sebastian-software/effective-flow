@@ -4617,23 +4617,39 @@ export function assertQuotedDescription(frontmatter, { context } = {}) {
 // The three rendered consumer targets, in build order.
 export const RENDERED_TARGETS = Object.freeze(['claude', 'codex', 'portable']);
 
-// Router `{{INVOCATION_GUIDANCE}}` per rendered target. The native targets bake
-// their one prefix in at build time. The portable router owns the only copy of
-// the surface rule: the client surface the user types into picks the prefix,
-// read from context signals only — an environment check would cost a shell
-// call (and possibly a permission prompt) at the end of nearly every run.
+// Router `{{INVOCATION_GUIDANCE}}` per rendered target. Only codex bakes its one
+// chat prefix in at build time. Neither native Claude nor portable does: a Claude
+// model also runs under wrapping hosts such as T3 Code, which take `$`. Both share
+// one copy of the surface rule: the client surface the user types into picks the
+// prefix, read from context signals only — an environment check would cost a
+// shell call (and possibly a permission prompt) at the end of nearly every run —
+// and `$` is the default in doubt.
+const INVOCATION_SURFACE_RULE = Object.freeze([
+  'Chat text you write yourself (tool catalog, deprecated-alias notice, next-step block, invocation suggestions) uses the syntax of the client surface the user types into, not of the model or provider:',
+  '`/effective-flow` only when the session context identifies Claude Code itself with no wrapping host; T3 Code (its runtime information or its `t3-code` MCP tools), any other wrapping host, or no clear signal means `$effective-flow`.',
+  'Identify the surface only from context signals, never from a shell or environment check.',
+  'The form this skill was invoked with is no signal: T3 Code forwards a `$` chip as a native slash command.',
+]);
+
 export function invocationGuidanceForHarness(harness) {
-  if (harness === 'claude') return '`/effective-flow <tool> [arguments]`';
   if (harness === 'codex') return '`$effective-flow <tool> [arguments]`';
+  if (harness === 'claude') {
+    return [
+      '- Claude Code itself (CLI, desktop, IDE): `/effective-flow <tool> [arguments]`',
+      '- T3 Code, with any provider including Claude, and every other host: `$effective-flow <tool> [arguments]`',
+      '',
+      'The instructions below write `/effective-flow <tool>` as notation.',
+      ...INVOCATION_SURFACE_RULE,
+      'Persisted artifacts (plans, issues, PRs, commits) keep the notation of these instructions, and relayed worker reports keep their wording.',
+    ].join('\n');
+  }
   return [
     '- Claude Code (CLI, desktop, IDE): `/effective-flow <tool> [arguments]`',
     '- Codex: `$effective-flow <tool> [arguments]`',
     '- T3 Code, with any provider including Claude: `$effective-flow <tool> [arguments]`',
     '',
-    'The portable instructions below use `effective-flow <tool>` as harness-neutral notation.',
-    'Chat text you write yourself (tool catalog, deprecated-alias notice, next-step block, invocation suggestions) never shows that notation; it uses the syntax of the client surface the user types into, not of the model or provider.',
-    "Identify the surface only from context signals, such as the host's self-identification in the session context (T3 Code's runtime information or its `t3-code` MCP tools), never from a shell or environment check; without such a signal, use the running harness's native syntax.",
-    'The form this skill was invoked with is no signal: T3 Code forwards a `$` chip as a native slash command.',
+    'The portable instructions below use `effective-flow <tool>` as harness-neutral notation; chat text never shows it.',
+    ...INVOCATION_SURFACE_RULE,
     'Persisted artifacts (plans, issues, PRs, commits) keep the harness-neutral notation, and relayed worker reports keep their wording.',
   ].join('\n');
 }
@@ -6791,6 +6807,7 @@ export function findRemoteTrackerRecipeViolations(markdown) {
   const patterns = [
     ['direct-gh-command', /\bgh\s+(?:api|auth|issue|pr|label)\b/i],
     ['direct-tea-command', /\btea\s+(?:issue|issues|pr|pulls|comment|labels|logins)\b/i],
+    ['direct-gt-command', /\bgt\s+(?:api|auth|issue|pr|label)\b/i],
     ['manual-origin-parse', /git\s+remote\s+get-url\s+origin/i],
     ['manual-graphql', /(?:query|mutation)\s*\([^\n]*\)\s*\{|resolveReviewThread\s*\(/i],
     ['runtime-flag-discovery', /(?:check|determine)\s+(?:the\s+)?exact\s+flag(?:s| names)?/i],

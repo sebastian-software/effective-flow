@@ -145,7 +145,8 @@ The delegated run returns exactly one of:
   and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED host-pr-watch`, only under `Host: t3-code`, followed by `Kind: <checks|bot>`,
   `Round: <n>`, under `Wait transport: background-wake` or with `Wait reason: no-wake-switch` a
-  `Wake baseline:` line, the pending checks
+  `Wake baseline:` line, for kind `checks` possibly `Wait reason: qualified-wake; candidate=<N1|N2>`
+  without one, the pending checks
   or bots and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
   `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
@@ -251,8 +252,7 @@ when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries 
      went unobserved reaches exactly the verdict, offer and writes it would have reached with the
      comment in hand. An unobserved record is also not the same result as a canonical comment that
      recorded no open points, and the report keeps the two apart. On **Forgejo** this capability
-     rides the issue and issue-comment support rather than the `tea api` transport `issueClose`
-     needs, so a `tea` built without `--include` still reads the canonical comments.
+     rides the same probed `gt` API transport as the pull-request reads.
    - Without `issueClose` the run **continues**. Like `viewerRead`, this is a capability whose
      absence ends nothing: the gate then holds no proven transition path for a forge issue, so the
      Phase-5.5 completion offer is unavailable for every forge issue of this run and that is reported
@@ -263,14 +263,10 @@ when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries 
      nothing: a draft stays the unmet condition the report names.
    - **Forgejo** supports `pullRequestStatus`, `pullRequestChecksWait`, `pullRequestMerge`, `viewerRead`, `prReviewsRead`,
      and `issueCommentsRead`; `pullRequestMarkReady` only where the helper reports it, which needs a
-     `tea` that edits titles, creates its drafts as a work-in-progress title, and has `api --include`. The helper performs bounded polling inside Phase 2 because `tea`
-     has no native checks watch. What stays unsupported there is `review-create`; the
+     `gt` that edits titles, documents its drafts as a work-in-progress title, and has that API transport. The helper performs bounded polling inside Phase 2. What stays unsupported there is `review-create`; the
      two thread writes are served only together, when both are among the routes the instance declares (Forgejo today none, Gitea both). `issueClose` is supported on **Forgejo**
-     only where the probed `tea api` transport the operation rides is available: a `tea` built
-     without `--include` reports `issue-close` unsupported, which makes the Phase-5.5 offer
-     unavailable for forge issues and changes nothing else about the run. `issueCommentsRead` rides
-     no part of that transport — it follows `tea`'s own issue and issue-comment support — so the
-     same build still reads a forge issue's canonical comments.
+     only where that transport is available; without it the Phase-5.5 offer is
+     unavailable for forge issues.
      In observer-only mode require only the forge **reads** needed to prove the PR/repository/merge
      and the receipt target's observation capabilities. `issueCommentsRead` is **not** among the
      required ones: it degrades exactly as its paragraph above states, costing the open-points
@@ -341,6 +337,8 @@ each line once:
   delegated, `Host: t3-code`, and from a native Claude Code caller `Host: claude-code`;
 - with `Host: t3-code` from a caller that probed, `Wait transport: <host-watch|background-wake>`
   per `host-pr-watch`;
+- with both lines above, `Host build: <major>.<minor>.<patch>; driver=<claude|codex>`, each
+  component one to four digits, only when well-formed from the host read `host-pr-watch` names and refreshes on every re-dispatch;
 - on a re-dispatch after `SUSPENDED host-pr-watch` only,
   `Resumed wait: host-pr-watch; kind=<checks|bot>; round=<n>` per `host-pr-watch`;
 - `Deferred gate: eligible`, only with a `Host:` line and this caller's own `eligible` verdict;

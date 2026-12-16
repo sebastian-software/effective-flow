@@ -1297,7 +1297,7 @@ function structureVersionOf(entry) {
   return Number(entry.raw);
 }
 
-// One role's label name, or null when it is none. A comma separates labels in `tea` and in the
+// One role's label name, or null when it is none. A comma separates labels in the
 // table's list form, and the prefixed names belong to Effective Flow's other labels, so a role may
 // take only its own older name among them.
 function roleLabelName(entry, legacy) {

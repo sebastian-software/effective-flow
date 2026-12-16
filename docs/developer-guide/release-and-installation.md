@@ -128,8 +128,10 @@ build` job gates on both: its only step fails unless every shard and the checks 
 Shellcheck and generated README checks remain required; advisory jobs keep their status.
 
 The `Build checks` job's final `Behavioural eval evidence` step runs
-`pnpm eval <tool> verify --mode report` for all five suites: `merge-gate`, `iterate`, `next-steps`,
-`build-context` and `focus`. Every suite reports in the summary even if an earlier verifier fails.
+`pnpm eval all verify --mode report --verdict-dir "$RUNNER_TEMP/eval-verdicts"` once, covering all
+five suites: `merge-gate`, `iterate`, `next-steps`, `build-context` and `focus`, against one build.
+Every suite reports in the summary under its own heading even if another verifier fails; a suite
+whose verdict file is missing gets a "verdict not reached" section and fails the step.
 Ordinary and release PRs use the same policy: stale, absent or incomplete coverage is visible debt;
 invalid archives, inconsistent internal stamps, surplus, unknown results and verifier failures
 block. Valid negative outcomes remain visible for applicability/security triage. Known reachable
@@ -553,7 +555,7 @@ further modules below its core — `remote-tracker-shared-core.mjs`, `-decomposi
 `-github-core.mjs`, `-forgejo-core.mjs` and `-ledger-core.mjs` — which the same registration and byte-identity guards
 cover. Installed skills therefore
 require Node.js 22 or newer at runtime. None of them has third-party runtime dependencies;
-existing `gh` or `tea` installations remain the remote-tracker's credential and transport boundary.
+existing `gh` or `gt` installations remain the remote-tracker's credential and transport boundary.
 Issue Buddy serializes every mutating operation, including retention and cleanup, through a
 dependency-free loopback mutex in `issue-buddy-core.mjs`. Its endpoint is exclusively
 `127.0.0.1:49152 + (first32bits(SHA-256(canonical physical common Git directory)) mod 16384)`;

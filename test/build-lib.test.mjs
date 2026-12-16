@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateLongCheckHostQualification } from '../src/scripts/effective-flow-state-command-run-core.mjs';
+import { validateT3PrWatchQualification } from '../src/scripts/effective-flow-state-pr-watch-qualification-core.mjs';
 import {
   docAnchorResolves,
   escapeRegex,
@@ -3007,10 +3008,40 @@ test('transformRefs rejects legacy sf- refs for exposed, internal, and agent nam
 
 // --- invocationGuidanceForHarness ---
 
-test('invocationGuidanceForHarness pins the single native prefix for claude and codex', () => {
-  assert.equal(invocationGuidanceForHarness('claude'), '`/effective-flow <tool> [arguments]`');
+test('invocationGuidanceForHarness pins the single native prefix for codex', () => {
   assert.equal(invocationGuidanceForHarness('codex'), '`$effective-flow <tool> [arguments]`');
 });
+
+// Protects the invariant that chat text the model writes itself uses `/effective-flow` only
+// when the session context identifies Claude Code itself with no wrapping host, and
+// `$effective-flow` for T3 Code (any provider), any other wrapping host, or no clear signal:
+// the dollar prefix is the default in doubt, for the native Claude and the portable target.
+// Each marker is the smallest stable phrase of one property, so rewording stays free.
+for (const harness of ['claude', 'portable']) {
+  test(`invocationGuidanceForHarness ${harness} defaults to the dollar prefix in doubt`, () => {
+    const text = invocationGuidanceForHarness(harness);
+    const prose = text.replace(/\s+/g, ' ');
+    assert.ok(text.includes('`/effective-flow'), `${harness}: slash prefix is named`);
+    assert.ok(text.includes('`$effective-flow'), `${harness}: dollar prefix is named`);
+    assert.match(
+      text,
+      /^- T3 Code[^\n]*`\$effective-flow/m,
+      `${harness}: T3 Code takes the dollar prefix`,
+    );
+    assert.match(prose, /no wrapping host/, `${harness}: slash only without a wrapping host`);
+    assert.match(
+      prose,
+      /no clear signal[^.]*`\$effective-flow`/,
+      `${harness}: dollar is the default without a clear signal`,
+    );
+    assert.match(
+      prose,
+      /shell or environment check/,
+      `${harness}: no shell or environment check identifies the surface`,
+    );
+    assert.doesNotMatch(prose, /native syntax/, `${harness}: the native-syntax fallback is gone`);
+  });
+}
 
 // Protects the invariant that the portable router, the only target without a baked-in
 // prefix, tells the model to pick the chat prefix from the client surface, not the
@@ -6618,12 +6649,32 @@ test('findRemoteTrackerRecipeViolations rejects prompt-encoded tracker recipes',
   const markdown = [
     'Use `gh api repos/o/r/issues`.',
     'Run `tea issue edit 4`.',
+    'Run `gt issue edit 4`.',
     'Read `git remote get-url origin`.',
     'Assemble `mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) }`.',
   ].join('\n');
   assert.deepEqual(
     findRemoteTrackerRecipeViolations(markdown).map(({ kind }) => kind),
-    ['direct-gh-command', 'direct-tea-command', 'manual-origin-parse', 'manual-graphql'],
+    [
+      'direct-gh-command',
+      'direct-tea-command',
+      'direct-gt-command',
+      'manual-origin-parse',
+      'manual-graphql',
+    ],
+  );
+});
+
+test('findRemoteTrackerRecipeViolations rejects every gt command family and allows naming the CLI', () => {
+  for (const family of ['api', 'auth', 'issue', 'pr', 'label']) {
+    assert.deepEqual(
+      findRemoteTrackerRecipeViolations(`Run \`gt ${family} x\`.`).map(({ kind }) => kind),
+      ['direct-gt-command'],
+    );
+  }
+  assert.deepEqual(
+    findRemoteTrackerRecipeViolations('The helper rides the `gt` API transport via `gh`/`gt`.'),
+    [],
   );
 });
 
@@ -8506,5 +8557,52 @@ test('docAnchorResolves resolves only an existing doc and anchor below docs/', (
     () =>
       validateLongCheckHostQualification(table({ ...accepted, releasedVersion: '1.3.0' }), options),
     /newer than 1\.2\.0/,
+  );
+});
+
+// Invariant: the build guard of the T3 PR-watch qualification record validates the shipped record
+// with the doc resolver, so an invalid record, a missing doc or an unresolvable anchor fails the
+// build, while the shipped record, its doc and its anchor pass; the build ships the core and the
+// record as runtime scripts.
+test('the T3 PR-watch qualification guard refuses an invalid record and an unresolvable anchor', (t) => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  const shipped = JSON.parse(
+    readFileSync(join(repoRoot, 'src', 'scripts', 't3-pr-watch-qualification.json'), 'utf8'),
+  );
+  const guard = (table, root) =>
+    validateT3PrWatchQualification(table, {
+      resolveAcceptance: (doc, anchor) => docAnchorResolves(root, doc, anchor),
+    });
+  assert.equal(guard(shipped, repoRoot).length, 1, 'the shipped record passes the build guard');
+
+  const root = mkdtempSync(join(tmpdir(), 'effective-flow-pr-watch-anchor-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs', 'developer-guide'), { recursive: true });
+  const [row] = shipped.records;
+  const docPath = join(root, row.acceptance.doc);
+  assert.throws(() => guard(shipped, root), /does not resolve/, 'missing doc');
+  writeFileSync(docPath, '# Runs\n\n## Other heading\n');
+  assert.throws(() => guard(shipped, root), /does not resolve/, 'unresolvable anchor');
+  writeFileSync(docPath, '# Runs\n\n### Observed watch events\n');
+  assert.equal(guard(shipped, root).length, 1, 'doc and anchor resolve');
+
+  assert.throws(() => guard({ ...shipped, schemaVersion: 2 }, root), /schemaVersion must be 1/);
+  assert.throws(
+    () => guard({ ...shipped, records: [row, structuredClone(row)] }, root),
+    /repeats t3-code\/claude\/0\.1/,
+  );
+  assert.throws(
+    () => guard({ ...shipped, records: [{ ...row, candidates: [] }] }, root),
+    /candidates must be a nonempty subset/,
+  );
+
+  const buildSource = readFileSync(join(repoRoot, 'build.mjs'), 'utf8');
+  const registration = buildSource.match(/const RUNTIME_SCRIPT_FILES = \[([\s\S]*?)\n\];/)[1];
+  assert.match(registration, /'effective-flow-state-pr-watch-qualification-core\.mjs'/);
+  assert.match(registration, /'t3-pr-watch-qualification\.json'/);
+  assert.match(
+    buildSource,
+    /validateT3PrWatchQualification\(\s*JSON\.parse\(readFileSync\(join\(RUNTIME_SCRIPTS_DIR, T3_PR_WATCH_QUALIFICATION_FILE\), 'utf8'\)\),\s*\{ resolveAcceptance: docAnchorResolves \},/,
+    'the build validates the shipped record with the doc resolver',
   );
 });

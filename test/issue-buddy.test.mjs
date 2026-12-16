@@ -83,36 +83,50 @@ function controlledFixtureServer() {
     return server;
   };
 }
-// A Forgejo origin for the fixture: tea classifies `code.example.test` through its login.
+// A Forgejo origin for the fixture: gt classifies `code.example.test` through its login.
 const FORGEJO_ORIGIN = 'https://code.example.test/team/flow.git';
-const TEA_FLAGS =
-  '--output --comments --title --description --add-labels --remove-labels --head --base --method --data --name --exclude-org --page --limit --include --draft  Create as a draft (prepends "WIP: " to the title; Gitea treats WIP-prefixed PRs as drafts)';
-// The fixture's tea: its probe, its login list, raw `tea api --include` reads (status line on
-// stderr, `X-Total-Count` on lists) and the Class B issue-comment renderer. `state.permissionStatus`
-// answers a login's permission read with that HTTP status instead of a permission.
-function teaFixture(state, args) {
+const GT_FLAGS =
+  '--include --method --input --title --body --label --add-label --remove-label --head --base --draft --json --color --description --page --limit; a title that starts with "WIP:" is a draft';
+// The fixture's gt: its probe, its accounts and raw `gt api --include` reads (status line on stderr,
+// `X-Total-Count` on lists, exit 1 on a non-2xx answer). `state.permissionStatus` answers a login's
+// permission read with that HTTP status instead of a permission.
+function gtFixture(state, args) {
   const ok = (stdout = '', stderr = '') => ({ status: 0, stdout, stderr });
-  if (args[0] === '--version') return ok('Version: 0.16.0\n');
-  if (args[0] === 'logins')
+  if (args[0] === '--version')
     return ok(
-      JSON.stringify(state.teaLogins ?? [{ name: 'work', url: 'https://code.example.test' }]),
+      'gt version 2.1.0 (2026-11-30)\nhttps://gitea.com/gitea/cli/releases/tag/v2.1.0\nbuilt with go1.27.4\n',
     );
-  if (args.at(-1) === '--help') return ok(TEA_FLAGS);
-  const api = (status, body, headers = {}) =>
-    ok(
-      JSON.stringify(body),
-      [
-        `HTTP/1.1 ${status} ${status === 200 ? 'OK' : 'Refused'}`,
-        ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
-        '',
-        '',
-      ].join('\r\n'),
+  if (args[0] === 'auth')
+    return ok(
+      JSON.stringify(
+        state.gtAccounts ?? [
+          {
+            active: true,
+            credential_available: true,
+            host: 'https://code.example.test',
+            user: 'me',
+          },
+        ],
+      ),
     );
-  if (args[0] === 'issues' && args.includes('--comments'))
-    return ok(JSON.stringify({ index: args[1], comments: state.comments[Number(args[1])] ?? [] }));
+  if (args.at(-1) === '--help') return ok(GT_FLAGS);
+  const api = (status, body, headers = {}) => ({
+    status: status === 200 ? 0 : 1,
+    stdout: JSON.stringify(body),
+    stderr: [
+      `HTTP/1.1 ${status} ${status === 200 ? 'OK' : 'Refused'}`,
+      ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+      '',
+      status === 200 ? '' : `Error: refused (HTTP ${status} GET /api/v1/${args[1]})\n`,
+    ].join('\r\n'),
+  });
   assert.equal(args[0], 'api');
   const url = new URL(args[1], 'https://code.example.test/api/v1/');
   const list = (items) => api(200, items, { 'X-Total-Count': String(items.length) });
+  if (url.pathname.endsWith('/comments')) {
+    const comments = state.comments[Number(url.pathname.split('/').at(-2))] ?? [];
+    return list(comments.map(({ author, ...item }) => ({ ...item, user: { login: author } })));
+  }
   if (url.pathname.endsWith('/issues')) return list(state.issues);
   if (url.pathname.endsWith('/pulls')) return list(state.pulls);
   if (url.pathname.endsWith('/permission')) {
@@ -121,7 +135,7 @@ function teaFixture(state, args) {
     if (status !== undefined) return api(status, { message: 'refused' });
     return api(200, { permission: state.permission[user] ?? 'write', role_name: 'maintain' });
   }
-  throw new Error(`unexpected tea ${args.join(' ')}`);
+  throw new Error(`unexpected gt ${args.join(' ')}`);
 }
 async function fixture(t, values = {}, fixtureOptions = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'issue-buddy-')));
@@ -184,7 +198,7 @@ async function fixture(t, values = {}, fixtureOptions = {}) {
       if (key === 'worktree list --porcelain -z') return ok(`worktree ${root}\0\0`);
       throw new Error(`unexpected git ${key}`);
     }
-    if (call.executable === 'tea') return teaFixture(state, args);
+    if (call.executable === 'gt') return gtFixture(state, args);
     assert.equal(call.executable, 'gh');
     if (args[0] === '--version') return ok('gh version 2.90.0');
     if (args[0] === 'auth') return ok();
@@ -1595,9 +1609,9 @@ test('thin CLI emits one envelope and nonzero status for malformed stdin and unk
   assert.equal(exit, 1);
 });
 
-// Invariant: the provider gate is an allow-list. A host neither github.com nor matched by a tea
+// Invariant: the provider gate is an allow-list. A host neither github.com nor matched by a gt
 // login is refused as UNSUPPORTED_PROVIDER, naming the override, before any forge read; only the
-// local tea login lookup runs.
+// local gt login lookup runs.
 test('an external or ambiguous origin is refused before any forge read', async (t) => {
   const f = await fixture(t, { origin: 'https://codeberg.org/example/flow.git' });
   const result = await f.collect();
@@ -1605,8 +1619,7 @@ test('an external or ambiguous origin is refused before any forge read', async (
   assert.match(result.error.message, /tracker\.remoteToolOverride/);
   assert.equal(
     f.calls.some(
-      (call) =>
-        call.executable === 'gh' || (call.executable === 'tea' && call.args[0] !== 'logins'),
+      (call) => call.executable === 'gh' || (call.executable === 'gt' && call.args[0] !== 'auth'),
     ),
     false,
   );
@@ -1632,7 +1645,7 @@ test('a Forgejo origin proceeds to collection and trusts owner and maintain', as
   assert.equal(c.repository, 'code.example.test/team/flow');
   assert.ok(
     f.calls.some(
-      (call) => call.executable === 'tea' && /collaborators\/owner\/permission/.test(call.args[1]),
+      (call) => call.executable === 'gt' && /collaborators\/owner\/permission/.test(call.args[1]),
     ),
   );
   assert.equal(

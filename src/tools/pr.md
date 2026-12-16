@@ -1,5 +1,5 @@
 ---
-description: "Creates or reuses a pull request on GitHub (via gh) or Forgejo (via tea) from a prepared committed branch. Detects the host from the origin URL, verifies the exact head and base, pushes the branch if needed, derives title and description for a new pull request, and reports the PR URL."
+description: "Creates or reuses a pull request on GitHub (via gh) or Forgejo (via gt) from a prepared committed branch. Detects the host from the origin URL, verifies the exact head and base, pushes the branch if needed, derives title and description for a new pull request, and reports the PR URL."
 catalogHint: "Opens a pull request from your branch (GitHub or Forgejo)."
 contextBudget: 570
 ---
@@ -14,7 +14,7 @@ You create a pull request on the detected Git host from a prepared committed bra
 
 - create a pull request from a delivery branch against a base branch, or reuse the exact existing open pull request
 - publish only the verified commit range of a named, prepared head branch
-- support GitHub via `gh` and Forgejo via `tea`
+- support GitHub via `gh` and Forgejo via `gt`
 - automatically detect the host from the `origin` remote URL
 - derive title and description from the branch's commits
 - do not run project validation such as linting, tests, or build checks
@@ -55,7 +55,7 @@ skill-discovery
 
 Every remote-helper invocation and every **repository-wide** Git operation of this tool — refreshing
 the base ref, resolving refs, listing the head commits, and pushing the branch — runs in the
-repository's main checkout, `RUNTIME_STATE_ROOT`. `gh` and `tea` resolve their repository context
+repository's main checkout, `RUNTIME_STATE_ROOT`. `gh` and `gt` resolve their repository context
 from the working directory, and a delivery handback may already have withdrawn its worktree before
 this tool runs, so an inherited execution directory can be a deleted path. These operations act on
 refs, not on a working tree, so they need no worktree.
@@ -259,7 +259,7 @@ when: a returning committed handoff carries `Publication transport: host-thread`
    - **No commits found:** Preserve the prepared branch, report that it has no commits against the
      resolved base, and stop without any remote mutation.
 5. **Resolve the provider:** On the host-thread transport, steps 5 and 6 do not run. Make the literal call `node <skill-root>/scripts/remote-tracker.mjs repository-resolve <<< '<json>'`, in the shape of step 1: the helper's repository-resolution operation with the execution root as the payload's `cwd`. Pass a configured or explicit provider override when present. On `AMBIGUOUS_HOST`, ask for `github` or `forgejo` and retry with that choice; do not infer a provider from an unknown hostname.
-6. **Check tool availability:** Invoke the helper probe once — again with the execution root as `cwd` — and use its normalized authentication, version, JSON, and capability result. On `CLI_MISSING`, `AUTH_FAILED`, or `UNSUPPORTED_CAPABILITY`, report the structured remediation and abort without side effects. A `tea` below the supported minimum surfaces here as `UNSUPPORTED_CAPABILITY` with its `installed` and `minimum` versions, which is the intended early gate. The branch is preserved for later manual PR creation; never discover flags or access credentials directly.
+6. **Check tool availability:** Invoke the helper probe once — again with the execution root as `cwd` — and use its normalized authentication, version, JSON, and capability result. On `CLI_MISSING`, `AUTH_FAILED`, or `UNSUPPORTED_CAPABILITY`, report the structured remediation and abort without side effects. A `gt` below the supported minimum surfaces here as `UNSUPPORTED_CAPABILITY` with its `installed` and `minimum` versions, and one that is not the Gitea CLI with the `minimum` alone, which is the intended early gate. The branch is preserved for later manual PR creation; never discover flags or access credentials directly.
 7. **Push the branch:** In hidden mode first apply "Hidden delivery" to the exact source and
    intended forge target. A direct invocation with a kept delivery attaches its PR attempt before
    the push. Run `pending-publication-check` on the actual ref and commit messages before pushing.
@@ -304,7 +304,7 @@ when: a new PR or plan draft finish needs a body too long or quote-heavy for a l
    incomplete output. `false` is never hydrated or matched, so a fork's pull request with the same
    head name neither matches nor counts as a duplicate. The helper owns
    the provider-specific GitHub and Forgejo/Gitea CLI forms, JSON normalization, capability verification, and complete or bounded
-   pagination; do not bypass it with guessed `gh` or `tea` flags.
+   pagination; do not bypass it with guessed `gh` or `gt` flags.
    - **Exactly one exact match:** Reuse its URL as the successful PR result. Preserve its title
      and description, do not invoke `pr-create` or any metadata mutation, skip steps 9 and 10, and
      continue with the shared restoration and reporting path in steps 11 and 12, except for the plan draft finish below and an `Appendix:` update.

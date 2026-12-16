@@ -1,7 +1,7 @@
 ## PR review comment integration
 
 This shared building block connects Effective Flow workflows with the review comments of an
-existing pull request (GitHub via `gh`, Forgejo via `tea`). It encapsulates the
+existing pull request (GitHub via `gh`, Forgejo via `gt`). It encapsulates the
 **PR-specific plumbing** that `issue-tracker.md` deliberately does not contain: PR resolution,
 reading review threads, reading the submitted reviews themselves, posting a PR summary comment,
 reading the pull-request status, and waiting for pending checks.
@@ -88,7 +88,7 @@ comments (for the inbound direction see the error cases in `{{SKILL:iterate}}`).
 Read the review comments **directly before** classification fresh from the host – comments
 can change between runs. Capture per thread: thread ID, author (and whether bot or
 human), file + line, comment text, the `resolved` status, and the thread's `url`.
-On a `tea`-backed forge only, a thread also carries an optional `reviewId`, the id of the review it was read under, and holds that review's later comments at its location as replies.
+On a `gt`-backed forge only, a thread also carries an optional `reviewId`, the id of the review it was read under, and holds that review's later comments at its location as replies.
 The review-thread read returns every thread and reply or fails closed. A failed thread read is
 never an empty thread list: it blocks every decision that rests on threads, such as a merge or
 "all threads assessed".
@@ -150,7 +150,7 @@ login to recognize itself by.
 Do not scrape the login out of the probe's authentication-status output. That is human-readable CLI
 prose, and this building block reads normalized JSON only.
 
-**On Forgejo** the identity is read through the same `tea api` transport the gate's status read
+**On Forgejo** the identity is read through the same `gt` API transport the gate's status read
 uses, and the capability is reported from that transport probe rather than assumed. Forgejo states
 no account class, so the viewer carries a `login` and no `type` — which is sufficient, because a
 consumer compares the login and nothing else. Where the capability is absent, or a read fails, a
@@ -245,13 +245,13 @@ On `timedOut: true`, an unconfirmed wait, or `UNSUPPORTED_CAPABILITY`,
 report the still-pending checks and ask the user instead – **once per run**, not once per repeated
 wait, so a consumer that waits again later reports the pending checks and asks nothing.
 
-**Forgejo:** `pr-checks-wait` is supported when the existing `tea api --include` transport is
-available. Because `tea` has no native checks watch, the helper polls the same status reader within
+**Forgejo:** `pr-checks-wait` is supported when the existing `gt` API transport is
+available: the helper polls the same status reader within
 the supplied deadline. `pr-status-read` and `pr-merge` are supported:
 the status read composes the pull-request object, the combined commit status and the head commit's
 date, and the merge sends `head_commit_id` as the server-side head guard. **Three further operations**
 — `review-create`, `review-thread-reply` and `review-thread-resolve` — belong to the sibling
-fragment `pr-review-thread-writes`, which states where a `tea`-backed forge serves them (the two
+fragment `pr-review-thread-writes`, which states where a `gt`-backed forge serves them (the two
 thread writes only as a pair) and how each degrades; the gate still fails closed on anything it
 cannot read, improvising no provider request. `pr-reviews-read` is **not** among them: it is served on both providers, because
 the raw route it reads is the same one the review-thread walk already pages there, and the listing it

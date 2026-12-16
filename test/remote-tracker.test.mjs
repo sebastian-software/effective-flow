@@ -108,13 +108,16 @@ const githubRepository = {
   provider: 'github',
 };
 
+// What gt names an account after, and what `--host` takes: the instance URL.
+const FORGEJO_INSTANCE = 'https://code.example.test';
+
 const forgejoRepository = {
   host: 'code.example.test',
   owner: 'team',
   repository: 'flow',
   slug: 'team/flow',
   provider: 'forgejo',
-  login: 'work',
+  login: FORGEJO_INSTANCE,
 };
 
 const admissionDigest = 'a'.repeat(64);
@@ -169,41 +172,45 @@ function fakeRunner(results) {
   return runner;
 }
 
-function teaProbeResults(overrides = {}) {
+// `gt --version` as the Gitea CLI prints it.
+const gtVersion = (version = '2.1.0') => ({
+  status: 0,
+  stdout:
+    `gt version ${version} (2026-11-30)\n` +
+    `https://gitea.com/gitea/cli/releases/tag/v${version}\nbuilt with go1.27.4\n`,
+  stderr: '',
+});
+
+// One usable row of `gt auth status --json host,user,active,credential_available`.
+const gtAccount = (host = FORGEJO_INSTANCE, overrides = {}) => ({
+  active: true,
+  credential_available: true,
+  host,
+  user: 'me',
+  ...overrides,
+});
+
+// A `gt api` help page that states everything but `--include`.
+const GT_WITHOUT_INCLUDE = Object.freeze({ status: 0, stdout: '--input --method', stderr: '' });
+const GT_HELP_FAILURE = Object.freeze({ status: 1, stdout: '', stderr: 'unknown command' });
+
+// The answers to one Forgejo probe in call order: the version, the accounts, then one help page per
+// subcommand. The fixture is positional, so its order has to match the adapter's `Promise.all`.
+function gtProbeResults(overrides = {}) {
   const help = (name, content) => overrides[name] ?? { status: 0, stdout: content, stderr: '' };
   const results = [
-    { status: 0, stdout: 'Version: 0.14.2\n', stderr: '' },
-    {
-      status: 0,
-      stdout: JSON.stringify(
-        overrides.logins ?? [{ name: 'work', url: 'https://code.example.test' }],
-      ),
-      stderr: '',
-    },
-    help('issues', '--output'),
-    help('issueComments', '--comments'),
-    help('issueCreate', '--title --description'),
-    help('issueUpdate', '--description'),
-    help('pulls', '--output'),
-    help('pullComments', '--comments'),
-    help('pullCreate', '--head --base'),
-    help('pullCreateDraft', '--draft'),
-    help('pullEdit', '--description'),
-    help('comment', '--output'),
-    help('commentUpdate', '--method --data'),
-    help('labelCreate', '--output --name'),
-    // Appended in the same order as the two probes appended to the adapter's `Promise.all`. The
-    // fixture is positional, so an entry inserted anywhere else — or in the other order — would
-    // silently reassign every probe after it.
-    help('labelList', '--output --exclude-org --page --limit'),
-    help('apiInclude', '--include'),
-    // The two plan-publication probes, appended in the adapter's order: the title edit, then the
-    // draft flag together with tea's statement that a draft is a `WIP: ` title prefix.
-    help('pullEditTitle', '--title'),
+    gtVersion(),
+    { status: 0, stdout: JSON.stringify(overrides.accounts ?? [gtAccount()]), stderr: '' },
+    help('api', '--include --input --method'),
+    help('issueEdit', '--body'),
+    help('pullCreate', '--title --body --head --base --draft --json'),
+    help('pullEdit', '--body --title'),
     help(
-      'pullCreateDraftWip',
-      '--draft  Create as a draft (prepends "WIP: " to the title; Gitea treats WIP-prefixed PRs as drafts)',
+      'pullReady',
+      'Gitea treats a pull request as a draft while its title starts with "WIP:" or "[WIP]"; gt removes or adds that marker.',
     ),
+    help('labelCreate', '--color --description --json'),
+    help('labelList', '--json --page --limit'),
   ];
   // The API-description read runs only when review-thread writes are requested, and after every
   // help probe, so a fixture supplies it last and only for the operations that make it.
@@ -229,7 +236,7 @@ test('parses HTTPS, ssh URL, and SCP-style remotes deterministically', () => {
 test('classifies Forgejo only through a matching login or explicit override', () => {
   assert.equal(
     parseRemote('git@code.example.test:team/flow.git', {
-      teaLogins: [{ url: 'https://code.example.test' }],
+      gtLogins: [{ url: 'https://code.example.test' }],
     }).provider,
     'forgejo',
   );
@@ -683,7 +690,7 @@ test('a closure read uses the Forgejo API revision shared with the issue list', 
   const result = await executeOperation(
     'issue-read',
     { repository: forgejoRepository, number: 5, requireRevision: true },
-    { runner: fakeRunner([teaApiResult(200, raw)]), skipProbe: true },
+    { runner: fakeRunner([gtApiResult(200, raw)]), skipProbe: true },
   );
   assert.equal(result.ok, true, JSON.stringify(result.error));
   assert.equal(result.data.result.updatedAt, '2026-12-10T10:00:00.000Z');
@@ -696,7 +703,7 @@ test('a closure read fails if the Forgejo API gives no usable revision', async (
       'issue-read',
       { repository: forgejoRepository, number: 5, requireRevision: true },
       {
-        runner: fakeRunner([teaApiResult(200, { number: 5, state: 'open', updated_at })]),
+        runner: fakeRunner([gtApiResult(200, { number: 5, state: 'open', updated_at })]),
         skipProbe: true,
       },
     );
@@ -709,7 +716,7 @@ test('Forgejo finding reads retain raw issue and comment author facts', async ()
   const { issue, comments } = await makeFindingRecord();
   const rawUser = { login: 'reviewer' };
   const issueRunner = fakeRunner([
-    teaApiResult(200, {
+    gtApiResult(200, {
       number: 5,
       title: issue.title,
       body: issue.body,
@@ -725,7 +732,7 @@ test('Forgejo finding reads retain raw issue and comment author facts', async ()
   assert.equal(issueResult.ok, true, JSON.stringify(issueResult.error));
   assert.equal(issueResult.data.result.author.login, 'reviewer');
   const commentRunner = fakeRunner([
-    teaApiResult(
+    gtApiResult(
       200,
       [
         {
@@ -1063,31 +1070,52 @@ test('provider label plans support add and remove with documented argument forms
     { number: 9, payload: { labels: ['Sandbox clarify'] } },
     forgejoRepository,
   );
-  assert.match(forgejoAdd.args[1], /^repos\/team\/flow\/labels\?/);
-  assert.ok(forgejoAdd.args.includes('--include'));
+  assert.deepEqual(forgejoAdd.args, [
+    'api',
+    'repos/team/flow/issues/9/labels',
+    '--method',
+    'POST',
+    '--include',
+    '--host',
+    FORGEJO_INSTANCE,
+    '--input',
+    '-',
+  ]);
+  assert.deepEqual(JSON.parse(forgejoAdd.stdin), { labels: ['effective-flow-fix'] });
   const forgejoRemove = buildCommandPlan(
     'issue-label-remove',
     { number: 9, payload: { label: 'Sandbox clarify' } },
     forgejoRepository,
   );
-  assert.equal(forgejoRemove.args[1], 'repos/team/flow/issues/9/labels');
-  assert.ok(forgejoRemove.args.includes('--include'));
+  assert.deepEqual(forgejoRemove.args.slice(0, 4), [
+    'api',
+    'repos/team/flow/issues/9/labels/{id}',
+    '--method',
+    'DELETE',
+  ]);
 });
 
-test('Forgejo command plans use supported tea forms and filter PR heads after reads', async () => {
+test('Forgejo command plans use supported gt forms and filter PR heads after reads', async () => {
   const comments = buildCommandPlan('issue-comments-read', { number: 3 }, forgejoRepository);
-  assert.deepEqual(comments.args.slice(0, 3), ['issues', '3', '--login']);
-  assert.ok(comments.args.includes('--comments'));
-  assert.ok(comments.args.includes('--output'));
+  assert.deepEqual(comments.args, [
+    'api',
+    'repos/team/flow/issues/3/comments',
+    '--include',
+    '--host',
+    FORGEJO_INSTANCE,
+  ]);
 
   const create = buildCommandPlan(
     'issue-create',
     { payload: { title: 'Title', body: 'Body', labels: ['one', 'two'] } },
     forgejoRepository,
   );
-  assert.deepEqual(create.args.slice(0, 2), ['issues', 'create']);
-  assert.equal(create.args.includes('--output'), false);
-  assert.equal(create.args.at(-1), 'one,two');
+  assert.deepEqual(create.args.slice(0, 4), ['api', 'repos/team/flow/issues', '--method', 'POST']);
+  assert.deepEqual(JSON.parse(create.stdin), {
+    title: 'Title',
+    body: 'Body',
+    labels: ['one', 'two'],
+  });
 
   // The review-thread read is a raw-API walk now, and the builder answers with its first call.
   const reviewThreads = buildCommandPlan(
@@ -1154,8 +1182,7 @@ test('Forgejo command plans use supported tea forms and filter PR heads after re
       runner: fakeRunner([
         {
           status: 0,
-          stdout:
-            '# #17 Title (open)\n@member created now\n\nBody\n\nhttps://code.example.test/team/flow/issues/17\n',
+          stdout: '{"number":17,"url":"https://code.example.test/team/flow/issues/17"}\n',
           stderr: '',
         },
       ]),
@@ -1186,13 +1213,13 @@ test('Forgejo command plans use supported tea forms and filter PR heads after re
         {
           status: 0,
           stdout: JSON.stringify({
-            index: 17,
+            number: 17,
             title: 'Title',
             body: 'Body',
             state: 'open',
             labels: [],
           }),
-          stderr: '',
+          stderr: GT_OK,
         },
         { status: 0, stdout: '', stderr: '' },
       ]),
@@ -1213,7 +1240,7 @@ const ST = `${ESC}\\`;
 const osc8 = (url, terminator = BEL) =>
   `${ESC}]8;id=463754605;${url}${terminator}${url}${ESC}]8;;${terminator}`;
 
-async function teaCreate(operation, stdout, payload = { title: 'Title', body: 'Body' }) {
+async function forgejoCreate(operation, stdout, payload = { title: 'Title', body: 'Body' }) {
   return executeOperation(
     operation,
     { repository: forgejoRepository, payload },
@@ -1221,68 +1248,67 @@ async function teaCreate(operation, stdout, payload = { title: 'Title', body: 'B
   );
 }
 
-test('tea create output survives the escape sequences of an OSC 8 hyperlink', async () => {
+test('a failed GitHub issue-create stays retryable and unflagged', async () => {
+  const { error } = await executeOperation(
+    'issue-create',
+    { repository: githubRepository, payload: { title: 'Title', body: 'Body' } },
+    {
+      runner: fakeRunner([{ status: 1, stdout: '', stderr: 'connection reset' }]),
+      skipProbe: true,
+      apply: true,
+    },
+  );
+  assert.equal(error.code, 'COMMAND_FAILED');
+  assert.equal(error.retryable, true);
+  assert.equal('mutationMayHaveSucceeded' in error.details, false);
+});
+
+test('a Forgejo issue-create needs the label list its names are resolved through', async () => {
+  const probe = await probeProvider(
+    forgejoRepository,
+    fakeRunner(gtProbeResults({ labelList: { status: 0, stdout: '--json', stderr: '' } })),
+  );
+  assert.equal(probe.capabilities.issueCreate, false);
+});
+
+test('gt create reports the result URL of its JSON, for this repository and kind only', async () => {
   const prUrl = 'https://code.example.test/team/flow/pulls/2';
   const prPayload = { title: 'Title', body: 'Body', head: 'topic', base: 'main' };
+  const created = await forgejoCreate(
+    'pr-create',
+    `${JSON.stringify({ number: 2, url: prUrl })}\n`,
+    prPayload,
+  );
+  assert.equal(created.ok, true);
+  assert.equal(created.data.result.url, prUrl);
+  assert.equal(created.data.result.number, 2);
 
-  // The reported failure: a successful creation reported as INVALID_PAYLOAD.
-  const bel = await teaCreate('pr-create', `${osc8(prUrl)}\n`, prPayload);
-  assert.equal(bel.ok, true);
-  assert.equal(bel.data.result.url, prUrl);
-  assert.equal(bel.data.result.number, 2);
-
-  // tea's terminator choice varies by build, so the ST form must work too.
-  const st = await teaCreate('pr-create', `${osc8(prUrl, ST)}\n`, prPayload);
-  assert.equal(st.data.result.url, prUrl);
-
-  const colored = await teaCreate('pr-create', `${ESC}[36m${prUrl}${ESC}[0m\n`, prPayload);
-  assert.equal(colored.data.result.url, prUrl);
-
-  // The same normalizer serves issue creation, so it was broken there as well.
+  // A URL of the wrong kind is never reported as the created object.
   const issueUrl = 'https://code.example.test/team/flow/issues/17';
-  const issue = await teaCreate('issue-create', `${osc8(issueUrl)}\n`);
-  assert.equal(issue.data.result.url, issueUrl);
-  assert.equal(issue.data.result.number, 17);
-});
-
-test('tea create selects the result URL by reference validity, not by position', async () => {
-  const prUrl = 'https://code.example.test/team/flow/pulls/2';
-  const prPayload = { title: 'Title', body: 'Body', head: 'topic', base: 'main' };
-
-  const embedded = await teaCreate('pr-create', `Created pull request: ${prUrl}\n`, prPayload);
-  assert.equal(embedded.data.result.url, prUrl);
-
-  const punctuated = await teaCreate('pr-create', `Opened ${prUrl}.\n`, prPayload);
-  assert.equal(punctuated.data.result.url, prUrl);
-
-  // A later foreign URL must not win: only a candidate that parses for this repository and kind
-  // is eligible, so a docs or help link cannot be reported as the created pull request.
-  const withDocs = await teaCreate(
+  const wrongKind = await forgejoCreate(
     'pr-create',
-    `${prUrl}\nSee https://docs.example.test/help/pulls for details\n`,
+    JSON.stringify({ number: 2, url: issueUrl }),
     prPayload,
   );
-  assert.equal(withDocs.data.result.url, prUrl);
-
-  // An issue URL is the wrong kind for pr-create and must be rejected as a candidate.
-  const wrongKind = await teaCreate(
-    'pr-create',
-    `${prUrl}\nRelated: https://code.example.test/team/flow/issues/17\n`,
-    prPayload,
-  );
-  assert.equal(wrongKind.data.result.url, prUrl);
+  assert.equal(wrongKind.ok, false);
+  assert.equal(wrongKind.error.code, 'INVALID_PAYLOAD');
+  assert.equal(wrongKind.error.details.mutationMayHaveSucceeded, true);
 });
 
-test('tea create keeps failing closed when no valid result URL is present', async () => {
+test('gt create keeps failing closed when no valid result URL is present', async () => {
   const prPayload = { title: 'Title', body: 'Body', head: 'topic', base: 'main' };
 
   for (const stdout of [
-    'See https://docs.example.test/help/pulls for details\n',
-    'https://code.example.test/other/repo/pulls/2\n',
+    '{"number":2,"url":"https://docs.example.test/help/pulls"}\n',
+    '{"number":2,"url":"https://code.example.test/other/repo/pulls/2"}\n',
+    '{"number":2}\n',
+    '{"number":2,"url":null}\n',
+    'null\n',
+    'https://code.example.test/team/flow/pulls/2\n',
     'Pull request created.\n',
     '',
   ]) {
-    const envelope = await teaCreate('pr-create', stdout, prPayload);
+    const envelope = await forgejoCreate('pr-create', stdout, prPayload);
     assert.equal(envelope.ok, false, `expected failure for ${JSON.stringify(stdout)}`);
     assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
     // The honest report for a mutation whose outcome is unknown must survive the fix.
@@ -1290,7 +1316,18 @@ test('tea create keeps failing closed when no valid result URL is present', asyn
   }
 });
 
-test('escape sanitization leaves JSON untouched', async () => {
+test('escape sanitization covers every non-JSON gt result and leaves JSON untouched', async () => {
+  const titleEnvelope = await executeOperation(
+    'pr-update-title',
+    { repository: forgejoRepository, number: 17, payload: { title: 'T' } },
+    {
+      runner: fakeRunner([{ status: 0, stdout: `${ESC}[32mdone${ESC}[0m`, stderr: '' }]),
+      skipProbe: true,
+      apply: true,
+    },
+  );
+  assert.equal(titleEnvelope.data.result.output, 'done');
+
   // Structured output is parsed as-is: a stripper over JSON could corrupt string content.
   const body = `${ESC}]8;id=1;https://code.example.test${BEL}link${ESC}]8;;${BEL}`;
   const readEnvelope = await executeOperation(
@@ -1300,8 +1337,8 @@ test('escape sanitization leaves JSON untouched', async () => {
       runner: fakeRunner([
         {
           status: 0,
-          stdout: JSON.stringify({ index: 17, title: 'Title', body, state: 'open', labels: [] }),
-          stderr: '',
+          stdout: JSON.stringify({ number: 17, title: 'Title', body, state: 'open', labels: [] }),
+          stderr: GT_OK,
         },
       ]),
       skipProbe: true,
@@ -1315,9 +1352,10 @@ test('Forgejo resolves spaced repository and inherited labels to IDs before addi
   const inherited = { id: 42, name: 'Shared team label' };
   const unrelated = { id: 99, name: 'Existing label' };
   const runner = fakeRunner([
-    teaApiResult(200, [local], { 'X-Total-Count': '1' }),
-    teaApiResult(200, [inherited], { 'X-Total-Count': '1' }),
-    teaApiResult(200, [unrelated, inherited, local]),
+    { status: 0, stdout: JSON.stringify([local]), stderr: '' },
+    { status: 0, stdout: '[]', stderr: '' },
+    gtApiResult(200, [inherited], { 'X-Total-Count': '1' }),
+    gtApiResult(200, [unrelated, inherited, local]),
   ]);
   const response = await executeOperation(
     'issue-label-add',
@@ -1329,8 +1367,8 @@ test('Forgejo resolves spaced repository and inherited labels to IDs before addi
     { runner, skipProbe: true, apply: true },
   );
   assert.equal(response.ok, true, JSON.stringify(response.error));
-  const [repoRead, orgRead, write] = runner.calls;
-  assert.match(repoRead.args[1], /^repos\/team\/flow\/labels\?/);
+  const [repoRead, , orgRead, write] = runner.calls;
+  assert.deepEqual(repoRead.args.slice(0, 2), ['label', 'list']);
   assert.match(orgRead.args[1], /^orgs\/team\/labels\?/);
   assert.equal(write.args[1], 'repos/team/flow/issues/17/labels');
   assert.equal(write.args[write.args.indexOf('--method') + 1], 'POST');
@@ -1342,7 +1380,10 @@ test('Forgejo label removal deletes only the matching attached ID and is replaya
   const local = { id: 41, name: 'Sandbox clarify' };
   const unrelated = { id: 99, name: 'Existing label' };
   const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
-  const runner = fakeRunner([teaApiResult(200, [local, unrelated]), teaApiResult(204, null)]);
+  const runner = fakeRunner([
+    gtApiResult(200, { labels: [local, unrelated] }),
+    gtApiResult(204, null),
+  ]);
   const response = await executeOperation('issue-label-remove', input, {
     runner,
     skipProbe: true,
@@ -1350,9 +1391,9 @@ test('Forgejo label removal deletes only the matching attached ID and is replaya
   });
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.equal(runner.calls[1].args[1], 'repos/team/flow/issues/17/labels/41');
-  assert.equal(runner.calls[1].args.at(-1), 'DELETE');
+  assert.equal(runner.calls[1].args[runner.calls[1].args.indexOf('--method') + 1], 'DELETE');
 
-  const replay = fakeRunner([teaApiResult(200, [unrelated])]);
+  const replay = fakeRunner([gtApiResult(200, { labels: [unrelated] })]);
   const result = await executeOperation('issue-label-remove', input, {
     runner: replay,
     skipProbe: true,
@@ -1407,12 +1448,12 @@ test('GitHub label removals preserve uncertainty on timeouts and inconclusive HT
 test('Forgejo label failures distinguish a lookup or refusal from an ambiguous write', async (t) => {
   const local = { id: 41, name: 'Sandbox clarify' };
   const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
-  const attached = teaApiResult(200, [local]);
+  const attached = gtApiResult(200, { labels: [local] });
   for (const [name, results, possiblyApplied] of [
     ['lookup timeout', [{ status: null, timedOut: true, stderr: '', stdout: '' }], false],
-    ['lookup unavailable', [teaApiResult(503, { message: 'Unavailable' })], false],
-    ['write refused', [attached, teaApiResult(403, { message: 'Forbidden' })], false],
-    ['write outcome unknown', [attached, teaApiResult(503, { message: 'Unavailable' })], true],
+    ['lookup unavailable', [gtApiResult(503, { message: 'Unavailable' })], false],
+    ['write refused', [attached, gtApiResult(403, { message: 'Forbidden' })], false],
+    ['write outcome unknown', [attached, gtApiResult(503, { message: 'Unavailable' })], true],
     ['write timeout', [attached, { status: null, timedOut: true, stderr: '', stdout: '' }], true],
   ]) {
     await t.test(name, async () => {
@@ -1430,18 +1471,21 @@ test('Forgejo label failures distinguish a lookup or refusal from an ambiguous w
   }
 });
 
-test('Forgejo label preview shows the planned lookup, and missing mappings fail closed', async () => {
+test('Forgejo label preview does not resolve IDs, and missing mappings fail closed', async () => {
   const local = { id: 41, name: 'Sandbox clarify' };
   const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
   const runner = fakeRunner([]);
   const preview = await executeOperation('issue-labels', input, { runner, skipProbe: true });
   assert.equal(preview.ok, true, JSON.stringify(preview.error));
   assert.equal(preview.dryRun, true);
-  assert.match(preview.data.command.args[1], /^repos\/team\/flow\/labels\?/);
+  assert.equal(preview.data.command.args[1], 'repos/team/flow/issues/17/labels');
   assert.deepEqual(preview.data.labels, [local.name]);
   assert.equal(runner.calls.length, 0);
 
-  const missing = fakeRunner([teaApiResult(200, []), teaApiResult(404, { message: 'Not Found' })]);
+  const missing = fakeRunner([
+    { status: 0, stdout: '[]', stderr: '' },
+    gtApiResult(404, { message: 'Not Found' }),
+  ]);
   const result = await executeOperation('issue-label-add', input, {
     runner: missing,
     skipProbe: true,
@@ -1466,8 +1510,8 @@ test('the ported Forgejo lists read labels as the array the raw API states', asy
       },
     );
 
-  // Class A: `modules/structs`. `Labels` is a real array of objects, so the whitespace ambiguity of
-  // tea's renderer does not exist here — a multi-word label name survives intact.
+  // Class A: `modules/structs`. `Labels` is a real array of objects, so a multi-word label name
+  // survives intact.
   const labelled = await listEnvelope('pr-list', [
     {
       number: 2,
@@ -1493,7 +1537,7 @@ test('the ported Forgejo lists read labels as the array the raw API states', asy
   assert.equal(issues.data.result[0].number, 9);
 
   // `head`/`base` arrive complete on the raw API, so nothing has to be hydrated, and `draft` is a
-  // real value where tea's renderer left it permanently `false`.
+  // real value.
   const full = await listEnvelope('pr-list', [
     {
       number: 10,
@@ -1510,30 +1554,24 @@ test('the ported Forgejo lists read labels as the array the raw API states', asy
   assert.equal(full.data.result[0].draft, true);
 });
 
-test('the renderer label split survives for the paths that still consume tea output', async () => {
-  // The issue detail path still returns tea's rendering, so the whitespace split stays load-bearing
-  // there — and stays ambiguous for a multi-word label name, which is why the lists moved off it.
-  // `pr-read` moved to the raw API with them, because the renderer cannot state a head repository.
+test('a Forgejo issue-read reads its labels as the array the raw API states', async () => {
   const detail = async (labels) =>
     executeOperation(
       'issue-read',
       { repository: forgejoRepository, number: 6 },
       {
         runner: fakeRunner([
-          {
-            status: 0,
-            stdout: JSON.stringify({ index: '6', title: 'six', state: 'open', labels }),
-            stderr: '',
-          },
+          gtApiResult(200, { number: 6, title: 'six', state: 'open', ...(labels && { labels }) }),
         ]),
         skipProbe: true,
       },
     );
-  assert.deepEqual((await detail('one two')).data.result.labels, ['one', 'two']);
-  assert.deepEqual((await detail('  one   two  ')).data.result.labels, ['one', 'two']);
-  assert.deepEqual((await detail('   ')).data.result.labels, []);
-  assert.deepEqual((await detail([{ name: 'x' }])).data.result.labels, ['x']);
+  assert.deepEqual((await detail([{ name: 'x' }, { name: 'two words' }])).data.result.labels, [
+    'x',
+    'two words',
+  ]);
   assert.deepEqual((await detail(['x'])).data.result.labels, ['x']);
+  assert.deepEqual((await detail([])).data.result.labels, []);
   assert.deepEqual((await detail(undefined)).data.result.labels, []);
 });
 
@@ -1557,7 +1595,7 @@ test('the ported Forgejo issue list states type=issues and filters pull requests
   // and an unrecognized value falls through to that same default with no error path, so a port that
   // dropped or misspelled it would return a plausible superset.
   const plan = buildCommandPlan('issue-list', {}, forgejoRepository);
-  assert.equal(plan.executable, 'tea');
+  assert.equal(plan.executable, 'gt');
   assert.equal(plan.args[1], 'repos/team/flow/issues?state=all&type=issues&limit=100&page=1');
 
   const labelled = buildCommandPlan(
@@ -1610,7 +1648,7 @@ test('normalizeIssue rejects a pull request by truthiness, not by key presence',
       'issue-read',
       { repository: forgejoRepository, number: item.number },
       {
-        runner: fakeRunner([{ status: 0, stdout: JSON.stringify(item), stderr: '' }]),
+        runner: fakeRunner([{ status: 0, stdout: JSON.stringify(item), stderr: GT_OK }]),
         skipProbe: true,
       },
     );
@@ -1706,10 +1744,10 @@ test('Forgejo legacy migration adds and removes labels through the ID-based adap
   const old = { id: 8, name: 'sf-fix' };
   const current = { id: 12, name: 'effective-flow-fix' };
   const runner = fakeRunner([
-    teaApiResult(200, [current], { 'X-Total-Count': '1' }),
-    teaApiResult(200, [old, current]),
-    teaApiResult(200, [old, current]),
-    teaApiResult(204, null),
+    gtApiResult(200, [current], { 'X-Total-Count': '1' }),
+    gtApiResult(200, [old, current]),
+    gtApiResult(200, [old, current]),
+    gtApiResult(204, null),
   ]);
   const result = await executeOperation(
     'sf-label-migrate',
@@ -1758,8 +1796,10 @@ test('public label-list enumerates repository labels through the existing pagina
   assert.match(github.args.at(-1), /^repos\/example\/flow\/labels\?per_page=100$/);
 
   const forgejo = buildCommandPlan('label-list', { page: 2, limit: 100 }, forgejoRepository);
-  assert.deepEqual(forgejo.args.slice(0, 2), ['labels', 'list']);
-  assert.equal(forgejo.args.includes('--exclude-org'), true);
+  assert.deepEqual(forgejo.args.slice(0, 2), ['label', 'list']);
+  // Typed fields, and the repository scope that leaves organization labels out.
+  assert.equal(forgejo.args.at(forgejo.args.indexOf('--json') + 1), 'id,name,color,description');
+  assert.equal(forgejo.args.at(forgejo.args.indexOf('--repo') + 1), 'team/flow');
   assert.equal(forgejo.args.at(forgejo.args.indexOf('--page') + 1), '2');
   assert.equal(forgejo.args.at(forgejo.args.indexOf('--limit') + 1), '100');
 
@@ -1887,13 +1927,13 @@ test('label-create pages the Forgejo pre-check and matches a name on the second 
   const { envelope, runner } = await labelCreate(forgejoRepository, [
     {
       status: 0,
-      stdout: JSON.stringify([{ index: '1', name: 'wontfix', color: 'ffffff', description: '' }]),
+      stdout: JSON.stringify([{ id: 1, name: 'wontfix', color: 'ffffff', description: '' }]),
       stderr: '',
     },
     {
       status: 0,
       stdout: JSON.stringify([
-        { index: '2', name: 'effective-flow-fix', color: 'ededed', description: 'fix' },
+        { id: 2, name: 'effective-flow-fix', color: 'ededed', description: 'fix' },
       ]),
       stderr: '',
     },
@@ -1902,7 +1942,7 @@ test('label-create pages the Forgejo pre-check and matches a name on the second 
   assert.equal(envelope.data.unchanged, true);
   assert.equal(envelope.data.result.created, false);
   assert.deepEqual(envelope.data.result.label, {
-    id: '2',
+    id: 2,
     name: 'effective-flow-fix',
     color: 'ededed',
     description: 'fix',
@@ -1914,32 +1954,36 @@ test('label-create pages the Forgejo pre-check and matches a name on the second 
   );
 });
 
-test('the Forgejo create plan renders for humans and is never parsed as JSON', async () => {
-  const plan = buildCommandPlan('label-create', { payload: { name: 'x' } }, forgejoRepository);
-  assert.equal(plan.expectsJson, false);
+test('the Forgejo label create states the created label as JSON', async () => {
+  const plan = buildCommandPlan('label-create', { payload: { name: '-x' } }, forgejoRepository);
+  assert.notEqual(plan.expectsJson, false);
+  // The name follows `--`, so one that starts with a dash is not read as a flag.
+  assert.deepEqual(plan.args.slice(-2), ['--', '-x']);
 
   const { envelope } = await labelCreate(forgejoRepository, [
     { status: 0, stdout: '[]', stderr: '' },
-    { status: 0, stdout: 'created label effective-flow-fix\n', stderr: '' },
+    {
+      status: 0,
+      stdout: '{"color":"ededed","description":"","id":9,"name":"effective-flow-fix"}\n',
+      stderr: '',
+    },
   ]);
   assert.equal(envelope.ok, true);
   assert.equal(envelope.data.result.created, true);
-  // tea states no label, so the created label falls back to what was asked for and leaves the
-  // provider-assigned id unknown rather than inventing one.
   assert.deepEqual(envelope.data.result.label, {
-    id: null,
+    id: 9,
     name: 'effective-flow-fix',
     color: 'ededed',
     description: '',
   });
 });
 
-test('an empty Forgejo label page that carries tea failure output never becomes a create', async () => {
+test('a failed Forgejo label read never becomes a create', async () => {
   const { envelope, runner } = await labelCreate(forgejoRepository, [
     {
-      status: 0,
-      stdout: '[]',
-      stderr: '2026/08/11 12:00:00 Failed to list repository labels: 500 Internal Server Error\n',
+      status: 1,
+      stdout: '',
+      stderr: 'Error: Internal Server Error (HTTP 500 GET /api/v1/repos/team/flow/labels)\n',
     },
   ]);
   assert.equal(envelope.ok, false);
@@ -1950,25 +1994,24 @@ test('an empty Forgejo label page that carries tea failure output never becomes 
   // A genuinely label-free repository reports no such failure and still creates.
   const clean = await labelCreate(forgejoRepository, [
     { status: 0, stdout: '[]', stderr: '' },
-    { status: 0, stdout: 'created\n', stderr: '' },
+    { status: 0, stdout: '{"id":9,"name":"effective-flow-fix"}\n', stderr: '' },
   ]);
   assert.equal(clean.envelope.data.result.created, true);
 });
 
-test('a tea label failure on a later Forgejo page invalidates the pages already read', async () => {
-  // The warned read is itself the empty page that ends pagination, so the labels from page 1 are a
-  // prefix of an enumeration that stopped early — trusting it would create a duplicate of a name
+test('a label read failure on a later Forgejo page invalidates the pages already read', async () => {
+  // The labels from page 1 are a prefix of an enumeration that stopped early — trusting it would create a duplicate of a name
   // that lives on a page never reached.
   const { envelope, runner } = await labelCreate(forgejoRepository, [
     {
       status: 0,
-      stdout: JSON.stringify([{ index: '1', name: 'wontfix', color: '#ffffff', description: '' }]),
+      stdout: JSON.stringify([{ id: 1, name: 'wontfix', color: '#ffffff', description: '' }]),
       stderr: '',
     },
     {
-      status: 0,
-      stdout: '[]',
-      stderr: '2026/08/11 12:00:00 Failed to list repository labels: 500 Internal Server Error\n',
+      status: 1,
+      stdout: '',
+      stderr: 'Error: Internal Server Error (HTTP 500 GET /api/v1/repos/team/flow/labels)\n',
     },
   ]);
   assert.equal(envelope.ok, false);
@@ -2019,10 +2062,10 @@ test('label-create dry runs preview both steps without calling the provider', as
   assert.equal(envelope.data.commands, undefined);
 });
 
-test('a tea without the label-list surface reports label-create as unsupported', async () => {
+test('a gt without the label-list surface reports label-create as unsupported', async () => {
   const probe = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ labelList: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+    fakeRunner(gtProbeResults({ labelList: { status: 1, stdout: '', stderr: 'unknown flag' } })),
   );
   assert.equal(probe.capabilities.labelList, false);
   assert.equal(probe.capabilities.labelCreate, false);
@@ -2038,7 +2081,7 @@ test('a tea without the label-list surface reports label-create as unsupported',
   assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
   assert.equal(runner.calls.length, 0);
 
-  const supported = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const supported = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   assert.equal(supported.capabilities.labelList, true);
   assert.equal(supported.capabilities.labelCreate, true);
 });
@@ -2383,6 +2426,33 @@ test('GitHub sub-issue creation previews and applies the same atomic parent-awar
   assert.equal(applied.data.result.number, 51);
   assert.deepEqual(applied.data.result.parent, { number: 42, repository: 'example/flow' });
   assert.equal(applied.data.result.decompositionKey, 'child-01');
+});
+
+test('sub-issue creation selects the result URL by reference validity, not by position', async () => {
+  const url = 'https://github.com/example/flow/issues/51';
+  for (const stdout of [
+    `${osc8(url)}\n`,
+    `${osc8(url, ST)}\n`,
+    `${ESC}[36m${url}${ESC}[0m\n`,
+    `Created issue: ${url}\n`,
+    `Opened ${url}.\n`,
+    // A later foreign URL or one of the wrong kind must not win.
+    `${url}\nSee https://docs.example.test/help/issues for details\n`,
+    `${url}\nRelated: https://github.com/example/flow/pull/17\n`,
+  ]) {
+    const envelope = await executeOperation(
+      'issue-sub-issue-create',
+      {
+        repository: githubRepository,
+        parent: 42,
+        payload: { decompositionKey: 'child-01', title: 'Child', body: 'Complete body' },
+      },
+      { runner: fakeRunner([{ status: 0, stdout, stderr: '' }]), skipProbe: true, apply: true },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(stdout));
+    assert.equal(envelope.data.result.url, url);
+    assert.equal(envelope.data.result.number, 51);
+  }
 });
 
 test('sub-issue creation fails closed before Forgejo writes and after uncertain GitHub outcomes', async () => {
@@ -3693,19 +3763,17 @@ for (const operation of ['issue-comment', 'pr-comment']) {
     const plan = buildCommandPlan(operation, input, forgejoRepository);
     // The renderer can exit successfully after creating a comment while printing a human thread.
     // Requiring the API route distinguishes that regression even if a fixture supplies JSON.
-    assert.equal(plan.executable, 'tea');
+    assert.equal(plan.executable, 'gt');
     assert.deepEqual(plan.args, [
       'api',
       'repos/team/flow/issues/17/comments',
       '--method',
       'POST',
       '--include',
-      '--login',
-      'work',
-      '--repo',
-      'team/flow',
-      '--data',
-      '@-',
+      '--host',
+      FORGEJO_INSTANCE,
+      '--input',
+      '-',
     ]);
     assert.deepEqual(JSON.parse(plan.stdin), { body });
     const created = {
@@ -3717,7 +3785,7 @@ for (const operation of ['issue-comment', 'pr-comment']) {
     };
     const runner = fakeRunner([
       {
-        ...teaApiResult(201, created),
+        ...gtApiResult(201, created),
         stderr: 'HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n\r\n',
       },
     ]);
@@ -3776,14 +3844,14 @@ for (const operation of ['issue-comment', 'pr-comment']) {
   });
 
   for (const [status, format, response] of [
-    [401, 'JSON', teaApiResult(401, { message: 'unauthorized' })],
-    [401, 'HTML', teaApiRawResult(401, '<html>Unauthorized</html>')],
-    [403, 'plain text', teaApiRawResult(403, 'Forbidden', 'text/plain')],
-    [500, 'JSON', teaApiResult(500, { message: 'internal server error' })],
-    [502, 'HTML', teaApiRawResult(502, '<html>Bad Gateway</html>')],
-    [503, 'plain text', teaApiRawResult(503, 'Service Unavailable', 'text/plain')],
+    [401, 'JSON', gtApiResult(401, { message: 'unauthorized' })],
+    [401, 'HTML', gtApiRawResult(401, '<html>Unauthorized</html>')],
+    [403, 'plain text', gtApiRawResult(403, 'Forbidden', 'text/plain')],
+    [500, 'JSON', gtApiResult(500, { message: 'internal server error' })],
+    [502, 'HTML', gtApiRawResult(502, '<html>Bad Gateway</html>')],
+    [503, 'plain text', gtApiRawResult(503, 'Service Unavailable', 'text/plain')],
   ]) {
-    test(`Forgejo ${operation} rejects exit-zero HTTP ${status} with ${format} diagnostics`, async () => {
+    test(`Forgejo ${operation} rejects HTTP ${status} with ${format} diagnostics`, async () => {
       const runner = fakeRunner([response]);
       const envelope = await executeOperation(
         operation,
@@ -3814,7 +3882,7 @@ for (const operation of ['issue-comment', 'pr-comment']) {
 
   for (const [name, response] of [
     ['missing HTTP status', { status: 0, stdout: '{"id":641,"body":"Note"}', stderr: '' }],
-    ['malformed successful JSON', teaApiRawResult(201, '---------\n**@reviewer** wrote:\nNote')],
+    ['malformed successful JSON', gtApiRawResult(201, '---------\n**@reviewer** wrote:\nNote')],
   ]) {
     test(`Forgejo ${operation} fails closed for ${name} without another creation`, async () => {
       const runner = fakeRunner([response]);
@@ -3885,14 +3953,14 @@ for (const operation of ['issue-comment', 'pr-comment']) {
 }
 
 for (const [missing, overrides] of [
-  ['method', { commentUpdate: { status: 0, stdout: '--data', stderr: '' } }],
-  ['data', { commentUpdate: { status: 0, stdout: '--method', stderr: '' } }],
-  ['include', { apiInclude: { status: 0, stdout: '--method --data', stderr: '' } }],
+  ['method', { api: { status: 0, stdout: '--include --input', stderr: '' } }],
+  ['input', { api: { status: 0, stdout: '--include --method', stderr: '' } }],
+  ['include', { api: GT_WITHOUT_INCLUDE }],
 ]) {
   test(`Forgejo comment creation requires API ${missing} support before any write`, async () => {
-    const probeRunner = fakeRunner(teaProbeResults(overrides));
+    const probeRunner = fakeRunner(gtProbeResults(overrides));
     const probe = await probeProvider(forgejoRepository, probeRunner);
-    assert.equal(probeRunner.calls.length, 18);
+    assert.equal(probeRunner.calls.length, gtProbeResults().length);
     for (const capability of ['issueComment', 'prComment', 'comments']) {
       assert.equal(probe.capabilities[capability], false, capability);
     }
@@ -3914,50 +3982,21 @@ for (const [missing, overrides] of [
   });
 }
 
-test('Forgejo comment creation stays available without the human comment renderer', async () => {
-  const probe = await probeProvider(
-    forgejoRepository,
-    fakeRunner(teaProbeResults({ comment: { status: 1, stdout: '', stderr: 'unknown command' } })),
-  );
-  for (const capability of ['issueComment', 'prComment', 'comments']) {
-    assert.equal(probe.capabilities[capability], true, capability);
-  }
-  for (const operation of ['issue-comment', 'pr-comment']) {
-    const runner = fakeRunner([teaApiResult(201, { id: 641, body: 'Note' })]);
-    const envelope = await executeOperation(
-      operation,
-      { repository: forgejoRepository, number: 17, payload: { body: 'Note' }, probe },
-      { runner, skipProbe: true, apply: true },
-    );
-    assert.equal(envelope.ok, true);
-    assert.equal(envelope.data.result.id, 641);
-    assert.equal(runner.calls.length, 1);
-  }
-});
-
-test('Forgejo comment API capabilities preserve the positional help-probe order', async () => {
-  const runner = fakeRunner(teaProbeResults());
+test('the Forgejo probe asks for each help page once, in a fixed order', async () => {
+  const runner = fakeRunner(gtProbeResults());
   const probe = await probeProvider(forgejoRepository, runner);
-  assert.equal(runner.calls.length, 18);
   assert.deepEqual(
-    runner.calls.slice(2).map((plan) => plan.args),
+    runner.calls.map((plan) => [plan.executable, ...plan.args]),
     [
-      ['issues', '--help'],
-      ['issues', '--help'],
-      ['issues', 'create', '--help'],
-      ['issues', 'edit', '--help'],
-      ['pulls', '--help'],
-      ['pulls', '--help'],
-      ['pulls', 'create', '--help'],
-      ['pulls', 'create', '--help'],
-      ['pulls', 'edit', '--help'],
-      ['comment', '--help'],
-      ['api', '--help'],
-      ['labels', 'create', '--help'],
-      ['labels', 'list', '--help'],
-      ['api', '--help'],
-      ['pulls', 'edit', '--help'],
-      ['pulls', 'create', '--help'],
+      ['gt', '--version'],
+      ['gt', 'auth', 'status', '--json', 'host,user,active,credential_available'],
+      ['gt', 'api', '--help'],
+      ['gt', 'issue', 'edit', '--help'],
+      ['gt', 'pr', 'create', '--help'],
+      ['gt', 'pr', 'edit', '--help'],
+      ['gt', 'pr', 'ready', '--help'],
+      ['gt', 'label', 'create', '--help'],
+      ['gt', 'label', 'list', '--help'],
     ],
   );
   for (const capability of ['issueComment', 'prComment', 'comments']) {
@@ -3991,12 +4030,11 @@ test('issue-comment-update builds the documented GitHub and Forgejo PATCH comman
     'repos/team/flow/issues/17/comments/23',
     '--method',
     'PATCH',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
-    '--data',
-    '@-',
+    '--include',
+    '--host',
+    FORGEJO_INSTANCE,
+    '--input',
+    '-',
   ]);
   assert.deepEqual(JSON.parse(forgejo.stdin), { body: 'Updated plan' });
 });
@@ -4452,15 +4490,15 @@ test('review-thread reads normalize file, line, author, text, and resolution', a
 test('the Forgejo review-thread read walks the two documented raw-API routes', async () => {
   // Class A fixtures: `modules/structs/pull_review.go`. Read by JSON tag — `user`, `position`,
   // `resolver`, `created_at` — never by Go field name.
-  const teaApi = (body, headers = '') => ({
+  const gtApi = (body, headers = '') => ({
     status: 0,
     stdout: JSON.stringify(body),
     stderr: `HTTP/2 200\r\n${headers}`,
   });
   const runner = fakeRunner([
-    teaApi([{ id: 31 }, { id: 32 }], 'X-Total-Count: 2\r\n'),
-    teaApi([]),
-    teaApi([
+    gtApi([{ id: 31 }, { id: 32 }], 'X-Total-Count: 2\r\n'),
+    gtApi([]),
+    gtApi([
       {
         id: 5,
         body: 'Automated note',
@@ -4488,7 +4526,7 @@ test('the Forgejo review-thread read walks the two documented raw-API routes', a
     { runner, skipProbe: true },
   );
   assert.equal(envelope.ok, true);
-  // One listing plus one comment read per review — the fan-out tea performed client-side, now
+  // One listing plus one comment read per review — the fan-out the adapter performs itself, now
   // visible in `data.commands`.
   assert.deepEqual(
     runner.calls.map((call) => call.args[1]),
@@ -4517,8 +4555,7 @@ test('the Forgejo review-thread read walks the two documented raw-API routes', a
   // `resolver: null` versus an object is the whole resolved test.
   assert.equal(envelope.data.result[0].isResolved, false);
   assert.equal(envelope.data.result[1].isResolved, true);
-  // The thread id is what the pre-port renderer path produced for the same comment: tea stringified
-  // every table cell, so `PullReviewComment.ID` 5 was `'5'` there and stays `'5'` here.
+  // The thread id is stated as a string: `PullReviewComment.ID` 5 is `'5'` here.
   assert.equal(envelope.data.result[0].id, '5');
   assert.equal(envelope.data.result[0].comments[0].id, '5');
   // A Forgejo `position` is never stated as current for the read head, so `merge-gate` cannot
@@ -4593,14 +4630,14 @@ test('a Forgejo review thread carries the id of the review it was read under', a
   // fixture deliberately carries no `pull_request_review_id`, so the id must come from the walk and
   // not from a payload field nobody has checked against a live instance. Two reviews both carry
   // comments, so a walker that stamps one id on every thread fails.
-  const teaApi = (body, headers = '') => ({
+  const gtApi = (body, headers = '') => ({
     status: 0,
     stdout: JSON.stringify(body),
     stderr: `HTTP/2 200\r\n${headers}`,
   });
   const runner = fakeRunner([
-    teaApi([{ id: 40 }, { id: 41 }], 'X-Total-Count: 2\r\n'),
-    teaApi([
+    gtApi([{ id: 40 }, { id: 41 }], 'X-Total-Count: 2\r\n'),
+    gtApi([
       {
         id: 1424,
         body: 'Handle the empty case',
@@ -4611,7 +4648,7 @@ test('a Forgejo review thread carries the id of the review it was read under', a
         created_at: '2026-09-18T10:00:00Z',
       },
     ]),
-    teaApi([
+    gtApi([
       {
         id: 1430,
         body: 'Nit inside the approval',
@@ -4653,14 +4690,14 @@ test('a Forgejo review thread carries the id of the review it was read under', a
   }
 });
 
-test('a tea-backed review-thread read groups a reply into the thread it answers', async () => {
+test('a gt-backed review-thread read groups a reply into the thread it answers', async () => {
   // Invariant: one reviewed location is one thread. The API exposes no reply-to field, so a reply
   // is recognized as a comment in the same review on the same `path` and `position`. Read
   // ungrouped, a reply posted to a bot thread surfaced as a viewer-authored thread of its own, and
   // the thread count and resolution state were both wrong. The resolver sits on the first comment
   // only, as Gitea reports it, and the replies are listed before the comment they answer so the
   // ascending-id order is the reader's, not the fixture's.
-  const teaApi = (body, headers = '') => ({
+  const gtApi = (body, headers = '') => ({
     status: 0,
     stdout: JSON.stringify(body),
     stderr: `HTTP/2 200\r\n${headers}`,
@@ -4677,8 +4714,8 @@ test('a tea-backed review-thread read groups a reply into the thread it answers'
     ...fields,
   });
   const runner = fakeRunner([
-    teaApi([{ id: 50 }, { id: 51 }], 'X-Total-Count: 2\r\n'),
-    teaApi([
+    gtApi([{ id: 50 }, { id: 51 }], 'X-Total-Count: 2\r\n'),
+    gtApi([
       comment(640),
       comment(613, { resolver: { login: 'maintainer' } }),
       // Same review and position, another file.
@@ -4690,7 +4727,7 @@ test('a tea-backed review-thread read groups a reply into the thread it answers'
       comment(671, { position: undefined, line: undefined }),
     ]),
     // Same file and position, another review.
-    teaApi([comment(700)]),
+    gtApi([comment(700)]),
   ]);
   const envelope = await executeOperation(
     'review-threads-read',
@@ -4736,13 +4773,13 @@ test('a tea-backed review-thread read groups a reply into the thread it answers'
   }
 });
 
-test('a tea-backed review-thread read keys old-side comments on their original line', async () => {
+test('a gt-backed review-thread read keys old-side comments on their original line', async () => {
   // Invariant: a comment on a removed line is grouped by its side and line, never by `position`
   // alone. Gitea serializes `position` without `omitempty`, so an old-side comment carries
   // `position: 0` and its line in `original_position`; keyed on `position`, every old-side finding
   // of one review and file collapsed into one thread whose first comment's resolver decided all
   // of them, and an open finding read as resolved.
-  const teaApi = (body, headers = '') => ({
+  const gtApi = (body, headers = '') => ({
     status: 0,
     stdout: JSON.stringify(body),
     stderr: `HTTP/2 200\r\n${headers}`,
@@ -4758,8 +4795,8 @@ test('a tea-backed review-thread read keys old-side comments on their original l
     ...fields,
   });
   const runner = fakeRunner([
-    teaApi([{ id: 50 }], 'X-Total-Count: 1\r\n'),
-    teaApi([
+    gtApi([{ id: 50 }], 'X-Total-Count: 1\r\n'),
+    gtApi([
       // Two old-side findings on different removed lines: two threads, the first one resolved.
       comment(810, { original_position: 4, resolver: { login: 'maintainer' } }),
       comment(820, { original_position: 9 }),
@@ -4887,15 +4924,15 @@ test('a review thread carries the browser link its first comment sits at', async
   assert.equal('url' in fromGithub.data.result[1], false);
 
   // Forgejo publishes the same link under the `html_url` JSON tag of `PullReviewComment`.
-  const teaApi = (body, headers = '') => ({
+  const gtApi = (body, headers = '') => ({
     status: 0,
     stdout: JSON.stringify(body),
     stderr: `HTTP/2 200\r\n${headers}`,
   });
   const forgejo = fakeRunner([
-    teaApi([{ id: 31 }]),
-    teaApi([]),
-    teaApi([
+    gtApi([{ id: 31 }]),
+    gtApi([]),
+    gtApi([
       {
         id: 5,
         body: 'Handle this case',
@@ -4998,7 +5035,7 @@ test('an unreadable Forgejo review page fails closed instead of reporting a pref
 test('the Forgejo review listing pages to exhaustion and normalizes the neutral verdict', async () => {
   // Class A fixtures: `modules/structs/pull_review.go`, read by JSON tag — `user`, `team`,
   // `commit_id`, `submitted_at`, `dismissed`, `html_url` — never by Go field name.
-  const teaApi = (body, headers = '') => ({
+  const gtApi = (body, headers = '') => ({
     status: 0,
     stdout: JSON.stringify(body),
     stderr: `HTTP/2 200\r\n${headers}`,
@@ -5008,7 +5045,7 @@ test('the Forgejo review listing pages to exhaustion and normalizes the neutral 
   // through to the generic tail, issues page 1 alone, and reports a truncated list as complete —
   // which on this endpoint drops exactly the changes-requested review the merge gate blocks on.
   const runner = fakeRunner([
-    teaApi(
+    gtApi(
       [
         {
           id: 71,
@@ -5030,7 +5067,7 @@ test('the Forgejo review listing pages to exhaustion and normalizes the neutral 
       ],
       'X-Total-Count: 6\r\n',
     ),
-    teaApi([
+    gtApi([
       {
         id: 73,
         state: 'REQUEST_CHANGES',
@@ -5056,7 +5093,7 @@ test('the Forgejo review listing pages to exhaustion and normalizes the neutral 
         commit_id: head,
       },
     ]),
-    teaApi([]),
+    gtApi([]),
   ]);
   const envelope = await executeOperation(
     'pr-reviews-read',
@@ -5299,12 +5336,11 @@ test('provider probes normalize missing CLI, auth failure, and Forgejo capabilit
   assert.equal(github.capabilities.reviewCreate, true);
   const forgejo = await probeProvider(
     { host: 'code.example.test', owner: 'team', repository: 'flow', provider: 'forgejo' },
-    fakeRunner(teaProbeResults()),
+    fakeRunner(gtProbeResults()),
   );
-  assert.equal(forgejo.login, 'work');
+  assert.equal(forgejo.login, FORGEJO_INSTANCE);
   assert.equal(forgejo.capabilities.reviewThreads, true);
-  // Not a `tea pulls resolve --help` probe: the subcommand attests no route. Without the
-  // `reviewThreadWrites` request no API description is read, so neither write is declared.
+  // No help page attests a route of the forge. Without the `reviewThreadWrites` request no API description is read, so neither write is declared.
   assert.equal(forgejo.capabilities.reviewThreadResolution, false);
   assert.equal(forgejo.capabilities.reviewThreadReplies, false);
   assert.equal(forgejo.capabilities.reviewCreate, false);
@@ -5315,25 +5351,26 @@ test('Forgejo probe reports missing commands and flags as unsupported capabiliti
   const probe = await probeProvider(
     forgejoRepository,
     fakeRunner(
-      teaProbeResults({
-        apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' },
+      gtProbeResults({
+        issueEdit: { status: 0, stdout: '--title', stderr: '' },
+        labelList: { status: 0, stdout: '--json', stderr: '' },
       }),
     ),
   );
-  assert.equal(probe.capabilities.issueUpdate, true);
+  assert.equal(probe.capabilities.issueUpdate, false);
   assert.equal(probe.capabilities.issueLabelAdd, false);
-  assert.equal(probe.capabilities.issueLabelRemove, false);
+  assert.equal(probe.capabilities.issueLabelRemove, true);
   assert.equal(probe.capabilities.labelMigration, false);
   assert.equal(probe.capabilities.pullRequestRead, false);
   assert.equal(probe.capabilities.reviewThreads, false);
   assert.equal(probe.capabilities.reviewThreadResolution, false);
 
   const envelope = await executeOperation(
-    'issue-label-remove',
+    'issue-label-add',
     {
       repository: forgejoRepository,
       number: 4,
-      payload: { label: 'sf-fix' },
+      payload: { labels: ['sf-fix'] },
       probe,
     },
     { skipProbe: true, apply: true },
@@ -5342,30 +5379,51 @@ test('Forgejo probe reports missing commands and flags as unsupported capabiliti
   assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
 });
 
-test('Forgejo probes keep base reads and lists independent from comment flags', async () => {
+test('Forgejo probes keep the raw reads independent from the porcelain subcommands', async () => {
   const probe = await probeProvider(
     forgejoRepository,
     fakeRunner(
-      teaProbeResults({
-        issueComments: { status: 1, stdout: '', stderr: 'unknown flag' },
-        pullComments: { status: 1, stdout: '', stderr: 'unknown flag' },
+      gtProbeResults({
+        issueEdit: GT_HELP_FAILURE,
+        pullCreate: GT_HELP_FAILURE,
+        pullEdit: GT_HELP_FAILURE,
+        pullReady: GT_HELP_FAILURE,
       }),
     ),
   );
-  assert.equal(probe.capabilities.issueRead, true);
-  assert.equal(probe.capabilities.issueList, true);
-  assert.equal(probe.capabilities.issueCommentsRead, false);
-  assert.equal(probe.capabilities.pullRequestRead, true);
-  assert.equal(probe.capabilities.pullRequestList, true);
-  assert.equal(probe.capabilities.prCommentsRead, false);
+  for (const capability of [
+    'issueRead',
+    'issueList',
+    'issueCommentsRead',
+    'issueComment',
+    'pullRequestRead',
+    'pullRequestList',
+    'prCommentsRead',
+    'prComment',
+    'issueCreate',
+    'issueLabelAdd',
+    'issueLabelRemove',
+  ]) {
+    assert.equal(probe.capabilities[capability], true, capability);
+  }
+  for (const capability of [
+    'issueUpdate',
+    'pullRequestCreate',
+    'pullRequestDraftCreate',
+    'pullRequestUpdate',
+    'pullRequestTitleUpdate',
+    'pullRequestMarkReady',
+  ]) {
+    assert.equal(probe.capabilities[capability], false, capability);
+  }
 });
 
 test('Forgejo draft PR creation requires and uses a probed draft flag', async () => {
   const unsupportedProbe = await probeProvider(
     forgejoRepository,
     fakeRunner(
-      teaProbeResults({
-        pullCreateDraft: { status: 1, stdout: '', stderr: 'unknown flag' },
+      gtProbeResults({
+        pullCreate: { status: 0, stdout: '--title --body --head --base --json', stderr: '' },
       }),
     ),
   );
@@ -5437,12 +5495,7 @@ test('provider probes distinguish old versions and missing JSON capability', asy
           repository: 'flow',
           provider: 'forgejo',
         },
-        fakeRunner([
-          // Must stay at or above the tea floor so this case still proves the JSON capability
-          // rather than tripping the earlier version check.
-          { status: 0, stdout: 'Version: 0.14.2\n', stderr: '' },
-          { status: 0, stdout: 'table output', stderr: '' },
-        ]),
+        fakeRunner([gtVersion('2.1.0'), { status: 0, stdout: 'table output', stderr: '' }]),
       ),
     (error) => error.code === 'UNSUPPORTED_CAPABILITY' && error.details.capability === 'json',
   );
@@ -5455,13 +5508,13 @@ test('provider probes distinguish old versions and missing JSON capability', asy
           repository: 'flow',
           provider: 'forgejo',
         },
-        fakeRunner([{ status: 0, stdout: 'Version: 0.14.1\n', stderr: '' }]),
+        fakeRunner([gtVersion('2.0.9')]),
       ),
     (error) =>
       error.code === 'UNSUPPORTED_CAPABILITY' &&
       error.details.capability === 'version' &&
-      error.details.installed === '0.14.1' &&
-      error.details.minimum === '0.14.2',
+      error.details.installed === '2.0.9' &&
+      error.details.minimum === '2.1.0',
   );
 });
 
@@ -7125,13 +7178,13 @@ test('pr-reviews-read is capability-gated on both providers', async () => {
   );
   assert.equal(github.capabilities.prReviewsRead, true);
 
-  const forgejo = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const forgejo = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   assert.equal(forgejo.capabilities.prReviewsRead, true);
-  // It rides on the same `tea api --include` transport as the status read and the thread walk, and
+  // It rides on the same `gt api --include` transport as the status read and the thread walk, and
   // adds no probe spawn of its own.
   const withoutInclude = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+    fakeRunner(gtProbeResults({ api: GT_WITHOUT_INCLUDE })),
   );
   assert.equal(withoutInclude.capabilities.prReviewsRead, false);
 
@@ -7289,13 +7342,7 @@ test('comment reads carry the provider timestamp and omit it when unstated', asy
     { repository: forgejoRepository, number: 12 },
     {
       runner: fakeRunner([
-        {
-          status: 0,
-          stdout: JSON.stringify({
-            comments: [{ id: 3, body: 'Note', created: '2026-07-28T22:30:00+02:00' }],
-          }),
-          stderr: '',
-        },
+        gtApiResult(200, [{ id: 3, body: 'Note', created_at: '2026-07-28T22:30:00+02:00' }]),
       ]),
       skipProbe: true,
     },
@@ -8987,14 +9034,16 @@ test('pr-status-read states supersededCheckCount right after checkCount, as 0 wh
 
 // `includeCheckIdentity: true` (AD4a of
 // docs/plan/2026-11-14-proportionate-merge-gate-conflict-validation-with-ci-backed-quick-mode.md).
-// The invariant: with the flag every check states which producer reported it — typename, app slug,
-// triggering event, workflow file path, and the head its rollup belongs to — each `null` when the
+// The invariant: with the flag every check states which producer reported it — typename, the raw
+// check-run status, app slug, triggering event, workflow file path, and the head its rollup belongs
+// to — each `null` when the
 // provider states none, so a caller can never accept a same-named status context, another app's
 // run, or a `push` run as evidence for the `pull_request` run it expects. Without the flag the plan
 // and the envelope stay byte-for-byte what they were, which is what keeps the canned eval envelopes
 // `test/eval-fixture-fidelity.test.mjs` compares valid.
 const CHECK_IDENTITY_KEYS = Object.freeze([
   'typename',
+  'providerStatus',
   'appSlug',
   'event',
   'workflowPath',
@@ -9097,6 +9146,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
     [
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'github-actions',
         event: 'pull_request',
         workflowPath: '.github/workflows/ci.yml',
@@ -9104,6 +9154,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'github-actions',
         event: 'push',
         workflowPath: '.github/workflows/ci.yml',
@@ -9111,6 +9162,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'github-actions',
         event: 'pull_request',
         workflowPath: null,
@@ -9118,6 +9170,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'CheckRun',
+        providerStatus: 'COMPLETED',
         appSlug: 'third-party-ci',
         event: null,
         workflowPath: null,
@@ -9125,6 +9178,7 @@ test('pr-status-read states the check identity of every entry with includeCheckI
       },
       {
         typename: 'StatusContext',
+        providerStatus: null,
         appSlug: null,
         event: null,
         workflowPath: null,
@@ -9135,6 +9189,33 @@ test('pr-status-read states the check identity of every entry with includeCheckI
   // The shared fields are untouched: the identity only adds keys.
   assert.deepEqual(result.checks[0].conclusion, 'SUCCESS');
   assert.deepEqual(result.checks[4].name, 'test');
+});
+
+// Invariant: `providerStatus` keeps the check-run status the shared `status` folds into `PENDING`,
+// so a caller can tell a queued or running Actions job from one waiting on a human (`WAITING`,
+// `REQUESTED`), as the `host-pr-watch` "Qualified wake" requires; a status context, which has no
+// check-run status, reports `null`.
+test('pr-status-read reports the raw check-run status as providerStatus with includeCheckIdentity', async () => {
+  const pending = { conclusion: null, completedAt: null };
+  const rollup = [
+    identityCheckRun('queued', '.github/workflows/ci.yml', { ...pending, status: 'QUEUED' }),
+    identityCheckRun('running', '.github/workflows/ci.yml', { ...pending, status: 'in_progress' }),
+    identityCheckRun('gated', '.github/workflows/ci.yml', { ...pending, status: 'WAITING' }),
+    identityCheckRun('requested', '.github/workflows/ci.yml', { ...pending, status: 'REQUESTED' }),
+    { __typename: 'StatusContext', context: 'ci/legacy', state: 'PENDING' },
+  ];
+  const { envelope } = await readStatusEnvelope(rollup, { includeCheckIdentity: true });
+  const checks = envelope.data.result.checks;
+  assert.deepEqual(
+    checks.map((check) => [check.name, check.status, check.providerStatus]),
+    [
+      ['queued', 'PENDING', 'QUEUED'],
+      ['running', 'PENDING', 'IN_PROGRESS'],
+      ['gated', 'PENDING', 'WAITING'],
+      ['requested', 'PENDING', 'REQUESTED'],
+      ['ci/legacy', 'PENDING', null],
+    ],
+  );
 });
 
 test('pr-status-read without includeCheckIdentity reports byte-for-byte what it reported before', async () => {
@@ -9669,17 +9750,23 @@ test('pr-checks-wait reports both command previews in execution order, unlike a 
   assert.equal(Object.hasOwn(status.data, 'commands'), false);
 });
 
-// The response of a `tea api --include` call. tea writes the status line and the header block to
+// The response of a `gt api --include` call. gt writes the status line and the header block to
 // **stderr** and the body to stdout, which is the whole reason the adapter cannot reuse the
-// `gh --include` path — and it exits 0 whatever the status, which is why the status is read at all.
-function teaApiResult(status, body, headers = {}) {
-  const lines = [`HTTP/1.1 ${status} ${status === 200 ? 'OK' : 'Refused'}`];
+// `gh --include` path. On a status outside 2xx it exits 1, or 4 for a 401, and adds an error line
+// behind the header block, so a consumer that trusted the exit code would lose the status.
+function gtApiAnswer(status, stdout, headers = {}) {
+  const ok = status >= 200 && status < 300;
+  const lines = [`HTTP/1.1 ${status} ${ok ? 'OK' : 'Refused'}`];
   for (const [name, value] of Object.entries(headers)) lines.push(`${name}: ${value}`);
   return {
-    status: 0,
-    stdout: body === undefined ? '' : JSON.stringify(body),
-    stderr: `${lines.join('\r\n')}\r\n\r\n`,
+    status: ok ? 0 : status === 401 ? 4 : 1,
+    stdout,
+    stderr: `${lines.join('\r\n')}\r\n\r\n${ok ? '' : `Error: refused (HTTP ${status} GET /api/v1/x)\n`}`,
   };
+}
+
+function gtApiResult(status, body, headers = {}) {
+  return gtApiAnswer(status, body === undefined ? '' : JSON.stringify(body), headers);
 }
 
 function forgejoPull(overrides = {}) {
@@ -9707,13 +9794,9 @@ function forgejoGitCommit(date = headCommittedAt) {
 function forgejoStatusResults({ pull, statuses, totalCount, commit } = {}) {
   const body = { state: 'success', sha: verifiedHead, statuses: statuses ?? [] };
   return [
-    teaApiResult(200, pull ?? forgejoPull()),
-    teaApiResult(
-      200,
-      body,
-      totalCount === undefined ? {} : { 'X-Total-Count': String(totalCount) },
-    ),
-    teaApiResult(200, commit ?? forgejoGitCommit()),
+    gtApiResult(200, pull ?? forgejoPull()),
+    gtApiResult(200, body, totalCount === undefined ? {} : { 'X-Total-Count': String(totalCount) }),
+    gtApiResult(200, commit ?? forgejoGitCommit()),
   ];
 }
 
@@ -9727,11 +9810,11 @@ async function forgejoStatus(results, input = {}) {
   return { envelope, runner };
 }
 
-test('Forgejo pr-checks-wait polls through tea api and returns completed red checks without sleeping', async () => {
+test('Forgejo pr-checks-wait polls through gt api and returns completed red checks without sleeping', async () => {
   const statuses = [{ context: 'unit', status: 'failure', created_at: '2026-10-19T10:00:00Z' }];
   const runner = fakeRunner([
     ...forgejoStatusResults({ statuses }),
-    teaApiResult(200, forgejoPull()),
+    gtApiResult(200, forgejoPull()),
   ]);
   const envelope = await executeOperation(
     'pr-checks-wait',
@@ -9744,7 +9827,7 @@ test('Forgejo pr-checks-wait polls through tea api and returns completed red che
       runner,
       skipProbe: true,
       clock: () => 0,
-      probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } },
+      probe: { executable: 'gt', capabilities: { pullRequestChecksWait: true } },
       sleeper: async () => assert.fail('completed checks must not sleep'),
     },
   );
@@ -9766,7 +9849,7 @@ test('Forgejo pr-checks-wait keeps one deadline across pending polls and empty c
     {
       runner,
       skipProbe: true,
-      probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } },
+      probe: { executable: 'gt', capabilities: { pullRequestChecksWait: true } },
       clock: () => now,
       sleeper: async (duration) => {
         sleeps.push(duration);
@@ -9788,7 +9871,7 @@ test('Forgejo pr-checks-wait observes delayed check registration within the same
   const completed = forgejoStatusResults({
     statuses: [{ context: 'unit', status: 'success', created_at: '2026-10-19T10:00:00Z' }],
   });
-  const runner = fakeRunner([...empty, ...completed, teaApiResult(200, forgejoPull())]);
+  const runner = fakeRunner([...empty, ...completed, gtApiResult(200, forgejoPull())]);
   const sleeps = [];
   const envelope = await executeOperation(
     'pr-checks-wait',
@@ -9796,7 +9879,7 @@ test('Forgejo pr-checks-wait observes delayed check registration within the same
     {
       runner,
       skipProbe: true,
-      probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } },
+      probe: { executable: 'gt', capabilities: { pullRequestChecksWait: true } },
       clock: () => now,
       sleeper: async (duration) => {
         sleeps.push(duration);
@@ -9829,7 +9912,7 @@ test('Forgejo pr-checks-wait preserves cadence and the original deadline across 
     {
       runner,
       skipProbe: true,
-      probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } },
+      probe: { executable: 'gt', capabilities: { pullRequestChecksWait: true } },
       clock: () => now,
       sleeper: async (duration) => {
         sleeps.push(duration);
@@ -9854,7 +9937,7 @@ test('Forgejo pr-checks-wait discards a completed snapshot when confirmation see
     pull: forgejoPull({ head: { sha: headA, ref: 'topic' } }),
     statuses: [{ context: 'unit', status: 'success' }],
   });
-  const confirmationB = teaApiResult(200, forgejoPull({ head: { sha: headB, ref: 'topic' } }));
+  const confirmationB = gtApiResult(200, forgejoPull({ head: { sha: headB, ref: 'topic' } }));
   const pendingB = forgejoStatusResults({
     pull: forgejoPull({ head: { sha: headB, ref: 'topic' } }),
     statuses: [],
@@ -9867,7 +9950,7 @@ test('Forgejo pr-checks-wait discards a completed snapshot when confirmation see
     {
       runner,
       skipProbe: true,
-      probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } },
+      probe: { executable: 'gt', capabilities: { pullRequestChecksWait: true } },
       clock: () => now,
       sleeper: async (duration) => {
         sleeps.push(duration);
@@ -9890,7 +9973,7 @@ test('Forgejo pr-checks-wait validates interval settings before any provider cal
     {
       runner,
       skipProbe: true,
-      probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } },
+      probe: { executable: 'gt', capabilities: { pullRequestChecksWait: true } },
     },
   );
   assert.equal(envelope.ok, false);
@@ -9901,12 +9984,12 @@ test('Forgejo pr-checks-wait validates interval settings before any provider cal
 test('Forgejo pr-checks-wait applies the same deadline to the probe, reads, and sleeps', async () => {
   let now = 0;
   const deadline = 2500;
-  const probeResults = teaProbeResults();
+  const probeResults = gtProbeResults();
   const responses = [
     ...probeResults,
     ...forgejoStatusResults({ statuses: [{ context: 'unit', status: 'pending' }] }),
     ...forgejoStatusResults({ statuses: [{ context: 'unit', status: 'success' }] }),
-    teaApiResult(200, forgejoPull()),
+    gtApiResult(200, forgejoPull()),
   ];
   const startedAt = [];
   const runner = fakeRunner(
@@ -9957,7 +10040,7 @@ test('Forgejo pr-checks-wait never completes on a late successful snapshot or he
       let now = 0;
       const deadline = 1000;
       const results = forgejoStatusResults({ statuses: [{ context: 'unit', status: 'success' }] });
-      if (phase === 'confirmation') results.push(teaApiResult(200, forgejoPull()));
+      if (phase === 'confirmation') results.push(gtApiResult(200, forgejoPull()));
       const runner = fakeRunner(
         results.map((result, index) => (plan) => {
           assert.ok(now < deadline);
@@ -9998,7 +10081,7 @@ test('Forgejo pr-checks-wait expires during probing without starting a status re
           assert.equal(plan.timeoutMs, 1000);
           now = 1000;
           return outcome === 'late success'
-            ? teaProbeResults()[0]
+            ? gtProbeResults()[0]
             : {
                 status: null,
                 signal: 'SIGKILL',
@@ -10098,15 +10181,15 @@ test('Forgejo pr-checks-wait preserves operational errors that arrive at the dea
   const cases = [
     [
       'HTTP authentication',
-      teaApiResult(401, { message: 'authentication required' }),
+      gtApiResult(401, { message: 'authentication required' }),
       'COMMAND_FAILED',
     ],
-    ['HTTP rate limit', teaApiResult(429, { message: 'rate limited' }), 'COMMAND_FAILED'],
-    ['HTTP server failure', teaApiResult(503, { message: 'unavailable' }), 'COMMAND_FAILED'],
-    ['malformed JSON', { ...teaApiResult(200, {}), stdout: '{' }, 'INVALID_PAYLOAD'],
+    ['HTTP rate limit', gtApiResult(429, { message: 'rate limited' }), 'COMMAND_FAILED'],
+    ['HTTP server failure', gtApiResult(503, { message: 'unavailable' }), 'COMMAND_FAILED'],
+    ['malformed JSON', { ...gtApiResult(200, {}), stdout: '{' }, 'INVALID_PAYLOAD'],
     [
       'invalid status entry',
-      teaApiResult(200, { statuses: [{ context: 'unit' }] }),
+      gtApiResult(200, { statuses: [{ context: 'unit' }] }),
       'INVALID_PAYLOAD',
     ],
     ['process failure', { status: 1, stdout: '', stderr: 'connection refused' }, 'COMMAND_FAILED'],
@@ -10117,7 +10200,7 @@ test('Forgejo pr-checks-wait preserves operational errors that arrive at the dea
       const deadline = 1200;
       const results = [
         ...forgejoStatusResults({ statuses: [{ context: 'unit', status: 'pending' }] }),
-        teaApiResult(200, forgejoPull()),
+        gtApiResult(200, forgejoPull()),
         failure,
       ];
       const runner = fakeRunner(
@@ -10159,7 +10242,7 @@ test('Forgejo pr-checks-wait preserves operational errors that arrive at the dea
     const runner = fakeRunner([
       () => {
         now = 10;
-        return teaProbeResults()[0];
+        return gtProbeResults()[0];
       },
       (plan) => {
         assert.equal(plan.timeoutMs, 990);
@@ -10178,23 +10261,23 @@ test('Forgejo pr-checks-wait preserves operational errors that arrive at the dea
   });
 });
 
-test('the Forgejo probe gates the pull-request operations on the tea api transport', async () => {
-  const probe = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+test('the Forgejo probe gates the pull-request operations on the gt api transport', async () => {
+  const probe = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   assert.equal(probe.capabilities.pullRequestStatus, true);
   assert.equal(probe.capabilities.pullRequestMerge, true);
   assert.equal(probe.capabilities.viewerRead, true);
-  // The permission read rides the same `tea api --include` transport as the identity read.
+  // The permission read rides the same `gt api --include` transport as the identity read.
   assert.equal(probe.capabilities.collaboratorPermissionRead, true);
-  // The helper polls through the same status-aware `tea api` transport; no native watch is needed.
+  // The helper polls through the same status-aware `gt api` transport; no native watch is needed.
   assert.equal(probe.capabilities.pullRequestChecksWait, true);
   // The reads the adapter already supported stay untouched.
   assert.equal(probe.capabilities.pullRequestRead, true);
 
-  // The probe attests transport, so a tea whose `api` command lacks `--include` reports all three
+  // The probe attests transport, so a gt whose `api` command lacks `--include` reports all three
   // as unsupported rather than issuing a read whose HTTP status it could never see.
   const withoutInclude = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+    fakeRunner(gtProbeResults({ api: GT_WITHOUT_INCLUDE })),
   );
   assert.equal(withoutInclude.capabilities.pullRequestStatus, false);
   assert.equal(withoutInclude.capabilities.pullRequestMerge, false);
@@ -10202,11 +10285,11 @@ test('the Forgejo probe gates the pull-request operations on the tea api transpo
 });
 
 test('the Forgejo adapter keeps review creation refused, and thread writes without a declaring probe', async () => {
-  // Invariant: no tea command exists for an operation the forge was not shown to serve. The watch
-  // and review creation have no tea surface on any flavor; the two thread writes are refused
+  // Invariant: no gt command exists for an operation the forge was not shown to serve. The watch
+  // and review creation have no gt surface on any flavor; the two thread writes are refused
   // whenever the active probe does not declare their route — here a probe that read no API
   // description at all.
-  const probe = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const probe = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   for (const [operation, capability] of [
     ['review-create', 'reviewCreate'],
     ['review-thread-reply', 'reviewThreadReplies'],
@@ -10230,7 +10313,7 @@ test('the Forgejo adapter keeps review creation refused, and thread writes witho
     assert.equal(envelope.error.details.capability, capability);
     assert.equal(runner.calls.length, 0);
 
-    // Even a caller that bypasses the capability gate cannot get a tea command for them.
+    // Even a caller that bypasses the capability gate cannot get a gt command for them.
     assert.throws(
       () =>
         buildCommandPlan(operation, { number: 12, commentId: 5, threadId: 44 }, forgejoRepository),
@@ -10260,17 +10343,17 @@ test('the Forgejo adapter keeps review creation refused, and thread writes witho
   }
 });
 
-// --- Review-thread writes on tea-backed forges: detected from the served API description ------
+// --- Review-thread writes on gt-backed forges: detected from the served API description ------
 
 const threadReplyRoute = '/repos/{owner}/{repo}/pulls/{index}/comments/{id}/replies';
 const threadResolveRoute = '/repos/{owner}/{repo}/pulls/comments/{id}/resolve';
 
-// A `/swagger.v1.json` answer. Every document declares one unrelated route, so a forge that
+// A `/swagger.v1.json` answer, which an anonymous `curl` reads. Every document declares one unrelated route, so a forge that
 // declares neither write still serves a well-formed description with a non-empty `paths`.
 function swaggerResult(version, postRoutes = [], extraPaths = {}) {
   const paths = { '/repos/{owner}/{repo}/pulls/{index}/reviews': { get: {} }, ...extraPaths };
   for (const route of postRoutes) paths[route] = { ...paths[route], post: {} };
-  return teaApiResult(200, {
+  return curlResult(200, {
     swagger: '2.0',
     info: version === undefined ? {} : { version },
     paths,
@@ -10287,7 +10370,7 @@ function swaggerCalls(runner) {
 }
 
 async function threadWriteProbe(swagger, overrides = {}) {
-  const runner = fakeRunner(teaProbeResults({ swagger, ...overrides }));
+  const runner = fakeRunner(gtProbeResults({ swagger, ...overrides }));
   const probe = await probeProvider(forgejoRepository, runner, { reviewThreadWrites: true });
   return { probe, runner };
 }
@@ -10297,38 +10380,27 @@ test('a forge whose API description declares both thread routes reports both wri
   assert.equal(probe.capabilities.reviewThreadReplies, true);
   assert.equal(probe.capabilities.reviewThreadResolution, true);
   assert.equal(probe.flavor, 'gitea');
-  // The flavor is diagnostic: the provider stays the one every tea branch is keyed on.
+  // The flavor is diagnostic: the provider stays the one every gt branch is keyed on.
   assert.equal(forgejoRepository.provider, 'forgejo');
-  // Exactly one extra call, after every help probe, addressed only by the resolved login: `tea api`
-  // sends that login's token with the request, so no other source may supply host or path.
-  assert.equal(runner.calls.length, teaProbeResults().length + 1);
+  // Exactly one extra call, after every help probe: one anonymous request that names no login and
+  // carries no credential, addressed only by the resolved login.
+  assert.equal(runner.calls.length, gtProbeResults().length + 1);
   assert.deepEqual(swaggerCalls(runner), [runner.calls.at(-1)]);
-  assert.deepEqual(
-    { executable: runner.calls.at(-1).executable, args: runner.calls.at(-1).args },
-    {
-      executable: 'tea',
-      args: ['api', 'https://code.example.test/swagger.v1.json', '--include', '--login', 'work'],
-    },
-  );
+  const [call] = swaggerCalls(runner);
+  assert.equal(call.executable, 'curl');
+  assert.equal(call.args[0], '-q');
+  assert.equal(call.args.at(-1), 'https://code.example.test/swagger.v1.json');
+  assert.doesNotMatch(call.args.join(' '), /authorization|--user|--netrc|--location/i);
 });
 
 test('the API-description URL is the matching login URL, sub-path kept and trailing slash dropped', async () => {
   // Invariant: the request URL comes from the login record of the repository host and nothing
   // else. A login for another host listed first must not lend its URL or name.
   const { probe, runner } = await threadWriteProbe(giteaSwagger(), {
-    logins: [
-      { name: 'elsewhere', url: 'https://other.example.test' },
-      { name: 'work', url: 'https://code.example.test/forge/' },
-    ],
+    accounts: [gtAccount('https://other.example.test'), gtAccount(`${FORGEJO_INSTANCE}/forge/`)],
   });
-  assert.equal(probe.login, 'work');
-  assert.deepEqual(runner.calls.at(-1).args, [
-    'api',
-    'https://code.example.test/forge/swagger.v1.json',
-    '--include',
-    '--login',
-    'work',
-  ]);
+  assert.equal(probe.login, 'https://code.example.test/forge');
+  assert.equal(runner.calls.at(-1).args.at(-1), 'https://code.example.test/forge/swagger.v1.json');
 });
 
 test('a Forgejo-shaped API description declares neither thread write', async () => {
@@ -10344,13 +10416,11 @@ test('an unreadable API description reports both writes unsupported without fail
   // probe. A forge with swagger disabled, behind a proxy error page, or simply unreachable keeps
   // every other capability and falls back to the provider-settled path.
   for (const [label, swagger] of [
-    ['404', teaApiResult(404, { message: 'not found' })],
-    [
-      'non-JSON body',
-      { status: 0, stdout: '<html>swagger</html>', stderr: 'HTTP/1.1 200 OK\r\n\r\n' },
-    ],
-    ['runner failure', { status: 1, stdout: '', stderr: 'connection refused' }],
-    ['no paths', teaApiResult(200, { swagger: '2.0', info: { version: '1.25.0' } })],
+    ['404', curlResult(404, { message: 'not found' })],
+    ['non-JSON body', { status: 0, stdout: '<html>swagger</html>\n200', stderr: '' }],
+    ['missing curl', { status: null, error: { code: 'ENOENT' } }],
+    ['runner failure', { status: 7, stdout: '', stderr: 'connection refused' }],
+    ['no paths', curlResult(200, { swagger: '2.0', info: { version: '1.25.0' } })],
   ]) {
     const { probe, runner } = await threadWriteProbe(swagger);
     assert.equal(probe.authenticated, true, label);
@@ -10369,69 +10439,51 @@ test('an unreadable API description reports both writes unsupported without fail
   assert.equal(unversioned.capabilities.reviewThreadReplies, true);
   assert.equal(unversioned.capabilities.reviewThreadResolution, true);
 
-  // Without the full attested `tea api` transport the description is not requested at all, which
-  // counts as a failed fetch: the read needs `--include`, and the two writes it would attest send
-  // `--method` and `--data`, so a tea lacking either half declares neither write.
+  // Without the full attested `gt api` transport the description is not requested at all, which
+  // counts as a failed fetch: the two writes it would attest send `--include`, `--method` and
+  // `--input`, so a gt lacking any of them declares neither write.
   for (const [label, override] of [
-    ['without --include', { apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } }],
-    [
-      'without --method --data',
-      { commentUpdate: { status: 1, stdout: '', stderr: 'unknown flag' } },
-    ],
+    ['without --include', { api: GT_WITHOUT_INCLUDE }],
+    ['without --method --input', { api: { status: 0, stdout: '--include', stderr: '' } }],
   ]) {
-    const runner = fakeRunner(teaProbeResults(override));
+    const runner = fakeRunner(gtProbeResults(override));
     const noTransport = await probeProvider(forgejoRepository, runner, {
       reviewThreadWrites: true,
     });
     assert.equal(swaggerCalls(runner).length, 0, label);
-    assert.equal(runner.calls.length, teaProbeResults().length, label);
+    assert.equal(runner.calls.length, gtProbeResults().length, label);
     assert.equal(noTransport.flavor, 'unknown', label);
     assert.equal(noTransport.capabilities.reviewThreadReplies, false, label);
     assert.equal(noTransport.capabilities.reviewThreadResolution, false, label);
   }
 });
 
-test('the API-description URL never carries login secrets or a non-http(s) address', async () => {
-  // Invariant: `tea api` attaches the login's token, so the address is the login URL's origin and
-  // path only. A login with no URL, or a URL that is not http(s), yields no request at all, and the
-  // userinfo, query and fragment a record might carry never reach the argv.
-  for (const [label, logins] of [
-    ['login without url', [{ name: 'work', host: 'code.example.test' }]],
-    ['string login', ['code.example.test']],
-    ['non-http(s) url', [{ name: 'work', url: 'ftp://code.example.test/forge' }]],
-  ]) {
-    const runner = fakeRunner(teaProbeResults({ logins }));
+test('the API-description URL never carries login secrets or a plain-http address', async () => {
+  // Invariant: the address is the account host's origin and path only. An instance reached over
+  // plain HTTP yields no request at all, and the userinfo, query and fragment a record might carry
+  // never reach the argv.
+  for (const [label, accounts] of [['plain http', [gtAccount('http://code.example.test/forge')]]]) {
+    const runner = fakeRunner(gtProbeResults({ accounts }));
     const probe = await probeProvider(forgejoRepository, runner, { reviewThreadWrites: true });
     assert.equal(swaggerCalls(runner).length, 0, label);
-    assert.equal(runner.calls.length, teaProbeResults().length, label);
+    assert.equal(runner.calls.length, gtProbeResults().length, label);
     assert.equal(probe.flavor, 'unknown', label);
     assert.equal(probe.capabilities.reviewThreadReplies, false, label);
     assert.equal(probe.capabilities.reviewThreadResolution, false, label);
   }
 
   const { runner } = await threadWriteProbe(giteaSwagger(), {
-    logins: [
-      {
-        name: 'work',
-        url: 'https://user:s3cret@code.example.test/forge/?token=t0ken#frag',
-      },
-    ],
+    accounts: [gtAccount('https://user:s3cret@code.example.test/forge/?token=t0ken#frag')],
   });
   const [call] = swaggerCalls(runner);
-  assert.deepEqual(call.args, [
-    'api',
-    'https://code.example.test/forge/swagger.v1.json',
-    '--include',
-    '--login',
-    'work',
-  ]);
+  assert.equal(call.args.at(-1), 'https://code.example.test/forge/swagger.v1.json');
   for (const secret of ['user', 's3cret', 't0ken', 'frag', '@', '?', '#']) {
-    assert.equal(call.args[1].includes(secret), false, secret);
+    assert.equal(call.args.at(-1).includes(secret), false, secret);
   }
 });
 
 test('the two thread writes are served only as a pair of declared POST routes', async () => {
-  // Invariant: a tea-backed forge either serves both thread writes or neither. A forge that can
+  // Invariant: a gt-backed forge either serves both thread writes or neither. A forge that can
   // reply but not resolve (or the reverse) can never finish a thread, so one declared route alone
   // enables neither write and the instance takes the provider-settled path a Forgejo forge takes.
   for (const [label, swagger, expected] of [
@@ -10459,7 +10511,7 @@ test('the two thread writes are served only as a pair of declared POST routes', 
   // probe only the help probes and the description are read, and nothing is posted.
   const repliesOnly = () =>
     swaggerResult('1.25.0', [threadReplyRoute], { [threadResolveRoute]: { get: {} } });
-  const runner = fakeRunner(teaProbeResults({ swagger: repliesOnly() }));
+  const runner = fakeRunner(gtProbeResults({ swagger: repliesOnly() }));
   const refused = await executeOperation(
     'review-thread-reply',
     {
@@ -10473,7 +10525,7 @@ test('the two thread writes are served only as a pair of declared POST routes', 
   assert.equal(refused.ok, false);
   assert.equal(refused.error.code, 'UNSUPPORTED_CAPABILITY');
   assert.equal(refused.error.details.capability, 'reviewThreadReplies');
-  assert.equal(runner.calls.length, teaProbeResults().length + 1);
+  assert.equal(runner.calls.length, gtProbeResults().length + 1);
   assert.equal(
     runner.calls.some((call) => call.args.includes('POST')),
     false,
@@ -10502,30 +10554,30 @@ test('a probe that does not request thread writes reads no API description', asy
     { issueSubIssueCreate: true },
     { reviewThreadWrites: false },
   ]) {
-    const runner = fakeRunner(teaProbeResults({ swagger: giteaSwagger() }));
+    const runner = fakeRunner(gtProbeResults({ swagger: giteaSwagger() }));
     const probe = await probeProvider(forgejoRepository, runner, requested);
     assert.equal(swaggerCalls(runner).length, 0, JSON.stringify(requested));
-    assert.equal(runner.calls.length, teaProbeResults().length);
+    assert.equal(runner.calls.length, gtProbeResults().length);
     assert.equal(probe.flavor, null);
     assert.equal(probe.capabilities.reviewThreadReplies, false);
     assert.equal(probe.capabilities.reviewThreadResolution, false);
   }
 });
 
-test('the probe result never states the matched tea login URL or its credentials', async () => {
-  // Invariant: the login URL is internal input to the anonymous visibility proof. It is the raw
-  // configured value, so userinfo or a token query parameter in it must not reach the probe
-  // envelope that `remote-tracker.mjs` writes to stdout.
+test('the probe result never states credentials of the configured account host', async () => {
+  // Invariant: the configured account host may carry userinfo or a token query parameter, and
+  // neither reaches the probe envelope that `remote-tracker.mjs` writes to stdout. `loginUrl` is
+  // internal input to the anonymous proof and stays out of it as well.
   const loginUrl = 'https://user:s3cretpass@code.example.test/?token=s3crettoken';
   const envelope = await executeOperation(
     'probe',
     { repository: forgejoRepository },
     {
-      runner: fakeRunner(teaProbeResults({ logins: [{ name: 'work', url: loginUrl }] })),
+      runner: fakeRunner(gtProbeResults({ accounts: [gtAccount(loginUrl)] })),
     },
   );
   assert.equal(envelope.ok, true, JSON.stringify(envelope));
-  assert.equal(envelope.data.login, 'work');
+  assert.equal(envelope.data.login, FORGEJO_INSTANCE);
   assert.equal('loginUrl' in envelope.data, false);
   const serialized = JSON.stringify(envelope);
   assert.equal(serialized.includes('s3cretpass'), false);
@@ -10533,15 +10585,15 @@ test('the probe result never states the matched tea login URL or its credentials
   // The internal probe still carries it for the anonymous proof.
   const internal = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ logins: [{ name: 'work', url: loginUrl }] })),
+    fakeRunner(gtProbeResults({ accounts: [gtAccount(loginUrl)] })),
   );
-  assert.equal(internal.loginUrl, loginUrl);
+  assert.equal(internal.loginUrl, FORGEJO_INSTANCE);
 });
 
 test('only probe and the two thread writes request the API description', async () => {
   // Invariant: the description is a large download, so it costs nothing on every other operation.
   for (const operation of ['probe', 'review-thread-reply', 'review-thread-resolve']) {
-    const runner = fakeRunner([...teaProbeResults({ swagger: giteaSwagger() })]);
+    const runner = fakeRunner([...gtProbeResults({ swagger: giteaSwagger() })]);
     const envelope = await executeOperation(
       operation,
       {
@@ -10559,7 +10611,7 @@ test('only probe and the two thread writes request the API description', async (
   const probed = await executeOperation(
     'probe',
     { repository: forgejoRepository },
-    { runner: fakeRunner(teaProbeResults({ swagger: giteaSwagger() })) },
+    { runner: fakeRunner(gtProbeResults({ swagger: giteaSwagger() })) },
   );
   assert.equal(probed.data.flavor, 'gitea');
   assert.equal(probed.data.capabilities.reviewThreadResolution, true);
@@ -10568,16 +10620,16 @@ test('only probe and the two thread writes request the API description', async (
     [
       'issue-read',
       { number: 7 },
-      teaApiResult(200, {
-        index: 7,
+      gtApiResult(200, {
+        number: 7,
         title: 'Read',
         state: 'open',
         url: 'https://code.example.test/team/flow/issues/7',
       }),
     ],
-    ['review-threads-read', { pullRequest: 2 }, teaApiResult(200, [], { 'X-Total-Count': '0' })],
+    ['review-threads-read', { pullRequest: 2 }, gtApiResult(200, [], { 'X-Total-Count': '0' })],
   ]) {
-    const runner = fakeRunner([...teaProbeResults(), result]);
+    const runner = fakeRunner([...gtProbeResults(), result]);
     const envelope = await executeOperation(
       operation,
       { repository: forgejoRepository, ...input },
@@ -10588,7 +10640,7 @@ test('only probe and the two thread writes request the API description', async (
   }
 });
 
-test('on a forge declaring the reply route, review-thread-reply posts through tea api', async () => {
+test('on a forge declaring the reply route, review-thread-reply posts through gt api', async () => {
   const { probe } = await threadWriteProbe(giteaSwagger());
   const input = {
     repository: forgejoRepository,
@@ -10598,9 +10650,9 @@ test('on a forge declaring the reply route, review-thread-reply posts through te
     probe,
   };
   const plan = buildCommandPlan('review-thread-reply', input, forgejoRepository);
-  assert.equal(plan.executable, 'tea');
-  // `--include`, because `tea api` exits 0 on every HTTP status and the status line is the only
-  // thing that tells a refused reply from a posted one; the body travels on stdin so the dry-run
+  assert.equal(plan.executable, 'gt');
+  // `--include`, because the stated HTTP status is what tells a refused reply from a posted one;
+  // the body travels on stdin so the dry-run
   // preview never carries it in the argv.
   assert.deepEqual(plan.args, [
     'api',
@@ -10608,12 +10660,10 @@ test('on a forge declaring the reply route, review-thread-reply posts through te
     '--method',
     'POST',
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
-    '--data',
-    '@-',
+    '--host',
+    FORGEJO_INSTANCE,
+    '--input',
+    '-',
   ]);
   // The same reply-body builder as GitHub: the iterate marker leads the body, so `iterate` reads
   // the reply back as its own processed work on either forge.
@@ -10646,8 +10696,8 @@ test('on a forge declaring the reply route, review-thread-reply posts through te
   // Applied through the full probe: the description is read, then the one write is sent.
   const { probe: _probe, ...unprobed } = input;
   const applyRunner = fakeRunner([
-    ...teaProbeResults({ swagger: giteaSwagger() }),
-    teaApiResult(201, { id: 641, body: JSON.parse(plan.stdin).body }),
+    ...gtProbeResults({ swagger: giteaSwagger() }),
+    gtApiResult(201, { id: 641, body: JSON.parse(plan.stdin).body }),
   ]);
   const applied = await executeOperation('review-thread-reply', unprobed, {
     runner: applyRunner,
@@ -10655,11 +10705,11 @@ test('on a forge declaring the reply route, review-thread-reply posts through te
   });
   assert.equal(applied.ok, true);
   assert.equal(applied.dryRun, false);
-  assert.equal(applyRunner.calls.length, teaProbeResults().length + 2);
+  assert.equal(applyRunner.calls.length, gtProbeResults().length + 2);
   assert.deepEqual(applyRunner.calls.at(-1).args, plan.args);
   assert.deepEqual(JSON.parse(applyRunner.calls.at(-1).stdin), JSON.parse(plan.stdin));
 
-  const refusedRunner = fakeRunner([teaApiResult(403, { message: 'forbidden' })]);
+  const refusedRunner = fakeRunner([gtApiResult(403, { message: 'forbidden' })]);
   const refused = await executeOperation('review-thread-reply', input, {
     runner: refusedRunner,
     skipProbe: true,
@@ -10672,9 +10722,9 @@ test('on a forge declaring the reply route, review-thread-reply posts through te
 });
 
 for (const [status, format, response] of [
-  [500, 'JSON', teaApiResult(500, { message: 'internal server error' })],
-  [502, 'HTML', teaApiRawResult(502, '<html>Bad Gateway</html>')],
-  [503, 'plain text', teaApiRawResult(503, 'Service Unavailable', 'text/plain')],
+  [500, 'JSON', gtApiResult(500, { message: 'internal server error' })],
+  [502, 'HTML', gtApiRawResult(502, '<html>Bad Gateway</html>')],
+  [503, 'plain text', gtApiRawResult(503, 'Service Unavailable', 'text/plain')],
 ]) {
   test(`a Forgejo review-thread-reply that loses its response (HTTP ${status}, ${format}) is possibly applied, never retryable`, async () => {
     const { probe } = await threadWriteProbe(giteaSwagger());
@@ -10702,7 +10752,7 @@ for (const [status, format, response] of [
 
 test('a Forgejo review-thread-reply refused with 403 stays a plain non-retryable failure', async () => {
   const { probe } = await threadWriteProbe(giteaSwagger());
-  const runner = fakeRunner([teaApiResult(403, { message: 'forbidden' })]);
+  const runner = fakeRunner([gtApiResult(403, { message: 'forbidden' })]);
   const envelope = await executeOperation(
     'review-thread-reply',
     {
@@ -10823,15 +10873,13 @@ test('on a forge declaring the resolve route, review-thread-resolve posts the nu
     '--method',
     'POST',
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
+    '--host',
+    FORGEJO_INSTANCE,
   ];
   // The normalized thread id is a string; the same id as a number addresses the same route.
   for (const threadId of ['613', 613]) {
     const plan = buildCommandPlan('review-thread-resolve', { threadId, probe }, forgejoRepository);
-    assert.equal(plan.executable, 'tea');
+    assert.equal(plan.executable, 'gt');
     assert.deepEqual(plan.args, expectedArgs);
     // The route takes no request body.
     assert.equal(Object.hasOwn(plan, 'stdin'), false);
@@ -10848,8 +10896,8 @@ test('on a forge declaring the resolve route, review-thread-resolve posts the nu
 
   const { probe: _probe, ...unprobed } = input;
   const applyRunner = fakeRunner([
-    ...teaProbeResults({ swagger: giteaSwagger() }),
-    teaApiResult(204),
+    ...gtProbeResults({ swagger: giteaSwagger() }),
+    gtApiResult(204),
   ]);
   const applied = await executeOperation('review-thread-resolve', unprobed, {
     runner: applyRunner,
@@ -10860,7 +10908,7 @@ test('on a forge declaring the resolve route, review-thread-resolve posts the nu
   assert.deepEqual(applyRunner.calls.at(-1).args, expectedArgs);
 
   const refused = await executeOperation('review-thread-resolve', input, {
-    runner: fakeRunner([teaApiResult(404, { message: 'not found' })]),
+    runner: fakeRunner([gtApiResult(404, { message: 'not found' })]),
     skipProbe: true,
     apply: true,
   });
@@ -10922,11 +10970,11 @@ test('on a Forgejo-shaped forge both thread writes stay refused before any write
     assert.equal(gated.error.details.capability, capability);
 
     // Through the full probe: the description is read, and nothing after it.
-    const runner = fakeRunner(teaProbeResults({ swagger: forgejoSwagger() }));
+    const runner = fakeRunner(gtProbeResults({ swagger: forgejoSwagger() }));
     const probed = await executeOperation(operation, input, { runner, apply: true });
     assert.equal(probed.ok, false);
     assert.equal(probed.error.code, 'UNSUPPORTED_CAPABILITY');
-    assert.equal(runner.calls.length, teaProbeResults().length + 1);
+    assert.equal(runner.calls.length, gtProbeResults().length + 1);
     assert.deepEqual(swaggerCalls(runner), [runner.calls.at(-1)]);
 
     for (const builderInput of [{ ...input, probe }, input]) {
@@ -10938,23 +10986,20 @@ test('on a Forgejo-shaped forge both thread writes stay refused before any write
   }
 });
 
-test('Forgejo pr-status-read composes three tea api reads addressed by the head SHA', async () => {
+test('Forgejo pr-status-read composes three gt api reads addressed by the head SHA', async () => {
   // The plan builder answers with call 1 alone: calls 2 and 3 are addressed by the head SHA call 1
   // returns and are not knowable before it has run.
   const plan = buildCommandPlan('pr-status-read', { number: 12 }, forgejoRepository);
-  assert.equal(plan.executable, 'tea');
+  assert.equal(plan.executable, 'gt');
   assert.deepEqual(plan.args, [
     'api',
     'repos/team/flow/pulls/12',
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
+    '--host',
+    FORGEJO_INSTANCE,
   ]);
-  // Never the `tea pulls … --output json` renderer, which carries no `mergeable`, no `draft` and no
-  // head SHA — a merge guard built on it would fail `STALE_WRITE` on every merge.
-  assert.equal(plan.args.includes('pulls'), false);
+  // Never the `gt pr view --json` renderer, which reshapes the object a merge guard compares.
+  assert.equal(plan.args.includes('pr'), false);
 
   const { envelope, runner } = await forgejoStatus(
     forgejoStatusResults({
@@ -10976,19 +11021,15 @@ test('Forgejo pr-status-read composes three tea api reads addressed by the head 
     'api',
     `repos/team/flow/commits/${verifiedHead}/status?limit=100`,
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
+    '--host',
+    FORGEJO_INSTANCE,
   ]);
   assert.deepEqual(runner.calls[2].args, [
     'api',
     `repos/team/flow/git/commits/${verifiedHead}`,
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
+    '--host',
+    FORGEJO_INSTANCE,
   ]);
 
   // All three previews travel as `data.commands`, mirroring `pr-checks-wait`; a Forgejo status read
@@ -11142,7 +11183,7 @@ test('repository visibility is a GET-only normalized read and contradictions fai
     'repository-visibility-read',
     {
       repository: forgejoRepository,
-      probe: { executable: 'tea', capabilities: { repositoryVisibilityRead: false } },
+      probe: { executable: 'gt', capabilities: { repositoryVisibilityRead: false } },
     },
     {
       runner: async (call) => {
@@ -11323,7 +11364,7 @@ test('an observed Forgejo status payload maps its finished check to COMPLETED/SU
     ],
   };
   const results = forgejoStatusResults();
-  results[1] = teaApiResult(200, observed, { 'X-Total-Count': '1' });
+  results[1] = gtApiResult(200, observed, { 'X-Total-Count': '1' });
   const { envelope } = await forgejoStatus(results);
   assert.equal(envelope.ok, true);
   assert.deepEqual(envelope.data.result.checks, [
@@ -11443,6 +11484,7 @@ test('Forgejo pr-status-read states only typename and head SHA as check identity
       url: 'https://code.example.test/team/flow/actions/runs/7/jobs/0',
       // The event in the context text is prose, not a field, and is never parsed out of it.
       typename: 'StatusContext',
+      providerStatus: null,
       appSlug: null,
       event: null,
       workflowPath: null,
@@ -11495,7 +11537,7 @@ test('a Forgejo commit status carrying neither key fails closed instead of readi
 test('an empty or null Forgejo status list is reported as unreported, never as green', async () => {
   for (const statuses of [[], null, undefined]) {
     const results = forgejoStatusResults();
-    results[1] = teaApiResult(200, { state: '', sha: '', statuses, total_count: 0 });
+    results[1] = gtApiResult(200, { state: '', sha: '', statuses, total_count: 0 });
     const { envelope } = await forgejoStatus(results);
     assert.equal(envelope.ok, true);
     // The endpoint answers identically for a repository with no CI at all and for one whose CI has
@@ -11515,7 +11557,7 @@ test('Forgejo truncation is detected from X-Total-Count, not from the returned b
     status: 'success',
   }));
   const results = forgejoStatusResults({ statuses, totalCount: 63 });
-  results[1] = teaApiResult(
+  results[1] = gtApiResult(
     200,
     { state: 'success', sha: verifiedHead, statuses, total_count: 50 },
     { 'X-Total-Count': '63' },
@@ -11533,12 +11575,12 @@ test('Forgejo truncation is detected from X-Total-Count, not from the returned b
   assert.equal(complete.envelope.data.result.checkCount, 50);
 });
 
-test('a non-2xx tea api status becomes a structured error instead of data', async () => {
-  // `tea api` exits 0 on every 4xx, so without the status line a 403 body with no `statuses` key
+test('a non-2xx gt api status becomes a structured error instead of data', async () => {
+  // The stated status decides: without it a 403 body with no `statuses` key
   // would be normalized to `checksReported: false` and presented as "this repository has no CI" —
   // an operator who then said "proceed" would merge a head whose checks were never read.
   const refusedChecks = forgejoStatusResults();
-  refusedChecks[1] = teaApiResult(403, { message: 'token does not have scope' });
+  refusedChecks[1] = gtApiResult(403, { message: 'token does not have scope' });
   const checks = await forgejoStatus(refusedChecks);
   assert.equal(checks.envelope.ok, false);
   assert.equal(checks.envelope.error.code, 'COMMAND_FAILED');
@@ -11547,7 +11589,7 @@ test('a non-2xx tea api status becomes a structured error instead of data', asyn
   assert.equal(checks.runner.calls.length, 2);
 
   const refusedPull = forgejoStatusResults();
-  refusedPull[0] = teaApiResult(404, { message: 'pull request does not exist' });
+  refusedPull[0] = gtApiResult(404, { message: 'pull request does not exist' });
   const pull = await forgejoStatus(refusedPull);
   assert.equal(pull.envelope.ok, false);
   assert.equal(pull.envelope.error.code, 'COMMAND_FAILED');
@@ -11586,13 +11628,13 @@ test('Forgejo mergeability is stated only when the forge stated it true', async 
   assert.equal(Object.hasOwn(envelope.data.result, 'mergeState'), false);
 });
 
-test('viewer-read on Forgejo reads tea api user with --login and no --repo', async () => {
+test('viewer-read on Forgejo reads gt api user with --host and no --repo', async () => {
   const plan = buildCommandPlan('viewer-read', {}, forgejoRepository);
-  assert.equal(plan.executable, 'tea');
+  assert.equal(plan.executable, 'gt');
   // Credential-scoped, not repository-scoped.
-  assert.deepEqual(plan.args, ['api', 'user', '--include', '--login', 'work']);
+  assert.deepEqual(plan.args, ['api', 'user', '--include', '--host', FORGEJO_INSTANCE]);
 
-  const runner = fakeRunner([teaApiResult(200, { id: 7, login: 'flow-bot' })]);
+  const runner = fakeRunner([gtApiResult(200, { id: 7, login: 'flow-bot' })]);
   const envelope = await executeOperation(
     'viewer-read',
     { repository: forgejoRepository },
@@ -11606,7 +11648,7 @@ test('viewer-read on Forgejo reads tea api user with --login and no --repo', asy
   const refused = await executeOperation(
     'viewer-read',
     { repository: forgejoRepository },
-    { runner: fakeRunner([teaApiResult(401, { message: 'unauthorized' })]), skipProbe: true },
+    { runner: fakeRunner([gtApiResult(401, { message: 'unauthorized' })]), skipProbe: true },
   );
   assert.equal(refused.ok, false);
   assert.equal(refused.error.code, 'COMMAND_FAILED');
@@ -11618,22 +11660,20 @@ test('Forgejo pr-merge sends Do plus head_commit_id on stdin and nothing else', 
     { number: 12, payload: { method: 'squash', expectedHeadSha: verifiedHead } },
     forgejoRepository,
   );
-  assert.equal(plan.executable, 'tea');
+  assert.equal(plan.executable, 'gt');
   assert.deepEqual(plan.args, [
     'api',
     'repos/team/flow/pulls/12/merge',
     '--method',
     'POST',
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
-    '--data',
-    '@-',
+    '--host',
+    FORGEJO_INSTANCE,
+    '--input',
+    '-',
   ]);
   // The body rides on stdin exactly as `issue-comment-update`'s does: the dry-run preview publishes
-  // the argv, so an inline `--data '<json>'` would put the merge body into the preview.
+  // the argv, so an inline `--field` would put the merge body into the preview.
   assert.equal(plan.stdin, `{"Do":"squash","head_commit_id":"${verifiedHead}"}\n`);
 
   const titled = buildCommandPlan(
@@ -11693,12 +11733,12 @@ test('a Forgejo merge the server refused is never reported as merged', async () 
   );
 
   // Case 2: the guard passed and the server rejected the merge for a head that moved in between.
-  // `tea api` exits 0 there, so the 409 is the discriminator — and it must never surface as a
+  // The exit code is the same for every refusal, so the 409 is the discriminator — and it must never surface as a
   // COMMAND_FAILED carrying `mutationMayHaveSucceeded: true`.
   const raced = await executeOperation('pr-merge', mergeInput, {
     runner: fakeRunner([
       ...forgejoStatusResults(),
-      teaApiResult(409, { message: 'head out of date' }),
+      gtApiResult(409, { message: 'head out of date' }),
     ]),
     skipProbe: true,
     apply: true,
@@ -11713,7 +11753,7 @@ test('a Forgejo merge the server refused is never reported as merged', async () 
     const refused = await executeOperation('pr-merge', mergeInput, {
       runner: fakeRunner([
         ...forgejoStatusResults(),
-        teaApiResult(status, { message: 'merge style is not allowed' }),
+        gtApiResult(status, { message: 'merge style is not allowed' }),
       ]),
       skipProbe: true,
       apply: true,
@@ -11732,7 +11772,7 @@ test('a Forgejo merge the server refused is never reported as merged', async () 
     const unstated = await executeOperation('pr-merge', mergeInput, {
       runner: fakeRunner([
         ...forgejoStatusResults(),
-        teaApiResult(status, { message: 'internal server error' }),
+        gtApiResult(status, { message: 'internal server error' }),
       ]),
       skipProbe: true,
       apply: true,
@@ -11748,10 +11788,7 @@ test('a Forgejo merge the server refused is never reported as merged', async () 
   // The cheap second assertion: an accepted merge answers 200 with an empty body, so a returned
   // object is a rejection however the status was spelled.
   const bodied = await executeOperation('pr-merge', mergeInput, {
-    runner: fakeRunner([
-      ...forgejoStatusResults(),
-      teaApiResult(200, { message: 'not mergeable' }),
-    ]),
+    runner: fakeRunner([...forgejoStatusResults(), gtApiResult(200, { message: 'not mergeable' })]),
     skipProbe: true,
     apply: true,
   });
@@ -11770,18 +11807,10 @@ const forgejoMergeInput = {
 };
 
 // The read-back's own argv: the `pr-status-read` plan plus the bound it applies to itself.
-const READ_BACK_ARGS = [
-  'api',
-  'repos/team/flow/pulls/12',
-  '--include',
-  '--login',
-  'work',
-  '--repo',
-  'team/flow',
-];
+const READ_BACK_ARGS = ['api', 'repos/team/flow/pulls/12', '--include', '--host', FORGEJO_INSTANCE];
 
 async function forgejoMerge(readBack) {
-  const runner = fakeRunner([...forgejoStatusResults(), teaApiResult(200, undefined), readBack]);
+  const runner = fakeRunner([...forgejoStatusResults(), gtApiResult(200, undefined), readBack]);
   const envelope = await executeOperation('pr-merge', forgejoMergeInput, {
     runner,
     skipProbe: true,
@@ -11794,7 +11823,7 @@ test('an accepted Forgejo merge reports the verified head and the method', async
   // The forge states the head in whatever casing it stores it, so the confirmation is normalized on
   // both sides; a literal comparison would call this confirmed head unconfirmed.
   const { envelope, runner } = await forgejoMerge(
-    teaApiResult(
+    gtApiResult(
       200,
       forgejoPull({ head: { sha: ` ${verifiedHead.toUpperCase()} `, ref: 'topic' } }),
     ),
@@ -11804,7 +11833,7 @@ test('an accepted Forgejo merge reports the verified head and the method', async
   assert.equal(envelope.data.result.method, 'squash');
   assert.equal(envelope.data.result.headSha, verifiedHead);
   assert.equal(Object.hasOwn(envelope.data.result, 'headShaUnconfirmed'), false);
-  assert.equal(envelope.data.command.args.at(-1), '@-');
+  assert.deepEqual(envelope.data.command.args.slice(-2), ['--input', '-']);
 
   // Exactly one read follows the merge: the three status reads of the head guard, the merge, and
   // the read-back — which bounds itself, unlike every other plan this file builds.
@@ -11833,7 +11862,7 @@ test('an accepted Forgejo merge reports the verified head and the method', async
   );
   assert.equal(dry.dryRun, true);
   assert.equal(preview.calls.length, 0);
-  assert.equal(dry.data.command.executable, 'tea');
+  assert.equal(dry.data.command.executable, 'gt');
   // The dry run is the merge preview alone, produced before any provider branch runs.
   assert.equal(Object.hasOwn(dry.data, 'steps'), false);
 });
@@ -11857,25 +11886,25 @@ test('a Forgejo merge whose read-back states a different head omits the head SHA
   // Two indistinguishable causes — the ignored `head_commit_id`, or a push that landed after a
   // correct merge — so the stated head is reported as a disagreement, never adopted.
   await assertUnconfirmedForgejoMerge(
-    teaApiResult(200, forgejoPull({ head: { sha: movedHead, ref: 'topic' } })),
+    gtApiResult(200, forgejoPull({ head: { sha: movedHead, ref: 'topic' } })),
     'differs',
   );
 });
 
 test('a Forgejo merge whose read-back states no usable head omits the head SHA', async () => {
   for (const head of [undefined, {}, { sha: '' }, { sha: '   ' }, { sha: 42 }]) {
-    await assertUnconfirmedForgejoMerge(teaApiResult(200, forgejoPull({ head })), 'unavailable');
+    await assertUnconfirmedForgejoMerge(gtApiResult(200, forgejoPull({ head })), 'unavailable');
   }
 });
 
 test('a Forgejo merge whose read-back fails still reports the merge, without a head SHA', async () => {
   // Each of these raises a different error from a different helper, and all of them are discarded:
-  // a non-zero exit from `runChecked`, a non-2xx status from `teaApiSuccess`, a response with no
-  // status line from `readTeaApiResponse`, and a killed child from the read-back's own bound.
+  // a non-zero exit from `runChecked`, a non-2xx status from `gtApiSuccess`, a response with no
+  // status line from `readGtApiResponse`, and a killed child from the read-back's own bound.
   for (const failure of [
     { status: 1, stdout: '', stderr: 'connection reset' },
-    teaApiResult(500, { message: 'internal server error' }),
-    teaApiResult(404, { message: 'not found' }),
+    gtApiResult(500, { message: 'internal server error' }),
+    gtApiResult(404, { message: 'not found' }),
     { status: 0, stdout: 'not json', stderr: '' },
     { status: null, stdout: '', stderr: '', timedOut: true },
   ]) {
@@ -12293,31 +12322,24 @@ test('pull-request comments normalize their author exactly as review threads do'
     authorType: 'bot',
   });
 
-  // The same arm on the surface that never states a class. Forgejo's comment records spell the
-  // author `poster` and carry no `type`, `__typename`, or `is_bot` field whatsoever, so the suffix
-  // is not merely the fallback there — it is the whole evidence. Both provider surfaces reach the
-  // guard through this one normalizer, so both are asserted here.
+  // The same arm on the surface that never states a class. Gitea's comment records state the author
+  // as `user` and carry no `type`, `__typename`, or `is_bot` field whatsoever, so the suffix is not
+  // merely the fallback there — it is the whole evidence. Both provider surfaces reach the guard
+  // through this one normalizer, so both are asserted here.
   const forgejoRunner = fakeRunner([
-    {
-      status: 0,
-      stdout: JSON.stringify({
-        index: 2,
-        comments: [
-          {
-            id: 21,
-            body: 'Bump the lockfile',
-            poster: { login: 'dependabot[bot]' },
-            created_at: '2026-07-29T08:15:00+02:00',
-          },
-          {
-            id: 22,
-            body: 'Do not merge — the migration is missing',
-            poster: { login: 'operator' },
-          },
-        ],
-      }),
-      stderr: '',
-    },
+    gtApiResult(200, [
+      {
+        id: 21,
+        body: 'Bump the lockfile',
+        user: { login: 'dependabot[bot]' },
+        created_at: '2026-07-29T08:15:00+02:00',
+      },
+      {
+        id: 22,
+        body: 'Do not merge — the migration is missing',
+        user: { login: 'operator' },
+      },
+    ]),
   ]);
 
   const forgejo = await executeOperation(
@@ -12842,7 +12864,7 @@ test('issue-state-wait rejects a GitHub pull request before sleeping or reconcil
 test('issue-state-wait rejects a Forgejo pull request before sleeping or reconciling', async () => {
   let sleeps = 0;
   const runner = fakeRunner([
-    teaApiResult(200, forgejoRawIssue('open', { pull_request: { merged: false } })),
+    gtApiResult(200, forgejoRawIssue('open', { pull_request: { merged: false } })),
   ]);
   const envelope = await executeOperation(
     'issue-state-wait',
@@ -12863,7 +12885,7 @@ test('issue-state-wait rejects a Forgejo pull request before sleeping or reconci
 });
 
 test('issue-state-wait reads a Forgejo issue whose pull_request is null as an issue', async () => {
-  const runner = fakeRunner([teaApiResult(200, forgejoRawIssue('closed'))]);
+  const runner = fakeRunner([gtApiResult(200, forgejoRawIssue('closed'))]);
   const envelope = await executeOperation(
     'issue-state-wait',
     { repository: forgejoRepository, number: 17 },
@@ -12954,7 +12976,7 @@ function forgejoRawIssue(state, overrides = {}) {
 }
 
 function forgejoIssueResult(state) {
-  return teaApiResult(200, forgejoRawIssue(state));
+  return gtApiResult(200, forgejoRawIssue(state));
 }
 
 test('issue-state-wait builds provider-specific single-issue read plans', () => {
@@ -12965,12 +12987,12 @@ test('issue-state-wait builds provider-specific single-issue read plans', () => 
   assert.equal(github.timeoutMs, ISSUE_STATE_READ_TIMEOUT_MS);
 
   const forgejo = buildCommandPlan('issue-state-wait', { number: 17 }, forgejoRepository);
-  assert.equal(forgejo.executable, 'tea');
+  assert.equal(forgejo.executable, 'gt');
   assert.equal(forgejo.args[0], 'api');
   assert.match(forgejo.args[1], /(^|\/)issues\/17$/);
   assert.ok(forgejo.args.includes('--include'));
-  assert.equal(forgejo.args.at(forgejo.args.indexOf('--login') + 1), 'work');
-  assert.equal(forgejo.args.at(forgejo.args.indexOf('--repo') + 1), 'team/flow');
+  assert.equal(forgejo.args.at(forgejo.args.indexOf('--host') + 1), FORGEJO_INSTANCE);
+  assert.equal(forgejo.args.includes('--repo'), false);
   assert.equal(forgejo.args.includes('--fields'), false);
   assert.equal(forgejo.timeoutMs, ISSUE_STATE_READ_TIMEOUT_MS);
 
@@ -13086,7 +13108,7 @@ test('issue-state-wait rejects timing overrides and malformed or unknown provide
 test('issue-state-wait gates on the issueStateWait capability', async () => {
   const unsupported = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+    fakeRunner(gtProbeResults({ api: GT_WITHOUT_INCLUDE })),
   );
   assert.equal(unsupported.capabilities.issueStateWait, false);
 
@@ -13101,7 +13123,7 @@ test('issue-state-wait gates on the issueStateWait capability', async () => {
   assert.equal(envelope.error.details.capability, 'issueStateWait');
   assert.equal(runner.calls.length, 0);
 
-  const supported = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const supported = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   assert.equal(supported.capabilities.issueStateWait, true);
 
   const github = await probeProvider(
@@ -13144,22 +13166,19 @@ test('issue-close plans a PATCH of the issue resource on both providers', () => 
     { repository: forgejoRepository, number: 7 },
     forgejoRepository,
   );
-  assert.equal(forgejo.executable, 'tea');
-  // The `tea api` transport a probe that already runs attests — carrying `--include`, as
-  // `pr-merge` does and `issue-comment-update` does not. `tea api` exits 0 on every 4xx and 5xx,
-  // so the status line is the only thing that tells a refused close from a performed one.
+  assert.equal(forgejo.executable, 'gt');
+  // The `gt api` transport a probe that already runs attests — carrying `--include`, as every raw
+  // write does, because the status line is what classifies a refused close.
   assert.deepEqual(forgejo.args, [
     'api',
     'repos/team/flow/issues/7',
     '--method',
     'PATCH',
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
-    '--data',
-    '@-',
+    '--host',
+    FORGEJO_INSTANCE,
+    '--input',
+    '-',
   ]);
   // Forgejo states no state reason on an issue, so GitHub's `completed` has nothing here to map
   // onto. The body carries the state alone rather than a field the forge would ignore.
@@ -13225,8 +13244,8 @@ test('issue-close previews without apply and performs exactly one call with it, 
     ],
     [
       forgejoRepository,
-      'tea',
-      teaApiResult(200, {
+      'gt',
+      gtApiResult(200, {
         index: 7,
         title: 'Ship the offer',
         state: 'closed',
@@ -13317,7 +13336,7 @@ test('issue-close-not-planned previews the request and applies it with the provi
         stderr: '',
       },
     ],
-    [forgejoRepository, { state: 'closed' }, teaApiResult(200, { index: 7, state: 'closed' })],
+    [forgejoRepository, { state: 'closed' }, gtApiResult(200, { index: 7, state: 'closed' })],
   ]) {
     const input = { repository, number: 7 };
     const ordinaryPlan = buildCommandPlan('issue-close', input, repository);
@@ -13399,7 +13418,7 @@ test('a normalized issue reports a stated state reason and omits an unstated one
     ],
     [
       forgejoRepository,
-      teaApiResult(200, {
+      gtApiResult(200, {
         index: 7,
         title: 'Legacy close',
         state: 'closed',
@@ -13422,17 +13441,13 @@ test('a normalized issue reports a stated state reason and omits an unstated one
 });
 
 test('a Forgejo close the forge refuses is an error, not a reported transition', async () => {
-  // The pin that keeps the `--include` in the Forgejo plan from being dropped again. `tea api`
-  // never inspects `resp.StatusCode`: it copies the response body to stdout and exits 0 on every
-  // 4xx and 5xx alike, so a refusal and a success are indistinguishable on stdout. Without the
-  // status line the refusal reaches `normalizeIssue`, which rejects this particular body for its
-  // missing number — but a non-2xx whose body does parse as an issue, such as Gitea's 412
-  // `ErrDependenciesLeft`, then reads `ok: true` with the forge's error object sitting in
-  // `data.result`, and the merge gate would tell the operator it closed an issue that is still
-  // open. The refusals are ordinary: a token without `write:issue`, a locked or archived issue, a
-  // rate limit, and Gitea's 412 for an issue with open blocking dependencies.
+  // The pin that keeps the `--include` in the Forgejo plan from being dropped again. Without the
+  // stated status a refused close is an unclassified CLI failure, which reports a write that may have
+  // been applied, and the merge gate would re-read and report a state the forge never changed. The
+  // refusals are ordinary: a token without `write:issue`, a locked or archived issue, a rate limit,
+  // and Gitea's 412 for an issue with open blocking dependencies.
   const runner = fakeRunner([
-    teaApiResult(403, {
+    gtApiResult(403, {
       message: 'token does not have at least one of required scope(s): [write:issue]',
       url: 'https://code.example.test/api/swagger',
     }),
@@ -13451,11 +13466,10 @@ test('a Forgejo close the forge refuses is an error, not a reported transition',
 });
 
 test('a Forgejo 5xx on a possibly-applied mutation is possibly applied, not retryable', async () => {
-  // The gap between the two failure paths of the `tea api` transport, and it is a gap between two
-  // fixes rather than an oversight in either. `runChecked` marks `issue-close`, `pr-merge` and
-  // `issue-sub-issue-create` as possibly applied when the CLI itself fails — but `tea api` exits 0
-  // on every HTTP status, so a 5xx never reaches that path. It lands in `teaApiSuccess`, which
-  // reported every 5xx alike as an ordinary retryable refusal. A close the forge answered with 500
+  // `runChecked` marks `issue-close`, `pr-merge` and `issue-sub-issue-create` as possibly applied
+  // when the CLI itself fails, but a `gt api` failure that states an HTTP status is an answer of the
+  // forge and lands in `gtApiSuccess`, which must not report a 5xx there as an ordinary retryable
+  // refusal. A close the forge answered with 500
   // may well have applied the PATCH before it failed to answer, and a gate told "retryable,
   // nothing happened" repeats the write and skips the state re-read the operation documents: the
   // in-progress label stays on a closed issue and its container entry stays open.
@@ -13464,7 +13478,7 @@ test('a Forgejo 5xx on a possibly-applied mutation is possibly applied, not retr
       'issue-close',
       { repository: forgejoRepository, number: 7 },
       {
-        runner: fakeRunner([teaApiResult(status, { message: 'internal server error' })]),
+        runner: fakeRunner([gtApiResult(status, { message: 'internal server error' })]),
         skipProbe: true,
         apply: true,
       },
@@ -13489,7 +13503,7 @@ test('a Forgejo 5xx on a possibly-applied mutation is possibly applied, not retr
   const read = await executeOperation(
     'viewer-read',
     { repository: forgejoRepository },
-    { runner: fakeRunner([teaApiResult(503, { message: 'unavailable' })]), skipProbe: true },
+    { runner: fakeRunner([gtApiResult(503, { message: 'unavailable' })]), skipProbe: true },
   );
   assert.equal(read.ok, false);
   assert.equal(read.error.details.status, 503);
@@ -13502,7 +13516,7 @@ test('a Forgejo 5xx on a possibly-applied mutation is possibly applied, not retr
     'issue-close',
     { repository: forgejoRepository, number: 7 },
     {
-      runner: fakeRunner([teaApiResult(412, { message: 'blocked by open dependencies' })]),
+      runner: fakeRunner([gtApiResult(412, { message: 'blocked by open dependencies' })]),
       skipProbe: true,
       apply: true,
     },
@@ -13511,13 +13525,9 @@ test('a Forgejo 5xx on a possibly-applied mutation is possibly applied, not retr
   assert.equal(Object.hasOwn(dependencies.error.details, 'mutationMayHaveSucceeded'), false);
 });
 
-// `teaApiResult` serialises its body as JSON, which is the one thing this case does not have.
-function teaApiRawResult(status, body, contentType = 'text/html') {
-  return {
-    status: 0,
-    stdout: body,
-    stderr: `HTTP/1.1 ${status} Refused\r\ncontent-type: ${contentType}\r\n\r\n`,
-  };
+// `gtApiResult` serialises its body as JSON, which is the one thing this case does not have.
+function gtApiRawResult(status, body, contentType = 'text/html') {
+  return gtApiAnswer(status, body, { 'content-type': contentType });
 }
 
 const PROXY_ERROR_PAGE =
@@ -13527,8 +13537,8 @@ test('a Forgejo 5xx whose body is not JSON is still possibly applied', async () 
   // The status line is present and correct here — the transport probe asserts `--include` support,
   // so that half is never in doubt. It is the **body** that cannot be parsed: a forge behind a
   // reverse proxy answers a 502 with the proxy's HTML error page, and the proxy never learned to
-  // speak the forge's JSON. `readTeaApiResponse` used to parse that body eagerly, inside the object
-  // it returned, so the strict parse raised `INVALID_PAYLOAD` before `teaApiSuccess` had read the
+  // speak the forge's JSON. `readGtApiResponse` used to parse that body eagerly, inside the object
+  // it returned, so the strict parse raised `INVALID_PAYLOAD` before `gtApiSuccess` had read the
   // status at all — and an `issue-close` the forge may have applied came back as a payload
   // complaint carrying no `mutationMayHaveSucceeded`. The gate then reads "nothing happened",
   // skips the state re-read the operation documents, and leaves the in-progress label on a closed
@@ -13538,7 +13548,7 @@ test('a Forgejo 5xx whose body is not JSON is still possibly applied', async () 
     'issue-close',
     { repository: forgejoRepository, number: 7 },
     {
-      runner: fakeRunner([teaApiRawResult(502, PROXY_ERROR_PAGE)]),
+      runner: fakeRunner([gtApiRawResult(502, PROXY_ERROR_PAGE)]),
       skipProbe: true,
       apply: true,
     },
@@ -13562,7 +13572,7 @@ test('a Forgejo 5xx whose body is not JSON is still possibly applied', async () 
       payload: { method: 'squash', expectedHeadSha: verifiedHead },
     },
     {
-      runner: fakeRunner([...forgejoStatusResults(), teaApiRawResult(503, PROXY_ERROR_PAGE)]),
+      runner: fakeRunner([...forgejoStatusResults(), gtApiRawResult(503, PROXY_ERROR_PAGE)]),
       skipProbe: true,
       apply: true,
     },
@@ -13580,7 +13590,7 @@ test('a Forgejo 5xx whose body is not JSON is still possibly applied', async () 
     'issue-close',
     { repository: forgejoRepository, number: 7 },
     {
-      runner: fakeRunner([teaApiRawResult(403, '<html><body>Forbidden</body></html>')]),
+      runner: fakeRunner([gtApiRawResult(403, '<html><body>Forbidden</body></html>')]),
       skipProbe: true,
       apply: true,
     },
@@ -13594,7 +13604,7 @@ test('a Forgejo 5xx whose body is not JSON is still possibly applied', async () 
   const read = await executeOperation(
     'viewer-read',
     { repository: forgejoRepository },
-    { runner: fakeRunner([teaApiRawResult(502, PROXY_ERROR_PAGE)]), skipProbe: true },
+    { runner: fakeRunner([gtApiRawResult(502, PROXY_ERROR_PAGE)]), skipProbe: true },
   );
   assert.equal(read.error.code, 'COMMAND_FAILED');
   assert.equal(read.error.details.status, 502);
@@ -13607,7 +13617,7 @@ test('a Forgejo 5xx whose body is not JSON is still possibly applied', async () 
     'issue-close',
     { repository: forgejoRepository, number: 7 },
     {
-      runner: fakeRunner([teaApiRawResult(200, 'not json at all', 'application/json')]),
+      runner: fakeRunner([gtApiRawResult(200, 'not json at all', 'application/json')]),
       skipProbe: true,
       apply: true,
     },
@@ -13617,7 +13627,7 @@ test('a Forgejo 5xx whose body is not JSON is still possibly applied', async () 
 });
 
 test('a close that fails in transport is reported as possibly applied and never as retryable', async () => {
-  // The refusal above is the case the forge answered: `tea api` printed a status line, so nobody
+  // The refusal above is the case the forge answered: `gt api` printed a status line, so nobody
   // has to wonder whether the PATCH landed. This is the other case — the CLI itself failed, so the
   // request may have been applied and its response lost. The flag is the only thing that says so,
   // and the merge gate's documented recovery reads it: never re-run the close, re-read the issue
@@ -13629,7 +13639,7 @@ test('a close that fails in transport is reported as possibly applied and never 
     ['issue-close', githubRepository, connectionReset],
     ['issue-close', forgejoRepository, connectionReset],
     ['issue-close-not-planned', githubRepository, connectionReset],
-    ['issue-close-not-planned', forgejoRepository, teaApiResult(503, { message: 'unavailable' })],
+    ['issue-close-not-planned', forgejoRepository, gtApiResult(503, { message: 'unavailable' })],
   ]) {
     const envelope = await executeOperation(
       operation,
@@ -13671,7 +13681,7 @@ test('a probe reporting issueClose false refuses the close and performs zero run
   // `capabilities[key] === false`.
   const unsupported = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+    fakeRunner(gtProbeResults({ api: GT_WITHOUT_INCLUDE })),
   );
   assert.equal(unsupported.capabilities.issueClose, false);
 
@@ -13688,10 +13698,10 @@ test('a probe reporting issueClose false refuses the close and performs zero run
     assert.equal(runner.calls.length, 0);
   }
 
-  // The same probe with the `tea api` transport available closes the gate the other way, so the
+  // The same probe with the `gt api` transport available closes the gate the other way, so the
   // refusal is that one capability's doing and not a blanket Forgejo exclusion. No probe of its
   // own was added: `issue-close` rides the transport the gate's reads already attest.
-  const supported = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const supported = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   assert.equal(supported.capabilities.issueClose, true);
 
   // On GitHub the capability is a hardcoded literal, because a `gh api` PATCH is available on
@@ -14020,7 +14030,7 @@ function forgejoPlanPull(overrides = {}) {
   };
 }
 
-const TEA_OK = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n';
+const GT_OK = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n';
 
 test('GitHub pr-read reports the head repository, a stated null, and a silent payload apart', async () => {
   const read = async (pull) =>
@@ -14070,16 +14080,16 @@ test('GitHub pr-read reports the head repository, a stated null, and a silent pa
 test('Forgejo pr-read reads the raw API object, which states the head repository', async () => {
   const plan = buildCommandPlan('pr-read', { number: 7 }, forgejoRepository);
   assert.deepEqual(plan, {
-    executable: 'tea',
-    args: ['api', 'repos/team/flow/pulls/7', '--include', '--login', 'work', '--repo', 'team/flow'],
+    executable: 'gt',
+    args: ['api', 'repos/team/flow/pulls/7', '--include', '--host', FORGEJO_INSTANCE],
   });
 
-  const read = async (pull, stderr = TEA_OK) =>
+  const read = async (pull, stderr = GT_OK, status = 0) =>
     executeOperation(
       'pr-read',
       { repository: forgejoRepository, number: 7 },
       {
-        runner: fakeRunner([{ status: 0, stdout: JSON.stringify(pull), stderr }]),
+        runner: fakeRunner([{ status, stdout: JSON.stringify(pull), stderr }]),
         skipProbe: true,
       },
     );
@@ -14138,8 +14148,8 @@ test('Forgejo pr-read reads the raw API object, which states the head repository
   const duplicated = await read(forgejoPlanPull({ body: `${planMarker()}\n${planMarker()}` }));
   assert.equal(duplicated.data.result.planPrMarkerError, 'duplicate');
 
-  // `tea api` exits 0 on a 404, so the status line decides — a refusal is never a pull request.
-  const missing = await read({ message: 'not found' }, 'HTTP/1.1 404 Not Found\r\n');
+  // The status line decides — a refusal is never a pull request.
+  const missing = await read({ message: 'not found' }, 'HTTP/1.1 404 Not Found\r\n', 1);
   assert.equal(missing.ok, false);
   assert.equal(missing.error.code, 'COMMAND_FAILED');
   assert.equal(missing.error.details.status, 404);
@@ -14163,7 +14173,7 @@ const RECEIPT_READ_PROVIDERS = [
     slug: 'team/flow',
     otherHostUrl: 'https://github.com/team/flow/issues/17',
     pull: forgejoPlanPull,
-    stderr: TEA_OK,
+    stderr: GT_OK,
     emptyBody: '',
   },
 ];
@@ -14377,7 +14387,7 @@ test('the Forgejo pr-update-body guard reads the raw pull request through its st
     payload: { body: `New body\n\n${planMarker()}` },
   };
   const runner = fakeRunner([
-    { status: 0, stdout: JSON.stringify(forgejoPlanPull({ body: current })), stderr: TEA_OK },
+    { status: 0, stdout: JSON.stringify(forgejoPlanPull({ body: current })), stderr: GT_OK },
     { status: 0, stdout: '', stderr: '' },
   ]);
   const applied = await executeOperation('pr-update-body', input, {
@@ -14391,16 +14401,10 @@ test('the Forgejo pr-update-body guard reads the raw pull request through its st
     'repos/team/flow/pulls/7',
     '--include',
   ]);
-  assert.deepEqual(runner.calls[1].args.slice(0, 3), ['pulls', 'edit', '7']);
+  assert.deepEqual(runner.calls[1].args.slice(0, 3), ['pr', 'edit', '7']);
 
   const refused = await executeOperation('pr-update-body', input, {
-    runner: fakeRunner([
-      {
-        status: 0,
-        stdout: '{"message":"token is required"}',
-        stderr: 'HTTP/1.1 401 Unauthorized\r\n',
-      },
-    ]),
+    runner: fakeRunner([gtApiResult(401, { message: 'token is required' })]),
     skipProbe: true,
     apply: true,
   });
@@ -14448,9 +14452,9 @@ test('pr-list reports the head repository on both providers', async () => {
               head: { label: 'topic', ref: 'refs/pull/8/head', repo: null },
             }),
           ]),
-          stderr: TEA_OK,
+          stderr: GT_OK,
         },
-        { status: 0, stdout: '[]', stderr: TEA_OK },
+        { status: 0, stdout: '[]', stderr: GT_OK },
       ]),
       skipProbe: true,
     },
@@ -14479,8 +14483,8 @@ test('Forgejo pr-list narrows an owner-qualified head to that owner', async () =
       { repository: forgejoRepository, state: 'all', head },
       {
         runner: fakeRunner([
-          { status: 0, stdout: JSON.stringify([forgejoPlanPull(), forked]), stderr: TEA_OK },
-          { status: 0, stdout: '[]', stderr: TEA_OK },
+          { status: 0, stdout: JSON.stringify([forgejoPlanPull(), forked]), stderr: GT_OK },
+          { status: 0, stdout: '[]', stderr: GT_OK },
         ]),
         skipProbe: true,
       },
@@ -14507,8 +14511,8 @@ test('a Forgejo pull request without a draft field is never inferred a draft fro
     { repository: forgejoRepository },
     {
       runner: fakeRunner([
-        { status: 0, stdout: JSON.stringify([withoutDraft]), stderr: TEA_OK },
-        { status: 0, stdout: '[]', stderr: TEA_OK },
+        { status: 0, stdout: JSON.stringify([withoutDraft]), stderr: GT_OK },
+        { status: 0, stdout: '[]', stderr: GT_OK },
       ]),
       skipProbe: true,
     },
@@ -14540,9 +14544,9 @@ test('the planPath filter keeps only exact marker matches and never returns a bo
           {
             status: 0,
             stdout: JSON.stringify(items),
-            stderr: repository === forgejoRepository ? TEA_OK : '',
+            stderr: repository === forgejoRepository ? GT_OK : '',
           },
-          { status: 0, stdout: '[]', stderr: TEA_OK },
+          { status: 0, stdout: '[]', stderr: GT_OK },
         ]),
         skipProbe: true,
       },
@@ -14640,9 +14644,9 @@ test('a planPath pr-list states each item draft flag on both providers', async (
             forgejoPlanPull({ number: 2, title: 'docs: plan publication', draft: false }),
             forgejoUnstated,
           ]),
-          stderr: TEA_OK,
+          stderr: GT_OK,
         },
-        { status: 0, stdout: '[]', stderr: TEA_OK },
+        { status: 0, stdout: '[]', stderr: GT_OK },
       ]),
       skipProbe: true,
     },
@@ -14717,9 +14721,9 @@ test('planMarker lists every validly marked pull request without a body', async 
             forgejoPlanPull({ number: 2, body: planBody(planMarker(other)) }),
             forgejoPlanPull({ number: 3, body: `Mentions ${PLAN_PATH} in prose only.` }),
           ]),
-          stderr: TEA_OK,
+          stderr: GT_OK,
         },
-        { status: 0, stdout: '[]', stderr: TEA_OK },
+        { status: 0, stdout: '[]', stderr: GT_OK },
       ]),
       skipProbe: true,
     },
@@ -14742,14 +14746,14 @@ test('planMarker lists every validly marked pull request without a body', async 
       stdout: JSON.stringify([
         forgejoPlanPull({ number: 3, body: `Mentions ${PLAN_PATH} in prose only.` }),
       ]),
-      stderr: TEA_OK,
+      stderr: GT_OK,
     },
     {
       status: 0,
       stdout: JSON.stringify([forgejoPlanPull({ number: 7, body: planBody(planMarker(other)) })]),
-      stderr: TEA_OK,
+      stderr: GT_OK,
     },
-    { status: 0, stdout: '[]', stderr: TEA_OK },
+    { status: 0, stdout: '[]', stderr: GT_OK },
   ]);
   const paged = await executeOperation(
     'pr-list',
@@ -14802,7 +14806,7 @@ test('omitBody returns pull requests without their body on both providers', asyn
     [
       forgejoRepository,
       forgejoPlanPull,
-      (value) => ({ stdout: JSON.stringify(value), stderr: TEA_OK }),
+      (value) => ({ stdout: JSON.stringify(value), stderr: GT_OK }),
     ],
   ]) {
     const call = (operation, input, value) =>
@@ -14911,24 +14915,18 @@ test('the probes report the title-update and mark-ready capabilities', async () 
   assert.equal(github.capabilities.pullRequestMarkReady, true);
   assert.equal(github.capabilities.pullRequestDraftCreate, true);
 
-  const forgejo = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const forgejo = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   assert.equal(forgejo.capabilities.pullRequestTitleUpdate, true);
   assert.equal(forgejo.capabilities.pullRequestMarkReady, true);
   assert.equal(forgejo.capabilities.pullRequestDraftCreate, true);
 
-  // Calls 21 and 22 are the two new probes, and they ask exactly these questions.
-  const runner = fakeRunner(teaProbeResults());
-  await probeProvider(forgejoRepository, runner);
-  assert.deepEqual(runner.calls.at(-2).args, ['pulls', 'edit', '--help']);
-  assert.deepEqual(runner.calls.at(-1).args, ['pulls', 'create', '--help']);
-
-  // A tea whose `--draft` does not state the WIP-prefix semantics cannot be finished by a title
+  // A gt whose `pr ready` does not state the WIP-prefix semantics cannot be finished by a title
   // edit, so mark-ready is unsupported there even though drafts can still be created.
   const silentDraft = await probeProvider(
     forgejoRepository,
     fakeRunner(
-      teaProbeResults({
-        pullCreateDraftWip: { status: 0, stdout: '--draft  Create as a draft', stderr: '' },
+      gtProbeResults({
+        pullReady: { status: 0, stdout: 'Mark a pull request as ready for review', stderr: '' },
       }),
     ),
   );
@@ -14938,9 +14936,7 @@ test('the probes report the title-update and mark-ready capabilities', async () 
 
   const noTitle = await probeProvider(
     forgejoRepository,
-    fakeRunner(
-      teaProbeResults({ pullEditTitle: { status: 1, stdout: '', stderr: 'unknown flag' } }),
-    ),
+    fakeRunner(gtProbeResults({ pullEdit: { status: 0, stdout: '--body', stderr: '' } })),
   );
   assert.equal(noTitle.capabilities.pullRequestTitleUpdate, false);
   assert.equal(noTitle.capabilities.pullRequestMarkReady, false);
@@ -15027,13 +15023,13 @@ test('Forgejo pr-update-title plans a porcelain title edit', async () => {
   const dryRun = await executeOperation('pr-update-title', input, { skipProbe: true });
   assert.equal(dryRun.dryRun, true);
   assert.deepEqual(dryRun.data.command, {
-    executable: 'tea',
+    executable: 'gt',
     args: [
-      'pulls',
+      'pr',
       'edit',
       '7',
-      '--login',
-      'work',
+      '--host',
+      FORGEJO_INSTANCE,
       '--repo',
       'team/flow',
       '--title',
@@ -15056,9 +15052,7 @@ test('Forgejo pr-update-title plans a porcelain title edit', async () => {
 
   const probe = await probeProvider(
     forgejoRepository,
-    fakeRunner(
-      teaProbeResults({ pullEditTitle: { status: 1, stdout: '', stderr: 'unknown flag' } }),
-    ),
+    fakeRunner(gtProbeResults({ pullEdit: { status: 0, stdout: '--body', stderr: '' } })),
   );
   const unsupported = await executeOperation(
     'pr-update-title',
@@ -15148,13 +15142,13 @@ test('Forgejo pr-mark-ready is one title edit carrying the final title', async (
   assert.equal(dryRun.ok, true);
   assert.equal(dryRun.dryRun, true);
   assert.deepEqual(dryRun.data.command, {
-    executable: 'tea',
+    executable: 'gt',
     args: [
-      'pulls',
+      'pr',
       'edit',
       '7',
-      '--login',
-      'work',
+      '--host',
+      FORGEJO_INSTANCE,
       '--repo',
       'team/flow',
       '--title',
@@ -15162,8 +15156,8 @@ test('Forgejo pr-mark-ready is one title edit carrying the final title', async (
     ],
     expectsJson: false,
   });
-  // Not tea's `--ready`, which would keep the draft-time title.
-  assert.equal(dryRun.data.command.args.includes('--ready'), false);
+  // Not `gt pr ready`, which would keep the draft-time title.
+  assert.equal(dryRun.data.command.args.includes('ready'), false);
 
   // The edit is followed by exactly one raw `pr-read`, and `ready` is what that read states.
   const runner = fakeRunner([
@@ -15173,7 +15167,7 @@ test('Forgejo pr-mark-ready is one title edit carrying the final title', async (
       stdout: JSON.stringify(
         forgejoPlanPull({ title: 'feat: publish the plan before implementation', draft: false }),
       ),
-      stderr: TEA_OK,
+      stderr: GT_OK,
     },
   ]);
   const applied = await executeOperation('pr-mark-ready', input, {
@@ -15225,12 +15219,12 @@ test('Forgejo pr-mark-ready is one title edit carrying the final title', async (
   );
   assert.equal(hidden.error.code, 'INVALID_PAYLOAD');
 
-  // A tea that does not state the WIP-prefix draft semantics reports the capability unsupported.
+  // A gt that does not state the WIP-prefix draft semantics reports the capability unsupported.
   const probe = await probeProvider(
     forgejoRepository,
     fakeRunner(
-      teaProbeResults({
-        pullCreateDraftWip: { status: 0, stdout: '--draft  Create as a draft', stderr: '' },
+      gtProbeResults({
+        pullReady: { status: 0, stdout: 'Mark a pull request as ready for review', stderr: '' },
       }),
     ),
   );
@@ -15254,7 +15248,7 @@ test('sameRepository decides by repository id, then by case-insensitive slug', a
           {
             status: 0,
             stdout: JSON.stringify(pull),
-            stderr: repository === forgejoRepository ? TEA_OK : '',
+            stderr: repository === forgejoRepository ? GT_OK : '',
           },
         ]),
         skipProbe: true,
@@ -15400,10 +15394,10 @@ test('a planPath discovery error reports output lengths, never the listing text'
   assert.equal(noStatus.error.details.stderrLength, leaked.length);
 });
 
-test('the Forgejo pull-request reads and the body update require the tea api transport', async () => {
+test('the Forgejo pull-request reads and the body update require the gt api transport', async () => {
   const withoutInclude = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+    fakeRunner(gtProbeResults({ api: GT_WITHOUT_INCLUDE })),
   );
   for (const capability of [
     'pullRequestRead',
@@ -15416,20 +15410,13 @@ test('the Forgejo pull-request reads and the body update require the tea api tra
   // The porcelain writes that read nothing back keep their own flags.
   assert.equal(withoutInclude.capabilities.pullRequestTitleUpdate, true);
   assert.equal(withoutInclude.capabilities.pullRequestCreate, true);
-  assert.equal(withoutInclude.capabilities.pullRequests, true);
+  // The umbrella capability follows the reads every pull-request workflow starts with.
+  assert.equal(withoutInclude.capabilities.pullRequests, false);
 
-  const full = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const full = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   for (const capability of ['pullRequestRead', 'pullRequestList', 'pullRequestUpdate']) {
     assert.equal(full.capabilities[capability], true, capability);
   }
-
-  // The existing subcommand flags still take part in the conjunction.
-  const withoutPulls = await probeProvider(
-    forgejoRepository,
-    fakeRunner(teaProbeResults({ pulls: { status: 1, stdout: '', stderr: 'unknown flag' } })),
-  );
-  assert.equal(withoutPulls.capabilities.pullRequestRead, false);
-  assert.equal(withoutPulls.capabilities.pullRequestList, false);
 
   const refused = await executeOperation(
     'pr-read',
@@ -15450,7 +15437,7 @@ test('Forgejo pr-read states a merged pull request as merged, as the renderer di
           {
             status: 0,
             stdout: JSON.stringify(pull),
-            stderr: repository === forgejoRepository ? TEA_OK : '',
+            stderr: repository === forgejoRepository ? GT_OK : '',
           },
         ]),
         skipProbe: true,
@@ -15491,7 +15478,7 @@ test('Forgejo pr-mark-ready fails, naming the step, when the read-back is not re
   const stillDraft = await markReady({
     status: 0,
     stdout: JSON.stringify(forgejoPlanPull({ title: 'DRAFT feat: x', draft: true })),
-    stderr: TEA_OK,
+    stderr: GT_OK,
   });
   assert.equal(stillDraft.ok, false);
   assert.equal(stillDraft.error.code, 'COMMAND_FAILED');
@@ -15508,18 +15495,14 @@ test('Forgejo pr-mark-ready fails, naming the step, when the read-back is not re
   const silent = await markReady({
     status: 0,
     stdout: JSON.stringify(withoutDraft),
-    stderr: TEA_OK,
+    stderr: GT_OK,
   });
   assert.equal(silent.ok, false);
   assert.equal(silent.error.code, 'INVALID_PAYLOAD');
   assert.equal(silent.error.details.step, 'ready-read-back');
 
   // A refused read-back is a structured failure that says the edit was applied.
-  const refused = await markReady({
-    status: 0,
-    stdout: '{"message":"token is required"}',
-    stderr: 'HTTP/1.1 401 Unauthorized\r\n',
-  });
+  const refused = await markReady(gtApiResult(401, { message: 'token is required' }));
   assert.equal(refused.ok, false);
   assert.equal(refused.error.code, 'COMMAND_FAILED');
   assert.equal(refused.error.details.step, 'ready-read-back');
@@ -15591,7 +15574,7 @@ test('Forgejo pr-update-title keepDraft writes a WIP title and confirms the draf
   const kept = await apply({
     status: 0,
     stdout: JSON.stringify(forgejoPlanPull({ title: 'WIP: docs: plan x', draft: true })),
-    stderr: TEA_OK,
+    stderr: GT_OK,
   });
   assert.equal(kept.envelope.ok, true, JSON.stringify(kept.envelope));
   assert.equal(kept.envelope.data.result.draft, true);
@@ -15609,7 +15592,7 @@ test('Forgejo pr-update-title keepDraft writes a WIP title and confirms the draf
   const ready = await apply({
     status: 0,
     stdout: JSON.stringify(forgejoPlanPull({ title: 'WIP: docs: plan x', draft: false })),
-    stderr: TEA_OK,
+    stderr: GT_OK,
   });
   assert.equal(ready.envelope.ok, false);
   assert.equal(ready.envelope.error.code, 'COMMAND_FAILED');
@@ -15623,7 +15606,7 @@ test('Forgejo pr-update-title keepDraft writes a WIP title and confirms the draf
 
   // A read-back without a boolean `draft` is never inferred from the title.
   const { draft: _draft, ...withoutDraft } = forgejoPlanPull({ title: 'WIP: docs: plan x' });
-  const silent = await apply({ status: 0, stdout: JSON.stringify(withoutDraft), stderr: TEA_OK });
+  const silent = await apply({ status: 0, stdout: JSON.stringify(withoutDraft), stderr: GT_OK });
   assert.equal(silent.envelope.error.code, 'INVALID_PAYLOAD');
   assert.equal(silent.envelope.error.details.step, 'draft-read-back');
 
@@ -15653,7 +15636,7 @@ test('Forgejo pr-mark-ready reports its title redacted', async () => {
       {
         status: 0,
         stdout: JSON.stringify(forgejoPlanPull({ draft: false })),
-        stderr: TEA_OK,
+        stderr: GT_OK,
       },
     ]),
     skipProbe: true,
@@ -15734,7 +15717,7 @@ test('GitHub pr-create maps a refused draft to the draft-create capability', asy
 test('the Forgejo pr-update-body guard returns the normalized record as the unchanged item', async () => {
   const body = planBody();
   const runner = fakeRunner([
-    { status: 0, stdout: JSON.stringify(forgejoPlanPull({ body })), stderr: TEA_OK },
+    { status: 0, stdout: JSON.stringify(forgejoPlanPull({ body })), stderr: GT_OK },
   ]);
   const envelope = await executeOperation(
     'pr-update-body',
@@ -15856,8 +15839,7 @@ test('GitHub issue-read and issue-comments-read map HTTP 404 and 410 to TARGET_N
   }
 });
 
-// Invariant: Forgejo has no such definitive signal here, so a 404 on its issue reads stays a failed
-// command and its caller keeps the delivery stored for another try.
+// Invariant: the issue-state sync keeps a Forgejo delivery for another try after a failed read.
 test('Forgejo issue-read and issue-comments-read keep a 404 as a failed command', async () => {
   for (const operation of ['issue-read', 'issue-comments-read']) {
     const result = await executeOperation(
@@ -15873,7 +15855,7 @@ test('Forgejo issue-read and issue-comments-read keep a 404 as a failed command'
   }
 });
 
-// Invariant: Forgejo answers the same permission question over `tea api --include`, with the same
+// Invariant: Forgejo answers the same permission question over `gt api --include`, with the same
 // normalized result, a 404 as `TARGET_NOT_FOUND`, and a refusal that is never read as a permission.
 test('Forgejo collaborator-permission-read reads the raw API and normalizes like GitHub', async () => {
   const plan = buildCommandPlan(
@@ -15885,10 +15867,8 @@ test('Forgejo collaborator-permission-read reads the raw API and normalizes like
     'api',
     'repos/team/flow/collaborators/Dev.Ops/permission',
     '--include',
-    '--login',
-    'work',
-    '--repo',
-    'team/flow',
+    '--host',
+    FORGEJO_INSTANCE,
   ]);
   const runner = fakeRunner([
     {
@@ -15898,7 +15878,7 @@ test('Forgejo collaborator-permission-read reads the raw API and normalizes like
         role_name: 'write',
         user: { login: 'dev.ops' },
       }),
-      stderr: TEA_OK,
+      stderr: GT_OK,
     },
   ]);
   const result = await executeOperation(
@@ -15916,9 +15896,7 @@ test('Forgejo collaborator-permission-read reads the raw API and normalizes like
     'collaborator-permission-read',
     { repository: forgejoRepository, login: 'ghost' },
     {
-      runner: fakeRunner([
-        { status: 0, stdout: '{"message":"not found"}', stderr: 'HTTP/1.1 404 Not Found\r\n' },
-      ]),
+      runner: fakeRunner([gtApiResult(404, { message: 'not found' })]),
       skipProbe: true,
     },
   );
@@ -15927,9 +15905,7 @@ test('Forgejo collaborator-permission-read reads the raw API and normalizes like
     'collaborator-permission-read',
     { repository: forgejoRepository, login: 'other' },
     {
-      runner: fakeRunner([
-        { status: 0, stdout: '{"message":"forbidden"}', stderr: 'HTTP/1.1 403 Forbidden\r\n' },
-      ]),
+      runner: fakeRunner([gtApiResult(403, { message: 'forbidden' })]),
       skipProbe: true,
     },
   );
@@ -16939,7 +16915,7 @@ test('issue-acceptance-criteria: invalid input is rejected before any provider c
 // task-list-tick and pr-acceptance-verdicts: Merge Gate's tick offer. Invariants protected: a tick
 // changes only the listed unchecked criterion lines and no other byte, fails on a zero or ambiguous
 // match, and counts every unchecked task item left; only a marked, submitted, writer-authored
-// review of the merged head whose summary names that head yields verdicts, and on a tea-backed
+// review of the merged head whose summary names that head yields verdicts, and on a gt-backed
 // forge no review is read at all.
 // ---------------------------------------------------------------------------------------------
 
@@ -17131,7 +17107,7 @@ test('pr-acceptance-verdicts: a headSha mismatch fails closed, an unmerged pull 
     if (/reviews/.test(key)) throw new Error('no review read on Forgejo');
     return {
       status: 0,
-      // tea writes the status line to stderr and the body to stdout.
+      // gt writes the status line to stderr and the body to stdout.
       stderr: 'HTTP/1.1 200 OK\n',
       stdout: JSON.stringify({
         number: 5,
@@ -18702,9 +18678,9 @@ test('acceptance criteria extraction: ### subsections inside the plan criteria s
   );
 });
 
-test('a Forgejo issue-read states the poster tea renders as `user`, so issue trust can be read', async () => {
-  // tea's single-issue JSON (`cmd/issues.go`, `issueData`) carries `user: username(issue.Poster)`
-  // as a plain string; the acceptance lens reads `author.login` from it for the permission check.
+test('a Forgejo issue-read states the poster of the raw API, so issue trust can be read', async () => {
+  // The raw API states the poster as `user: { login }`; the acceptance lens reads `author.login`
+  // for the permission check.
   const envelope = await executeOperation(
     'issue-read',
     { repository: forgejoRepository, number: 17 },
@@ -18713,14 +18689,14 @@ test('a Forgejo issue-read states the poster tea renders as `user`, so issue tru
         {
           status: 0,
           stdout: JSON.stringify({
-            index: 17,
+            number: 17,
             title: 'Title',
             body: 'b',
             state: 'open',
             labels: [],
-            user: 'alice',
+            user: { login: 'alice' },
           }),
-          stderr: '',
+          stderr: GT_OK,
         },
       ]),
       skipProbe: true,
@@ -19312,7 +19288,7 @@ test('Forgejo repository visibility classifies the authenticated read and fails 
     [{ private: false, owner: 'team' }, 'unknown'],
     [{}, 'unknown'],
   ]) {
-    const runner = fakeRunner([teaApiResult(200, body)]);
+    const runner = fakeRunner([gtApiResult(200, body)]);
     const envelope = await executeOperation(
       'repository-visibility-read',
       {
@@ -19336,16 +19312,14 @@ test('Forgejo repository visibility classifies the authenticated read and fails 
       'api',
       'repos/team/flow',
       '--include',
-      '--login',
-      'work',
-      '--repo',
-      'team/flow',
+      '--host',
+      FORGEJO_INSTANCE,
     ]);
   }
   const envelope = await executeOperation(
     'repository-visibility-read',
     { repository: forgejoRepository, probe: { capabilities: { repositoryVisibilityRead: true } } },
-    { runner: fakeRunner([teaApiResult(403, { message: 'forbidden' })]), skipProbe: true },
+    { runner: fakeRunner([gtApiResult(403, { message: 'forbidden' })]), skipProbe: true },
   );
   assert.equal(envelope.error.code, 'COMMAND_FAILED');
 });
@@ -19370,7 +19344,7 @@ const FORGE_VERSION = { version: '15.0.3+gitea-1.22.0' };
 
 // `loginUrl: null` leaves the probe without a login URL.
 async function forgejoVisibility(results, { loginUrl = 'https://code.example.test', input } = {}) {
-  const runner = fakeRunner([teaApiResult(200, PUBLIC_CANDIDATE), ...results]);
+  const runner = fakeRunner([gtApiResult(200, PUBLIC_CANDIDATE), ...results]);
   const envelope = await executeOperation(
     'repository-visibility-read',
     {
@@ -19388,7 +19362,7 @@ async function forgejoVisibility(results, { loginUrl = 'https://code.example.tes
 }
 
 // Invariant: the anonymous proof carries no credential of any kind, refuses every scheme but
-// HTTPS, follows no redirect, is bounded, and addresses the tea login's base rather than the origin.
+// HTTPS, follows no redirect, is bounded, and addresses the gt login's base rather than the origin.
 test('Forgejo public visibility needs the credential-free anonymous proof to confirm it', async () => {
   const confirmed = await forgejoVisibility([
     curlResult(200, FORGE_VERSION),
@@ -19481,7 +19455,7 @@ test('Forgejo public visibility needs the credential-free anonymous proof to con
   const missing = await forgejoVisibility([{ status: null, error: { code: 'ENOENT' } }]);
   assert.deepEqual(missing.result, { visibility: 'unknown', anonymousProof: 'curl-missing' });
 
-  // The base comes only from the tea login URL, which must be plain HTTPS.
+  // The base comes only from the gt login URL, which must be plain HTTPS.
   for (const [loginUrl, anonymousProof] of [
     [null, 'login-url-missing'],
     ['http://code.example.test', 'login-url-not-https'],
@@ -19511,7 +19485,7 @@ test('the anonymous proof keeps the login URL port and subpath, whatever the ori
     input: {
       repository: undefined,
       remote: 'ssh://git@code.example.test:2222/team/flow.git',
-      teaLogins: [{ name: 'work', url: 'https://code.example.test/' }],
+      gtLogins: [{ name: 'work', url: 'https://code.example.test/' }],
     },
   });
   assert.equal(ssh.result.visibility, 'public');
@@ -19520,8 +19494,8 @@ test('the anonymous proof keeps the login URL port and subpath, whatever the ori
 
 test('the Forgejo probe hands the matched login URL to the visibility proof', async () => {
   const runner = fakeRunner([
-    ...teaProbeResults(),
-    teaApiResult(200, PUBLIC_CANDIDATE),
+    ...gtProbeResults(),
+    gtApiResult(200, PUBLIC_CANDIDATE),
     curlResult(200, FORGE_VERSION),
     curlResult(200, { full_name: 'team/flow' }),
   ]);
@@ -19601,9 +19575,7 @@ test('GitHub pr-update-title with keepDraft writes the title unchanged', async (
 
 test('Forgejo visibility capability follows the raw API transport rather than the provider name', async () => {
   for (const enabled of [true, false]) {
-    const results = teaProbeResults(
-      enabled ? {} : { apiInclude: { status: 0, stdout: '', stderr: '' } },
-    );
+    const results = gtProbeResults(enabled ? {} : { api: { status: 0, stdout: '', stderr: '' } });
     const probe = await probeProvider(forgejoRepository, fakeRunner(results));
     assert.equal(
       probe.capabilities.repositoryVisibilityRead,
@@ -19613,7 +19585,7 @@ test('Forgejo visibility capability follows the raw API transport rather than th
   }
 });
 
-test('public Forgejo label-list preserves pagination and rejects tea silent label failures', async () => {
+test('public Forgejo label-list preserves pagination and rejects a failed label read', async () => {
   const labels = Array.from({ length: 100 }, (_, i) => ({ name: `label-${i}` }));
   const runner = fakeRunner([
     { status: 0, stdout: JSON.stringify(labels), stderr: '' },
@@ -19628,12 +19600,14 @@ test('public Forgejo label-list preserves pagination and rejects tea silent labe
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.data.result.length, 101);
   assert.equal(runner.calls.length, 3);
-  assert.ok(runner.calls.every((call) => call.args.includes('--exclude-org')));
+  assert.ok(runner.calls.every((call) => call.args.slice(0, 2).join(' ') === 'label list'));
   const failed = await executeOperation(
     'label-list',
     { repository: forgejoRepository },
     {
-      runner: fakeRunner([{ status: 0, stdout: '[]', stderr: 'failed to list repository labels' }]),
+      runner: fakeRunner([
+        { status: 1, stdout: '', stderr: 'Error: Internal Server Error (HTTP 500)' },
+      ]),
       skipProbe: true,
     },
   );
@@ -19729,16 +19703,12 @@ function mpeRunner(world = {}) {
       if (body === null) return { status: 1, stdout: '', stderr: 'HTTP 404' };
       return ok(/\/pulls\/7(?:\s|$)/.test(key) ? `HTTP/2 200\r\n\r\n${body}` : body);
     }
-    if (call.executable === 'tea') {
+    if (call.executable === 'gt') {
       const body = forge(key);
       if (body === undefined || body === null) {
-        return {
-          status: 0,
-          stdout: '{"message":"not found"}',
-          stderr: 'HTTP/1.1 404 Not Found\r\n',
-        };
+        return gtApiResult(404, { message: 'not found' });
       }
-      return { status: 0, stdout: body, stderr: TEA_OK };
+      return { status: 0, stdout: body, stderr: GT_OK };
     }
     const args = call.args;
     if (args[0] === 'check-ref-format') return ok(`${args[2]}\n`);
@@ -19844,7 +19814,7 @@ test('pr-merged-plan-evidence: a plan renamed from its top-level path into the a
   assert.equal(result.issues[0].plans[0].path, MPE_ARCHIVE);
 });
 
-test('pr-merged-plan-evidence: Forgejo statuses map onto the neutral set and the tea transport is read', async () => {
+test('pr-merged-plan-evidence: Forgejo statuses map onto the neutral set and the gt transport is read', async () => {
   const plan = mpePlan();
   const { envelope, runner, result } = await mpeRun({
     provider: 'forgejo',
@@ -19867,7 +19837,7 @@ test('pr-merged-plan-evidence: Forgejo statuses map onto the neutral set and the
     runner
       .keys()
       .some((key) =>
-        /^tea api repos\/team\/flow\/pulls\/7\/files\?limit=100&page=1 --include/.test(key),
+        /^gt api repos\/team\/flow\/pulls\/7\/files\?limit=100&page=1 --include/.test(key),
       ),
   );
 });
@@ -20582,16 +20552,12 @@ function pirRunner(world = {}) {
       if (body === null) return { status: 1, stdout: '', stderr: 'HTTP 404' };
       return ok(/\/pulls\/9(?:\s|$)/.test(key) ? `HTTP/2 200\r\n\r\n${body}` : body);
     }
-    if (call.executable === 'tea') {
+    if (call.executable === 'gt') {
       const body = forge(key);
       if (body === undefined || body === null) {
-        return {
-          status: 0,
-          stdout: '{"message":"not found"}',
-          stderr: 'HTTP/1.1 404 Not Found\r\n',
-        };
+        return gtApiResult(404, { message: 'not found' });
       }
-      return { status: 0, stdout: body, stderr: TEA_OK };
+      return { status: 0, stdout: body, stderr: GT_OK };
     }
     const args = call.args;
     if (args[0] === 'check-ref-format') return ok(`${args[2]}\n`);
@@ -20709,7 +20675,7 @@ test('pr-issue-references: a non-default base on GitHub and every Forgejo pull r
     '#5 refs pr-body',
   ]);
   assert.ok(!forgejo.runner.keys().some((key) => key.includes('graphql')));
-  assert.ok(forgejo.runner.keys().some((key) => /^tea api repos\/team\/flow\/pulls\/9 /.test(key)));
+  assert.ok(forgejo.runner.keys().some((key) => /^gt api repos\/team\/flow\/pulls\/9 /.test(key)));
 });
 
 test('pr-issue-references: a closing keyword directly preceded by a same-line negation is dropped', async () => {
@@ -22440,9 +22406,9 @@ function forgejoWakeRunner(state) {
     if (plan.executable === 'git') return realGitRunner(plan);
     const path = String(plan.args[1] ?? '');
     // A paged list ends with an empty page.
-    if (/[?&]page=([2-9]|\d\d)/.test(path)) return teaApiResult(200, []);
+    if (/[?&]page=([2-9]|\d\d)/.test(path)) return gtApiResult(200, []);
     if (/\/status/.test(path)) {
-      return teaApiResult(200, {
+      return gtApiResult(200, {
         state: 'pending',
         sha: state.head,
         statuses: state.checks.map((check) => ({
@@ -22452,21 +22418,21 @@ function forgejoWakeRunner(state) {
         })),
       });
     }
-    if (/git\/commits|\/commits\//.test(path)) return teaApiResult(200, forgejoGitCommit());
-    if (/reviews\/\d+\/comments/.test(path)) return teaApiResult(200, state.reviewComments ?? []);
+    if (/git\/commits|\/commits\//.test(path)) return gtApiResult(200, forgejoGitCommit());
+    if (/reviews\/\d+\/comments/.test(path)) return gtApiResult(200, state.reviewComments ?? []);
     if (/reviews/.test(path)) {
-      if (state.fail === 'reviews') return teaApiResult(500, { message: 'unavailable' });
-      return teaApiResult(200, state.reviews);
+      if (state.fail === 'reviews') return gtApiResult(500, { message: 'unavailable' });
+      return gtApiResult(200, state.reviews);
     }
     if (/comments/.test(path)) {
-      return teaApiResult(
+      return gtApiResult(
         200,
         state.comments,
         state.truncate ? { 'X-Total-Count': String(state.comments.length + 5) } : {},
       );
     }
     if (/pulls\/12$/.test(path)) {
-      return teaApiResult(
+      return gtApiResult(
         200,
         forgejoPull({
           head: { sha: state.head, ref: 'topic' },
@@ -22475,7 +22441,7 @@ function forgejoWakeRunner(state) {
         }),
       );
     }
-    return teaApiResult(200, []);
+    return gtApiResult(200, []);
   };
 }
 
@@ -22485,7 +22451,7 @@ const wakeProviders = [
     name: 'Forgejo',
     repository: forgejoRepository,
     makeRunner: forgejoWakeRunner,
-    options: { probe: { executable: 'tea', capabilities: { pullRequestChecksWait: true } } },
+    options: { probe: { executable: 'gt', capabilities: { pullRequestChecksWait: true } } },
   },
 ];
 
@@ -23141,16 +23107,16 @@ test('pr-wake-result keeps a result file that changed after its read', async () 
   assert.equal(readFileSync(resultPath, 'utf8'), replaced);
 });
 
-// Invariant: without the `tea api` transport the Forgejo wake wait is unsupported, never a wait
+// Invariant: without the `gt api` transport the Forgejo wake wait is unsupported, never a wait
 // that cannot observe the pull request.
-test('pr-wake-wait reports UNSUPPORTED_CAPABILITY on Forgejo without tea api', async () => {
+test('pr-wake-wait reports UNSUPPORTED_CAPABILITY on Forgejo without gt api', async () => {
   const envelope = await executeOperation(
     'pr-wake-wait',
     {
       repository: forgejoRepository,
       number: 12,
       payload: { snapshotOnly: true },
-      probe: { executable: 'tea', capabilities: { pullRequestStatus: false } },
+      probe: { executable: 'gt', capabilities: { pullRequestStatus: false } },
     },
     {
       skipProbe: true,
@@ -23544,10 +23510,10 @@ function aeRunner(world = {}) {
       if (body === null) return { status: 1, stdout: '', stderr: 'HTTP 404' };
       return ok(/\/pulls\/9(?:\s|$)/.test(key) ? `HTTP/2 200\r\n\r\n${body}` : body);
     }
-    // tea
+    // gt
     const endpoint = call.args[1];
     if (endpoint === 'user')
-      return { status: 0, stdout: JSON.stringify({ login: w.viewer }), stderr: TEA_OK };
+      return { status: 0, stdout: JSON.stringify({ login: w.viewer }), stderr: GT_OK };
     const list = endpoint?.match(
       /^repos\/team\/flow\/(issues\/9\/comments|pulls\/9\/reviews|pulls\/9\/commits)\?.*page=(\d+)/,
     );
@@ -23558,13 +23524,13 @@ function aeRunner(world = {}) {
         'pulls/9/commits': w.commits.map((sha) => ({ sha })),
       }[list[1]];
       const items = Number(list[2]) === 1 ? source : [];
-      return { status: 0, stdout: JSON.stringify(items), stderr: TEA_OK };
+      return { status: 0, stdout: JSON.stringify(items), stderr: GT_OK };
     }
     const body = common(key);
     if (body === undefined || body === null) {
       return { status: 0, stdout: '{"message":"not found"}', stderr: 'HTTP/1.1 404 Not Found\r\n' };
     }
-    return { status: 0, stdout: body, stderr: TEA_OK };
+    return { status: 0, stdout: body, stderr: GT_OK };
   };
   runner.calls = calls;
   runner.keys = () => calls.map((call) => `${call.executable} ${call.args.join(' ')}`);
@@ -23870,11 +23836,11 @@ test('pr-approval-evidence-read is a read, capability-gated, and validates its i
     ]),
   );
   assert.equal(github.capabilities.prApprovalEvidenceRead, true);
-  const forgejo = await probeProvider(forgejoRepository, fakeRunner(teaProbeResults()));
+  const forgejo = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
   assert.equal(forgejo.capabilities.prApprovalEvidenceRead, true);
   const withoutInclude = await probeProvider(
     forgejoRepository,
-    fakeRunner(teaProbeResults({ apiInclude: { status: 1, stdout: '', stderr: 'unknown flag' } })),
+    fakeRunner(gtProbeResults({ api: GT_WITHOUT_INCLUDE })),
   );
   assert.equal(withoutInclude.capabilities.prApprovalEvidenceRead, false);
 
@@ -23906,6 +23872,6 @@ test('pr-approval-evidence-read previews as one GraphQL query on GitHub and one 
   assert.ok(github.args.includes('graphql'));
   assert.match(JSON.parse(github.stdin).query, /comments\(first:100/);
   const forgejo = buildCommandPlan('pr-approval-evidence-read', { number: 9 }, forgejoRepository);
-  assert.equal(forgejo.executable, 'tea');
+  assert.equal(forgejo.executable, 'gt');
   assert.match(forgejo.args[1], /^repos\/team\/flow\/issues\/9\/comments\?limit=100&page=1$/);
 });

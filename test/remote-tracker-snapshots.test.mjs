@@ -121,8 +121,8 @@ test('Forgejo snapshot parts use the selected login and keep unsupported reviews
     calls.map(({ executable, args, cwd }) => ({ executable, args, cwd })),
     [
       {
-        executable: 'tea',
-        args: ['api', 'user', '--include', '--login', 'selected-login'],
+        executable: 'gt',
+        args: ['api', 'user', '--include', '--host', 'selected-login'],
         cwd,
       },
     ],

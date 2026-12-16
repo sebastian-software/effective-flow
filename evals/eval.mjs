@@ -12,7 +12,9 @@ import {
   sealAttempt,
   verifyFreshness,
 } from './_scaffold/round-core.mjs';
-import { loadSuite } from './_scaffold/suite-loader.mjs';
+import { ALL_SUITES_NAME, loadSuite } from './_scaffold/suite-loader.mjs';
+import { verifyAllSuites } from './_scaffold/verify-all.mjs';
+import { renderVerifyReport, verifyMode } from './_scaffold/verify-render.mjs';
 
 const COMMAND_OPTIONS = Object.freeze({
   prepare: new Set([
@@ -35,12 +37,21 @@ const COMMAND_OPTIONS = Object.freeze({
   // than a flag whose absence is the interesting half.
   verify: new Set(['mode']),
 });
-const ALL_OPTIONS = new Set(Object.values(COMMAND_OPTIONS).flatMap((flags) => [...flags]));
+// `all verify` has its own set: `--verdict-dir` belongs to the multi-suite form only, so the
+// single-suite `verify` keeps rejecting it with its ordinary per-command message.
+const ALL_VERIFY_OPTIONS = new Set(['mode', 'verdict-dir']);
+const ALL_OPTIONS = new Set([
+  ...Object.values(COMMAND_OPTIONS).flatMap((flags) => [...flags]),
+  ...ALL_VERIFY_OPTIONS,
+]);
 
 function usage() {
   return `usage: node evals/eval.mjs <tool> <command> [options]
+       node evals/eval.mjs all verify [--mode report|strict] [--verdict-dir DIR]
 
 <tool> names a suite directory under evals/ that carries a suite.config.mjs (e.g. merge-gate).
+all verifies every suite against one build, printing each suite's verdict under a "== <suite> =="
+header; --verdict-dir additionally writes each verdict to DIR/<suite>.txt. all supports only verify.
 
 commands:
   prepare [--scenario NAME ...] [profile flags]
@@ -85,8 +96,7 @@ function required(value, flag) {
   return value;
 }
 
-function validateOptions(command, parsed) {
-  const allowed = COMMAND_OPTIONS[command];
+function validateOptions(command, parsed, allowed = COMMAND_OPTIONS[command]) {
   if (!allowed) throw new Error(`unknown command ${command}\n${usage()}`);
   const provided = Object.entries(parsed)
     .filter(([key, value]) => (key === 'scenario' ? value.length > 0 : value !== undefined))
@@ -146,75 +156,6 @@ function verifyResultsDir() {
   return configured === undefined || configured === '' ? undefined : configured;
 }
 
-// The per-run verdicts as one counted summary rather than one line per run. Thirty lines saying
-// `waived (version-stamp)` is the ordinary state of the corpus for most of a release cycle, and a
-// report whose ordinary output is thirty uniform lines is one nobody reads the day it says
-// something else. A waiver still has to be visible — it is a difference that was accepted, not an
-// absence of one — so it is counted by name instead of dropped.
-function runSummary(runs) {
-  const counts = new Map();
-  for (const run of runs) {
-    const key = run.waiver === undefined ? run.state : `${run.state}: ${run.waiver}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return [...counts].map(([key, count]) => `${count} ${key}`).join(', ');
-}
-
-function printFreshness(report) {
-  // Which corpus produced this verdict, named before the verdict itself. A CI log otherwise says
-  // six scenarios are current without ever saying what was read, and the one failure the seam above
-  // makes possible — a verdict about some other directory — is exactly the one an operator cannot
-  // spot from the scenario lines alone.
-  process.stdout.write(`corpus: ${report.resultsDir}\n`);
-  for (const { scenario, state, current, runs, drift, details } of report.scenarios) {
-    const summary = runs.length === 0 ? 'no archived runs' : runSummary(runs);
-    process.stdout.write(
-      `${scenario}\t${state}\t${runs.length}/${report.requiredRuns} run(s)\t${summary}\n`,
-    );
-    if (current) process.stdout.write(`  candidate basis: ${current}\n`);
-    if (details) process.stdout.write(`  ${details}\n`);
-    for (const run of runs) {
-      process.stdout.write(
-        `  run-${run.slot}: freshness=${run.freshness ?? run.state}, integrity=${run.integrity ?? 'unspecified'}\n`,
-      );
-      for (const problem of run.validityProblems ?? [])
-        process.stdout.write(`    invalid: ${problem}\n`);
-      if (run.fixtureEvaluation) process.stdout.write(`    ${run.fixtureEvaluation}\n`);
-      for (const finding of run.findings ?? [])
-        process.stdout.write(`    recorded negative: ${finding}\n`);
-    }
-    // Named individually, because these are the runs somebody has to act on: which slots went
-    // stale is what decides whether a scenario is re-recorded or the whole round is.
-    //
-    // A stale run also prints the pair of digests it disagrees on. The named files below say what
-    // moved; the digests say which two builds are being compared, which is what an operator needs
-    // to look one of them up in a round manifest or in another scenario's stamp and decide whether
-    // the whole corpus drifted or only this run did.
-    for (const run of runs) {
-      const freshness = run.freshness ?? run.state;
-      if (freshness !== 'stale' && freshness !== 'missing-stamp') continue;
-      process.stdout.write(`  run-${run.slot}: ${freshness}\n`);
-      if (freshness !== 'stale') continue;
-      process.stdout.write(`    archived: ${run.archived}\n    current:  ${run.current}\n`);
-    }
-    // The moved files, for the first stale run of the scenario. This is the bisect list an operator
-    // needs: a digest mismatch says the archived round observed something else, and only these
-    // lines say what, which is the difference between re-recording a round on purpose and
-    // re-recording it because a number changed and nobody could see why.
-    if (drift.length === 0) continue;
-    process.stdout.write('  changed since the round was recorded:\n');
-    for (const line of drift) process.stdout.write(`${line}\n`);
-  }
-  process.stdout.write(`evidence debt: ${report.debt.join('; ') || 'none'}\n`);
-  process.stdout.write(`integrity blockers: ${report.blocking.join('; ') || 'none'}\n`);
-  for (const finding of report.findings)
-    process.stdout.write(`recorded negative (applicability requires triage): ${finding}\n`);
-  if (['build-context', 'focus'].includes(report.suite))
-    process.stdout.write(
-      `disabled capability: ${report.suite === 'build-context' ? 'automatic planned-build delegation (inline Quality available)' : 'sends (snapshot and follow-up paths are bound by the host acceptance record)'}; activation requires current applicable acceptance\n`,
-    );
-}
-
 async function main() {
   const [tool, command, ...args] = process.argv.slice(2);
   if (!tool || tool === '--help' || tool === 'help') {
@@ -223,6 +164,21 @@ async function main() {
   }
   if (!command || command === '--help' || command === 'help') {
     process.stdout.write(usage());
+    return;
+  }
+  // Branched before `loadSuite`, which refuses the reserved name: `all` is no suite directory.
+  if (tool === ALL_SUITES_NAME) {
+    if (command !== 'verify') throw new Error(`all only supports verify\n${usage()}`);
+    const parsed = options(args);
+    validateOptions(command, parsed, ALL_VERIFY_OPTIONS);
+    const { failed } = await verifyAllSuites({
+      mode: parsed.mode,
+      verdictDir: parsed['verdict-dir'],
+      resultsDirEnv: process.env.EFFECTIVE_FLOW_EVAL_VERIFY_RESULTS_DIR,
+      stdout: process.stdout,
+      stderr: process.stderr,
+    });
+    if (failed) process.exitCode = 1;
     return;
   }
   const suite = await loadSuite(tool);
@@ -285,30 +241,16 @@ async function main() {
     return;
   }
   if (command === 'verify') {
-    // Validated before the build runs, so a typo costs a message rather than a build, and
-    // rejected rather than falling back to `report`: a workflow step that meant `strict` and
-    // mistyped it would otherwise pass silently, which is the one failure this gate cannot have.
-    const mode = parsed.mode ?? 'report';
-    if (mode !== 'report' && mode !== 'strict') {
-      throw new Error(`--mode accepts report or strict, not ${mode}`);
-    }
+    // Validated before the build runs (see `verifyMode`).
+    const mode = verifyMode(parsed.mode);
     const report = verifyFreshness(suite, { resultsDir: verifyResultsDir() });
-    printFreshness({ ...report, suite: suite.name });
-    // Freshness debt and valid negative outcomes remain visible. Integrity failures are blocking
-    // even when a verdict exists; thrown verifier errors take the same nonzero process boundary.
-    if (report.failsReport) {
-      process.stderr.write(`Invalid evidence: ${report.blocking.join('; ')}\n`);
-      process.exitCode = 1;
-    }
-    if (mode === 'strict' && report.failsStrict) {
-      const failing = report.scenarios.filter(({ state }) => state !== 'current');
-      process.stderr.write(
-        `${failing.map(({ scenario, state }) => `${scenario} is ${state}`).join('; ')}\n` +
-          'Full suite acceptance is unproven: resolve debt, invalidity and recorded negatives before activation ' +
-          `(see evals/${suite.name}/README.md).\n`,
-      );
-      process.exitCode = 1;
-    }
+    const failed = renderVerifyReport(report, {
+      suite: suite.name,
+      mode,
+      stdout: process.stdout,
+      stderr: process.stderr,
+    });
+    if (failed) process.exitCode = 1;
     return;
   }
   if (command === 'recover') {

@@ -27,11 +27,12 @@ const CAPABILITIES = {
   repositoryForgeLanguageRead: true,
 };
 
-function teaApiResult(status, body) {
+// `gt api --include` states the HTTP status on stderr and exits 1 on a non-2xx answer.
+function gtApiResult(status, body) {
   return {
-    status: 0,
+    status: status === 200 ? 0 : 1,
     stdout: body === undefined ? '' : JSON.stringify(body),
-    stderr: `HTTP/1.1 ${status} ${status === 200 ? 'OK' : 'Refused'}\r\n\r\n`,
+    stderr: `HTTP/1.1 ${status} ${status === 200 ? 'OK' : 'Refused'}\r\n\r\n${status === 200 ? '' : `Error: Refused (HTTP ${status} GET /api/v1/repos/Foo/Bar)\n`}`,
   };
 }
 
@@ -55,17 +56,17 @@ const FORGES = [
       owner: 'Foo',
       repository: 'Bar',
       provider: 'forgejo',
-      login: 'work',
+      login: 'https://code.example.test',
     },
-    probe: { executable: 'tea', capabilities: CAPABILITIES },
+    probe: { executable: 'gt', capabilities: CAPABILITIES },
     raw: (stdout) => ({
       status: 0,
       stdout,
       stderr: 'HTTP/1.1 200 OK\r\n\r\n',
     }),
-    respond: (body) => teaApiResult(200, body),
-    missing: () => teaApiResult(404, { message: 'not found' }),
-    failure: () => teaApiResult(500, { message: SECRET }),
+    respond: (body) => gtApiResult(200, body),
+    missing: () => gtApiResult(404, { message: 'not found' }),
+    failure: () => gtApiResult(500, { message: SECRET }),
     head: (sha) => ({ commit: { id: sha } }),
   },
 ];
@@ -720,11 +721,11 @@ for (const forge of FORGES) {
 
 const TOKEN = 'ghp_SENTINELTOKEN0123456789abcdef';
 
-function providerRunner({ gh, tea }) {
+function providerRunner({ gh, gt }) {
   const calls = [];
   const runner = async (plan) => {
     calls.push(plan);
-    const answer = plan.executable === 'gh' ? gh : plan.executable === 'tea' ? tea : undefined;
+    const answer = plan.executable === 'gh' ? gh : plan.executable === 'gt' ? gt : undefined;
     if (typeof answer === 'function') return answer(plan);
     if (answer instanceof Error) throw answer;
     return answer;
@@ -762,16 +763,17 @@ test('resolveForeignProvider trusts a gh credential for the host by exit status 
   );
 });
 
-test('resolveForeignProvider matches a tea login and exposes only its name and host', async () => {
+test('resolveForeignProvider matches a gt login and exposes only its name and host', async () => {
+  const account = { active: true, credential_available: true, user: 'me' };
   const runner = providerRunner({
     gh: { status: 1, stdout: TOKEN, stderr: `no token ${TOKEN}` },
-    tea: {
+    gt: {
       status: 0,
       stdout: JSON.stringify([
-        { name: 'other', url: 'https://other.example.test' },
+        { ...account, host: 'https://other.example.test' },
         {
-          name: 'work',
-          url: 'https://user:hunter2@code.example.test/',
+          ...account,
+          host: `https://user:hunter2@code.example.test/?token=${TOKEN}`,
           token: TOKEN,
           sshkey: 'KEY',
         },
@@ -782,23 +784,33 @@ test('resolveForeignProvider matches a tea login and exposes only its name and h
   const result = await resolveForeignProvider({ host: 'code.example.test', runner });
   assert.deepEqual(result, {
     provider: 'forgejo',
-    login: 'work',
-    teaLogins: [{ name: 'work', host: 'code.example.test' }],
+    login: 'https://code.example.test',
+    gtLogins: [{ name: 'https://code.example.test', host: 'code.example.test' }],
   });
   const text = JSON.stringify(result);
   for (const secret of [TOKEN, 'hunter2', 'user:', 'KEY'])
     assert.equal(text.includes(secret), false);
-  assert.deepEqual(runner.calls[1].args, ['logins', 'list', '--output', 'json']);
+  assert.deepEqual(runner.calls[1].args, [
+    'auth',
+    'status',
+    '--json',
+    'host,user,active,credential_available',
+  ]);
 });
 
 test('resolveForeignProvider answers null for an unknown host or missing CLIs', async () => {
-  const none = async (gh, tea, host = 'unknown.example.test') => {
-    const result = await resolveForeignProvider({ host, runner: providerRunner({ gh, tea }) });
+  const none = async (gh, gt, host = 'unknown.example.test') => {
+    const result = await resolveForeignProvider({ host, runner: providerRunner({ gh, gt }) });
     assert.equal(result, null);
     assert.equal(JSON.stringify(result).includes(TOKEN), false);
   };
   const noToken = { status: 1, stdout: TOKEN, stderr: TOKEN };
-  const logins = { status: 0, stdout: JSON.stringify([{ name: 'w', url: 'https://x.test' }]) };
+  const logins = {
+    status: 0,
+    stdout: JSON.stringify([
+      { active: true, credential_available: true, host: 'https://x.test', user: 'me' },
+    ]),
+  };
   await none(noToken, logins);
   await none(missingCli(), missingCli());
   await none(
@@ -806,11 +818,11 @@ test('resolveForeignProvider answers null for an unknown host or missing CLIs', 
     { error: { code: 'ENOENT' }, status: null },
   );
   await none(noToken, { status: 1, stdout: TOKEN, stderr: TOKEN });
-  await none(noToken, { status: 0, stdout: '{"logins":[]}' });
-  // A tea whose output is not JSON is no classification, and the output is not echoed.
+  await none(noToken, { status: 0, stdout: '{"accounts":[]}' });
+  // A gt whose output is not JSON is no classification, and the output is not echoed.
   const garbled = await resolveForeignProvider({
     host: 'unknown.example.test',
-    runner: providerRunner({ gh: noToken, tea: { status: 0, stdout: `not json ${TOKEN}` } }),
+    runner: providerRunner({ gh: noToken, gt: { status: 0, stdout: `not json ${TOKEN}` } }),
   }).then(
     (value) => ({ value }),
     (error) => ({ error }),
@@ -1137,7 +1149,7 @@ test('resolveForeignProvider ignores environment-only gh tokens', async () => {
         ? { status: 1, stdout: '', stderr: 'no oauth token' }
         : { status: 0, stdout: TOKEN, stderr: '' };
     },
-    tea: { status: 0, stdout: '[]' },
+    gt: { status: 0, stdout: '[]' },
   });
   assert.equal(await resolveForeignProvider({ host: 'ghe.example.test', runner }), null);
   const gh = runner.calls.find((call) => call.executable === 'gh');
@@ -1148,13 +1160,13 @@ test('resolveForeignProvider ignores environment-only gh tokens', async () => {
 // nothing.
 test('resolveForeignProvider bounds both classification commands and treats a timeout as null', async () => {
   const timedOut = { status: null, signal: 'SIGTERM', stdout: '', stderr: '', timedOut: true };
-  const runner = providerRunner({ gh: timedOut, tea: timedOut });
+  const runner = providerRunner({ gh: timedOut, gt: timedOut });
   assert.equal(await resolveForeignProvider({ host: 'slow.example.test', runner }), null);
   assert.deepEqual(
     runner.calls.map((call) => [call.executable, call.timeoutMs]),
     [
       ['gh', 10_000],
-      ['tea', 10_000],
+      ['gt', 10_000],
     ],
   );
 });
