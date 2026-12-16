@@ -4,8 +4,9 @@ This group covers analysis and planning – **before** any code is written. The 
 read only or keep their writes within the designated planning surfaces
 (`.effective-flow/investigation/`, `<concept.dir>/`, `<plan.dir>/`, issue comments and labels,
 approved native sub-issues, or `backlog-audit`'s goal epic); none changes source code, tests, or
-configuration. The one write
-beyond those surfaces is `plan`'s optional
+configuration. The writes beyond those surfaces are `foundation`'s founding files of a new project,
+the system state in `<system.dir>/` and the ADRs in the project's ADR directory, and `plan`'s
+optional
 [publication as a draft pull request](#publishing-the-plan-as-a-draft-pull-request), which commits
 the plan file alone onto a new branch from a temporary worktree and never touches your checkout. A
 published plan's status is then [mirrored on its issue](./remote-tracker.md#mirrored-plan-status).
@@ -71,7 +72,51 @@ older concept without the section cannot be approved until the deep review adds 
 
 **Interplay:** concept → deep concept review → `/effective-flow plan` per work package →
 `/effective-flow build`. The concept workflows never write a plan file themselves; the handoff is
-the ready-to-paste call in the roadmap.
+the ready-to-paste call in the roadmap. For a new project, `/effective-flow foundation` comes
+between the approved concept and the first plan.
+
+## `/effective-flow foundation`
+
+**Purpose:** Turns an elaborated, approved concept into the founding documents of a **genuinely new
+project** and its first plan.
+
+**When to use:** After `setup` recorded the repository as a new project (see
+[Setup](tools-setup.md#new-project-or-existing-product)) and the concept is `Elaborated` with a
+current intent approval. An existing product is not founded this way; it moves to the new structure
+through the coming `flow-upgrade`.
+
+**Typical call:** `/effective-flow foundation docs/concept/2026-12-08-volunteer-scheduling.md`.
+Without an argument the tool lists the elaborated concepts and asks.
+
+**Admission:** The configuration must carry setup's new-project row
+`structure.initialization | greenfield`; without it the tool stops with `not-a-new-project` and
+points to `setup` for a new project or the coming `flow-upgrade` for an existing product. The
+concept must carry `Elaborated` and its approval must verify as `approved`. A draft or unclear
+status sends you to `/effective-flow review <concept file>`; a stale or absent approval asks you to
+approve the current view there; a missing concept points to `/effective-flow concept`; anything
+else stops with its reason.
+
+The ADR directory is the directory of the project-setup ADR and must be a dedicated one: if it is
+the repository root, contains the concept, plan or system directory, or lies inside the plan or
+system directory, the tool writes no ADR.
+
+**Output:** In `<system.dir>` (default `docs/system`) the system entry `index.md`, the glossary and
+the architecture overview; one concise ADR per ADR candidate of the concept in the project's ADR
+directory; and one first plan in `<plan.dir>` for the smallest end-to-end usable slice. The plan
+carries `**Source:** effective-flow foundation`, links the concept, and states its proposed
+requirements as `add` requirement deltas; no capability spec file is written, so the current spec
+stays empty until that plan is delivered. The entry's `## State` section marks the project as
+pre-implementation and names the first plan; delivering the plan removes it.
+
+**Safety:** A drafting worker prepares every file first; the tool checks that the drafts stay inside
+the concept's approval view, shows the file list (and any full text you ask for) and writes once
+after your confirmation. Existing files are never overwritten: an identical file is kept, a
+differing one stops the run with the list. A retry finds the first plan again by its concept link
+and only completes missing founding files, never a second plan. A run that cannot ask stops before
+writing. In hidden mode every file stays under `.effective-flow/`.
+
+**Interplay:** setup (new project) → concept → deep concept review and approval → foundation →
+`/effective-flow review <first plan>` (offers the plan approval) → `/effective-flow build <first plan>`.
 
 ## `/effective-flow investigate`
 

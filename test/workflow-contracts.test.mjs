@@ -27396,16 +27396,72 @@ test('plan archival hidden arm: main checkout only, no staging, no cleanup, no c
   assert.match(worktree, /the delivery branch carries no path below `\.effective-flow\/`/);
 });
 
-// Invariant: hidden concepts and initial-state plans are never staged or committed.
-test('hidden concepts and initial-state plans live only in RUNTIME_STATE_ROOT', () => {
+// Invariant: hidden concepts and the founding files and first plan of a hidden new project are
+// never staged or committed.
+test('hidden concepts and hidden foundation files live only in RUNTIME_STATE_ROOT', () => {
   assert.match(
     prose(source('src/shared/concept-contract.md')),
     /concepts then live only in `RUNTIME_STATE_ROOT` and are never staged or committed/,
   );
   assert.match(
-    prose(source('src/shared/initial-state-documentation.md')),
-    /the initial-state plan lives only there and is never staged, committed, or taken into a delivery branch/,
+    prose(source('src/tools/foundation.md')),
+    /In hidden mode the founding files and the first plan live only below `RUNTIME_STATE_ROOT` and are never staged or committed/,
+    'hidden foundation files stay below RUNTIME_STATE_ROOT and are never staged or committed',
   );
+});
+
+// Invariant: only an explicit `New project` answer on an `eligible` first installation writes the
+// structure initialization proof; an ambiguous repository is never offered it, and a repository
+// with a configuration never reaches the classification.
+test('setup writes the new-project structure rows only after an eligible New project choice', () => {
+  const setup = prose(source('src/tools/setup.md'));
+  const fragment = prose(source('src/shared/setup-new-project.md'));
+  assert.match(
+    setup,
+    /When item 2 found no source at all, follow `setup-new-project`/,
+    'only a first installation (no configuration source) loads the classification',
+  );
+  assert.match(
+    setup,
+    /Only a `New project` answer of `setup-new-project` adds its two structure rows here/,
+    'the rows are written only after the explicit New project answer, in Step 6 item 1',
+  );
+  assert.match(
+    fragment,
+    /`structure\.version \| 2` and\s+`structure\.initialization \| greenfield`/,
+  );
+  assert.match(
+    fragment,
+    /Only that choice writes the structure initialization proof/,
+    'the fragment names the choice and leaves the row write to Step 6 item 1',
+  );
+  assert.doesNotMatch(
+    fragment,
+    /Step 6 item 1 adds both rows/,
+    'the row-write instruction is stated once, in setup Step 6',
+  );
+  assert.match(
+    fragment,
+    /`New project` is never offered here/,
+    'an ambiguous classification never offers New project',
+  );
+  assert.match(
+    fragment,
+    /A run that cannot ask treats `eligible` as `Existing product`/,
+    'an unattended setup never writes the proof',
+  );
+});
+
+// Invariant: build no longer writes a one-time initial-state plan; a repository without plans and
+// system state only gets a pointer and the build continues.
+test('build points an unstructured repository to setup and foundation instead of writing a plan', () => {
+  const build = prose(source('src/tools/build.md'));
+  assert.doesNotMatch(build, /initial-state/, 'build loads no initial-state fragment');
+  assert.match(
+    build,
+    /A repository with no plan file and no system state gets one line pointing to `\{\{SKILL:setup\}\}` and `\{\{SKILL:foundation\}\}`/,
+  );
+  assert.match(build, /the build continues/);
 });
 
 // Invariant: in hidden mode no PR title, body or head branch discloses Effective Flow, and a

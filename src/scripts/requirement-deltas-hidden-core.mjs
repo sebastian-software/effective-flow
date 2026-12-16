@@ -1027,6 +1027,11 @@ async function prepare(runtime, record) {
         });
       return text === null ? { status: 'absent' } : { status: 'ok', text };
     },
+    // The recorded plan lets the replay clear a `## State` that names it, as `apply` does; a
+    // record without a well-formed plan clears nothing.
+    typeof record.plan?.artifactDir === 'string' && typeof record.plan?.file === 'string'
+      ? record.plan
+      : null,
   );
   const targets = changed.map(({ relative, original, lines }) => {
     const content = `${lines.join('\n')}\n`;

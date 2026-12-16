@@ -70,9 +70,16 @@ import {
   gitBaseEnv,
   guardTarget,
 } from './runtime-state-guard.mjs';
-import { makeContext, readWorkingFile, resolveSystemLayout } from './system-state-core.mjs';
+import {
+  HIDDEN_SYSTEM_DIR,
+  makeContext,
+  readWorkingFile,
+  resolveEntryLink,
+  resolveSystemLayout,
+} from './system-state-core.mjs';
 import {
   decode,
+  entryStateSection,
   fenceScan,
   headingOf,
   splitLines,
@@ -575,6 +582,29 @@ function entryWithCapability(lines, slug) {
     entry,
     ...(section.end < lines.length ? ['', ...lines.slice(section.end)] : []),
   ];
+}
+
+// The entry's `## State` section as `{ start, end, names }`, or null when the entry has none.
+// `names` is true when its one valid pre-implementation line links the plan this apply reads: the
+// link, resolved against the entry's directory `entryDir`, is the plan's own path or the same file
+// name in the plan directory or its `archive/`, so an apply before and after archival both match.
+// A malformed section, or one naming another plan, is never removed.
+export function entryStateNamesPlan(lines, entryDir, { artifactDir, file }) {
+  const section = entryStateSection(lines);
+  if (section === null) return null;
+  const { start, end, state } = section;
+  if (state === null) return { start, end, names: false };
+  const linked = resolveEntryLink(entryDir, state.target);
+  if (linked === null) return { start, end, names: false };
+  const planDir = path.posix.normalize(artifactDir.replaceAll('\\', '/')).replace(/\/+$/, '');
+  const homes = new Set([planDir, path.posix.join(planDir, 'archive')]);
+  const planPath = path.posix.normalize(file.replaceAll('\\', '/'));
+  const names =
+    linked === planPath ||
+    (homes.has(path.posix.dirname(linked)) &&
+      homes.has(path.posix.dirname(planPath)) &&
+      path.posix.basename(linked) === path.posix.basename(planPath));
+  return { start, end, names };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1270,7 +1300,16 @@ async function applyOperation(input, deps) {
   const relativeOf = (absolute) => path.relative(checkoutRoot, absolute).split(path.sep).join('/');
   let prepared;
   try {
-    prepared = await prepareSpecEdits(parsed, before.data, beforeIndex, pre, context, layout);
+    prepared = await prepareSpecEdits(
+      parsed,
+      before.data,
+      beforeIndex,
+      pre,
+      context,
+      layout,
+      readWorkingFile,
+      input,
+    );
   } catch (error) {
     if (!(error instanceof RequirementDeltasError)) throw error;
     return envelopeData(
@@ -1278,7 +1317,7 @@ async function applyOperation(input, deps) {
       blockedApply(base, [failure('delta-apply-failed', null, error.message)]),
     );
   }
-  const { changed, entryStatus, unplaced } = prepared;
+  const { changed, entryStatus, entryState, unplaced } = prepared;
   const written = [];
   const created = [];
   const retainer = makeRetainer(fs, context, config?.runtimeStateRoot ?? checkoutRoot);
@@ -1340,6 +1379,7 @@ async function applyOperation(input, deps) {
     retainedRoot: retainer.root,
     realized: pre.realized,
     entry: entryStatus,
+    entryState,
     changes: comparison.changes,
     unplaced,
     inherited: inheritedOf(after.data),
@@ -1355,6 +1395,7 @@ export async function prepareSpecEdits(
   context,
   layout,
   readFile = readWorkingFile,
+  plan = null,
 ) {
   const specDir = path.join(layout.systemAbsolute, SPECS_SEGMENT);
   const relativeDir = `${layout.filePrefix}${SPECS_SEGMENT}`;
@@ -1392,6 +1433,7 @@ export async function prepareSpecEdits(
   const entryAdds = [];
   const reconciled = [];
   let entryStatus = null;
+  let entryState = null;
   const unplaced = [];
   for (const delta of parsed.deltas) {
     if (pre.realized.includes(delta.id)) {
@@ -1416,12 +1458,34 @@ export async function prepareSpecEdits(
     state.dirty = true;
   }
   const linked = [...new Set([...entryAdds, ...reconciled])];
-  if (linked.length > 0) {
-    const entry = await loadFile(entryRelative, path.join(layout.systemAbsolute, 'index.md'));
+  const entryAbsolute = path.join(layout.systemAbsolute, 'index.md');
+  const entryDir = layout.hidden ? HIDDEN_SYSTEM_DIR : layout.systemRelative;
+  // With a `plan` (`{ artifactDir, file }`, relative to the layer root), the entry is also read when
+  // its `## State` section names that plan: the archival or hidden replay that applies the plan's
+  // deltas clears the pre-implementation state in the same entry edit. An apply with neither leaves
+  // an unreadable entry unread, as before.
+  let entryNeeded = linked.length > 0;
+  if (!entryNeeded && plan !== null) {
+    const peek = await readFile(context, layout, entryAbsolute);
+    entryNeeded =
+      peek.status === 'ok' &&
+      entryStateNamesPlan(splitLines(peek.text), entryDir, plan)?.names === true;
+  }
+  if (entryNeeded) {
+    const entry = await loadFile(entryRelative, entryAbsolute);
     if (entry.create) {
       files.delete(entry.relative);
       entryStatus = 'entry-absent';
     } else {
+      const state = plan === null ? null : entryStateNamesPlan(entry.lines, entryDir, plan);
+      if (state?.names === true) {
+        entry.lines = trimTrailingBlank([
+          ...entry.lines.slice(0, state.start),
+          ...entry.lines.slice(state.end),
+        ]);
+        entry.dirty = true;
+        entryState = 'cleared';
+      } else if (state !== null) entryState = 'kept';
       for (const slug of linked) {
         const next = entryWithCapability(entry.lines, slug);
         if (next !== null) {
@@ -1436,7 +1500,7 @@ export async function prepareSpecEdits(
   const changed = [...files.values()].filter(
     (state) => state.dirty === true && `${state.lines.join('\n')}\n` !== state.original,
   );
-  return { changed, entryStatus, unplaced };
+  return { changed, entryStatus, entryState, unplaced };
 }
 
 function blockedVerify(base, failures) {

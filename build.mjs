@@ -262,6 +262,9 @@ const RUNTIME_SCRIPT_FILES = [
   'canonical-json-core.mjs',
   'requirement-deltas.mjs',
   'requirement-deltas-core.mjs',
+  'foundation.mjs',
+  'foundation-core.mjs',
+  'concept-facts-core.mjs',
   'requirement-deltas-delivery-core.mjs',
   'requirement-deltas-forge-attempt-core.mjs',
   'requirement-deltas-forge-squash-core.mjs',
@@ -414,6 +417,7 @@ const TOOL_GROUPS = [
     when: 'Analysis & planning before code',
     tools: [
       'concept',
+      'foundation',
       'investigate',
       'plan',
       'overview',

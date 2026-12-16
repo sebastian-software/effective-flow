@@ -158,6 +158,11 @@ const CAPACITY_BUDGET_FORMAT = /^(?:0|[1-9]\d{0,5})$/;
 // alone decides what a missing, old, current or future value means.
 export const STRUCTURE_VERSION_KEY = 'structure.version';
 export const MAX_STRUCTURE_VERSION = 999999;
+// The structure initialization proof (`structure-gate-core.mjs`, setup-proof slot): setup writes
+// `greenfield` only after classifying a first installation as eligible and the person choosing a
+// new project. Any other value is invalid; an unset key stays unreported.
+export const STRUCTURE_INITIALIZATION_KEY = 'structure.initialization';
+export const STRUCTURE_INITIALIZATION_VALUES = Object.freeze(['greenfield']);
 const STRUCTURE_VERSION_FORMAT = /^[1-9]\d{0,5}$/;
 const VISIBILITY_VALUES = Object.freeze(['hidden', 'standard']);
 // The label roles of `tracker.labels.<role>`: the default name and any older name a guard still
@@ -1400,6 +1405,23 @@ function validateOwnedKeys(values, rows, diagnostics) {
       diagnostics.push({ code: 'invalid-value', key: STRUCTURE_VERSION_KEY, raw: structure.raw });
       Object.assign(structure, { state: 'invalid', value: null, items: [] });
     } else structure.version = version;
+  }
+
+  const initialization = values[STRUCTURE_INITIALIZATION_KEY];
+  if (
+    initialization?.state === 'set' &&
+    // A JSON list `["greenfield"]` flattens to the same raw text, so the value must be the string.
+    !(
+      typeof initialization.value === 'string' &&
+      STRUCTURE_INITIALIZATION_VALUES.includes(initialization.value)
+    )
+  ) {
+    diagnostics.push({
+      code: 'invalid-value',
+      key: STRUCTURE_INITIALIZATION_KEY,
+      raw: initialization.raw,
+    });
+    Object.assign(initialization, { state: 'invalid', value: null, items: [] });
   }
 
   // The structural `visibility` diagnostics come from `buildValues`; only the domain check is here.

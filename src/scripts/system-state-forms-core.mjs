@@ -8,9 +8,16 @@
 // The exact headings of the form rules.
 export const ENTRY_SECTIONS = Object.freeze(['Glossary', 'Architecture', 'Decisions']);
 export const OVERVIEW_SECTIONS = Object.freeze(['Boundaries', 'Components', 'Flows']);
+// The optional pre-implementation section of the entry: foundation writes it beside the required
+// sections, naming the first plan; `requirement-deltas apply` removes it when that plan's deltas
+// are archived. Its body is exactly one non-blank line of `ENTRY_STATE_LINE`.
+export const ENTRY_STATE_SECTION = 'State';
+export const ENTRY_STATE_PREFIX = 'Pre-implementation — first plan: ';
+const ENTRY_STATE_LINE = /^Pre-implementation — first plan: \[([^\]\n]+)\]\(([^()\s]+)\)$/;
 export const FORM_RULES = Object.freeze([
   'entry-project-line',
   'entry-section',
+  'entry-state',
   'glossary-term-line',
   'glossary-definition',
   'glossary-synonyms',
@@ -115,7 +122,74 @@ function entryViolations(lines) {
   for (const section of ENTRY_SECTIONS) {
     if (!headings.has(section)) violations.push({ rule: 'entry-section', subject: section });
   }
+  const state = entryStateSection(lines);
+  if (state !== null && state.state === null) {
+    violations.push({ rule: 'entry-state', subject: ENTRY_STATE_SECTION });
+  }
   return violations;
+}
+
+// The level-2 `## State` sections of the entry lines outside fenced code, as
+// `{ start, end, body }`: `start` is the heading's index, `end` the index after the section (the
+// next level-1 or level-2 heading, or the end), and `body` the section's non-blank lines.
+function stateSections(lines) {
+  const flags = fenceFlags(lines);
+  const sections = [];
+  let open = null;
+  lines.forEach((line, index) => {
+    if (flags[index]) {
+      if (open !== null) open.body.push(line);
+      return;
+    }
+    const heading = headingOf(line);
+    if (heading !== null && heading.level <= 2) {
+      if (open !== null) {
+        open.end = index;
+        sections.push(open);
+        open = null;
+      }
+      if (heading.level === 2 && heading.title === ENTRY_STATE_SECTION) {
+        open = { start: index, end: lines.length, body: [] };
+      }
+      return;
+    }
+    if (open !== null && line.trim() !== '') open.body.push(line);
+  });
+  if (open !== null) sections.push(open);
+  return sections;
+}
+
+// The entry's `## State` section, or null when it has none: `{ start, end, state }`, where `state`
+// is `{ phase: 'pre-implementation', title, target }` for the one valid form and null for a
+// malformed section (a second `## State` section, more than one body line, or another line).
+export function entryStateSection(lines) {
+  const sections = stateSections(lines);
+  if (sections.length === 0) return null;
+  const [section] = sections;
+  const match =
+    sections.length === 1 && section.body.length === 1 && section.body[0].match(ENTRY_STATE_LINE);
+  const state = match
+    ? { phase: 'pre-implementation', title: match[1].trim(), target: match[2] }
+    : null;
+  return { start: section.start, end: section.end, state };
+}
+
+// The `## State` section text foundation writes for a first plan `title` at `target`, a link
+// relative to the entry's directory. Throws when `entryStateSection` would not read the same title
+// and link back.
+export function entryStateText(title, target) {
+  const line = `${ENTRY_STATE_PREFIX}[${title}](${target})`;
+  const match = line.match(ENTRY_STATE_LINE);
+  if (
+    typeof title !== 'string' ||
+    typeof target !== 'string' ||
+    !match ||
+    match[1].trim() !== title ||
+    match[2] !== target
+  ) {
+    throw new TypeError('entryStateText: the title or link would not round-trip');
+  }
+  return `## ${ENTRY_STATE_SECTION}\n\n${line}\n`;
 }
 
 const TERM_LINE = /^[-*+] \*\*(.+?)\*\*:\s*(.*)$/;

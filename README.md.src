@@ -114,7 +114,9 @@ contracts from the default branch.
 
 Then, in Claude Code, Codex, or T3 Code, call `/effective-flow plan` (Codex and T3 Code:
 `$effective-flow plan`) to start planning a first task. For a brand-new application whose shape is
-not settled yet, start one step earlier with `/effective-flow concept`.
+not settled yet, start one step earlier with `/effective-flow concept`; once that concept is
+elaborated and approved, `/effective-flow foundation` writes the new project's founding documents
+and its first plan.
 
 ## Read on
 

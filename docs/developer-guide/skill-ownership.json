@@ -95,6 +95,7 @@
         { "consumer": "triage", "classification": "route-when-relevant" },
         { "consumer": "concept", "classification": "route-when-relevant" },
         { "consumer": "concept-review", "classification": "route-when-relevant" },
+        { "consumer": "foundation", "classification": "route-when-relevant" },
         { "consumer": "system-state", "classification": "delegate" },
         { "consumer": "documentation-sync-contract", "classification": "route-when-relevant" }
       ]
@@ -123,6 +124,7 @@
         { "consumer": "plan", "classification": "route-when-relevant" },
         { "consumer": "plan-review", "classification": "route-when-relevant" },
         { "consumer": "concept", "classification": "delegate" },
+        { "consumer": "foundation", "classification": "delegate" },
         { "consumer": "issue-assessment", "classification": "route-when-relevant" },
         { "consumer": "triage", "classification": "route-when-relevant" },
         { "consumer": "durable-follow-up-gate", "classification": "delegate" },

@@ -303,6 +303,25 @@ external profile does not automatically create a remote issue for it. See
 [Setup & info](tools-setup.md#effective-flow-setup), [Configuration](configuration.md), and
 [Remote tracker](remote-tracker.md) for the detailed contracts.
 
+## Starting a new project
+
+In an empty repository (or one holding only a readme, licence, ignore files, agent instructions or
+concepts), `/effective-flow setup` asks whether this is a **New project** or an **Existing
+product**. For a new project the path to the first code is:
+
+1. **`/effective-flow setup`**, answering **New project**.
+2. **`/effective-flow concept "<product idea>"`**, then its deep review and the intent approval of
+   the concept's approval view.
+3. **`/effective-flow foundation <concept file>`** writes the system entry, glossary, architecture
+   overview, concise ADRs and one first plan for the smallest usable slice, after showing you every
+   file.
+4. **`/effective-flow review <first plan>`** offers the plan approval, and
+   **`/effective-flow build <first plan>`** implements it.
+
+An existing product is never founded this way: setup keeps its usual configuration and points to
+the coming `flow-upgrade`. Details: [`foundation`](tools-understand.md#effective-flow-foundation)
+and [New project or existing product](tools-setup.md#new-project-or-existing-product).
+
 ## The typical flow: Plan → Build → Pull Request
 
 For new functionality or a larger change, this is the usual three-step process:

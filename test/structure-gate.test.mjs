@@ -192,7 +192,11 @@ test('an existing product without any Flow history yields migration-required', a
 // Invariant: a version value alone is never proof of activation.
 test('a current version value without evidence yields migration-required', async (t) => {
   const { root } = repository(t, [['structure.version', String(CURRENT_STRUCTURE_VERSION)]]);
-  assert.deepEqual(SHIPPED_EVIDENCE_PROVIDERS, [], 'package 0 ships no evidence producer');
+  // The one shipped producer is the greenfield setup proof; without its row it reports absent.
+  assert.deepEqual(
+    SHIPPED_EVIDENCE_PROVIDERS.map(({ id, slot }) => ({ id, slot })),
+    [{ id: 'greenfield-setup', slot: 'setup-proof' }],
+  );
   const shipped = await preflight(root, 'build');
   assert.equal(shipped.outcome, 'migration-required');
   assert.equal(shipped.reason, 'activation-evidence-absent');
@@ -290,14 +294,100 @@ test('the test-only provider proves activation: current proceeds', async (t) => 
   assert.equal(data.active, true);
   assert.equal(data.decision, 'proceed');
   assert.equal(data.wouldBlock, false);
-  assert.deepEqual(seen, [
-    {
-      checkoutRoot: root,
-      runtimeStateRoot: root,
-      visibility: 'standard',
-      structureVersion: 2,
-    },
+  assert.equal(seen.length, 1);
+  const { values, ...roots } = seen[0];
+  assert.deepEqual(roots, {
+    checkoutRoot: root,
+    runtimeStateRoot: root,
+    visibility: 'standard',
+    structureVersion: 2,
+  });
+  // The provider sees the resolved values, frozen so a read can change nothing.
+  assert.equal(values['structure.version'].version, 2);
+  assert.ok(Object.isFrozen(seen[0]) && Object.isFrozen(values['structure.version']));
+});
+
+// ---------------------------------------------------------------------------------------------
+// The greenfield setup proof (setup-proof slot)
+
+// Invariant: the shipped provider proves activation exactly for a valid
+// `structure.initialization | greenfield` row; an unset row is absent, an invalid one unreadable.
+test('the greenfield setup proof is proved, absent or unreadable by its row', async (t) => {
+  const current = String(CURRENT_STRUCTURE_VERSION);
+  const cases = [
+    [[['structure.initialization', 'greenfield']], 'proved', 'current', 'activation-proved'],
+    [[], 'absent', 'migration-required', 'activation-evidence-absent'],
+    [
+      [['structure.initialization', 'brownfield']],
+      'unreadable',
+      'evidence-unavailable',
+      'activation-evidence-unreadable',
+    ],
+  ];
+  for (const [rows, status, outcome, reason] of cases) {
+    const { root } = repository(t, [['structure.version', current], ...rows]);
+    const data = await preflight(root, 'build');
+    assert.deepEqual(data.evidence, [
+      { slot: 'setup-proof', provider: 'greenfield-setup', status },
+    ]);
+    assert.equal(data.outcome, outcome, status);
+    assert.equal(data.reason, reason, status);
+    assert.equal(data.decision, outcome === 'current' ? 'proceed' : 'stop');
+  }
+});
+
+// Invariant: the proof never rescues a structure version that is not current.
+test('the greenfield row without the current version is not proof', async (t) => {
+  for (const [rows, outcome] of [
+    [[['structure.initialization', 'greenfield']], 'migration-required'],
+    [
+      [
+        ['structure.version', '1'],
+        ['structure.initialization', 'greenfield'],
+      ],
+      'migration-required',
+    ],
+  ]) {
+    const { root } = repository(t, rows);
+    const data = await preflight(root, 'build');
+    assert.equal(data.outcome, outcome);
+    assert.deepEqual(data.evidence, []);
+  }
+});
+
+// Invariant: with the gate forced active, a greenfield repository is admitted to every tool and a
+// repository without the proof row stops.
+test('active gate: a greenfield repository proceeds, one without the row stops', async (t) => {
+  const current = String(CURRENT_STRUCTURE_VERSION);
+  const greenfield = repository(t, [
+    ['structure.version', current],
+    ['structure.initialization', 'greenfield'],
   ]);
+  const plain = repository(t, [['structure.version', current]]);
+  for (const tool of ['build', 'plan', 'concept']) {
+    const admitted = await preflight(greenfield.root, tool, { activation: ACTIVE });
+    assert.equal(admitted.outcome, 'current');
+    assert.equal(admitted.decision, 'proceed');
+    const stopped = await preflight(plain.root, tool, { activation: ACTIVE });
+    assert.equal(stopped.outcome, 'migration-required');
+    assert.equal(stopped.decision, 'stop');
+  }
+});
+
+test('hidden mode: the greenfield proof in the local configuration proves activation', async (t) => {
+  const { root } = repository(t, null);
+  write(
+    root,
+    LOCAL_SETUP,
+    setupDocument([
+      ['visibility', 'hidden'],
+      ['structure.version', String(CURRENT_STRUCTURE_VERSION)],
+      ['structure.initialization', 'greenfield'],
+    ]),
+  );
+  const data = await preflight(root, 'build');
+  assert.equal(data.visibility, 'hidden');
+  assert.equal(data.outcome, 'current');
 });
 
 test('each non-current outcome carries its own code and recovery hint', () => {

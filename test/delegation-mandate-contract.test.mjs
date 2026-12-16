@@ -20,7 +20,6 @@ const planReview = readSource('tools', 'plan-review.md');
 const conceptReview = readSource('tools', 'concept-review.md');
 const investigationMethod = readSource('shared', 'investigation-method.md');
 const investigateTool = readSource('tools', 'investigate.md');
-const initialStateDocumentation = readSource('shared', 'initial-state-documentation.md');
 const planTool = readSource('tools', 'plan.md');
 const planIssueTool = readSource('tools', 'plan-issue.md');
 
@@ -47,6 +46,7 @@ const EXPECTED_EAGER_INCLUDE_TOOLS = new Set([
   'plan-review',
   'concept-review',
   'concept',
+  'foundation',
   'retro',
   'focus',
   'pr',
@@ -472,7 +472,7 @@ test('plan-review and concept-review restate read-only fan-out authorization and
   }
 });
 
-test('the four analysis-delegation sites state delegation as the default with only the triviality exception', () => {
+test('the three analysis-delegation sites state delegation as the default with only the triviality exception', () => {
   const DELEGATION_DEFAULT =
     /[Dd]elegate the read-only (?:investigation|examination) of[^;.]{0,120}to an\s+internal[^;.]{0,40}sub-agent/;
   const TRIVIAL_EXCEPTION =
@@ -480,7 +480,6 @@ test('the four analysis-delegation sites state delegation as the default with on
 
   for (const [name, body] of [
     ['src/shared/investigation-method.md', investigationMethod],
-    ['src/shared/initial-state-documentation.md', initialStateDocumentation],
     ['src/tools/plan.md', planTool],
     ['src/tools/plan-issue.md', planIssueTool],
   ]) {
