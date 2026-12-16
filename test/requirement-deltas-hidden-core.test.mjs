@@ -22,6 +22,7 @@ import {
   parseSpec,
   requirementHash,
 } from '../src/scripts/capability-specs-core.mjs';
+import { slugify, uncappedSlug } from '../src/scripts/dated-name-allocation.mjs';
 import { bindSelectionManifest } from '../src/scripts/delivery-selection-core.mjs';
 import {
   approvalViewFromText,
@@ -33,6 +34,7 @@ import {
   cleanHiddenDeltas,
   listHiddenDeltas,
   processHiddenDelivery,
+  publicationMatches,
   recordHiddenDeltas,
 } from '../src/scripts/requirement-deltas-hidden-core.mjs';
 import { main as cli } from '../src/scripts/requirement-deltas.mjs';
@@ -188,24 +190,38 @@ test('CLI publication guard checks the final public surfaces and leaves the priv
     ).error?.code,
     'receipt-missing',
   );
-  const name = 'Private sequence protocol';
+  const name = 'Private invoice sequence protocol';
   const { artifactDir, file } = await f.plan(f.change('BILL-001', name));
   const recorded = await run('pending-record', { artifactDir, file, delivery });
   assert.equal(recorded.data?.status, 'recorded', JSON.stringify(recorded));
   const before = await run('pending-list');
-  for (const [texts, token] of [
-    [{ ...clean, title: 'Implement BILL-001' }, 'BILL-001'],
+  for (const [texts, token, matches] of [
+    [{ ...clean, title: 'Implement BILL-001' }, 'BILL-001', [{ surface: 'title', class: 'id' }]],
     [
       { ...clean, body: `${clean.body}\n\nRequirement deltas: pending — delta-hidden-pending` },
       'delta-hidden-pending',
+      [{ surface: 'body', class: 'machine-line' }],
     ],
-    [{ commits: [`feat: use ${name}`] }, name],
-    [{ comments: ['Follow the approved requirement.'] }, 'Follow the approved requirement.'],
+    [
+      { commits: ['fix: unrelated', `feat: use ${name}`] },
+      name,
+      [{ surface: 'commit', index: 1, class: 'requirement-name' }],
+    ],
+    [
+      { comments: ['Follow the approved requirement.'] },
+      'Follow the approved requirement.',
+      [{ surface: 'comment', index: 0, class: 'requirement-text' }],
+    ],
   ]) {
     const result = await check(texts);
     assert.equal(result.error?.code, 'publication-private', JSON.stringify(result));
     assert.ok(!JSON.stringify(result).includes(token));
+    assert.deepEqual(result.error.details.matches, matches, JSON.stringify(result));
   }
+  // A three-word excerpt of the 4-word name passes in prose.
+  assert.deepEqual((await check({ commits: ['feat: use invoice sequence protocol'] })).data, {
+    status: 'clear',
+  });
   assert.deepEqual((await check(clean)).data, { status: 'clear' });
   assert.deepEqual(await run('pending-list'), before);
   f.git('remote', 'set-url', '--push', 'origin', 'https://github.com/example/other.git');
@@ -217,6 +233,7 @@ test('CLI publication guard checks the final public surfaces and leaves the priv
   const corrupt = await check(clean);
   assert.equal(corrupt.error?.code, 'invalid-record', JSON.stringify(corrupt));
   assert.ok(!JSON.stringify(corrupt).includes(name));
+  assert.equal(corrupt.error.details, undefined);
 });
 
 test('CLI publication guard retains same-source protection across stale heads and retargets', async (t) => {
@@ -224,14 +241,21 @@ test('CLI publication guard retains same-source protection across stale heads an
   const { run, delivery } = githubFixture(f);
   const check = (candidate, title) =>
     run('pending-publication-check', { delivery: candidate, texts: { title } });
-  const name = 'Private sequence protocol';
+  const name = 'Private invoice sequence protocol';
   const { artifactDir, file } = await f.plan(f.change('BILL-001', name));
   const recorded = await run('pending-record', { artifactDir, file, delivery });
   const { key, attemptId } = recorded.data;
   const clean = 'Improve invoice processing';
   const retargeted = { ...delivery, target: 'other' };
-  assert.equal((await check(retargeted, clean)).error?.code, 'unexpected-base');
-  assert.equal((await check(retargeted, name)).error?.code, 'publication-private');
+  const unexpectedBase = await check(retargeted, clean);
+  assert.equal(unexpectedBase.error?.code, 'unexpected-base');
+  assert.equal(unexpectedBase.error.details, undefined);
+  const retargetedPrivate = await check(retargeted, name);
+  assert.equal(retargetedPrivate.error?.code, 'publication-private');
+  assert.deepEqual(retargetedPrivate.error.details.matches, [
+    { surface: 'title', class: 'requirement-name' },
+  ]);
+  assert.ok(!JSON.stringify(retargetedPrivate).includes(name));
 
   const head = commit(
     f,
@@ -266,6 +290,310 @@ test('CLI publication guard detects the generated branch slug before any text is
   });
   assert.equal(result.error?.code, 'publication-private', JSON.stringify(result));
   assert.ok(!JSON.stringify(result).includes(branch));
+  assert.deepEqual(result.error.details.matches, [
+    { surface: 'branch', class: 'requirement-name' },
+  ]);
+});
+
+// A captured record has no delivery attempts, so every candidate branch is checked against it.
+function scenarioText(name, when, then) {
+  return `### Scenario: ${name}\n\n${when.map((line) => `- WHEN ${line}`).join('\n')}\n${then.map((line) => `- THEN ${line}`).join('\n')}`;
+}
+
+function customChange(f, id, name, note, scenarios, text = f.billing) {
+  return edit(
+    'modify',
+    id,
+    `Base: ${hashOf(text, id)}`,
+    `## ${id}: ${name}\n\n${note}\n\n${scenarios.join('\n\n')}\n`,
+  );
+}
+
+async function capturedFixture(t, records) {
+  const f = await fixture(t);
+  const { run, delivery } = githubFixture(f);
+  for (const [index, record] of records.entries()) {
+    const edits = customChange(f, record.id, record.name, record.note ?? 'Keep it tidy.', [
+      ...(record.scenarios ?? [scenarioText('Plain case', ['it starts'], ['it ends'])]),
+    ]);
+    const { artifactDir, file } = await f.plan(edits, `capture-${index}`);
+    const captured = await run('pending-record', { artifactDir, file });
+    assert.equal(captured.data?.status, 'captured', JSON.stringify(captured));
+  }
+  const check = (texts = {}, branch = delivery.branch) => {
+    try {
+      f.git('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+    } catch {
+      f.git('branch', branch, delivery.head);
+    }
+    return run('pending-publication-check', { delivery: { ...delivery, branch }, texts });
+  };
+  return { f, run, delivery, check };
+}
+
+const matchKey = (match) => `${match.surface}:${match.index ?? ''}:${match.class}`;
+function assertPrivate(result, expected, ...tokens) {
+  const text = JSON.stringify(result);
+  assert.equal(result.error?.code, 'publication-private', text);
+  assert.deepEqual(result.error.details.matches.map(matchKey).sort(), expected.sort(), text);
+  for (const token of tokens) assert.ok(!text.includes(token), `${token} leaked: ${text}`);
+}
+const assertClear = (result) => assert.deepEqual(result.data, { status: 'clear' });
+
+test('publication check lets ordinary prose pass and blocks ids and 4-word phrases as whole word sequences', async (t) => {
+  const { check } = await capturedFixture(t, [
+    {
+      id: 'BILL-001',
+      name: 'Zorbel',
+      note: 'Quibble frobnicates widgets today.',
+      scenarios: [
+        scenarioText(
+          'Whitespace-only name',
+          ['a blank name arrives'],
+          ['the default name gets applied'],
+        ),
+        scenarioText('Surrounding whitespace', ['padding arrives'], ['padding is trimmed']),
+      ],
+    },
+  ]);
+  // The #1044 shape: 2-3 word scenario names and requirement name pass in commit and body.
+  assertClear(
+    await check({
+      commits: ['fix: empty or whitespace-only name falls back to default', 'chore: zorbel'],
+      body: 'surrounding whitespace is trimmed',
+      title: 'fix: whitespace-only name',
+      comments: ['please trim a blank name'],
+    }),
+  );
+  // Ids block at any length and spelling that normalizes to the same words; a longer id does not.
+  for (const id of ['Implements BILL-001', 'see bill 001 here', 'uses BILL_001 now']) {
+    assertPrivate(await check({ body: id }), ['body::id'], 'BILL');
+  }
+  assertClear(await check({ body: 'Implements BILL-0012 and BILL-0011' }));
+  // A 4-word `then` line blocks as a whole phrase, anywhere in a longer text; the words inside a
+  // longer word do not.
+  assertPrivate(
+    await check({ commits: ['fix: one', 'fix: so the default name gets applied now'] }),
+    ['commit:1:scenario-step'],
+    'gets applied',
+  );
+  assertClear(await check({ commits: ['fix: the default name gets appliedx now'] }));
+  assertClear(await check({ commits: ['fix: the default name gets'] }));
+  // A 4-word requirement text line blocks; the whole text and each line are tokens.
+  assertPrivate(
+    await check({ comments: ['note: Quibble frobnicates widgets today.'] }),
+    ['comment:0:requirement-text'],
+    'Quibble',
+  );
+  assertClear(await check({ comments: ['note: Quibble frobnicates widgets'] }));
+});
+
+test('publication check blocks a 4-word requirement or scenario name as a phrase and passes 2-3 word names', async (t) => {
+  const { check } = await capturedFixture(t, [
+    {
+      id: 'BILL-001',
+      name: 'Gamma ledger rotation policy',
+      scenarios: [
+        scenarioText('Omega seal handling routine', ['it starts'], ['it ends']),
+        scenarioText('Delta seal', ['it starts'], ['it ends']),
+      ],
+    },
+  ]);
+  assertPrivate(
+    await check({ title: 'use the Gamma Ledger rotation policy' }),
+    ['title::requirement-name'],
+    'Gamma',
+  );
+  assertPrivate(
+    await check({ body: 'about omega seal handling routine.' }),
+    ['body::scenario-name'],
+    'Omega',
+  );
+  assertClear(await check({ title: 'gamma ledger rotation', body: 'omega seal handling' }));
+  assertClear(await check({ commits: ['delta seal', 'the delta seal is fine'] }));
+  assertClear(
+    await check({ body: 'omega seal handling routines and gamma ledger rotation policies' }),
+  );
+});
+
+test('publication check matches a branch by slug segments and keeps ordinary branches clear', async (t) => {
+  const { check } = await capturedFixture(t, [
+    {
+      id: 'BILL-001',
+      name: 'Billing',
+      scenarios: [
+        scenarioText('Whitespace-only name', ['a blank name arrives'], ['the default applies']),
+        scenarioText('Omega seal handling routine', ['a sealed batch arrives'], ['it ends']),
+      ],
+    },
+  ]);
+  // Passing branches are paired with blocking ones on the same record setup.
+  assertPrivate(await check({}, 'feat/billing-export'), ['branch::requirement-name'], 'billing');
+  // A scenario name or step of 4 or more words blocks a branch; 2-3 word ones pass below.
+  assertPrivate(
+    await check({}, 'feat/omega-seal-handling-routine'),
+    ['branch::scenario-name'],
+    'omega',
+  );
+  assertPrivate(await check({}, 'fix/a-sealed-batch-arrives'), ['branch::scenario-step'], 'sealed');
+  assertPrivate(await check({}, 'feat/Billing-Export'), ['branch::requirement-name'], 'Billing');
+  assertPrivate(await check({}, 'feat/BILL-001-export'), ['branch::id'], 'BILL');
+  assertPrivate(await check({}, 'feat/bill-001'), ['branch::id'], 'bill-001');
+  assertClear(await check({}, 'feat/rebilling'));
+  assertClear(await check({}, 'feat/billings'));
+  assertClear(await check({}, 'fix/whitespace-only-name'));
+  assertClear(await check({}, 'feat/bill-0012'));
+});
+
+test('publication check blocks a branch with the slug of a requirement name of any length and a raw umlaut', async (t) => {
+  const { check } = await capturedFixture(t, [{ id: 'BILL-001', name: 'Größe prüfen' }]);
+  assertPrivate(await check({}, 'feat/groesse-pruefen'), ['branch::requirement-name'], 'prüfen');
+  assertPrivate(await check({}, 'feat/GRÖSSE-PRÜFEN-now'), ['branch::requirement-name'], 'PRÜFEN');
+  assertClear(await check({}, 'feat/groessen-pruefen'));
+});
+
+test('publication check blocks a hand-typed branch with a non-Latin requirement name', async (t) => {
+  const { check } = await capturedFixture(t, [{ id: 'BILL-001', name: 'Оплата' }]);
+  assertPrivate(await check({}, 'feat/оплата'), ['branch::requirement-name'], 'оплата');
+  assertClear(await check({}, 'feat/other'));
+});
+
+test('publication check blocks no-space script tokens of any length in every surface', async (t) => {
+  const { check } = await capturedFixture(t, [
+    {
+      id: 'BILL-001',
+      name: 'Zorbel',
+      note: 'ชำระเงินแล้ว',
+      scenarios: [scenarioText('請求書', ['ปุ่มกด'], ['支払い完了'])],
+    },
+  ]);
+  assertPrivate(
+    await check({ commits: ['fix: 請求書 handling'], body: 'ok' }),
+    ['commit:0:scenario-name'],
+    '請求書',
+  );
+  assertPrivate(await check({ comments: ['x', 'ปุ่มกด'] }), ['comment:1:scenario-step'], 'ปุ่ม');
+  assertPrivate(await check({ title: '支払い完了' }), ['title::scenario-step'], '支払い');
+  assertPrivate(await check({ body: 'ชำระเงินแล้ว' }), ['body::requirement-text'], 'ชำระ');
+  assertClear(await check({ title: 'plain title', body: 'plain body', comments: ['a'] }));
+});
+
+test('publication check blocks the generated branch of a name longer than 80 characters', async (t) => {
+  const name =
+    'Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar';
+  assert.ok(uncappedSlug(name).length > 80);
+  const { check } = await capturedFixture(t, [{ id: 'BILL-001', name }]);
+  const generated = `delivery/${slugify(name)}`;
+  assertPrivate(await check({}, generated), ['branch::requirement-name'], 'alpha');
+  // A shorter prefix of the generated slug is not the whole name and the same setup passes.
+  assertClear(await check({}, 'delivery/alpha-bravo-charlie'));
+});
+
+test('uncapped slug equals slugify for inputs under 80 characters and slugify caps only the long ones', () => {
+  for (const text of [
+    'Überprüfe private Nummern',
+    'Größe  prüfen!',
+    '  Edge--hyphens  ',
+    'Ünïcode ßtraße',
+    '',
+    'a'.repeat(79),
+  ])
+    assert.equal(uncappedSlug(text), slugify(text), text);
+  const long = `${'abcd '.repeat(30)}end`;
+  assert.ok(uncappedSlug(long).length > 80);
+  assert.ok(slugify(long).length <= 80);
+  assert.ok(uncappedSlug(long).startsWith(slugify(long)));
+});
+
+test('publication check reports the matches of every matching record in one refusal', async (t) => {
+  const { check } = await capturedFixture(t, [
+    { id: 'BILL-001', name: 'Private invoice sequence protocol' },
+    { id: 'BILL-002', name: 'Hidden ledger rotation policy' },
+  ]);
+  const result = await check({
+    commits: ['feat: use Private invoice sequence protocol'],
+    comments: ['also hidden ledger rotation policy'],
+    title: 'Implements BILL-002',
+  });
+  assertPrivate(
+    result,
+    ['commit:0:requirement-name', 'comment:0:requirement-name', 'title::id'],
+    'ledger',
+    'sequence',
+  );
+  assertClear(await check({ commits: ['feat: use invoice sequence'] }));
+});
+
+test('a machine line refuses as publication-private even when a record file is corrupt, and a corrupt file alone is invalid-record', async (t) => {
+  const { f, check } = await capturedFixture(t, [{ id: 'BILL-001', name: 'Zorbel' }]);
+  const directory = join(f.root, LOCK_DIRECTORY);
+  const pending = (await readdir(directory)).find((name) => name.startsWith('pending-'));
+  await writeFile(join(directory, pending), 'not json');
+  const refused = await check({ body: 'Requirement deltas: pending' });
+  assertPrivate(refused, ['body::machine-line'], 'Zorbel');
+  const corrupt = await check({ body: 'plain' });
+  assert.equal(corrupt.error?.code, 'invalid-record', JSON.stringify(corrupt));
+  assert.equal(corrupt.error.details, undefined);
+});
+
+test('a record that fails token validation after an earlier match keeps the publication-private refusal', async (t) => {
+  const forge = async (f, position) => {
+    const directory = join(f.root, LOCK_DIRECTORY);
+    const names = (await readdir(directory)).filter((name) => name.startsWith('pending-')).sort();
+    const target = join(directory, names.at(position));
+    const { value } = JSON.parse(await readFile(target, 'utf8'));
+    const [delta] = value.snapshot.payload.members.deltas;
+    delta.record.scenarios[0].when = 'not a list';
+    value.payloadHash = digest(value.snapshot);
+    await writeFile(target, canonicalJson({ value, version: digest(value) }));
+    return delta.id;
+  };
+  const digest = (value) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+  const records = [
+    { id: 'BILL-001', name: 'Private invoice sequence protocol' },
+    { id: 'BILL-002', name: 'Hidden ledger rotation policy' },
+  ];
+  // Records are scanned in file-name order, so the forged last file is scanned after the valid
+  // one has matched the title. Its own id stands alone in the body: the exact match list shows
+  // that the forged record adds no match.
+  const later = await capturedFixture(t, records);
+  const forgedId = await forge(later.f, -1);
+  const valid = records.find(({ id }) => id !== forgedId);
+  const texts = { title: `feat: use ${valid.name}`, body: `Implements ${forgedId}` };
+  assertPrivate(await later.check(texts), ['title::requirement-name'], valid.name, forgedId);
+  // The forged record before any match is the record-level failure it always was.
+  const earlier = await capturedFixture(t, records);
+  await forge(earlier.f, 0);
+  assert.equal((await earlier.check(texts)).error?.code, 'invalid-record');
+});
+
+// The refusal carries only the allowed surface, index and class values, never a token or excerpt.
+test('publication matches keep only allowed fields and values', () => {
+  assert.deepEqual(
+    publicationMatches({
+      matches: [
+        { surface: 'body', class: 'id', token: 'BILL-001', excerpt: 'Implements BILL-001' },
+        { surface: 'commit', index: 2, class: 'scenario-step', token: 'it ends' },
+        { surface: 'title', index: 3, class: 'requirement-name' },
+        { surface: 'comment', index: 0, class: 'machine-line' },
+        { surface: 'readme', class: 'id' },
+        { surface: 'body', class: 'excerpt' },
+        { surface: 'commit', index: -1, class: 'id' },
+        { surface: 'commit', index: 1.5, class: 'id' },
+        { surface: 'commit', index: '1', class: 'id' },
+        { surface: 'comment', class: 'id' },
+        null,
+      ],
+    }),
+    [
+      { surface: 'body', class: 'id' },
+      { surface: 'commit', index: 2, class: 'scenario-step' },
+      { surface: 'title', class: 'requirement-name' },
+      { surface: 'comment', index: 0, class: 'machine-line' },
+    ],
+  );
+  assert.deepEqual(publicationMatches(undefined), []);
+  assert.deepEqual(publicationMatches({ matches: 'body' }), []);
 });
 
 function block(id, name, language = 'en', note = 'Follow this requirement.') {

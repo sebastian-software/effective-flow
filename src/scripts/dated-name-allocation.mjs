@@ -61,10 +61,10 @@ const DIGRAPHS = Object.freeze({
 });
 
 // NFC, German digraphs, lowercase, NFKD without combining marks, non-`[a-z0-9]` runs to one
-// hyphen, edge hyphens trimmed, then capped at 80 characters at the last hyphen at or before the
-// cap (a hard cut when the head has none) and trimmed again.
-export function slugify(text) {
-  let slug = String(text)
+// hyphen, edge hyphens trimmed; no length cap. The hidden publication check segments a branch
+// with it.
+export function uncappedSlug(text) {
+  return String(text)
     .normalize('NFC')
     .replace(/[äöüßÄÖÜẞ]/g, (character) => DIGRAPHS[character])
     .toLowerCase()
@@ -72,6 +72,12 @@ export function slugify(text) {
     .replace(/\p{M}/gu, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+// `uncappedSlug`, then capped at 80 characters at the last hyphen at or before the cap (a hard
+// cut when the head has none) and trimmed again.
+export function slugify(text) {
+  let slug = uncappedSlug(text);
   if (slug.length > SLUG_MAX_LENGTH) {
     const cut = slug.lastIndexOf('-', SLUG_MAX_LENGTH);
     slug = (cut > 0 ? slug.slice(0, cut) : slug.slice(0, SLUG_MAX_LENGTH)).replace(/^-+|-+$/g, '');

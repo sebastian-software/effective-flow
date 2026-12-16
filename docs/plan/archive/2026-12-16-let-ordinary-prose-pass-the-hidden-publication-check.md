@@ -1,6 +1,6 @@
 # Let ordinary prose pass the hidden publication check
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/2.0-integration
@@ -347,3 +347,80 @@ Deep interactive review (second pass, same day):
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-16
+
+### Requirement
+
+Hidden-mode `pending-publication-check` refuses only texts that carry identifying private
+material: a requirement id anywhere, any other private token as a whole phrase of four or more
+words, requirement names in the branch at any length, and private text in a script written
+without spaces at any length. Ordinary prose that only shares short common words with private
+names passes. A `publication-private` refusal names each surface and token class, never the
+private text (#1052).
+
+### Architecture decisions
+
+- Words come from NFKC, lowercase and splitting on runs outside `[\p{L}\p{M}\p{N}]`; a token
+  matches only as a contiguous word sequence, so substrings inside longer words never match.
+- `MIN_PHRASE_WORDS = 4` for names, text lines and steps; requirement ids always block.
+- The branch is checked by its uncapped slug segments (`uncappedSlug`, the `slugify`
+  normalization without the 80-character cap) and by its word sequence; ids and requirement
+  names block there at any length.
+- Tokens containing Han, Hiragana, Katakana, Thai, Lao, Khmer or Myanmar characters keep the
+  normalized substring match at any length on every surface (fail closed).
+- Refusal precedence: machine lines refuse before `scan()`; then `scan()` failures; then record
+  failures in scan order until the first match; after a match remaining records contribute
+  matches only; finally `publication-private` with all collected matches.
+- `publicationMatches` rebuilds `details.matches` from an allowlist (`surface`, `index` only for
+  commits and comments, `class`), so no other field reaches the CLI caller.
+
+### Affected files
+
+- `src/scripts/dated-name-allocation.mjs`: exported `uncappedSlug`; `slugify` output unchanged.
+- `src/scripts/requirement-deltas-hidden-core.mjs`: word matching, surfaces, precedence,
+  `publicationMatches`.
+- `src/scripts/requirement-deltas.mjs`: adds `details.matches` to `publication-private`
+  refusals; usage comment.
+- `src/shared/requirement-deltas.md`: matching rule, machine-line class and refusal details.
+- `test/requirement-deltas-hidden-core.test.mjs`: 59 tests.
+
+### Implementation details
+
+The core builds a word form per surface (branch, title, body, each commit, each comment) and
+classifies each private token as `id`, `requirement-name`, `requirement-text`, `scenario-name` or
+`scenario-step`. Eligible tokens are matched as whole word sequences; the branch additionally
+matches against its slug segments. The refusal is raised before the second `verifyPublication`,
+as before. Two existing fixtures with a three-word name were lengthened to four words.
+
+### Test results
+
+- Phase 5 full suite in CI order on the complete change: `pnpm agent:check` passed;
+  `pnpm test` 9483 tests, 0 failed, 98 skipped; `node build.mjs` passed;
+  `pnpm test:distribution` passed.
+- Review corrections afterwards were verified targeted: `pnpm agent:check` and `node build.mjs`
+  passed; `test/requirement-deltas-hidden-core.test.mjs` 59/59; the four test files reading
+  `requirement-deltas.md` 981/981; `pnpm test:workflow-contracts` has no mapped tests for the
+  changed fragment (not covered, targeted).
+- Behavioural eval verify for all five suites: no integrity errors; existing evidence debt
+  (stale or absent scenarios) remains.
+
+### Review result
+
+One Node.js review with all severities, one incorporation pass, a scoped re-check and two
+floor-hit full passes on the contract fragment. All findings were Notes; six were fixed and one
+wording nit was closed (it fails closed). No open findings.
+
+## Review findings
+
+**Date:** 2026-12-16
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     6 |
+| Open / Not implemented |     0 |
