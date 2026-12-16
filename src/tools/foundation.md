@@ -157,7 +157,7 @@ options:
 A run that cannot ask stops here with the list and writes nothing. On `Write`, call `write` with
 `{cwd, concept, files: [{path, content}]}`. `FOUNDATION_CONFLICT`, `FOUNDATION_PLAN_EXISTS`,
 `FOUNDATION_PLAN_INVALID`, `FOUNDATION_PLAN_UNREADABLE`, `FOUNDATION_ENTRY_STATE_INVALID` or
-`FOUNDATION_NOT_ADMITTED` stop with the returned details; `WRITE_FAILED` reports `restored` and every `leftover` path.
+`FOUNDATION_NOT_ADMITTED` stop with the returned details; `WRITE_FAILED` keeps every file already created, never deleting one, and reports `restored: false` with each of them in `leftover`.
 
 ## Phase 5: Report
 

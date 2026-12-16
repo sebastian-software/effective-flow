@@ -811,7 +811,9 @@ test('write: writes once, a retry keeps identical files and refuses a second fir
   assert.equal(existsSync(join(root, 'docs/plan/2026-12-16-first-slice-again.md')), false);
 });
 
-test('write: a failure part way removes every file and directory the call created', async (t) => {
+// Invariant: a failure part way never deletes a file the call created, since other writers may
+// already have edited it: every created file stays, is reported as left over, and `restored` is false.
+test('write: a failure part way keeps and reports every file the call created', async (t) => {
   const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   await approveConcept(root);
   const before = snapshot(root);
@@ -831,11 +833,13 @@ test('write: a failure part way removes every file and directory the call create
     'WRITE_FAILED',
     failing,
   );
-  assert.equal(error.details.restored, true, JSON.stringify(error.details));
-  assert.deepEqual(error.details.leftover, []);
-  assert.deepEqual(snapshot(root), before);
-  assert.equal(existsSync(join(root, 'docs/system')), false);
-  assert.equal(existsSync(join(root, 'docs/plan')), false);
+  const created = Object.keys(snapshot(root)).filter((relative) => !(relative in before));
+  assert.equal(created.length, 2, JSON.stringify(created));
+  assert.equal(error.details.restored, false, JSON.stringify(error.details));
+  for (const relative of created) {
+    assert.ok(error.details.leftover.includes(relative), JSON.stringify(error.details));
+  }
+  assert.deepEqual(temporaries(root), []);
 });
 
 // A filesystem whose `nth` exclusive create matching `pick` writes a partial text and then fails;
@@ -884,10 +888,10 @@ const isTemporary = (target) => /\/\.foundation-[0-9a-f]+\.tmp$/.test(target);
 const temporaries = (root) =>
   Object.keys(snapshot(root)).filter((relative) => isTemporary(`/${relative}`));
 
-// Invariant: a failure inside a content write (not only at the link) leaves no temporary or partial
-// file: the temporary file, or in the no-hard-link fallback the target this call opened, is removed,
-// and every file and directory the call created before is restored.
-test('write: a failing content write removes its temporary or partial file', async (t) => {
+// Invariant: a failure inside a content write (not only at the link) leaves no unreported temporary
+// or partial file: a temporary file nobody else sees is removed, a no-hard-link fallback target
+// other writers can see is kept and reported, and files created before stay and are reported.
+test('write: a failing content write removes its temporary and reports a visible target', async (t) => {
   for (const [label, options] of [
     ['temporary', { nth: 3, pick: isTemporary }],
     ['fallback target', { nth: 3, pick: (target) => !isTemporary(target), linkUnsupported: true }],
@@ -902,10 +906,16 @@ test('write: a failing content write removes its temporary or partial file', asy
       failingCreate(options),
     );
     assert.equal(error.details.cause, 'ENOSPC', label);
-    assert.equal(error.details.restored, true, `${label}: ${JSON.stringify(error.details)}`);
-    assert.deepEqual(error.details.leftover, [], label);
-    assert.deepEqual(snapshot(root), before, label);
-    assert.equal(existsSync(join(root, 'docs/system')), false, label);
+    assert.equal(error.details.restored, false, `${label}: ${JSON.stringify(error.details)}`);
+    const created = Object.keys(snapshot(root)).filter((relative) => !(relative in before));
+    assert.equal(created.length, 2, `${label}: ${JSON.stringify(created)}`);
+    for (const relative of created) {
+      assert.ok(
+        error.details.leftover.includes(relative),
+        `${label}: ${JSON.stringify(error.details)}`,
+      );
+    }
+    assert.deepEqual(temporaries(root), [], label);
   }
 
   // A temporary file that cannot be removed is reported, never silently left behind.
@@ -923,12 +933,13 @@ test('write: a failing content write removes its temporary or partial file', asy
   assert.ok(stuck.details.leftover.includes(left[0]), JSON.stringify(stuck.details));
 });
 
-// Invariant: failure cleanup never deletes content another writer put into a file this call
-// created: a fallback target edited in place after the failed write, and a created file edited just
-// before its removal, are kept and reported as left over.
+// Invariant: failure cleanup never deletes or moves content another writer put into a file this
+// call created: a fallback target edited in place after the failed write, and a created file edited
+// right before cleanup, stay under their own names with their content and are reported.
 test('write: cleanup keeps and reports a created file another writer changed', async (t) => {
   const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   await approveConcept(root);
+  const before = snapshot(root);
   const target = failingCreate({
     nth: 3,
     pick: (name) => !isTemporary(name),
@@ -957,42 +968,28 @@ test('write: cleanup keeps and reports a created file another writer changed', a
     'WRITE_FAILED',
     target,
   );
-  // Without hard links the edited file cannot be put back under its name; it stays under the
-  // private claim name, with its content, and that path is reported.
   assert.ok(edited !== null, 'the in-place edit ran');
   assert.equal(error.details.restored, false);
-  const kept = temporaries(root);
-  assert.equal(kept.length, 1, JSON.stringify(kept));
-  assert.equal(readFileSync(join(root, kept[0]), 'utf8'), 'partial edited by someone else');
-  assert.ok(error.details.leftover.includes(kept[0]), JSON.stringify(error.details));
+  assert.equal(readFileSync(edited, 'utf8'), 'partial edited by someone else');
+  assert.ok(error.details.leftover.includes(edited.slice(root.length + 1)));
+  assert.deepEqual(temporaries(root), []);
+  assert.equal(Object.keys(snapshot(root)).filter((r) => !(r in before)).length, 2);
 
-  // A created file edited right before its removal is claimed, found different and put back.
+  // A created file edited right before cleanup stays under its own name, edit included.
   const second = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
   await approveConcept(second.root);
   let links = 0;
   let first = null;
-  const touch = (name) => {
-    if (name === first && edited !== 'done') {
-      edited = 'done';
-      appendFileSync(name, '\nedited by someone else');
-    }
-  };
-  edited = null;
   const racing = {
     fs: {
       link: async (from, to) => {
         links += 1;
-        if (links === 3) throw Object.assign(new Error('disk full'), { code: 'EIO' });
+        if (links === 3) {
+          appendFileSync(first, '\nedited by someone else');
+          throw Object.assign(new Error('disk full'), { code: 'EIO' });
+        }
         await nodeFs.link(from, to);
         first ??= to;
-      },
-      unlink: async (name) => {
-        touch(name);
-        return nodeFs.unlink(name);
-      },
-      rename: async (from, to) => {
-        touch(from);
-        return nodeFs.rename(from, to);
       },
     },
   };
@@ -1002,7 +999,6 @@ test('write: cleanup keeps and reports a created file another writer changed', a
     'WRITE_FAILED',
     racing,
   );
-  assert.equal(edited, 'done');
   assert.match(readFileSync(first, 'utf8'), /edited by someone else$/);
   assert.equal(failed.details.restored, false);
   assert.ok(
