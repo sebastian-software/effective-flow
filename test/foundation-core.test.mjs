@@ -621,6 +621,80 @@ test('inspect: a first plan is found again by its source line and concept link',
   ]);
 });
 
+// Invariant: archiving moves a plan without rewriting its links, so an archived first plan still
+// carries the `../concept/...` text written from the plan directory and must be found by it.
+test('inspect: an archived first plan keeps its plan-directory concept link', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  write(root, 'docs/plan/archive/2026-12-15-first-slice.md', planText());
+  const data = await ok('inspect', { cwd: root, concept: CONCEPT });
+  assert.deepEqual(data.firstPlans, [
+    { path: 'docs/plan/archive/2026-12-15-first-slice.md', title: 'First slice' },
+  ]);
+});
+
+// Invariant: first-plan discovery is complete or it fails; an unreadable plan or directory never
+// reads as "no first plan".
+test('inspect: an unreadable plan directory or plan stops discovery', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  const outside = join(root, '..', 'foundation-outside.md');
+  writeFileSync(outside, planText());
+  t.after(() => rmSync(outside, { force: true }));
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  symlinkSync(outside, join(root, 'docs/plan/2026-12-15-linked.md'));
+  const linked = await refused(
+    'inspect',
+    { cwd: root, concept: CONCEPT },
+    'FOUNDATION_PLAN_UNREADABLE',
+  );
+  assert.equal(linked.details.reason, 'plan-not-regular');
+  rmSync(join(root, 'docs/plan/2026-12-15-linked.md'));
+
+  writeFileSync(join(root, 'docs/plan/2026-12-15-invalid.md'), Buffer.from([0xff, 0xfe, 0xfd]));
+  const invalid = await refused(
+    'inspect',
+    { cwd: root, concept: CONCEPT },
+    'FOUNDATION_PLAN_UNREADABLE',
+  );
+  assert.equal(invalid.details.reason, 'plan-unreadable');
+  rmSync(join(root, 'docs/plan/2026-12-15-invalid.md'));
+
+  const failing = {
+    runner: createProcessRunner(),
+    env: GIT_ENV,
+    fs: {
+      readdir: async (target, ...rest) => {
+        if (String(target).endsWith('docs/plan'))
+          throw Object.assign(new Error('x'), { code: 'EACCES' });
+        return nodeFs.readdir(target, ...rest);
+      },
+    },
+  };
+  const denied = await foundation('inspect', { cwd: root, concept: CONCEPT }, failing);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.error.code, 'FOUNDATION_PLAN_UNREADABLE');
+  assert.equal(denied.error.details.reason, 'directory-unreadable');
+});
+
+// Invariant: two concurrent writes naming different first-plan files create at most one plan.
+test('write: concurrent writes with different plan names create one first plan', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const named = (name) => [
+    ...foundingFiles().filter((file) => file.path !== PLAN && file.path !== 'docs/system/index.md'),
+    { path: `docs/plan/${name}.md`, content: planText() },
+  ];
+  const results = await Promise.all(
+    ['2026-12-15-alpha', '2026-12-15-beta'].map((name) =>
+      foundation('write', { cwd: root, concept: CONCEPT, files: named(name) }, deps()),
+    ),
+  );
+  assert.equal(results.filter((result) => result.ok).length, 1, JSON.stringify(results));
+  const failed = results.find((result) => !result.ok);
+  assert.equal(failed.error.code, 'FOUNDATION_PLAN_EXISTS');
+  const plans = readdirSync(join(root, 'docs/plan')).filter((name) => name.endsWith('.md'));
+  assert.equal(plans.length, 1);
+});
+
 // ---------------------------------------------------------------------------------------------
 // write
 

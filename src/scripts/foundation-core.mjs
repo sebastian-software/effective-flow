@@ -54,6 +54,7 @@ export const FOUNDATION_ERROR_CODES = Object.freeze([
   'FOUNDATION_CONFLICT',
   'FOUNDATION_PLAN_EXISTS',
   'FOUNDATION_PLAN_INVALID',
+  'FOUNDATION_PLAN_UNREADABLE',
   'FOUNDATION_ENTRY_STATE_INVALID',
   'WRITE_FAILED',
   'INTERNAL_ERROR',
@@ -633,13 +634,18 @@ async function admissionOf(layout, concept, context) {
 // First plans
 
 // The first-plan facts of a plan text in `directory`: its title when the header carries
-// `**Source:** effective-flow foundation` and the body links the concept file, otherwise null.
-function firstPlanFacts(text, directory, concept) {
+// `**Source:** effective-flow foundation` and the body links the concept file, otherwise null. A
+// link is also resolved from each of `alsoFrom`: archiving moves a plan without rewriting its
+// links, so an archived plan still carries the link text written from the plan directory.
+function firstPlanFacts(text, directory, concept, alsoFrom = []) {
   const lines = splitLines(text);
   const headingEnd = lines.findIndex((line, index) => index > 0 && /^##\s/.test(line));
   const header = lines.slice(0, headingEnd === -1 ? lines.length : headingEnd);
   if (!header.some((line) => FIRST_PLAN_SOURCE_LINE.test(line))) return null;
-  const links = extractLinkTargets(lines).map((target) => resolveEntryLink(directory, target));
+  const targets = extractLinkTargets(lines);
+  const links = [directory, ...alsoFrom].flatMap((from) =>
+    targets.map((target) => resolveEntryLink(from, target)),
+  );
   if (!links.includes(concept)) return null;
   const title =
     lines
@@ -649,16 +655,70 @@ function firstPlanFacts(text, directory, concept) {
   return { title };
 }
 
-// The plans in `plan.dir` and its `archive/` that are first plans of the concept.
+function unreadablePlans(reason, relative, error) {
+  fail('FOUNDATION_PLAN_UNREADABLE', 'the plan directories cannot be read completely', {
+    reason,
+    path: relative,
+    ...(error?.code ? { cause: error.code } : {}),
+  });
+}
+
+// The `*.md` names directly in one plan directory, read strictly: a missing directory is empty,
+// any other failure, a directory that is no real directory, or an entry that is no regular file
+// stops discovery, because an unreadable plan could be the concept's first plan.
+async function strictMarkdownFiles(fs, absolute, relative, { allowUnsafeDirectory = false } = {}) {
+  let info;
+  try {
+    info = await lstatOrNull(fs, absolute);
+  } catch (error) {
+    return unreadablePlans('directory-unreadable', relative, error);
+  }
+  if (info === null) return [];
+  if (!info.isDirectory()) {
+    // A symlinked or non-directory `plan.dir` is an unsafe write root (every plan target below it
+    // is refused), so it holds no plan a write could duplicate.
+    return allowUnsafeDirectory ? [] : unreadablePlans('directory-not-regular', relative);
+  }
+  let names;
+  try {
+    names = await fs.readdir(absolute);
+  } catch (error) {
+    return unreadablePlans('directory-unreadable', relative, error);
+  }
+  const files = [];
+  for (const name of names.filter((entry) => entry.endsWith('.md')).sort()) {
+    let entry;
+    try {
+      entry = await lstatOrNull(fs, path.join(absolute, name));
+    } catch (error) {
+      return unreadablePlans('plan-unreadable', `${relative}/${name}`, error);
+    }
+    if (entry !== null) {
+      if (!entry.isFile()) return unreadablePlans('plan-not-regular', `${relative}/${name}`);
+      files.push(name);
+    }
+  }
+  return files;
+}
+
+// The plans in `plan.dir` and its `archive/` that are first plans of the concept. Discovery is
+// complete or it fails: a directory or plan that cannot be read never reads as "no plan".
 async function firstPlansOf(layout, concept, fs) {
   if (layout.dirs.plan === null) return [];
   const found = [];
   for (const directory of [layout.dirs.plan, `${layout.dirs.plan}/archive`]) {
     const absolute = path.join(layout.root, ...directory.split('/'));
-    for (const name of await markdownFiles(fs, absolute)) {
+    for (const name of await strictMarkdownFiles(fs, absolute, directory, {
+      allowUnsafeDirectory: directory === layout.dirs.plan,
+    })) {
       const text = await readRegularText(fs, path.join(absolute, name), MAX_PLAN_BYTES);
-      if (text === null) continue;
-      const facts = firstPlanFacts(text, directory, concept);
+      if (text === null) return unreadablePlans('plan-unreadable', `${directory}/${name}`);
+      const facts = firstPlanFacts(
+        text,
+        directory,
+        concept,
+        directory === layout.dirs.plan ? [] : [layout.dirs.plan],
+      );
       if (facts !== null) found.push({ path: `${directory}/${name}`, title: facts.title });
     }
   }
@@ -912,6 +972,81 @@ async function restoreCreated(fs, root, createdFiles, createdDirs, pending = [])
   return { restored: unique.length === 0, leftover: unique };
 }
 
+const WRITE_LOCK_NAME = 'foundation-first-plan.lock';
+const WRITE_LOCK_ATTEMPTS = 100;
+const WRITE_LOCK_DELAY_MS = 100;
+const WRITE_LOCK_STALE_MS = 10 * 60 * 1000;
+
+function lockFailure(cause) {
+  return fail('WRITE_FAILED', `foundation write lock unavailable: ${cause}`, {
+    cause,
+    restored: true,
+    leftover: [],
+  });
+}
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== 'ESRCH';
+  }
+}
+
+// One exclusive lock file in the Git directory of the layer root, so no tracked or ignored
+// checkout file is added. A lock whose owner process is gone, or that is older than the stale
+// bound, is taken over. Returns the release function, which removes only this call's own lock.
+async function acquireWriteLock(context, layout) {
+  const lines = await gitLines(context, layout.root, ['rev-parse', '--git-path', WRITE_LOCK_NAME]);
+  const relative = lines?.[0]?.trim();
+  if (!relative) return lockFailure('lock-path');
+  const lockPath = path.resolve(layout.root, relative);
+  const token = randomBytes(16).toString('hex');
+  const owner = JSON.stringify({ pid: process.pid, token, at: Date.now() });
+  for (let attempt = 0; attempt < WRITE_LOCK_ATTEMPTS; attempt += 1) {
+    let handle;
+    try {
+      handle = await context.fs.open(lockPath, WRITE_FLAGS, 0o600);
+    } catch (error) {
+      if (error?.code !== 'EEXIST') return lockFailure(error?.code ?? 'lock-open');
+      const held = await readRegularText(context.fs, lockPath, 4096);
+      let stale = held === null;
+      if (held !== null) {
+        try {
+          const parsed = JSON.parse(held);
+          stale =
+            !Number.isInteger(parsed.pid) ||
+            !processAlive(parsed.pid) ||
+            Date.now() - parsed.at > WRITE_LOCK_STALE_MS;
+        } catch {
+          stale = true;
+        }
+      }
+      if (stale) {
+        await context.fs.unlink(lockPath).catch(() => {});
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, WRITE_LOCK_DELAY_MS));
+      }
+      continue;
+    }
+    try {
+      await handle.writeFile(owner);
+    } catch (error) {
+      await handle.close().catch(() => {});
+      await context.fs.unlink(lockPath).catch(() => {});
+      return lockFailure(error?.code ?? 'lock-write');
+    }
+    await handle.close().catch(() => {});
+    return async () => {
+      if ((await readRegularText(context.fs, lockPath, 4096)) === owner) {
+        await context.fs.unlink(lockPath).catch(() => {});
+      }
+    };
+  }
+  return lockFailure('lock-held');
+}
+
 async function writeOperation(input, deps) {
   const context = makeContext(deps);
   const { layout, admission, files, firstPlans } = await prepare(input, context, (file) =>
@@ -952,39 +1087,44 @@ async function writeOperation(input, deps) {
       });
     }
   }
-  // A concurrent run may have written a first plan since the inspection; scan once more right
-  // before the first create (the narrow remaining race needs no lock).
-  if (absent.length > 0) {
-    const current = await firstPlansOf(layout, input.concept, context.fs);
-    checkPlanTargets(layout, input.concept, files, contentOf, current);
-  }
+  // Concurrent writes serialize on one lock held from the final first-plan scan until the files
+  // exist, so two calls naming different plan files cannot both pass the scan and create a plan.
   const createdFiles = [];
   const createdDirs = [];
   const pending = [];
+  const release = absent.length > 0 ? await acquireWriteLock(context, layout) : async () => {};
   try {
-    for (const file of absent) {
-      await ensureParents(context.fs, layout.root, file.path, createdDirs);
-      const content = contentOf.get(file.path);
-      await createExclusive(
+    if (absent.length > 0) {
+      const current = await firstPlansOf(layout, input.concept, context.fs);
+      checkPlanTargets(layout, input.concept, files, contentOf, current);
+    }
+    try {
+      for (const file of absent) {
+        await ensureParents(context.fs, layout.root, file.path, createdDirs);
+        const content = contentOf.get(file.path);
+        await createExclusive(
+          context.fs,
+          file.absolute,
+          content,
+          () => createdFiles.push({ absolute: file.absolute, content }),
+          pending,
+        );
+      }
+    } catch (error) {
+      const restore = await restoreCreated(
         context.fs,
-        file.absolute,
-        content,
-        () => createdFiles.push({ absolute: file.absolute, content }),
+        layout.root,
+        createdFiles,
+        createdDirs,
         pending,
       );
+      fail('WRITE_FAILED', `foundation write failed: ${error?.code ?? error?.message}`, {
+        cause: error?.code ?? 'write',
+        ...restore,
+      });
     }
-  } catch (error) {
-    const restore = await restoreCreated(
-      context.fs,
-      layout.root,
-      createdFiles,
-      createdDirs,
-      pending,
-    );
-    fail('WRITE_FAILED', `foundation write failed: ${error?.code ?? error?.message}`, {
-      cause: error?.code ?? 'write',
-      ...restore,
-    });
+  } finally {
+    await release();
   }
   const leftover = [];
   for (const file of pending) {
