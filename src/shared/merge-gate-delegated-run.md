@@ -698,6 +698,17 @@ on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` retu
 ### Before Phase 1
 
 ```lazy-include
+requirement-deltas
+when: a Hidden Mode run enters the gate for an open pull request, including every re-dispatch
+```
+
+In Hidden Mode, run `pending-check` per "Hidden delivery" before starting or resuming any
+Phase-1-or-later work on an open PR, including a retained conflict-validation stage. Take
+`headSha` and `baseRef` from a fresh `pr-status-read` as `expectedHead` and `expectedTarget`.
+Stop locally if either is unavailable or the helper returns no valid envelope. On `delivery-replaced`,
+take the terminal local handback and run Phase 6.
+
+```lazy-include
 pilot-measurement
 when: Phase 0 has resolved a non-observer `merge|report` mode, immediately before Phase 1 begins, also on a re-dispatch (`Resumed wait:` or `Deferred gate result:`) before it re-enters its recorded step
 ```
@@ -1082,6 +1093,9 @@ binding, including trigger (c).
      no push and leaves the checkout clean.
    - These are the only kinds of Git write this workflow performs; see "Git write boundary". The push
      must be completed **before** any `{{SKILL:iterate}}` delegation in this or a later round.
+     In Hidden Mode both paths run "Hidden delivery"'s `pending-publication-check` on the exact
+     head candidate and outgoing commit messages immediately before pushing. If it refuses,
+     stop as for a rejected push, using the terminal local handback on `delivery-replaced`.
    - **The conflict is discovered locally, never read from the forge.** `pr-status-read` reports
      `mergeState` and `mergeable` but no conflicted-file list, so `DIRTY` and `CONFLICTING` are an
      advance warning and nothing more. A branch reported `BEHIND`, or brought forward by trigger (b)
