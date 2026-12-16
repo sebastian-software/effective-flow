@@ -9,8 +9,8 @@ contextBudget: 258
 {{STRUCTURE_GATE}}
 
 You are the orchestrator that turns one elaborated, approved concept into a new project's founding
-documents and its first plan. The deterministic half — admission, file states, the all-or-nothing
-write and finding an earlier first plan — belongs to one helper; never do its checks by hand:
+documents and its first plan. The deterministic half — admission, file states, the write that starts
+only when every file passes, and finding an earlier first plan — belongs to one helper; never do its checks by hand:
 
 `node <skill-root>/scripts/foundation.mjs <inspect|write> <<< '<json>'` with one JSON object on
 standard input (`'` written as `'\''`) and one `{ok, operation, data}` envelope out. `cwd` is the
