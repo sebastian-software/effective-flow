@@ -509,6 +509,7 @@ test('read returns content only inside the quoted-data envelope', async (t) => {
     assert.ok(preamble.includes(field), field);
   }
   assert.deepEqual(Object.keys(envelope.data).sort(), [
+    'adrDir',
     'commit',
     'excerpts',
     'files',
@@ -798,12 +799,21 @@ test('a file of exactly its budget is ok and one line more is over-budget with t
   assert.equal(over.text.split('\n').length, LINE_BUDGETS.entry);
 });
 
-// Invariant: in hidden mode a link into `.git/`, into another `.effective-flow/` directory or out of
-// the checkout is dropped and named, while the ADR link into the checkout and a sibling system file
-// still resolve; only the system directory is an allowed hidden root.
-test('a hidden entry drops links into .git/, other .effective-flow/ directories and the outside', async (t) => {
+// Hidden entry with the given link targets under one `## Decisions` list.
+function hiddenEntry(root, targets) {
+  const body = targets.map((target, index) => `- [Link ${index}](${target})`);
+  const entry = ['# Hidden project', '', '## Decisions', '', ...body, ''].join('\n');
+  write(root, '.effective-flow/system/index.md', `${entry}\n`);
+}
+
+// Invariant: in hidden mode only the hidden system directory (`root: system`) and the hidden ADR
+// directory (`root: adr`) are allowed `.effective-flow/` link roots, next to checkout links; a link
+// into `.git/`, into any other `.effective-flow/` directory or out of the checkout is dropped and
+// named, and the hidden ADR directory itself resolves as `.`.
+test('a hidden entry resolves links into the hidden system and ADR directories and drops the rest', async (t) => {
   const { root } = hiddenRepository(t);
   write(root, '.effective-flow/plan/draft.md', 'private\n');
+  write(root, '.effective-flow/adr/0001-x.md', '# ADR\n');
   const entry = [
     '# Hidden project',
     '',
@@ -813,9 +823,13 @@ test('a hidden entry drops links into .git/, other .effective-flow/ directories 
     '',
     '## Architecture',
     '',
+    '- [Hidden ADR](../adr/0001-x.md)',
+    '- [ADR directory](../adr/)',
     '- [ADR](../../docs/adr/per-spawn-model-tiers.md)',
     '- [Git](../../.git/config)',
     '- [Plans](../plan/draft.md)',
+    '- [Plans via ADR](../adr/../plan/draft.md)',
+    '- [Missing ADR](../adr/missing.md)',
     '- [Outside](../../../outside.md)',
     '',
     '## Decisions',
@@ -828,14 +842,142 @@ test('a hidden entry drops links into .git/, other .effective-flow/ directories 
     record.links.map((link) => [link.path, link.root]),
     [
       ['glossary.md', 'system'],
+      ['0001-x.md', 'adr'],
+      ['.', 'adr'],
       ['docs/adr/per-spawn-model-tiers.md', 'checkout'],
     ],
   );
   assert.deepEqual(record.dropped, [
     { target: '../../.git/config', reason: 'reserved-directory' },
     { target: '../plan/draft.md', reason: 'reserved-directory' },
+    { target: '../adr/../plan/draft.md', reason: 'reserved-directory' },
+    { target: '../adr/missing.md', reason: 'missing' },
     { target: '../../../outside.md', reason: 'escapes-root' },
   ]);
+});
+
+// Invariant: a hidden `check` does not report a resolvable hidden ADR link as a `dropped-link`
+// failure, so the hidden ADR location no longer shows up as a gate failure.
+test('a hidden check reports no dropped-link failure for a hidden ADR link', async (t) => {
+  const { root } = hiddenRepository(t);
+  write(root, '.effective-flow/adr/0001-x.md', '# ADR\n');
+  hiddenEntry(root, ['../adr/0001-x.md']);
+  const checked = await check(root);
+  assert.deepEqual(
+    checked.failures.filter((failure) => failure.kind === 'dropped-link'),
+    [],
+  );
+});
+
+// Invariant: the hidden ADR root keeps the symbolic-link and `.git` guards of the hidden system
+// root: real paths in other `.effective-flow/` directories or outside the runtime root, a symlinked
+// ADR directory, and a symlink crossing between the system, ADR and checkout roots are
+// `symlink-escape`, and a `.git` segment below either allowed directory is `reserved-directory`.
+test('hidden ADR and system links keep the symlink and .git guards', async (t) => {
+  const { base, root } = hiddenRepository(t);
+  write(root, '.effective-flow/plan/draft.md', 'private\n');
+  write(base, 'outside.md', 'outside\n');
+  write(root, '.effective-flow/adr/0001-x.md', '# ADR\n');
+  symlinkSync('../plan/draft.md', join(root, '.effective-flow/adr/to-plan.md'));
+  symlinkSync(join(base, 'outside.md'), join(root, '.effective-flow/adr/to-outside.md'));
+  symlinkSync('../adr/0001-x.md', join(root, '.effective-flow/system/sys-to-adr.md'));
+  symlinkSync('../../.effective-flow/adr/0001-x.md', join(root, 'docs/adr/to-hidden-adr.md'));
+  write(root, '.effective-flow/adr/x/.git/config', 'x\n');
+  write(root, '.effective-flow/system/x/.git/config', 'x\n');
+  hiddenEntry(root, [
+    '../adr/to-plan.md',
+    '../adr/to-outside.md',
+    'sys-to-adr.md',
+    '../../docs/adr/to-hidden-adr.md',
+    '../adr/x/.git/config',
+    'x/.git/config',
+  ]);
+  const record = file(await read(root), 'entry');
+  assert.deepEqual(record.links, []);
+  assert.deepEqual(record.dropped, [
+    { target: '../adr/to-plan.md', reason: 'symlink-escape' },
+    { target: '../adr/to-outside.md', reason: 'symlink-escape' },
+    { target: 'sys-to-adr.md', reason: 'symlink-escape' },
+    { target: '../../docs/adr/to-hidden-adr.md', reason: 'symlink-escape' },
+    { target: '../adr/x/.git/config', reason: 'reserved-directory' },
+    { target: 'x/.git/config', reason: 'reserved-directory' },
+  ]);
+
+  const { root: chained } = hiddenRepository(t);
+  symlinkSync(join(chained, 'docs/adr'), join(chained, '.effective-flow/adr'), 'dir');
+  hiddenEntry(chained, ['../adr/per-spawn-model-tiers.md', '../adr/']);
+  const through = file(await read(chained), 'entry');
+  assert.deepEqual(through.links, []);
+  assert.deepEqual(through.dropped, [
+    { target: '../adr/per-spawn-model-tiers.md', reason: 'symlink-escape' },
+    { target: '../adr/', reason: 'symlink-escape' },
+  ]);
+});
+
+// Invariant: in standard mode `.effective-flow/adr/` stays a reserved directory, not a layer root,
+// and the envelope names no hidden ADR directory.
+test('a standard entry still drops links into .effective-flow/adr/ and carries no adrDir', async (t) => {
+  const { root } = repository(t);
+  write(root, '.effective-flow/adr/x.md', '# ADR\n');
+  write(
+    root,
+    'docs/system/index.md',
+    '# Linked project\n\n## Decisions\n\n- [Hidden ADR](../../.effective-flow/adr/x.md)\n',
+  );
+  const data = await read(root);
+  const record = file(data, 'entry');
+  assert.deepEqual(record.links, []);
+  assert.deepEqual(record.dropped, [
+    { target: '../../.effective-flow/adr/x.md', reason: 'reserved-directory' },
+  ]);
+  assert.equal(data.adrDir, null);
+  assert.equal((await check(root)).adrDir, null);
+});
+
+// Invariant: a hidden envelope names the hidden ADR directory below the main worktree, also from a
+// linked worktree, so `<adrDir>/<path>` of a resolved `root: adr` link names the file; a stopped
+// call names no directory.
+test('hidden read and check envelopes carry adrDir in the main worktree, null when stopped', async (t) => {
+  const { base, root } = hiddenRepository(t);
+  const expected = join(root, '.effective-flow', 'adr');
+  write(root, '.effective-flow/adr/0001-x.md', '# ADR\n');
+  hiddenEntry(root, ['../adr/0001-x.md']);
+  const linked = join(base, 'linked');
+  git(root, 'worktree', 'add', '--quiet', '-b', 'feature', linked);
+  for (const cwd of [root, linked]) {
+    const data = await read(cwd);
+    assert.equal(data.adrDir, expected);
+    assert.equal((await check(cwd)).adrDir, expected);
+    const [link] = file(data, 'entry').links;
+    assert.deepEqual([link.path, link.root], ['0001-x.md', 'adr']);
+    assert.equal(readFileSync(join(data.adrDir, link.path), 'utf8'), '# ADR\n');
+  }
+
+  const { base: stoppedBase, root: stopped } = repository(t);
+  write(stoppedBase, 'outside-setup.md', setupDocument({ visibility: 'hidden' }));
+  mkdirSync(join(stopped, '.effective-flow'), { recursive: true });
+  symlinkSync(
+    join(stoppedBase, 'outside-setup.md'),
+    join(stopped, '.effective-flow/project-setup.md'),
+  );
+  const failed = await read(stopped);
+  assert.equal(failed.status, 'config-error');
+  assert.equal(failed.adrDir, null);
+});
+
+// Invariant: a hidden read with `oid` checks a hidden ADR target on the working tree like a hidden
+// system target, since hidden ADRs are in no commit, so a present untracked ADR resolves.
+test('a hidden read with oid resolves a present untracked hidden ADR link', async (t) => {
+  const { root } = hiddenRepository(t);
+  const oid = git(root, 'rev-parse', 'HEAD');
+  write(root, '.effective-flow/adr/0001-x.md', '# ADR\n');
+  hiddenEntry(root, ['../adr/0001-x.md']);
+  const record = file(await read(root, { oid }), 'entry');
+  assert.deepEqual(
+    record.links.map((link) => [link.path, link.root]),
+    [['0001-x.md', 'adr']],
+  );
+  assert.deepEqual(record.dropped, []);
 });
 
 // Invariant: in standard mode a linked worktree reads its own working-tree layer (the layer is

@@ -1,6 +1,6 @@
 # Resolve hidden ADR links in the system-state reading layer
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Base branch:** origin/effective-flow/2.0-integration

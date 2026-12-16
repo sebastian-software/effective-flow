@@ -1712,10 +1712,11 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   read cannot prove the configuration's location) or `config-error`; each file gets one of
   `unsafe-path`, `unreadable`, `absent`, `over-budget` or `ok`. Content always comes back in a
   quoted-data envelope whose fixed preamble covers every field carrying layer text, never as bare
-  text, with hidden `root: system` paths relative to the hidden system directory, and a non-`ok`
-  status, a truncation or a dropped link leads to targeted discovery, never to a stop. Standard-mode
-  layer files are read through their own `O_NOFOLLOW` descriptor with a byte cap; for the hidden
-  Markdown reads, `readRuntimeInputFile` in `runtime-state-guard.mjs` gained a `format` option
+  text, with hidden `root: system` paths relative to the hidden system directory and hidden
+  `root: adr` paths relative to the hidden ADR directory, named by the envelope's `adrDir`, and a
+  non-`ok` status, a truncation or a dropped link leads to targeted discovery, never to a stop.
+  Standard-mode layer files are read through their own `O_NOFOLLOW` descriptor with a byte cap;
+  for the hidden Markdown reads, `readRuntimeInputFile` in `runtime-state-guard.mjs` gained a `format` option
   (`json` by default, `text` for the decoded text) and a `maxBytes` option checked against the
   opened file (default `MAX_INPUT_BYTES`; the layer passes its byte cap), so its JSON callers are
   unchanged. The numeric line budgets

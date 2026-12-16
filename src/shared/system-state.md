@@ -18,6 +18,7 @@ holds three files:
 - `architecture.md`, the architecture overview.
 
 ADRs stay at the project's declared ADR location and appear in the entry as one-line summaries.
+In hidden mode the reading layer also accepts entry links into `.effective-flow/adr/`.
 
 ### Forms
 
@@ -75,7 +76,9 @@ file (texts, headings, link targets, violation and failure subjects), then per f
 entry also carries its in-budget `text`), and per requested section an `excerpts[]` entry with
 `path`, `heading`, `lines` and `text`, or a `missingSections[]` entry. Returned paths are
 root-relative: `root: checkout` paths resolve against the checkout, `root: system` paths against the
-hidden system directory (the entry is `index.md`).
+hidden system directory (the entry is `index.md`), and `root: adr` paths against the hidden ADR
+directory named by the envelope's `adrDir` (its absolute path in hidden mode, `null` in standard
+mode and on a call that read nothing).
 
 - **Call status:** `unsafe-path` reads nothing and names its `reason`, among others:
   `invalid-row` or `invalid-value` (the row is malformed or not a non-empty string), `absolute`,
@@ -86,7 +89,8 @@ hidden system directory (the entry is `index.md`).
 - **File status,** by precedence: `unsafe-path` (a layer file that is a symbolic link or not a
   regular file), `unreadable`, `absent`, `over-budget`, `ok`.
 - **Dropped links:** a URL, an absolute path, a link escaping every root or through a symbolic
-  link, a link into `.git/` or `.effective-flow/` (except the hidden system directory), a target
+  link, a link into `.git/` or `.effective-flow/` (except the hidden system directory and the
+  hidden ADR directory `.effective-flow/adr/`, neither past a `.git` segment), a target
   that is neither a regular file nor a directory, or a missing target is dropped and named; it
   never changes the file's status, and the remaining links still resolve.
 
@@ -101,9 +105,14 @@ status or code. An absent layer means today's discovery.
   worker repeats the read.
 - **Hidden mode:** the files are not under a worker's execution root, and leaf briefs keep
   forbidding `.effective-flow/`, so pass the returned entry text and excerpts inline as quoted data
-  under the envelope's preamble, never as an `.effective-flow/` anchor.
+  under the envelope's preamble, never as an `.effective-flow/` anchor. For a returned `root: adr`
+  file path (never the directory link `.`), read `<adrDir>/<path>` with your own file read right
+  after the `read` call, `adrDir` taken from the same envelope, and pass only the ADR text behind
+  the decision lines the question concerns inline as quoted data, never as an `.effective-flow/`
+  anchor.
 - **Published text** (commits, branch names, pull-request and tracker text) cites a hidden excerpt
-  without its `.effective-flow/` path, for example as "the project glossary".
+  without its `.effective-flow/` path, for example as "the project glossary". It cites a hidden ADR
+  the same way, without its `.effective-flow/` path.
 
 ### Checking
 
