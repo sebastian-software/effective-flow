@@ -13454,9 +13454,10 @@ test('ci.yml cancels a superseded pull-request run only on the first attempt of 
   assert.equal(concurrency.get('cancel-in-progress'), cancelInProgress);
 });
 
-test('package evidence reporting preserves broad checks and identical freshness policy on every PR', () => {
+test('package evidence reporting preserves broad checks and identical freshness policy on every PR', async () => {
   // Invariant: no branch-name bypass, omitted suite or ignored verifier failure may hide debt or
-  // invalid evidence, and reporting must follow every mandatory broad package check.
+  // invalid evidence, the single `all verify` call keeps the suite list in CI and in the CLI the
+  // same, and reporting must follow every mandatory broad package check.
   const ci = source('.github/workflows/ci.yml');
   const checksJob = boundedSlice(ci, '  checks:\n', '\n  build:');
   // The broad checks run in the `checks` job, beside the unit-test shards, and keep their order;
@@ -13482,7 +13483,13 @@ test('package evidence reporting preserves broad checks and identical freshness 
     step,
     /^\s*if:|continue-on-error|HEAD_REF|EVENT_NAME|mode=strict|provisional_required/m,
   );
-  assert.match(step, /pnpm eval "\$suite" verify --mode report/);
+  // One build for all suites: a single call, whose status survives the tee.
+  assert.equal(step.match(/pnpm eval /g).length, 1);
+  assert.match(step, /pnpm eval all verify --mode report --verdict-dir "\$verdicts"/);
+  assert.match(step, /status=\$\{PIPESTATUS\[0\]\}/);
+  assert.match(step, /Verdict not reached/);
+  assert.match(step, /exit "\$status"/);
+  assert.match(step, /GITHUB_STEP_SUMMARY/);
   const loop = step.match(/^\s*for suite in ([a-z0-9 -]+); do$/m);
   assert.ok(loop);
   const declared = readdirSync(new URL('evals/', repositoryRoot), { withFileTypes: true })
@@ -13494,32 +13501,55 @@ test('package evidence reporting preserves broad checks and identical freshness 
     .map((entry) => entry.name)
     .sort();
   assert.deepEqual(loop[1].trim().split(/\s+/).sort(), declared);
-  assert.match(step, /\|\| suite_status=\$\?/);
-  assert.match(step, /status=\$suite_status/);
-  assert.match(step, /exit "\$status"/);
-  assert.match(step, /GITHUB_STEP_SUMMARY/);
+  // The summary loop lists the suites in the same order `all verify` runs them.
+  const { EVAL_SUITES } = await import('../evals/_scaffold/suite-loader.mjs');
+  assert.deepEqual(loop[1].trim().split(/\s+/), [...EVAL_SUITES]);
   assert.doesNotMatch(checksJob, /Build-context provisional PR581 release disposition/);
   assert.doesNotMatch(buildJob, /Build-context provisional PR581 release disposition/);
 });
 
 test('the CI evidence loop reports every suite and preserves process failures on ordinary and release PRs', async () => {
-  // Invariant: a corrupt/crashed verifier fails after all five summaries; freshness alone has
-  // identical treatment on release and ordinary PRs. Exercise the actual workflow shell body.
+  // Invariant: a failing eval call keeps its status after all five summaries, an exit 0 that left a
+  // verdict file unwritten still fails the step, missing verdict files never replace a non-zero eval
+  // status, and freshness alone has identical treatment on
+  // release and ordinary PRs. Exercise the actual workflow shell body.
   const { spawnSync } = await import('node:child_process');
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { mkdirSync, mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
+  const { EVAL_SUITES } = await import('../evals/_scaffold/suite-loader.mjs');
   const root = mkdtempSync(join(tmpdir(), 'ef-package-policy-'));
   try {
+    // Fake `pnpm eval all verify --mode report --verdict-dir DIR`: $7 is DIR. `omitted` exits 0 with
+    // one verdict file missing, `crash` exits 37 before writing any, every other verdict writes all
+    // five files and exits 37 only for the failing ones.
     writeFileSync(
       join(root, 'pnpm'),
-      '#!/bin/sh\nprintf "%s\\t%s\\n" "$2" "$VERDICT"\ncase "$VERDICT:$2" in invalid:merge-gate|surplus:merge-gate|unknown:merge-gate|malformed:merge-gate|crash:merge-gate|omitted:merge-gate) exit 37;; esac\n',
+      `#!/bin/sh
+dir="$7"
+mkdir -p "$dir"
+case "$VERDICT" in crash) echo "verifier crashed"; exit 37;; esac
+for suite in ${EVAL_SUITES.join(' ')}; do
+  if [ "$VERDICT" = omitted ] && [ "$suite" = focus ]; then continue; fi
+  printf "%s\\t%s\\n" "$suite" "$VERDICT" > "$dir/$suite.txt"
+  printf "%s\\t%s\\n" "$suite" "$VERDICT"
+done
+case "$VERDICT" in invalid|surplus|unknown|malformed) exit 37;; esac
+`,
       { mode: 0o755 },
     );
     const step = workflowStep(source('.github/workflows/ci.yml'), 'Behavioural eval evidence');
     const script = step
       .slice(step.indexOf('        run: |') + '        run: |'.length)
       .replace(/^ {10}/gm, '');
+    const expected = {
+      invalid: 37,
+      surplus: 37,
+      unknown: 37,
+      malformed: 37,
+      omitted: 1,
+      crash: 37,
+    };
     for (const head of [
       'feature/example',
       'release-please--branches--develop--components--effective-flow',
@@ -13542,26 +13572,34 @@ test('the CI evidence loop reports every suite and preserves process failures on
       ]) {
         const summary = join(root, 'summary');
         writeFileSync(summary, '');
+        const runnerTemp = join(root, `${head.length}-${verdict}`);
+        mkdirSync(runnerTemp, { recursive: true });
         const result = spawnSync('bash', ['-e', '-c', script], {
           encoding: 'utf8',
           timeout: 5_000,
           env: {
             ...process.env,
             PATH: `${root}:${process.env.PATH}`,
-            RUNNER_TEMP: root,
+            RUNNER_TEMP: runnerTemp,
             GITHUB_STEP_SUMMARY: summary,
             HEAD_REF: head,
             EVENT_NAME: 'pull_request',
             VERDICT: verdict,
           },
         });
-        const fails = ['invalid', 'surplus', 'unknown', 'malformed', 'crash', 'omitted'].includes(
-          verdict,
+        assert.equal(
+          result.status,
+          expected[verdict] ?? 0,
+          `${head}: ${verdict}: ${result.stderr}`,
         );
-        assert.equal(result.status, fails ? 37 : 0, `${head}: ${verdict}: ${result.stderr}`);
         const report = readFileSync(summary, 'utf8');
-        for (const suite of ['merge-gate', 'iterate', 'next-steps', 'build-context', 'focus'])
+        for (const suite of EVAL_SUITES)
           assert.ok(report.includes(`### ${suite} eval evidence`), `${verdict}: omitted ${suite}`);
+        if (verdict === 'omitted') {
+          assert.match(report, /Verdict not reached: no focus verdict was written/);
+          assert.doesNotMatch(report, /Verdict not reached: no merge-gate/);
+        }
+        if (verdict === 'crash') assert.match(report, /Verdict not reached: no merge-gate/);
       }
     }
   } finally {

@@ -1932,11 +1932,26 @@ function pinnedScenarioWalk(suite, discovered, skillRoot, resultsDir) {
 // `build-identity.mjs`: `build.mjs` swaps through fixed `dist.tmp` and `dist.bak` paths, so a build
 // that shares a destination with a concurrent one dies mid-rename — and this runs in CI beside
 // whatever else the job is doing.
-export function verifyFreshness(suite, { resultsDir = resultsDirOf(suite) } = {}) {
+//
+// `skillRoot` lets a caller that verifies several suites share one build. It must be
+// `portableSkillRoot(outputRoot)` of a complete build output root, sibling native targets included
+// (a suite's additional verifier may read them), and it is read only: overlays and the build
+// identity copy before they write. A given `skillRoot` is neither built nor removed here; its owner
+// does both. Without it, this builds into its own throwaway root and removes it afterwards.
+export function verifyFreshness(
+  suite,
+  { resultsDir = resultsDirOf(suite), skillRoot: sharedSkillRoot } = {},
+) {
   const discovered = discoverSuite(suite);
-  const outputRoot = mkdtempSync(resolve(tmpdir(), 'effective-flow-eval-verify-'));
+  if (sharedSkillRoot !== undefined && !existsSync(sharedSkillRoot)) {
+    throw new Error(`no prebuilt skill root at ${sharedSkillRoot}`);
+  }
+  const outputRoot =
+    sharedSkillRoot === undefined
+      ? mkdtempSync(resolve(tmpdir(), 'effective-flow-eval-verify-'))
+      : undefined;
   try {
-    const skillRoot = buildPortableSkill(outputRoot);
+    const skillRoot = sharedSkillRoot ?? buildPortableSkill(outputRoot);
     // The corpus is read under a pinned generation rather than under the publication lock, and
     // that choice is why this command can be run where it is run. `publishRound` renames the
     // canonical directory away and the candidate into its place, so a walk that straddles either
@@ -1998,6 +2013,6 @@ export function verifyFreshness(suite, { resultsDir = resultsDirOf(suite) } = {}
         disposition.findings.length > 0,
     };
   } finally {
-    rmSync(outputRoot, { recursive: true, force: true });
+    if (outputRoot !== undefined) rmSync(outputRoot, { recursive: true, force: true });
   }
 }

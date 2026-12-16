@@ -614,8 +614,15 @@ even when the pointer is conditional and a scenario skips its branch. A fragment
 `iterate` can stale both `iterate` and `merge-gate` evidence. Changing shared `next-steps` affects its
 suite and any suite whose seeds reach the fragment.
 
-The unit suite checks archive structure. CI runs `pnpm eval <tool> verify --mode report` for all five
-suites on ordinary and release PRs. The
+The unit suite checks archive structure. CI runs one `pnpm eval all verify --mode report
+--verdict-dir "$RUNNER_TEMP/eval-verdicts"` for all five suites on ordinary and release PRs. `all`
+(reserved, `verify` only) builds the portable skill once per process into a unique temp root,
+removed afterwards and never cached across processes, and verifies every suite in `EVAL_SUITES`
+against it. Each suite prints under a `== <suite> ==` header with the verdict `pnpm eval <suite>
+verify` prints. `--verdict-dir` writes `<dir>/<suite>.txt`, deleting stale files first. The exit
+status is 1 when any suite fails, throws or cannot load, a verdict file cannot be written, or the
+build fails.
+`EFFECTIVE_FLOW_EVAL_VERIFY_RESULTS_DIR` is rejected for `all`; verify one suite for that. The
 [release policy](../adr/pragmatic-test-release-policy.md#recording-scope-and-capability-re-entry)
 defines when to re-record cases and when a full acceptance is due. A release-please version bump
 can preserve evidence through the version-neutral skill digest when only the router's version token

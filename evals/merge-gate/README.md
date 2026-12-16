@@ -627,7 +627,8 @@ publication lock, and launches no model, so it is safe beside a round, beside a 
 inside a CI step. Report mode — the default — names the corpus it read, then prints one line per
 scenario, with its runs counted by state and any waiver named, then the slots that went stale and
 the files that moved behind the first of them; it exits 0 even when a scenario is stale.
-`--mode strict` additionally exits 1 for any scenario that is not `current`.
+`--mode strict` additionally exits 1 for any scenario that is not `current`. `pnpm eval all verify`
+runs this same verdict for every suite against one shared build.
 
 The [pragmatic test and release policy](../../docs/adr/pragmatic-test-release-policy.md) separates
 package acceptance from capability qualification. CI verifies all five suites in report mode on
