@@ -1039,7 +1039,25 @@ export async function checkHiddenPublication(input, deps) {
     fail('publication-private', 'Publication text contains private requirement data');
   if (publicTexts.some((text) => PRIVATE_PUBLICATION_LINE.test(text))) refuse();
 
-  for (const { value: record } of (await scan(runtime)).values()) {
+  const records = [...(await scan(runtime)).values()];
+  // A handed-over PR receives no further publication while it stays open, whatever the lineage
+  // and whether the record is pending or a completed receipt. Observation failures fail closed.
+  for (const { value: record } of records)
+    for (const attempt of record.attempts) {
+      if (
+        !attempt.handedOver ||
+        attempt.delivery.repository !== delivery.repository ||
+        attempt.delivery.branch !== delivery.branch
+      )
+        continue;
+      if ((await observe(runtime, attempt)).state !== 'closed')
+        fail(
+          'delivery-replaced',
+          'The delivery of this pull request was handed over to a local merge',
+          { attemptId: attempt.id, number: attempt.handedOver.number },
+        );
+    }
+  for (const { value: record } of records) {
     if (record.status === 'completed' || record.noDelta) continue;
     const tokens = publicationTokens(record);
     const sourceAttempts = record.attempts.filter(

@@ -2167,6 +2167,21 @@ test('a handed-over PR cannot be checked or merged through the workflow', async 
   assert.equal((await h.run('replay', { number: 7 })).data?.status, 'completed');
 });
 
+test('a handed-over PR refuses publication, completed receipts included, until it closes', async (t) => {
+  const h = await handoverFixture(t);
+  const tip = h.head();
+  const candidate = { ...h.prDelivery, head: tip };
+  const check = () => h.run('pending-publication-check', { delivery: candidate, texts: {} });
+  assert.equal((await check()).data?.status, 'clear');
+  const handed = await h.handOver(tip);
+  refusal(await check(), 'delivery-replaced');
+  const merged = await h.merge(handed.data.attemptId, tip);
+  assert.equal(merged.data?.status, 'completed', JSON.stringify(merged));
+  refusal(await check(), 'delivery-replaced');
+  h.state.state = 'closed';
+  assert.equal((await check()).data?.status, 'clear');
+});
+
 test('a handed-over PR is blocked at the qualified squash precheck and merge', async (t) => {
   const s = await squashFixture(t);
   s.reads.onMerge = async () => ({

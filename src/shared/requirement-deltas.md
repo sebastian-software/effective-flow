@@ -219,8 +219,12 @@ head, with the local source branch at exactly that head. Next call `pending-merg
 `localMerge` set to the `local-merge-direct` apply input for that branch, then `replay`. A
 forge-squashed PR qualifies only after the forge refused the squash. The handed-over PR is fenced:
 `pending-check`, `pending-merge` and the qualified squash refuse it with `delivery-replaced`, also
-as squash `reason: delivery-replaced`. That refusal ends merge-gate and iterate as a terminal local
-handback, with no repair round and no base-sync push; its key, attempt and details stay local.
+as squash `reason: delivery-replaced`, and `pending-publication-check` refuses any publication to
+its branch, completed receipts included, until the PR is closed. That refusal ends merge-gate and
+iterate as a terminal local handback, with no repair round and no base-sync push; its key, attempt
+and details stay local. Both workflows therefore call `pending-check` for the PR at entry, before
+any repair commit, base merge or push, and a push still runs `pending-publication-check`; neither
+may wait for the final condition check.
 Report locally that PR #N is not merged, synced or repaired on the forge. If the record is
 completed, report that the base must be pushed now, and close the PR if the forge does not mark it
 merged after the push; otherwise first finish the local merge with `pending-merge` on the
