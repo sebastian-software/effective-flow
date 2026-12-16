@@ -1081,7 +1081,7 @@ test('provider label plans support add and remove with documented argument forms
     '--input',
     '-',
   ]);
-  assert.deepEqual(JSON.parse(forgejoAdd.stdin), { labels: ['effective-flow-fix'] });
+  assert.deepEqual(JSON.parse(forgejoAdd.stdin), { labels: ['Sandbox clarify'] });
   const forgejoRemove = buildCommandPlan(
     'issue-label-remove',
     { number: 9, payload: { label: 'Sandbox clarify' } },
@@ -1744,9 +1744,10 @@ test('Forgejo legacy migration adds and removes labels through the ID-based adap
   const old = { id: 8, name: 'sf-fix' };
   const current = { id: 12, name: 'effective-flow-fix' };
   const runner = fakeRunner([
-    gtApiResult(200, [current], { 'X-Total-Count': '1' }),
+    { status: 0, stdout: JSON.stringify([current]), stderr: '' },
+    { status: 0, stdout: '[]', stderr: '' },
     gtApiResult(200, [old, current]),
-    gtApiResult(200, [old, current]),
+    gtApiResult(200, { labels: [old, current] }),
     gtApiResult(204, null),
   ]);
   const result = await executeOperation(
@@ -1756,8 +1757,8 @@ test('Forgejo legacy migration adds and removes labels through the ID-based adap
   );
   assert.equal(result.ok, true, JSON.stringify(result.error));
   assert.deepEqual(result.data.marker, { done: true });
-  assert.deepEqual(JSON.parse(runner.calls[1].stdin), { labels: [current.id] });
-  assert.equal(runner.calls[3].args[1], 'repos/team/flow/issues/9/labels/8');
+  assert.deepEqual(JSON.parse(runner.calls[2].stdin), { labels: [current.id] });
+  assert.equal(runner.calls[4].args[1], 'repos/team/flow/issues/9/labels/8');
 });
 
 const githubLabelPage = (labels) => ({
@@ -5361,8 +5362,8 @@ test('Forgejo probe reports missing commands and flags as unsupported capabiliti
   assert.equal(probe.capabilities.issueLabelAdd, false);
   assert.equal(probe.capabilities.issueLabelRemove, true);
   assert.equal(probe.capabilities.labelMigration, false);
-  assert.equal(probe.capabilities.pullRequestRead, false);
-  assert.equal(probe.capabilities.reviewThreads, false);
+  assert.equal(probe.capabilities.pullRequestRead, true);
+  assert.equal(probe.capabilities.reviewThreads, true);
   assert.equal(probe.capabilities.reviewThreadResolution, false);
 
   const envelope = await executeOperation(
@@ -23348,8 +23349,8 @@ test('issue-comment-update refuses to rewrite a comment that carries approval or
     const forgejo = fakeRunner([
       {
         status: 0,
-        stdout: JSON.stringify({ comments: [{ id: 23, body: current }] }),
-        stderr: '',
+        stdout: JSON.stringify([{ id: 23, body: current }]),
+        stderr: GT_OK,
       },
     ]);
     for (const [repository, runner] of [

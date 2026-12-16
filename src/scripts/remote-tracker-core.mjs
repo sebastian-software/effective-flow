@@ -7510,7 +7510,8 @@ async function resolveForgejoLabels(names, repository, runner, step) {
       label = pick(shared, name);
     }
     if (label === undefined) {
-      fail('TARGET_NOT_FOUND', `${step} found no label named ${name}`, { label: name }, false);
+      const code = step === 'issue-create' ? 'COMMAND_FAILED' : 'TARGET_NOT_FOUND';
+      fail(code, `${step} found no label named ${name}`, { label: name }, false);
     }
     resolved.push(label);
   }

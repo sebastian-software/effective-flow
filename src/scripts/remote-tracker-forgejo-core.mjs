@@ -346,6 +346,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
       return gtApiReadPlan(repository, apiEndpoint(`issues/${prNumber(input)}/comments`));
     // `normalizeBranchRef` in `remote-tracker-core.mjs` owns which of the object's two branch keys
     // states the head branch.
+    case 'plan-inventory-page':
     case 'pr-list':
       return gtApiReadPlan(
         repository,
