@@ -660,7 +660,8 @@ export function projectIssueState(facts) {
   const context = { event: facts.event, baseBranch: facts.baseBranch };
   const plans = [];
   for (const entry of facts.plans) {
-    const recorded = record.plans.find((plan) => plan.path === entry.path) ?? null;
+    const recordedPath = entry.recordedPath ?? entry.path;
+    const recorded = record.plans.find((plan) => plan.path === recordedPath) ?? null;
     const plan = mirroredPlan(entry, recorded, context);
     if (entry.elsewhere && plan === null) {
       reports.push({ code: 'plan-targets-other-branch', path: entry.path, base: entry.base });

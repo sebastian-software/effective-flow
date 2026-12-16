@@ -20,7 +20,10 @@ when: the Phase 1 issue-state inventory is about to run
   cursor stay unchecked, and advance nothing. Report every page's `failures`; they stay for the next
   run, an issue-tied one as a stored entry revisited each run, an `issue-not-found` one (deleted on
   GitHub) never. An issue with plans for several target branches is in several groups. Report `unreadable` and
-  `ignoredPullRequests`. Then run `plan` once per group, on an external target with each entry's
+  `ignoredPullRequests`. A blocked guarded GitHub squash keeps the affected issue available for
+  reconciliation across cursor advancement even if its plan already appears implemented. An
+  unreadable attempt store blocks discovery and advancement. Linked worktrees with the same
+  verified runtime root share the store. Then run `plan` once per group, on an external target with each entry's
   `external` object.
 - **Dry run (Phase 4 step 7):** per issue its plan states and the writes of `plan` by operation and
   label, or its external instructions: a close with its pull request, and a discarded plan, named as
@@ -41,7 +44,8 @@ options:
 ```
 
 - **Execution (Phase 5):** run `apply` per group with exactly the listed entries. It reads every fact
-  again, so it can write less than listed.
+  again, so it can write less than listed. A matching guarded squash must be verified before an
+  archive can change issue state, including on an issue-only entry.
 - **Advance (Phase 5, after `apply`, never after "Keep all"):** a final page that succeeded while the
   dry run lists no issue-state write counts as applied. Call `advance` with the same `cwd`,
   `runtimeRoot`, `planDir` and `baseBranch`, the final page's `advance` values (`through`, `from`,

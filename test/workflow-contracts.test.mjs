@@ -362,9 +362,9 @@ test('merge gate binds condition 13 to a fresh exact pair and requires complete 
   assert.match(contract, /Hidden mode uses "Hidden delivery" and does not call `merge-check`/);
 });
 
-// Invariant: forge merge and draft readiness require an unaffected pair and proven absence
-// throughout the forward target range in standard mode.
-test('forge merge and draft readiness require unaffected evidence and proven System-State absence', () => {
+// Invariant: ordinary forge merge and draft readiness require an unaffected pair and proven
+// absence throughout the forward target range.
+test('ordinary forge merge and draft readiness require unaffected evidence and proven System-State absence', () => {
   const run = mergeGateSource();
   const phase5 = prose(section(run, '### Phase 5: Merge'));
   const contract = prose(source('src/shared/requirement-deltas.md'));
@@ -393,18 +393,47 @@ test('forge merge and draft readiness require unaffected evidence and proven Sys
   );
   assert.match(
     contract,
-    /An affected pass, `present` or `unproven` hands back with `unqualified-merge-route` before any merge preview or mutation, even under strict up-to-date protection/,
+    /On the remaining routes, an affected pass, `present` or `unproven` hands back with `unqualified-merge-route` before any merge preview or mutation, even under strict up-to-date protection/,
   );
   assert.match(contract, /A missing or unrecognized classification cannot establish absence/);
   assert.match(
     contract,
     /atomically compare the exact head and target OIDs and preserve the checked tree/,
   );
-  assert.match(
-    contract,
-    /Neither current provider qualifies\. Rebase stays unqualified on the guarded route/,
-  );
+  assert.match(contract, /Gitea\/Forgejo and the other merge methods keep their existing routes/);
   assert.match(contract, /status read or branch-policy check does not supply the atomic guarantee/);
+});
+
+// Invariant: only the qualified GitHub squash route may deliver an affected delta against a
+// passing prospective integration, and its durable attempt precedes the guarded mutation.
+test('GitHub squash admits an approved affected delta after a clean prospective integration without advancing the head', () => {
+  const run = mergeGateSource();
+  const phase2 = prose(section(run, '### Phase 2'));
+  const phase5 = prose(section(run, '### Phase 5: Merge'));
+  const contract = prose(source('src/shared/requirement-deltas.md'));
+  const ready = prose(source('src/shared/merge-gate-draft-ready.md'));
+  const route = `${contract} ${phase5}`;
+
+  for (const operation of ['forge-squash-precheck', 'forge-squash-merge', 'forge-squash-verify']) {
+    assert.ok(route.includes(operation), `the qualified route must invoke ${operation}`);
+  }
+  assert.match(route, /GitHub/i);
+  assert.match(route, /squash/i);
+  assert.match(route, /affected/i);
+  assert.match(route, /prospective integration/i);
+  assert.match(route, /approv/i);
+  assert.match(
+    route,
+    /(?:persist|record|claim)[^.]*attempt[^.]*before[^.]*(?:request|mutation|merge)/i,
+    'the durable attempt must precede the merge request',
+  );
+  assert.match(route, /(?:expected|checked|pinned)[^.]*(?:head|SHA)/i);
+  assert.match(phase2, /(?:GitHub|squash)[\s\S]*(?:head|branch)/i);
+  assert.match(phase2, /(?:unrelated|clean)[^.]*(?:no|without|does not)[^.]*(?:head|branch)/i);
+  assert.match(ready, /(?:GitHub|squash|requirement-delta)[\s\S]*(?:route|condition 13)/i);
+  assert.match(contract, /(?:Gitea|Forgejo)/i);
+  assert.match(contract, /(?:other|remaining|unqualified)[^.]*(?:method|route)/i);
+  assert.match(contract, /(?:unaffected|`data\.affected: false`)/i);
 });
 
 test('hidden kept deliveries keep private plan text out of the ref and bind before publication', () => {
@@ -29975,7 +30004,7 @@ test('the ready-step return is a closed Phase-2 return with three triggers and a
   const phase4 = prose(source('src/shared/merge-gate-draft-ready.md'));
   assert.match(
     phase4,
-    /In this evaluation only, checks or a configured bot pending again, condition 3 unmet solely because mergeability is absent or `UNKNOWN`, or a merge state `BEHIND` is the ready-step return: it starts a new Phase-2 round per "Round accounting" instead of ending the run, and that round's trigger \(a\) brings a `BEHIND` branch forward\. A merge state `BEHIND` in this read starts that return even where every Phase-4 condition holds, before Phase 5\. Every other unmet condition ends the run\./,
+    /In this evaluation only, checks or a configured bot pending again, condition 3 unmet solely because mergeability is absent or `UNKNOWN`, or an unqualified merge state `BEHIND` is the ready-step return: it starts a new Phase-2 round per "Round accounting" instead of ending the run, and that round's trigger \(a\) brings a `BEHIND` branch forward\./,
   );
   assert.match(
     phase4,
@@ -29994,7 +30023,7 @@ test('the ready-step return is a closed Phase-2 return with three triggers and a
   );
   assert.match(
     evaluation,
-    /the ready-step return of "Draft ready for review" – pending checks or bots, absent or `UNKNOWN` mergeability, or a merge state `BEHIND` even where every condition holds, as its step 7 states – which starts a new Phase-2 round, and the returning conditions/,
+    /the ready-step return of "Draft ready for review" – pending checks or bots, absent or `UNKNOWN` mergeability, or an unqualified merge state `BEHIND`, as its step 7 states – which starts a new Phase-2 round, and the returning conditions/,
   );
   const accounting = prose(
     boundedSlice(run, '**The ready-step return**', 'Nothing resets the counter'),
@@ -30003,7 +30032,7 @@ test('the ready-step return is a closed Phase-2 return with three triggers and a
   assert.match(accounting, /is that subsection's only exception to ending the run/);
   assert.match(
     accounting,
-    /on a merge state `BEHIND` – which starts it even where every condition holds, as its step 7 states – that round's trigger \(a\) brings the branch forward/,
+    /On an unqualified merge state `BEHIND` – which starts it as its step 7 states – that round's trigger \(a\) brings the branch forward/,
   );
   assert.match(
     accounting,
@@ -35669,7 +35698,7 @@ test('the plan close-out question keeps its draft order, no-offer, failure, trus
   );
   assert.match(
     report,
-    /after a merge only, from the recorded result of the evaluation that authorized it: each `postMergeCriteria` entry/,
+    /after a merge, with verified delivery and completed Hidden Mode replay where the qualified squash route applies, from the recorded result of the evaluation that authorized it: each `postMergeCriteria` entry/,
     'the post-merge list comes only from the merge-authorizing evaluation of a merged run',
   );
   assert.match(

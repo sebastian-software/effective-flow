@@ -46,7 +46,7 @@ const EXPORTS = 'specs/exports.md';
 const INDEX = 'index.md';
 const LOCK_DIRECTORY = '.effective-flow/requirement-deltas';
 
-function command(fixture, runner = fixture.deps.runner) {
+function command(fixture, runner = fixture.deps.runner, deps) {
   const { cwd, tool } = fixture.input;
   return async (operation, input = {}) => {
     let stdout = '';
@@ -54,6 +54,7 @@ function command(fixture, runner = fixture.deps.runner) {
     await cli([operation], {
       input: { cwd, tool, ...input },
       runner,
+      deps,
       stdout: { write: (text) => (stdout += text) },
       stderr: { write() {} },
       setExitCode: (code) => (exitCode = code),
@@ -64,7 +65,7 @@ function command(fixture, runner = fixture.deps.runner) {
   };
 }
 
-function githubFixture(f) {
+function githubFixture(f, { squashHead } = {}) {
   const slug = 'example/flow';
   f.git('remote', 'add', 'origin', `https://github.com/${slug}.git`);
   const repository = { id: 17, full_name: slug };
@@ -73,13 +74,26 @@ function githubFixture(f) {
     node_id: 'PR_test',
     state: 'open',
     merged: false,
-    head: { ref: 'feature', sha: f.delivery.head, repo: repository },
+    head: { ref: 'feature', sha: squashHead ?? f.delivery.head, repo: repository },
     base: { ref: 'main', repo: repository },
   };
   const reads = { history: 0, merge: 0, historicalTarget: 'main' };
+  if (squashHead) {
+    state.base.sha = f.delivery.head;
+    state.title = 'fix: preserve the approved subject';
+    state.draft = false;
+    state.mergeable_state = 'clean';
+  }
   const response = (value) => ({ status: 0, stdout: JSON.stringify(value), stderr: '' });
   const runner = async (call) => {
-    if (call.executable === 'git') return f.deps.runner(call);
+    if (call.executable === 'git') {
+      if (squashHead && call.args[0] === 'ls-remote')
+        return {
+          status: 0,
+          stdout: `${reads.targetTip ?? state.merge_commit_sha ?? state.base.sha}\trefs/heads/main\n`,
+        };
+      return f.deps.runner(call);
+    }
     assert.equal(call.executable, 'gh');
     const { args } = call;
     if (args[0] === '--version') return { status: 0, stdout: 'gh version 2.90.0\n', stderr: '' };
@@ -88,7 +102,17 @@ function githubFixture(f) {
       if (reads.listFailed) return { status: 1, stdout: '', stderr: 'offline' };
       return response([reads.list ?? [state]]);
     }
+    if (args.includes('PUT') && args.includes('repos/example/flow/pulls/7/merge')) {
+      reads.merge++;
+      assert.deepEqual(JSON.parse(call.stdin), {
+        sha: state.head.sha,
+        merge_method: 'squash',
+        commit_title: state.title,
+      });
+      return reads.onMerge();
+    }
     if (args.some((arg) => arg.includes('/pulls/7'))) {
+      if (!args.includes('--include')) return response(state);
       return { status: 0, stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(state)}`, stderr: '' };
     }
     if (args.includes('graphql')) {
@@ -108,12 +132,13 @@ function githubFixture(f) {
         return response({
           data: {
             node: {
+              id: state.node_id,
               number: state.number,
               merged: state.merged,
               mergeCommit: { oid: state.merge_commit_sha },
               headRefOid: state.head.sha,
               headRefName: state.head.ref,
-              repository: { nameWithOwner: slug },
+              repository: { nameWithOwner: slug, databaseId: repository.id },
               timelineItems: { totalCount: 5, pageInfo: { hasNextPage: false }, nodes },
             },
           },
@@ -142,7 +167,7 @@ function githubFixture(f) {
   };
   const delivery = { route: 'pr', branch: 'feature', target: 'main', head: state.head.sha };
   f.git('branch', delivery.branch, delivery.head);
-  return { state, reads, delivery, run: command(f, runner) };
+  return { state, reads, delivery, runner, run: command(f, runner) };
 }
 
 test('CLI publication guard checks the final public surfaces and leaves the private record alone', async (t) => {
@@ -1589,4 +1614,128 @@ test('CLI retains the attempt when the direct ref CAS was refused but the checko
   assert.equal(await state.active(), null);
   assert.equal(updates, 1);
   assert.equal(await readFile(f.system(BILLING), 'utf8'), f.billing);
+});
+
+test('qualified hidden squash holds the lock and requires durable proof on journal recovery', async (t) => {
+  const f = await fixture(t);
+  f.git('checkout', '-q', '-b', 'source');
+  await write(join(f.root, 'feature.txt'), 'approved code\n');
+  f.git('add', 'feature.txt');
+  f.git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+    'source commit subject',
+  );
+  const head = f.git('rev-parse', 'HEAD');
+  f.git('checkout', '-q', 'main');
+  const { state, reads, delivery, run, runner } = githubFixture(f, { squashHead: head });
+  const plan = await f.plan(f.change('BILL-001', 'Invoice numbers follow the agreed sequence'));
+  const recorded = (
+    await run('pending-record', {
+      artifactDir: plan.artifactDir,
+      file: plan.file,
+      delivery,
+    })
+  ).data;
+  assert.equal(recorded.status, 'recorded');
+  const gate = { tool: 'merge-gate', number: 7 };
+  const expected = {
+    artifactDir: plan.artifactDir,
+    expectedHead: head,
+    expectedTarget: 'main',
+  };
+  assert.equal(
+    (await run('forge-squash-precheck', { ...gate, ...expected })).data?.status,
+    'qualified',
+  );
+  reads.onMerge = async () => {
+    const competing = await run('replay', { number: 7 });
+    assert.equal(competing.error?.code, 'busy');
+    const tree = f.git('rev-parse', `${head}^{tree}`);
+    const result = f.git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit-tree',
+      tree,
+      '-p',
+      state.base.sha,
+      '-m',
+      state.title,
+    );
+    state.merge_commit_sha = result;
+    state.state = 'closed';
+    state.merged = true;
+    state.merged_at = '2026-12-16T12:00:00Z';
+    return {
+      status: 0,
+      stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify({ merged: true, sha: result })}`,
+    };
+  };
+  const merged = await run('forge-squash-merge', {
+    ...gate,
+    ...expected,
+    mergeSubject: state.title,
+  });
+  assert.equal(merged.data?.status, 'acknowledged', JSON.stringify(merged));
+  const pending = await run('replay', { number: 7 });
+  assert.equal(pending.error?.code, 'delivery-unverified');
+  assert.equal(await readFile(f.system(BILLING), 'utf8'), f.billing);
+  const verified = await run('forge-squash-verify', gate);
+  assert.equal(verified.data?.status, 'verified', JSON.stringify(verified));
+
+  const interrupted = command(f, runner, {
+    beforeReplayReceipt() {
+      throw new Error('interrupted after journal and file writes');
+    },
+  });
+  assert.equal((await interrupted('replay', { number: 7 })).ok, false);
+  const after = await readFile(f.system(BILLING), 'utf8');
+  assert.match(after, /agreed sequence/);
+  const action = { key: recorded.key, action: 'forward' };
+  const preview = await run('discard', action);
+  assert.equal(preview.data?.status, 'confirm-journal-repair');
+
+  reads.targetTip = state.base.sha;
+  const rewritten = await run('discard', { ...action, confirmVersion: preview.data.version });
+  assert.equal(rewritten.error?.code, 'delivery-unverified');
+  assert.equal(rewritten.error?.details?.reason, 'result-reachability-unproven');
+  assert.equal(await readFile(f.system(BILLING), 'utf8'), after);
+  const receiptDir = join(f.root, LOCK_DIRECTORY);
+  assert.equal(
+    (await readdir(receiptDir)).some((name) => name.startsWith('receipt-')),
+    false,
+  );
+  delete reads.targetTip;
+
+  const attemptDir = join(f.root, '.effective-flow/requirement-delta-forge-attempts');
+  const terminalName = (await readdir(attemptDir)).find((name) => name.endsWith('-terminal.json'));
+  assert.ok(terminalName);
+  const terminal = join(attemptDir, terminalName);
+  const moved = join(f.root, 'removed-verdict');
+  await rename(terminal, moved);
+  assert.equal((await run('replay', { number: 7 })).error?.code, 'delivery-unverified');
+  assert.equal(
+    (await run('discard', { ...action, confirmVersion: preview.data.version })).error?.code,
+    'delivery-unverified',
+  );
+  assert.equal(await readFile(f.system(BILLING), 'utf8'), after);
+  assert.equal(
+    (await readdir(receiptDir)).some((name) => name.startsWith('receipt-')),
+    false,
+  );
+
+  await rename(moved, terminal);
+  assert.equal(
+    (await run('discard', { ...action, confirmVersion: preview.data.version })).data?.status,
+    'completed',
+  );
+  assert.equal((await run('replay', { number: 7 })).data?.status, 'completed');
+  assert.equal(reads.merge, 1);
+  assert.equal(await readFile(f.system(BILLING), 'utf8'), after);
 });

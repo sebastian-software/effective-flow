@@ -8,6 +8,7 @@ import {
   approvalViewFromText,
   resolveMergeApprovalRemote,
   verifyMergePlanApproval,
+  verifySquashPlanReceipt,
 } from './plan-approval-core.mjs';
 import { MAX_PLAN_BYTES, planSectionsByMeaning } from './plan-lint-core.mjs';
 import {
@@ -22,6 +23,7 @@ import {
 import {
   DELTA_SECTION_MEANING,
   deltaPreconditions,
+  deltaSummary,
   failure,
   parseDeltaSections,
   specIndex,
@@ -34,6 +36,7 @@ import {
 } from './system-state-core.mjs';
 
 const FORGE_LAYOUT_PROOF_TIMEOUT_MS = 20_000;
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 function mergeResult(input, fields = {}) {
   const failures = fields.failures ?? [];
@@ -189,6 +192,128 @@ async function mergePlans(input, deps) {
   return { plans, deltas, failures };
 }
 
+async function squashHeadPlans(input, deps) {
+  const result = await deps.runner({
+    executable: 'git',
+    args: ['-C', input.cwd, 'merge-base', '--all', input.base, input.head],
+    cwd: input.cwd,
+  });
+  const base = String(result?.stdout ?? '').trim();
+  if (result?.error || result?.status !== 0 || !OBJECT_ID.test(base)) {
+    throw new Error('the pull request has no unique readable merge base');
+  }
+  await assertPinnedPlanDirectory(input, base, deps);
+  return mergePlans({ ...input, base, candidate: input.head }, deps);
+}
+
+function squashPlanFailure(plan, blocker, repair) {
+  return {
+    ...failure('delta-approval-mismatch', null, plan.file),
+    ids: plan.ids,
+    blocker,
+    ...(repair === undefined ? {} : { repair }),
+  };
+}
+
+async function checkSquashPlanBindings(input, deps, plans, failures) {
+  const precheck = input.approvedPlans === undefined;
+  const scope = precheck ? await squashHeadPlans(input, deps) : { plans: input.approvedPlans };
+  failures.push(...(scope.failures ?? []));
+  const context = makeContext(deps);
+  const head = commitReader(context, input.cwd, input.head);
+  const candidate = commitReader(context, input.cwd, input.candidate);
+  const expected = new Map(scope.plans.map((plan) => [plan.file, plan]));
+  const observed = new Map(plans.map((plan) => [plan.file, plan]));
+  for (const [file, plan] of expected) {
+    const integrated = observed.get(file);
+    const headEntry = integrated === undefined ? null : await head.entry(file);
+    const integratedEntry = integrated === undefined ? null : await candidate.entry(file);
+    if (
+      integrated === undefined ||
+      integrated.original !== plan.original ||
+      integrated.digest !== plan.digest ||
+      JSON.stringify([...integrated.ids].sort()) !== JSON.stringify([...plan.ids].sort()) ||
+      headEntry === null ||
+      headEntry.oid !== integratedEntry?.oid ||
+      headEntry.kind !== integratedEntry?.kind
+    ) {
+      failures.push(
+        squashPlanFailure(
+          plan,
+          'integration-archive-mismatch',
+          'restore the approved archive and recheck the integration',
+        ),
+      );
+    }
+  }
+  for (const plan of plans) {
+    if (!expected.has(plan.file)) {
+      failures.push(
+        squashPlanFailure(
+          plan,
+          'unapproved-integration-plan',
+          'requalify the pull request and its archived plans',
+        ),
+      );
+    }
+  }
+  if (!precheck || failures.length > 0 || plans.length === 0) return;
+  let remoteUrl;
+  try {
+    remoteUrl = await resolveMergeApprovalRemote(input, deps);
+  } catch {
+    failures.push(
+      ...plans.map((plan) =>
+        squashPlanFailure(plan, 'forge-read-failed', 'restore access to the pull request evidence'),
+      ),
+    );
+    return;
+  }
+  for (const plan of plans) {
+    const approval = await verifySquashPlanReceipt(
+      {
+        cwd: input.cwd,
+        artifactDir: input.artifactDir,
+        file: plan.file,
+        kind: 'plan',
+        commit: input.head,
+        pullRequest: input.pullRequest,
+        ...(input.runtimeRoot === undefined ? {} : { runtimeRoot: input.runtimeRoot }),
+      },
+      { planPath: plan.original, digest: plan.digest, remoteUrl, target: input.expectedTarget },
+      { runner: deps.runner },
+    );
+    if (approval.approved) {
+      plan.approval = approval;
+    } else {
+      const repair = ['receipt-required', 'receipt-stale'].includes(approval.blocker)
+        ? 'confirm the exact plan at the pull request head and recheck the integration'
+        : 'resolve the named approval evidence blocker and recheck the pull request';
+      failures.push(squashPlanFailure(plan, approval.blocker, repair));
+    }
+  }
+}
+
+function squashFailureStates(failures, deltas, target, candidate) {
+  const expected = new Map(deltas.map((delta) => [delta.id, deltaSummary(delta)]));
+  const stateAt = (index, id) => {
+    const live = index.live.get(id);
+    if (live) return live.withheld ? 'withheld' : live.hash;
+    return index.retired.has(id) ? 'retired' : null;
+  };
+  return failures.map((entry) => {
+    const delta = expected.get(entry.id);
+    if (delta === undefined) return entry;
+    return {
+      ...entry,
+      expectedBefore: delta.base,
+      expectedAfter: delta.operation === 'remove' ? 'retired' : delta.hash,
+      observedBefore: stateAt(target, entry.id),
+      observedAfter: stateAt(candidate, entry.id),
+    };
+  });
+}
+
 function mergeRetirements(before, after, deltas) {
   const removals = new Set(
     deltas.filter(({ operation }) => operation === 'remove').map(({ id }) => id),
@@ -269,6 +394,10 @@ export async function mergeCheck(input, deps, { readCanonical, compareSpecSets, 
   try {
     await assertPinnedMergePair(input, deps);
     const pinned = { ...deps, runner: originalObjectRunner(deps.runner), strictCommitReads: true };
+    if (input.head !== undefined) {
+      await assertPinnedMergePair({ ...input, candidate: input.head }, deps);
+      await assertPinnedPlanDirectory(input, input.head, pinned);
+    }
     const specInput = {
       cwd: input.cwd,
       tool: input.tool,
@@ -332,6 +461,14 @@ export async function mergeCheck(input, deps, { readCanonical, compareSpecSets, 
       );
     }
     const evidence = { plans, inherited, introduced, changes: comparison.changes };
+    if (input.head !== undefined) {
+      await checkSquashPlanBindings(input, pinned, plans, failures);
+      return mergeResult(input, {
+        ...evidence,
+        failures: squashFailureStates(failures, deltas, target, candidate),
+        affected: plans.length > 0 || failures.length > 0,
+      });
+    }
     if (failures.length > 0) return mergeResult(input, { ...evidence, failures });
     let remoteUrlPromise;
     const resolveRemoteUrl = () => (remoteUrlPromise ??= resolveMergeApprovalRemote(input, pinned));

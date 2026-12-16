@@ -31,6 +31,7 @@ import path from 'node:path';
 import process from 'node:process';
 import {
   MARKERS,
+  REQUIREMENT_ID,
   SPECS_SEGMENT,
   canonicalCapabilitySpecs,
   canonicalRecord,
@@ -38,6 +39,7 @@ import {
   parseSpec,
   requirementHash,
 } from './capability-specs-core.mjs';
+import { isSafeBaseRef } from './config-resolve-core.mjs';
 import { approvalViewFromText } from './plan-approval-core.mjs';
 import {
   PlanLintError,
@@ -1513,6 +1515,64 @@ const HANDLERS = Object.freeze({
       await mergeCheck(input, deps, { readCanonical, compareSpecSets, inheritedOf }),
     ),
 });
+
+// The delivery adapter establishes integration lineage. This check binds the approved PR
+// archive to the pinned integration pair and compares the requirements at that pair.
+export async function checkForgeSquashIntegration(input, deps) {
+  const { head, pullRequest, expectedTarget, approvedPlans, ...pair } = input;
+  const mergeInput = { ...pair, tool: 'merge-gate', route: 'forge' };
+  validateInput('merge-check', mergeInput);
+  if (typeof head !== 'string' || !OBJECT_ID.test(head)) {
+    fail('INVALID_INPUT', 'head must be a full lowercase commit object id', { field: 'head' });
+  }
+  if (!Number.isSafeInteger(pullRequest) || pullRequest < 1) {
+    fail('INVALID_INPUT', 'pullRequest must be a positive integer', { field: 'pullRequest' });
+  }
+  if (approvedPlans === undefined && !isSafeBaseRef(expectedTarget)) {
+    fail('INVALID_INPUT', 'expectedTarget must be the exact pull request base branch', {
+      field: 'expectedTarget',
+    });
+  }
+  if (approvedPlans !== undefined) {
+    const files = new Set();
+    const invalid =
+      !Array.isArray(approvedPlans) ||
+      approvedPlans.some((plan) => {
+        if (
+          !plan ||
+          typeof plan.file !== 'string' ||
+          typeof plan.original !== 'string' ||
+          path.posix.dirname(plan.original) !== mergeInput.artifactDir ||
+          !plan.original.endsWith('.md') ||
+          plan.file !==
+            path.posix.join(
+              mergeInput.artifactDir,
+              'archive',
+              path.posix.basename(plan.original),
+            ) ||
+          typeof plan.digest !== 'string' ||
+          !SHA256.test(plan.digest) ||
+          !Array.isArray(plan.ids) ||
+          plan.ids.some((id) => typeof id !== 'string' || !REQUIREMENT_ID.test(id)) ||
+          files.has(plan.file)
+        ) {
+          return true;
+        }
+        files.add(plan.file);
+        return false;
+      });
+    if (invalid) {
+      fail('INVALID_INPUT', 'approvedPlans must contain distinct archived plan bindings', {
+        field: 'approvedPlans',
+      });
+    }
+  }
+  return mergeCheck(
+    { ...mergeInput, head, pullRequest, expectedTarget, approvedPlans },
+    { ...deps, fs: deps.fs ?? nodeFs },
+    { readCanonical, compareSpecSets, inheritedOf },
+  );
+}
 
 // Runs one operation and returns its envelope, never throwing. Every operation but `parse` needs
 // `deps.runner` (process runner); `deps.fs` defaults to Node's `fs`.

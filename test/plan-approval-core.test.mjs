@@ -40,6 +40,7 @@ import {
   mergeDecisions,
   normativePayloadFromText,
   verifyMergePlanApproval,
+  verifySquashPlanReceipt,
 } from '../src/scripts/plan-approval-core.mjs';
 import {
   canonicalRecord,
@@ -1028,6 +1029,7 @@ const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
 
 function ghComment(id, login, body, overrides = {}) {
   return {
+    id: `comment-${id}`,
     databaseId: id,
     body,
     createdAt: T1,
@@ -1171,8 +1173,11 @@ function createWorld(t, { view = VIEW } = {}) {
         state: forge.state ?? 'open',
         merged: false,
         user: { login: world.forge.prAuthor },
-        head: { ref: 'plan', sha: forge.commits.at(-1) ?? first, repo: { id: 1 } },
-        base: { ref: 'main', repo: { id: world.forge.sameRepository ? 1 : 2 } },
+        head: { ref: 'plan', sha: forge.head ?? forge.commits.at(-1) ?? first, repo: { id: 1 } },
+        base: {
+          ref: forge.base ?? 'main',
+          repo: { id: world.forge.sameRepository ? 1 : 2, full_name: 'acme/widgets' },
+        },
         changed_files: 1,
       };
       return ok(`HTTP/2 200\r\n\r\n${JSON.stringify(pull)}`);
@@ -2117,6 +2122,55 @@ test('verify: a deleted account or a mannequin never approves', async (t) => {
 
 // ---------------------------------------------------------------------------------------------
 // Receipt and forge together, bounds, lazy fetch, remotes, runtime root
+
+test('squash receipt: requires local confirmation and a readable matching pull request at the exact head', async (t) => {
+  const world = createWorld(t);
+  const archive = `${PLAN_DIR}/archive/${ARTIFACT_ID}.md`;
+  mkdirSync(join(world.repo, PLAN_DIR, 'archive'));
+  await world.confirm();
+  world.git('mv', PLAN_FILE, archive);
+  world.git('commit', '-m', 'archive approved plan');
+  const commit = world.git('rev-parse', 'HEAD');
+  world.forge.commits.push(commit);
+  const verify = () =>
+    verifySquashPlanReceipt(
+      world.input({ file: archive, commit, pullRequest: 9 }),
+      { planPath: PLAN_FILE, digest: DIGEST, remoteUrl: REMOTE_URL, target: 'main' },
+      world.deps(),
+    );
+  assert.deepEqual(await verify(), { approved: true, source: 'receipt', pullRequest: 9 });
+
+  // The head still appears in the commit list when a newer commit is pushed.
+  world.forge.head = 'f'.repeat(40);
+  assert.equal((await verify()).blocker, 'pull-request-identity-unproven');
+  delete world.forge.head;
+
+  world.forge.base = 'different-target';
+  assert.equal((await verify()).blocker, 'pull-request-identity-unproven');
+  delete world.forge.base;
+
+  world.forge.marker = `${PLAN_DIR}/2026-12-08-other-plan.md`;
+  assert.equal((await verify()).blocker, 'pull-request-identity-unproven');
+  world.forge.marker = null;
+  assert.deepEqual(await verify(), { approved: true, source: 'receipt', pullRequest: 9 });
+  world.forge.marker = PLAN_FILE;
+  world.forge.sameRepository = false;
+  assert.equal((await verify()).blocker, 'pull-request-identity-unproven');
+  world.forge.sameRepository = true;
+
+  world.forge.graphqlFails = true;
+  assert.equal((await verify()).blocker, 'forge-read-failed');
+  world.forge.graphqlFails = false;
+  const later = '2026-12-10T13:00:00Z';
+  world.forge.comments = [
+    ghComment(7, 'alice', `withdraw-intent ${DIGEST}`, { createdAt: later, updatedAt: later }),
+  ];
+  assert.equal((await verify()).blocker, 'approval-withdrawn');
+
+  rmSync(world.receiptFile);
+  world.forge.comments = [ghComment(8, 'alice', approveBody(DIGEST, world.first))];
+  assert.equal((await verify()).blocker, 'receipt-required');
+});
 
 test('verify: a withdrawal on the pull request revokes an approved receipt; an older or unauthorized one does not', async (t) => {
   const world = createWorld(t);
