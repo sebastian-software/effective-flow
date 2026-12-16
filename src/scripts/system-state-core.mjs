@@ -48,6 +48,7 @@ import {
   withoutByteOrderMark,
 } from './system-state-forms-core.mjs';
 import {
+  HIDDEN_ADR_SEGMENTS,
   HIDDEN_SEGMENTS,
   inside,
   reservedRelative,
@@ -456,6 +457,7 @@ async function resolveLayout(context, validated, config) {
       layerRoot: config.runtimeStateRoot,
       filePrefix: '',
       systemAbsolute: path.join(config.runtimeStateRoot, ...HIDDEN_SEGMENTS),
+      adrAbsolute: path.join(config.runtimeStateRoot, ...HIDDEN_ADR_SEGMENTS),
       linkRoot: config.runtimeStateRoot,
       reader: null,
       linkReader,
@@ -492,6 +494,7 @@ async function resolveLayout(context, validated, config) {
     commit,
     layerRoot: config.checkoutRoot,
     linkRoot: config.checkoutRoot,
+    adrAbsolute: null,
     reader: linkReader,
     linkReader,
     systemDir: null,
@@ -815,6 +818,7 @@ function baseData(operation, config, layout) {
     operation,
     visibility: config?.visibility ?? null,
     systemDir: layout?.systemDir ?? null,
+    adrDir: layout?.adrAbsolute ?? null,
     commit: layout?.commit ?? null,
   };
 }
@@ -884,12 +888,13 @@ function callFailure(subject) {
   ];
 }
 
-// A call that read nothing: `unsafe-path` or `config-error`.
+// A call that read nothing: `unsafe-path` or `config-error`. It names no hidden ADR directory.
 function stoppedData(operation, data, subject) {
+  const stopped = { ...data, adrDir: null };
   if (operation === 'read') {
-    return { ...data, files: [], entryState: null, excerpts: [], missingSections: [] };
+    return { ...stopped, files: [], entryState: null, excerpts: [], missingSections: [] };
   }
-  return { ...data, files: [], failures: callFailure(subject) };
+  return { ...stopped, files: [], failures: callFailure(subject) };
 }
 
 // Resolves the configuration and the layout of one call. `validated` carries `cwd`, `tool`,
