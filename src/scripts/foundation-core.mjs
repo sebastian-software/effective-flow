@@ -975,7 +975,6 @@ async function restoreCreated(fs, root, createdFiles, createdDirs, pending = [])
 const WRITE_LOCK_NAME = 'foundation-first-plan.lock';
 const WRITE_LOCK_ATTEMPTS = 100;
 const WRITE_LOCK_DELAY_MS = 100;
-const WRITE_LOCK_PARTIAL_MS = 30 * 1000;
 
 function lockFailure(cause) {
   return fail('WRITE_FAILED', `foundation write lock unavailable: ${cause}`, {
@@ -994,10 +993,11 @@ function processAlive(pid) {
   }
 }
 
-// Whether the owner record in `target` names a process that is gone. A record is published whole
-// (renamed into place), so an unreadable one is corrupt, not in progress; it counts as stale only
-// after `partialMs`, and never while its owner could still be alive.
-async function ownerGone(context, target, partialMs) {
+// Whether the owner of the entry `target` is provably gone: the entry no longer exists, or its
+// complete record names a process that no longer runs. A record is published whole (renamed into
+// place), so one that cannot be read or parsed is not evidence of a dead owner; it stays held, and
+// no age ever releases it.
+async function ownerGone(context, target) {
   const info = await lstatOrNull(context.fs, target).catch(() => undefined);
   if (info === null) return true;
   if (info === undefined) return false;
@@ -1007,10 +1007,9 @@ async function ownerGone(context, target, partialMs) {
     const parsed = held === null ? null : JSON.parse(held);
     if (Number.isInteger(parsed?.pid)) pid = parsed.pid;
   } catch {
-    // corrupt record
+    // unreadable record: held
   }
-  if (pid !== null) return !processAlive(pid);
-  return Date.now() - info.mtimeMs > partialMs;
+  return pid !== null && !processAlive(pid);
 }
 
 // Publishes this call's owner record as `final` atomically: the complete record is written to
@@ -1034,10 +1033,11 @@ async function publishOwnerRecord(context, temporary, final, owner) {
 
 // A write lock made of one uniquely named entry per contender in the Git directory of the layer
 // root, so no tracked or ignored checkout file is added. A contender publishes its entry, then
-// scans for others: it proceeds only when every other entry belongs to a gone owner, and it then
-// removes those; otherwise it withdraws its own entry and retries. Entry names are never reused,
-// so removing a gone owner's entry can never remove a live contender's, and of two contenders at
-// least the later scan sees the earlier entry: no two calls proceed together. Returns the release
+// scans for others: it proceeds only when every other entry belongs to a provably gone owner, and
+// it then removes those; otherwise (an unreadable entry included) it withdraws its own entry and
+// retries under a fresh name. Entry names are never reused, so removing a gone owner's entry can
+// never remove a live contender's, and of two contenders at least the later scan sees the earlier
+// entry: no two calls proceed together. Returns the release
 // function, which removes only this call's own entry.
 async function acquireWriteLock(context, layout) {
   const lines = await gitLines(context, layout.root, ['rev-parse', '--git-path', WRITE_LOCK_NAME]);
@@ -1046,11 +1046,13 @@ async function acquireWriteLock(context, layout) {
   const base = path.resolve(layout.root, relative);
   const directory = path.dirname(base);
   const prefix = `${path.basename(base)}.entry-`;
-  const token = randomBytes(16).toString('hex');
-  const own = path.join(directory, `${prefix}${token}`);
-  const temporary = path.join(directory, `${path.basename(base)}.pending-${token}`);
-  const owner = JSON.stringify({ pid: process.pid, token, at: Date.now() });
   for (let attempt = 0; attempt < WRITE_LOCK_ATTEMPTS; attempt += 1) {
+    // Every attempt publishes under a fresh name, so a contender that judged an earlier entry gone
+    // can never remove the entry this attempt publishes.
+    const token = randomBytes(16).toString('hex');
+    const own = path.join(directory, `${prefix}${token}`);
+    const temporary = path.join(directory, `${path.basename(base)}.pending-${token}`);
+    const owner = JSON.stringify({ pid: process.pid, token, at: Date.now() });
     const failure = await publishOwnerRecord(context, temporary, own, owner);
     if (failure !== null) return failure;
     let names;
@@ -1064,7 +1066,7 @@ async function acquireWriteLock(context, layout) {
     for (const name of names) {
       if (!name.startsWith(prefix) || path.join(directory, name) === own) continue;
       const other = path.join(directory, name);
-      if (await ownerGone(context, other, WRITE_LOCK_PARTIAL_MS)) {
+      if (await ownerGone(context, other)) {
         await context.fs.unlink(other).catch(() => {});
       } else {
         contended = true;

@@ -11,6 +11,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -722,6 +723,28 @@ test('write: concurrent writers beside crashed lock owners create one first plan
     readdirSync(gitDir).filter((name) => name.startsWith('foundation-first-plan.lock')),
     [],
   );
+});
+
+// Invariant: an unreadable lock entry is never released by age, so a live writer's entry whose read
+// failed keeps every other writer out of the final plan scan.
+test('write: an old unreadable lock entry keeps the lock held', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const entry = join(root, '.git/foundation-first-plan.lock.entry-unreadable');
+  write(root, '.git/foundation-first-plan.lock.entry-unreadable', 'not json');
+  const old = new Date(Date.now() - 10 * 60 * 1000);
+  utimesSync(entry, old, old);
+  const before = snapshot(root);
+  const result = await foundation(
+    'write',
+    { cwd: root, concept: CONCEPT, files: foundingFiles() },
+    deps(),
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'WRITE_FAILED');
+  assert.equal(result.error.details.cause, 'lock-held');
+  assert.equal(readFileSync(entry, 'utf8'), 'not json');
+  assert.deepEqual(snapshot(root), before);
 });
 
 // ---------------------------------------------------------------------------------------------
