@@ -186,7 +186,14 @@ The helper resolves and checks the private runtime root from either entry. Keep 
   Before push supply the full published commit messages as `texts.commits`. Before creating or
   updating a PR supply the final `texts.title` and `texts.body` after all append operations.
   Before writing a reply or summary supply the exact strings as `texts.comments`.
-  Require `ok: true` and `data.status: clear` for that payload. On a refusal use public delivery
+  Require `ok: true` and `data.status: clear` for that payload. The check refuses a requirement
+  id anywhere, and any other private name, text line or step of 4 or more words as a whole
+  phrase. In the branch it also refuses requirement names at any length; private text in a
+  script written without spaces is refused at any length on every surface. Machine lines
+  (`Requirement deltas:`, `Anforderungsdeltas:`, `delta-hidden-*`, `<!-- effective-flow-`,
+  `.effective-flow/`) always refuse as class `machine-line`. A `publication-private` refusal
+  lists in `error.details.matches` each `surface` (with `index` for commits and comments) and
+  `class` to rephrase, never the private text. On a refusal use public delivery
   evidence to rebuild and recheck, or stop. Keep the comparison and its result local.
 
 The hidden runtime belongs to the verified `RUNTIME_STATE_ROOT`. Record the approved snapshot

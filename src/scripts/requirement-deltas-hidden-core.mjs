@@ -8,7 +8,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { canonicalJson } from './canonical-json-core.mjs';
 import { REQUIREMENT_ID } from './capability-specs-core.mjs';
-import { slugify } from './dated-name-allocation.mjs';
+import { slugify, uncappedSlug } from './dated-name-allocation.mjs';
 import { approvalViewFromText, executeOperation as planApproval } from './plan-approval-core.mjs';
 import {
   compareSpecSets,
@@ -993,13 +993,64 @@ const normalizePublication = (text) =>
   text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
 const PRIVATE_PUBLICATION_LINE =
   /(?:\b(?:requirement deltas|anforderungsdeltas)\s*:|\bdelta-hidden-[\w-]+\b|<!--\s*effective-flow-|\.effective-flow\/)/iu;
+// A non-id token blocks prose only from this many words on; ids always block.
+const MIN_PHRASE_WORDS = 4;
+// Scripts written without spaces cannot be counted in words: such a token fails closed with the
+// normalized substring match at any length.
+const NO_SPACE_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+// The refusal vocabulary: `details.matches` holds only these values, never a token or excerpt.
+export const PUBLICATION_SURFACES = Object.freeze(['branch', 'title', 'body', 'commit', 'comment']);
+export const PUBLICATION_MATCH_CLASSES = Object.freeze([
+  'machine-line',
+  'id',
+  'requirement-name',
+  'requirement-text',
+  'scenario-name',
+  'scenario-step',
+]);
+const INDEXED_SURFACES = new Set(['commit', 'comment']);
+const PUBLICATION_REFUSAL = 'Publication text contains private requirement data';
+
+// The single word definition: NFKC, lowercase, split on every run outside letters, marks and
+// digits. Words carry no space, so a space-joined, space-padded form turns a contiguous word
+// sequence match into a substring test.
+const words = (text) =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
+const padded = (parts) => (parts.length === 0 ? '' : ` ${parts.join(' ')} `);
+const slugSegments = (slug) => slug.split('-').filter(Boolean);
+
+// Rebuilds refusal matches from the allowed fields and values only.
+export function publicationMatches(details) {
+  const entries = Array.isArray(details?.matches) ? details.matches : [];
+  const matches = [];
+  for (const entry of entries) {
+    if (
+      !PUBLICATION_SURFACES.includes(entry?.surface) ||
+      !PUBLICATION_MATCH_CLASSES.includes(entry.class)
+    )
+      continue;
+    const indexed = INDEXED_SURFACES.has(entry.surface);
+    if (indexed && !(Number.isSafeInteger(entry.index) && entry.index >= 0)) continue;
+    matches.push(
+      indexed
+        ? { surface: entry.surface, index: entry.index, class: entry.class }
+        : { surface: entry.surface, class: entry.class },
+    );
+  }
+  return matches;
+}
 
 function publicationTokens(record) {
   const tokens = [];
-  function add(text) {
+  function add(text, kind) {
     if (typeof text !== 'string')
       fail('invalid-record', 'The private publication snapshot is malformed');
-    tokens.push(text);
+    tokens.push({ text, class: kind });
   }
   for (const delta of parsedOf(record).deltas) {
     if (
@@ -1009,35 +1060,81 @@ function publicationTokens(record) {
       (delta.operation === 'remove' ? delta.record !== null : delta.record?.id !== delta.id)
     )
       fail('invalid-record', 'The private publication snapshot is malformed');
-    add(delta.id);
+    add(delta.id, 'id');
     if (delta.record === null) continue;
     const requirement = delta.record;
-    add(requirement?.name);
-    add(requirement.text);
-    requirement.text.split('\n').forEach(add);
+    add(requirement?.name, 'requirement-name');
+    add(requirement.text, 'requirement-text');
+    requirement.text.split('\n').forEach((line) => add(line, 'requirement-text'));
     if (!Array.isArray(requirement.scenarios))
       fail('invalid-record', 'The private publication snapshot is malformed');
     for (const scenario of requirement.scenarios) {
-      add(scenario?.name);
+      add(scenario?.name, 'scenario-name');
       if (!Array.isArray(scenario.when) || !Array.isArray(scenario.then))
         fail('invalid-record', 'The private publication snapshot is malformed');
-      scenario.when.forEach(add);
-      scenario.then.forEach(add);
+      scenario.when.forEach((line) => add(line, 'scenario-step'));
+      scenario.then.forEach((line) => add(line, 'scenario-step'));
     }
   }
   return tokens;
 }
 
+function publicationSurfaces(branch, texts) {
+  const { title, body, commits = [], comments = [] } = texts;
+  const surfaces = [
+    { surface: 'branch', text: branch },
+    { surface: 'title', text: title ?? '' },
+    { surface: 'body', text: body ?? '' },
+    ...commits.map((text, index) => ({ surface: 'commit', index, text })),
+    ...comments.map((text, index) => ({ surface: 'comment', index, text })),
+  ];
+  return surfaces.map(({ text, ...where }) => ({
+    where,
+    normalized: normalizePublication(text),
+    words: padded(words(text)),
+    segments: where.surface === 'branch' ? padded(slugSegments(uncappedSlug(text))) : '',
+  }));
+}
+
+// Prose blocks ids at any length and other tokens from MIN_PHRASE_WORDS words on, as whole word
+// sequences. The branch also blocks requirement names at any length and matches by slug
+// segments as well as by words. A no-space-script token keeps the normalized substring match.
+function tokenMatches(token, surfaces) {
+  const tokenWords = words(token.text);
+  const phrase = padded(tokenWords);
+  const segments = padded(slugSegments(slugify(token.text)));
+  const normalized = normalizePublication(token.text);
+  const noSpace = NO_SPACE_SCRIPT.test(normalized);
+  const long = tokenWords.length >= MIN_PHRASE_WORDS;
+  const matched = [];
+  for (const surface of surfaces) {
+    const branch = surface.where.surface === 'branch';
+    const eligible = long || token.class === 'id' || (branch && token.class === 'requirement-name');
+    if (
+      (noSpace && normalized && surface.normalized.includes(normalized)) ||
+      (eligible && phrase && surface.words.includes(phrase)) ||
+      (eligible && branch && segments && surface.segments.includes(segments))
+    )
+      matched.push({ ...surface.where, class: token.class });
+  }
+  return matched;
+}
+
 export async function checkHiddenPublication(input, deps) {
   const runtime = await openRuntime(input, deps);
   const delivery = deliveryOf(await deps.verifyPublication(runtime, input.delivery));
-  const { title, body, commits = [], comments = [] } = input.texts;
-  const publicTexts = [delivery.branch, title ?? '', body ?? '', ...commits, ...comments].map(
-    normalizePublication,
-  );
+  const surfaces = publicationSurfaces(delivery.branch, input.texts);
+  const matches = new Map();
+  const collect = (match) =>
+    matches.set(`${match.surface}:${match.index ?? ''}:${match.class}`, match);
   const refuse = () =>
-    fail('publication-private', 'Publication text contains private requirement data');
-  if (publicTexts.some((text) => PRIVATE_PUBLICATION_LINE.test(text))) refuse();
+    fail('publication-private', PUBLICATION_REFUSAL, { matches: [...matches.values()] });
+
+  // A machine line refuses before the scan, so no scan-level error can replace it.
+  for (const surface of surfaces)
+    if (PRIVATE_PUBLICATION_LINE.test(surface.normalized))
+      collect({ ...surface.where, class: 'machine-line' });
+  if (matches.size > 0) refuse();
 
   const records = [...(await scan(runtime)).values()];
   // A handed-over PR receives no further publication while it stays open, whatever the lineage
@@ -1057,9 +1154,17 @@ export async function checkHiddenPublication(input, deps) {
           { attemptId: attempt.id, number: attempt.handedOver.number },
         );
     }
+  // Scan-level failures win; record-level failures win only until the first record matches,
+  // after which the remaining records only add matches.
   for (const { value: record } of records) {
     if (record.status === 'completed' || record.noDelta) continue;
-    const tokens = publicationTokens(record);
+    let tokens;
+    try {
+      tokens = publicationTokens(record);
+    } catch (error) {
+      if (matches.size > 0 && error instanceof HiddenRequirementDeltasError) continue;
+      throw error;
+    }
     const sourceAttempts = record.attempts.filter(
       ({ delivery: prior }) =>
         ['pr', 'keep'].includes(prior.route) &&
@@ -1067,16 +1172,8 @@ export async function checkHiddenPublication(input, deps) {
         prior.branch === delivery.branch,
     );
     if (sourceAttempts.length === 0 && record.attempts.length > 0) continue;
-    for (const token of tokens) {
-      const text = normalizePublication(token);
-      const slug = slugify(token);
-      if (
-        (text && publicTexts.some((surface) => surface.includes(text))) ||
-        (slug && publicTexts[0].includes(slug))
-      )
-        refuse();
-    }
-    if (sourceAttempts.length === 0) continue;
+    for (const token of tokens) tokenMatches(token, surfaces).forEach(collect);
+    if (matches.size > 0 || sourceAttempts.length === 0) continue;
     const targets = sourceAttempts.filter(
       ({ delivery: prior }) => prior.target === delivery.target,
     );
@@ -1103,6 +1200,7 @@ export async function checkHiddenPublication(input, deps) {
     }
     if (!verified) fail('delivery-lineage', 'Publication candidate lineage is unverified');
   }
+  if (matches.size > 0) refuse();
   const fresh = deliveryOf(await deps.verifyPublication(runtime, input.delivery));
   if (digest(fresh) !== digest(delivery))
     fail('delivery-mismatch', 'The publication candidate or origin changed during the check');
