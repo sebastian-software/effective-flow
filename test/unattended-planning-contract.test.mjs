@@ -485,6 +485,10 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        "undone and that the workflow no longer merges the PR, and obtain the user's explicit confirmation.",
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
         'commit in cleanup and obtain confirmation that it contains the whole recorded delivery.',
       ],
       [

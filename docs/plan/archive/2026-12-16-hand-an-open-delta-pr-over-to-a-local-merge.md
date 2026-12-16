@@ -1,6 +1,6 @@
 # Hand an open delta PR over to a local merge
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/2.0-integration
@@ -265,3 +265,59 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** An open hidden requirement-delta PR that the forge route cannot merge can be handed over, after explicit confirmation, to a local merge of exactly its current head. Refusals at the former "still active" site now name the unmet condition and both recoveries, and a handed-over PR is fenced from every further workflow check or merge.
+
+### Architecture decisions
+
+- The handover is a one-way transition recorded on the PR attempt as `handedOver: {number, head}`. A handed-over attempt keeps constraining later recordings while its PR is open, and only a fresh exact-head local merge can move the marker.
+- A forge-squashed PR qualifies only when its latest durable squash claim holds an explicit refusal. The hidden core reads that store through a new delivery-core adapter, `forgeSquashRefused`, next to `requireSquashReplay`. This adapter is the one deviation from the plan's file list, because the hidden core cannot reach the claim store directly.
+- The fence (`delivery-replaced`) runs before delta and receipt filtering and before squash qualification, so it holds for pending and completed records on the by-number path. Keyed operations on a completed record return the terminal `completed` status first, as before.
+- After a refused squash, a PR merged on the forge cannot be replayed. The merged-PR messages therefore name manual reconciliation, with `details.reason: 'squash-refused'`, instead of replay by number.
+
+### Affected files
+
+- `src/scripts/requirement-deltas-hidden-core.mjs`: handover predicate (`handoverUnmet`, `squashRefused`), marker validation (`validHandover` in `verifyRecord`), refusal messages and details, fence (`requireNotHandedOver`), race guard (`requireHandedOverPullRequests`), merged recovery advice (`mergedRecovery`).
+- `src/scripts/requirement-deltas-delivery-core.mjs`: `forgeSquashRefused` adapter.
+- `src/shared/requirement-deltas.md`: one paragraph in "Hidden delivery" with the procedure, the fence, the terminal local handback, the conditional push report line and the manual-reconciliation limits.
+- `test/requirement-deltas-hidden-core.test.mjs`: handover, fence, race-guard, refusal-token, marker-validation and kept-branch tests.
+- `test/unattended-planning-contract.test.mjs`: one frozen-inventory row for the new confirmation line, using the existing downstream-delivery association.
+
+### Implementation details
+
+- On admission, `recordHiddenDeltas` writes `handedOver` and fills a missing `binding` from the observed PR. Every new refusal keeps the code `delivery-unresolved`, with `details.unmet` as one of `route`, `repository`, `target`, `branch`, `head` or `forge-squash`.
+- The race guard re-observes every handed-over PR before a local merge saves its `mergeAttempt`. A closed PR continues, and an open one continues only at exactly the handed-over head that equals the local attempt's head. A merged PR, a moved head or a stale local attempt fails `delivery-conflict`, and errors from `observe` propagate.
+- `deliver-local-merge.md`, the user guide and the ADR are unchanged, as the plan's scope requires.
+
+### Test results
+
+- **Full suite** (Phase 5, `pnpm agent:check && pnpm test && node build.mjs && pnpm test:distribution`): `agent:check` passed. `pnpm test` ran 9499 tests with one new failure: the frozen question inventory, which needed a row for the new confirmation line. That stopped the chain before `node build.mjs` and `pnpm test:distribution`.
+- **After the correction round, targeted at the current tree:** all exit 0.
+  - the inventory test by identity;
+  - the requirement-deltas and unattended-planning tests (166);
+  - `pnpm test:workflow-contracts` for the changed sources (333);
+  - the further contract tests that read the changed sources (980);
+  - `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution`.
+- **Behavioural eval evidence:** `pnpm eval <suite> verify` for `merge-gate`, `iterate`, `next-steps`, `build-context` and `focus` exited 0 with no integrity blockers. Freshness debt is pre-existing and broad; `merge-gate` and `iterate` likely load the changed fragment.
+
+### Pending post-merge criteria
+
+- None.
+
+### Review result
+
+One routed Node.js review found six Notes and no Critical or Important findings. All six were fixed in one incorporation pass and confirmed resolved by a scoped re-check.
+
+## Review findings
+
+**Date:** 2026-12-16
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     6 |
+| Open / Not implemented |     0 |

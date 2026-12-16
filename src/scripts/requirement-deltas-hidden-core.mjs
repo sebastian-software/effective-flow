@@ -408,6 +408,28 @@ export async function recoverHiddenDeltaLock(input, deps) {
   }
 }
 
+// A handover marker names the bound PR and the head that a later local-merge attempt integrates.
+function validHandover(attempts, ordinal) {
+  const { delivery, binding, handedOver, replaced } = attempts[ordinal];
+  return (
+    delivery.route === 'pr' &&
+    binding !== null &&
+    typeof handedOver === 'object' &&
+    handedOver !== null &&
+    Object.keys(handedOver).length === 2 &&
+    handedOver.number === binding.number &&
+    typeof handedOver.head === 'string' &&
+    OID.test(handedOver.head) &&
+    replaced === true &&
+    attempts
+      .slice(ordinal + 1)
+      .some(
+        (later) =>
+          later.delivery.route === 'local-merge' && later.delivery.head === handedOver.head,
+      )
+  );
+}
+
 function verifyRecord(state, name) {
   const { value } = state;
   requireKey(value.key);
@@ -422,6 +444,8 @@ function verifyRecord(state, name) {
         (attempt.forgeSquash !== true || delivery.route !== 'pr' || attempt.binding === null))
     )
       fail('invalid-record', 'A delivery attempt does not match its stored identity');
+    if (attempt.handedOver !== undefined && !validHandover(value.attempts, ordinal))
+      fail('invalid-record', 'A handed-over pull request attempt is malformed');
   }
   if (name === receiptName(value.key) && value.status === 'completed' && value.attempts.length > 0)
     return state;
@@ -568,6 +592,67 @@ async function observe(
 }
 
 const delivered = (observation) => ['merged', 'delivered'].includes(observation.state);
+
+// The first failing condition for handing an open PR attempt over to a local merge, as one stable
+// token, or null when the new delivery integrates exactly the observed PR head.
+function handoverUnmet(attempt, observed, delivery) {
+  if (delivery.route !== 'local-merge') return 'route';
+  for (const field of ['repository', 'target', 'branch'])
+    if (attempt.delivery[field] !== delivery[field]) return field;
+  return delivery.head === observed.head ? null : 'head';
+}
+
+// A forge-squashed PR attempt may only be handed over after the forge definitively refused the
+// latest durable squash claim for this record and attempt. Without the adapter nothing qualifies.
+async function squashRefused(runtime, record, attempt) {
+  if (typeof runtime.deps.forgeSquashRefused !== 'function') return false;
+  return (await runtime.deps.forgeSquashRefused(runtime, record, attempt)) === true;
+}
+
+// The recovery for a PR attempt merged on the forge. Replay by number needs a verified squash
+// claim, so a forge-squashed attempt whose latest claim was refused needs manual reconciliation.
+async function mergedRecovery(runtime, record, attempt) {
+  if (attempt.forgeSquash === true && (await squashRefused(runtime, record, attempt)))
+    return {
+      advice: 'Its forge squash was refused, so replay cannot verify it. Reconcile it manually',
+      details: { reason: 'squash-refused' },
+    };
+  return { advice: 'Replay it by number', details: {} };
+}
+
+// The race guard of a local merge that took over a PR: the PR must be closed, or still open at
+// exactly the handed-over head. Observation failures propagate unchanged, before any mutation.
+async function requireHandedOverPullRequests(runtime, record, attempt) {
+  for (const prior of record.attempts) {
+    if (!prior.handedOver) continue;
+    const observed = await observe(runtime, prior);
+    if (observed.state === 'closed') continue;
+    const details = {
+      attemptId: prior.id,
+      route: prior.delivery.route,
+      state: observed.state,
+      number: prior.handedOver.number,
+    };
+    if (observed.state === 'merged') {
+      const recovery = await mergedRecovery(runtime, record, prior);
+      fail(
+        'delivery-conflict',
+        `The handed-over pull request was merged on the forge. ${recovery.advice}`,
+        { ...details, ...recovery.details },
+      );
+    }
+    if (
+      observed.state !== 'open' ||
+      observed.head !== prior.handedOver.head ||
+      prior.handedOver.head !== attempt.delivery.head
+    )
+      fail(
+        'delivery-conflict',
+        'The handed-over pull request moved after the handover. Record a fresh handover for its current head',
+        details,
+      );
+  }
+}
 
 function terminalStatus(record) {
   return { status: record.status, key: record.key, attempts: record.attempts };
@@ -735,8 +820,10 @@ export async function recordHiddenDeltas(input, deps) {
     }
     if (prior?.journal || supersededBy(records, key))
       fail('delivery-unresolved', 'The pending record has an unresolved replay');
+    const handovers = new Map();
     for (const attempt of prior?.attempts ?? []) {
-      if (attempt.replaced) continue;
+      // A handed-over PR keeps constraining every later recording while it is open.
+      if (attempt.replaced && !attempt.handedOver) continue;
       const observed = await observe(runtime, attempt);
       const handingOffKeptBranch =
         attempt.delivery.route === 'keep' &&
@@ -746,15 +833,69 @@ export async function recordHiddenDeltas(input, deps) {
         (delivery.route === 'local-merge' || attempt.delivery.target === delivery.target) &&
         ((attempt.delivery.branch === delivery.branch && attempt.delivery.head === delivery.head) ||
           (await runtime.deps.containsCandidate?.(runtime, attempt.delivery.head, delivery.head)));
-      if (
-        attempt.mergeAttempt ||
-        (!handingOffKeptBranch && !['closed', 'not-delivered'].includes(observed.state))
-      )
-        fail('delivery-unresolved', 'The previous delivery is still active');
+      const { route } = attempt.delivery;
+      if (attempt.mergeAttempt)
+        fail('delivery-unresolved', 'An earlier merge attempt is unresolved', {
+          attemptId: attempt.id,
+          route,
+        });
+      if (handingOffKeptBranch || ['closed', 'not-delivered'].includes(observed.state)) continue;
+      if (route === 'pr' && observed.state === 'merged') {
+        const recovery = await mergedRecovery(runtime, prior, attempt);
+        fail('delivery-unresolved', `The previous pull request is merged. ${recovery.advice}`, {
+          attemptId: attempt.id,
+          route,
+          state: observed.state,
+          number: observed.number,
+          ...recovery.details,
+        });
+      }
+      if (route === 'pr' && observed.state === 'open') {
+        if (attempt.forgeSquash === true && !(await squashRefused(runtime, prior, attempt)))
+          fail(
+            'delivery-unresolved',
+            'A forge squash of the previous pull request may still land. Wait for the forge, then replay the pull request by number or record again',
+            { attemptId: attempt.id, route, unmet: 'forge-squash' },
+          );
+        const unmet = handoverUnmet(attempt, observed, delivery);
+        if (unmet === null) {
+          handovers.set(attempt.id, observed);
+          continue;
+        }
+        fail(
+          'delivery-unresolved',
+          attempt.handedOver
+            ? 'The handed-over pull request is still open, and its handover cannot be undone. Record a confirmed local merge of exactly its current head, or close the pull request and record again'
+            : 'The previous pull request is still open. Hand it over to a confirmed local merge of exactly its current head, or close the pull request and record again',
+          {
+            attemptId: attempt.id,
+            route,
+            state: observed.state,
+            ...(attempt.binding ? { number: attempt.binding.number } : {}),
+            unmet,
+          },
+        );
+      }
+      fail('delivery-unresolved', 'The previous delivery is still active', {
+        attemptId: attempt.id,
+        route,
+        state: observed.state,
+        ...(attempt.binding ? { number: attempt.binding.number } : {}),
+      });
     }
     const id = digest({ delivery, ordinal: prior?.attempts.length ?? 0 });
     const attempts = [
-      ...(prior?.attempts ?? []).map((attempt) => ({ ...attempt, replaced: true })),
+      ...(prior?.attempts ?? []).map((attempt) => {
+        const observed = handovers.get(attempt.id);
+        if (!observed) return { ...attempt, replaced: true };
+        const { number, head } = observed;
+        return {
+          ...attempt,
+          binding: attempt.binding ?? { number, head },
+          handedOver: { number, head },
+          replaced: true,
+        };
+      }),
       { id, delivery, binding: null, mergeAttempt: null, replaced: false },
     ];
     const updated = { ...record, status: 'pending', attempts };
@@ -1453,8 +1594,18 @@ async function replay(runtime, record, attempt, observation, prepared) {
   };
 }
 
+function requireNotHandedOver(attempt) {
+  if (attempt.handedOver)
+    fail(
+      'delivery-replaced',
+      'The delivery of this pull request was handed over to a local merge',
+      { attemptId: attempt.id, number: attempt.handedOver.number },
+    );
+}
+
 async function runDelivery(runtime, records, record, input, operation) {
   const attempt = attemptOf(record, input.attemptId);
+  if (operation !== 'replay') requireNotHandedOver(attempt);
   if (supersededBy(records, record.key))
     fail('superseded', 'A verified repair superseded this record');
   if (record.journal !== null) {
@@ -1518,6 +1669,8 @@ async function runDelivery(runtime, records, record, input, operation) {
   }
   if (operation === 'merge' && !delivered(observation)) {
     if (attempt.mergeAttempt) fail('delivery-unresolved', 'An earlier merge attempt is unresolved');
+    if (attempt.delivery.route === 'local-merge')
+      await requireHandedOverPullRequests(runtime, record, attempt);
     const qualification =
       ['pr', 'local-merge'].includes(attempt.delivery.route) &&
       (await runtime.deps.qualifyDelivery?.(
@@ -1731,6 +1884,11 @@ export async function processHiddenPullRequest(operation, input, deps, qualifySq
           matches.push({ record, attempt });
       }
     }
+    // The fence holds for pending and completed records alike, before any delta or receipt
+    // filtering, so a handed-over PR can never authorize a forge check or merge again.
+    if (operation !== 'replay')
+      for (const { attempt } of matches)
+        if (attempt.handedOver?.number === current.number) requireNotHandedOver(attempt);
     if (
       operation !== 'replay' &&
       (current.head !== input.expectedHead ||
