@@ -871,13 +871,58 @@ async function removeOwnFile(fs, file, identity) {
   }
 }
 
+// Removes `file`, an entry other writers can already see, without ever deleting content this call
+// did not write: the entry is first moved to a private name nobody else knows, and `accept` judges
+// that claimed entry. An accepted entry is removed. Anything else is put back under its own name
+// without replacing a newer entry (a hard link fails with EEXIST), or stays under the private name.
+// Returns the paths that still hold something, each of them to be reported as left over.
+async function removeClaimed(fs, file, accept) {
+  const claim = path.join(
+    path.dirname(file),
+    `${TEMP_PREFIX}${randomBytes(8).toString('hex')}.tmp`,
+  );
+  try {
+    await fs.rename(file, claim);
+  } catch (error) {
+    return error?.code === 'ENOENT' ? [] : [file];
+  }
+  let accepted = false;
+  try {
+    accepted = (await accept(claim)) === true;
+  } catch {
+    // Not accepted: kept.
+  }
+  if (accepted) {
+    try {
+      await fs.unlink(claim);
+      return [];
+    } catch {
+      return [claim];
+    }
+  }
+  try {
+    await fs.link(claim, file);
+  } catch {
+    return [claim];
+  }
+  try {
+    await fs.unlink(claim);
+    return [file];
+  } catch {
+    return [file, claim];
+  }
+}
+
 // Creates `file` exclusively and writes `bytes`. `onCreated` runs once the file exists. When the
-// write fails, the file is removed again while it is still the one this call opened; a file that
-// cannot be removed is added to `leftover`.
-async function writeNew(fs, file, bytes, leftover, onCreated = () => {}) {
+// write fails, a file other writers cannot see yet (no `onCreated`) is removed while it is still
+// the one this call opened. A file they can see is claimed and removed only while it is still that
+// file, unchanged since this call's last write; an entry that cannot be removed, or that holds
+// anything else, is added to `leftover`.
+async function writeNew(fs, file, bytes, leftover, onCreated = null) {
   const handle = await fs.open(file, WRITE_FLAGS, 0o644);
-  onCreated();
+  if (onCreated !== null) onCreated();
   let identity = null;
+  let written = null;
   let failure = null;
   try {
     identity = await handle.stat();
@@ -885,10 +930,28 @@ async function writeNew(fs, file, bytes, leftover, onCreated = () => {}) {
     await handle.sync();
   } catch (error) {
     failure = error;
+    written = await handle.stat().catch(() => null);
   }
   await handle.close().catch(() => {});
   if (failure === null) return;
-  if (!(await removeOwnFile(fs, file, identity))) leftover.push(file);
+  if (onCreated === null) {
+    if (!(await removeOwnFile(fs, file, identity))) leftover.push(file);
+  } else if (identity === null || written === null) {
+    leftover.push(file);
+  } else {
+    leftover.push(
+      ...(await removeClaimed(fs, file, async (claim) => {
+        const info = await fs.lstat(claim);
+        return (
+          info.isFile() &&
+          info.dev === identity.dev &&
+          info.ino === identity.ino &&
+          info.size === written.size &&
+          info.mtimeMs === written.mtimeMs
+        );
+      })),
+    );
+  }
   throw failure;
 }
 
@@ -940,33 +1003,35 @@ async function createExclusive(fs, target, content, onCreated, leftover) {
 }
 
 // Removes what one write created, in reverse: a file only while it still holds exactly the text
-// this call wrote, a directory only while it is empty. Everything else, and every unremovable
-// temporary or partial file in `pending` that still exists, is reported as left over.
+// this call wrote, claimed first so an edit or replacement made meanwhile is never deleted, and a
+// directory only while it is empty. Everything else, and every unremovable temporary or partial
+// file in `pending` that still exists, is reported as left over.
 async function restoreCreated(fs, root, createdFiles, createdDirs, pending = []) {
   const leftover = [];
+  const report = (file) => leftover.push(toPosix(path.relative(root, file)));
   for (const { absolute, content } of [...createdFiles].reverse()) {
-    const text = await readRegularText(fs, absolute, MAX_FILE_BYTES);
-    if (text === content) {
-      try {
-        await fs.unlink(absolute);
-        continue;
-      } catch {
-        // Reported below.
-      }
+    const info = await lstatOrNull(fs, absolute).catch(() => undefined);
+    if (info === null) continue;
+    if (info === undefined || !info.isFile()) {
+      report(absolute);
+      continue;
     }
-    if (text !== null) leftover.push(toPosix(path.relative(root, absolute)));
+    const kept = await removeClaimed(
+      fs,
+      absolute,
+      async (claim) => (await readRegularText(fs, claim, MAX_FILE_BYTES)) === content,
+    );
+    kept.forEach(report);
   }
   for (const directory of [...createdDirs].reverse()) {
     try {
       await fs.rmdir(directory);
     } catch {
-      leftover.push(toPosix(path.relative(root, directory)));
+      report(directory);
     }
   }
   for (const file of pending) {
-    if ((await lstatOrNull(fs, file).catch(() => null)) !== null) {
-      leftover.push(toPosix(path.relative(root, file)));
-    }
+    if ((await lstatOrNull(fs, file).catch(() => null)) !== null) report(file);
   }
   const unique = [...new Set(leftover)];
   return { restored: unique.length === 0, leftover: unique };

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import nodeFs from 'node:fs/promises';
 import {
+  appendFileSync,
   constants as fsConstants,
   existsSync,
   mkdirSync,
@@ -920,6 +921,95 @@ test('write: a failing content write removes its temporary or partial file', asy
   const left = temporaries(root);
   assert.equal(left.length, 1);
   assert.ok(stuck.details.leftover.includes(left[0]), JSON.stringify(stuck.details));
+});
+
+// Invariant: failure cleanup never deletes content another writer put into a file this call
+// created: a fallback target edited in place after the failed write, and a created file edited just
+// before its removal, are kept and reported as left over.
+test('write: cleanup keeps and reports a created file another writer changed', async (t) => {
+  const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(root);
+  const target = failingCreate({
+    nth: 3,
+    pick: (name) => !isTemporary(name),
+    linkUnsupported: true,
+  });
+  const baseOpen = target.fs.open;
+  let edited = null;
+  target.fs.open = async (name, flags, mode) => {
+    const handle = await baseOpen(name, flags, mode);
+    if (typeof flags !== 'number' || (flags & fsConstants.O_CREAT) === 0 || isTemporary(name)) {
+      return handle;
+    }
+    const close = handle.close.bind(handle);
+    handle.close = async () => {
+      await close();
+      if (edited === null && /partial/.test(readFileSync(name, 'utf8'))) {
+        edited = name;
+        appendFileSync(name, ' edited by someone else');
+      }
+    };
+    return handle;
+  };
+  const error = await refused(
+    'write',
+    { cwd: root, concept: CONCEPT, files: foundingFiles() },
+    'WRITE_FAILED',
+    target,
+  );
+  // Without hard links the edited file cannot be put back under its name; it stays under the
+  // private claim name, with its content, and that path is reported.
+  assert.ok(edited !== null, 'the in-place edit ran');
+  assert.equal(error.details.restored, false);
+  const kept = temporaries(root);
+  assert.equal(kept.length, 1, JSON.stringify(kept));
+  assert.equal(readFileSync(join(root, kept[0]), 'utf8'), 'partial edited by someone else');
+  assert.ok(error.details.leftover.includes(kept[0]), JSON.stringify(error.details));
+
+  // A created file edited right before its removal is claimed, found different and put back.
+  const second = repository(t, { files: { ...GREENFIELD, [CONCEPT]: conceptText() } });
+  await approveConcept(second.root);
+  let links = 0;
+  let first = null;
+  const touch = (name) => {
+    if (name === first && edited !== 'done') {
+      edited = 'done';
+      appendFileSync(name, '\nedited by someone else');
+    }
+  };
+  edited = null;
+  const racing = {
+    fs: {
+      link: async (from, to) => {
+        links += 1;
+        if (links === 3) throw Object.assign(new Error('disk full'), { code: 'EIO' });
+        await nodeFs.link(from, to);
+        first ??= to;
+      },
+      unlink: async (name) => {
+        touch(name);
+        return nodeFs.unlink(name);
+      },
+      rename: async (from, to) => {
+        touch(from);
+        return nodeFs.rename(from, to);
+      },
+    },
+  };
+  const failed = await refused(
+    'write',
+    { cwd: second.root, concept: CONCEPT, files: foundingFiles() },
+    'WRITE_FAILED',
+    racing,
+  );
+  assert.equal(edited, 'done');
+  assert.match(readFileSync(first, 'utf8'), /edited by someone else$/);
+  assert.equal(failed.details.restored, false);
+  assert.ok(
+    failed.details.leftover.includes(first.slice(second.root.length + 1)),
+    JSON.stringify(failed.details),
+  );
+  assert.deepEqual(temporaries(second.root), []);
 });
 
 // Invariant: a write names at most one first plan, a direct `plan.dir` file that carries the
