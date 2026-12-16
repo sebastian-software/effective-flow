@@ -1,0 +1,13 @@
+{
+  "baseCommit": "fb6ec5d535a4ec544d46bd9814677e58d66d7ad4",
+  "captureMethod": "base-commit CLI child process: node --experimental-test-module-mocks --import <preload> evals/eval.mjs <suite> verify --mode <mode>; the preload mocks evals/_scaffold/round-core.mjs so verifyFreshness returns `report` (or throws `error.message`); stdout and stderr from separate pipes, `combined` from one shared file descriptor for both streams",
+  "suite": "merge-gate",
+  "mode": "strict",
+  "error": {
+    "message": "the archived corpus changed while it was being read, twice over: /fixture/evals/merge-gate/results"
+  },
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "the archived corpus changed while it was being read, twice over: /fixture/evals/merge-gate/results\n",
+  "combined": "the archived corpus changed while it was being read, twice over: /fixture/evals/merge-gate/results\n"
+}

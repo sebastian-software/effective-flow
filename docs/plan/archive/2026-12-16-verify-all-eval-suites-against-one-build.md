@@ -1,6 +1,6 @@
 # Verify all eval suites against one build
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #1057
@@ -364,3 +364,80 @@ before this review. Its one decision point, the results seam under `all`, was de
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** `pnpm eval all verify` verifies all five eval suites against one portable build per
+process instead of one build per suite (#1057).
+
+**Architecture decisions:** as planned. One build per process into a unique temp root, removed in
+`finally`, with no cross-process cache. `verifyFreshness` takes an optional `skillRoot`. The single-suite
+and `all` forms share one side-effect-free renderer (`evals/_scaffold/verify-render.mjs`). `EVAL_SUITES`
+is the frozen, ordered suite list, and `all` is a reserved suite name.
+
+**Affected files:**
+
+- `.github/workflows/ci.yml`
+- `AGENTS.md`
+- `docs/developer-guide/build-system.md`
+- `docs/developer-guide/release-and-installation.md`
+- `evals/merge-gate/README.md`
+- `evals/_scaffold/round-core.mjs`
+- `evals/_scaffold/suite-loader.mjs`
+- `evals/_scaffold/verify-all.mjs` (new)
+- `evals/_scaffold/verify-render.mjs` (new)
+- `evals/eval.mjs`
+- `test/eval-verify-all.test.mjs` (new)
+- `test/workflow-contracts.test.mjs`
+- `test/fixtures/eval-verify-render/*.json` (new)
+
+No suite instrument file changed.
+
+**Implementation details:**
+
+- There are four golden fixtures instead of two or three. The extra one is a merge-gate case with debt only, which pins the branch with no disabled-capability line.
+- `--round` with `all verify` reuses the existing `verify does not accept --round` message.
+- A verdict file that cannot be written fails that suite, and the other suites still run.
+- In CI, a missing verdict file sets the step status to 1 only when the eval call itself exited 0. Otherwise the first non-zero status is kept.
+
+**Test results** (targeted, run through the T3 runner):
+
+- `pnpm agent:check`: passed.
+- `node --test test/eval-verify-all.test.mjs test/workflow-contracts.test.mjs test/merge-gate-eval-round-verify-corpus.test.mjs test/focus-eval.test.mjs`: 871/871 passed.
+- `node --test test/merge-gate-eval-round-verify-corruption.test.mjs test/merge-gate-eval-round-publication.test.mjs`: 7/7 passed.
+- `pnpm test:workflow-contracts AGENTS.md docs/developer-guide/build-system.md`: 1261/1261 passed.
+- `pnpm eval all verify --mode report --verdict-dir`: exit 0, five sections in order, five verdict files.
+- Single-suite merge-gate output is byte-identical to the base commit.
+- In strict mode the `all` exit status equals the OR of the five single-suite exits.
+
+At the user's request, the full local CI chain did not run: `pnpm test`, `node build.mjs` and `pnpm test:distribution`. GitHub CI on the pull request is authoritative for it.
+
+**Timing** (medians of 3, warm, one tree):
+
+| Measure       |  Median |
+| ------------- | ------: |
+| `T_build`     | 2370 ms |
+| merge-gate    | 3329 ms |
+| iterate       | 2853 ms |
+| next-steps    | 3253 ms |
+| build-context | 3532 ms |
+| focus         | 3114 ms |
+| `T_all`       | 6085 ms |
+
+Bound: 1.10 × 6601 ms = 7261 ms. `T_all` is within it.
+
+**Pending post-merge criteria:** none.
+
+**Review result:** the review found 0 Critical and 0 Important findings. It found 5 Notes, and all of them were fixed in one incorporation pass.
+
+## Review findings
+
+**Date:** 2026-12-16
+**Reviewer:** effective-flow-nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     5 |
+| Open / Not implemented |     0 |

@@ -22,6 +22,21 @@ import { isValidProfilePin } from './profile.mjs';
 const EVALS_ROOT = resolve(import.meta.dirname, '..');
 const SUITE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 
+// Every behavioural eval suite, in the order CI reports them. `pnpm eval all verify` verifies exactly
+// this list in this order, and tests pin it against the suite directories on disk and against the CI
+// summary loop, so a new suite cannot be silently left out of either.
+export const EVAL_SUITES = Object.freeze([
+  'merge-gate',
+  'iterate',
+  'next-steps',
+  'build-context',
+  'focus',
+]);
+
+// The CLI's name for every suite at once. `SUITE_NAME_RE` would accept it, so it is refused here by
+// name: a future `evals/all/` directory then fails loudly instead of being shadowed by the CLI.
+export const ALL_SUITES_NAME = 'all';
+
 // Every field the shared scaffold reads, with the check that it is the right kind of thing. `null`
 // is spelled out only where it is a legitimate value.
 const REQUIRED_FIELDS = {
@@ -207,6 +222,11 @@ export function validateSuite(suite, label) {
 }
 
 export async function loadSuite(name) {
+  if (name === ALL_SUITES_NAME) {
+    throw new Error(
+      `${JSON.stringify(ALL_SUITES_NAME)} is a reserved name for every suite, not a suite: only \`pnpm eval all verify\` accepts it`,
+    );
+  }
   const path = suiteConfigPath(name);
   if (!existsSync(path)) {
     throw new Error(`no eval suite ${name}: expected a configuration at ${path}`);

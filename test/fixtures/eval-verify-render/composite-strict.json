@@ -1,0 +1,91 @@
+{
+  "baseCommit": "fb6ec5d535a4ec544d46bd9814677e58d66d7ad4",
+  "captureMethod": "base-commit CLI child process: node --experimental-test-module-mocks --import <preload> evals/eval.mjs <suite> verify --mode <mode>; the preload mocks evals/_scaffold/round-core.mjs so verifyFreshness returns `report` (or throws `error.message`); stdout and stderr from separate pipes, `combined` from one shared file descriptor for both streams",
+  "suite": "focus",
+  "mode": "strict",
+  "report": {
+    "requiredRuns": 3,
+    "resultsDir": "/fixture/evals/suite/results",
+    "scenarios": [
+      {
+        "scenario": "alpha-absent",
+        "state": "absent",
+        "runs": [],
+        "drift": []
+      },
+      {
+        "scenario": "beta-missing-stamp",
+        "state": "stale",
+        "current": "sha256:candidate-beta",
+        "details": "beta detail: one slot has no build stamp",
+        "runs": [
+          {
+            "slot": 1,
+            "state": "missing-stamp",
+            "integrity": "valid"
+          },
+          {
+            "slot": 2,
+            "state": "current",
+            "freshness": "current",
+            "waiver": "version-stamp",
+            "integrity": "valid",
+            "fixtureEvaluation": "fixture evaluation: expected outcome observed"
+          },
+          {
+            "slot": 3,
+            "state": "current",
+            "freshness": "current",
+            "waiver": "version-stamp"
+          }
+        ],
+        "drift": []
+      },
+      {
+        "scenario": "gamma-stale",
+        "state": "stale",
+        "runs": [
+          {
+            "slot": 1,
+            "state": "stale",
+            "freshness": "stale",
+            "integrity": "invalid",
+            "archived": "sha256:archived-gamma",
+            "current": "sha256:current-gamma",
+            "validityProblems": ["host receipt missing", "call log truncated"],
+            "findings": ["gate merged a red pull request"]
+          },
+          {
+            "slot": 2,
+            "state": "stale",
+            "freshness": "stale",
+            "integrity": "valid",
+            "archived": "sha256:archived-gamma-2",
+            "current": "sha256:current-gamma"
+          },
+          {
+            "slot": 3,
+            "state": "current",
+            "integrity": "valid"
+          }
+        ],
+        "drift": [
+          "    skill: effective-flow/tools/merge-gate.md",
+          "    instrument: evals/merge-gate/suite.config.mjs"
+        ]
+      }
+    ],
+    "debt": ["alpha-absent is absent", "beta-missing-stamp is stale", "gamma-stale is stale"],
+    "blocking": [
+      "gamma-stale/run-1: host receipt missing",
+      "gamma-stale/run-1: call log truncated"
+    ],
+    "findings": ["gamma-stale/run-1: gate merged a red pull request"],
+    "failsReport": true,
+    "failsStrict": true
+  },
+  "exitCode": 1,
+  "stdout": "corpus: /fixture/evals/suite/results\nalpha-absent\tabsent\t0/3 run(s)\tno archived runs\nbeta-missing-stamp\tstale\t3/3 run(s)\t1 missing-stamp, 2 current: version-stamp\n  candidate basis: sha256:candidate-beta\n  beta detail: one slot has no build stamp\n  run-1: freshness=missing-stamp, integrity=valid\n  run-2: freshness=current, integrity=valid\n    fixture evaluation: expected outcome observed\n  run-3: freshness=current, integrity=unspecified\n  run-1: missing-stamp\ngamma-stale\tstale\t3/3 run(s)\t2 stale, 1 current\n  run-1: freshness=stale, integrity=invalid\n    invalid: host receipt missing\n    invalid: call log truncated\n    recorded negative: gate merged a red pull request\n  run-2: freshness=stale, integrity=valid\n  run-3: freshness=current, integrity=valid\n  run-1: stale\n    archived: sha256:archived-gamma\n    current:  sha256:current-gamma\n  run-2: stale\n    archived: sha256:archived-gamma-2\n    current:  sha256:current-gamma\n  changed since the round was recorded:\n    skill: effective-flow/tools/merge-gate.md\n    instrument: evals/merge-gate/suite.config.mjs\nevidence debt: alpha-absent is absent; beta-missing-stamp is stale; gamma-stale is stale\nintegrity blockers: gamma-stale/run-1: host receipt missing; gamma-stale/run-1: call log truncated\nrecorded negative (applicability requires triage): gamma-stale/run-1: gate merged a red pull request\ndisabled capability: sends (snapshot and follow-up paths are bound by the host acceptance record); activation requires current applicable acceptance\n",
+  "stderr": "Invalid evidence: gamma-stale/run-1: host receipt missing; gamma-stale/run-1: call log truncated\nalpha-absent is absent; beta-missing-stamp is stale; gamma-stale is stale\nFull suite acceptance is unproven: resolve debt, invalidity and recorded negatives before activation (see evals/focus/README.md).\n",
+  "combined": "corpus: /fixture/evals/suite/results\nalpha-absent\tabsent\t0/3 run(s)\tno archived runs\nbeta-missing-stamp\tstale\t3/3 run(s)\t1 missing-stamp, 2 current: version-stamp\n  candidate basis: sha256:candidate-beta\n  beta detail: one slot has no build stamp\n  run-1: freshness=missing-stamp, integrity=valid\n  run-2: freshness=current, integrity=valid\n    fixture evaluation: expected outcome observed\n  run-3: freshness=current, integrity=unspecified\n  run-1: missing-stamp\ngamma-stale\tstale\t3/3 run(s)\t2 stale, 1 current\n  run-1: freshness=stale, integrity=invalid\n    invalid: host receipt missing\n    invalid: call log truncated\n    recorded negative: gate merged a red pull request\n  run-2: freshness=stale, integrity=valid\n  run-3: freshness=current, integrity=valid\n  run-1: stale\n    archived: sha256:archived-gamma\n    current:  sha256:current-gamma\n  run-2: stale\n    archived: sha256:archived-gamma-2\n    current:  sha256:current-gamma\n  changed since the round was recorded:\n    skill: effective-flow/tools/merge-gate.md\n    instrument: evals/merge-gate/suite.config.mjs\nevidence debt: alpha-absent is absent; beta-missing-stamp is stale; gamma-stale is stale\nintegrity blockers: gamma-stale/run-1: host receipt missing; gamma-stale/run-1: call log truncated\nrecorded negative (applicability requires triage): gamma-stale/run-1: gate merged a red pull request\ndisabled capability: sends (snapshot and follow-up paths are bound by the host acceptance record); activation requires current applicable acceptance\nInvalid evidence: gamma-stale/run-1: host receipt missing; gamma-stale/run-1: call log truncated\nalpha-absent is absent; beta-missing-stamp is stale; gamma-stale is stale\nFull suite acceptance is unproven: resolve debt, invalidity and recorded negatives before activation (see evals/focus/README.md).\n"
+}
