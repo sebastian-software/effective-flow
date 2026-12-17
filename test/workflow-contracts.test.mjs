@@ -32073,7 +32073,7 @@ test('merge-gate Phase 2 step 2 slices pr-checks-wait outside the T3 host-watch 
   const step = prose(run.slice(start, run.indexOf('\n3. ', start)));
   assert.match(
     step,
-    /Otherwise use the checks form in `waiting` for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes` and `payload\.sliceMinutes: 8`/,
+    /Otherwise use the checks form in `waiting` for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes` and the host-safe slice prescribed there/,
     'the configured overall timeout and bounded slice are separate',
   );
   assert.match(

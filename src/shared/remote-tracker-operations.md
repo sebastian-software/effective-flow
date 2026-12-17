@@ -277,7 +277,8 @@ Notes that need more than a phrase:
 
 ### Sliced check waits
 
-`pr-checks-wait` accepts optional `payload.sliceMinutes` and `payload.cursor`. A slice can
+`pr-checks-wait` accepts a positive integer `payload.sliceMinutes` or `payload.sliceSeconds`
+with an optional `payload.cursor`. Pass only one slice field. A slice can
 return `resume: true` and `cursor` before the overall deadline; pass that cursor with the
 original PR number, repository and required-only criterion to continue. Only an overall
 deadline returns `timedOut: true`. Without a slice, use the existing single wait.

@@ -1111,7 +1111,7 @@ binding, including trigger (c).
    `## Early entry`, and its suspension rules, returning control to the caller if a delegated run
    suspends. Otherwise use the checks form in `waiting`
    for `pr-checks-wait` with `payload.timeoutMinutes` set to `mergeGate.checkWaitMinutes` and
-   `payload.sliceMinutes: 8` (or its smaller host-safe slice). Resume only with the returned cursor
+   the host-safe slice prescribed there. Resume only with the returned cursor
    and original identity. Restrict the wait to the forge's own
    required checks exactly when `mergeGate.requireAllChecks` is `false`; the helper owns the provider
    form of that restriction. On **Forgejo**, where the policy read for the run's latest check result

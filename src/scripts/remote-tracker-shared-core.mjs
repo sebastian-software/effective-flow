@@ -547,15 +547,20 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 // caller asks for the required-checks-only criterion; the default watches every check.
 // Forgejo polling shares these settings.
 export function checksWaitSettings(payload) {
+  const { sliceMinutes, sliceSeconds } = payload;
+  if (sliceMinutes !== undefined && sliceSeconds !== undefined) {
+    fail('INVALID_PAYLOAD', 'payload.sliceMinutes and payload.sliceSeconds are mutually exclusive');
+  }
+  const sliceField = sliceSeconds === undefined ? 'sliceMinutes' : 'sliceSeconds';
+  const sliceUnitMs = sliceSeconds === undefined ? 60_000 : 1000;
+  const slice = payload[sliceField];
   const sliceMs =
-    payload.sliceMinutes === undefined
-      ? undefined
-      : payloadInteger(payload.sliceMinutes, 'payload.sliceMinutes') * 60_000;
+    slice === undefined ? undefined : payloadInteger(slice, `payload.${sliceField}`) * sliceUnitMs;
   const cursor =
     payload.cursor === undefined ? undefined : requireObject(payload.cursor, 'payload.cursor');
   if (cursor !== undefined) {
     if (sliceMs === undefined) {
-      fail('INVALID_PAYLOAD', 'payload.cursor requires payload.sliceMinutes');
+      fail('INVALID_PAYLOAD', 'payload.cursor requires a check wait slice');
     }
     if (
       !Number.isSafeInteger(cursor.deadlineMs) ||
