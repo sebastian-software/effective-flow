@@ -484,9 +484,7 @@ test('a missing CI evidence reason waits in the round and a pending one starts a
 // Invariant: the presence marker is released before the wisdom file holding its token is deleted,
 // so no completed run leaves a live marker behind; the three keeping returns keep both.
 test('Phase 6 releases the presence marker before deleting the wisdom file', () => {
-  const presence = prose(
-    slice(delegatedRun, '### Run presence', '## `effective-delivery`', 'delegated run'),
-  );
+  const presence = prose(readSource('shared', 'merge-gate-run-presence.md'));
   assert.match(
     presence,
     /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
@@ -527,9 +525,7 @@ test('the long-command execution fact is carried by no build', () => {
 // Invariant: the presence marker is registered only after Entry steps 1 to 3, which write nothing,
 // and survives the returns that keep the wisdom file.
 test('the presence marker lifecycle follows the wisdom file', () => {
-  const presence = prose(
-    slice(delegatedRun, '### Run presence', '## `effective-delivery`', 'delegated run'),
-  );
+  const presence = prose(readSource('shared', 'merge-gate-run-presence.md'));
   assert.match(presence, /never a message to a session/);
   assert.match(presence, /`register` runs once Entry step 4's read completed/);
   assert.match(

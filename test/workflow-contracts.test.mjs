@@ -6538,7 +6538,7 @@ test('the delegated merge-gate run drops a failing Associated plan line at Entry
     '3. **Wisdom file.**',
   );
   // Run presence appends the held drop: before `register` on a first dispatch, next to `refresh` after.
-  const presence = boundedSlice(run, '### Run presence', ' ### ');
+  const presence = source('src/shared/merge-gate-run-presence.md');
   assert.match(presence, /dropped `Associated plan:` line/);
   assert.match(presence, near('dropped `Associated plan:` line', 'before `register`', 500));
   assert.match(presence, near('dropped `Associated plan:` line', 'next to `refresh`', 500));
@@ -11242,6 +11242,17 @@ test('the iterate commit fallback compares staged blobs with the reviewed expect
 
 test('merge-gate starts local run records before Phase 1 and rechecks the guard in Phase 4', () => {
   const gate = mergeGateSource();
+  const dispatched = source('src/shared/merge-gate-delegated-run.md');
+  ordered(
+    dispatched,
+    '4. **Fresh state.**',
+    'complete "Run presence" below, including the report-record start, before step 5',
+    '```lazy-include\nmerge-gate-run-presence',
+    '5. **Completion source.**',
+    '7. **Nested-spawn probe.**',
+  );
+  const presence = source('src/shared/merge-gate-run-presence.md');
+  assert.match(presence, /merge-gate run-record append/);
   const entry = prose(section(gate, '### Before Phase 1', '\n### '));
   assert.match(
     entry,
@@ -32264,7 +32275,7 @@ test('pilot-measurement keeps one observation across deferred-gate suspensions',
   );
   // Site 4: the presence release keeps the marker whose token the kept wisdom file holds.
   assert.match(
-    text,
+    prose(source('src/shared/merge-gate-run-presence.md')),
     /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
   );
   // Site 5: Phase 6 finalization.
