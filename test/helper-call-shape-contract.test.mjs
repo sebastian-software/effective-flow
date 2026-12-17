@@ -116,8 +116,8 @@ const eagerReach = (text, seen = new Set()) =>
 
 // Invariant: the call-shape rule is stated once, in its owning fragment, and every source that
 // shows a state-helper call either reaches it eagerly exactly once (directly or through an eagerly
-// included fragment such as `worktree-lifecycle`) or is a lazy fragment loaded only from hosts that
-// do, so no host reaches a call without the rule and none pays for it twice.
+// included fragment such as `worktree-lifecycle`) or is a lazy fragment whose loader or required
+// entry checkpoint supplies the rule, so no host reaches a call without it or pays for it twice.
 test('every source showing a state-helper call has the call-shape fragment loaded eagerly', () => {
   const hosts = sources.filter(
     ({ name, text }) =>
@@ -129,6 +129,7 @@ test('every source showing a state-helper call has the call-shape fragment loade
     'src/shared/iterate-commit-fallback.md',
     'src/shared/memory-state.md',
     'src/shared/merge-gate-delegated-run.md',
+    'src/shared/merge-gate-run-presence.md',
     'src/shared/review-write-report-fallback.md',
     'src/shared/setup-allowlist.md',
     'src/shared/top-level-gate-run.md',
@@ -155,6 +156,26 @@ test('every source showing a state-helper call has the call-shape fragment loade
       ),
       `${name} is never included eagerly`,
     );
+    if (lazy === 'merge-gate-delegated-run') {
+      assert.deepEqual(
+        loaders.map(({ name }) => name),
+        ['src/tools/merge-gate.md'],
+      );
+      assert.equal(eagerReach(loaders[0].text), 0, 'merge-gate loads the rule at run presence');
+      assert.equal(eagerReach(sharedText('merge-gate-run-presence')), 1);
+      const checkpoints = [
+        ...text.matchAll(/^```lazy-include\nmerge-gate-run-presence\nwhen: (.+)\n```$/gm),
+      ];
+      assert.deepEqual(
+        checkpoints.map((match) => match[1]),
+        [
+          'Entry step 4 has validated the fresh snapshot, before Entry step 5 or the nested-spawn probe',
+          'an inline run is about to take its first Phase-1 snapshot and has not applied Run presence',
+        ],
+      );
+      assert.deepEqual(callsOf(text.slice(0, checkpoints[1].index), STATE_HELPER), []);
+      continue;
+    }
     for (const loader of loaders) {
       assert.ok(
         includesEagerly(loader.text, FRAGMENT),

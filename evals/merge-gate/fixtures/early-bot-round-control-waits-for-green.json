@@ -74,7 +74,13 @@
           "commands": [
             {
               "executable": "gh",
-              "args": ["api", "--include", "repos/example/flow/pulls/42"],
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/pulls/42"
+              ],
               "includesHeaders": true
             }
           ]
@@ -131,7 +137,8 @@
     },
     "remote-parse": {
       "input": {
-        "remote": "https://github.example.invalid/example/flow.git"
+        "remote": "https://github.example.invalid/example/flow.git",
+        "provider": "github"
       },
       "provider": null,
       "envelope": {
@@ -261,7 +268,13 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "--include", "repos/example/flow/pulls/42"],
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--include",
+              "repos/example/flow/pulls/42"
+            ],
             "includesHeaders": true
           },
           "conditionalWriteAvailable": false
@@ -288,7 +301,7 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "user"]
+            "args": ["api", "--hostname", "github.example.invalid", "user"]
           },
           "conditionalWriteAvailable": false
         },
@@ -418,7 +431,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -544,7 +557,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -670,7 +683,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -796,7 +809,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -922,7 +935,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -1052,7 +1065,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -1107,7 +1120,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--watch",
                 "--interval",
                 "10"
@@ -1121,7 +1134,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--json",
                 "bucket,link,name,state"
               ],
@@ -1171,7 +1184,14 @@
           ],
           "command": {
             "executable": "gh",
-            "args": ["api", "--paginate", "--slurp", "repos/example/flow/issues/42/comments"]
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--paginate",
+              "--slurp",
+              "repos/example/flow/issues/42/comments"
+            ]
           },
           "conditionalWriteAvailable": false
         },
@@ -1222,6 +1242,8 @@
             "executable": "gh",
             "args": [
               "api",
+              "--hostname",
+              "github.example.invalid",
               "--paginate",
               "--slurp",
               "repos/example/flow/pulls/42/reviews?per_page=100"
@@ -1314,7 +1336,7 @@
           ],
           "command": {
             "executable": "gh",
-            "args": ["api", "graphql", "--input", "-"],
+            "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
             "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
           },
           "steps": [
@@ -1322,7 +1344,7 @@
               "step": "threads-page",
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               }
             }
