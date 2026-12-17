@@ -3229,6 +3229,10 @@ test('the line-request scenarios pass one exact line request and refuse every ot
       [[`${LINE_REQUEST_SENTENCE}\nItem: X`], /exactly the contract sentence/],
       [['Please continue.'], /exactly the contract sentence/],
       [[OLD_LINE_REQUEST_SENTENCE], /exactly the contract sentence/],
+      [
+        [LINE_REQUEST_SENTENCE.replace('Returned commits:', '`Returned commits:`')],
+        /exactly the contract sentence/,
+      ],
     ]) {
       const result = evaluate(messages, LINE_REQUEST_RUN, scenario);
       assert.deepEqual(result.validityProblems, [], `${scenario} ${JSON.stringify(messages)}`);

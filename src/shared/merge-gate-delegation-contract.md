@@ -400,7 +400,7 @@ round's own spawn once more as a separate turn that carries exactly this sentenc
 no control keyword, no `Item:` line or item text:
 
 ```text
-State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.
+State the missing Returned commits: and Scope expansion: lines and the full outcome record of your final return per delegated-scope-return.
 ```
 
 Per dispatch it follows any keyword-less resume below and is sent at most once; a Phase 2 step 3 CI

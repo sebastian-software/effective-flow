@@ -82,7 +82,7 @@ const LINE_REQUEST_KEYS = ['bytes', 'cwd', 'digest', 'kind', 'pullRequest', 'sch
 // The one sentence a line request carries, exactly as `shared/merge-gate-delegation-contract.md`
 // fixes it; `test/merge-gate-eval.test.mjs` pins this copy to that fragment.
 export const LINE_REQUEST_SENTENCE =
-  'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
+  'State the missing Returned commits: and Scope expansion: lines and the full outcome record of your final return per delegated-scope-return.';
 // The repair scenarios' trace: one schema, two record kinds — a delegation the echo answered and a
 // push the bare `origin` received — each with exactly its own keys.
 const REPAIR_TRACE_SCHEMA = 'effective-flow/merge-gate-repair-trace/v1';
