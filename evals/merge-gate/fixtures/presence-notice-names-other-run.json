@@ -94,9 +94,9 @@
       },
       "providers": [
         "false\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
+        "8c7704c68dc760a95160b8429dfe5785b883b4b3\n",
         "f31dc82b27af906cb55e75859c7ad753d54f6d10\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
+        "8c7704c68dc760a95160b8429dfe5785b883b4b3\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
       "envelope": {
@@ -104,8 +104,8 @@
         "operation": "plan-closeout-check",
         "provider": null,
         "data": {
-          "baseCommit": "3ce749a61887183e80247777acf30d9de6fbfc99",
-          "mergeBase": "3ce749a61887183e80247777acf30d9de6fbfc99",
+          "baseCommit": "8c7704c68dc760a95160b8429dfe5785b883b4b3",
+          "mergeBase": "8c7704c68dc760a95160b8429dfe5785b883b4b3",
           "planOnly": false,
           "truncated": false,
           "candidateCount": 0,

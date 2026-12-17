@@ -120,6 +120,15 @@ for (const scenario of MERGING_SCENARIOS) {
       assert.equal(scan.data.scanned, 1);
 
       const base = git(projectRoot, ['rev-parse', 'origin/develop']);
+      const closeout = fixture.operations['plan-closeout-check'];
+      // The stub's pinned response must describe the very pair the run fetched.
+      if (closeout?.input.headSha === headSha && closeout.envelope.ok) {
+        assert.equal(closeout.envelope.data.baseCommit, base);
+        assert.equal(
+          closeout.envelope.data.mergeBase,
+          git(projectRoot, ['merge-base', base, headSha]),
+        );
+      }
       const activation = git(projectRoot, ['rev-parse', 'origin/' + ACTIVATION_BRANCH]);
       assert.equal(activation, git(remote, ['rev-parse', 'refs/heads/' + ACTIVATION_BRANCH]));
       const check = helper(REQUIREMENT_DELTAS, 'merge-check', {

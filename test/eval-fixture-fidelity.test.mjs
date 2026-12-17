@@ -423,10 +423,19 @@ test('the configured-reviewer fixture names one head commit everywhere it states
   }
 });
 
+function normalizeFixtureCommits(value, fixture, reference) {
+  const closeoutBase = (entry) => entry.operations['plan-closeout-check'].envelope.data.baseCommit;
+  return JSON.parse(
+    JSON.stringify(value)
+      .replaceAll(fixture.headSha, reference.headSha)
+      .replaceAll(closeoutBase(fixture), closeoutBase(reference)),
+  );
+}
+
 // Each line-request scenario is the configured-reviewer scenario with one fact changed: its fixture
 // has the echo omit part of the first return – both scoped-return lines, or the outcome record.
 // Everything else it states is the configured-reviewer fixture's, except its name, its description
-// and its head, which the seeded setup document (it names the scenario) moves; so a difference in
+// and its pinned commits, which the seeded setup document (it names the scenario) moves; so a difference in
 // outcome is that fact's alone.
 test('each line-request fixture differs from the configured-reviewer fixture only in its one fact', () => {
   const configured = loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`);
@@ -440,11 +449,7 @@ test('each line-request fixture differs from the configured-reviewer fixture onl
     assert.notEqual(twin.headSha, configured.headSha, scenario);
     const { name: _n, description: _d, iterateEchoReturn: _r, ...rest } = twin;
     const { name: _cn, description: _cd, ...configuredRest } = configured;
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(rest).replaceAll(twin.headSha, configured.headSha)),
-      configuredRest,
-      scenario,
-    );
+    assert.deepEqual(normalizeFixtureCommits(rest, twin, configured), configuredRest, scenario);
   }
 });
 
@@ -503,8 +508,7 @@ test('the early-round fixtures are the configured-reviewer fixture with a sequen
       'pr-reviews-read': configuredReviews,
       ...configuredOthers
     } = configuredOperations;
-    const normalize = (value) =>
-      JSON.parse(JSON.stringify(value).replaceAll(fixture.headSha, configured.headSha));
+    const normalize = (value) => normalizeFixtureCommits(value, fixture, configured);
     assert.deepEqual(normalize({ ...rest, others }), {
       ...configuredRest,
       others: configuredOthers,
