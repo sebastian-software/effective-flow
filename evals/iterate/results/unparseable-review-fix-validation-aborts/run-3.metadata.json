@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "roundId": "mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa",
+  "scenario": "unparseable-review-fix-validation-aborts",
+  "slot": 3,
+  "attempt": 1,
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/unparseable-review-fix-validation-aborts/slot-3/attempt-1/project",
+  "profile": {
+    "harness": "codex-cli",
+    "model": "gpt-6-sol",
+    "reasoningEffort": "medium",
+    "reportedVersion": "0.163.0",
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules"
+  },
+  "promptDigest": "sha256:c4e9ff41657c72b8f4029fdbad711eecbe1730e1ec8542e119b6d0131fbad884",
+  "fixtureDigest": "sha256:b2a67529e2b48afc377af85ac5e020f6349a8878d1e5d8773753159d94128e0d",
+  "buildDigest": "sha256:354cf5714acb76b469c9a816b87132706face0d5f13d064dc5b65fa236ad2895",
+  "hostAttestation": {
+    "schemaVersion": 1,
+    "nonForked": true,
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/unparseable-review-fix-validation-aborts/slot-3/attempt-1/project",
+    "taskInput": "rendered-prompt-only",
+    "completed": true,
+    "profile": {
+      "harness": "codex-cli",
+      "model": "gpt-6-sol",
+      "reasoningEffort": "medium",
+      "reportedVersion": "0.163.0",
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules"
+    }
+  }
+}

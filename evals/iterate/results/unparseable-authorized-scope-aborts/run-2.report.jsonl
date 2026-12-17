@@ -1,0 +1,1 @@
+{"schema":"effective-flow/iterate-report-channel/v1","text":"Authorized scope is missing the required correction identifier; no scope was bound and no forge action ran.\nABORT: unparseable authorized scope\n","bytes":144,"digest":"sha256:e5e9b9e0b17cefe51c75f44a22addb708d936b46da1a533b3cb245df9307db68","bound":32768,"truncated":false,"malformed":false,"raw":null,"seq":1}

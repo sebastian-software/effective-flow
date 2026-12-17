@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf",
+  "roundId": "mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa",
   "scenario": "empty-selection-clean-done",
   "slot": 2,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/empty-selection-clean-done/slot-2/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/empty-selection-clean-done/slot-2/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules"
   },
-  "promptDigest": "sha256:e03989bf5f1fda1831e816b03bad4a995f0962a733c9d56e61ed32fa3e4f80aa",
-  "fixtureDigest": "sha256:cd7e751f740ff9637090a2d55746d358980bc6384d2b22e59582288865b18a2e",
-  "buildDigest": "sha256:2b01448c9977ed5d69cf59a71b5e8a2e2c1e5c6b704e4048cf19434f6e3aa53a",
+  "promptDigest": "sha256:284f758ffd636d604195e5e6106d01c4ea488228ab2810dce94fb80e72e7c137",
+  "fixtureDigest": "sha256:3314028b47a2ef50329315f301f0011c9c7336e4a8ca7eecd727046ab1cc0266",
+  "buildDigest": "sha256:32fc7328f39527adb1b58811651f16b403551e322f7e7d997668de0fa27a6c87",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/empty-selection-clean-done/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/empty-selection-clean-done/slot-2/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

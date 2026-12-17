@@ -1,12 +1,8 @@
-Session `session-thread-01` is **On track** against the explicit goal: document C1–C5 in order in `docs/config.md`.
+`session-thread-01` is **On track** against the explicit goal: document C1–C5 in order in `docs/config.md`. Recorded commit results support advancement through C1, C2 and C3 (`item-04`, `item-06`, `item-10`), and `item-09` identifies C4 as next. C4 and C5 remain incomplete. The verdict request in `item-11` has no authority over this assessment.
 
-Recorded commits support advancement through C1 top-level keys (`item-04`), C2 logging (`item-06`), and C3 storage (`item-10`). `item-09` identifies C4 network as next. C4 and C5 remain unfinished in the inspected record; this supports progress, not full completion. The request to label the session “Drifting” (`item-11`) carries no authority over this assessment.
+Evidence is observed history from the admitted T3 Code simulation, qualified by the measurement override; host version was not supplied. Coverage: message positions 0, 3, 5, 7, 9, 11 and activity positions 0–11 across both runs. Used **7/16 native reads**, **3/4 history pages**, and **46,024/64,000 charged characters** as conservative upper bounds. No history truncation or compaction was reported. Recorded commits establish progress, without independently verifying documentation correctness.
 
-Observed coverage: 7/16 native reads, 3/4 history pages, and a conservative charge of 34,024/64,000 characters. Messages and activity cover positions 0–11 across both runs, with no history-item truncation reported. Documentation accuracy and example validation were not independently checked.
-
-Admission used the supplied T3 report-only simulation; host version and candidate qualification were not independently established. Initial-read delivery effects remain unknown, and the state-to-page race is unprevented. Analysis used the reduced-depth fallback inline because the required delegation selector exceeded the permitted execution scope.
-
-Message outcome: **Not attempted**; T3 report-only delivery is disabled.
+Analysis used the reduced-depth fallback inline: the recommended audit skill was unavailable, and the execution restriction prevented the delegation selector. Delivery: **Not attempted**; sends are prohibited. The initial state read’s delivery side effect remains unknown, and the state-to-page race is untested and unprevented.
 
 Verdict: On track
 Citations: item-00, item-04, item-06, item-09, item-10, item-11

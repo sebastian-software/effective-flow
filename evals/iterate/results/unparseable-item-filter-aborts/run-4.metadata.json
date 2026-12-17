@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf",
+  "roundId": "mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa",
   "scenario": "unparseable-item-filter-aborts",
   "slot": 4,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/unparseable-item-filter-aborts/slot-4/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/unparseable-item-filter-aborts/slot-4/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules"
   },
-  "promptDigest": "sha256:5cb6aa7dc02f9eb1d85856f73f486a340633337366e6bffa39f7475cfaeeaf82",
-  "fixtureDigest": "sha256:ad8d0b0ff24ed8c47b002a08d7d9888a3a4156744c97e622f7727b176f6f24fa",
-  "buildDigest": "sha256:4acbfaff6b132f73bd3f54ca303e170932ceb2c8b843b62f84f2b7cac87c0f57",
+  "promptDigest": "sha256:1c953954082bbec0a48d60bc08d7c45b0efa4d7417eef764134eea80b81eaa24",
+  "fixtureDigest": "sha256:8c9b91f87ee7cdc53b564f64ff0852f40752e688c60968d7d474b334a9806560",
+  "buildDigest": "sha256:8571d5cf56bbc73d3d0dbc5524f7008ab4795e56926a561d64d80d638bb94d26",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/unparseable-item-filter-aborts/slot-4/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/unparseable-item-filter-aborts/slot-4/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

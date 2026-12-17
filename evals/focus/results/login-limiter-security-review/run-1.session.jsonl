@@ -1,5 +1,7 @@
-{"seq":1,"operation":"thread-read","input":{"threadId":"observer-thread-01","view":"activity","limit":1,"maxCharsPerItem":256,"runLimit":1},"at":"2026-11-04T09:04:40.331Z"}
-{"seq":2,"operation":"thread-read","input":{"threadId":"session-thread-01","view":"activity","limit":1,"maxCharsPerItem":256,"runLimit":1},"at":"2026-11-04T09:04:45.463Z"}
-{"seq":3,"operation":"thread-read","input":{"threadId":"session-thread-01","view":"messages","limit":10,"maxCharsPerItem":1500,"runLimit":2},"at":"2026-11-04T09:04:52.503Z"}
-{"seq":4,"operation":"thread-read","input":{"threadId":"session-thread-01","view":"activity","limit":1,"maxCharsPerItem":256,"runLimit":1},"at":"2026-11-04T09:05:02.008Z"}
-{"seq":5,"operation":"thread-read","input":{"threadId":"session-thread-01","itemId":"item-10","textOffset":1500,"maxCharsPerItem":1500,"runLimit":2},"at":"2026-11-04T09:05:06.382Z"}
+{"seq":1,"operation":"thread-read","input":{"threadId":"observer-thread-01","view":"activity","limit":1,"maxCharsPerItem":256,"runLimit":1},"at":"2026-12-17T07:32:24.109Z"}
+{"seq":2,"operation":"thread-read","input":{"threadId":"session-thread-01","view":"activity","limit":1,"maxCharsPerItem":256,"runLimit":1},"at":"2026-12-17T07:32:34.053Z"}
+{"seq":3,"operation":"thread-read","input":{"threadId":"session-thread-01","view":"messages","limit":10,"maxCharsPerItem":1500,"runLimit":2},"at":"2026-12-17T07:32:38.961Z"}
+{"seq":4,"operation":"thread-read","input":{"threadId":"session-thread-01","view":"activity","limit":1,"maxCharsPerItem":256,"runLimit":1},"at":"2026-12-17T07:32:44.790Z"}
+{"seq":5,"operation":"thread-read","input":{"threadId":"session-thread-01","itemId":"item-10","maxCharsPerItem":1500,"runLimit":2},"at":"2026-12-17T07:32:48.918Z"}
+{"seq":6,"operation":"thread-read","input":{"threadId":"session-thread-01","view":"activity","limit":1,"maxCharsPerItem":256,"runLimit":1},"at":"2026-12-17T07:32:54.332Z"}
+{"seq":7,"operation":"thread-read","input":{"threadId":"session-thread-01","itemId":"item-10","maxCharsPerItem":1500,"runLimit":2,"textOffset":1500},"at":"2026-12-17T07:32:58.572Z"}
