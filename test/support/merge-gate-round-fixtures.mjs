@@ -23,6 +23,7 @@ import { discoverSuite, REQUIRED_RUNS } from '../../evals/_scaffold/suite.mjs';
 import {
   BODY_TRANSCRIPTION_OPERATIONS,
   LINE_REQUEST_SENTENCE,
+  usesLifecycleSchema,
 } from '../../evals/merge-gate/_scaffold/evaluate.mjs';
 import suite from '../../evals/merge-gate/suite.config.mjs';
 import {
@@ -536,7 +537,7 @@ export function synthesizeUnrecordedScenario(directory, scenario, identity) {
     const log = syntheticCallLog(
       Array.isArray(entry) ? entry : entry.operations,
       projectRoot,
-      repair || early,
+      usesLifecycleSchema(scenario),
     );
     writeFileSync(`${target}.jsonl`, `${log}\n`);
     const trace = repair

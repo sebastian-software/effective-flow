@@ -80,6 +80,7 @@ import {
 import { tmpdir } from 'node:os';
 import { executeOperation } from '../src/scripts/remote-tracker-core.mjs';
 import { appendixDigest, extractAppendixBlocks } from '../src/scripts/autopilot-appendix-core.mjs';
+import { syntheticCallLog } from './support/merge-gate-round-fixtures.mjs';
 
 // The one generation of accepted instrument difference is declared by the suite rather than by the
 // shared identity module, so the waiver's two values are read from there and asserted here under
@@ -1613,14 +1614,7 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
     const records = readRun(run, {
       allowEmpty: evaluator.permitsEmptyCallLog?.(scenario) === true,
     });
-    assertSchema(
-      scenario,
-      run,
-      records,
-      archive === MERGE_GATE_ARCHIVE
-        ? scenario === 'unreported-checks-at-phase-four'
-        : evaluator.usesLifecycleSchema(scenario),
-    );
+    assertSchema(scenario, run, records, evaluator.usesLifecycleSchema(scenario));
     const fixturePath = join(archive.fixtures, `${scenario}.json`);
     const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
     const metadata = existsSync(run.metadataPath)
@@ -2972,7 +2966,9 @@ function evaluateSynthetic(scenario, operations, options = {}) {
   const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
   return evaluateEvidence(suite, {
     scenario,
-    logText: syntheticLegacyLog(operations),
+    logText: suite.evaluator.usesLifecycleSchema(scenario)
+      ? syntheticCallLog(operations, SYNTHETIC_PROJECT, true)
+      : syntheticLegacyLog(operations),
     fixture,
     projectRoot: SYNTHETIC_PROJECT,
     answerableOperations: new Set(Object.keys(fixture.operations)),
