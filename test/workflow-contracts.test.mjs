@@ -11243,6 +11243,12 @@ test('the iterate commit fallback compares staged blobs with the reviewed expect
 test('merge-gate starts local run records before Phase 1 and rechecks the guard in Phase 4', () => {
   const gate = mergeGateSource();
   const dispatched = source('src/shared/merge-gate-delegated-run.md');
+  const caller = prose(source('src/tools/merge-gate.md'));
+  assert.match(caller, /including Entry steps 1–6 even when nesting is unavailable/);
+  assert.match(
+    caller,
+    /`ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return/,
+  );
   ordered(
     dispatched,
     '4. **Fresh state.**',

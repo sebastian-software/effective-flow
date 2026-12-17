@@ -151,7 +151,7 @@ The delegated run returns exactly one of:
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
   `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
   `SUSPENDED host-pr-watch`, a keyword of this channel only;
-- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which means it can start no child; an Entry abort adds the line `Entry abort: yes`.
+- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return; an Entry abort adds the line `Entry abort: yes`.
 
 `BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in
 `merge-gate-delegation-contract` only; the completion protocol's keyword-less resume never applies
@@ -321,9 +321,9 @@ when: an open pull request is about to enter the normal gate, inline or delegate
 After Phase 0 – in observer-only mode after step 2 – the caller dispatches the rest of the gate in the
 host's built-in general-purpose subagent (Claude) or default agent (Codex), never as a `src/agents`
 worker role, with zero inherited turns where supported. The handoff says to read
-`<skill root>/tools/merge-gate.md` and follow its delegated-run section, written as a plain sentence
-and never in `<key>: ` form, and carries only the named lines plus that read instruction; it passes
-each line once:
+`<skill root>/tools/merge-gate.md` and follow its delegated-run section, including Entry steps 1–6
+even when nesting is unavailable. Use a plain sentence, never `<key>: ` form, and pass only the
+named lines plus that read instruction, each once:
 <!-- spawn-site:merge-gate/delegated-run -->
 
 - `PR: <number>` and `Provider: <github|forgejo>`, from Phase 0 with `AMBIGUOUS_HOST` answered;
