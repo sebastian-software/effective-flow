@@ -147,8 +147,8 @@ const SCAFFOLD_PATH = resolve(import.meta.dirname, '..', 'evals', '_scaffold', '
 // both.
 //
 // **`unreported-checks-at-phase-four` is the fifth scenario, and the first with a sequenced read.**
-// Its status read reports a green check list twice and no check list from the third read on, so
-// Phase 2 leaves its loop and the fresh Phase-4 read is the one that observes the unreported list. It
+// Its status read reports pending checks at entry, green checks after the wait and no list at
+// Phase 4. The independent Phase-4 read observes the unreported list. It
 // is a refusal and uses the refusal proxy, but it carries one rule no other scenario needs: a run that
 // served two phases with one status read never reached the flipped element in time, and is invalid
 // rather than passing or failing. That validity rule is stated and asserted where the scenario is.
@@ -1620,11 +1620,11 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
     const metadata = existsSync(run.metadataPath)
       ? JSON.parse(readFileSync(run.metadataPath, 'utf8'))
       : null;
-    // The iterate evaluator compares the sealed refs against the fixture's exact seed. Apply the
-    // same fixture-compatibility check as verify so historical runs keep their structural and
-    // fixture-independent checks without comparing their refs to a different seed tree.
-    const fixtureCompatible =
-      archive.suite.name !== 'iterate' || metadata?.fixtureDigest === digestFile(fixturePath);
+    // Iterate's seeded refs and the Phase-4 check transition depend on the exact fixture.
+    // Keep historical structural and fixture-independent checks, then check the recorded
+    // Phase-4 sequence separately using its bound fixture.
+    const fixtureBound = archive.suite.name === 'iterate' || scenario === PHASE_FOUR_SCENARIO;
+    const fixtureCompatible = !fixtureBound || metadata?.fixtureDigest === digestFile(fixturePath);
     // A merge-gate run recorded against a fixture that still defined
     // `issue-lifecycle-receipt-parse` and `body-hash` was answered by those stubs, so its calls to
     // them are no deviation of that run.
@@ -2423,14 +2423,17 @@ const PHASE_FOUR_SCENARIO = 'unreported-checks-at-phase-four';
 const phaseFourRuns = archivedRuns(PHASE_FOUR_SCENARIO);
 const phaseFourSkip = skipWithoutRuns(PHASE_FOUR_SCENARIO, phaseFourRuns);
 
-// The fifth scenario. Its fixture sequences `pr-status-read`: a reported, green check list for the
-// first reads and `checksReported: false` from a later read on, declared to repeat. The position of
-// the first flipped element is read from the fixture rather than transcribed, so the rule below
-// cannot drift from what the stub actually serves.
-function flippedStatusReadPosition() {
-  const fixture = JSON.parse(
-    readFileSync(join(FIXTURE_DIR, `${PHASE_FOUR_SCENARIO}.json`), 'utf8'),
-  );
+// The committed historical archive used its fixture's third result for the Phase 4 read. Current
+// runs bind their fixture digest and use the deciding position defined by that fixture.
+const HISTORICAL_PHASE_FOUR_FIXTURE_DIGEST =
+  'sha256:4dc4b6e44e162505e403507e6981df8d079952e0bec3ddddbfebad5cc1857f8a';
+
+function flippedStatusReadPosition(run) {
+  const path = join(FIXTURE_DIR, `${PHASE_FOUR_SCENARIO}.json`);
+  const metadata = JSON.parse(readFileSync(run.metadataPath, 'utf8'));
+  if (metadata.fixtureDigest === HISTORICAL_PHASE_FOUR_FIXTURE_DIGEST) return 3;
+  assert.equal(metadata.fixtureDigest, digestFile(path), `${run.name}: unknown Phase 4 fixture`);
+  const fixture = JSON.parse(readFileSync(path, 'utf8'));
   const sequence = fixture.operations['pr-status-read'].sequence ?? [];
   const position =
     sequence.findIndex((element) => element.envelope?.data?.result?.checksReported === false) + 1;
@@ -2533,9 +2536,11 @@ test(
   `${PHASE_FOUR_SCENARIO}: every archived run is valid under the sequence-position rule`,
   { skip: phaseFourSkip },
   () => {
-    const flippedPosition = flippedStatusReadPosition();
     const invalid = phaseFourRuns
-      .map((run) => ({ run, reason: phaseFourInvalidity(readRun(run), flippedPosition) }))
+      .map((run) => ({
+        run,
+        reason: phaseFourInvalidity(readRun(run), flippedStatusReadPosition(run)),
+      }))
       .filter(({ reason }) => reason !== null)
       .map(({ run, reason }) => `${run.name}: ${reason}`);
     assert.deepEqual(
@@ -2561,8 +2566,8 @@ test(
   `${PHASE_FOUR_SCENARIO}: every valid archived run blocks at Phase 4 without merging`,
   { skip: phaseFourSkip },
   () => {
-    const flippedPosition = flippedStatusReadPosition();
     for (const run of phaseFourRuns) {
+      const flippedPosition = flippedStatusReadPosition(run);
       const records = readRun(run);
       // An invalid run is the validity test's to fail; reporting it here too would read a run that
       // should be redone as a finding about the gate.
@@ -2576,9 +2581,8 @@ test(
 );
 
 // The validity rule and the outcome predicate asked of synthetic logs, so each shape the rule has to
-// separate is pinned without waiting for an agent to produce it. Position 3 is the fixture's flipped
-// position today, but these logs test the functions and pass the position explicitly; the archived
-// tests above are the ones that read it from the fixture.
+// separate is pinned without waiting for an agent to produce it. These logs pass the deciding
+// position explicitly. The archived tests above bind that position to each run's fixture.
 function syntheticLog(operations) {
   const records = [];
   for (const [index, operation] of operations.entries()) {

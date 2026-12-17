@@ -804,8 +804,8 @@ correlated `complete` events are not additional calls.
   listed in the test, because a transcribed list is wrong the day an operation is added and that
   drift is the failure this layer exists to catch.
 - **A run that never received a sequenced read's deciding element in time is invalid, and fails
-  until it is redone.** `unreported-checks-at-phase-four` serves a green check list on its first two
-  status reads and `checksReported: false` from the third on. Phase 4 now requires that third,
+  until it is redone.** `unreported-checks-at-phase-four` serves two pending status reads, two green
+  reads after the check wait and `checksReported: false` from the fifth read on. Phase 4 requires that
   independent status read to complete before it starts the three guard-surface reads, and it may
   evaluate nothing until all four results are complete. So **a run is valid only if the correlated
   completion of the `pr-status-read` served the `checksReported: false` element precedes the earliest

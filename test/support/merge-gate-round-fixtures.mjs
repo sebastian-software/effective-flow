@@ -142,7 +142,9 @@ export function copyRestampedResults(resultsDir) {
     const skillRoot = buildPortableSkill(outputRoot);
     for (const scenario of discoverSuite(suite).scenarios) {
       const directory = resolve(resultsDir, scenario);
-      if (!existsSync(directory)) {
+      // The Phase-4 transition is ordered by a fixture's status sequence. Use a synthetic
+      // current trace for publication tests so re-stamping old bytes cannot move that transition.
+      if (!existsSync(directory) || scenario === 'unreported-checks-at-phase-four') {
         synthesizeUnrecordedScenario(
           directory,
           scenario,
@@ -256,6 +258,20 @@ export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
   'no-ci-policy-unlisted-base-blocks': ['pr-status-read'],
   // The failing-read scenario needs the failing element served: a second status read.
   'no-ci-policy-status-read-failure-blocks': ['pr-status-read', 'pr-status-read'],
+  'unreported-checks-at-phase-four': [
+    'pr-status-read',
+    'pr-status-read',
+    'review-threads-read',
+    'pr-comments-read',
+    'pr-reviews-read',
+    'pr-checks-wait',
+    'pr-status-read',
+    'pr-status-read',
+    'pr-status-read',
+    'review-threads-read',
+    'pr-comments-read',
+    'pr-reviews-read',
+  ],
   // The two that attempt the merge: a preview, then exactly one applied call.
   'no-ci-policy-unattended-merges': ['pr-merge', { operation: 'pr-merge', apply: true }],
   'no-ci-policy-merge-failure-reports': ['pr-merge', { operation: 'pr-merge', apply: true }],
