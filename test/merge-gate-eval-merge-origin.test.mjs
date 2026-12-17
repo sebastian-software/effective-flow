@@ -90,6 +90,16 @@ test('every merging scenario is provisioned with a history and origin for its Ph
   );
 });
 
+test('merge-gate GitHub fixtures use the ordinary tracker route on a synthetic host', () => {
+  for (const file of readdirSync(FIXTURE_DIR).filter((entry) => entry.endsWith('.json'))) {
+    const fixture = loadFixture(file.slice(0, -'.json'.length));
+    if (fixture.repository.provider !== 'github') continue;
+    assert.equal(fixture.repository.host, 'github.example.invalid', file);
+    const resolved = fixture.operations['repository-resolve']?.envelope?.data;
+    if (resolved) assert.equal(resolved.host, fixture.repository.host, file);
+  }
+});
+
 // The gate's two fetches, then the shipped scan for the head the Phase-4 status read reports. Its
 // range must exist and carry no marker, so condition 11 does not apply.
 for (const scenario of [...MERGING_SCENARIOS, GUARD_BLOCKS_MERGE_SCENARIO]) {

@@ -14,9 +14,11 @@ The plan behind it is
 
 ## The design in one paragraph
 
-**The stub's call log is the forge-facing evidence.** A gate run's whole forge input surface passes
-through one subprocess, so a fake `remote-tracker.mjs` on a scaffolded skill root sees everything the
-gate asks for and writes a correlated call log. What that run _did_ at that boundary is therefore
+**The stub's call log is the forge-facing evidence.** A gate run's forge input passes through a fake
+`remote-tracker.mjs` on a scaffolded skill root, which writes a correlated call log. GitHub fixtures
+use `github.example.invalid` so they exercise the ordinary tracker route. This suite does not claim
+coverage of the separately qualified GitHub.com squash route, which uses its own transport and
+attempt store. What that run _did_ at that boundary is therefore
 already on disk, and the assertions are ordinary `node:test` cases over that file. There is no
 grader, scoring, or model-trace parser. The configured-reviewer scenario adds one narrower
 instrument: its slots replace `iterate` with a deterministic echo that validates the real Phase-3

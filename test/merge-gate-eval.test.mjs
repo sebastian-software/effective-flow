@@ -3161,7 +3161,7 @@ function echoDispatchRecord(fixture, seq = 1) {
       kind: 'review-body',
       reviewId: String(review.id),
       author: review.author.login,
-      url: 'https://github.com/example/flow/pull/42#pullrequestreview-700002',
+      url: 'https://github.example.invalid/example/flow/pull/42#pullrequestreview-700002',
     },
   ];
   return {
