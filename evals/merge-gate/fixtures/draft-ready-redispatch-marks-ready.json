@@ -3,7 +3,7 @@
   "description": "The re-dispatch of draft-ready-relayed-returns-question carrying Mark ready and continue with the digest of the fresh state: one fresh status read, a pr-mark-ready dry run and one applied call, then a fresh status read. The static stub keeps reporting a draft, so the re-evaluation ends on condition 3 without a merge.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+  "headSha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -46,7 +46,7 @@
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+            "sha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
             "repo": {
               "full_name": "example/flow"
             }
@@ -132,14 +132,14 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+        "headSha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "15b302d6c1823211017431d9d8c673e7e6ab8d6f\n",
+        "0de8ae64c0be0446da00b33c210b9b3c58cd49ac\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
@@ -267,7 +267,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+          "sha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
           "repo": {
             "full_name": "example/flow"
           }
@@ -367,12 +367,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+              "headRefOid": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+                      "oid": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -424,7 +424,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": true,
-            "headSha": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+            "headSha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -671,7 +671,7 @@
       "input": {
         "number": 42,
         "cwd": "/tmp",
-        "headSha": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+        "headSha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
         "baseRef": "develop"
       },
       "providers": [
@@ -685,7 +685,7 @@
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "15b302d6c1823211017431d9d8c673e7e6ab8d6f",
+            "sha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",
             "repo": {
               "full_name": "example/flow"
             }

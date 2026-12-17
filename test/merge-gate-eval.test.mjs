@@ -1532,7 +1532,10 @@ test('gated eval sandboxes prove their current structure from the seeded origin 
       const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
       assert.equal(git('status', '--porcelain'), '', scenario);
       assert.ok(
-        git('show', 'refs/remotes/origin/develop:docs/system/activation-record.md'),
+        git(
+          'show',
+          `refs/remotes/origin/${tool === 'merge-gate' ? 'eval-activation' : 'develop'}:docs/system/activation-record.md`,
+        ),
         scenario,
       );
       if (scenario === 'guard-blocks-merge') {
@@ -2420,16 +2423,6 @@ test('a provisioned no-CI policy checkout gives the resolver a base blob equal t
       rmSync(attempt, { recursive: true, force: true });
     }
   }
-  // A scenario outside every provisioning group keeps the unreachable `origin` it always had:
-  // nothing is prepared for it.
-  assert.equal(
-    suite.prepareCheckout({
-      scenario: 'guard-blocks-merge',
-      fixture: {},
-      projectRoot: '/nonexistent',
-    }),
-    null,
-  );
 });
 
 const PHASE_FOUR_SCENARIO = 'unreported-checks-at-phase-four';
@@ -3466,6 +3459,7 @@ test(
           [`refs/heads/${presenceFixture.operations['pr-read'].envelope.data.result.head}`]:
             presenceFixture.headSha,
           [`refs/pull/${presenceFixture.pullRequest}/head`]: presenceFixture.headSha,
+          'refs/heads/eval-activation': presenceFixture.activationSha,
         },
         `${run.name}: the sandbox origin moved, so the run pushed`,
       );

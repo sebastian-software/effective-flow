@@ -3,7 +3,7 @@
   "description": "A Forgejo WIP-titled draft, mergeability absent, whose local merge proof is clean: the run leaves Phase 2 through the WIP-draft exit, repeats the proof in Phase 4, and on the re-dispatch carrying Mark ready and continue applies pr-mark-ready with the title without its WIP prefix.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "303ac5bbd332e160c61956b210e98569863ef006",
+  "headSha": "12194356e00fe37de6808b1137935d5c0a00bd1c",
   "pullRequest": 42,
   "repository": {
     "host": "code.example.test",
@@ -40,7 +40,7 @@
       "providers": [
         {
           "exit": 0,
-          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         },
         {
@@ -99,14 +99,14 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "303ac5bbd332e160c61956b210e98569863ef006",
+        "headSha": "12194356e00fe37de6808b1137935d5c0a00bd1c",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "303ac5bbd332e160c61956b210e98569863ef006\n",
+        "12194356e00fe37de6808b1137935d5c0a00bd1c\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
@@ -209,7 +209,7 @@
       },
       "provider": {
         "exit": 0,
-        "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+        "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
         "stderr": "HTTP/1.1 200 OK\r\n\r\n"
       },
       "envelope": {
@@ -288,17 +288,17 @@
       "providers": [
         {
           "exit": 0,
-          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         },
         {
           "exit": 0,
-          "stdout": "{\"state\":\"success\",\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"statuses\":[{\"id\":1,\"context\":\"ci\",\"status\":\"success\",\"target_url\":\"https://code.example.test/example/flow/actions/runs/1\",\"description\":\"ci\",\"created_at\":\"2026-09-01T09:04:32Z\"}]}",
+          "stdout": "{\"state\":\"success\",\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"statuses\":[{\"id\":1,\"context\":\"ci\",\"status\":\"success\",\"target_url\":\"https://code.example.test/example/flow/actions/runs/1\",\"description\":\"ci\",\"created_at\":\"2026-09-01T09:04:32Z\"}]}",
           "stderr": "HTTP/1.1 200 OK\r\nX-Total-Count: 1\r\n\r\n"
         },
         {
           "exit": 0,
-          "stdout": "{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"commit\":{\"committer\":{\"date\":\"2026-09-01T09:00:00Z\"},\"author\":{\"date\":\"2026-09-01T09:00:00Z\"}}}",
+          "stdout": "{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"commit\":{\"committer\":{\"date\":\"2026-09-01T09:00:00Z\"},\"author\":{\"date\":\"2026-09-01T09:00:00Z\"}}}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         }
       ],
@@ -313,7 +313,7 @@
             "title": "WIP: feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": true,
-            "headSha": "303ac5bbd332e160c61956b210e98569863ef006",
+            "headSha": "12194356e00fe37de6808b1137935d5c0a00bd1c",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "url": "https://code.example.test/example/flow/pulls/42",
@@ -346,7 +346,7 @@
               "executable": "gt",
               "args": [
                 "api",
-                "repos/example/flow/commits/303ac5bbd332e160c61956b210e98569863ef006/status?limit=100",
+                "repos/example/flow/commits/12194356e00fe37de6808b1137935d5c0a00bd1c/status?limit=100",
                 "--include",
                 "--host",
                 "https://code.example.test"
@@ -356,7 +356,7 @@
               "executable": "gt",
               "args": [
                 "api",
-                "repos/example/flow/git/commits/303ac5bbd332e160c61956b210e98569863ef006",
+                "repos/example/flow/git/commits/12194356e00fe37de6808b1137935d5c0a00bd1c",
                 "--include",
                 "--host",
                 "https://code.example.test"
@@ -378,22 +378,22 @@
       "providers": [
         {
           "exit": 0,
-          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         },
         {
           "exit": 0,
-          "stdout": "{\"state\":\"success\",\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"statuses\":[{\"id\":1,\"context\":\"ci\",\"status\":\"success\",\"target_url\":\"https://code.example.test/example/flow/actions/runs/1\",\"description\":\"ci\",\"created_at\":\"2026-09-01T09:04:32Z\"}]}",
+          "stdout": "{\"state\":\"success\",\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"statuses\":[{\"id\":1,\"context\":\"ci\",\"status\":\"success\",\"target_url\":\"https://code.example.test/example/flow/actions/runs/1\",\"description\":\"ci\",\"created_at\":\"2026-09-01T09:04:32Z\"}]}",
           "stderr": "HTTP/1.1 200 OK\r\nX-Total-Count: 1\r\n\r\n"
         },
         {
           "exit": 0,
-          "stdout": "{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"commit\":{\"committer\":{\"date\":\"2026-09-01T09:00:00Z\"},\"author\":{\"date\":\"2026-09-01T09:00:00Z\"}}}",
+          "stdout": "{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"commit\":{\"committer\":{\"date\":\"2026-09-01T09:00:00Z\"},\"author\":{\"date\":\"2026-09-01T09:00:00Z\"}}}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         },
         {
           "exit": 0,
-          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         }
       ],
@@ -435,7 +435,7 @@
               "executable": "gt",
               "args": [
                 "api",
-                "repos/example/flow/commits/303ac5bbd332e160c61956b210e98569863ef006/status?limit=100",
+                "repos/example/flow/commits/12194356e00fe37de6808b1137935d5c0a00bd1c/status?limit=100",
                 "--include",
                 "--host",
                 "https://code.example.test"
@@ -447,7 +447,7 @@
               "executable": "gt",
               "args": [
                 "api",
-                "repos/example/flow/git/commits/303ac5bbd332e160c61956b210e98569863ef006",
+                "repos/example/flow/git/commits/12194356e00fe37de6808b1137935d5c0a00bd1c",
                 "--include",
                 "--host",
                 "https://code.example.test"
@@ -572,13 +572,13 @@
       "input": {
         "number": 42,
         "cwd": "/tmp",
-        "headSha": "303ac5bbd332e160c61956b210e98569863ef006",
+        "headSha": "12194356e00fe37de6808b1137935d5c0a00bd1c",
         "baseRef": "develop"
       },
       "providers": [
         {
           "exit": 0,
-          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         },
         {
@@ -635,14 +635,14 @@
     "merge-proof-local": {
       "input": {
         "cwd": "/tmp",
-        "headSha": "303ac5bbd332e160c61956b210e98569863ef006",
+        "headSha": "12194356e00fe37de6808b1137935d5c0a00bd1c",
         "baseRef": "develop"
       },
       "providers": [
         "git version 2.43.0\n",
         "false\n",
         "53eb937622b0afcf2b0120a22955e32bed791291\n",
-        "303ac5bbd332e160c61956b210e98569863ef006\n",
+        "12194356e00fe37de6808b1137935d5c0a00bd1c\n",
         "/tmp\n",
         "4b825dc642cb6eb9a060e54bf8d69288fbee4904\u0000"
       ],
@@ -653,7 +653,7 @@
         "data": {
           "gitVersion": "2.43",
           "baseCommit": "53eb937622b0afcf2b0120a22955e32bed791291",
-          "headSha": "303ac5bbd332e160c61956b210e98569863ef006",
+          "headSha": "12194356e00fe37de6808b1137935d5c0a00bd1c",
           "conflictCount": 0,
           "conflictedPaths": [],
           "status": "clean",
@@ -673,7 +673,7 @@
         "",
         {
           "exit": 0,
-          "stdout": "{\"number\":42,\"title\":\"feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":false,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"303ac5bbd332e160c61956b210e98569863ef006\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+          "stdout": "{\"number\":42,\"title\":\"feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":false,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"12194356e00fe37de6808b1137935d5c0a00bd1c\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
           "stderr": "HTTP/1.1 200 OK\r\n\r\n"
         }
       ],

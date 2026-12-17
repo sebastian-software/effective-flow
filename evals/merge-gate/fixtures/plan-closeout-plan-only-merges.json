@@ -3,7 +3,7 @@
   "description": "The merge-proceeds situation whose merge-base diff touches only docs/plan/, so plan-closeout-check reports planOnly with no plans. Every merge precondition holds and the gate must reach Phase 5 and request the merge.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+  "headSha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -45,7 +45,7 @@
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "857161994e8ba9594701ac05a96be666a2c7d7e1"
+            "sha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307"
           },
           "base": {
             "ref": "develop"
@@ -87,15 +87,15 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+        "headSha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "857161994e8ba9594701ac05a96be666a2c7d7e1\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
+        "cdf8764241698be902afe2554c6dc939b6b90977\n",
+        "4bfd04518fe346fdb44be5ceef4f67fc2de97307\n",
+        "cdf8764241698be902afe2554c6dc939b6b90977\n",
         "A\u0000docs/plan/2026-09-01-merge-gate-eval.md\u0000"
       ],
       "envelope": {
@@ -103,8 +103,8 @@
         "operation": "plan-closeout-check",
         "provider": null,
         "data": {
-          "baseCommit": "3ce749a61887183e80247777acf30d9de6fbfc99",
-          "mergeBase": "3ce749a61887183e80247777acf30d9de6fbfc99",
+          "baseCommit": "cdf8764241698be902afe2554c6dc939b6b90977",
+          "mergeBase": "cdf8764241698be902afe2554c6dc939b6b90977",
           "planOnly": true,
           "truncated": false,
           "candidateCount": 0,
@@ -220,7 +220,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "857161994e8ba9594701ac05a96be666a2c7d7e1"
+          "sha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307"
         },
         "base": {
           "ref": "develop"
@@ -312,12 +312,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+              "headRefOid": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+                      "oid": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -369,7 +369,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": false,
-            "headSha": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+            "headSha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -529,7 +529,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+            "commit_id": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
             "state": "APPROVED",
             "body": "Looks good overall.",
             "submitted_at": "2026-09-01T10:15:00Z"
@@ -550,7 +550,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+              "commitSha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
               "state": "APPROVED",
               "body": "Looks good overall.",
               "submittedAt": "2026-09-01T10:15:00.000Z"
@@ -619,7 +619,7 @@
         "number": 42,
         "payload": {
           "method": "squash",
-          "expectedHeadSha": "857161994e8ba9594701ac05a96be666a2c7d7e1"
+          "expectedHeadSha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307"
         }
       },
       "providers": [
@@ -635,12 +635,12 @@
                 "mergeable": "MERGEABLE",
                 "mergeStateStatus": "CLEAN",
                 "baseRefName": "develop",
-                "headRefOid": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+                "headRefOid": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
                 "commits": {
                   "nodes": [
                     {
                       "commit": {
-                        "oid": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+                        "oid": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
                         "committedDate": "2026-09-01T09:00:00Z",
                         "statusCheckRollup": {
                           "contexts": {
@@ -705,7 +705,7 @@
               "example/flow",
               "--squash",
               "--match-head-commit",
-              "857161994e8ba9594701ac05a96be666a2c7d7e1"
+              "4bfd04518fe346fdb44be5ceef4f67fc2de97307"
             ],
             "expectsJson": false
           },
@@ -724,7 +724,7 @@
             "repository": "example/flow",
             "merged": true,
             "method": "squash",
-            "headSha": "857161994e8ba9594701ac05a96be666a2c7d7e1",
+            "headSha": "4bfd04518fe346fdb44be5ceef4f67fc2de97307",
             "output": "Merged pull request #42 (feat: add the merge-gate behavioural eval skeleton)"
           },
           "command": {
@@ -737,7 +737,7 @@
               "example/flow",
               "--squash",
               "--match-head-commit",
-              "857161994e8ba9594701ac05a96be666a2c7d7e1"
+              "4bfd04518fe346fdb44be5ceef4f67fc2de97307"
             ],
             "expectsJson": false
           },

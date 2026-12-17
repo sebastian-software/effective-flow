@@ -346,7 +346,8 @@ action, call
 Use the verified runtime checkout, configured `plan.dir`, exact fresh PR head SHA and unqualified
 forge base ref. For a merge-ready evaluation, bind the head to `VERIFIED_HEAD_SHA`. A successful
 `data.status: qualified` with matching `expectedHead` and `expectedTarget` proves the clean
-prospective integration with the approved affected deltas for that batch. A clean unrelated
+prospective integration with the approved affected deltas, or the absence of delta changes for that batch
+with System-State in the pinned pair. A clean unrelated
 advance needs no head update. Preserve forge policy,
 including a strict up-to-date requirement, and the normal genuine-conflict path. A strict
 up-to-date block is forge policy. On precheck failure retain the diagnostic and take only an

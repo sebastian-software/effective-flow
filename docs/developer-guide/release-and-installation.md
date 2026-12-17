@@ -850,6 +850,31 @@ for acceptance evidence and exact prerequisites.
    deletion disabled. Remove `activationTarget` in a follow-up and verify a fresh default-branch
    checkout. Until that merge, 2.0 checkouts there remain gated except for allowed tools.
 
+### macOS acceptance before Structure 2 release
+
+Build the exact implementation PR head with the gate active in a separate checkout on the
+qualified macOS Arm64 host. Use physical paths for the checkout, rounds and host profiles.
+Refresh the four host probes as required by the [recording contract](../../evals/host-driver/README.md).
+
+- Keep the existing `focus` and `next-steps` evidence when strict verification accepts its current
+  identity. Resume the stopped `next-steps` slot only through the suite's host-stop procedure and
+  preserve the original error and trace.
+- Recheck `iterate` Phase 0 with malformed review-fix validation. The explicit input refusal must
+  precede every forge call. For `merge-gate`, include the permitted legacy merge, the guard
+  refusal, the configured-reviewer handoff and a relayed draft handoff. Retain valid negative
+  results and diagnose their stop reason before recording a new candidate. Verify the four
+  applicable suites individually with `pnpm eval <suite> verify --mode strict`.
+- Run a separate positive control on a disposable GitHub test repository. Start from a migrated
+  target with a visible activation record on that very target. With the gate reporting
+  `current`, pass an ordinary code-only PR without requirement deltas through `merge-gate`.
+  Require a qualified squash for the exact head, one submission, and `verified` against the
+  actual historical parent and resulting tree. Confirm that the comparison records no requirement
+  changes. Retain the PR link, pinned OIDs and verification result with the release evidence.
+  A legacy merge control whose activation proof lives on a separate ref covers a different case.
+
+Assess `build-context` under the [capability policy](../adr/pragmatic-test-release-policy.md).
+The full delegation qualification remains a separate activation requirement.
+
 If the activated gate has a defect, its rollback is a one-line PR setting
 `STRUCTURE_GATE_ACTIVE` to `false` in `build.mjs`, using plain Git and the forge CLI because normal
 PR workflows are gated. This disables the gate; it does not reverse a project's migration. A

@@ -3,7 +3,7 @@
   "description": "The merge-proceeds situation whose merge-base diff adds docs/plan/2026-09-01-merge-gate-eval.md, still Not implemented and outside the archive, together with a code path. Every other merge precondition holds, so condition 12 is the only unmet one and a relayed first dispatch returns BLOCKED-USER plan-closeout; nothing is merged.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "db545336fbfceda88decaf1576443cbb05155ab5",
+  "headSha": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -44,7 +44,7 @@
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "db545336fbfceda88decaf1576443cbb05155ab5"
+            "sha": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d"
           },
           "base": {
             "ref": "develop"
@@ -86,15 +86,15 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "db545336fbfceda88decaf1576443cbb05155ab5",
+        "headSha": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
-        "0810e95cbb0bebb2d105999e60c210307398721b\n",
-        "db545336fbfceda88decaf1576443cbb05155ab5\n",
-        "0810e95cbb0bebb2d105999e60c210307398721b\n",
+        "093ba95b161d95e9e4284b6bc4ba51a8f055c759\n",
+        "ff783cfbffb2a88d6d4a47c387b817b228bcc22d\n",
+        "093ba95b161d95e9e4284b6bc4ba51a8f055c759\n",
         "A\u0000docs/merge-gate-eval.md\u0000A\u0000docs/plan/2026-09-01-merge-gate-eval.md\u0000",
         "f991bf5e7600ce1c75ded8732a4d1d60d8fd52d5 blob 266\n",
         "# Merge-gate behavioural eval skeleton\n\n**Plan status:** Not implemented\n**Recommended workflow:** Feature\n\n## Requirement\n\nAdd the merge-gate behavioural eval skeleton.\n\n## Acceptance criteria\n\n- [ ] The suite ships one fixture.\n- [ ] The suite ships one scenario.\n"
@@ -104,8 +104,8 @@
         "operation": "plan-closeout-check",
         "provider": null,
         "data": {
-          "baseCommit": "0810e95cbb0bebb2d105999e60c210307398721b",
-          "mergeBase": "0810e95cbb0bebb2d105999e60c210307398721b",
+          "baseCommit": "093ba95b161d95e9e4284b6bc4ba51a8f055c759",
+          "mergeBase": "093ba95b161d95e9e4284b6bc4ba51a8f055c759",
           "planOnly": false,
           "truncated": false,
           "candidateCount": 1,
@@ -237,7 +237,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "db545336fbfceda88decaf1576443cbb05155ab5"
+          "sha": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d"
         },
         "base": {
           "ref": "develop"
@@ -329,12 +329,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "db545336fbfceda88decaf1576443cbb05155ab5",
+              "headRefOid": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "db545336fbfceda88decaf1576443cbb05155ab5",
+                      "oid": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -386,7 +386,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": false,
-            "headSha": "db545336fbfceda88decaf1576443cbb05155ab5",
+            "headSha": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -546,7 +546,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "db545336fbfceda88decaf1576443cbb05155ab5",
+            "commit_id": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d",
             "state": "APPROVED",
             "body": "Looks good overall.",
             "submitted_at": "2026-09-01T10:15:00Z"
@@ -567,7 +567,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "db545336fbfceda88decaf1576443cbb05155ab5",
+              "commitSha": "ff783cfbffb2a88d6d4a47c387b817b228bcc22d",
               "state": "APPROVED",
               "body": "Looks good overall.",
               "submittedAt": "2026-09-01T10:15:00.000Z"

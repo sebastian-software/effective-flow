@@ -94,12 +94,12 @@ function validClaim(value, repository, number, generation) {
     [value.head, value.base, value.candidate].every(isForgeOid) &&
     artifactDir(value.artifactDir) &&
     Array.isArray(value.plans) &&
-    value.plans.length > 0 &&
     value.plans.every(validPlan) &&
     new Set(value.plans.map(({ original }) => original)).size === value.plans.length &&
     (value.hiddenKey === null
       ? value.hiddenAttempt === null
-      : typeof value.hiddenKey === 'string' &&
+      : value.plans.length > 0 &&
+        typeof value.hiddenKey === 'string' &&
         typeof value.hiddenAttempt === 'string' &&
         DIGEST.test(value.hiddenAttempt))
   );

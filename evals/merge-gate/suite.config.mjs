@@ -41,6 +41,7 @@ import {
 } from './_scaffold/sealed-observation.mjs';
 import { projectDocuments } from './_scaffold/project-setup.mjs';
 import { prepareRepairOrigin } from './_scaffold/repair-origin.mjs';
+import { publishActivationBranch, seedActivationBranch } from './_scaffold/merge-origin.mjs';
 import * as evaluator from './_scaffold/evaluate.mjs';
 import { SCENARIOS } from './scenario-registry.mjs';
 
@@ -263,10 +264,15 @@ const suite = {
   // Keep-draft one, which stops at Entry, without one. So `run-state-seed.mjs` seeds exactly those
   // six and hands every other scenario on to `merge-origin.mjs`, then `no-ci-checkout.mjs`. Each
   // returns null for every scenario outside its group.
-  prepareCheckout: (input) =>
-    prepareRepairOrigin(input) ??
-    prepareConfiguredReviewerOrigin(input) ??
-    prepareRunStateCheckout(input),
+  prepareCheckout(input) {
+    const activation = seedActivationBranch(input.projectRoot);
+    const prepared =
+      prepareRepairOrigin(input) ??
+      prepareConfiguredReviewerOrigin(input) ??
+      prepareRunStateCheckout(input);
+    publishActivationBranch(input.projectRoot, activation, prepared?.remote);
+    return prepared;
+  },
   evaluator,
   // Five discarded attempts on the sequenced Phase-4 scenario is a signal to stop and investigate
   // rather than to keep spending runs; every other scenario has no cap.

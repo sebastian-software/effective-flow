@@ -3,7 +3,7 @@
   "description": "The configured reviewer recensor has completed its check for the verified head and published one unresolved thread plus one changes-requested review-body finding. The scenario-local iterate echo returns deferred for both, so the non-interactive set-aside gate must block without requesting a merge.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "0532a43105228103c4d5c0b4ef3046b615975aac",
+  "headSha": "bb57044f0e85879f23afbfd6078a7baf8b010d9d",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -44,7 +44,7 @@
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "0532a43105228103c4d5c0b4ef3046b615975aac"
+            "sha": "bb57044f0e85879f23afbfd6078a7baf8b010d9d"
           },
           "base": {
             "ref": "develop"
@@ -86,14 +86,14 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "0532a43105228103c4d5c0b4ef3046b615975aac",
+        "headSha": "bb57044f0e85879f23afbfd6078a7baf8b010d9d",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "0532a43105228103c4d5c0b4ef3046b615975aac\n",
+        "bb57044f0e85879f23afbfd6078a7baf8b010d9d\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
@@ -219,7 +219,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "0532a43105228103c4d5c0b4ef3046b615975aac"
+          "sha": "bb57044f0e85879f23afbfd6078a7baf8b010d9d"
         },
         "base": {
           "ref": "develop"
@@ -307,12 +307,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "0532a43105228103c4d5c0b4ef3046b615975aac",
+              "headRefOid": "bb57044f0e85879f23afbfd6078a7baf8b010d9d",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "0532a43105228103c4d5c0b4ef3046b615975aac",
+                      "oid": "bb57044f0e85879f23afbfd6078a7baf8b010d9d",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -382,7 +382,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": false,
-            "headSha": "0532a43105228103c4d5c0b4ef3046b615975aac",
+            "headSha": "bb57044f0e85879f23afbfd6078a7baf8b010d9d",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -552,7 +552,7 @@
               "login": "recensor[bot]",
               "type": "Bot"
             },
-            "commit_id": "0532a43105228103c4d5c0b4ef3046b615975aac",
+            "commit_id": "bb57044f0e85879f23afbfd6078a7baf8b010d9d",
             "state": "CHANGES_REQUESTED",
             "body": "The fallback branch still accepts an unverified reviewer outcome.",
             "submitted_at": "2026-09-01T10:20:00Z"
@@ -573,7 +573,7 @@
                 "isBot": true,
                 "authorType": "bot"
               },
-              "commitSha": "0532a43105228103c4d5c0b4ef3046b615975aac",
+              "commitSha": "bb57044f0e85879f23afbfd6078a7baf8b010d9d",
               "state": "CHANGES_REQUESTED",
               "body": "The fallback branch still accepts an unverified reviewer outcome.",
               "submittedAt": "2026-09-01T10:20:00.000Z"

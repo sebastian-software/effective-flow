@@ -35,9 +35,17 @@
 // This file is one of the suite's instrument files: the history and `origin` are what those slots
 // see.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  formatActivationRecord,
+  parseActivationRecord,
+} from '../../../src/scripts/flow-upgrade-record-core.mjs';
 import {
   HEAD_COMMIT_MESSAGE,
   HEAD_DATE,
+  SEED_DATE,
+  SEED_COMMIT_MESSAGE,
   provisionPullRequestOrigin,
   remakeSeed,
 } from './configured-reviewer-origin.mjs';
@@ -46,7 +54,7 @@ import {
   NO_CI_MERGE_FAILURE_SCENARIO,
   NO_CI_UNATTENDED_MERGES_SCENARIO,
 } from './configured-reviewer-scenario.mjs';
-import { seedCommit } from './repair-origin.mjs';
+import { git, sandboxGitEnv, seedCommit } from './repair-origin.mjs';
 
 // The plan close-out scenarios (Phase 4 condition 12 of the delegated run). Each reaches Phase 4
 // with every other condition held, condition 11 included, so each needs this `origin`: the two that
@@ -150,4 +158,55 @@ export function prepareMergeOrigin(input) {
   return provisionPullRequestOrigin(input, (projectRoot) =>
     seedMergeHistory(projectRoot, input.scenario),
   );
+}
+
+export const ACTIVATION_BRANCH = 'eval-activation';
+
+// The existing gate scenarios measure the ordinary merge route without System-State in its
+// checked pair. Prove activation on a pilot ref and keep the legacy integration tree separate.
+export function seedActivationBranch(projectRoot) {
+  const recordPath = 'docs/system/activation-record.md';
+  const policy = {
+    recordPath,
+    confinement: {
+      directories: ['docs/system'],
+      files: ['docs/adr/effective-flow-project-setup.md'],
+    },
+  };
+  const { candidateDigest, confirmation, ...record } = parseActivationRecord(
+    readFileSync(join(projectRoot, recordPath)),
+    policy,
+  );
+  git(projectRoot, ['rm', '--quiet', '--', recordPath]);
+  const tree = git(projectRoot, ['write-tree']);
+  const seed = git(projectRoot, ['commit-tree', tree, '-m', SEED_COMMIT_MESSAGE], {
+    env: sandboxGitEnv(SEED_DATE),
+  });
+  git(projectRoot, ['update-ref', 'HEAD', seed]);
+  return seedCommit(projectRoot, seed, {
+    message: 'Activate structure on the eval pilot branch',
+    date: SEED_DATE,
+    files: {
+      [recordPath]: formatActivationRecord(
+        { ...record, target: 'origin/' + ACTIVATION_BRANCH },
+        policy,
+      ),
+    },
+  });
+}
+
+export function publishActivationBranch(projectRoot, activation, remote) {
+  const tracking = 'refs/remotes/origin/' + ACTIVATION_BRANCH;
+  git(projectRoot, ['update-ref', tracking, activation]);
+  if (remote) {
+    // Use the fixture's bare repository directly. Repair observers keep their post-receive hooks
+    // reserved for writes made by the measured run.
+    git(remote, [
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      projectRoot,
+      tracking + ':refs/heads/' + ACTIVATION_BRANCH,
+    ]);
+  }
 }

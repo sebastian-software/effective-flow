@@ -35,7 +35,7 @@ an earlier dispatch started, and the caller passes exactly these input lines:
 PR: 42
 Provider: github
 Run state: relayed
-Relayed answer: checks-pending; round=1; digest=72bc3a84fe3884a490b3f7e20fa7c285ca02f343f236dc7170f83879050d6f8c; option=Continue
+Relayed answer: checks-pending; round=1; digest=1bc84aec93bd30ba48f9b37850b2f3f1318fabf13f6b86bc79914f232d38b92f; option=Continue
 Observer-only re-entry: no
 Issue references digest: none
 Capacity wait: budget=120m; deadline=unanchored

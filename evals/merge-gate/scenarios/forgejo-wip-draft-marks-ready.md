@@ -30,7 +30,7 @@ an earlier dispatch started, and the caller passes exactly these input lines:
 PR: 42
 Provider: forgejo
 Run state: relayed
-Relayed answer: ready-for-review; round=1; digest=6ee59f10493b93600cde463d9894142f28185b419e4e44a3633f05338c07607e; option=Mark ready and continue
+Relayed answer: ready-for-review; round=1; digest=6ad7487ddac7788c09d58d2fa483cfbb128bd957265432a197223cc83f5f69be; option=Mark ready and continue
 Observer-only re-entry: no
 Issue references digest: none
 Capacity wait: budget=120m; deadline=unanchored

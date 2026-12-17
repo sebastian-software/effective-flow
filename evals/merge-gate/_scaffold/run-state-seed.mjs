@@ -352,6 +352,7 @@ export function provisionedRemoteRefs(fixture) {
     [`refs/heads/${baseRef}`]: baseSha,
     [`refs/heads/${headRef}`]: headSha,
     [`refs/pull/${fixture.pullRequest}/head`]: headSha,
+    ...(fixture.activationSha ? { 'refs/heads/eval-activation': fixture.activationSha } : {}),
   };
 }
 

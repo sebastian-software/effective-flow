@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { writeProject } from '../evals/_scaffold/scaffold.mjs';
 import {
+  ACTIVATION_BRANCH,
   HEAD_CHANGE_PATH,
   HEAD_CHANGE_TEXT,
   MERGE_ORIGIN_SCENARIOS,
@@ -25,6 +26,7 @@ const SUITE_ROOT = resolve(REPOSITORY, 'evals', 'merge-gate');
 const FIXTURE_DIR = resolve(SUITE_ROOT, 'fixtures');
 const CONFLICT_VALIDATION = resolve(REPOSITORY, 'src', 'scripts', 'conflict-validation.mjs');
 const CONFIG_RESOLVE = resolve(REPOSITORY, 'src', 'scripts', 'config-resolve.mjs');
+const REQUIREMENT_DELTAS = resolve(REPOSITORY, 'src', 'scripts', 'requirement-deltas.mjs');
 
 function childEnv() {
   return {
@@ -116,6 +118,21 @@ for (const scenario of MERGING_SCENARIOS) {
       assert.deepEqual(scan.data.commits, []);
       assert.equal(scan.data.mergeBase, git(projectRoot, ['rev-parse', 'origin/develop']));
       assert.equal(scan.data.scanned, 1);
+
+      const base = git(projectRoot, ['rev-parse', 'origin/develop']);
+      const activation = git(projectRoot, ['rev-parse', 'origin/' + ACTIVATION_BRANCH]);
+      assert.equal(activation, git(remote, ['rev-parse', 'refs/heads/' + ACTIVATION_BRANCH]));
+      const check = helper(REQUIREMENT_DELTAS, 'merge-check', {
+        cwd: projectRoot,
+        tool: 'merge-gate',
+        artifactDir: 'docs/plan',
+        base,
+        candidate: headSha,
+        route: 'forge',
+      });
+      assert.equal(check.data?.passed, true, JSON.stringify(check));
+      assert.equal(check.data.affected, false);
+      assert.equal(check.data.forgeSystemState, 'absent');
     } finally {
       rmSync(slot.attempt, { recursive: true, force: true });
     }
