@@ -30943,7 +30943,7 @@ test('the inline merge gate applies the same caller limits', () => {
   const core = prose(mergeGateCore(repositoryRoot));
   assert.match(
     core,
-    /`ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it here per the delegated-run section with this run's own run state and caller limits\./,
+    /`ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session\. Keep this run's state, caller limits and Phase 0 results\. Apply the delegated-run section's inline rules and continue at "Before Phase 1"\. Skip delegated Entry, including `merge-gate-entry-snapshot` and its provider probe\./,
   );
   assert.match(
     core,

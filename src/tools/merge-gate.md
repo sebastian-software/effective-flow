@@ -409,8 +409,10 @@ line as T1.
 - `SUSPENDED deferred-gate`: valid only from a dispatch that carried `Deferred gate: eligible`; run
   the gate and re-dispatch per the caller section of `deferred-gate-continuation`. Otherwise report
   it, dispatch nothing more and delete the wisdom file.
-- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it
-  here per the delegated-run section with this run's own run state and caller limits.
+- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session. Keep this
+  run's state, caller limits and Phase 0 results. Apply the delegated-run section's inline rules
+  and continue at "Before Phase 1". Skip delegated Entry, including `merge-gate-entry-snapshot`
+  and its provider probe.
 - `ABORT: waiting for capacity`: relay the local waiting report and re-entry without deleting
   the wisdom file, withdrawing the checkout or performing any further forge action.
 - Any other `ABORT`: report it with any Phase-6 report it returned and, unless it is
