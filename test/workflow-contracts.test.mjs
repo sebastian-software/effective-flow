@@ -30108,6 +30108,8 @@ test('Draft ready for review excludes every unsafe draft before it asks', () => 
 test('Draft ready for review runs capability, question, read, dry run, apply and re-evaluation in order', () => {
   const run = mergeGateDelegatedRun(repositoryRoot);
   const phase4 = prose(source('src/shared/merge-gate-draft-ready.md'));
+  assert.match(phase4, /a relayed `ready-for-review` answer starts at step 1 and runs steps 1–5/);
+  assert.match(phase4, /Consume a matching answer at step 5 before starting step 6/);
   ordered(
     phase4,
     '2. No offer.',
@@ -30116,7 +30118,7 @@ test('Draft ready for review runs capability, question, read, dry run, apply and
     '5. Ask.',
     '6. Ready step',
     'read the status, threads, comments and submitted reviews fresh, status first',
-    "run step 3's classification again",
+    'Wait for all four responses, then call `pr-draft-classify` again as in step 3, in a separate command.',
     'Only where head and digest both match, call `pr-mark-ready`',
     'inspect the dry run, then repeat with `--apply`',
     '7. Re-evaluate.',
@@ -30165,7 +30167,7 @@ test('the ready-step return is a closed Phase-2 return with three triggers and a
   );
   assert.match(
     phase4,
-    /It runs at most once per run: once the wisdom file records this run's ready step, a read that still states `draft: true` ends the run as step 7 states, with no second question and no second `pr-mark-ready`\./,
+    /The ready action runs at most once per gate run\. Once the wisdom file records it, a read that still states `draft: true` ends the run as step 7 states, with no second question and no second `pr-mark-ready`\./,
   );
   const evaluation = prose(
     boundedSlice(

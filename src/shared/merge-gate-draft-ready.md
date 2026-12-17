@@ -2,9 +2,11 @@
 
 Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`.
 
-This is the only path on which this workflow marks a draft ready, in this order. It runs at most
-once per run: once the wisdom file records this run's ready step, a read that still states
+This is the only path on which this workflow marks a draft ready, in this order. The ready action
+runs at most once per gate run. Once the wisdom file records it, a read that still states
 `draft: true` ends the run as step 7 states, with no second question and no second `pr-mark-ready`.
+An eligible dispatch with a relayed `ready-for-review` answer starts at step 1 and runs steps 1–5
+against its fresh Phase-4 batch. Consume a matching answer at step 5 before starting step 6.
 
 1. **Draft trigger.** The fresh read states `draft: true`, condition 3's mergeable half holds –
    on GitHub `mergeable: MERGEABLE`, on Forgejo this batch's clean `merge-proof-local` – and every
@@ -36,9 +38,10 @@ once per run: once the wisdom file records this run's ready step, a read that st
    returns `BLOCKED-USER ready-for-review` with that evidence. `Keep draft` ends the run with its
    report and leaves the pull request unchanged.
 6. **Ready step**, after `Mark ready and continue` only: read the status, threads, comments and
-   submitted reviews fresh, status first, then run step 3's classification again. Where the status
-   no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the
-   run as condition 8 does. For the fresh base and head, fetch and pin the target, rerun
+   submitted reviews fresh, status first. Wait for all four responses, then call `pr-draft-classify`
+   again as in step 3, in a separate command. This second classification supplies the ready-step
+   verdict even on the same head. Where the status no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the run as condition 8 does. For the fresh
+   base and head, fetch and pin the target, rerun
    condition 13 and apply its merge-route decision, including fresh GitHub squash qualification,
    before any `pr-mark-ready` preview or mutation.
    A state digest recomputed from that classification that differs from the answered question's
