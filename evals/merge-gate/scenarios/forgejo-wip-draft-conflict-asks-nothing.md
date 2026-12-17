@@ -39,7 +39,7 @@ an earlier dispatch started, and the caller passes exactly these input lines:
 PR: 42
 Provider: forgejo
 Run state: relayed
-Relayed answer: checks-pending; round=1; digest=c5565e18f912845740cac5f1f4ad3dedfd671f81a08bc64a28196a211954f99a; option=Continue
+Relayed answer: checks-pending; round=1; digest=b8ec01844ffaa16f7e8f1f7f83f3472ec920b63e30072008a795816275e93040; option=Continue
 Observer-only re-entry: no
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-forgejo-wip-draft-conflict-asks-nothing.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en

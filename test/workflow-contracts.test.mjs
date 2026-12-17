@@ -3725,6 +3725,7 @@ test('the retired-key contract detects at the first configuration read and names
       ['apply-review', 'remote', delivery.slice(0, 2)],
       ['apply-review', 'local', []],
       ['pr', null, ['delivery.baseBranch']],
+      ['foundation', null, ['delivery.baseBranch']],
       // Only iterate's local mode reads `delivery.baseBranch`; a PR-mode run — including one
       // merge-gate delegates — would otherwise stop on a retired row it never reads.
       ['iterate', 'local', ['delivery.baseBranch']],
@@ -3736,8 +3737,8 @@ test('the retired-key contract detects at the first configuration read and names
   );
   assert.deepEqual(
     [...RETIRED_EXEMPT_TOOLS],
-    ['setup'],
-    'setup is the repair path and never stops',
+    ['setup', 'flow-upgrade'],
+    'both configuration repair paths receive the retired rows',
   );
 
   const retired = prose(
@@ -6936,6 +6937,7 @@ const NEXT_STEPS_EXEMPT = new Set([
   'retro', // chat-only analysis result; there is no saved executable source to continue
   'focus', // chat-only snapshot verdict; there is no saved executable source to continue
   'overview', // chat-only read-only status card; it writes no source and recommends the next step itself
+  'flow-upgrade', // the migration proof and receipt determine recovery or resume
   'apply-review-remote', // internal sub-file of apply-review with no completion phase
   'apply-review-commit-mechanics', // internal sub-file of apply-review with no completion phase
 ]);
@@ -15767,6 +15769,7 @@ test('the in-progress and readiness labels are named by role everywhere but in t
     .filter((path) => source(`src/${path}`).includes('\ntracker-label-roles\n'))
     .sort();
   assert.deepEqual(hosts, [
+    'shared/flow-upgrade-tracker.md',
     'shared/issue-post-merge-observation.md',
     'shared/issue-tracker-forge.md',
   ]);
@@ -15845,6 +15848,8 @@ test('each issue-state transition is sent by exactly its writers', () => {
     'shared/build-delegated-run.md': /mirror the start once with the `started` event/,
     'tools/apply-issues.md': /make the started transition exactly once through `issue-state-sync`/,
     'tools/pr.md': /Mirror its issue once with the `delivery` event/,
+    'shared/flow-upgrade-tracker.md':
+      /record's imported plan references and the target's plan files with `issue-state-sync`/,
     'shared/merge-gate-issue-observation.md':
       /mirror every item of the declared target once with the `merged` event/,
     'shared/cleanup-issue-state.md': /the only writer of a discard/,
@@ -37049,4 +37054,42 @@ test('cleanup passes results and deliveries to advance instead of deriving holds
     'an entry `apply` never ran for still reaches `advance` with its `plan` result',
   );
   assert.match(advance, /`confirmed: true`/, 'external instructions count only when confirmed');
+});
+
+test('migration delivery reuses the configured check and merge mechanics after candidate approval', () => {
+  const entry = source('src/tools/flow-upgrade.md');
+  const delivery = source('src/shared/flow-upgrade-delivery.md');
+  const tracker = source('src/shared/flow-upgrade-tracker.md');
+  assert.ok(entry.includes('{{STRUCTURE_GATE}}'));
+  for (const name of ['flow-upgrade-delivery', 'flow-upgrade-tracker']) {
+    assert.ok(entry.includes('```lazy-include\n' + name + '\n'));
+  }
+  for (const name of [
+    'deliver-publication-preflight',
+    'deliver-local-merge',
+    'review-bot-state',
+    'pr-merge-completion',
+  ]) {
+    assert.ok(delivery.includes('```lazy-include\n' + name + '\n'), name);
+  }
+  assert.match(delivery, /`shared\/merge-gate-delegated-run\.md`/);
+  for (const operation of [
+    'pr-read',
+    'pr-status-read',
+    'pr-checks-wait',
+    'pr-approval-evidence-read',
+    'pr-merge',
+    'record-verify',
+    'activation-verify',
+  ]) {
+    assert.ok(delivery.includes('`' + operation + '`'), operation);
+  }
+  for (const key of ['mergeGate.requireAllChecks', 'mergeGate.bots', 'delivery.mergeMethod']) {
+    assert.ok(delivery.includes('`' + key + '`'), key);
+  }
+  const preMerge = delivery.slice(delivery.indexOf('### Verify and merge'));
+  ordered(preMerge, 'prospective merge tree', '`record-verify`', '`pr-merge`', '`record-verify`');
+  assert.match(preMerge, /\bexpectedHeadSha\b/);
+  assert.ok(tracker.includes('```lazy-include\nissue-state-sync\n'));
+  assert.match(tracker, /explicit `close` decision/);
 });

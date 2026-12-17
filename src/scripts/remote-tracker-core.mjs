@@ -2746,6 +2746,7 @@ async function readForgejoPaginated(repository, endpoint, runner, label, options
 
 export function buildCommandPlan(operation, input, repository) {
   requireObject(input);
+  if (operation === 'pr-merge') expectedMergeBaseSha(input.payload ?? input);
   // A provider other than `github` reaches the Forgejo adapter. That is the fallthrough the
   // single `if (provider === 'github') { … }` this dispatcher replaced already had, and the
   // reason this stays an `if`/`return` pair rather than a two-armed switch on the provider.
@@ -3976,6 +3977,49 @@ export function inspectPlanPrMarker(body) {
   return { status: 'valid', plan: parsed.plan };
 }
 
+const MIGRATION_PR_MARKER_OPENER = '<!-- effective-flow-migration-pr:';
+const MIGRATION_PR_MARKER_LINE = /^<!-- effective-flow-migration-pr:v1 (.*) -->$/s;
+
+export function isSafeMigrationRecordPath(value) {
+  return isSafePlanPath(value) && !/<!--|-->/.test(value);
+}
+
+function isMigrationPrMarker({ recordPath, candidateDigest } = {}) {
+  return (
+    isSafeMigrationRecordPath(recordPath) &&
+    typeof candidateDigest === 'string' &&
+    /^[0-9a-f]{64}$/.test(candidateDigest)
+  );
+}
+
+export function buildMigrationPrMarkerLine({ recordPath, candidateDigest } = {}) {
+  if (!isMigrationPrMarker({ recordPath, candidateDigest })) {
+    fail('INVALID_PAYLOAD', 'migration marker requires a safe record path and candidate digest');
+  }
+  return `${MIGRATION_PR_MARKER_OPENER}v1 ${JSON.stringify({ recordPath, candidateDigest })} -->`;
+}
+
+export function inspectMigrationPrMarker(body) {
+  const lines = (typeof body === 'string' ? body : '').split(/\r\n|\n|\r/).map(trimSpacesAndTabs);
+  const markerLines = lines.filter((line) => line.includes(MIGRATION_PR_MARKER_OPENER));
+  if (markerLines.length === 0) return { status: 'absent' };
+  if (markerLines.length > 1) return { status: 'invalid', error: 'duplicate' };
+  const match = markerLines[0].match(MIGRATION_PR_MARKER_LINE);
+  if (!match) return { status: 'invalid', error: 'malformed' };
+  let marker;
+  try {
+    marker = JSON.parse(match[1]);
+  } catch {
+    return { status: 'invalid', error: 'malformed' };
+  }
+  if (marker === null || !isMigrationPrMarker(marker))
+    return { status: 'invalid', error: 'malformed' };
+  const { recordPath, candidateDigest } = marker;
+  return JSON.stringify({ recordPath, candidateDigest }) === match[1]
+    ? { status: 'valid', recordPath, candidateDigest }
+    : { status: 'invalid', error: 'malformed' };
+}
+
 function requirePlanPath(value) {
   if (!isSafePlanPath(value)) {
     fail('INVALID_PAYLOAD', 'planPath must be a safe repository-relative path ending in .md', {
@@ -5175,6 +5219,9 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
           ...record,
           deliveryIdentity: {
             baseRepository: repositorySlug(flattened?.base?.repo),
+            ...(typeof flattened?.base?.sha === 'string'
+              ? { baseSha: flattened.base.sha.toLowerCase() }
+              : {}),
             headSha: flattened?.head?.sha,
             merged: flattened?.merged,
             nodeId: flattened?.node_id,
@@ -7319,9 +7366,25 @@ async function executePrWakeWaitCall(input, options) {
 // **no** race of its own: it runs before the request, so a server that ignores `head_commit_id`
 // (older than the Gitea 1.16 API surface) leaves the window itself unguarded, and there is no local
 // substitute for that.
+function expectedMergeBaseSha(payload) {
+  if (payload.expectedBaseSha === undefined) return null;
+  const field = 'payload.expectedBaseSha';
+  const value = requireString(payload.expectedBaseSha, field).trim().toLowerCase();
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value)) {
+    fail('INVALID_PAYLOAD', `${field} must be a full commit SHA`, { field });
+  }
+  if (!isUsableBranchName(payload.expectedBaseRef)) {
+    fail('INVALID_PAYLOAD', 'payload.expectedBaseRef must name a branch', {
+      field: 'payload.expectedBaseRef',
+    });
+  }
+  return value;
+}
+
 async function mergeHeadGuard(input, repository, runner) {
   const payload = input.payload ?? input;
   const expected = expectedHeadSha(payload);
+  const expectedBaseSha = expectedMergeBaseSha(payload);
   const status = (await readPullRequestStatus(input, repository, runner)).result;
   const actual = typeof status.headSha === 'string' ? status.headSha.toLowerCase() : undefined;
   if (actual !== expected) {
@@ -7339,6 +7402,54 @@ async function mergeHeadGuard(input, repository, runner) {
       actualBaseRef: status.baseRef,
       merged: false,
     });
+  }
+  if (expectedBaseSha !== null) {
+    const readInput = { ...input, deliveryIdentity: true };
+    const plan = buildCommandPlan('pr-read', readInput, repository);
+    const response = await runChecked(runner, plan, 'pr-read');
+    const parsed = parseCommandOutput(response, plan, 'pr-read');
+    const read = normalizeRemoteData('pr-read', parsed.raw, repository, readInput, parsed);
+    const identity = read.deliveryIdentity;
+    if (
+      read.number !== status.number ||
+      read.base !== payload.expectedBaseRef ||
+      identity?.baseRepository?.toLowerCase() !==
+        `${repository.owner}/${repository.repository}`.toLowerCase() ||
+      typeof identity.headSha !== 'string' ||
+      identity.headSha.toLowerCase() !== expected ||
+      identity.baseSha !== expectedBaseSha
+    ) {
+      fail(
+        'STALE_WRITE',
+        'pull-request head or base identity no longer matches the verified merge',
+        {
+          number: status.number,
+          expectedBaseSha,
+          actualBaseSha: identity?.baseSha,
+          merged: false,
+        },
+      );
+    }
+    // The PR object can retain an earlier base snapshot. Read the actual target branch last.
+    const branch = payload.expectedBaseRef;
+    const target = await runRepositoryRead(
+      runner,
+      repositoryReadPlan('branch-head', repository, { branch }),
+      'pr-merge base verification',
+      [],
+    );
+    const actualBaseSha =
+      repository.provider === 'github'
+        ? target.body?.ref === `refs/heads/${branch}` && target.body.object?.sha
+        : target.body?.name === branch && target.body.commit?.id;
+    if (typeof actualBaseSha !== 'string' || actualBaseSha.toLowerCase() !== expectedBaseSha) {
+      fail('STALE_WRITE', 'target branch moved after the caller verified it', {
+        number: status.number,
+        expectedBaseSha,
+        actualBaseSha: typeof actualBaseSha === 'string' ? actualBaseSha : undefined,
+        merged: false,
+      });
+    }
   }
   return status;
 }
@@ -11553,6 +11664,7 @@ async function executePrApprovalEvidence(input, repository, runner, probe, stric
         permission === undefined || permission === null ? null : isWritePermission(permission),
     };
   };
+  const migrationMarker = inspectMigrationPrMarker(record.body);
   return {
     result: {
       provider: repository.provider,
@@ -11569,6 +11681,17 @@ async function executePrApprovalEvidence(input, repository, runner, probe, stric
         author: authorLogin,
         planPrMarker: record.planPrMarker ?? null,
         planPrMarkerError: record.planPrMarkerError ?? null,
+        ...(migrationMarker.status === 'valid'
+          ? {
+              migrationPrMarker: {
+                recordPath: migrationMarker.recordPath,
+                candidateDigest: migrationMarker.candidateDigest,
+              },
+            }
+          : {}),
+        ...(migrationMarker.status === 'invalid'
+          ? { migrationPrMarkerError: migrationMarker.error }
+          : {}),
       },
       trusted: trust.trusted,
       reason: trust.reason,

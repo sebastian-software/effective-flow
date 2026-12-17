@@ -4,7 +4,7 @@
   "iterateEchoReturn": "outcomes-on-request",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831",
+  "headSha": "3f25b89e69a5d799755a35c3d0ee93a138d75281",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -31,14 +31,14 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831",
+        "headSha": "3f25b89e69a5d799755a35c3d0ee93a138d75281",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "df61f584c369e9b7f5b0560bab6a6e8faf6b0831\n",
+        "3f25b89e69a5d799755a35c3d0ee93a138d75281\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
@@ -164,7 +164,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831"
+          "sha": "3f25b89e69a5d799755a35c3d0ee93a138d75281"
         },
         "base": {
           "ref": "develop"
@@ -256,12 +256,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831",
+              "headRefOid": "3f25b89e69a5d799755a35c3d0ee93a138d75281",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831",
+                      "oid": "3f25b89e69a5d799755a35c3d0ee93a138d75281",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -331,7 +331,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": false,
-            "headSha": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831",
+            "headSha": "3f25b89e69a5d799755a35c3d0ee93a138d75281",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -501,7 +501,7 @@
               "login": "recensor[bot]",
               "type": "Bot"
             },
-            "commit_id": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831",
+            "commit_id": "3f25b89e69a5d799755a35c3d0ee93a138d75281",
             "state": "CHANGES_REQUESTED",
             "body": "The fallback branch still accepts an unverified reviewer outcome.",
             "submitted_at": "2026-09-01T10:20:00Z"
@@ -522,7 +522,7 @@
                 "isBot": true,
                 "authorType": "bot"
               },
-              "commitSha": "df61f584c369e9b7f5b0560bab6a6e8faf6b0831",
+              "commitSha": "3f25b89e69a5d799755a35c3d0ee93a138d75281",
               "state": "CHANGES_REQUESTED",
               "body": "The fallback branch still accepts an unverified reviewer outcome.",
               "submittedAt": "2026-09-01T10:20:00.000Z"

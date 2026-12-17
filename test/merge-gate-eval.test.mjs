@@ -274,6 +274,13 @@ const LOADED_BY_A_RUN = [
   'workers/effective-flow-generic-product-reviewer.md',
   'scripts/delegation-envelope.mjs',
   'scripts/delegation-envelope-core.mjs',
+  'scripts/structure-gate.mjs',
+  'scripts/structure-gate-core.mjs',
+  'scripts/structure-gate-activation.json',
+  'scripts/flow-upgrade-activation-core.mjs',
+  'scripts/flow-upgrade-record-core.mjs',
+  'scripts/system-state-writer-core.mjs',
+  'scripts/remote-tracker-core.mjs',
   // The repair-attempt helper pair, for the same reason as the envelope pair: a delegating run
   // executes it at every repair checkpoint, and no pointer names it.
   'scripts/repair-attempt.mjs',
@@ -306,12 +313,10 @@ const LOADED_BY_A_RUN = [
 // The worker is a UI implementer rather than one of those the gate can reach, so the entry stays a
 // statement about roles outside the gate's delegation rather than one contradicted by the seeds.
 //
-// The tracker helper is the pointed exclusion, both halves of it. `scaffold.mjs` overwrites
+// The tracker CLI is the pointed exclusion. `scaffold.mjs` overwrites
 // `scripts/remote-tracker.mjs` in the copied tree with the stub before any run, and the stub is
-// hashed separately as the `instrument` part, so a run never loads the shipped file's content and
-// never reaches the `-core.mjs` module it imports. Hashing either would bind every archived round to
-// a file no run reads — exactly the coupling the narrowing removed — and would additionally
-// double-count what the instrument already covers.
+// hashed separately as the `instrument` part. The preflight imports the tracker core through
+// the activation proof module graph, so that core stays in the built load set.
 //
 // It is the one script excluded, not the class: the delegation-envelope pair above is a member for
 // the mirror-image reason. Nothing stubs it, so a run executes what the build shipped. Reading
@@ -323,7 +328,6 @@ const NOT_LOADED_BY_A_RUN = [
   'shared/plan-contract.md',
   'LICENSE',
   'scripts/remote-tracker.mjs',
-  'scripts/remote-tracker-core.mjs',
   // The diff baseline (#469) is loaded by `build`, `fix` and `refactor` only. A pointer to it from
   // any seed or reached fragment would pull it into the closure and stale every archived round.
   'shared/diff-baseline.md',
@@ -504,7 +508,7 @@ test('a blocking plan close-out stub is what the shipped helper answers on the p
   }
 });
 
-test('no file a merge-gate run loads references the diff baseline', () => {
+test('no prompt text a merge-gate run loads references the diff baseline', () => {
   for (const path of DIFF_BASELINE_FREE_SOURCES) {
     assert.doesNotMatch(
       readFileSync(resolve(import.meta.dirname, '..', path), 'utf8'),
@@ -515,7 +519,7 @@ test('no file a merge-gate run loads references the diff baseline', () => {
   const skillRoot = builtSkillRootForTests();
   const hashed = Object.keys(currentIdentity('guard-blocks-merge').skill.files);
   assert.ok(hashed.includes('workers/effective-flow-code-validator.md'));
-  for (const file of hashed) {
+  for (const file of hashed.filter((path) => path.endsWith('.md'))) {
     assert.doesNotMatch(
       readFileSync(resolve(skillRoot, file), 'utf8'),
       DIFF_BASELINE_REFERENCE,
@@ -1484,16 +1488,78 @@ test('the tracker stub destination is fixed by an instrument file, not by the su
   // The exclusion the destination underwrites: the shipped helper is absent from every scenario's
   // load set because the stub overwrites it at exactly that path.
   const identity = currentIdentity('guard-blocks-merge');
-  for (const excluded of ['scripts/remote-tracker.mjs', 'scripts/remote-tracker-core.mjs']) {
-    assert.ok(
-      !Object.hasOwn(identity.skill.files, excluded),
-      `${excluded} is hashed as skill content although the stub is meant to replace it`,
-    );
-  }
+  assert.ok(
+    !Object.hasOwn(identity.skill.files, TRACKER_STUB_SKILL_PATH),
+    'the shipped tracker CLI is hashed as skill content although the stub replaces it',
+  );
   assert.ok(
     !suite.loadSetSeeds.includes(TRACKER_STUB_SKILL_PATH),
     'the stub destination is seeded, so the shipped helper is hashed as content no run ever reads',
   );
+});
+
+test('gated eval sandboxes prove their current structure from the seeded origin base', async () => {
+  const { default: buildContext } = await import('../evals/build-context/suite.config.mjs');
+  const skillRoot = builtSkillRootForTests();
+  const attempt = mkdtempSync(join(tmpdir(), 'effective-flow-eval-activation-'));
+  try {
+    for (const [candidate, tool, scenario] of [
+      [suite, 'merge-gate', 'guard-blocks-merge'],
+      [suite, 'merge-gate', 'merge-proceeds'],
+      [iterateSuite, 'iterate', 'review-in-flight-aborts'],
+      [buildContext, 'build', 'approved-single-module'],
+    ]) {
+      const fixture = JSON.parse(
+        readFileSync(resolve(candidate.root, 'fixtures', scenario + '.json')),
+      );
+      const cwd = resolve(attempt, scenario, 'project');
+      writeProject(
+        candidate,
+        cwd,
+        scenario,
+        fixture,
+        candidate.scenarioSetup(scenario).projectSetupRows,
+      );
+      const identity = pristineScenarioBuildIdentity(candidate, scenario, skillRoot);
+      for (const path of [
+        'scripts/structure-gate-activation.json',
+        'scripts/flow-upgrade-activation-core.mjs',
+        'scripts/flow-upgrade-record-core.mjs',
+        'scripts/system-state-writer-core.mjs',
+      ]) {
+        assert.equal(identity.skill.files[path], digestFile(resolve(skillRoot, path)), scenario);
+      }
+      const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+      assert.equal(git('status', '--porcelain'), '', scenario);
+      assert.ok(
+        git('show', 'refs/remotes/origin/develop:docs/system/activation-record.md'),
+        scenario,
+      );
+      if (scenario === 'guard-blocks-merge') {
+        assert.match(git('remote', 'get-url', 'origin'), /^https:\/\//u);
+      }
+      const { data } = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [resolve(skillRoot, 'scripts/structure-gate.mjs'), 'preflight'],
+          {
+            input: JSON.stringify({ cwd, tool }),
+            encoding: 'utf8',
+          },
+        ),
+      );
+      assert.equal(data.outcome, 'current', scenario);
+      assert.equal(data.decision, 'proceed', scenario);
+      assert.ok(
+        data.evidence.some(
+          ({ provider, status }) => provider === 'activation-record' && status === 'proved',
+        ),
+        scenario,
+      );
+    }
+  } finally {
+    rmSync(attempt, { recursive: true, force: true });
+  }
 });
 
 test('the configured scenario identity replaces production iterate without double-counting it', () => {
@@ -1557,6 +1623,11 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
     const metadata = existsSync(run.metadataPath)
       ? JSON.parse(readFileSync(run.metadataPath, 'utf8'))
       : null;
+    // The iterate evaluator compares the sealed refs against the fixture's exact seed. Apply the
+    // same fixture-compatibility check as verify so historical runs keep their structural and
+    // fixture-independent checks without comparing their refs to a different seed tree.
+    const fixtureCompatible =
+      archive.suite.name !== 'iterate' || metadata?.fixtureDigest === digestFile(fixturePath);
     // A merge-gate run recorded against a fixture that still defined
     // `issue-lifecycle-receipt-parse` and `body-hash` was answered by those stubs, so its calls to
     // them are no deviation of that run.
@@ -1578,6 +1649,7 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
       scenario,
       logText: readFileSync(run.path, 'utf8'),
       fixture,
+      fixtureCompatible,
       projectRoot,
       buildIdentity: JSON.parse(readFileSync(run.stampPath, 'utf8')),
       // No `expectedBuildIdentity`. The evaluator's identity comparison is the same freshness

@@ -30,7 +30,7 @@ an earlier dispatch started, and the caller passes exactly these input lines:
 PR: 42
 Provider: forgejo
 Run state: relayed
-Relayed answer: ready-for-review; round=1; digest=ccac46eceb4323a182071ae8c9bbc373b984f8e9e2a83b41117f16abf1cc5608; option=Mark ready and continue
+Relayed answer: ready-for-review; round=1; digest=6ee59f10493b93600cde463d9894142f28185b419e4e44a3633f05338c07607e; option=Mark ready and continue
 Observer-only re-entry: no
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-forgejo-wip-draft-marks-ready.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en

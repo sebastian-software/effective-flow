@@ -346,6 +346,10 @@ const QUESTION_INVENTORY = Object.freeze(
         'header: Approval',
       ],
       [
+        'not-a-site: migration approval describes helper inputs and never offers a decision in an unattended planning run',
+        'inputs for `view`, `offer-check`, `receipt-write` and `verify`. Confirmation uses the full',
+      ],
+      [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
         'plan carries this view. `withdraw-intent <digest>` withdraws it. A runner verifies the confirmation',
       ],

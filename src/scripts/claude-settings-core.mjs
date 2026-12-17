@@ -4,7 +4,7 @@
 // neither of those imports the other. This module reads only and imports no script but the
 // dependency-free `runtime-file-primitives.mjs`.
 //
-// One rule shape per allowlisted operation of nine JSON helpers (see RULE_ENTRIES):
+// One rule shape per allowlisted operation of the JSON helpers (see RULE_ENTRIES):
 //
 //   Bash(node <skillRoot>/scripts/effective-flow-state.mjs <group> <operation> *)
 //   Bash(node <skillRoot>/scripts/config-resolve.mjs <operation> *)
@@ -12,6 +12,7 @@
 //   Bash(node <skillRoot>/scripts/conflict-validation.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/tool-name-suggest.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/structure-gate.mjs <operation> *)
+//   Bash(node <skillRoot>/scripts/flow-upgrade.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/overview.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/issue-plan.mjs <operation> *)
 //   Bash(node <skillRoot>/scripts/issue-state-sync.mjs <operation> *)
@@ -33,12 +34,13 @@ export const REMOTE_TRACKER_RELATIVE_PATH = 'scripts/remote-tracker.mjs';
 export const CONFLICT_VALIDATION_RELATIVE_PATH = 'scripts/conflict-validation.mjs';
 export const TOOL_NAME_SUGGEST_RELATIVE_PATH = 'scripts/tool-name-suggest.mjs';
 export const STRUCTURE_GATE_RELATIVE_PATH = 'scripts/structure-gate.mjs';
+export const FLOW_UPGRADE_RELATIVE_PATH = 'scripts/flow-upgrade.mjs';
 export const OVERVIEW_RELATIVE_PATH = 'scripts/overview.mjs';
 export const ISSUE_PLAN_RELATIVE_PATH = 'scripts/issue-plan.mjs';
 export const ISSUE_STATE_SYNC_RELATIVE_PATH = 'scripts/issue-state-sync.mjs';
 export const SETTINGS_RELATIVE_PATH = '.claude/settings.local.json';
 
-// The nine helpers an allow rule may name, by script name.
+// The helpers an allow rule may name, by script name.
 export const RULE_SCRIPTS = Object.freeze({
   'effective-flow-state': HELPER_RELATIVE_PATH,
   'config-resolve': CONFIG_RESOLVE_RELATIVE_PATH,
@@ -46,6 +48,7 @@ export const RULE_SCRIPTS = Object.freeze({
   'conflict-validation': CONFLICT_VALIDATION_RELATIVE_PATH,
   'tool-name-suggest': TOOL_NAME_SUGGEST_RELATIVE_PATH,
   'structure-gate': STRUCTURE_GATE_RELATIVE_PATH,
+  'flow-upgrade': FLOW_UPGRADE_RELATIVE_PATH,
   overview: OVERVIEW_RELATIVE_PATH,
   'issue-plan': ISSUE_PLAN_RELATIVE_PATH,
   'issue-state-sync': ISSUE_STATE_SYNC_RELATIVE_PATH,
@@ -202,6 +205,14 @@ export const TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS = Object.freeze(['suggest'
 // the configuration, the generated activation file beside it and stdin, and never writes.
 export const STRUCTURE_GATE_ALLOWLISTED_OPERATIONS = Object.freeze(['preflight']);
 
+export const FLOW_UPGRADE_ALLOWLISTED_OPERATIONS = Object.freeze([
+  'inventory',
+  'candidate-digest',
+  'inspect',
+  'record-verify',
+  'activation-verify',
+]);
+
 // Every `overview.mjs` operation reads only: `collect` reads the checkout, plan and concept files
 // and runtime-state records, with Git under `--no-optional-locks`, and never writes; `next-step`
 // is a pure computation, and `render-html` a pure computation that re-reads plan and concept
@@ -337,6 +348,7 @@ export const ALLOWLISTED_BY_SCRIPT = Object.freeze({
   'conflict-validation': CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS,
   'tool-name-suggest': TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
   'structure-gate': STRUCTURE_GATE_ALLOWLISTED_OPERATIONS,
+  'flow-upgrade': FLOW_UPGRADE_ALLOWLISTED_OPERATIONS,
   overview: OVERVIEW_ALLOWLISTED_OPERATIONS,
   'issue-plan': ISSUE_PLAN_ALLOWLISTED_OPERATIONS,
   'issue-state-sync': ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS,
@@ -366,6 +378,10 @@ const NEVER_ADMITTED_CALLS = Object.freeze({
   'conflict-validation': [],
   'tool-name-suggest': [],
   'structure-gate': [],
+  'flow-upgrade': ['stage', 'write', 'restamp', 'ledger-record'].flatMap((operation) => [
+    `${operation} <<< '{}'`,
+    `${operation} <<'EOF'`,
+  ]),
   overview: [],
   'issue-plan': [],
   'issue-state-sync': ["apply <<< '{}'", "apply <<'EOF'", "advance <<< '{}'", "advance <<'EOF'"],
@@ -398,6 +414,9 @@ const RULE_PATTERNS = Object.freeze({
   ),
   'structure-gate': new RegExp(
     `^Bash\\(node ${ROOT_GROUP}/scripts/structure-gate\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
+  ),
+  'flow-upgrade': new RegExp(
+    `^Bash\\(node ${ROOT_GROUP}/scripts/flow-upgrade\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
   ),
   overview: new RegExp(
     `^Bash\\(node ${ROOT_GROUP}/scripts/overview\\.mjs (${OPERATION_TOKEN}) \\*\\)$`,
@@ -457,14 +476,14 @@ export function parseHelperRule(rule) {
 // null. The widened rules are warned about and never removed: the user may have chosen them.
 //   any-command        `Bash` or `Bash(*)`
 //   any-node-command   `Bash(node *)`, `Bash(node:*)` or another bare `node` prefix
-//   helper-wildcard    a rule naming one of the nine helper files that is not of its exact shape,
+//   helper-wildcard    a rule naming one of the helper files that is not of its exact shape,
 //                      or any pattern that matches a never-admitted call (NEVER_ADMITTED_CALLS) of
 //                      a helper beside one of `helperPaths`, such as
 //                      `Bash(node <skillRoot>/scripts/*)` or `Bash(node ~/.claude/skills/*)`
 //   not-allowlisted    an exact helper-shape rule for an operation that is never allowlisted
 //
 // `options.helperPaths` lists the runtime-state helper file paths a command line may name (the
-// install form and its realpath); the other two helpers are probed beside each of them.
+// install form and its realpath); the other helpers are probed beside each of them.
 // `options.home` expands a leading `~/` in the rule as the shell would.
 export function widenedRuleReason(rule, { helperPaths = [], home } = {}) {
   if (typeof rule !== 'string') return null;

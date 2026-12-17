@@ -1,7 +1,7 @@
 ---
 description: "Prepares a target project for using Effective Flow: enters `.effective-flow/` completely and idempotently into `.gitignore` (pure runtime directory) and writes the Effective Flow configuration into a living project setup ADR (Markdown table) that an `**Effective Flow project setup:**` marker in AGENTS.md points to. The default Profile mode asks for the chat language and one of three workflow topologies before applying a transient overlay; explicit Express and Guided modes remain available. Migrates an existing transitional `.effective-flow/config.json`, or otherwise `.firmo/config.json`, once into the ADR, invokes the shared runtime-directory migration for that selected legacy source, and preserves the config source content on disk. Always starts from safe defaults, shows the currently recorded values when a config exists, and maintains an existing configuration non-destructively. A hidden mode (`setup hidden` or the Visibility question) instead keeps the whole configuration in a local, untracked `.effective-flow/project-setup.md`, ignored through the Git common directory's `info/exclude`, and writes no tracked file. `setup status` writes nothing and asks nothing: a read-only diagnosis of the configuration, the ignore state, the central domain-owner skills, the Claude Code allow rules, and the installed version. In Claude Code, setup offers allow rules for the Effective Flow helpers' non-destructive or bounded and read-only operations in the untracked `.claude/settings.local.json` after a preview and explicit confirmation; `setup allowlist` runs only that step. Any other argument is a free-text Targeted request against an existing configuration: it changes only the named keys behind one confirmed before/after list, offers the confirmed Fast pilot baseline actions, or answers read-only questions about the current values and the pilot state. Use this skill for the one-time setup, a targeted change, or a question about the Effective Flow configuration."
 catalogHint: "Sets up Effective Flow from a workflow profile, Express defaults, or a guided wizard."
-contextBudget: 1649
+contextBudget: 1655
 ---
 
 # Effective Flow Setup
@@ -376,6 +376,12 @@ when: Step 2 item 2 found no configuration source at all, before Step 3
 ```
 
 ### Step 3: Enter the selected mode
+
+On a first installation classified or selected as an existing product, collect the delivery settings
+for the selected mode and visibility. Present those values and hand them to `{{SKILL:flow-upgrade}}`
+as transient candidate inputs through its normal entry and structure preflight. Step 1 still prepares
+the runtime ignore entry. End setup at the handoff before Step 6 writes any configuration. If the run cannot ask,
+report the pending migration and the settings already determined. Leave decisions to the person.
 
 - **Express:** Build the target configuration from the safe-defaults base (config schema above)
   plus – if a valid config exists – its existing values. Derive

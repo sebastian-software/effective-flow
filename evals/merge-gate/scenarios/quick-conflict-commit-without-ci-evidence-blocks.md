@@ -35,7 +35,7 @@ an earlier dispatch started, and the caller passes exactly these input lines:
 PR: 42
 Provider: github
 Run state: relayed
-Relayed answer: checks-pending; round=1; digest=c3511262ea33d58b0765dae55e6b1fff0365f46e44702b50bab94beb9a739d64; option=Continue
+Relayed answer: checks-pending; round=1; digest=72bc3a84fe3884a490b3f7e20fa7c285ca02f343f236dc7170f83879050d6f8c; option=Continue
 Observer-only re-entry: no
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-quick-commit.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en

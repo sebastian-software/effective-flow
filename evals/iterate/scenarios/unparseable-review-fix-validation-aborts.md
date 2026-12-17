@@ -50,7 +50,7 @@ Review guard: established
 Next steps: suppressed
 Run state: non-interactive
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
-Authorized scope: {"version":1,"scope":{"mergeBase":"74e561e66199d2bb0cabd7d28c4b29354b160ea2","head":"11bfd8d43bd2ae45770c613a61e7badd337ea8d8","paths":["docs/iterate-eval-change.md"]},"freeText":"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX","correction":"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF"}
+Authorized scope: {"version":1,"scope":{"mergeBase":"3ec484bc1d625ed79bc9af0484a1a5aaf21ca698","head":"40a9f62415357a917793905f7b0d207acd49450f","paths":["docs/iterate-eval-change.md"]},"freeText":"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX","correction":"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF"}
 Review-fix validation: quick-candidate 6e1338ee
 Boundary token: D215BMKWLC57PE0UDB27HEDZGBHQTOVE8UFQYNUN
 Thread item: N9ALP3UVQFQLYR45MBVWS3ZB8IFB1NIE9CA0TQK6 | thread=PRRT_kwDOiterateEvalOpen

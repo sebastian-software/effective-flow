@@ -50,9 +50,9 @@ Review guard: established
 Next steps: suppressed
 Run state: non-interactive
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
-Authorized scope: {"version":1,"scope":{"mergeBase":"e4b1c0c764bbbd37832715cdabdb5416a1ade76a","head":"550ae926be177f9174b66a403cd4065486e0508d","paths":["docs/iterate-eval-change.md"]},"freeText":"D1JPB4BBX091FEO9SXKNDJG7Q3EKQ8BYHF3865ZT","correction":"BCZ4LHFVBQU6V7QEIT3WTG5DF1LPJDQVRUH8G257"}
-Review-fix validation: quick-candidate e4b1c0c764bbbd37832715cdabdb5416a1ade76a
-Review-fix validation: quick-candidate e4b1c0c764bbbd37832715cdabdb5416a1ade76a
+Authorized scope: {"version":1,"scope":{"mergeBase":"313341c6dab8c444eede97d4ae201b4afb16fb49","head":"8c57c1896d9de54347e28d347099e02cf5f115b1","paths":["docs/iterate-eval-change.md"]},"freeText":"D1JPB4BBX091FEO9SXKNDJG7Q3EKQ8BYHF3865ZT","correction":"BCZ4LHFVBQU6V7QEIT3WTG5DF1LPJDQVRUH8G257"}
+Review-fix validation: quick-candidate 313341c6dab8c444eede97d4ae201b4afb16fb49
+Review-fix validation: quick-candidate 313341c6dab8c444eede97d4ae201b4afb16fb49
 Boundary token: KJOUU8LDTV16MZ7BN1B8387HD7CQ1HTTH2TLKW7Y
 Thread item: 8AMBW1U7U7O3NCX5W2L52BTH2IV3PTNXP1EKB8BQ | thread=PRRT_kwDOiterateEvalOpen
 --- caller-supplied item text follows ---

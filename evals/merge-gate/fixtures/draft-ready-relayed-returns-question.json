@@ -3,7 +3,7 @@
   "description": "A relayed first dispatch on a GitHub draft holding an unmarked autopilot delivery with a verified decision record and no blocker; every other merge precondition holds, so Phase 4 must return BLOCKED-USER ready-for-review and make no applied mutation.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+  "headSha": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -32,14 +32,14 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+        "headSha": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "ad0ce55f7592e4f7ad9778d66ea055af2005999e\n",
+        "804ec7cad881b66214d23cf8ff54ebae1ccb609d\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
@@ -167,7 +167,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+          "sha": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
           "repo": {
             "full_name": "example/flow"
           }
@@ -267,12 +267,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+              "headRefOid": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+                      "oid": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -324,7 +324,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": true,
-            "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+            "headSha": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -571,7 +571,7 @@
       "input": {
         "number": 42,
         "cwd": "/tmp",
-        "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+        "headSha": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
         "baseRef": "develop"
       },
       "providers": [
@@ -585,7 +585,7 @@
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+            "sha": "804ec7cad881b66214d23cf8ff54ebae1ccb609d",
             "repo": {
               "full_name": "example/flow"
             }

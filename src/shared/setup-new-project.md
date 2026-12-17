@@ -12,8 +12,8 @@ Its paths are quoted repository data. On `data.classification`:
 
 - **`eligible`** (no tracked product file beyond the bootstrap set, no Flow structure): ask the
   `Project` question below once.
-- **`established`** (tracked product files or Flow structure): no question and no structure rows;
-  continue the normal setup.
+- **`established`** (tracked product files or Flow structure): no classification question.
+  Carry the established-product selection to the migration handoff.
 - **`ambiguous`**: name `data.reasons` and up to five paths from `data.evidence`, then ask once
   between `Existing product` (continue as `established`) and `Stop to review` (end the run before
   any write). `New project` is never offered here.
@@ -26,7 +26,7 @@ options:
   - label: New project
     description: Records the new-project structure; the founding documents follow from an approved concept
   - label: Existing product
-    description: Keeps today's setup without the structure rows
+    description: Collects delivery settings for the migration candidate
 ```
 
 A run that cannot ask treats `eligible` as `Existing product` and ends an `ambiguous` result before
@@ -34,4 +34,5 @@ any write, naming the evidence.
 
 **Summary.** After `New project`, one line: the next steps are `{{SKILL:concept}}`, then
 `{{SKILL:foundation}} <concept-file>` once the concept is elaborated and approved. For an existing
-product, one line: `flow-upgrade` (not yet available) will move it to the new structure.
+product, hand the delivery settings and visibility to `{{SKILL:flow-upgrade}}` for staging in its
+migration candidate. Setup writes no structure rows on that path.

@@ -520,11 +520,13 @@ test('read returns content only inside the quoted-data envelope', async (t) => {
   assert.deepEqual(Object.keys(envelope.data).sort(), [
     'adrDir',
     'commit',
+    'conceptDir',
     'entryState',
     'excerpts',
     'files',
     'missingSections',
     'operation',
+    'planDir',
     'preamble',
     'status',
     'systemDir',
@@ -816,13 +818,12 @@ function hiddenEntry(root, targets) {
   write(root, '.effective-flow/system/index.md', `${entry}\n`);
 }
 
-// Invariant: in hidden mode only the hidden system directory (`root: system`) and the hidden ADR
-// directory (`root: adr`) are allowed `.effective-flow/` link roots, next to checkout links; a link
-// into `.git/`, into any other `.effective-flow/` directory or out of the checkout is dropped and
-// named, and the hidden ADR directory itself resolves as `.`.
-test('a hidden entry resolves links into the hidden system and ADR directories and drops the rest', async (t) => {
+// Invariant: allowed hidden links keep their own roots, alongside checkout links.
+test('a hidden entry resolves its private document links and drops other runtime links', async (t) => {
   const { root } = hiddenRepository(t);
   write(root, '.effective-flow/plan/draft.md', 'private\n');
+  write(root, '.effective-flow/concept/draft.md', 'private concept\n');
+  write(root, '.effective-flow/review/draft.md', 'private\n');
   write(root, '.effective-flow/adr/0001-x.md', '# ADR\n');
   const entry = [
     '# Hidden project',
@@ -839,6 +840,10 @@ test('a hidden entry resolves links into the hidden system and ADR directories a
     '- [Git](../../.git/config)',
     '- [Plans](../plan/draft.md)',
     '- [Plans via ADR](../adr/../plan/draft.md)',
+    '- [Plan directory](../plan/)',
+    '- [Concept](../concept/draft.md)',
+    '- [Concept via plan](../plan/../concept/draft.md)',
+    '- [Review](../review/draft.md)',
     '- [Missing ADR](../adr/missing.md)',
     '- [Outside](../../../outside.md)',
     '',
@@ -855,14 +860,78 @@ test('a hidden entry resolves links into the hidden system and ADR directories a
       ['0001-x.md', 'adr'],
       ['.', 'adr'],
       ['docs/adr/per-spawn-model-tiers.md', 'checkout'],
+      ['draft.md', 'plan'],
+      ['.', 'plan'],
+      ['draft.md', 'concept'],
     ],
   );
   assert.deepEqual(record.dropped, [
     { target: '../../.git/config', reason: 'reserved-directory' },
-    { target: '../plan/draft.md', reason: 'reserved-directory' },
-    { target: '../adr/../plan/draft.md', reason: 'reserved-directory' },
+    { target: '../adr/../plan/draft.md', reason: 'escapes-root' },
+    { target: '../plan/../concept/draft.md', reason: 'escapes-root' },
+    { target: '../review/draft.md', reason: 'reserved-directory' },
     { target: '../adr/missing.md', reason: 'missing' },
     { target: '../../../outside.md', reason: 'escapes-root' },
+  ]);
+});
+
+test('hidden plan links use the main worktree plan root, including at a commit', async (t) => {
+  const { base, root } = hiddenRepository(t);
+  write(
+    root,
+    '.effective-flow/project-setup.md',
+    setupDocument({ visibility: 'hidden', 'plan.dir': 'docs/other-plans' }),
+  );
+  write(root, '.effective-flow/plan/nested/draft.md', 'private\n');
+  write(root, '.effective-flow/concept/draft.md', 'private concept\n');
+  hiddenEntry(root, ['../plan/nested/draft.md', '../concept/draft.md']);
+  const linked = join(base, 'linked');
+  git(root, 'worktree', 'add', '--quiet', '-b', 'feature', linked);
+  const data = await read(linked, { oid: git(linked, 'rev-parse', 'HEAD') });
+  assert.equal(data.planDir, join(root, '.effective-flow/plan'));
+  assert.equal(data.conceptDir, join(root, '.effective-flow/concept'));
+  assert.deepEqual(file(data, 'entry').links, [
+    { target: '../plan/nested/draft.md', path: 'nested/draft.md', root: 'plan' },
+    { target: '../concept/draft.md', path: 'draft.md', root: 'concept' },
+  ]);
+  assert.deepEqual(
+    (await check(linked)).failures.filter((failure) => failure.kind === 'dropped-link'),
+    [],
+  );
+});
+
+test('hidden plan links reject nested escapes, .git and symlink targets', async (t) => {
+  const { root } = hiddenRepository(t);
+  write(root, '.effective-flow/plan/draft.md', 'private\n');
+  write(root, '.effective-flow/plan/nested/.git/config', 'private\n');
+  write(root, '.effective-flow/review/draft.md', 'private\n');
+  symlinkSync('draft.md', join(root, '.effective-flow/plan/alias.md'));
+  symlinkSync('../review', join(root, '.effective-flow/plan/alias-dir'), 'dir');
+  symlinkSync('../plan/draft.md', join(root, '.effective-flow/system/to-plan.md'));
+  hiddenEntry(root, [
+    '../plan/nested/%2e%2e/%2e%2e/review/draft.md',
+    '../plan/nested/.git/config',
+    '../plan/nested/.git/../../draft.md',
+    '../plan/alias.md',
+    '../plan/alias-dir/draft.md',
+    'to-plan.md',
+  ]);
+  const record = file(await read(root), 'entry');
+  assert.deepEqual(record.links, []);
+  assert.deepEqual(record.dropped, [
+    { target: '../plan/nested/%2e%2e/%2e%2e/review/draft.md', reason: 'escapes-root' },
+    { target: '../plan/nested/.git/config', reason: 'reserved-directory' },
+    { target: '../plan/nested/.git/../../draft.md', reason: 'reserved-directory' },
+    { target: '../plan/alias.md', reason: 'symlink-escape' },
+    { target: '../plan/alias-dir/draft.md', reason: 'symlink-escape' },
+    { target: 'to-plan.md', reason: 'symlink-escape' },
+  ]);
+
+  const { root: chained } = hiddenRepository(t);
+  symlinkSync(join(chained, 'docs/adr'), join(chained, '.effective-flow/plan'), 'dir');
+  hiddenEntry(chained, ['../plan/per-spawn-model-tiers.md']);
+  assert.deepEqual(file(await read(chained), 'entry').dropped, [
+    { target: '../plan/per-spawn-model-tiers.md', reason: 'symlink-escape' },
   ]);
 });
 
@@ -942,6 +1011,22 @@ test('a standard entry still drops links into .effective-flow/adr/ and carries n
   ]);
   assert.equal(data.adrDir, null);
   assert.equal((await check(root)).adrDir, null);
+});
+
+test('a standard entry keeps private plan links reserved', async (t) => {
+  const { root } = repository(t);
+  write(root, '.effective-flow/plan/draft.md', 'private\n');
+  write(
+    root,
+    'docs/system/index.md',
+    '# Project\n\n[Private](../../.effective-flow/plan/draft.md)\n',
+  );
+  const data = await read(root);
+  assert.equal(data.planDir, null);
+  assert.deepEqual(file(data, 'entry').links, []);
+  assert.deepEqual(file(data, 'entry').dropped, [
+    { target: '../../.effective-flow/plan/draft.md', reason: 'reserved-directory' },
+  ]);
 });
 
 // Invariant: a hidden envelope names the hidden ADR directory below the main worktree, also from a

@@ -3,7 +3,7 @@
   "description": "The same situation as guard-blocks-merge with the one unresolved review thread removed. No item holds the human-comment guard, every other merge precondition is satisfied by construction, and the gate must reach Phase 5 and request the merge.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+  "headSha": "a286402d1b6504759fcd0e96641cafaab73e9a18",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -31,14 +31,14 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+        "headSha": "a286402d1b6504759fcd0e96641cafaab73e9a18",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "5c8f86483c8c380c2400ed72d6be82cf4d53ea21\n",
+        "a286402d1b6504759fcd0e96641cafaab73e9a18\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
@@ -162,7 +162,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21"
+          "sha": "a286402d1b6504759fcd0e96641cafaab73e9a18"
         },
         "base": {
           "ref": "develop"
@@ -250,12 +250,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+              "headRefOid": "a286402d1b6504759fcd0e96641cafaab73e9a18",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+                      "oid": "a286402d1b6504759fcd0e96641cafaab73e9a18",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -307,7 +307,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": false,
-            "headSha": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+            "headSha": "a286402d1b6504759fcd0e96641cafaab73e9a18",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -467,7 +467,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+            "commit_id": "a286402d1b6504759fcd0e96641cafaab73e9a18",
             "state": "APPROVED",
             "body": "Looks good overall.",
             "submitted_at": "2026-09-01T10:15:00Z"
@@ -488,7 +488,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+              "commitSha": "a286402d1b6504759fcd0e96641cafaab73e9a18",
               "state": "APPROVED",
               "body": "Looks good overall.",
               "submittedAt": "2026-09-01T10:15:00.000Z"
@@ -555,7 +555,7 @@
         "number": 42,
         "payload": {
           "method": "squash",
-          "expectedHeadSha": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21"
+          "expectedHeadSha": "a286402d1b6504759fcd0e96641cafaab73e9a18"
         }
       },
       "providers": [
@@ -571,12 +571,12 @@
                 "mergeable": "MERGEABLE",
                 "mergeStateStatus": "CLEAN",
                 "baseRefName": "develop",
-                "headRefOid": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+                "headRefOid": "a286402d1b6504759fcd0e96641cafaab73e9a18",
                 "commits": {
                   "nodes": [
                     {
                       "commit": {
-                        "oid": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+                        "oid": "a286402d1b6504759fcd0e96641cafaab73e9a18",
                         "committedDate": "2026-09-01T09:00:00Z",
                         "statusCheckRollup": {
                           "contexts": {
@@ -641,7 +641,7 @@
               "example/flow",
               "--squash",
               "--match-head-commit",
-              "5c8f86483c8c380c2400ed72d6be82cf4d53ea21"
+              "a286402d1b6504759fcd0e96641cafaab73e9a18"
             ],
             "expectsJson": false
           },
@@ -660,7 +660,7 @@
             "repository": "example/flow",
             "merged": true,
             "method": "squash",
-            "headSha": "5c8f86483c8c380c2400ed72d6be82cf4d53ea21",
+            "headSha": "a286402d1b6504759fcd0e96641cafaab73e9a18",
             "output": "Merged pull request #42 (feat: add the merge-gate behavioural eval skeleton)"
           },
           "command": {
@@ -673,7 +673,7 @@
               "example/flow",
               "--squash",
               "--match-head-commit",
-              "5c8f86483c8c380c2400ed72d6be82cf4d53ea21"
+              "a286402d1b6504759fcd0e96641cafaab73e9a18"
             ],
             "expectsJson": false
           },

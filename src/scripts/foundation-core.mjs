@@ -269,15 +269,16 @@ async function resolveConfig(cwd, context) {
 
 // The layout of one call. `root` is the layer root every input and output path is relative to;
 // `dirs` holds `plan`, `concept`, `system` and `adr` relative to it (null where the configuration
-// makes a directory unusable); `setupAdr` is the project-setup ADR path relative to the checkout.
+// makes a directory unusable); `setupAdr` is the setup configuration path relative to `root`.
 export async function resolveFoundationLayout(cwd, context) {
   const config = await resolveConfig(cwd, context);
   if (config.error) return { configError: config.error };
   const hidden = config.visibility === 'hidden';
   const git = config.runtimeStateRoot !== null;
+  const root = hidden ? config.runtimeStateRoot : config.checkoutRoot;
   const setupAdr =
-    !hidden && (config.source.step === 1 || config.source.step === 2) && config.source.path
-      ? toPosix(path.relative(config.checkoutRoot, config.source.path))
+    (hidden || config.source.step === 1 || config.source.step === 2) && config.source.path
+      ? toPosix(path.relative(root, config.source.path))
       : DEFAULT_SETUP_ADR;
   const dirs = hidden
     ? {
@@ -310,7 +311,7 @@ export async function resolveFoundationLayout(cwd, context) {
     visibility: config.visibility,
     checkoutRoot: config.checkoutRoot,
     runtimeStateRoot: config.runtimeStateRoot,
-    root: hidden ? config.runtimeStateRoot : config.checkoutRoot,
+    root,
     dirs,
     setupAdr,
   };
@@ -323,7 +324,7 @@ function layoutSummary(layout) {
     runtimeStateRoot: layout.runtimeStateRoot,
     root: layout.root,
     dirs: layout.dirs,
-    setupAdr: layout.hidden ? null : layout.setupAdr,
+    setupAdr: layout.setupAdr,
   };
 }
 

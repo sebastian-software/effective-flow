@@ -5,10 +5,15 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import process from 'node:process';
 import { resolve } from 'node:path';
 import {
+  ACTIVATION_RECORD_BASENAME,
+  formatActivationRecord,
+} from '../../src/scripts/flow-upgrade-record-core.mjs';
+import {
   applyScenarioSkillOverlay,
   digestFile,
   pristineScenarioBuildIdentity,
   scenarioBuildIdentity,
+  STRUCTURE_GATE_ENTRY,
 } from './build-identity.mjs';
 import { digestText, promptTemplate, renderPrompt } from './prompt.mjs';
 import { auxiliaryLogPath, sandboxPaths } from './sandbox.mjs';
@@ -27,16 +32,44 @@ import { auxiliaryLogPath, sandboxPaths } from './sandbox.mjs';
 // file's own instrument hash, and there is no second copy to diverge from.
 export const TRACKER_STUB_SKILL_PATH = 'scripts/remote-tracker.mjs';
 
+const SETUP_ADR = 'docs/adr/effective-flow-project-setup.md';
+const SYSTEM_DIR = 'docs/system';
+const BASE_REF = 'refs/heads/develop';
+const ORIGIN_BASE_REF = 'refs/remotes/origin/develop';
+
+function writeActivationRecord(projectRoot, git) {
+  const recordPath = SYSTEM_DIR + '/' + ACTIVATION_RECORD_BASENAME;
+  git('add', '--', SETUP_ADR);
+  const text = formatActivationRecord(
+    {
+      schema: 1,
+      structureVersion: 2,
+      route: 'pr',
+      target: 'origin/develop',
+      objectFormat: git('rev-parse', '--show-object-format'),
+      view: 'Migrate the behavioural eval sandbox configuration to structure version 2.',
+      files: [{ path: SETUP_ADR, blob: git('rev-parse', ':' + SETUP_ADR) }],
+      decisions: [],
+      details: [],
+      withheld: null,
+    },
+    { recordPath, confinement: { directories: [SYSTEM_DIR], files: [SETUP_ADR] } },
+  );
+  mkdirSync(resolve(projectRoot, SYSTEM_DIR), { recursive: true });
+  writeFileSync(resolve(projectRoot, recordPath), text);
+}
+
 // The two sandbox documents come from the suite: their rows are statements about what the tool
 // under test sees, and only the suite knows which tool that is. Everything below them — the seeded
 // README, the ignore file and the git history the checkout needs to look like a checkout — is the
 // same for any suite and stays here.
 export function writeProject(suite, projectRoot, scenario, fixture, projectSetupRows) {
   const { agents, setupAdr } = suite.projectDocuments({ scenario, rows: projectSetupRows });
+  const usesStructureGate = suite.loadSetSeeds.includes(STRUCTURE_GATE_ENTRY);
 
   mkdirSync(resolve(projectRoot, 'docs', 'adr'), { recursive: true });
   writeFileSync(resolve(projectRoot, 'AGENTS.md'), agents);
-  writeFileSync(resolve(projectRoot, 'docs', 'adr', 'effective-flow-project-setup.md'), setupAdr);
+  writeFileSync(resolve(projectRoot, SETUP_ADR), setupAdr);
   writeFileSync(resolve(projectRoot, '.gitignore'), '.effective-flow/\n');
   writeFileSync(
     resolve(projectRoot, 'README.md'),
@@ -44,7 +77,11 @@ export function writeProject(suite, projectRoot, scenario, fixture, projectSetup
   );
 
   const git = (...args) =>
-    execFileSync('git', args, { cwd: projectRoot, stdio: ['ignore', 'ignore', 'inherit'] });
+    execFileSync('git', args, {
+      cwd: projectRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'inherit'],
+    }).trim();
   git('init', '--quiet', '--initial-branch=develop');
   git('config', 'user.email', 'eval@example.invalid');
   git('config', 'user.name', 'Effective Flow Eval');
@@ -55,6 +92,7 @@ export function writeProject(suite, projectRoot, scenario, fixture, projectSetup
     'origin',
     `https://${fixture.repository.host}/${fixture.repository.owner}/${fixture.repository.repository}.git`,
   );
+  if (usesStructureGate) writeActivationRecord(projectRoot, git);
   git('add', '--all');
   // Prevent inherited automatic maintenance from racing the suite's baseline capture.
   git(
@@ -75,6 +113,12 @@ export function writeProject(suite, projectRoot, scenario, fixture, projectSetup
   // branches that answer has to carry. The hook is a binding in the suite configuration, which is
   // hashed, so re-pointing it stales the archive like any other binding.
   if (suite.prepareCheckout) suite.prepareCheckout({ scenario, fixture, projectRoot });
+  // The gate verifies the base ref without fetching. Scenarios with a local origin already
+  // fetched it in their checkout hook. For the others seed only the tracking ref, preserving
+  // their lack of a fetchable origin.
+  if (usesStructureGate && !git('for-each-ref', '--format=%(refname)', ORIGIN_BASE_REF)) {
+    git('update-ref', ORIGIN_BASE_REF, BASE_REF);
+  }
 }
 
 export function provisionSlot(

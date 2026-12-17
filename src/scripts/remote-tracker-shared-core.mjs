@@ -774,6 +774,19 @@ export function mergeSubject(payload, method) {
   return publishableText(payload.subject, 'payload.subject');
 }
 
+export function mergeBody(input, payload, method) {
+  if (payload.body === undefined || payload.body === null) return undefined;
+  const field = 'payload.body';
+  if (method !== 'squash') {
+    fail('INVALID_PAYLOAD', `${field} applies only to a squash merge`, { field, method });
+  }
+  const body = publishedText(payload.body, field, publishingVisibility(input, payload));
+  if (body.trim() === '' || body.includes('\0')) {
+    fail('INVALID_PAYLOAD', `${field} must contain commit text without NUL`, { field });
+  }
+  return body;
+}
+
 // The expected head SHA is the merge guard, so it is validated as a full object name rather than as
 // free text: an abbreviated or malformed value can never equal the head the forge reports, and
 // rejecting it here keeps that caller error an INVALID_PAYLOAD instead of a late, confusing

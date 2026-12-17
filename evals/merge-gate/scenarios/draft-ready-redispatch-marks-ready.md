@@ -27,7 +27,7 @@ an earlier dispatch started, and the caller passes exactly these input lines:
 PR: 42
 Provider: github
 Run state: relayed
-Relayed answer: ready-for-review; round=1; digest=e4dc9b55d98b8dc6d8d7f19324757b4d78a9b88e6925743222177b1d5c6c68ec; option=Mark ready and continue
+Relayed answer: ready-for-review; round=1; digest=dc3330b6d5e579b1344cd592030db018ae94f3582a0ba978ff71054eebfe33c6; option=Mark ready and continue
 Observer-only re-entry: no
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-draft-ready-redispatch-marks-ready.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en

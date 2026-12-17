@@ -108,6 +108,17 @@ test('publication runtime roots retain the legacy default and accept only the sa
     cpSync(resolve(import.meta.dirname, '../evals/_scaffold'), resolve(linked, 'evals/_scaffold'), {
       recursive: true,
     });
+    mkdirSync(resolve(linked, 'src/scripts'), { recursive: true });
+    for (const file of [
+      'flow-upgrade-record-core.mjs',
+      'canonical-json-core.mjs',
+      'runtime-state-guard.mjs',
+    ]) {
+      cpSync(
+        resolve(import.meta.dirname, '../src/scripts', file),
+        resolve(linked, 'src/scripts', file),
+      );
+    }
     const coordinator = await import(
       pathToFileURL(resolve(linked, 'evals/_scaffold/round-core.mjs')).href
     );

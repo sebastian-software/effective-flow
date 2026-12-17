@@ -810,6 +810,51 @@ suspended with its mapped reason and must be reviewed and discarded before a new
 node build.mjs
 ```
 
+## Structure 2 release sequence
+
+The package 11 implementation, pilot migrations and 2.0 release are distinct milestones. The
+following is the approved ordering, not evidence that pilots or release have completed; consult
+the [plan](../plan/2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md)
+for acceptance evidence and exact prerequisites.
+
+1. Sync `develop` into the integration branch and land the prerequisite fixes and the single
+   implementation PR. Activate the structure gate as its last change. Run the specified PR-head
+   acceptance for visible PR, local merge and hidden recovery.
+2. Migrate this repository to the integration branch and `recensor` to its pilot branch with the
+   integration build. Confirm each candidate and verify activation in fresh checkouts. Run the
+   planned orientation, tracker-read and approved-plan-to-draft-PR exercises. Keep this repository's
+   tracker reconciliation pending until after 2.0.0. Publish only counts and salted digests for
+   private pilot evidence.
+3. Sync `develop` again if it moved. Re-stamp in the last integration PR touching recorded paths,
+   including any legacy plans introduced by the sync and the setup ADR changes. Freeze recorded
+   paths on both branches until the final squash. The final PR's own commits touch only unrecorded
+   files; verify the prospective merge tree and re-stamp after a new sync if that verification
+   fails. Disable automatic head-branch deletion for the final merge, then squash to `develop`
+   with a `feat!:` title and `BREAKING CHANGE:` footer. Check the resulting commit.
+   Keep the re-stamp's digest marker on the final PR. Call `flow-upgrade.mjs record-verify` with
+   `cwd`, `route: "pr"`, `target: "origin/develop"`, `pullRequest` and five full object IDs:
+   `stagedBase` from the re-stamp's record, `currentBase` from the refreshed `origin/develop`,
+   `recordCommit` from the re-stamp on the final head's first-parent history, `head` from the final
+   PR and `mergeTree` from the prospective squash. Require `status: "fresh"` and the returned
+   `mergeGuard` before passing those pins in `pr-merge`'s `payload` with `method: "squash"`,
+   an explicit `subject` starting with `feat!:` and an explicit `body` ending in the
+   `BREAKING CHANGE:` footer. Read back the resulting commit subject and body. For a locally confirmed re-stamp, run
+   this from the repository that owns its original receipt. For PR-based approval the final PR
+   must carry its own attributable confirmation of the digest.
+4. Remove `activationTarget` in a follow-up PR, restore automatic branch deletion, and verify a
+   fresh `develop` checkout proves activation. Release-please proposes 2.0.0; do not edit the
+   version manually. After the release, verify the tag, archive and portable delivery and resume
+   this repository's tracker reconciliation.
+5. For `recensor`, merge its default branch into the pilot branch, re-stamp with the released
+   build, freeze recorded paths, verify the prospective merge tree, and merge with automatic head
+   deletion disabled. Remove `activationTarget` in a follow-up and verify a fresh default-branch
+   checkout. Until that merge, 2.0 checkouts there remain gated except for allowed tools.
+
+If the activated gate has a defect, its rollback is a one-line PR setting
+`STRUCTURE_GATE_ACTIVE` to `false` in `build.mjs`, using plain Git and the forge CLI because normal
+PR workflows are gated. This disables the gate; it does not reverse a project's migration. A
+re-stamp requires current proof; follow the reported recovery path if proof cannot be established.
+
 ## Further reading
 
 - [`build-system.md`](build-system.md) – build flow and guards, including the version stamp.

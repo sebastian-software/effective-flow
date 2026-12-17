@@ -21,6 +21,7 @@
 // no run reads. What it adds is the binding itself — which of those files this suite selected.
 
 import { resolve } from 'node:path';
+import { STRUCTURE_GATE_SEEDS } from '../_scaffold/build-identity.mjs';
 import {
   applyOverlay,
   overlayApplies,
@@ -94,6 +95,7 @@ const SCENARIO_REGISTRY = resolve(SUITE_ROOT, 'scenario-registry.mjs');
 // `ci-integrity`, every Phase 4 runs `quick-marker-scan`, whatever the ceiling, and condition 11
 // runs `ci-integrity` and `ci-evidence-match` wherever the record or that scan names a marked commit.
 const LOAD_SET_SEEDS = Object.freeze([
+  ...STRUCTURE_GATE_SEEDS,
   'SKILL.md',
   'tools/merge-gate.md',
   'tools/iterate.md',

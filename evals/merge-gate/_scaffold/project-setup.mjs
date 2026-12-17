@@ -63,6 +63,7 @@ Scenario configuration for the \`${scenario}\` behavioural eval scenario.
 | tracker.mode                     | remote         |
 | worktree.enabled                 | false          |
 | delivery.baseBranch              | origin/develop |
+| structure.version                | 2              |
 | delivery.mergeMethod             | squash         |
 | mergeGate.completion             | merge          |
 | mergeGate.requireAllChecks       | true           |

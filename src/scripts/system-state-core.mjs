@@ -49,6 +49,8 @@ import {
 } from './system-state-forms-core.mjs';
 import {
   HIDDEN_ADR_SEGMENTS,
+  HIDDEN_CONCEPT_DIR,
+  HIDDEN_PLAN_DIR,
   HIDDEN_SEGMENTS,
   inside,
   reservedRelative,
@@ -458,6 +460,8 @@ async function resolveLayout(context, validated, config) {
       filePrefix: '',
       systemAbsolute: path.join(config.runtimeStateRoot, ...HIDDEN_SEGMENTS),
       adrAbsolute: path.join(config.runtimeStateRoot, ...HIDDEN_ADR_SEGMENTS),
+      planAbsolute: path.join(config.runtimeStateRoot, HIDDEN_PLAN_DIR),
+      conceptAbsolute: path.join(config.runtimeStateRoot, HIDDEN_CONCEPT_DIR),
       linkRoot: config.runtimeStateRoot,
       reader: null,
       linkReader,
@@ -819,6 +823,8 @@ function baseData(operation, config, layout) {
     visibility: config?.visibility ?? null,
     systemDir: layout?.systemDir ?? null,
     adrDir: layout?.adrAbsolute ?? null,
+    planDir: layout?.planAbsolute ?? null,
+    conceptDir: layout?.conceptAbsolute ?? null,
     commit: layout?.commit ?? null,
   };
 }

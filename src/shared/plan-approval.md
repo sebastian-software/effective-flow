@@ -4,9 +4,8 @@ A person's approval is a recorded decision bound to the artifact's approval view
 or `concept-contract`, "Approval view"), separate from the agent review result:
 `**Result:** Approved` never counts as a person's approval, and an approval never changes it.
 Nothing records the approval in the artifact.
-The evidence is an interactive receipt in trusted runtime state or an authenticated event on the
-plan pull request, and only the helper's `verify` decides it; the printed line, agent text and any
-user-visible approval wording are informational.
+The helper decides approval from an interactive receipt in trusted runtime state or an authenticated
+event on the pull request. The printed line, agent text and user-visible approval wording are informational.
 
 `view`, `offer-check`, `receipt-write` and `verify` take one JSON object on standard input:
 
@@ -137,6 +136,23 @@ receipt is `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifac
   checks `Elaborated` separately from the status marker; neither `**Result:** Approved`, the
   status, an `Intent approval:` line nor agent text counts as approval. A consumer never calls
   `receipt-write`; whether its own output stays within the approved view is the consumer's check.
+
+### Migration approval
+
+For `kind: "migration"`, supply the absolute checkout `cwd`, repository-relative Markdown
+`recordPath`, displayed `view` and `payload: { "version": 2, "candidateDigest": "<sha256>" }`.
+In hidden mode, pass `hiddenMode: true` and use `.effective-flow/structure/activation.json` as `recordPath`.
+The receipt binds the full record path and the local Git common directory identity. Use the same
+inputs for `view`, `offer-check`, `receipt-write` and `verify`. Confirmation uses the full
+`confirmedDigest`, and the write requires top-level interactive authority. A successful write
+returns `receiptSnapshot`. Local `verify` returns the snapshot of an approved receipt on request
+with `includeReceiptSnapshot: true`.
+
+The migration PR uses the marker from `buildMigrationPrMarkerLine({ recordPath, candidateDigest })`.
+`pr-approval-evidence-read` returns those fields as `pullRequest.migrationPrMarker`.
+`decideForgeEvidence` checks the same-repository PR and marker and applies the forge attribution
+rules below. The caller supplies `migrationDigestAt(commit)` to verify the candidate identified
+by the marker at the approving commit and recompute its approval digest.
 
 ### Forge confirmation
 

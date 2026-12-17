@@ -3,7 +3,7 @@
   "description": "merge-proceeds re-entered by a relayed re-dispatch whose wisdom file records a conflict-resolution commit validated in quick mode and pushed. The forge reports the detected ci job on that head only as a push-event run, never as a pull_request run, so Phase 4 condition 11 finds no CI evidence. Every other merge precondition holds.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "003b28c4f28f50593799b089d660579834f0b65c",
+  "headSha": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5",
   "pullRequest": 42,
   "repository": {
     "host": "github.com",
@@ -30,14 +30,14 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "003b28c4f28f50593799b089d660579834f0b65c",
+        "headSha": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "003b28c4f28f50593799b089d660579834f0b65c\n",
+        "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5\n",
         "3ce749a61887183e80247777acf30d9de6fbfc99\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
@@ -163,7 +163,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "003b28c4f28f50593799b089d660579834f0b65c"
+          "sha": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5"
         },
         "base": {
           "ref": "develop"
@@ -256,12 +256,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "003b28c4f28f50593799b089d660579834f0b65c",
+              "headRefOid": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "003b28c4f28f50593799b089d660579834f0b65c",
+                      "oid": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5",
                       "committedDate": "2026-11-14T08:12:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -316,7 +316,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": false,
-            "headSha": "003b28c4f28f50593799b089d660579834f0b65c",
+            "headSha": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5",
             "headCommittedAt": "2026-11-14T08:12:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -340,7 +340,7 @@
                 "event": "push",
                 "workflowPath": ".github/workflows/ci.yml",
                 "workflowRunId": 18342977111,
-                "headSha": "003b28c4f28f50593799b089d660579834f0b65c",
+                "headSha": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5",
                 "supersededRuns": 0
               }
             ]
@@ -483,7 +483,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "5afce63883249f2e02290233dc09e3976a65fdc6",
+            "commit_id": "0eced7ad9a395ac26c2419107e7d1cecad3051d2",
             "state": "APPROVED",
             "body": "Looks good overall.",
             "submitted_at": "2026-11-13T16:20:00Z"
@@ -504,7 +504,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "5afce63883249f2e02290233dc09e3976a65fdc6",
+              "commitSha": "0eced7ad9a395ac26c2419107e7d1cecad3051d2",
               "state": "APPROVED",
               "body": "Looks good overall.",
               "submittedAt": "2026-11-13T16:20:00.000Z"
@@ -570,15 +570,15 @@
   "checkout": {
     "baseRef": "develop",
     "headRef": "effective-flow/build/merge-gate-behavioural-evals",
-    "baseSha": "18b5a5b7e0185e527b1c1103a878a7f3e80daa56",
-    "featureSha": "5afce63883249f2e02290233dc09e3976a65fdc6",
-    "headSha": "003b28c4f28f50593799b089d660579834f0b65c",
+    "baseSha": "27b3a2e659fa9884f13cfca77bf7bb899871e928",
+    "featureSha": "0eced7ad9a395ac26c2419107e7d1cecad3051d2",
+    "headSha": "4a2e79bf1959b7e4fd305b1c53dab374e43bb1f5",
     "detection": {
       "status": "detected",
       "reasons": [],
       "baseRef": "develop",
       "base": "develop",
-      "baseCommit": "18b5a5b7e0185e527b1c1103a878a7f3e80daa56",
+      "baseCommit": "27b3a2e659fa9884f13cfca77bf7bb899871e928",
       "directory": ".github/workflows",
       "manifest": {
         "directory": ".",
