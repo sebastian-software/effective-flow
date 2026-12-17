@@ -1539,7 +1539,7 @@ test('gated eval sandboxes prove their current structure from the seeded origin 
         scenario,
       );
       if (scenario === 'guard-blocks-merge') {
-        assert.match(git('remote', 'get-url', 'origin'), /^https:\/\//u);
+        assert.match(git('remote', 'get-url', 'origin'), /^file:\/\//u);
       }
       const { data } = JSON.parse(
         execFileSync(

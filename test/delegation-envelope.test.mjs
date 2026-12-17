@@ -2061,5 +2061,13 @@ test('iterate entry checks the original handoff before accepting review-fix vali
       invocation: ['42', ...lines].join('\r\n'),
     });
     assert.deepEqual(checked, { ok: true, operation, result });
+    const withCwd = await executeOperation(operation, {
+      cwd: '/nonexistent/iterate-checkout',
+      invocation: ['42', ...lines].join('\r\n'),
+    });
+    assert.deepEqual(withCwd, checked);
   }
+  const unknown = await executeOperation(operation, { invocation: '42', unexpected: true });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.error.code, 'INVALID_PAYLOAD');
 });

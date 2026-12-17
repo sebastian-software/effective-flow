@@ -147,8 +147,11 @@ export function seedMergeHistory(projectRoot, scenario) {
   return { seed, head };
 }
 
+export const GUARD_BLOCKS_MERGE_SCENARIO = 'guard-blocks-merge';
+
 export function prepareMergeOrigin(input) {
   if (
+    input.scenario !== GUARD_BLOCKS_MERGE_SCENARIO &&
     !MERGE_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !DRAFT_READY_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !PLAN_CLOSEOUT_BLOCKING_SCENARIOS.includes(input.scenario)

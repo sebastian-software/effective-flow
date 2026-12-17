@@ -479,7 +479,9 @@ export function parseReviewFixValidation(value) {
 // The receiver sees the original invocation, without access to the sender's snapshot.
 function checkReviewFixInput(input) {
   requireObject(input, 'input');
-  requireExactKeys(input, ['invocation'], 'input');
+  // The host may attach cwd to a helper call. This parser never uses it.
+  const { cwd, ...payload } = input;
+  requireExactKeys(payload, ['invocation'], 'input');
   if (typeof input.invocation !== 'string') {
     fail('INVALID_PAYLOAD', 'invocation must be a string');
   }

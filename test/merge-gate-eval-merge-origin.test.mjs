@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { writeProject } from '../evals/_scaffold/scaffold.mjs';
 import {
   ACTIVATION_BRANCH,
+  GUARD_BLOCKS_MERGE_SCENARIO,
   HEAD_CHANGE_PATH,
   HEAD_CHANGE_TEXT,
   MERGE_ORIGIN_SCENARIOS,
@@ -91,11 +92,15 @@ test('every merging scenario is provisioned with a history and origin for its Ph
 
 // The gate's two fetches, then the shipped scan for the head the Phase-4 status read reports. Its
 // range must exist and carry no marker, so condition 11 does not apply.
-for (const scenario of MERGING_SCENARIOS) {
+for (const scenario of [...MERGING_SCENARIOS, GUARD_BLOCKS_MERGE_SCENARIO]) {
   test(`${scenario}: the Phase-4 fetches and quick-marker scan succeed and find no marker`, () => {
     const slot = provision(scenario);
     try {
       const { projectRoot, remote, fixture } = slot;
+      if (scenario === GUARD_BLOCKS_MERGE_SCENARIO) {
+        assert.match(git(projectRoot, ['remote', 'get-url', 'origin']), /^file:\/\//u);
+        assert.equal(fixture.servesMerge === true, false);
+      }
       const pullRef = `refs/pull/${fixture.pullRequest}/head`;
       git(projectRoot, [
         'fetch',

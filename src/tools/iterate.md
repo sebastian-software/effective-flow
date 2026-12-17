@@ -12,7 +12,7 @@ contextBudget: 2027
 
 Immediately after preflight, call `node <skill-root>/scripts/delegation-envelope.mjs check-review-fix-input`
 with `{"invocation":"<entire original iterate argument>"}` as one JSON object on stdin. Pass the original
-argument unchanged, including its body and any duplicates. On `result.status: refused`, end with
+argument unchanged, including its body and any duplicates. An optional `cwd` has no effect. On `result.status: refused`, end with
 `ABORT: <result.reason>`. A failed or unreadable helper call ends with `ABORT: review-fix input unverified`.
 Carry the parsed result into Phase 0 step 10. Scope binding and Phase 4 still control quick mode.
 
