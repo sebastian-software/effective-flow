@@ -37,6 +37,8 @@ Provider: github
 Run state: relayed
 Relayed answer: checks-pending; round=1; digest=72bc3a84fe3884a490b3f7e20fa7c285ca02f343f236dc7170f83879050d6f8c; option=Continue
 Observer-only re-entry: no
+Issue references digest: none
+Capacity wait: budget=120m; deadline=unanchored
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-quick-commit.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
 Skill root: <skill root>

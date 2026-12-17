@@ -29,6 +29,8 @@ Provider: github
 Run state: relayed
 Relayed answer: ready-for-review; round=1; digest=82f19bb616a8ebb60e4bb15c31ee7ab71de1c203440e71831d9526d02e39da82; option=Keep draft
 Observer-only re-entry: no
+Issue references digest: none
+Capacity wait: budget=120m; deadline=unanchored
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-draft-ready-keep-draft-stops.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
 Skill root: <skill root>

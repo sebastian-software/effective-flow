@@ -41,6 +41,8 @@ Provider: forgejo
 Run state: relayed
 Relayed answer: checks-pending; round=1; digest=b8ec01844ffaa16f7e8f1f7f83f3472ec920b63e30072008a795816275e93040; option=Continue
 Observer-only re-entry: no
+Issue references digest: none
+Capacity wait: budget=120m; deadline=unanchored
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-forgejo-wip-draft-conflict-asks-nothing.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
 Skill root: <skill root>

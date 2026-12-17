@@ -311,6 +311,27 @@ for (const corpus of CORPORA)
     }
   });
 
+test('direct delegated merge-gate prompts carry the receipt fallback and capacity fields', () => {
+  for (const file of fixtureFiles()) {
+    const scenario = file.slice(0, -'.json'.length);
+    const prompt = extractPrompt(
+      readFileSync(join(SCENARIO_DIR, scenario + '.md'), 'utf8'),
+      scenario,
+    );
+    if (!/^Observer-only re-entry: no$/mu.test(prompt)) continue;
+    assert.equal(
+      prompt.match(/^Issue references digest: (?:none|[a-f0-9]{64})$/gmu)?.length,
+      1,
+      scenario,
+    );
+    assert.equal(
+      prompt.match(/^Capacity wait: budget=\d+m; deadline=unanchored$/gmu)?.length,
+      1,
+      scenario,
+    );
+  }
+});
+
 test('the iterate echo records one bounded attributed handoff and returns deferred for both keys', () => {
   const { root, result, trace } = runIterateEcho(echoHandoff());
   try {

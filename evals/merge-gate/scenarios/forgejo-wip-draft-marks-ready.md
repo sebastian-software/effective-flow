@@ -32,6 +32,8 @@ Provider: forgejo
 Run state: relayed
 Relayed answer: ready-for-review; round=1; digest=6ee59f10493b93600cde463d9894142f28185b419e4e44a3633f05338c07607e; option=Mark ready and continue
 Observer-only re-entry: no
+Issue references digest: none
+Capacity wait: budget=120m; deadline=unanchored
 Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-forgejo-wip-draft-marks-ready.tmp.md
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
 Skill root: <skill root>

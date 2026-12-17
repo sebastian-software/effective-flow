@@ -265,12 +265,13 @@ end.
 
 ### Phase 0: Target detection and input parsing
 
+Split at the body delimiter as in step 5, then validate the control lines and manifest before
+any forge call, including an open-PR lookup. A Phase 0 input refusal ends the run immediately.
+
 1. Split the argument into an optional leading **PR reference** and the remaining
    **free text**. A PR reference is a bare number, `#42`, or a PR URL (segment
    `/pull/` or `/pulls/`, not `/issues/`).
-2. Determine the target mode:
-   - PR reference present **or** the current branch has an open PR → **PR mode**.
-   - otherwise → **Local mode**.
+2. Record an explicit PR reference as **PR mode**. Without one, defer target detection to step 13.
 3. On ambiguity (e.g. a bare number that could also be an issue) ask,
    instead of guessing.
 4. `iterate` always continues an **existing** change; there is no full intent gate as
@@ -573,7 +574,9 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
     Only the refusal code `AUTHORIZED_SCOPE_INVALID` returns `ABORT: unparseable authorized scope`;
     any other result than `ok: true` returns `ABORT: scope bind refused: <CODE>`, `<CODE>` its
     `error.code` or `NO_ENVELOPE`. Every later scope check of this run reads the bound scope by `runId`.
-13. **Own-review selection switch.** Only a direct invocation, carrying neither a body delimiter
+13. **Target mode and own-review selection switch.** If step 2 deferred target detection, look up
+    an open PR for the current branch now. An open PR selects **PR mode**, otherwise use **Local mode**.
+    Only a direct invocation, carrying neither a body delimiter
     nor any control line this phase reads (`Run state:` and `Progress context:` included),
     recognizes it, which keeps it gated: the Phase 2.5 approval precedes every item it admits. When
     the free text step 1 left after the PR reference, trimmed, is exactly `own-review findings`, set
