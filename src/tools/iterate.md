@@ -265,7 +265,7 @@ end.
 
 ### Phase 0: Target detection and input parsing
 
-Split at the body delimiter as in step 5, then validate the control lines and manifest before
+First split the invocation as in step 5, then validate the control lines and manifest before
 any forge call, including an open-PR lookup. A Phase 0 input refusal ends the run immediately.
 
 1. Split the argument into an optional leading **PR reference** and the remaining
@@ -574,7 +574,7 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
     Only the refusal code `AUTHORIZED_SCOPE_INVALID` returns `ABORT: unparseable authorized scope`;
     any other result than `ok: true` returns `ABORT: scope bind refused: <CODE>`, `<CODE>` its
     `error.code` or `NO_ENVELOPE`. Every later scope check of this run reads the bound scope by `runId`.
-13. **Target mode and own-review selection switch.** If step 2 deferred target detection, look up
+13. **Own-review selection switch.** If step 2 deferred target detection, look up
     an open PR for the current branch now. An open PR selects **PR mode**, otherwise use **Local mode**.
     Only a direct invocation, carrying neither a body delimiter
     nor any control line this phase reads (`Run state:` and `Progress context:` included),
