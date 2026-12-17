@@ -502,13 +502,14 @@ function checkReviewFixInput(input) {
   return { status: 'quick-candidate', baseCommit };
 }
 
-// The capacity wait: exactly `budgetMinutes` and `deadline` (null while unanchored), rendered as
-// its canonical line value.
+// Callers can copy the exact unanchored sentinel from the capacity line. Normalize that spelling
+// to the same absent deadline as JSON null before validating the budget or an anchored instant.
 function normalizeCapacityWait(value) {
   requireObject(value, 'capacityWait');
   requireExactKeys(value, ['budgetMinutes', 'deadline'], 'capacityWait');
+  const deadline = value.deadline === 'unanchored' ? null : value.deadline;
   try {
-    return formatCapacityWait({ budgetMinutes: value.budgetMinutes, deadline: value.deadline });
+    return formatCapacityWait({ budgetMinutes: value.budgetMinutes, deadline });
   } catch (error) {
     fail('INVALID_PAYLOAD', `capacityWait is invalid: ${error.message}`);
   }
