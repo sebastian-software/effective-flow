@@ -11240,6 +11240,19 @@ test('the iterate commit fallback compares staged blobs with the reviewed expect
   );
 });
 
+test('merge-gate starts local run records before Phase 1 and rechecks the guard in Phase 4', () => {
+  const gate = mergeGateSource();
+  const entry = prose(section(gate, '### Before Phase 1', '\n### '));
+  assert.match(
+    entry,
+    /complete "Run presence" and its report-record start or record their failures in wisdom before the Phase-1 snapshot/,
+  );
+  const guard = prose(section(gate, '#### Human-comment guard', '\n#### '));
+  assert.match(guard, /on its normal exit, enter Phase 4 for the fresh review reads/);
+  const review = prose(section(gate, '### Phase 3: Automatic reviewer round', '\n### '));
+  assert.match(review, /With the human-comment guard active[\s\S]*continues directly to Phase 4/);
+});
+
 test('the human-comment guard and the report mode both leave the conflict resolution running', () => {
   const gate = mergeGateSource();
 

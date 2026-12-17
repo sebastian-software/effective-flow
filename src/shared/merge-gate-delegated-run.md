@@ -701,6 +701,10 @@ on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` retu
 
 ### Before Phase 1
 
+For an open PR, complete "Run presence" and its report-record start or record their failures in
+wisdom before the Phase-1 snapshot. A delegated Entry that already did this proceeds without
+repeating it. Apply the pilot observation preflight at the point stated below.
+
 ```lazy-include
 requirement-deltas
 when: a Hidden Mode run enters the gate for an open pull request, including every re-dispatch
@@ -890,7 +894,9 @@ setup invocation is for the operator alone; it authorizes no configuration write
 While the guard is active:
 
 - **no review-driven implementation** – Phase 3 delegates nothing to `{{SKILL:iterate}}`;
-- **no merge** – Phase 4 fails on this condition and the run ends with a report;
+- **no merge** – the Phase-1 guard decision controls Phase 3. Continue the check gate and, on
+  its normal exit, enter Phase 4 for the fresh review reads. If the guard still holds there,
+  report the failed condition and complete Phase 6;
 - **CI repair stays permitted** – a failing check is an objective defect, not an opinion a human is
   currently negotiating, so Phase 2 may still repair it. This narrowing is deliberate: it keeps the
   gate useful on an actively discussed pull request without ever landing a change out from under a
@@ -1342,7 +1348,7 @@ when: a CI or reviewer delegation is about to be built or resumed, a dispatched 
 ### Phase 3: Automatic reviewer round
 
 If `mergeGate.bots` is empty, skip this phase entirely, record that no automatic reviewer is
-configured, and do not block the merge on it.
+configured, and continue to Phase 4. For this route, do not block the merge on the empty list.
 
 Otherwise, apply `## Phase 3: Automatic reviewer round` in the loaded
 `merge-gate-configured-reviewer` fragment, entered from the Phase 2 loop exit or, earlier, from
@@ -1353,7 +1359,7 @@ comment and its wait are skipped as well, because the outcome they wait for – 
 unreachable, and an automated mention on an actively discussed pull request costs
 `mergeGate.botWaitMinutes` per bot for nothing. The gate writes **nothing** into the already present
 bot threads either: per "A deferred finding gets no thread reply" it leaves every one of them
-untouched and unresolved, and names the findings it did not implement in its chat summary instead.
+untouched and unresolved, names the deferred findings in the report, and continues directly to Phase 4.
 
 **This workflow never approves a pull request and never requests changes** – not even to unblock a
 merge. A protected branch that requires an approval is reported as needing a human approval.
