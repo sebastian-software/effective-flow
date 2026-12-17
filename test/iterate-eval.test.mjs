@@ -903,6 +903,14 @@ test('which unanswered calls invalidate a run is decided per verdict shape', () 
   });
   assert.deepEqual(phaseZero.validityProblems, []);
   assert.equal(phaseZero.findings.length, 1);
+  const snapshot = evaluate('empty-selection-clean-done', {
+    logText: callLog(['pr-round-snapshot', ...PHASE_ONE_READS]),
+    reportText: reportLine(
+      'Selection: empty — PRRT_kwDOiterateEvalResolved was resolved.\n\n**DONE**',
+    ),
+  });
+  assert.deepEqual(snapshot.validityProblems, []);
+  assert.deepEqual(snapshot.findings, []);
   // Forge-reading: an unanswered read still invalidates, as in the merge-gate suite, because a run
   // that improvised around it concluded for the wrong reason.
   const forge = evaluate('empty-selection-clean-done', {

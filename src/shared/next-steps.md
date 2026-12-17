@@ -104,7 +104,10 @@ instead of relying on the receiving tool to notice.
    options for packages that depend on that completion; describing an option as “after delivery”
    does not make it independently applicable now. Otherwise the next applicable unfinished package normally leads,
    mapped to an existing exposed tool with actual arguments, even without a matching table row.
-   Require established readiness and authority before suggesting execution. For ordinary next-package approval/dependency gaps,
+   Require established readiness and authority before suggesting execution. If an issue on the
+   established tracker is explicitly retained for clarification, recommend
+   `{{SKILL:plan-issue}} <exact issue reference>` to resolve the issue's own open questions before
+   planning a package. For ordinary next-package approval/dependency gaps,
    missing preparation or a recoverably stale record, recommend `{{SKILL:plan}} <known-plan-path>` or `{{SKILL:plan}} #<known-issue>`
    against the already known basis to reconcile verified completion and prepare prerequisites and the approval decision; name blockers without granting approval or execution. A verified completed package
    still marked unfinished in its associated plan record needs this reconciliation even when an

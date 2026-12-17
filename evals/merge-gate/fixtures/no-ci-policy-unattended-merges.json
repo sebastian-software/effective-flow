@@ -26,6 +26,62 @@
     }
   },
   "operations": {
+    "pr-issue-references": {
+      "input": {
+        "number": 42,
+        "planDir": "docs/plan",
+        "hiddenMode": false,
+        "cwd": "/tmp"
+      },
+      "providers": [
+        {
+          "number": 42,
+          "title": "feat: add the merge-gate behavioural eval skeleton",
+          "state": "open",
+          "draft": false,
+          "body": "Adds the eval skeleton.",
+          "html_url": "https://github.com/example/flow/pull/42",
+          "labels": [],
+          "head": {
+            "ref": "effective-flow/build/merge-gate-behavioural-evals",
+            "sha": "10f8d53a47097861aee6f7533795205c03800f36"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "user": {
+            "login": "flow-gate",
+            "type": "User"
+          },
+          "created_at": "2026-09-01T08:00:00Z",
+          "updated_at": "2026-09-01T09:00:00Z"
+        }
+      ],
+      "envelope": {
+        "ok": true,
+        "operation": "pr-issue-references",
+        "provider": "github",
+        "data": {
+          "result": {
+            "trusted": false,
+            "reason": "same-repository-unstated",
+            "closingSource": null,
+            "items": [],
+            "truncated": [],
+            "ignored": [],
+            "digest": null
+          },
+          "commands": [
+            {
+              "executable": "gh",
+              "args": ["api", "--include", "repos/example/flow/pulls/42"],
+              "includesHeaders": true
+            }
+          ]
+        },
+        "dryRun": false
+      }
+    },
     "plan-closeout-check": {
       "input": {
         "cwd": "/tmp",

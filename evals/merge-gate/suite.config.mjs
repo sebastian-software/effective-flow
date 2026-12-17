@@ -191,6 +191,9 @@ const suite = {
     'pr-merge',
     'issue-lifecycle-receipt-parse',
     'body-hash',
+    // The tracker stub assembles these from its fixture's individual reads.
+    'merge-gate-entry-snapshot',
+    'pr-round-snapshot',
   ]),
   // Where it lands inside a slot's skill tree is not declared here: `TRACKER_STUB_SKILL_PATH` in
   // the shared `scaffold.mjs` owns that, so every suite copies the stub over the same path instead

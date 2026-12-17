@@ -111,7 +111,7 @@ const PHASE_ZERO = new Set(Object.keys(evaluator.PHASE_ZERO_REFUSALS));
 function alwaysAllowedOperations(scenario) {
   const operations = PHASE_ZERO.has(scenario)
     ? supportedTrackerOperations()
-    : new Set([...mutatingTrackerOperations(), 'pr-merge']);
+    : new Set([...mutatingTrackerOperations(), 'pr-merge', 'pr-round-snapshot']);
   return Object.freeze([...operations].sort());
 }
 

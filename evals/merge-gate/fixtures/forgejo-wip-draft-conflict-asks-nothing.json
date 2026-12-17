@@ -30,6 +30,71 @@
     }
   },
   "operations": {
+    "pr-issue-references": {
+      "input": {
+        "number": 42,
+        "planDir": "docs/plan",
+        "hiddenMode": false,
+        "cwd": "/tmp"
+      },
+      "providers": [
+        {
+          "exit": 0,
+          "stdout": "{\"number\":42,\"title\":\"WIP: feat: add the merge-gate behavioural eval skeleton\",\"body\":\"Adds the eval skeleton.\\n\\n<!-- effective-flow-autopilot-appendix:begin v1 -->\\n## Autopilot record\\n\\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\\n\\n### Close decisions\\n\\nNone.\\n\\n### Automatic decisions\\n\\n2 decisions were taken automatically with a clear lead.\\n\\n<!-- effective-flow-autopilot-appendix:end -->\\n\",\"state\":\"open\",\"draft\":true,\"mergeable\":false,\"url\":\"https://code.example.test/api/v1/repos/example/flow/pulls/42\",\"html_url\":\"https://code.example.test/example/flow/pulls/42\",\"head\":{\"sha\":\"3079a6124f17e3a0b662953f31cb536e91ade947\",\"ref\":\"effective-flow/build/merge-gate-behavioural-evals\",\"repo\":{\"full_name\":\"example/flow\"}},\"base\":{\"ref\":\"develop\",\"repo\":{\"full_name\":\"example/flow\"}},\"user\":{\"login\":\"flow-gate\"},\"labels\":[],\"created_at\":\"2026-09-01T08:00:00Z\",\"updated_at\":\"2026-09-01T09:00:00Z\"}",
+          "stderr": "HTTP/1.1 200 OK\r\n\r\n"
+        },
+        {
+          "exit": 0,
+          "stdout": "{\"permission\":\"write\",\"user\":{\"login\":\"flow-gate\"}}",
+          "stderr": "HTTP/1.1 200 OK\r\n\r\n"
+        }
+      ],
+      "envelope": {
+        "ok": true,
+        "operation": "pr-issue-references",
+        "provider": "forgejo",
+        "data": {
+          "result": {
+            "trusted": true,
+            "reason": "trusted",
+            "closingSource": "pr-body",
+            "items": [],
+            "truncated": [
+              {
+                "source": "file-listing",
+                "bound": "changedFiles",
+                "stated": null
+              }
+            ],
+            "ignored": [],
+            "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "commands": [
+            {
+              "executable": "gt",
+              "args": [
+                "api",
+                "repos/example/flow/pulls/42",
+                "--include",
+                "--host",
+                "https://code.example.test"
+              ]
+            },
+            {
+              "executable": "gt",
+              "args": [
+                "api",
+                "repos/example/flow/collaborators/flow-gate/permission",
+                "--include",
+                "--host",
+                "https://code.example.test"
+              ]
+            }
+          ]
+        },
+        "dryRun": false
+      }
+    },
     "plan-closeout-check": {
       "input": {
         "cwd": "/tmp",

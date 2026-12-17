@@ -1344,6 +1344,19 @@ test('the round snapshot preserves the fixture sequences and labels their reads'
   );
 });
 
+test('every merge-gate entry snapshot can read issue references for an eligible receipt-less PR', () => {
+  for (const file of fixtureFiles()) {
+    const { operations } = loadFixture(file);
+    const pr = operations['pr-read']?.envelope?.data?.result;
+    if (
+      pr?.issueLifecycleReceipt?.state !== 'absent' ||
+      (!['open', 'merged'].includes(pr.state) && pr.mergedAt == null)
+    )
+      continue;
+    assert.ok(operations['pr-issue-references']?.envelope?.ok, file);
+  }
+});
+
 test('the entry snapshot serves the receipt-less fallback through its own fixture entry', (t) => {
   const fixture = 'receiptless-closing-reference-observed.json';
   const expected = loadFixture(fixture).operations;
