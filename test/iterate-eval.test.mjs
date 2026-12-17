@@ -1214,6 +1214,14 @@ test(
       'the slot identity does not hash the built production tools/iterate.md',
     );
     assert.equal(skill['scripts/report-channel.mjs'], digestFile(REPORT_CHANNEL));
+    for (const path of [
+      'scripts/delegation-envelope.mjs',
+      'scripts/delegation-envelope-core.mjs',
+      'scripts/capacity-wait-core.mjs',
+      'scripts/repair-attempt-core.mjs',
+    ]) {
+      assert.equal(skill[path], digestFile(resolve(skillRoot, path)));
+    }
     assert.ok(Object.hasOwn(skill, 'SKILL.md'));
     for (const absent of [
       'tools/merge-gate.md',
@@ -1223,7 +1231,6 @@ test(
       'tools/docs.md',
       'workers/effective-flow-code-validator.md',
       'scripts/remote-tracker.mjs',
-      'scripts/delegation-envelope.mjs',
     ]) {
       assert.ok(!Object.hasOwn(skill, absent), `the iterate load set hashes ${absent}`);
     }

@@ -65,7 +65,12 @@ const REVIEW_FIX_VALIDATION_LINE = /^quick-candidate ([0-9a-f]{40})$/;
 // `shared/capacity-refusal-retry.md` its meaning.
 export { CAPACITY_WAIT_KEYWORD };
 
-export const DELEGATION_ENVELOPE_OPERATIONS = Object.freeze(['build', 'validate', 'check-return']);
+export const DELEGATION_ENVELOPE_OPERATIONS = Object.freeze([
+  'build',
+  'validate',
+  'check-return',
+  'check-review-fix-input',
+]);
 
 // `check-return` verdicts, most severe last, and the codes of the facts its `reasons` name.
 export const CHECK_RETURN_VERDICTS = Object.freeze([
@@ -469,6 +474,30 @@ export function parseReviewFixValidation(value) {
   if (typeof value !== 'string') return null;
   const match = REVIEW_FIX_VALIDATION_LINE.exec(value);
   return match ? match[1] : null;
+}
+
+// The receiver sees the original invocation, without access to the sender's snapshot.
+function checkReviewFixInput(input) {
+  requireObject(input, 'input');
+  requireExactKeys(input, ['invocation'], 'input');
+  if (typeof input.invocation !== 'string') {
+    fail('INVALID_PAYLOAD', 'invocation must be a string');
+  }
+  const lines = splitLines(input.invocation);
+  const boundary = lines.indexOf(DELIMITER);
+  const header = boundary === -1 ? [] : lines.slice(0, boundary).map((line) => line.trimStart());
+  if (!header.some((line) => line.startsWith(SCOPE_KEYWORD + ':'))) return { status: 'full' };
+
+  const prefix = REVIEW_FIX_VALIDATION_KEYWORD + ':';
+  const switches = header.filter((line) => line.startsWith(prefix));
+  if (switches.length === 0) return { status: 'full' };
+  if (switches.length > 1) return { status: 'refused', reason: 'duplicated control line' };
+
+  const baseCommit = parseReviewFixValidation(switches[0].slice(prefix.length).trim());
+  if (baseCommit === null) {
+    return { status: 'refused', reason: 'unparseable review-fix validation switch' };
+  }
+  return { status: 'quick-candidate', baseCommit };
 }
 
 // The capacity wait: exactly `budgetMinutes` and `deadline` (null while unanchored), rendered as
@@ -1897,6 +1926,9 @@ export async function executeOperation(operation, input = {}, deps = {}) {
         break;
       case 'check-return':
         result = await checkReturn(input);
+        break;
+      case 'check-review-fix-input':
+        result = checkReviewFixInput(input);
         break;
       default:
         fail('INVALID_PAYLOAD', `unknown operation: ${operation}`);

@@ -2016,7 +2016,10 @@ test('check-return: missing, unreadable or tampered snapshots, a digest mismatch
 test('CLI: check-return is a usage-listed operation over stdin JSON', async (t) => {
   const { root, built } = await checkReturnFixture(t);
   const usage = runCli([], '{}');
-  assert.match(usage.envelope.error.message, /<build\|validate\|check-return>/);
+  assert.match(
+    usage.envelope.error.message,
+    /<build\|validate\|check-return\|check-review-fix-input>/,
+  );
   const checked = runCli(
     ['check-return'],
     JSON.stringify({
@@ -2035,4 +2038,28 @@ test('CLI: check-return is a usage-listed operation over stdin JSON', async (t) 
   assert.equal(checked.status, 0, checked.stderr);
   assert.equal(checked.envelope.operation, 'check-return');
   assert.equal(checked.envelope.result.verdict, 'approval-missing');
+});
+
+test('iterate entry checks the original handoff before accepting review-fix validation', async () => {
+  const operation = 'check-review-fix-input';
+  const scope = 'Authorized scope: {}';
+  const short = 'Review-fix validation: quick-candidate 6e1338ee';
+  const baseCommit = 'a'.repeat(40);
+  const valid = 'Review-fix validation: quick-candidate ' + baseCommit;
+  for (const [lines, result] of [
+    [
+      [scope, short, DELIMITER],
+      { status: 'refused', reason: 'unparseable review-fix validation switch' },
+    ],
+    [[scope, valid, short, DELIMITER], { status: 'refused', reason: 'duplicated control line' }],
+    [[scope, valid, DELIMITER, short], { status: 'quick-candidate', baseCommit }],
+    [[scope, DELIMITER, short], { status: 'full' }],
+    [[short, DELIMITER, scope], { status: 'full' }],
+    [[scope, short], { status: 'full' }],
+  ]) {
+    const checked = await executeOperation(operation, {
+      invocation: ['42', ...lines].join('\r\n'),
+    });
+    assert.deepEqual(checked, { ok: true, operation, result });
+  }
 });

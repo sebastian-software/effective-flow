@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 2022
+contextBudget: 2027
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -9,6 +9,12 @@ contextBudget: 2022
 # Effective Flow Iterate
 
 {{STRUCTURE_GATE}}
+
+Immediately after preflight, call `node <skill-root>/scripts/delegation-envelope.mjs check-review-fix-input`
+with `{"invocation":"<entire original iterate argument>"}` as one JSON object on stdin. Pass the original
+argument unchanged, including its body and any duplicates. On `result.status: refused`, end with
+`ABORT: <result.reason>`. A failed or unreadable helper call ends with `ABORT: review-fix input unverified`.
+Carry the parsed result into Phase 0 step 10. Scope binding and Phase 4 still control quick mode.
 
 You are the orchestrator that **further changes an already delivered change** instead of
 starting from scratch. Typical occasion: a workflow like {{SKILL:build}} created a pull request,
@@ -265,8 +271,7 @@ end.
 
 ### Phase 0: Target detection and input parsing
 
-First split the invocation as in step 5, then validate the control lines and manifest before
-any forge call, including an open-PR lookup. A Phase 0 input refusal ends the run immediately.
+Validate the remaining control lines and manifest before any forge call.
 
 1. Split the argument into an optional leading **PR reference** and the remaining
    **free text**. A PR reference is a bare number, `#42`, or a PR URL (segment
@@ -535,7 +540,7 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
       Honored, it stands once, with `<baseCommit>` a full lowercase 40-hex commit SHA: a second
       one returns `ABORT: duplicated control line` and any other form
       `ABORT: unparseable review-fix validation switch`, immediately, before Phase 1. A missing line
-      means `full`; Phase 4 decides the effective mode.
+      means `full`; Phase 4 decides the effective mode. Use the Phase 0 helper's parsed result for this line.
     - `Capacity wait: budget=<minutes>m; deadline=<instant|unanchored>` — optional, from a caller
       per `capacity-refusal-retry`; it replaces this run's own resolution of
       `validation.capacityWaitBudgetMinutes` and its clock. A second one returns

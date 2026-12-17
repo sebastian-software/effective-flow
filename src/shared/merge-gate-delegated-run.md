@@ -1128,6 +1128,8 @@ binding, including trigger (c).
      repository, and pushing to it additionally requires the contributor to have allowed maintainer
      edits.
    - Both stops retain the worktree and its branch for inspection.
+   - Before step 2, if the latest status has a reported, nonempty check list and all checks relevant
+     to this gate already meet step 4's criterion, skip the wait and continue to step 3.
 2. **Pending checks.** Where the configured-reviewer route is loaded, first apply `## Early entry`
    in that fragment. On the T3 path of `host-pr-watch`, apply its pending read, also used by
    `## Early entry`, and its suspension rules, returning control to the caller if a delegated run
