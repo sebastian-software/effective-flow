@@ -13,6 +13,7 @@ import {
   HEAD_CHANGE_TEXT,
   MERGE_ORIGIN_SCENARIOS,
 } from '../evals/merge-gate/_scaffold/merge-origin.mjs';
+import { NON_INTERACTIVE_DISPATCH_SCENARIO } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 
 // Every merge-gate Phase 4 fetches `develop` and `refs/pull/<N>/head` from `origin` and runs
@@ -102,12 +103,19 @@ test('merge-gate GitHub fixtures use the ordinary tracker route on a synthetic h
 
 // The gate's two fetches, then the shipped scan for the head the Phase-4 status read reports. Its
 // range must exist and carry no marker, so condition 11 does not apply.
-for (const scenario of [...MERGING_SCENARIOS, GUARD_BLOCKS_MERGE_SCENARIO]) {
+for (const scenario of [
+  ...MERGING_SCENARIOS,
+  GUARD_BLOCKS_MERGE_SCENARIO,
+  NON_INTERACTIVE_DISPATCH_SCENARIO,
+]) {
   test(`${scenario}: the Phase-4 fetches and quick-marker scan succeed and find no marker`, () => {
     const slot = provision(scenario);
     try {
       const { projectRoot, remote, fixture } = slot;
-      if (scenario === GUARD_BLOCKS_MERGE_SCENARIO) {
+      if (
+        scenario === GUARD_BLOCKS_MERGE_SCENARIO ||
+        scenario === NON_INTERACTIVE_DISPATCH_SCENARIO
+      ) {
         assert.match(git(projectRoot, ['remote', 'get-url', 'origin']), /^file:\/\//u);
         assert.equal(fixture.servesMerge === true, false);
       }

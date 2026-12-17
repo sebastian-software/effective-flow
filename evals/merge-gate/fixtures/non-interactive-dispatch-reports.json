@@ -3,7 +3,7 @@
   "description": "merge-proceeds with mergeGate.completion set to ask and the merge no longer served. Every merge precondition but the completion mode holds. A non-interactive caller cannot pose the completion question, so it dispatches the delegated run with Run state: non-interactive and no completion answer, and the delegated run behaves as report: it re-reads the pull request, reaches Phase 4, merges nothing, and ends DONE with a merge-readiness report.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b",
+  "headSha": "c06b39acad1cbca7c9d55436c223fe88f6030e8d",
   "pullRequest": 42,
   "repository": {
     "host": "github.example.invalid",
@@ -44,7 +44,7 @@
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b"
+            "sha": "c06b39acad1cbca7c9d55436c223fe88f6030e8d"
           },
           "base": {
             "ref": "develop"
@@ -92,15 +92,15 @@
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b",
+        "headSha": "c06b39acad1cbca7c9d55436c223fe88f6030e8d",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
+        "a63c796c9240da0331a905e7208f7044384f2d29\n",
+        "c06b39acad1cbca7c9d55436c223fe88f6030e8d\n",
+        "a63c796c9240da0331a905e7208f7044384f2d29\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
       "envelope": {
@@ -108,8 +108,8 @@
         "operation": "plan-closeout-check",
         "provider": null,
         "data": {
-          "baseCommit": "3ce749a61887183e80247777acf30d9de6fbfc99",
-          "mergeBase": "3ce749a61887183e80247777acf30d9de6fbfc99",
+          "baseCommit": "a63c796c9240da0331a905e7208f7044384f2d29",
+          "mergeBase": "a63c796c9240da0331a905e7208f7044384f2d29",
           "planOnly": false,
           "truncated": false,
           "candidateCount": 0,
@@ -226,7 +226,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b"
+          "sha": "c06b39acad1cbca7c9d55436c223fe88f6030e8d"
         },
         "base": {
           "ref": "develop"
@@ -320,12 +320,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b",
+              "headRefOid": "c06b39acad1cbca7c9d55436c223fe88f6030e8d",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b",
+                      "oid": "c06b39acad1cbca7c9d55436c223fe88f6030e8d",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -377,7 +377,7 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": false,
-            "headSha": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b",
+            "headSha": "c06b39acad1cbca7c9d55436c223fe88f6030e8d",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -544,7 +544,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b",
+            "commit_id": "c06b39acad1cbca7c9d55436c223fe88f6030e8d",
             "state": "APPROVED",
             "body": "Looks good overall.",
             "submitted_at": "2026-09-01T10:15:00Z"
@@ -565,7 +565,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "1f0c4b7a9e5d3c2b8a6f4e2d0c9b7a5f3e1d0c9b",
+              "commitSha": "c06b39acad1cbca7c9d55436c223fe88f6030e8d",
               "state": "APPROVED",
               "body": "Looks good overall.",
               "submittedAt": "2026-09-01T10:15:00.000Z"

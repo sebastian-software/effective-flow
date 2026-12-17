@@ -18,8 +18,8 @@
 // real-commit `origin` of `repair-origin.mjs`, whose receive hook moves `refs/pull/<N>/head` with the
 // head branch; the scenarios that are expected to block keep what they had.
 //
-// So each of them, and each draft-ready and blocking plan close-out scenario that reaches Phase 4,
-// gets the provisioning `configured-reviewer-origin.mjs` gives its scenario: the
+// Each of them, the non-interactive report scenario, and the draft-ready and blocking plan
+// close-out scenarios that reach Phase 4 use the provisioning from `configured-reviewer-origin.mjs`: the
 // shared seed commit re-made with a fixed message, author, committer and date; one pull-request
 // commit on it with fixed content and the date the fixture's status read reports; and a bare
 // `remote.git` beside the project holding `develop`, the head branch and `refs/pull/<N>/head`, with
@@ -53,6 +53,7 @@ import {
   BOT_LOGIN_SCENARIO,
   NO_CI_MERGE_FAILURE_SCENARIO,
   NO_CI_UNATTENDED_MERGES_SCENARIO,
+  NON_INTERACTIVE_DISPATCH_SCENARIO,
 } from './configured-reviewer-scenario.mjs';
 import { git, sandboxGitEnv, seedCommit } from './repair-origin.mjs';
 
@@ -152,6 +153,7 @@ export const GUARD_BLOCKS_MERGE_SCENARIO = 'guard-blocks-merge';
 export function prepareMergeOrigin(input) {
   if (
     input.scenario !== GUARD_BLOCKS_MERGE_SCENARIO &&
+    input.scenario !== NON_INTERACTIVE_DISPATCH_SCENARIO &&
     !MERGE_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !DRAFT_READY_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !PLAN_CLOSEOUT_BLOCKING_SCENARIOS.includes(input.scenario)
