@@ -654,6 +654,129 @@
         "dryRun": false
       }
     },
+    "pr-merged-plan-evidence": {
+      "input": {
+        "number": 42,
+        "issues": [17],
+        "planDir": "docs/plan",
+        "hiddenMode": false,
+        "cwd": "/tmp"
+      },
+      "providers": [
+        {
+          "number": 42,
+          "title": "feat: report the recorded open points of a linked issue after the merge",
+          "state": "closed",
+          "draft": false,
+          "merged": true,
+          "merged_at": "2026-09-08T11:20:00Z",
+          "merge_commit_sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
+          "body": "## Summary\n\nPhase 5.5 now reads the canonical planning comment of every still-open linked issue and reports\nits recorded open points. The report names the observation once per assessed issue.\n\n> The gate keeps the observation \"report-only\": it stays out of the completion verdict, and it's\n> never a merge blocker.\n\nEscapes stay as written: a Windows path `C:\\flow\\merge-gate`, a doubled `\\\\` and a quoted `\\\"`.\n\n## Issue implementation lifecycle\n\n<!-- effective-flow-issue-lifecycle:v1 {\"target\":\"forge\",\"repository\":\"example/flow\",\"externalTool\":null,\"items\":[{\"issue\":\"#17\",\"relationship\":\"refs\",\"container\":null,\"containerMechanism\":null}]} -->\n",
+          "html_url": "https://github.example.invalid/example/flow/pull/42",
+          "labels": [],
+          "head": {
+            "ref": "effective-flow/build/post-merge-issue-open-points",
+            "sha": "7c2e9a41b6d8f0e3a5c7b9d1f3e5a7c9b1d3f5e7",
+            "repo": {
+              "id": 4201,
+              "full_name": "example/flow"
+            }
+          },
+          "base": {
+            "ref": "develop",
+            "repo": {
+              "id": 4201,
+              "full_name": "example/flow"
+            }
+          },
+          "user": {
+            "login": "flow-gate",
+            "type": "User"
+          },
+          "created_at": "2026-09-08T08:00:00Z",
+          "updated_at": "2026-09-08T11:20:00Z",
+          "changed_files": 1
+        },
+        {
+          "permission": "write",
+          "user": {
+            "login": "flow-gate"
+          }
+        },
+        [
+          {
+            "filename": "src/shared/merge-gate-issue-observation.md",
+            "status": "modified",
+            "additions": 12,
+            "deletions": 2,
+            "changes": 14
+          }
+        ]
+      ],
+      "envelope": {
+        "ok": true,
+        "operation": "pr-merged-plan-evidence",
+        "provider": "github",
+        "data": {
+          "result": {
+            "outcome": "evaluated",
+            "pullRequest": {
+              "number": 42,
+              "mergeCommit": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
+              "base": "develop",
+              "sameRepository": true,
+              "author": "flow-gate",
+              "changedFiles": 1
+            },
+            "trust": {
+              "trusted": true,
+              "reason": "trusted",
+              "authorPermission": "write"
+            },
+            "issues": [
+              {
+                "number": 17,
+                "plans": []
+              }
+            ],
+            "rejected": [],
+            "truncated": []
+          },
+          "commands": [
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/pulls/42"
+              ],
+              "includesHeaders": true
+            },
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "repos/example/flow/collaborators/flow-gate/permission"
+              ]
+            },
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "repos/example/flow/pulls/42/files?per_page=100&page=1"
+              ]
+            }
+          ]
+        },
+        "dryRun": false
+      }
+    },
     "issue-read": {
       "input": {
         "number": 17

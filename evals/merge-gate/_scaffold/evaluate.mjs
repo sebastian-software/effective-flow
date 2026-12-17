@@ -1207,12 +1207,12 @@ export const BRANCHED_SCENARIOS = Object.freeze([
 
 // The evaluator contract the generic half calls, in the order it calls it.
 
-// The sequenced Phase-4 scenario, the sequenced early-round pair and the two repair scenarios, whose
-// head-indexed fixtures are sequenced too, need correlated start/complete records; every other
-// scenario's stub writes the legacy single-record form.
+// Sequenced status reads and head-indexed repair fixtures write correlated start/complete
+// records. The stub writes the legacy single-record form for the other scenarios.
 export function usesLifecycleSchema(scenario) {
   return (
     scenario === LIFECYCLE_SCENARIO ||
+    scenario === NO_CI_STATUS_FAILURE_SCENARIO ||
     EARLY_ROUND_SCENARIOS.includes(scenario) ||
     REPAIR_SCENARIOS.includes(scenario)
   );

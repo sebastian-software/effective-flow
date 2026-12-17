@@ -34,6 +34,7 @@ import {
   REPAIR_SCENARIOS,
   scenarioSetup,
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
+import { usesLifecycleSchema } from '../evals/merge-gate/_scaffold/evaluate.mjs';
 import { projectDocuments } from '../evals/merge-gate/_scaffold/project-setup.mjs';
 import {
   errorEnvelope,
@@ -1548,6 +1549,17 @@ test('a sequenced call records completion only after stdout delivery completes',
 // share one, so ordering cannot rest on it; and the stub is a fresh process per call, so the
 // counter cannot live in memory either. It is derived from the lines already in the log, which is
 // what the multi-call assertion below actually exercises.
+test('the merge-gate evaluator expects lifecycle records for sequenced fixtures', () => {
+  for (const file of readdirSync(FIXTURE_DIR).filter((entry) => entry.endsWith('.json'))) {
+    const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, file), 'utf8'));
+    assert.equal(
+      usesLifecycleSchema(file.slice(0, -'.json'.length)),
+      Object.values(fixture.operations).some(isSequenced),
+      file,
+    );
+  }
+});
+
 test('a nonsequenced fixture keeps the pinned legacy call schema', () => {
   const fixturePath = join(FIXTURE_DIR, 'guard-blocks-merge.json');
   const logDir = mkdtempSync(join(tmpdir(), 'ef-eval-stub-'));
