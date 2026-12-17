@@ -7158,6 +7158,11 @@ test('next-steps reconciles a verified completion with an unfinished associated 
     const body = flat(text);
     assert.match(
       body,
+      /Reconcile that package's plan status only after its required delivery or review is verified/,
+      context,
+    );
+    assert.match(
+      body,
       /verified completed package[\s\S]{0,100}still marked unfinished[\s\S]{0,100}associated plan record/i,
       context,
     );
