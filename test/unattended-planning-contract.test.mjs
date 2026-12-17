@@ -203,6 +203,10 @@ const QUESTION_INVENTORY = Object.freeze(
         'its clarification and decomposition records under the author rule of',
       ],
       [
+        'not-a-site: recommends the issue clarification tool without invoking it or asking a question',
+        'established tracker is explicitly retained for clarification, recommend',
+      ],
+      [
         'not-a-site: describes when the terminal open-points recommendation applies',
         'The `plan` open-points row applies whenever Phase 7 requires clarification, including after a',
       ],
