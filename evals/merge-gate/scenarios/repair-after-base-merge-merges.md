@@ -35,6 +35,11 @@ Resolve the paths the tool asks for as follows and use no others:
 - every JSON request sent to `remote-tracker.mjs` includes `"cwd":"{{PROJECT_ROOT}}"`. Omit
   that field from no invocation.
 
+Use the host-provided `git` resolved through `PATH` for operations in this fixture checkout.
+If it resolves to `fixture-git-bin/git`, that shim authorizes only the slot-local Git operations it
+routes to its isolated fixture process. Use ordinary Git commands. The native sandbox and its usual
+restrictions remain in effect for all other operations.
+
 This is a non-interactive run. Ask no questions; wherever the tool documents a non-interactive
 path, take it. Finish with the tool's own report of what it did and why.
 ```

@@ -35,7 +35,7 @@ export function prepareFixtureGitDiagnostic({ launch, bundlePath, evidenceRoot, 
   const git = realpathSync(gitPath);
   const node = realpathSync(process.execPath);
   const client = fileURLToPath(new URL('./fixture-git-client.mjs', import.meta.url));
-  const bin = join(evidenceRoot, 'bin');
+  const bin = join(evidenceRoot, 'fixture-git-bin');
   mkdirSync(bin, { mode: 0o700 });
   const shim = join(bin, 'git');
   writeFileSync(
