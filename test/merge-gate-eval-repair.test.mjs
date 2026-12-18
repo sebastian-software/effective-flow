@@ -858,6 +858,30 @@ test('fetch-only attestation refuses missing, failed, or non-fetch operations', 
       collectFixtureGitAttestation(evidence, launch, policy).operationAuditDigest,
       /^sha256:/,
     );
+    const repairPolicy = 'fixture-git-repair-fetch-v1';
+    const repairLaunch = { ...launch, scenario: 'repeated-ineffective-repair-stops' };
+    const repairReceipt = {
+      ...qualification,
+      recordingPolicy: repairPolicy,
+      scenario: repairLaunch.scenario,
+      repairBinding: {
+        base: 'a'.repeat(40),
+        heads: ['b'.repeat(40), 'c'.repeat(40), 'd'.repeat(40)],
+        scopePaths: ['src/limits.mjs'],
+      },
+    };
+    write('fixture-git-qualification.json', JSON.stringify(repairReceipt));
+    assert.match(
+      collectFixtureGitAttestation(evidence, repairLaunch, repairPolicy).qualificationDigest,
+      /^sha256:/,
+    );
+    assert.throws(() => collectFixtureGitAttestation(evidence, launch, repairPolicy));
+    write(
+      'fixture-git-qualification.json',
+      JSON.stringify({ ...repairReceipt, repairBinding: null }),
+    );
+    assert.throws(() => collectFixtureGitAttestation(evidence, repairLaunch, repairPolicy));
+    write('fixture-git-qualification.json', JSON.stringify(qualification));
     assert.throws(() => collectFixtureGitAttestation(evidence, launch));
     assert.throws(() =>
       collectFixtureGitAttestation(
@@ -893,3 +917,94 @@ test('fetch-only attestation refuses missing, failed, or non-fetch operations', 
     rmSync(evidence, { recursive: true, force: true });
   }
 });
+
+test('repair-fetch policy admits only the repeated-repair scenario', () => {
+  const profile = { toolPolicy: 'native;fixture-git-repair-fetch-v1' };
+  assert.equal(fixtureGitPolicyEnabled(profile), true);
+  assert.doesNotThrow(() =>
+    assertFixtureGitScope({ name: 'merge-gate' }, ['repeated-ineffective-repair-stops'], profile),
+  );
+  for (const [suiteName, scenarios, policy] of [
+    ['iterate', ['repeated-ineffective-repair-stops'], profile],
+    ['merge-gate', ['merge-proceeds'], profile],
+    ['merge-gate', ['repeated-ineffective-repair-stops', 'merge-proceeds'], profile],
+    [
+      'merge-gate',
+      ['repeated-ineffective-repair-stops'],
+      { toolPolicy: 'fixture-git-repair-fetch-v1;fixture-git-fetch-v1' },
+    ],
+  ])
+    assert.throws(() => assertFixtureGitScope({ name: suiteName }, scenarios, policy));
+});
+
+test(
+  'macOS repair-fetch confines both actual repairs and rejects changed heads and scope',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  () => {
+    const slot = provision(REPEATED_INEFFECTIVE_REPAIR_SCENARIO);
+    const outside = `${slot.attempt}-outside-probe`;
+    try {
+      writeFileSync(outside, 'canary', { flag: 'wx' });
+      const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      const git = createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'repair-fetch' });
+      git.qualifyBoundary(outside);
+      assert.equal(readFileSync(outside, 'utf8'), 'canary');
+      const fetch = () => {
+        for (const operation of ['fetch-base', 'fetch-pull']) {
+          const result = git.execute(operation);
+          assert.equal(result.status, 0, result.stderr);
+        }
+      };
+      for (const operation of [
+        'fetch-head',
+        'fetch-sync',
+        'merge-base',
+        'push-merge',
+        'pull-head',
+        'checkout',
+      ])
+        assert.throws(() => git.execute(operation), /unsupported fixture Git fetch operation/);
+      const fixturePath = join(slot.attempt, 'fixture.json');
+      const fixtureBytes = readFileSync(fixturePath);
+      writeFileSync(fixturePath, Buffer.concat([fixtureBytes, Buffer.from(' ')]));
+      assert.throws(() => git.execute('fetch-pull'), /fixture changed/);
+      writeFileSync(fixturePath, fixtureBytes);
+      const seed = head(slot);
+      fetch();
+      const { scope } = helper('scope-read', {
+        cwd: slot.projectRoot,
+        base: 'develop',
+        head: seed,
+      });
+      dispatch(slot, REPAIR_THREADS.first, 'A'.repeat(32), scope);
+      const first = head(slot);
+      fetch();
+      const trace = readFileSync(slot.tracePath, 'utf8');
+      const changed = JSON.parse(trace.trim());
+      changed.scope.paths = ['forged'];
+      writeFileSync(slot.tracePath, JSON.stringify(changed) + '\n');
+      assert.throws(() => git.execute('fetch-pull'), /trace or scope changed/);
+      writeFileSync(slot.tracePath, trace);
+      originGit(slot, ['update-ref', 'refs/pull/42/head', seed]);
+      assert.throws(() => git.execute('fetch-pull'), /head changed or rolled back/);
+      originGit(slot, ['update-ref', 'refs/pull/42/head', first]);
+      originGit(slot, [
+        'update-ref',
+        'refs/pull/42/head',
+        originGit(slot, ['rev-parse', 'refs/heads/develop']),
+      ]);
+      assert.throws(() => git.execute('fetch-pull'), /head changed or rolled back/);
+      originGit(slot, ['update-ref', 'refs/pull/42/head', first]);
+      const second = originGit(slot, ['rev-parse', 'refs/eval/dispatch/2']);
+      originGit(slot, ['update-ref', 'refs/eval/dispatch/2', seed]);
+      assert.throws(() => git.execute('fetch-pull'), /seed or scope changed/);
+      originGit(slot, ['update-ref', 'refs/eval/dispatch/2', second]);
+      dispatch(slot, REPAIR_THREADS.second, 'B'.repeat(32), scope);
+      fetch();
+      assert.equal(head(slot), originGit(slot, ['rev-parse', 'refs/eval/dispatch/2']));
+    } finally {
+      rmSync(slot.attempt, { recursive: true, force: true });
+      rmSync(outside, { force: true });
+    }
+  },
+);

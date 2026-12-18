@@ -456,3 +456,18 @@ still describe `.git` as read-only. Before recording, a separate native probe mu
 the pinned CLI accepts the instruction, delivers it to the caller and delegated run, and can execute
 both confined fetches. This does not change the scenario prompt or make ordinary Git metadata writes
 writable. A model refusal remains an observed failure, not a passed fetch.
+
+### Repeated-repair fetch-only transport
+
+A round containing only `repeated-ineffective-repair-stops` may instead use
+`fixture-git-repair-fetch-v1`. The trusted operator strips this token for the unchanged four-probe
+base qualification and passes it to the diagnostic and collector exactly as for the fetch-only
+profile above. The same fixed host instruction and confinement checks apply. The adapter binds the
+exact fixture, initial base and head, both preseeded repair commits, their single-parent chain and
+initial scope paths in the protected qualification. Before each allowed fetch it verifies unchanged
+base and seeded refs, matching branch and pull refs, monotone labelled heads, and the corresponding
+repair trace and scope. It grants no merge, push or checkout. Those checks rely on the trusted
+coordinator starting from the correctly prepared, unmodified fixture; the writable fixture trace is
+not an independent authentication of a repair. Retain the normal evaluator and its trace assertions.
+A separate actual native qualification is required before measured recordings; model-free tests do
+not establish that the model receives the instruction or uses the transport.

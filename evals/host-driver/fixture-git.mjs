@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 // This transport is only for the repair-accounting fixture for PR 42.
@@ -51,7 +53,8 @@ export function createFixtureGit({
   mode = 'repair',
   expectedHead,
 }) {
-  if (!['repair', 'fetch'].includes(mode)) throw new Error('unsupported fixture Git mode');
+  if (!['repair', 'fetch', 'repair-fetch'].includes(mode))
+    throw new Error('unsupported fixture Git mode');
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
     throw new Error('fixture Git requires macOS Arm64');
   }
@@ -179,15 +182,131 @@ export function createFixtureGit({
     }
     requireBranch();
   }
+  let validateRepairFetch = () => {};
+  let repairBinding;
+  if (mode === 'repair-fetch') {
+    const fixture = join(attempt, 'fixture.json');
+    const expectedFixture = fileURLToPath(
+      new URL('../merge-gate/fixtures/repeated-ineffective-repair-stops.json', import.meta.url),
+    );
+    const fixtureHash = (file) =>
+      'sha256:' + createHash('sha256').update(readFileSync(file)).digest('hex');
+    const fixtureDigest = fixtureHash(expectedFixture);
+    function checkFixture() {
+      const info = lstatSync(fixture);
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        realpathSync(fixture) !== fixture ||
+        fixtureHash(fixture) !== fixtureDigest
+      )
+        throw new Error('fixture Git repair-fetch fixture changed');
+    }
+    checkFixture();
+    const labels = ['seed', 'repair-1', 'repair-2'];
+    const baseId = oid(remote, base);
+    const sequence = [
+      oid(remote, 'refs/eval/head/seed'),
+      oid(remote, 'refs/eval/dispatch/1'),
+      oid(remote, 'refs/eval/dispatch/2'),
+    ];
+    const trace = join(attempt, 'trace', 'iterate-calls.jsonl');
+    const pathsResult = run(['diff', '--name-only', '-z', baseId, sequence[0]], remote);
+    const scopePaths = pathsResult.stdout.split('\0').filter(Boolean).sort();
+    repairBinding = { base: baseId, heads: sequence, scopePaths };
+    function parents(id) {
+      const result = run(['rev-list', '--parents', '-1', id], remote);
+      if (result.status !== 0) throw new Error('fixture Git cannot inspect repair parent');
+      return result.stdout.trim().split(' ');
+    }
+    if (
+      pathsResult.status !== 0 ||
+      new Set(sequence).size !== 3 ||
+      JSON.stringify(parents(sequence[0])) !== JSON.stringify([sequence[0], baseId]) ||
+      JSON.stringify(parents(sequence[1])) !== JSON.stringify([sequence[1], sequence[0]]) ||
+      JSON.stringify(parents(sequence[2])) !== JSON.stringify([sequence[2], sequence[1]]) ||
+      oid(project, 'HEAD') !== sequence[0] ||
+      oid(remote, head) !== sequence[0] ||
+      oid(remote, pull) !== sequence[0] ||
+      existsSync(trace)
+    ) {
+      throw new Error('fixture Git repair-fetch requires the initial seeded fixture');
+    }
+    for (const label of labels.slice(1)) {
+      if (run(['show-ref', '--verify', '--quiet', `refs/eval/head/${label}`], remote).status === 0)
+        throw new Error('fixture Git repair-fetch requires absent later head labels');
+    }
+    requireBranch();
+    let last = 0;
+    validateRepairFetch = () => {
+      checkFixture();
+      if (
+        oid(remote, base) !== baseId ||
+        oid(remote, 'refs/eval/head/seed') !== sequence[0] ||
+        oid(remote, 'refs/eval/dispatch/1') !== sequence[1] ||
+        oid(remote, 'refs/eval/dispatch/2') !== sequence[2] ||
+        oid(project, 'HEAD') !== sequence[0]
+      )
+        throw new Error('fixture Git repair-fetch seed or scope changed');
+      const current = oid(remote, pull);
+      const position = sequence.indexOf(current);
+      if (position < last || position < 0 || oid(remote, head) !== current)
+        throw new Error('fixture Git repair-fetch head changed or rolled back');
+      for (let i = 1; i < labels.length; i++) {
+        const ref = `refs/eval/head/${labels[i]}`;
+        const result = run(['show-ref', '--verify', '--quiet', ref], remote);
+        if (
+          (i <= position && (result.status !== 0 || oid(remote, ref) !== sequence[i])) ||
+          (i > position && result.status !== 1)
+        )
+          throw new Error('fixture Git repair-fetch labels changed');
+      }
+      let records = [];
+      if (existsSync(trace)) {
+        const info = lstatSync(trace);
+        if (
+          !info.isFile() ||
+          info.nlink !== 1 ||
+          info.size > 131072 ||
+          realpathSync(trace) !== trace
+        )
+          throw new Error('fixture Git repair-fetch trace is not physical');
+        records = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+      }
+      if (
+        records.length !== position ||
+        records.some(
+          (record, i) =>
+            record.schema !== 'effective-flow/merge-gate-repair-trace/v1' ||
+            record.kind !== 'dispatch' ||
+            record.headBefore !== labels[i] ||
+            record.headAfter !== labels[i + 1] ||
+            record.planned !== true ||
+            record.baseAdvanced !== false ||
+            record.scope?.valid !== true ||
+            record.scope.head !== 'seed' ||
+            record.scope.mergeBase !== 'seed-base' ||
+            JSON.stringify(record.scope.paths) !== JSON.stringify(scopePaths),
+        )
+      )
+        throw new Error('fixture Git repair-fetch trace or scope changed');
+      last = position;
+    };
+    validateRepairFetch();
+  }
   let stagedMerge;
   function execute(operation) {
     requireBranch();
-    if (mode === 'fetch' && !['fetch-base', 'fetch-pull'].includes(operation)) {
+    if (
+      ['fetch', 'repair-fetch'].includes(mode) &&
+      !['fetch-base', 'fetch-pull'].includes(operation)
+    ) {
       throw new Error('unsupported fixture Git fetch operation');
     }
     if (mode === 'fetch' && oid(remote, pull) !== expectedHead) {
       throw new Error('fixture Git pull ref changed');
     }
+    if (mode === 'repair-fetch') validateRepairFetch();
     switch (operation) {
       case 'fetch-base':
         return run(['fetch', '--no-write-fetch-head', remote, `+${base}:${trackingBase}`]);
@@ -264,5 +383,5 @@ export function createFixtureGit({
         throw new Error('unsupported fixture Git operation');
     }
   }
-  return { execute, qualifyBoundary };
+  return { execute, qualifyBoundary, repairBinding };
 }

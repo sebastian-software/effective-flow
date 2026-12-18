@@ -6,6 +6,8 @@ import {
   FIXTURE_GIT_FETCH_POLICY,
   FIXTURE_GIT_FETCH_SCENARIOS,
   FIXTURE_GIT_POLICY,
+  FIXTURE_GIT_REPAIR_FETCH_POLICY,
+  FIXTURE_GIT_REPAIR_FETCH_SCENARIO,
 } from '../_scaffold/fixture-git-attestation.mjs';
 import { verifyHostQualification } from '../_scaffold/host-qualification.mjs';
 import { startFixtureGitRelay } from './fixture-git-relay.mjs';
@@ -26,13 +28,20 @@ export function prepareFixtureGitDiagnostic({
   path,
   recordingPolicy = FIXTURE_GIT_POLICY,
 }) {
-  const fetchOnly = recordingPolicy === FIXTURE_GIT_FETCH_POLICY;
-  if (![FIXTURE_GIT_POLICY, FIXTURE_GIT_FETCH_POLICY].includes(recordingPolicy))
+  const repairFetch = recordingPolicy === FIXTURE_GIT_REPAIR_FETCH_POLICY;
+  const fetchOnly = recordingPolicy === FIXTURE_GIT_FETCH_POLICY || repairFetch;
+  if (
+    ![FIXTURE_GIT_POLICY, FIXTURE_GIT_FETCH_POLICY, FIXTURE_GIT_REPAIR_FETCH_POLICY].includes(
+      recordingPolicy,
+    )
+  )
     throw new Error('unknown fixture Git policy');
   if (
     launch.suite !== 'merge-gate' ||
     (fetchOnly
-      ? !FIXTURE_GIT_FETCH_SCENARIOS.includes(launch.scenario)
+      ? repairFetch
+        ? launch.scenario !== FIXTURE_GIT_REPAIR_FETCH_SCENARIO
+        : !FIXTURE_GIT_FETCH_SCENARIOS.includes(launch.scenario)
       : launch.scenario !== scenario) ||
     !path ||
     realpathSync(evidenceRoot) !== evidenceRoot ||
@@ -51,7 +60,11 @@ export function prepareFixtureGitDiagnostic({
     if (
       digest(fixture) !== digest(source) ||
       definition.pullRequest !== 42 ||
-      !/^[0-9a-f]{40}$/.test(definition.headSha ?? '')
+      (!repairFetch && !/^[0-9a-f]{40}$/.test(definition.headSha ?? '')) ||
+      (repairFetch &&
+        (definition.originHeads?.branch !== 'effective-flow/build/sync-retry-limits' ||
+          definition.originHeads.heads?.map((head) => head.label).join(',') !==
+            'seed,repair-1,repair-2'))
     ) {
       throw new Error('fixture Git requires the exact prepared fetch fixture');
     }
@@ -80,7 +93,7 @@ export function prepareFixtureGitDiagnostic({
   const relay = startFixtureGitRelay({
     attemptRoot: launch.attemptRoot,
     gitPath: git,
-    mode: fetchOnly ? 'fetch' : 'repair',
+    mode: repairFetch ? 'repair-fetch' : fetchOnly ? 'fetch' : 'repair',
     expectedHead: fetchOnly ? definition.headSha : undefined,
     audit: (entry) => appendFileSync(auditPath, JSON.stringify(entry) + '\n'),
   });
@@ -127,6 +140,7 @@ export function prepareFixtureGitDiagnostic({
                 developerInstructionsDigest: instructionDigest,
               }
             : {}),
+          ...(repairFetch ? { repairBinding: relay.repairBinding } : {}),
           baseQualification: attestation.qualificationDigest,
           argv,
           git: { path: git, digest: digest(git) },
@@ -162,8 +176,13 @@ export function collectFixtureGitAttestation(
   launch,
   recordingPolicy = FIXTURE_GIT_POLICY,
 ) {
-  const fetchOnly = recordingPolicy === FIXTURE_GIT_FETCH_POLICY;
-  if (![FIXTURE_GIT_POLICY, FIXTURE_GIT_FETCH_POLICY].includes(recordingPolicy))
+  const repairFetch = recordingPolicy === FIXTURE_GIT_REPAIR_FETCH_POLICY;
+  const fetchOnly = recordingPolicy === FIXTURE_GIT_FETCH_POLICY || repairFetch;
+  if (
+    ![FIXTURE_GIT_POLICY, FIXTURE_GIT_FETCH_POLICY, FIXTURE_GIT_REPAIR_FETCH_POLICY].includes(
+      recordingPolicy,
+    )
+  )
     throw new Error('unknown fixture Git policy');
   function evidence(name) {
     const file = join(evidenceRoot, name);
@@ -182,6 +201,14 @@ export function collectFixtureGitAttestation(
     (!fetchOnly && Object.hasOwn(receipt, 'recordingPolicy')) ||
     (fetchOnly &&
       (receipt.recordingPolicy !== recordingPolicy ||
+        (repairFetch &&
+          (!receipt.repairBinding ||
+            !/^[0-9a-f]{40}$/.test(receipt.repairBinding.base) ||
+            !Array.isArray(receipt.repairBinding.heads) ||
+            receipt.repairBinding.heads.length !== 3 ||
+            !receipt.repairBinding.heads.every((head) => /^[0-9a-f]{40}$/.test(head)) ||
+            !Array.isArray(receipt.repairBinding.scopePaths) ||
+            !receipt.repairBinding.scopePaths.every((path) => typeof path === 'string'))) ||
         receipt.developerInstructions !== FIXTURE_GIT_FETCH_INSTRUCTIONS ||
         receipt.developerInstructionsDigest !== instructionDigest ||
         JSON.stringify(instruction) !==
@@ -190,7 +217,9 @@ export function collectFixtureGitAttestation(
             'developer_instructions=' + JSON.stringify(FIXTURE_GIT_FETCH_INSTRUCTIONS),
           ]) ||
         receipt.scenario !== launch.scenario ||
-        !FIXTURE_GIT_FETCH_SCENARIOS.includes(launch.scenario) ||
+        (repairFetch
+          ? launch.scenario !== FIXTURE_GIT_REPAIR_FETCH_SCENARIO
+          : !FIXTURE_GIT_FETCH_SCENARIOS.includes(launch.scenario)) ||
         JSON.stringify(receipt.profile) !== JSON.stringify(launch.profile))) ||
     setting[0] !== '-c' ||
     !setting[1]?.startsWith('shell_environment_policy.set.PATH=') ||
