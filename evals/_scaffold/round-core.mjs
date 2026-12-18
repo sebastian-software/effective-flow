@@ -1557,12 +1557,43 @@ function assertCopiedArtifacts(suite, entry, target) {
 }
 
 export function publishRound(suite, { handle, base, ...options }) {
-  return publishRounds(suite, { ...options, rounds: [{ handle, base }] });
+  return publishRoundSources(suite, { ...options, rounds: [{ handle, base }] }, false);
 }
 
 // Each selected scenario is copied from one complete, original round. The original slot paths,
 // prompt, seal and host attestation are revalidated in place before any archive is installed.
-export function publishRounds(
+export function publishRounds(suite, options) {
+  return publishRoundSources(suite, options, true);
+}
+
+function commonGitDirectory(checkout) {
+  const [topLevel, common] = execFileSync(
+    'git',
+    ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'],
+    { cwd: checkout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+    .trimEnd()
+    .split('\n');
+  if (realpathSync(topLevel) !== checkout) throw new Error('not a physical worktree root');
+  return realpathSync(common);
+}
+
+function assertLinkedRoundSource(checkout) {
+  if (checkout === PHYSICAL_REPOSITORY_ROOT) return;
+  try {
+    if (
+      typeof checkout === 'string' &&
+      isAbsolute(checkout) &&
+      commonGitDirectory(checkout) === commonGitDirectory(PHYSICAL_REPOSITORY_ROOT)
+    )
+      return;
+  } catch {
+    // Missing and unrelated checkouts cannot serve as selected round sources.
+  }
+  throw new Error(`publication source is outside the repository's linked worktrees: ${checkout}`);
+}
+
+function publishRoundSources(
   suite,
   {
     rounds,
@@ -1570,6 +1601,7 @@ export function publishRounds(
     publicationRoot = suite.root,
     publicationRuntimeRoot,
   },
+  allowLinkedSources,
 ) {
   const publicationLock = publicationLockPath(suite, publicationRoot, publicationRuntimeRoot);
   if (!Array.isArray(rounds) || rounds.length === 0) {
@@ -1577,7 +1609,11 @@ export function publishRounds(
   }
   const sources = new Map();
   for (const { handle, base = suite.sandboxBase, scenarios } of rounds) {
-    const { manifest, roundRoot } = loadRound(suite, handle, { base });
+    const { manifest, roundRoot } = loadRound(suite, handle, {
+      base,
+      mutating: !allowLinkedSources,
+    });
+    if (allowLinkedSources) assertLinkedRoundSource(manifest.creatorCheckout);
     const selection = scenarios ?? manifest.scenarios;
     if (!Array.isArray(selection) || selection.length === 0) {
       throw new Error('publication source requires a nonempty scenario selection');

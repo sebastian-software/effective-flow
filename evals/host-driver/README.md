@@ -430,6 +430,6 @@ decide the result.
 The suite publisher accepts complete scenario populations drawn from disjoint sealed rounds.
 Use `pnpm eval merge-gate publish --sources FILE` with a JSON array of
 `{ "handle": "ROUND_OR_MANIFEST", "scenarios": ["SCENARIO"] }` entries. Omit `scenarios` to
-select the whole source round. An explicit `base` can name that source's physical sandbox base.
-The publisher revalidates the original seals, paths, prompts, identities and receipts for every
+select the whole source round. Supply `base` for any source outside the default sandbox base. The publisher reads sources in
+linked worktrees of the same Git repository and does not change those rounds. It revalidates the original seals, paths, prompts, identities and receipts for every
 selected slot and installs one complete canonical generation.
