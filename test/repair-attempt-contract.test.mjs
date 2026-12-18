@@ -440,7 +440,16 @@ test('the repair-progress report loads in Phase 6 before the wisdom file is dele
 // the `build` map and another way in an observation would make every re-report `new`.
 test('record and evaluate join on one stated reviewer and durable-key encoding', () => {
   const checkpoints = flat(repairCheckpoints);
-  assert.match(checkpoints, /store `data\.state` with that call's `data\.counts`/, 'counts stored');
+  assert.match(
+    checkpoints,
+    /persist `\{state, counts\}` from `data` as JSON in the wisdom file, replacing the previous pair/,
+    'the latest state and counts are stored together',
+  );
+  assert.match(
+    checkpoints,
+    /parsing that saved JSON and assigning its full `state` directly/,
+    'calls consume the stored state without reconstructing the round data',
+  );
   assert.match(
     checkpoints,
     /`reviewer` is the configured login as "Matching a configured login"[^.]*collapsed it/,
