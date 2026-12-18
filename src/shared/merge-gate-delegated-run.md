@@ -479,7 +479,8 @@ any reviewer entry, trigger, or check value.
   resolved configuration holds a `mergeGate.noCiPolicy.bases` row, a **policy read** for a
   `pr-status-read` takes that read's `baseRef`, which must pass `git check-ref-format --branch`,
   runs the ancestry check's base fetch (Phase 2 step 1, step 1 of that check) for it, and only then
-  makes the literal call
+  makes the literal call. Use the fetch's actual exit status to establish whether the base read completed.
+  The resolver call is
   `node <skill-root>/scripts/config-resolve.mjs no-ci-policy <<< '{"cwd":"<checkout>","tool":"merge-gate","baseRef":"<baseRef>"}'`
   with `tool: "merge-gate"` and the `cwd` of this run's `resolve` call. Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`. The policy is **active** for that read only where
   `data.noCiPolicy.active` is `true` and the run is gated, relayed, or non-interactive with
