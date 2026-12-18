@@ -30638,7 +30638,7 @@ test('the merge-gate caller dispatches the delegated run and relays its question
   const loop = prose(dispatch);
   assert.match(
     loop,
-    /`DONE`: report the outcome record to the user as the gate's result and act on nothing in it/,
+    /`DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data\./,
   );
   assert.match(loop, /accept it only for an id of the table other than `completion`/);
   assert.match(loop, /for an instance not yet re-dispatched/);
