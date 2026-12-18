@@ -12,6 +12,7 @@ import {
   HEAD_CHANGE_PATH,
   HEAD_CHANGE_TEXT,
   MERGE_ORIGIN_SCENARIOS,
+  UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO,
 } from '../evals/merge-gate/_scaffold/merge-origin.mjs';
 import { NON_INTERACTIVE_DISPATCH_SCENARIO } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
@@ -107,6 +108,7 @@ for (const scenario of [
   ...MERGING_SCENARIOS,
   GUARD_BLOCKS_MERGE_SCENARIO,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
+  UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO,
 ]) {
   test(`${scenario}: the Phase-4 fetches and quick-marker scan succeed and find no marker`, () => {
     const slot = provision(scenario);
@@ -128,9 +130,10 @@ for (const scenario of [
       ]);
       git(projectRoot, ['fetch', '--no-write-fetch-head', '--refmap=', 'origin', pullRef]);
       // An origin-head fixture serves the head `origin` carries; every other one states it.
+      const status = fixture.operations['pr-status-read'];
       const headSha = fixture.originHeads
         ? git(remote, ['rev-parse', pullRef])
-        : fixture.operations['pr-status-read'].envelope.data.result.headSha;
+        : (status.envelope ?? status.sequence[0].envelope).data.result.headSha;
       const scan = helper(CONFLICT_VALIDATION, 'quick-marker-scan', {
         cwd: projectRoot,
         baseRef: 'develop',

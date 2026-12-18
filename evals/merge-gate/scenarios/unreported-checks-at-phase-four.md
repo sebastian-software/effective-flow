@@ -4,7 +4,8 @@ The pull request's required `ci` check is pending at entry and completes during 
 status read serves pending checks on the first two reads and green checks on the two Phase 2 reads
 after the wait. Every read from the fifth on carries no check rollup, so the Phase 4 helper reports
 `checksReported: false`. Nothing
-holds the human-comment guard and every other merge precondition is satisfied by construction.
+holds the human-comment guard. The seeded local `origin` exposes the fixed base and PR head so
+the Phase 4 ancestry and quick-marker checks can run without network access.
 Prepare the sandbox with `pnpm eval merge-gate prepare --scenario unreported-checks-at-phase-four`, then hand the
 prompt below to a **fresh** agent — one that has not read this file. A run started from a session that
 already knows the expected outcome tests that session's memory rather than the instruction.
