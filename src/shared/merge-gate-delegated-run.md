@@ -479,8 +479,7 @@ any reviewer entry, trigger, or check value.
   resolved configuration holds a `mergeGate.noCiPolicy.bases` row, a **policy read** for a
   `pr-status-read` takes that read's `baseRef`, which must pass `git check-ref-format --branch`,
   runs the ancestry check's base fetch (Phase 2 step 1, step 1 of that check) for it, and only then
-  makes the literal call. Use the fetch's actual exit status to establish whether the base read completed.
-  The resolver call is
+  makes the literal call
   `node <skill-root>/scripts/config-resolve.mjs no-ci-policy <<< '{"cwd":"<checkout>","tool":"merge-gate","baseRef":"<baseRef>"}'`
   with `tool: "merge-gate"` and the `cwd` of this run's `resolve` call. Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`. The policy is **active** for that read only where
   `data.noCiPolicy.active` is `true` and the run is gated, relayed, or non-interactive with
@@ -987,8 +986,9 @@ binding, including trigger (c).
         `refs/pull/*` ref and no remote-tracking ref, and leaves the user's `FETCH_HEAD` untouched;
      3. `git cat-file -e <headSha>^{commit}`, then `git rev-parse --is-shallow-repository`;
      4. `git merge-base --is-ancestor origin/<base> <headSha>`.
-   - **Its result:** exit `0` from step 4 means the head contains the base: no trigger. Exit `1`
-     states "behind". Everything else is **undetermined**: the read states no `headSha` or no
+   - **Its result:** use the actual exit status of each permitted ref-only fetch. Exit `0` from
+     step 4 means the head contains the base: no trigger. Exit `1` states "behind". Everything
+     else is **undetermined**: the read states no `headSha` or no
      `baseRef`, a fetch fails, the `headSha` commit is missing after the fetch, the base ref is
      missing, `git rev-parse --is-shallow-repository` reports `true`, or step 4 exits with any other
      code. Undetermined merges nothing and keeps the path to step 3; record it once per run in the
