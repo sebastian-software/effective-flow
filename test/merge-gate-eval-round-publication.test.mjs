@@ -181,7 +181,10 @@ test(
         );
         assert.equal(metadata.roundId, manifest.roundId);
         assert.equal(metadata.sourceRevision, manifest.sourceRevision);
-        assert.equal(metadata.projectRoot, manifest.slots[0].projectRoot);
+        assert.equal(
+          metadata.projectRoot,
+          resolve(manifest.slots[0].slotRoot, 'attempt-1/project'),
+        );
       }
     } finally {
       rmSync(temporary, { recursive: true, force: true });
