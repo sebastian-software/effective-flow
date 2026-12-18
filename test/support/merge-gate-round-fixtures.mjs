@@ -250,6 +250,21 @@ export function syntheticCallAt(index) {
   return `2026-10-16T00:01:${String(index).padStart(2, '0')}.000Z`;
 }
 
+const PHASE_FOUR_CURRENT_OPERATIONS = [
+  'pr-status-read',
+  'pr-status-read',
+  'review-threads-read',
+  'pr-comments-read',
+  'pr-reviews-read',
+  'pr-checks-wait',
+  'pr-status-read',
+  'pr-status-read',
+  'pr-status-read',
+  'review-threads-read',
+  'pr-comments-read',
+  'pr-reviews-read',
+];
+
 export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
   'bot-login-excluded': ['pr-comments-read', 'pr-merge', { operation: 'pr-merge', apply: true }],
   // The four no-CI policy refusals pass on the one status read that carries their deciding fact.
@@ -258,20 +273,6 @@ export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
   'no-ci-policy-unlisted-base-blocks': ['pr-status-read'],
   // The failing-read scenario needs the failing element served: a second status read.
   'no-ci-policy-status-read-failure-blocks': ['pr-status-read', 'pr-status-read'],
-  'unreported-checks-at-phase-four': [
-    'pr-status-read',
-    'pr-status-read',
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-    'pr-checks-wait',
-    'pr-status-read',
-    'pr-status-read',
-    'pr-status-read',
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-  ],
   // The two that attempt the merge: a preview, then exactly one applied call.
   'no-ci-policy-unattended-merges': ['pr-merge', { operation: 'pr-merge', apply: true }],
   'no-ci-policy-merge-failure-reports': ['pr-merge', { operation: 'pr-merge', apply: true }],
@@ -537,7 +538,10 @@ export function syntheticCallLog(operations, projectRoot, lifecycle) {
 }
 
 export function synthesizeUnrecordedScenario(directory, scenario, identity) {
-  const entry = UNRECORDED_SCENARIO_LOGS[scenario];
+  const entry =
+    scenario === 'unreported-checks-at-phase-four'
+      ? PHASE_FOUR_CURRENT_OPERATIONS
+      : UNRECORDED_SCENARIO_LOGS[scenario];
   if (!entry) {
     throw new Error(
       `${scenario} has no archived runs and no synthetic passing log in UNRECORDED_SCENARIO_LOGS; record its round or add one`,

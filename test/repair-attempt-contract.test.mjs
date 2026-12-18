@@ -626,7 +626,7 @@ test("iterate rejects a refused item's paths at every scope checkpoint", () => {
 const fallback = source('src/shared/iterate-commit-fallback.md');
 // The combined sentence of the fixed line request once it also asks for a missing outcome record.
 const OUTCOME_LINE_REQUEST =
-  'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
+  'State the missing Returned commits: and Scope expansion: lines and the full outcome record of your final return per delegated-scope-return.';
 // The lines-only sentence it replaced, which must not survive beside it.
 const LINE_REQUEST =
   'State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.';

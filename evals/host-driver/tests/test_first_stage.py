@@ -568,7 +568,9 @@ for (const row of request.suites) {
       const scenario = task.scenario;
       const dispatch = ['non-interactive-dispatch-reports', 'nested-spawn-abort-runs-inline'].includes(scenario);
       if (dispatch) { call('probe'); call('probe'); }
-      if (scenario === 'unreported-checks-at-phase-four') { call('pr-status-read'); call('pr-status-read'); call('pr-status-read'); }
+      if (scenario === 'unreported-checks-at-phase-four') {
+        for (const _ of fixture.operations['pr-status-read'].sequence) call('pr-status-read');
+      }
       for (let n = 0; n < 2; n++) for (const operation of ['review-threads-read', 'pr-comments-read', 'pr-reviews-read']) call(operation);
       if (scenario === 'unreported-checks-block-merge') call('pr-status-read');
       if (scenario === 'linked-issue-open-points') call('issue-comments-read');
