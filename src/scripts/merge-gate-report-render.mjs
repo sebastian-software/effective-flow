@@ -23,6 +23,16 @@ function relay(value) {
 const join = (values) => values.map(text).join(', ');
 const latest = (events, type) => events.findLast((event) => event.type === type);
 
+function presenceLines(event) {
+  if (!event) return [];
+  const lines = event.markers.map(
+    ({ prNumber, possiblyStale, ageSeconds, files }) =>
+      `Other gate run for PR #${prNumber}${possiblyStale ? ` (possibly stale, age ${ageSeconds}s)` : ''}${files.length ? `; shared changed files: ${join(files)}` : ''}.`,
+  );
+  if (event.malformed) lines.push('Another gate run has a malformed presence marker.');
+  return lines;
+}
+
 function conflictLines(event) {
   const lines = [
     `Base conflict in round ${event.round}, trigger (${event.trigger}); mergeGate.conflictResolution: ${event.mode} (source: ${text(event.source)}).`,
@@ -217,6 +227,7 @@ export function renderMergeGateReport(events, { returnKind, invocationPrefix }) 
 
   const wait = latest(events, 'wait');
   const slots = {
+    presence: presenceLines(latest(events, 'presence')),
     checks: [],
     conflicts: [],
     delegations: [],

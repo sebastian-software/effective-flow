@@ -108,6 +108,7 @@ test('the format fragment pins slot order and the three field kinds preserve saf
     options,
   );
   assert.deepEqual(Object.keys(report), [
+    'presence',
     'checks',
     'conflicts',
     'delegations',
@@ -279,4 +280,26 @@ test('the delegated run loads only the named branch rules and renders before cle
     read('tools/merge-gate'),
     /Whenever the caller deletes the wisdom file, including on an inline host-pr-watch ending, first\s+call `merge-gate run-record delete`/,
   );
+});
+
+test('presence report preserves validated PR notices and escapes file names', () => {
+  const event = {
+    type: 'presence',
+    markers: [
+      { prNumber: 41, possiblyStale: true, ageSeconds: 7200, files: ['src/[unsafe].js'] },
+      { prNumber: 42, possiblyStale: false, ageSeconds: 2, files: [] },
+    ],
+    malformed: 1,
+  };
+  assert.equal(eventProblem(event), null);
+  const lines = renderMergeGateReport([event], options).presence;
+  assert.match(lines[0], /PR #41.*possibly stale.*7200s/);
+  assert.ok(lines[0].includes('\\[unsafe\\]'));
+  assert.match(lines[1], /PR #42/);
+  assert.match(lines[2], /malformed/);
+  assert.notEqual(
+    eventProblem({ ...event, markers: [{ ...event.markers[0], prNumber: '41' }] }),
+    null,
+  );
+  assert.deepEqual(renderMergeGateReport([], options).presence, []);
 });

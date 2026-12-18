@@ -37,10 +37,12 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
    text is not shown". A gated run poses the question below once per state digest; a relayed run
    returns `BLOCKED-USER ready-for-review` with that evidence. `Keep draft` ends the run with its
    report and leaves the pull request unchanged.
-6. **Ready step**, after `Mark ready and continue` only: read the status, threads, comments and
-   submitted reviews fresh, status first. Wait for all four responses, then call `pr-draft-classify`
-   again as in step 3, in a separate command. This second classification supplies the ready-step
-   verdict even on the same head. Where the status no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the run as condition 8 does. For the fresh
+6. **Ready step**, after `Mark ready and continue` only: call
+   `node <skill-root>/scripts/merge-gate-ready-snapshot.mjs read <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>,"provider":"<provider>","headSha":"<VERIFIED_HEAD_SHA>","baseRef":"<baseRef>"}'`.
+   The helper reads status first, then the three guard surfaces together, waits for all four
+   responses, then calls `pr-draft-classify` again in its own tracker command. Use all five
+   `data.parts` results as this ready-step batch. A failed helper ends the run before any ready
+   preview or mutation. This second classification supplies the ready-step verdict even on the same head. Where the status no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the run as condition 8 does. For the fresh
    base and head, fetch and pin the target, rerun
    condition 13 and apply its merge-route decision, including fresh GitHub squash qualification,
    before any `pr-mark-ready` preview or mutation.

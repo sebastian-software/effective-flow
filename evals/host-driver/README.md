@@ -433,3 +433,26 @@ Use `pnpm eval merge-gate publish --sources FILE` with a JSON array of
 select the whole source round. Supply `base` for any source outside the default sandbox base. The publisher reads sources in
 linked worktrees of the same Git repository and does not change those rounds. It revalidates the original seals, paths, prompts, identities and receipts for every
 selected slot and installs one complete canonical generation.
+
+### Fetch-only fixture transport
+
+A round containing exactly one of `merge-proceeds` or `plan-closeout-plan-only-merges` may use
+`fixture-git-fetch-v1` after the native tool policy. This is a separate profile from the repair
+transport. The trusted operator strips that suffix before verifying the unmodified four-probe native
+launch, then passes `recordingPolicy: 'fixture-git-fetch-v1'` to
+`prepareFixtureGitDiagnostic`. The diagnostic checks the exact fixture and seeded refs, qualifies
+the same confined Git boundary, and adds the shim to the native shell PATH. For this profile it also adds the fixed, source-owned
+`developer_instructions` text describing the fixture-only transport; the qualification binds the
+exact instruction bytes, digest and actual argv. Its relay accepts only
+fetching the fixed local base and pull-request refs; it does not grant Git merge or push authority.
+The underlying native sandbox and its `.git` write restriction stay in place.
+
+The operator passes the same policy as the third argument to `collectFixtureGitAttestation` after
+an error-free completed turn, and attaches its three digests as `fixtureGit` to the host receipt.
+This collector requires successful relay audit entries for both fetches. Keep the qualification,
+raw audit, native output, fixture, original launch and evaluator evidence together. A successful
+model-free confinement test does not qualify a native recording. The native host's tool display may
+still describe `.git` as read-only. Before recording, a separate native probe must establish that
+the pinned CLI accepts the instruction, delivers it to the caller and delegated run, and can execute
+both confined fetches. This does not change the scenario prompt or make ordinary Git metadata writes
+writable. A model refusal remains an observed failure, not a passed fetch.

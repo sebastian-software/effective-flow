@@ -88,10 +88,21 @@ function readBounded(file, limit) {
 
 // The trusted launcher polls and serializes name-only requests. Raw shell, paths, refs,
 // options and environment are never accepted across the relay.
-export function startFixtureGitRelay({ attemptRoot, gitPath, audit }) {
+export function startFixtureGitRelay({
+  attemptRoot,
+  gitPath,
+  audit,
+  mode = 'repair',
+  expectedHead,
+}) {
   const queue = join(attemptRoot, 'fixture-git-relay');
   mkdirSync(queue, { mode: 0o700 });
-  const { execute, qualifyBoundary } = createFixtureGit({ attemptRoot, gitPath });
+  const { execute, qualifyBoundary } = createFixtureGit({
+    attemptRoot,
+    gitPath,
+    mode,
+    expectedHead,
+  });
   const completed = new Set();
   const timer = setInterval(() => {
     try {

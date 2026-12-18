@@ -109,6 +109,8 @@ const LOAD_SET_SEEDS = Object.freeze([
   'scripts/delegation-envelope.mjs',
   'scripts/delegation-envelope-core.mjs',
   'scripts/repair-attempt.mjs',
+  'scripts/merge-gate-ready-snapshot.mjs',
+  'scripts/merge-gate-ready-snapshot-core.mjs',
   'scripts/repair-attempt-core.mjs',
   'scripts/config-resolve.mjs',
   'scripts/config-resolve-core.mjs',

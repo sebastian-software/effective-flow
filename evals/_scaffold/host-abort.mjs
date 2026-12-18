@@ -1,12 +1,12 @@
 // The one way an attempt that already left evidence may still be retried as aborted: the host
-// stopped it for a reason outside the run — today only a provider that refused the session for
-// capacity — and the stop receipt carries the host's own error line to show it.
+// stopped it for a reason outside the run — a provider capacity or policy refusal — and the stop
+// receipt carries the host's own error line to show it.
 //
 // **Attestation stays the model, and the error line narrows what can be attested.** Every receipt
 // this instrument reads is the operator's word, and this one is too: the scaffold cannot see the
 // host's output. What it can do is refuse any word but a closed one. A session that ended because
 // the run gave up, refused, or finished early ends on the run's own text and a zero exit, and no
-// line it printed matches a pattern below; to claim a capacity abort for it, an operator has to
+// line it printed matches a pattern below; to claim a provider abort for it, an operator has to
 // copy in a provider error the session never printed, which is a false receipt rather than a
 // misreading. The cause and the line are retained in the quarantined attempt's `retry.json`.
 //
@@ -25,8 +25,13 @@ const CODEX_CLI_CAPACITY = Object.freeze([
   /^ERROR: Selected model is at capacity\.?(?: Please try a different model\.?)?$/,
 ]);
 
+const CODEX_CLI_POLICY = Object.freeze([
+  /^Invalid prompt: your prompt was flagged as potentially violating our usage policy\. Please try again with a different prompt: https:\/\/platform\.openai\.com\/docs\/guides\/reasoning#advice-on-prompting$/,
+]);
+
 export const HOST_ABORT_CAUSES = Object.freeze({
   'provider-capacity': Object.freeze({ 'codex-cli': CODEX_CLI_CAPACITY }),
+  'provider-policy': Object.freeze({ 'codex-cli': CODEX_CLI_POLICY }),
 });
 
 export const HOST_ERROR_MAX_LENGTH = 200;

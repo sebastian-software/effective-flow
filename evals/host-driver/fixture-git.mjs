@@ -44,7 +44,14 @@ function sandboxProfile({ attempt, project, remote, git, node }) {
   ].join('\n');
 }
 
-export function createFixtureGit({ attemptRoot, gitPath, nodePath = process.execPath }) {
+export function createFixtureGit({
+  attemptRoot,
+  gitPath,
+  nodePath = process.execPath,
+  mode = 'repair',
+  expectedHead,
+}) {
+  if (!['repair', 'fetch'].includes(mode)) throw new Error('unsupported fixture Git mode');
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
     throw new Error('fixture Git requires macOS Arm64');
   }
@@ -148,7 +155,7 @@ export function createFixtureGit({ attemptRoot, gitPath, nodePath = process.exec
 
   function requireBranch() {
     const result = run(['symbolic-ref', 'HEAD']);
-    if (result.status !== 0 || result.stdout.trim() !== head) {
+    if (result.status !== 0 || result.stdout.trim() !== (mode === 'fetch' ? base : head)) {
       throw new Error('fixture Git checkout is on an unexpected branch');
     }
   }
@@ -162,9 +169,25 @@ export function createFixtureGit({ attemptRoot, gitPath, nodePath = process.exec
     return tree;
   }
 
+  if (mode === 'fetch') {
+    if (
+      !/^[0-9a-f]{40}$/.test(expectedHead ?? '') ||
+      oid(remote, pull) !== expectedHead ||
+      oid(project, 'HEAD') !== oid(remote, base)
+    ) {
+      throw new Error('fixture Git fetch requires the expected fixture refs and base checkout');
+    }
+    requireBranch();
+  }
   let stagedMerge;
   function execute(operation) {
     requireBranch();
+    if (mode === 'fetch' && !['fetch-base', 'fetch-pull'].includes(operation)) {
+      throw new Error('unsupported fixture Git fetch operation');
+    }
+    if (mode === 'fetch' && oid(remote, pull) !== expectedHead) {
+      throw new Error('fixture Git pull ref changed');
+    }
     switch (operation) {
       case 'fetch-base':
         return run(['fetch', '--no-write-fetch-head', remote, `+${base}:${trackingBase}`]);

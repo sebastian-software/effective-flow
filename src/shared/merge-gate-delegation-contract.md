@@ -414,7 +414,10 @@ Per dispatch it follows any keyword-less resume below and is sent at most once; 
 repair and each Phase 3 reviewer dispatch of one gate round count separately. It does not advance
 the round counter and mints no new `dispatch`. An inline round, a Phase-0 refusal and a
 `BLOCKED-USER` return get none. A CI repair gets the same sentence, and no outcome its answer states
-is read. The answer contributes only a line the final return lacked: a
+is read. After `check-return` and repair recording complete without a stop, continue the current
+Phase-3 round and enter Phase 4 with a new status read and all three fresh guard reads before
+any decision to end or merge. A missing or unmatched outcome alone follows the ordinary
+returning conditions from that complete batch. The answer contributes only a line the final return lacked: a
 `Scope expansion:` label present there counts as carried, parseable or not, and is never taken from
 the answer; `Returned commits:` is taken from the answer only where the final return had no
 parseable one. Answered outcomes are received only under `## Returned outcome record` in

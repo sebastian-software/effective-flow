@@ -225,6 +225,8 @@ const RUNTIME_SCRIPT_FILES = [
   'remote-tracker-github-core.mjs',
   'remote-tracker-ledger-core.mjs',
   'repair-attempt.mjs',
+  'merge-gate-ready-snapshot.mjs',
+  'merge-gate-ready-snapshot-core.mjs',
   'repair-attempt-core.mjs',
   'pilot-measurement.mjs',
   'pilot-measurement-core.mjs',

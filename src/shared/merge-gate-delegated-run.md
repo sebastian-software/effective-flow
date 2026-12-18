@@ -1671,7 +1671,7 @@ only `wait` for the report-and-stop path and retains its existing structured ret
    - one line per `unattributed-movement` verdict naming the head movement as unattributed – after
      a `BLOCKED-USER` return in the relayed question's evidence instead – and a head left unread
      after a `BLOCKED-USER` return as unread;
-   - every entry-notice line the wisdom file records about another run's presence marker;
+   - the rendered `presence` slot, including every observed other pull request and stale notice;
    - every carried dropped `Associated plan:` line with its path and reason, stating that the
      dispatch that dropped it continued without an associated plan;
    - the rendered `checks` and `conflicts` slots;

@@ -514,15 +514,18 @@ log). Attest the abort with its cause and the host's error line, copied verbatim
 }
 ```
 
-and pass it to the same `retry-aborted` command. Three checks stand between that receipt and a
+For the observed Codex policy refusal, use `provider-policy` and copy the exact error line from the
+host event; the recognised line is in `../_scaffold/host-abort.mjs`.
+
+Pass the receipt to the same `retry-aborted` command. Three checks stand between that receipt and a
 discarded attempt:
 
 - **The error line has to be one the round's harness prints.** `cause` is one of a closed set
-  (`provider-capacity` today), and `hostError` has to match one of that cause's anchored, one-line
+  (`provider-capacity` or `provider-policy`), and `hostError` has to match one of that cause's anchored, one-line
   patterns for the harness in the round manifest — never the harness the receipt names. The set
   lives in `../_scaffold/host-abort.mjs`; a harness with no entry admits no host abort at all. A
   session that ended on its own conclusion printed no such line, so attesting an early end as a
-  capacity abort takes a fabricated receipt rather than a misread one. This stays an operator
+  provider abort takes a fabricated receipt rather than a misread one. This stays an operator
   attestation like every other receipt: the scaffold cannot see the host's output.
 - **The partial evidence has to be readable.** A live call-log or trace lock, a log line that is not
   a stub record, or a trace the echo did not write refuses the retry: what cannot be read says

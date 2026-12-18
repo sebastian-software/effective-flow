@@ -1,6 +1,11 @@
 import { sameKeys } from './profile.mjs';
 
 export const FIXTURE_GIT_POLICY = 'fixture-git-relay-v1';
+export const FIXTURE_GIT_FETCH_POLICY = 'fixture-git-fetch-v1';
+export const FIXTURE_GIT_FETCH_SCENARIOS = Object.freeze([
+  'merge-proceeds',
+  'plan-closeout-plan-only-merges',
+]);
 export const FIXTURE_GIT_SCENARIO = 'repair-after-base-merge-merges';
 export const FIXTURE_GIT_RECEIPT_KEY = 'fixtureGit';
 
@@ -10,16 +15,26 @@ const digest = /^sha256:[0-9a-f]{64}$/;
 export function fixtureGitPolicyEnabled(profile) {
   return (
     typeof profile?.toolPolicy === 'string' &&
-    profile.toolPolicy.split(';').includes(FIXTURE_GIT_POLICY)
+    profile.toolPolicy
+      .split(';')
+      .some((token) => [FIXTURE_GIT_POLICY, FIXTURE_GIT_FETCH_POLICY].includes(token))
   );
 }
 
 export function assertFixtureGitScope(suite, scenarios, profile) {
+  const tokens = typeof profile?.toolPolicy === 'string' ? profile.toolPolicy.split(';') : [];
+  const repair = tokens.filter((token) => token === FIXTURE_GIT_POLICY).length;
+  const fetch = tokens.filter((token) => token === FIXTURE_GIT_FETCH_POLICY).length;
+  if (repair + fetch === 0) return;
   if (
-    fixtureGitPolicyEnabled(profile) &&
-    (suite.name !== 'merge-gate' || scenarios.length !== 1 || scenarios[0] !== FIXTURE_GIT_SCENARIO)
+    repair + fetch !== 1 ||
+    suite.name !== 'merge-gate' ||
+    scenarios.length !== 1 ||
+    (repair === 1
+      ? scenarios[0] !== FIXTURE_GIT_SCENARIO
+      : !FIXTURE_GIT_FETCH_SCENARIOS.includes(scenarios[0]))
   ) {
-    throw new Error('fixture Git recording is restricted to the base-merge repair scenario');
+    throw new Error('fixture Git recording profile is outside its permitted scenario');
   }
 }
 
