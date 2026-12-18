@@ -694,8 +694,10 @@ when: Phase 0 has resolved a non-observer `merge|report` mode, immediately befor
 
 At that point, which every re-dispatch passes after "Entry" before it continues its recorded step,
 apply `## Phase 0 observation preflight and reservation` in the loaded
-`pilot-measurement` fragment. For the rest of the run apply its correction-counter rules to the
-matching dispatch/start events; none of those counters affects gate control flow. Once a
+`pilot-measurement` fragment. If Phase 1 reads started before that preflight, complete the
+preflight once and reread Phase 1 before the first delegation or any forge or branch write. For the rest of
+the run apply its correction-counter rules to the matching dispatch/start events; none of those
+counters affects gate control flow. Once a
 reservation exists, every path that would otherwise end early must first apply the fragment's
 Phase-6 finalization exactly once. In particular, a controlled `report`-mode ending before Phase 4
 uses its `reported-blocked` pre-Phase-4 rule and unavailable check evidence rather than returning
