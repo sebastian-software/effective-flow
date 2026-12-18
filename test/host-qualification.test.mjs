@@ -1174,18 +1174,17 @@ for (const key of ['tmpdir', 'cliTmpdir']) {
     /symlink path component/,
   );
   for (const mode of [0o755, 0o1700, 0o2700, 0o4700])
-    refusal(
-      `${key} mode ${mode.toString(8)} including special bits`,
-      (f) => {
-        chmodSync(f.launch[key], mode);
-        assert.equal(
-          lstatSync(f.launch[key]).mode & 0o7777,
-          mode,
-          'requested fixture mode is present',
-        );
-      },
-      /private, owned and empty/,
-    );
+    test(`deterministic fixture refuses ${key} mode ${mode.toString(8)} including special bits`, async (t) => {
+      const f = await fixture(t);
+      chmodSync(f.launch[key], mode);
+      const actual = lstatSync(f.launch[key]).mode & 0o7777;
+      if (process.platform === 'darwin' && mode === 0o2700 && actual === 0o700) {
+        t.skip('macOS cleared setgid on the fixture directory');
+        return;
+      }
+      assert.equal(actual, mode, 'requested fixture mode is present');
+      assert.throws(() => f.verify(), /private, owned and empty/);
+    });
 }
 refusal(
   'tool temporary directory outside attempt root',
