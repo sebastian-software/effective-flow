@@ -46,6 +46,8 @@ export function operationFor(argv, project) {
     if (same('--ff-only', originHead) || same('--ff-only', `origin/${branch}`))
       return 'advance-head';
     if (target === originBase || target === 'origin/develop') {
+      if (flags.length === 2 && flags[0] === '--no-commit' && flags[1] === '--no-ff')
+        return 'stage-base-merge';
       if (
         same('--no-edit', target) ||
         same('--no-ff', target) ||
@@ -55,6 +57,7 @@ export function operationFor(argv, project) {
       }
     }
   }
+  if (verb === 'commit' && same('--no-edit')) return 'finish-base-merge';
   if (verb === 'pull' && (same('--ff-only') || same('--ff-only', 'origin', branch))) {
     return 'pull-head';
   }

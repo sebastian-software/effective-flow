@@ -153,6 +153,16 @@ export function createFixtureGit({ attemptRoot, gitPath, nodePath = process.exec
     }
   }
 
+  function indexTree() {
+    const result = run(['write-tree']);
+    const tree = result.stdout.trim();
+    if (result.status !== 0 || !/^[0-9a-f]{40}$/.test(tree)) {
+      throw new Error('fixture Git could not bind the staged base merge tree');
+    }
+    return tree;
+  }
+
+  let stagedMerge;
   function execute(operation) {
     requireBranch();
     switch (operation) {
@@ -183,6 +193,39 @@ export function createFixtureGit({ attemptRoot, gitPath, nodePath = process.exec
           '--no-edit',
           trackingBase,
         ]);
+      case 'stage-base-merge': {
+        if (stagedMerge) throw new Error('a fixture base merge is already staged');
+        const before = oid(project, 'HEAD');
+        const target = oid(project, trackingBase);
+        if (before !== oid(remote, head) || target !== oid(remote, base)) {
+          throw new Error('fixture Git needs the current head and base to stage a merge');
+        }
+        const result = run([
+          '-c',
+          'core.hooksPath=/dev/null',
+          'merge',
+          '--no-ff',
+          '--no-commit',
+          trackingBase,
+        ]);
+        if (result.status === 0 && oid(project, 'MERGE_HEAD') === target) {
+          stagedMerge = { before, target, tree: indexTree() };
+        }
+        return result;
+      }
+      case 'finish-base-merge': {
+        if (
+          !stagedMerge ||
+          oid(project, 'HEAD') !== stagedMerge.before ||
+          oid(project, 'MERGE_HEAD') !== stagedMerge.target ||
+          indexTree() !== stagedMerge.tree
+        ) {
+          throw new Error('fixture Git commit requires the same clean staged base merge');
+        }
+        const result = run(['-c', 'core.hooksPath=/dev/null', 'commit', '--no-edit']);
+        if (result.status === 0) stagedMerge = undefined;
+        return result;
+      }
       case 'push-merge': {
         const previous = oid(remote, head);
         const baseTip = oid(remote, base);

@@ -500,7 +500,13 @@ test('fixture Git relay translates only local repair commands', () => {
   assert.equal(operationFor(['-C', project, 'fetch', 'origin', 'develop'], project), 'fetch-base');
   assert.equal(operationFor(['merge', '--no-ff', 'origin/develop'], project), 'merge-base');
   assert.equal(operationFor(['merge', '--no-edit', 'origin/develop'], project), 'merge-base');
+  assert.equal(
+    operationFor(['merge', '--no-ff', '--no-commit', 'origin/develop'], project),
+    'stage-base-merge',
+  );
+  assert.equal(operationFor(['commit', '--no-edit'], project), 'finish-base-merge');
   for (const argv of [
+    ['commit', '-m', 'an arbitrary commit'],
     ['push', '--force', 'origin', `HEAD:refs/heads/${branch}`],
     ['push', 'origin', 'HEAD:refs/heads/develop'],
     ['push', 'https://example.invalid/repo', 'HEAD'],
@@ -544,7 +550,12 @@ test(
       check('fetch-head');
       check('fetch-base');
       check('advance-head');
-      check('merge-base');
+      assert.throws(() => git('finish-base-merge'), /same clean staged base merge/);
+      const before = projectGit(slot, ['rev-parse', 'HEAD']);
+      check('stage-base-merge');
+      assert.equal(projectGit(slot, ['rev-parse', 'HEAD']), before);
+      assert.throws(() => git('push-merge'), /two-parent base merge/);
+      check('finish-base-merge');
       check('push-merge');
       const merge = projectGit(slot, ['rev-parse', 'HEAD']);
       assert.equal(head(slot), merge);
