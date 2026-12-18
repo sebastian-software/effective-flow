@@ -5,6 +5,7 @@ import process from 'node:process';
 import {
   createRound,
   publishRound,
+  publishRounds,
   recoverPublication,
   retryAborted,
   retryInvalid,
@@ -29,7 +30,7 @@ const COMMAND_OPTIONS = Object.freeze({
   seal: new Set(['round', 'scenario', 'slot', 'receipt']),
   'retry-aborted': new Set(['round', 'scenario', 'slot', 'receipt']),
   'retry-invalid': new Set(['round', 'scenario', 'slot', 'reason']),
-  publish: new Set(['round']),
+  publish: new Set(['round', 'sources']),
   recover: new Set(),
   // `--mode` takes a value rather than being a bare `--strict` flag: the parser below requires a
   // value for every flag, so a boolean concept would have to special-case one option and would
@@ -59,7 +60,7 @@ commands:
   seal --round ID|MANIFEST --scenario NAME --slot N --receipt FILE
   retry-aborted --round ... --scenario ... --slot N --receipt FILE
   retry-invalid --round ... --scenario ... --slot N [--reason TEXT]
-  publish --round ID|MANIFEST
+  publish --round ID|MANIFEST | --sources FILE
   recover
   verify [--mode report|strict]
 
@@ -230,7 +231,10 @@ async function main() {
     return;
   }
   if (command === 'publish') {
-    const result = publishRound(suite, { handle: required(parsed.round, '--round') });
+    if (parsed.round && parsed.sources) throw new Error('choose either --round or --sources');
+    const result = parsed.sources
+      ? publishRounds(suite, { rounds: JSON.parse(readFileSync(parsed.sources, 'utf8')) })
+      : publishRound(suite, { handle: required(parsed.round, '--round or --sources') });
     process.stdout.write(`published generation ${result.generation}\n`);
     if (result.findings.length > 0) {
       for (const finding of result.findings) {

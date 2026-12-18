@@ -414,6 +414,22 @@ hook under the same child profile. It does not qualify an autonomous run.
 A prospective end-to-end qualification requires a new native run of the rendered repair prompt.
 The workflow must issue the Git operations, make and push the base merge, dispatch the second
 repair and apply the expected forge-stub merge. Preserve the native transcript, operation audit,
-and evaluator result. The ordinary cohort driver does not admit this alternate transport, and
-its existing receipt must not be used for a diagnostic. Admission and publication of a new
-transport require an explicit evidence contract for that profile.
+and evaluator result. The original fixed cohort driver retains its existing launch and receipt contract. The repair-fixture recording operator uses the separately attested profile below.
+
+### Recording with the repair fixture transport
+
+A round selected exclusively for `repair-after-base-merge-merges` can declare the
+`fixture-git-relay-v1` token after the qualified native tool policy. The external operator verifies
+the existing native launch first, adds only the qualified fixture shim to the native tool PATH, and
+captures the actual launch and relay audit outside the slot. After the same fresh turn has
+completed, `collectFixtureGitAttestation` checks the native completion stream, the one allowed
+PATH difference and the relay audit. The host receipt for this profile adds `fixtureGit` with
+digests binding those original artifacts. The fixture evaluator and its trace assertions still
+decide the result.
+
+The suite publisher accepts complete scenario populations drawn from disjoint sealed rounds.
+Use `pnpm eval merge-gate publish --sources FILE` with a JSON array of
+`{ "handle": "ROUND_OR_MANIFEST", "scenarios": ["SCENARIO"] }` entries. Omit `scenarios` to
+select the whole source round. An explicit `base` can name that source's physical sandbox base.
+The publisher revalidates the original seals, paths, prompts, identities and receipts for every
+selected slot and installs one complete canonical generation.

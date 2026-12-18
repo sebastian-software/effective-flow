@@ -103,3 +103,50 @@ export function prepareFixtureGitDiagnostic({ launch, bundlePath, evidenceRoot, 
     throw error;
   }
 }
+
+// Collect the public attestation only from a completed, error-free native launch. The raw
+// files remain in the protected host evidence directory for independent replay.
+export function collectFixtureGitAttestation(evidenceRoot, launch) {
+  function evidence(name) {
+    const file = join(evidenceRoot, name);
+    if (realpathSync(file) !== file) throw new Error('fixture Git evidence must be physical');
+    return file;
+  }
+  const qualification = evidence('fixture-git-qualification.json');
+  const audit = evidence('fixture-git-events.jsonl');
+  const stdout = evidence('stdout.jsonl');
+  const receipt = JSON.parse(readFileSync(qualification, 'utf8'));
+  const argv = receipt.argv.slice();
+  const index = argv.indexOf('exec');
+  const setting = argv.splice(index - 2, 2);
+  if (
+    setting[0] !== '-c' ||
+    !setting[1]?.startsWith('shell_environment_policy.set.PATH=') ||
+    !JSON.parse(setting[1].slice('shell_environment_policy.set.PATH='.length)).startsWith(
+      join(evidenceRoot, 'fixture-git-bin') + ':',
+    ) ||
+    JSON.stringify(argv) !== JSON.stringify(launch.argv) ||
+    !['outsideReadDenied', 'outsideWriteDenied', 'networkDenied'].every(
+      (key) => receipt[key] === true,
+    )
+  )
+    throw new Error('fixture Git qualification does not match the recorded native launch');
+
+  const rows = (file) =>
+    readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+  const types = rows(stdout).map((event) => event.type);
+  if (
+    ['thread.started', 'turn.started', 'turn.completed'].some(
+      (type) => types.filter((item) => item === type).length !== 1,
+    ) ||
+    types.some((type) => type === 'error' || type === 'turn.failed') ||
+    rows(audit).some((event) => event.error || !Number.isInteger(event.status))
+  )
+    throw new Error('fixture Git recording did not finish with usable host evidence');
+
+  return {
+    qualificationDigest: digest(qualification),
+    operationAuditDigest: digest(audit),
+    nativeOutputDigest: digest(stdout),
+  };
+}
