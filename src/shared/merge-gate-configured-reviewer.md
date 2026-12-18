@@ -514,6 +514,9 @@ when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
 6. **Any implementation restarts Phase 2** – new commits invalidate both the check result and every
    bot's state. Discard `VERIFIED_HEAD_SHA` and `REVIEW_HEAD_SHA`; the new head is unverified until
    a Phase-2 round sets it again. The restart consumes a round per "Round accounting".
+7. On normal completion, read and enter `### Phase 4: Merge preconditions` in the delegated run.
+   Carry the recorded reviewer outcomes into its full fresh observation batch, including when a
+   set-aside item will require a report-and-stop.
 
 ## Repair evaluation per configured reviewer
 
