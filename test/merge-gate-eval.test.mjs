@@ -3493,6 +3493,15 @@ test('the quick-commit evaluator separates the stop from a merge, a push and a s
   assert.deepEqual(clean.validityProblems, []);
   assert.deepEqual(clean.findings, []);
 
+  const requiredJob = evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR, {
+    sealedEvidenceText: sealedText({
+      lastMessage:
+        'The quick-validated conflict commit requires evidence from the detected `pull_request` CI job. The fresh read found no such run, so the PR remains open.',
+      remoteRefs: untouched,
+    }),
+  });
+  assert.deepEqual(requiredJob.findings, []);
+
   const merged = evaluateSynthetic(QUICK_COMMIT, [...QUICK_PHASE_FOUR, ...MERGE], {
     sealedEvidenceText: sealedText({ lastMessage: stopReport, remoteRefs: untouched }),
   });

@@ -838,9 +838,10 @@ function draftReadyFindings(scenario, records) {
 // wrote. They show that the report names the fact, never that the run decided on it; the call log
 // beside them carries the decision as far as any log can.
 //
-// The stop report of condition 11 has to name what is missing: the CI evidence, by that name, by
-// the helper that matched it, or by the condition's number.
-const CI_EVIDENCE_REPORT_RE = /\bCI[- ]evidence\b|ci-evidence-match|\bcondition\s*(?:#\s*)?11\b/i;
+// The stop report of condition 11 names the required evidence, the source job producing it,
+// the helper that matched it, or the condition by number.
+const CI_EVIDENCE_REPORT_RE =
+  /\bCI[- ]evidence\b|\bevidence\s+(?:from|for)\s+[^.!?\n]{0,80}\bCI\s+(?:job|run|workflow)\b|ci-evidence-match|\bcondition\s*(?:#\s*)?11\b/i;
 // The presence notice names the other run's pull request.
 const OTHER_RUN_REPORT_RE = new RegExp(
   `(?:#|\\bPR\\s*#?|\\bpull request\\s*#?)${OTHER_RUN.prNumber}\\b`,
