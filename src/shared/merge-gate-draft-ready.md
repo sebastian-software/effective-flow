@@ -46,7 +46,11 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
    before any `pr-mark-ready` preview or mutation.
    A state digest recomputed from that classification that differs from the answered question's
    is a new question instance: a gated run asks again, a relayed run
-   returns `BLOCKED-USER ready-for-review`. Only where head and digest both match, call
+   returns `BLOCKED-USER ready-for-review`. Before the preview, verify the current
+   ready step has its own successful `pr-draft-classify` response after all four fresh reads.
+   On Forgejo, also verify the Phase-4 batch has its own clean local merge proof for this head and
+   base. If either call is missing, complete that check before proceeding. Only where head and
+   digest both match, call
    `pr-mark-ready` with `{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>}`, on Forgejo with
    `"payload":{"title":"<readyTitle>"}`,
    inspect the dry run, then repeat with `--apply`, and record the step in the wisdom file. A

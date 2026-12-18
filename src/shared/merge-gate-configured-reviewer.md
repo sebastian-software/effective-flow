@@ -477,7 +477,9 @@ when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
      movement, and every item that appeared after that round; at a later head a still-open
      `deferred` thread is re-delegated as today.
    - **Build, validate and dispatch that one delegation** per "Building and dispatching a
-     delegation" in the loaded `merge-gate-delegation-contract`: the threads as `threadItems`, the body findings below as `bodyItems`. `build`
+     delegation" in the loaded `merge-gate-delegation-contract`. Apply Repair checkpoints
+     steps 1 and 2, then call `build` with the threads as `threadItems` and the body findings below as
+     `bodyItems`. If any of these steps fails, report the step and the observed error. `build`
      mints one per-message identifier per thread and carries it on that thread's `Thread item:`
      manifest line; record the map it returns before dispatch, as the "Delegation contract"
      requires. The thread IDs travel in the item filter because the delegated run addresses the
