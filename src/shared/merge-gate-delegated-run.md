@@ -1303,7 +1303,7 @@ resolved delegation without a head movement, and a gate base merge – any trigg
 resolution – consume **zero** attempts, and correction-bucket commits count for no cause. CI
 attempts are counted and reported and never stop the run. A reviewer cause whose **second**
 verified attempt is still blocking stops it per "Repair stop". The repair state lives
-in the wisdom file for this run only; a new invocation starts fresh.
+in `.effective-flow/.repair-checkpoint-<SESSION_ID>.tmp.json` for this run only. A new invocation starts fresh.
 
 #### Repair stop
 
@@ -1649,8 +1649,9 @@ If the renderer fails, relay retained evidence and mark only unavailable items �
 Keep the gate result. A host-pr-watch suspension prepares
 only `wait` for the report-and-stop path and retains its existing structured return.
 
-1. Delete the wisdom file and its run record, except on the three retaining returns above. Before
-   deleting wisdom, run `merge-gate run-record delete` with the same `cwd`, `sessionId` and token
+1. Delete the wisdom file and its run record, except on the three retaining returns above. Under
+   the same return rules, delete this session's repair checkpoint if present. Before deleting
+   wisdom, run `merge-gate run-record delete` with the same `cwd`, `sessionId` and token
    (if held), and `release` the presence marker with its own token. Capture the count of consumed
    exceptional relayed answers, drop records and condition-12 records for step 2 before deleting
    wisdom. Delete every delegation message file and snapshot this run wrote that is still present,

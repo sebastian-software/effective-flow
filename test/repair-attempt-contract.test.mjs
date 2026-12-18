@@ -442,7 +442,7 @@ test('record and evaluate join on one stated reviewer and durable-key encoding',
   const checkpoints = flat(repairCheckpoints);
   assert.match(
     checkpoints,
-    /persist `\{state, counts\}` from `data` as JSON in the wisdom file, replacing the previous pair/,
+    /`data\.checkpointPath`, where that command already stored `\{state, counts\}` together/,
     'the latest state and counts are stored together',
   );
   assert.match(

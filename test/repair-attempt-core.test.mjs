@@ -1942,6 +1942,63 @@ function repo(t) {
   return root;
 }
 
+test('record and evaluate write the latest checkpoint before reporting CLI success', async (t) => {
+  const root = repo(t);
+  mkdirSync(join(root, '.effective-flow'));
+  const checkpointSessionId = 'repair-gate-test';
+  const path = join(root, '.effective-flow', `.repair-checkpoint-${checkpointSessionId}.tmp.json`);
+  const run = (operation, input) =>
+    main([operation], {
+      input: { cwd: root, base: 'develop', checkpointSessionId, ...input },
+      stdout: { write() {} },
+      stderr: { write() {} },
+      setExitCode() {},
+    });
+  const recorded = await run('record', {
+    scope: AUTHORIZED.scope,
+    round: 1,
+    dispatch: 1,
+    before: H0,
+    after: H0,
+    minted: { items: [], freeText: FREE, correction: CORR },
+    returned: [],
+    scopeExpansion: [],
+  });
+  assert.equal(recorded.ok, true, JSON.stringify(recorded));
+  assert.equal(recorded.data.checkpointPath, path);
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(saved, { state: recorded.data.state, counts: recorded.data.counts });
+  const evaluated = await run('evaluate', {
+    state: saved.state,
+    head: H0,
+    observations: [],
+    events: [{ type: 'ci-wait' }],
+  });
+  assert.equal(evaluated.ok, true, JSON.stringify(evaluated));
+  assert.equal(evaluated.data.checkpointPath, path);
+  assert.notDeepEqual(evaluated.data.state, saved.state);
+  const latest = readFileSync(path, 'utf8');
+  assert.deepEqual(JSON.parse(latest), {
+    state: evaluated.data.state,
+    counts: evaluated.data.counts,
+  });
+  assert.equal((await run('evaluate', { state: null })).ok, false);
+  assert.equal(readFileSync(path, 'utf8'), latest);
+  const linkedId = 'linked-checkpoint';
+  const link = join(root, '.effective-flow', `.repair-checkpoint-${linkedId}.tmp.json`);
+  symlinkSync(path, link);
+  const unsafe = await run('evaluate', {
+    checkpointSessionId: linkedId,
+    state: saved.state,
+    head: H0,
+    observations: [],
+    events: [],
+  });
+  assert.equal(unsafe.ok, false);
+  assert.equal(unsafe.error.code, 'UNSAFE_TARGET');
+  assert.equal(readFileSync(path, 'utf8'), latest);
+});
+
 const realDeps = () => ({ runner: createProcessRunner() });
 const recordDir = (root, runId = RUN_ID) => join(root, '.effective-flow', 'runs', runId);
 const recordPath = (root, runId = RUN_ID) => join(recordDir(root, runId), 'iterate-scope.json');

@@ -2,14 +2,14 @@
 
 Every call is `node <skill-root>/scripts/repair-attempt.mjs <operation>` with one JSON object on
 standard input, `cwd` `RUNTIME_STATE_ROOT` and `base` the pull request's base branch; `state` is
-the stored repair state, absent before the first `record`. Pipe each successful `record` and
-`evaluate` response through Node to extract and persist `{state, counts}` from `data` as JSON in
-the wisdom file, replacing the previous pair. Run the helper and persist its result in the same
-host command before taking another status read or advancing a phase. Check that the saved record
-can be read back. Build the next request by parsing that saved JSON and assigning its full `state`
-directly, including empty arrays such as `rounds[].reasons`. If the state from a previous
-successful call cannot be read, stop under "Repair stop". A run that
-never delegates makes none. Both calls join on one encoding: `reviewer` is the configured login as
+the stored repair state, absent before the first `record`. Include `"checkpointSessionId":"<SESSION_ID>"`
+in every `record` and `evaluate` request. A successful response names `data.checkpointPath`, where
+that command already stored `{state, counts}` together. Build the next request by parsing that saved
+JSON and assigning its full `state` directly, including empty arrays such as `rounds[].reasons`. On
+resume, use the saved checkpoint for this session, or the prior wisdom state if upgrading a run
+that predates the checkpoint file. A missing `checkpointPath` in a successful response or a saved
+checkpoint that cannot be read ends the run under "Repair stop". A run that never delegates makes
+none. Both calls join on one encoding: `reviewer` is the configured login as
 "Matching a configured login" in `merge-gate-configured-reviewer` collapsed it, and a durable key is
 the one string given to `build` as `durableKey` – a thread's forge thread ID, or a body finding's
 review id, written `<review id>#<ordinal>` with the 1-based finding ordinal where the review carries

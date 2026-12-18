@@ -522,7 +522,7 @@ when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
 
 ## Repair evaluation per configured reviewer
 
-Where the wisdom file holds a repair state, load `merge-gate-repair-checkpoints` and run `evaluate` per `merge-gate-repair-checkpoints` step 5 with
+Where this run has stored repair state, load `merge-gate-repair-checkpoints` and run `evaluate` per `merge-gate-repair-checkpoints` step 5 with
 `head` the fresh read's `headSha`, the recorded `events`, and one observation for this reviewer – its
 login as "Matching a configured login" collapsed it, that `head`, and `findings`: each unresolved
 thread not provider-settled with its anchor, and each finding of its latest changes-requested review
