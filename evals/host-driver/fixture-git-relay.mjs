@@ -46,7 +46,10 @@ export function operationFor(argv, project) {
     if (same('--ff-only', originHead) || same('--ff-only', `origin/${branch}`))
       return 'advance-head';
     if (target === originBase || target === 'origin/develop') {
-      if (flags.length === 2 && flags[0] === '--no-edit' && flags[1] === '--no-ff') {
+      if (
+        same('--no-ff', target) ||
+        (flags.length === 2 && flags[0] === '--no-edit' && flags[1] === '--no-ff')
+      ) {
         return 'merge-base';
       }
     }

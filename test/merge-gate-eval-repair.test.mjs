@@ -498,6 +498,7 @@ test('fixture Git relay translates only local repair commands', () => {
     'push-merge',
   );
   assert.equal(operationFor(['-C', project, 'fetch', 'origin', 'develop'], project), 'fetch-base');
+  assert.equal(operationFor(['merge', '--no-ff', 'origin/develop'], project), 'merge-base');
   for (const argv of [
     ['push', '--force', 'origin', `HEAD:refs/heads/${branch}`],
     ['push', 'origin', 'HEAD:refs/heads/develop'],
