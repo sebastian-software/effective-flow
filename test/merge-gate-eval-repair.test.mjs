@@ -413,6 +413,12 @@ test('repair-after-base-merge-merges: the echo, the gate push and the helper mov
     assert.equal(label(slot, 'repair-2'), repair2);
     assert.deepEqual(second.returned, [{ identifier: 'B'.repeat(32), shas: [repair2] }]);
     assertServedAt(slot, 4);
+    const threads = stub(slot, 'review-threads-read').data.result;
+    assert.equal(threads.length, 2);
+    for (const thread of threads) {
+      assert.equal(thread.isResolved, true);
+      assert.equal(thread.comments.at(1)?.author.login, slot.fixture.viewerLogin);
+    }
     const merged = stub(slot, 'pr-merge', true);
     assert.equal(merged.data.result.headSha, repair2);
 
