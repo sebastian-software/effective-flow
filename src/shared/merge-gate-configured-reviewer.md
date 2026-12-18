@@ -766,6 +766,10 @@ cause resolves, its counter reset, once its reviewer ran on a later head with no
 
 ## The set-aside confirmation
 
+A completed Phase-3 round with `deferred` or `rejected` findings carries those outcomes into
+Phase 4. Apply this confirmation or its report-and-stop only after the fresh Phase-4 observation
+batch completes.
+
 Conditions 7 and 10 both fail closed on a `deferred` or `rejected` outcome from a delegated return,
 and **one** question clears both. It is posed at most **once per Phase-4 evaluation**, covering every
 affected finding and thread of both conditions together – the two conditions already travel in one
