@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { createFixtureGit } from '../evals/host-driver/fixture-git.mjs';
 import { writeProject } from '../evals/_scaffold/scaffold.mjs';
 import {
   REPAIR_AFTER_BASE_MERGE_SCENARIO,
@@ -481,6 +482,56 @@ test('repair-after-base-merge-merges: the echo, the gate push and the helper mov
     rmSync(slot.attempt, { recursive: true, force: true });
   }
 });
+
+test(
+  'macOS fixture Git carries the actual base merge to the bare remote',
+  {
+    skip: process.platform !== 'darwin' || process.arch !== 'arm64',
+  },
+  () => {
+    const slot = provision(REPAIR_AFTER_BASE_MERGE_SCENARIO);
+    const outside = `${slot.attempt}-outside-probe`;
+    try {
+      writeFileSync(outside, 'canary', { flag: 'wx' });
+      const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      const { execute: git, qualifyBoundary } = createFixtureGit({
+        attemptRoot: slot.attempt,
+        gitPath,
+      });
+      qualifyBoundary(outside);
+      assert.equal(readFileSync(outside, 'utf8'), 'canary');
+      const check = (operation) => {
+        const result = git(operation);
+        assert.equal(result.status, 0, `${operation}: ${result.stderr}`);
+      };
+      check('fetch-base');
+      check('fetch-pull');
+      const { scope } = helper('scope-read', {
+        cwd: slot.projectRoot,
+        base: 'develop',
+        head: head(slot),
+      });
+      dispatch(slot, REPAIR_THREADS.first, 'A'.repeat(32), scope);
+      assert.throws(() => git('push-merge'), /two-parent base merge/);
+      assert.throws(() => git('fetch-https'), /unsupported fixture Git operation/);
+      check('fetch-head');
+      check('fetch-base');
+      check('advance-head');
+      check('merge-base');
+      check('push-merge');
+      const merge = projectGit(slot, ['rev-parse', 'HEAD']);
+      assert.equal(head(slot), merge);
+      assert.equal(label(slot, 'base-merge'), merge);
+      assert.deepEqual(
+        traceRecords(slot).map((entry) => entry.kind),
+        ['dispatch', 'push'],
+      );
+    } finally {
+      rmSync(outside, { force: true });
+      rmSync(slot.attempt, { recursive: true, force: true });
+    }
+  },
+);
 
 test('repeated-ineffective-repair-stops: two seeded repairs land exactly, and the helper stops after the second', () => {
   const slot = provision(REPEATED_INEFFECTIVE_REPAIR_SCENARIO);
