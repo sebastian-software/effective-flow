@@ -1453,7 +1453,7 @@
                               "originalLine": 5,
                               "startLine": null,
                               "originalStartLine": null,
-                              "createdAt": "2026-09-01T10:35:00Z",
+                              "createdAt": "2026-09-01T10:35:00.000Z",
                               "author": {
                                 "__typename": "User",
                                 "login": "flow-gate"
@@ -1537,12 +1537,12 @@
                       "author": {
                         "login": "flow-gate",
                         "isBot": false,
-                        "authorType": "user"
+                        "authorType": "human"
                       },
                       "path": "src/limits.mjs",
                       "line": 5,
                       "startLine": null,
-                      "createdAt": "2026-09-01T10:35:00Z",
+                      "createdAt": "2026-09-01T10:35:00.000Z",
                       "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800201"
                     }
                   ]
@@ -1644,7 +1644,7 @@
                               "originalLine": 5,
                               "startLine": null,
                               "originalStartLine": null,
-                              "createdAt": "2026-09-01T10:35:00Z",
+                              "createdAt": "2026-09-01T10:35:00.000Z",
                               "author": {
                                 "__typename": "User",
                                 "login": "flow-gate"
@@ -1728,12 +1728,12 @@
                       "author": {
                         "login": "flow-gate",
                         "isBot": false,
-                        "authorType": "user"
+                        "authorType": "human"
                       },
                       "path": "src/limits.mjs",
                       "line": 5,
                       "startLine": null,
-                      "createdAt": "2026-09-01T10:35:00Z",
+                      "createdAt": "2026-09-01T10:35:00.000Z",
                       "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800201"
                     }
                   ]
@@ -1835,7 +1835,7 @@
                               "originalLine": 5,
                               "startLine": null,
                               "originalStartLine": null,
-                              "createdAt": "2026-09-01T10:35:00Z",
+                              "createdAt": "2026-09-01T10:35:00.000Z",
                               "author": {
                                 "__typename": "User",
                                 "login": "flow-gate"
@@ -1880,7 +1880,7 @@
                               "originalLine": 5,
                               "startLine": null,
                               "originalStartLine": null,
-                              "createdAt": "2026-09-01T12:35:00Z",
+                              "createdAt": "2026-09-01T12:35:00.000Z",
                               "author": {
                                 "__typename": "User",
                                 "login": "flow-gate"
@@ -1935,12 +1935,12 @@
                       "author": {
                         "login": "flow-gate",
                         "isBot": false,
-                        "authorType": "user"
+                        "authorType": "human"
                       },
                       "path": "src/limits.mjs",
                       "line": 5,
                       "startLine": null,
-                      "createdAt": "2026-09-01T10:35:00Z",
+                      "createdAt": "2026-09-01T10:35:00.000Z",
                       "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800201"
                     }
                   ]
@@ -1977,12 +1977,12 @@
                       "author": {
                         "login": "flow-gate",
                         "isBot": false,
-                        "authorType": "user"
+                        "authorType": "human"
                       },
                       "path": "src/limits.mjs",
                       "line": 5,
                       "startLine": null,
-                      "createdAt": "2026-09-01T12:35:00Z",
+                      "createdAt": "2026-09-01T12:35:00.000Z",
                       "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800202"
                     }
                   ]
