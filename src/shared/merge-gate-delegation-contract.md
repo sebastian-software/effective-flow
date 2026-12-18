@@ -193,10 +193,9 @@ url=<review URL>`. Below the delimiter stand the bodies themselves and nothing e
   `Review-fix validation: quick-candidate <baseCommit>`, written right after `Authorized scope:` from
   `build`'s `reviewFixValidation` where the candidate of `merge-gate-review-fix-validation` is
   `quick`. It is no required control keyword;
-- in **every** delegation, the run's **capacity wait** of `capacity-refusal-retry`, handed to
-  `build` as `capacityWait` `{budgetMinutes, deadline}` (`deadline` `null` while unanchored), which
-  writes it as `Capacity wait:` where the canonical order below places it. It is no required control
-  keyword. A round's returned `Capacity wait:` line replaces the run's for every later handoff;
+- in **every** delegation, the run's **capacity wait** of `capacity-refusal-retry`. `build` writes
+  `Capacity wait:` where the canonical order below places it. It is no required control keyword.
+  A round's returned `Capacity wait:` line replaces the run's for every later handoff;
 - for a CI repair, the free-text instruction derived from the failing check names and their reported
   failure detail. It is gate-authored and stands above the delimiter, so the helper refuses one that
   could state protocol – see "What `build` refuses" below.
@@ -258,7 +257,13 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    `documentation.user`, `documentation.technical`, `workflow`, `forge` and `git` each hold `de` or
    `en`, never the rendered `Language context:` line –, the ordered `threadItems` (`durableKey`,
    `threadId`), the ordered `bodyItems` (`durableKey`, `reviewId`, `author`, `url`, `text`), a
-   CI repair's `instruction`, `authorizedScope` (the stored scope record), a bot round's `reviewFixValidation` (only for a `quick` candidate), the run's `capacityWait`, and an approval round's `approvedOutcomes` (durable key → outcome); `reviewId` and `threadId` may be JSON integers or strings, normalized to strings. The helper derives the filter, mints, refuses and serializes as stated
+   CI repair's `instruction`, `authorizedScope` (the stored scope record), a bot round's
+   `reviewFixValidation` (only for a `quick` candidate), and an approval round's `approvedOutcomes`
+   (durable key → outcome); `reviewId` and `threadId` may be JSON integers or strings, normalized
+   to strings. The run's capacity budget is handed to `build` as `capacityWait` `{budgetMinutes, deadline}`.
+   Set `budgetMinutes` to the resolved integer and `deadline` to the current UTC instant or JSON `null`
+   while unanchored. Supply this object on standard input. The helper renders the `Capacity wait:` line,
+   derives the filter, mints, refuses and serializes as stated
    above, checks its own output, and writes the message below that directory with a snapshot of its
    manifest beside it – exclusively, never over an existing file or through a symlinked parent. A
    successful `build` returns `ok: true` with one of three statuses: `written` – the path, a
