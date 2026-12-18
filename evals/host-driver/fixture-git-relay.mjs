@@ -47,6 +47,7 @@ export function operationFor(argv, project) {
       return 'advance-head';
     if (target === originBase || target === 'origin/develop') {
       if (
+        same('--no-edit', target) ||
         same('--no-ff', target) ||
         (flags.length === 2 && flags[0] === '--no-edit' && flags[1] === '--no-ff')
       ) {
