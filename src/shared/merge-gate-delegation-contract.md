@@ -272,10 +272,12 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    instruction line and no file. The last two end the delegation here, as "What `build` refuses"
    states.
 2. **Record** that map in the wisdom file before anything is dispatched, with `scopeIdentifiers`
-   and the head before dispatch per `merge-gate-repair-checkpoints`.
-3. **Validate.** Run `node <skill-root>/scripts/delegation-envelope.mjs validate` with the same `cwd`
-   and the returned path and digest. It recomputes the digest first, so text added to or changed in
-   the file after `build` fails here, then re-checks the structure against the snapshot. It never
+   and the head before dispatch per `merge-gate-repair-checkpoints`. Retain the successful `build`
+   response as JSON with the record.
+3. **Validate.** Run `node <skill-root>/scripts/delegation-envelope.mjs validate` with the same `cwd`.
+   Construct its JSON input in Node from `data.path` and `data.digest` in that saved response. The
+   helper recomputes the digest first, so any change after `build` fails here, then re-checks the
+   structure against the snapshot. It never
    scans the region below the delimiter for keywords.
 4. **Dispatch** the round in the host's built-in general-purpose subagent (Claude) or default agent
    (Codex), never as a `src/agents` worker role, with zero inherited turns where supported. Above
