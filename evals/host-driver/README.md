@@ -393,3 +393,27 @@ closures. The historical paid-execution hold remains; its exact original rejecti
 unknown. Any real model/Hosted execution requires its own explicit human grant and permitted
 automatic execution review. The 150/155 root limits bound this admitted namespace; they supply
 no hard global descendant, request, token or monetary cap.
+
+## Repair-fixture Git qualification
+
+The optional Mac fixture relay applies to `repair-after-base-merge-merges` for fixture PR 42 only.
+The ordinary four-probe Codex profile remains mandatory. The relay uses a separate macOS sandbox
+for named Git operations on the slot's physical `project` and sibling local `remote.git`. It
+keeps Git's network disabled and excludes paths outside the slot from writes. The existing
+receive hook records the real push. Before accepting a push the relay checks that the proposed
+commit has the current pull-request head and current fixture base as its two parents.
+
+A trusted operator validates the normal launch first. A diagnostic adds the protected Git shim
+to the native tool shell's PATH and records that actual argv and the relay audit outside the
+writable slot. Launch it only from a new prepared repair attempt. Run the separate confinement
+probe against an existing disposable sibling canary and require outside read and write denial,
+unchanged canary contents, and TCP denial. Keep the Git binary, fixture, native launch, and actual
+relay evidence together. A model-free fixture test exercises the real Git merge and receive
+hook under the same child profile. It does not qualify an autonomous run.
+
+A prospective end-to-end qualification requires a new native run of the rendered repair prompt.
+The workflow must issue the Git operations, make and push the base merge, dispatch the second
+repair and apply the expected forge-stub merge. Preserve the native transcript, operation audit,
+and evaluator result. The ordinary cohort driver does not admit this alternate transport, and
+its existing receipt must not be used for a diagnostic. Admission and publication of a new
+transport require an explicit evidence contract for that profile.

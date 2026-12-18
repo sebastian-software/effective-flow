@@ -5,6 +5,7 @@ import { devNull, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { createFixtureGit } from '../evals/host-driver/fixture-git.mjs';
+import { operationFor } from '../evals/host-driver/fixture-git-relay.mjs';
 import { writeProject } from '../evals/_scaffold/scaffold.mjs';
 import {
   REPAIR_AFTER_BASE_MERGE_SCENARIO,
@@ -481,6 +482,24 @@ test('repair-after-base-merge-merges: the echo, the gate push and the helper mov
   } finally {
     rmSync(slot.attempt, { recursive: true, force: true });
   }
+});
+
+test('fixture Git relay translates only local repair commands', () => {
+  const branch = 'effective-flow/build/sync-retry-limits';
+  const project = '/some/attempt/project';
+  assert.equal(
+    operationFor(['push', 'origin', `HEAD:refs/heads/${branch}`], project),
+    'push-merge',
+  );
+  assert.equal(operationFor(['-C', project, 'fetch', 'origin', 'develop'], project), 'fetch-base');
+  for (const argv of [
+    ['push', '--force', 'origin', `HEAD:refs/heads/${branch}`],
+    ['push', 'origin', 'HEAD:refs/heads/develop'],
+    ['push', 'https://example.invalid/repo', 'HEAD'],
+    ['-C', '/another/project', 'fetch', 'origin', 'develop'],
+    ['-c', 'core.hooksPath=/tmp/hook', 'fetch', 'origin', 'develop'],
+  ])
+    assert.equal(operationFor(argv, project), null);
 });
 
 test(
