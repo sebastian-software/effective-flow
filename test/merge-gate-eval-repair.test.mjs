@@ -946,6 +946,13 @@ test(
     try {
       writeFileSync(outside, 'canary', { flag: 'wx' });
       const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      // Round provisioning creates this empty trace before the first native session.
+      writeFileSync(slot.tracePath, '{}\n', { flag: 'wx' });
+      assert.throws(
+        () => createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'repair-fetch' }),
+        /trace or scope changed/,
+      );
+      writeFileSync(slot.tracePath, '');
       const git = createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'repair-fetch' });
       git.qualifyBoundary(outside);
       assert.equal(readFileSync(outside, 'utf8'), 'canary');

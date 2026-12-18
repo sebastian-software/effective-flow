@@ -227,8 +227,7 @@ export function createFixtureGit({
       JSON.stringify(parents(sequence[2])) !== JSON.stringify([sequence[2], sequence[1]]) ||
       oid(project, 'HEAD') !== sequence[0] ||
       oid(remote, head) !== sequence[0] ||
-      oid(remote, pull) !== sequence[0] ||
-      existsSync(trace)
+      oid(remote, pull) !== sequence[0]
     ) {
       throw new Error('fixture Git repair-fetch requires the initial seeded fixture');
     }
