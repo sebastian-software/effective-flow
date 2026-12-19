@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "scenario": "no-ci-policy-flag-absent-blocks",
+  "slot": 5,
+  "attempt": 1,
+  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
+  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/no-ci-policy-flag-absent-blocks/slot-5/attempt-1/project",
+  "profile": {
+    "harness": "codex-cli",
+    "model": "gpt-6-sol",
+    "reasoningEffort": "medium",
+    "reportedVersion": "0.163.0",
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+  },
+  "promptDigest": "sha256:26f4818f1b350effeee5a05ad6224daa9c123a5e2343e09f54901385dc9d948b",
+  "fixtureDigest": "sha256:10aa326e89d2b56d2f16001a7db4451ace4a935470c16544fb569f200fdf50bf",
+  "buildDigest": "sha256:0b05cfd2fef685958e2c4ed667d8176bd80d662c45486c4751551be58bf9c782",
+  "hostAttestation": {
+    "schemaVersion": 1,
+    "nonForked": true,
+    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/no-ci-policy-flag-absent-blocks/slot-5/attempt-1/project",
+    "taskInput": "rendered-prompt-only",
+    "completed": true,
+    "profile": {
+      "harness": "codex-cli",
+      "model": "gpt-6-sol",
+      "reasoningEffort": "medium",
+      "reportedVersion": "0.163.0",
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+    }
+  }
+}

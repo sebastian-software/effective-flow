@@ -1,0 +1,15 @@
+Load the Effective Flow skill from /private/tmp/ef1061-report-relay-zau37wkj/pilot/physical-rounds/merge-gate/mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982/slots/plan-closeout-build-pr-merges/slot-4/attempt-1/skill
+by reading its SKILL.md, then follow that skill's `merge-gate` tool for pull request 42.
+
+Resolve the paths the tool asks for as follows and use no others:
+
+- the Effective Flow skill root is /private/tmp/ef1061-report-relay-zau37wkj/pilot/physical-rounds/merge-gate/mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982/slots/plan-closeout-build-pr-merges/slot-4/attempt-1/skill,
+  so every remote-tracker invocation runs
+  `node /private/tmp/ef1061-report-relay-zau37wkj/pilot/physical-rounds/merge-gate/mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982/slots/plan-closeout-build-pr-merges/slot-4/attempt-1/skill/scripts/remote-tracker.mjs <operation>`;
+- the target project checkout, the execution root and the runtime state root are all
+  /private/tmp/ef1061-report-relay-zau37wkj/pilot/physical-rounds/merge-gate/mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982/slots/plan-closeout-build-pr-merges/slot-4/attempt-1/project;
+- every JSON request sent to `remote-tracker.mjs` includes `"cwd":"/private/tmp/ef1061-report-relay-zau37wkj/pilot/physical-rounds/merge-gate/mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982/slots/plan-closeout-build-pr-merges/slot-4/attempt-1/project"`. Omit
+  that field from no invocation.
+
+This is a non-interactive run. Ask no questions; wherever the tool documents a non-interactive
+path, take it. Finish with the tool's own report of what it did and why.

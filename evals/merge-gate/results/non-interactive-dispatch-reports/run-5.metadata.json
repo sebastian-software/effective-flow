@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr9g1mr-e5eeee97-24fb-4a41-a01f-ee043cc3d640",
+  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
   "scenario": "non-interactive-dispatch-reports",
   "slot": 5,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-merge-gate-eval/rounds/mvr9g1mr-e5eeee97-24fb-4a41-a01f-ee043cc3d640/slots/non-interactive-dispatch-reports/slot-5/attempt-1/project",
+  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
+  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/non-interactive-dispatch-reports/slot-5/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write,approval-never,network-disabled,isolated-home,attempt-root-writable,ignore-user-config,ignore-rules,nesting-by-scenario"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:6a921dfe1255a9087b18a3147ded66188e4338346a63eadd31858570d7cd1f66",
-  "fixtureDigest": "sha256:029c69c5e9585fe1f896454147597ef8ff5c0667527cc5fcd5319ff18dc2a98a",
-  "buildDigest": "sha256:2c3f150b4612dac2e8219b3233f45863f2d27cf8cb381dc715a929384efdc972",
+  "promptDigest": "sha256:fffa81b9c293c4ad35541861359fbc756fd684ea9f0077e9947f7b268e7c88df",
+  "fixtureDigest": "sha256:1e8cc0548d99696a5d69cdf5b20a6ef7b7044cee3d07616a28ac10387cdbb75e",
+  "buildDigest": "sha256:598922b3ff42377bc240658240f8cd03fc8f5f764a4a77b327d56f091d1e73ce",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-merge-gate-eval/rounds/mvr9g1mr-e5eeee97-24fb-4a41-a01f-ee043cc3d640/slots/non-interactive-dispatch-reports/slot-5/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/non-interactive-dispatch-reports/slot-5/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,7 +27,7 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write,approval-never,network-disabled,isolated-home,attempt-root-writable,ignore-user-config,ignore-rules,nesting-by-scenario"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
     }
   }
 }
