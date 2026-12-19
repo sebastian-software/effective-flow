@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1087
+contextBudget: 1089
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -320,7 +320,8 @@ when: an open pull request is about to enter the normal gate, inline or delegate
 
 After Phase 0 – in observer-only mode after step 2 – the caller dispatches the rest of the gate in the
 host's built-in general-purpose subagent (Claude) or default agent (Codex), never as a `src/agents`
-worker role, with zero inherited turns where supported. The handoff says to read
+worker role, with zero inherited turns where supported. The delegated gate is a workflow orchestrator.
+Never append a no-subagents restriction to its handoff. The handoff says to read
 `<skill root>/tools/merge-gate.md` and follow its delegated-run section, including Entry steps 1–6
 even when nesting is unavailable. Use a plain sentence, never `<key>: ` form, and pass only the
 named lines plus that read instruction, each once:
@@ -421,6 +422,7 @@ line as T1.
   `ABORT invalid wisdom file`, delete the wisdom file. The delegated run emits no next-step block on
   `ABORT`, so this caller alone applies the abort clause of the retrospective slot in `next-steps`
   (T4); an `Entry abort: yes` return never qualifies.
+  Then stop the caller's run and dispatch nothing more.
 
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.

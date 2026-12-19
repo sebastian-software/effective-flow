@@ -31262,6 +31262,23 @@ test('every observer-only flag refresh also refreshes the issue references diges
   assert.ok(sites >= 2, 'the caller loop and the host-pr-watch re-dispatch both refresh the flag');
 });
 
+// Invariant: the delegated gate is an orchestrator, and a generic abort ends the caller's run.
+test('the merge-gate dispatch preserves workflow delegation and terminates on generic abort', () => {
+  const core = mergeGateCore(repositoryRoot);
+  const dispatch = prose(
+    boundedSlice(
+      core,
+      '### Dispatching the delegated run',
+      '<!-- spawn-site:merge-gate/delegated-run -->',
+    ),
+  );
+  assert.match(dispatch, /delegated[^.]*workflow orchestrator/i);
+  assert.match(dispatch, /(?:never|do not)[^.]*append[^.]*no.subagents restriction/i);
+
+  const abort = prose(boundedSlice(core, '- Any other `ABORT`:', '\nEvery caller ending'));
+  assert.match(abort, /(?:stop|end)[^.]*dispatch nothing more/i);
+});
+
 // Invariant (F34): after any `ABORT` but `ABORT invalid wisdom file` the caller deletes its own
 // wisdom path, so an Entry abort on a re-dispatch orphans no file, while a path Entry rejected is
 // never touched.
