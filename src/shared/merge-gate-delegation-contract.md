@@ -266,8 +266,8 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    derives the filter, mints, refuses and serializes as stated
    above, checks its own output, and writes the message below that directory with a snapshot of its
    manifest beside it – exclusively, never over an existing file or through a symlinked parent. A
-   successful `build` returns `ok: true` with one of three statuses: `written` – the path, a
-   `sha256:` digest, the ordered identifier → durable-key map, `scopeIdentifiers` and the refused items;
+   successful `build` returns `ok: true` with one of three statuses: `written` – `path`,
+   `snapshotPath`, a `sha256:` digest, the ordered identifier → durable-key map, `scopeIdentifiers` and the refused items;
    `nothing-to-delegate` – the refused items and no file; or `instruction-refused` – the offending
    instruction line and no file. The last two end the delegation here, as "What `build` refuses"
    states.
@@ -302,9 +302,14 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    refused items – each delimiter-carrying or `missing-provenance` body as `unassessed` – because a sender stop before this point records no
    outcome from that build.
 
-Delete the message file and its snapshot once `{{SKILL:iterate}}` has returned for good (after any
-resume or line request below) and `check-return` has run on that return, or in the run's final
-cleanup after a sender stop.
+```lazy-include
+merge-gate-runtime-cleanup
+when: the sender is about to remove its delegation message and snapshot
+```
+
+Delete the message file and its snapshot through Merge-gate runtime cleanup once
+`{{SKILL:iterate}}` has returned for good (after any resume or line request below) and
+`check-return` has run on that return, or in the run's final cleanup after a sender stop.
 
 **Deferred gate legs.** Under an `eligible` verdict, step 4's handoff lines above the invocation
 line also carry this run's `Host:` line and `Deferred gate: eligible`, in its acceptance form

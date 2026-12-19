@@ -1649,13 +1649,19 @@ If the renderer fails, relay retained evidence and mark only unavailable items â
 Keep the gate result. A host-pr-watch suspension prepares
 only `wait` for the report-and-stop path and retains its existing structured return.
 
+```lazy-include
+merge-gate-runtime-cleanup
+when: Phase 6 step 1 is about to remove this run's temporary files on a final exit
+```
+
 1. Delete the wisdom file and its run record, except on the three retaining returns above. Under
    the same return rules, delete this session's repair checkpoint if present. Before deleting
    wisdom, run `merge-gate run-record delete` with the same `cwd`, `sessionId` and token
    (if held), and `release` the presence marker with its own token. Capture the count of consumed
    exceptional relayed answers, drop records and condition-12 records for step 2 before deleting
    wisdom. Delete every delegation message file and snapshot this run wrote that is still present,
-   including a sender stop's unsent delegation, under the same return rules as before.
+   including a sender stop's unsent delegation, under the same return rules as before. Use the
+   Merge-gate runtime cleanup contract for each temporary file.
 2. Relay the slots below at their listed positions with the other report items. **Neither this workflow nor any run it delegates posts a summary
    comment onto the pull request:** the gate has none of its own, and `{{SKILL:iterate}}`'s
    per-round summary is suppressed for every gate-initiated round, so its content arrives here

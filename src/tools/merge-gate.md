@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1083
+contextBudget: 1087
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -424,10 +424,17 @@ line as T1.
 
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.
+
+```lazy-include
+merge-gate-runtime-cleanup
+when: a final caller ending here or under host-pr-watch is about to delete its wisdom file
+```
+
 Whenever the caller deletes the wisdom file, including on an inline host-pr-watch ending, first
 call `merge-gate run-record delete` through `effective-flow-state.mjs` with
 `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<run-record token from wisdom>"}`
-if it holds that token. Report a failed deletion and continue; cleanup can prune the orphan.
+if it holds that token. Report a failed run-record deletion and continue. Apply Merge-gate
+runtime cleanup to the wisdom file itself.
 
 A non-interactive caller dispatches `Run state: non-interactive` with no completion answer and never
 receives `BLOCKED-USER`; one it receives is invalid. A caller without a spawn mechanism, or whose

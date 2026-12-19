@@ -282,6 +282,31 @@ test('the delegated run loads only the named branch rules and renders before cle
   );
 });
 
+test('merge-gate owns scratch cleanup once and forbids a replacement transport after denial', () => {
+  const read = (file) => readFileSync(new URL(`../src/${file}.md`, import.meta.url), 'utf8');
+  const readCleanup = /```lazy-include\nmerge-gate-runtime-cleanup\nwhen: /;
+  const phase6 = read('shared/merge-gate-delegated-run').split('### Phase 6: Summary')[1];
+  const sender = read('shared/merge-gate-delegation-contract');
+  const caller = read('tools/merge-gate');
+
+  assert.match(phase6, readCleanup, 'Phase 6 routes its final scratch cleanup to the owner');
+  assert.match(sender, readCleanup, 'The sender routes delegation-pair cleanup to the same owner');
+  assert.match(caller, readCleanup, 'Caller endings route wisdom cleanup to the same owner');
+
+  const cleanup = read('shared/merge-gate-runtime-cleanup').replace(/\s+/g, ' ');
+  assert.match(cleanup, /proven to belong to this run/);
+  assert.match(cleanup, /`snapshotPath`/);
+  assert.match(cleanup, /runtime-state write safety for each target/);
+  assert.match(cleanup, /Refuse symlinks, multiply linked files, and replacements/);
+  assert.match(cleanup, /actually available and permitted native file/);
+  assert.match(cleanup, /registered `tools.apply_patch` through its normal dispatcher/);
+  assert.match(cleanup, /operation is unavailable, denied, or fails/);
+  assert.match(cleanup, /removal cannot be verified/);
+  assert.match(cleanup, /preserve any remaining file and report the exact path and reason/);
+  assert.match(cleanup, /Never try another tool or transport for that deletion/);
+  assert.match(cleanup, /Never use shell commands or interpreter code to delete/);
+});
+
 test('presence report preserves validated PR notices and escapes file names', () => {
   const event = {
     type: 'presence',
