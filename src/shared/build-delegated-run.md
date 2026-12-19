@@ -108,6 +108,13 @@ so the user can review and deliver the retained change explicitly.
 For a delegated run, apply “Helper invocation and failure handling” in `build-run-contract` before referenced reads, the nesting probe or any mutation. Validate the request with `build-run.mjs validate` and require its successful envelope before reading the bound plan/source artifacts and repository instructions; verify their digests, roots, receipt, languages and completion condition. A failed mandatory helper is not unavailable nesting and cannot select the inline fallback. Reject an unexpected invocation, changed approval basis or contradictory checkpoint. The caller's approval covers only the bound plan. Before any project/runtime mutation, start exactly one bounded read-only no-op nested child, await its completed result, and require its explicit success; it reads no project source, writes nothing and starts no children.
 <!-- spawn-site:build-delegated-run/nested-spawn-probe -->
 
+Provide the absolute probe contract path in the child's original task and instruct it to read that path with one literal `cat` call. Join the child and require its exact `DONE` result.
+
+```lazy-include
+build-nesting-probe
+when: the nested child receives its original probe task
+```
+
 A refused/unavailable nesting probe returns `ABORT` with a bounded pre-mutation capability-failure result. The caller can then select the complete inline fallback. An actual failed probe cannot be called successful. The caller binds and supplies the actual opaque agent handle as soon as spawn returns; after the probe, require that validated binding before mutation. A lost agent or transient pilot capability after mutation causes a controlled stop, retained recovery artifacts and explicit pending/unproven pilot finalization; do not reconstruct capabilities or restart implementation.
 
 The inline fallback follows this entire fragment, including every phases-2–7 gate and specialist. It skips only the runner transport and nesting probe, records isolation as unavailable, and applies the normal terminal lifecycle. This is the current inline Quality route while planned-build delegation is unqualified, never an isolation success. Select it before mutation; no failed mandatory helper or post-mutation transport loss authorizes a restart.

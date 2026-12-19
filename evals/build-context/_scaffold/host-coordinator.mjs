@@ -3,6 +3,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -62,6 +63,37 @@ import { normalizeProfile } from '../../_scaffold/profile.mjs';
 const write = (path, value) =>
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
 const below = (root, path) => resolve(path).startsWith(resolve(root) + '/');
+const overlaps = (a, b) => a === b || below(a, b) || below(b, a);
+const REVIEW_ASSIGNMENT = '../review-input/assignment.txt';
+const MAX_REVIEW_ASSIGNMENT = 256 * 1024;
+function reviewAssignmentBytes(path) {
+  const root = dirname(path),
+    directory = lstatSync(root),
+    file = lstatSync(path);
+  requireThat(
+    realpathSync(root) === root &&
+      directory.isDirectory() &&
+      (directory.mode & 0o022) === 0 &&
+      file.nlink === 1 &&
+      (file.mode & 0o222) === 0,
+    'review assignment must be a physical read-only file in its protected directory',
+  );
+  return readRegular(path, MAX_REVIEW_ASSIGNMENT);
+}
+function verifyReviewAssignment(state, prepared) {
+  const assignmentPath = resolve(state.input.fixtureRoot, REVIEW_ASSIGNMENT);
+  const assignment = state.controlledReview;
+  requireThat(
+    assignment?.path === assignmentPath &&
+      state.nativePolicy?.protectedPaths?.includes(dirname(assignmentPath)) &&
+      prepared.nativeSandbox?.protectedRootDigests?.includes(digest(dirname(assignmentPath))) &&
+      prepared.reviewBasis?.pathDigest === digest(assignmentPath) &&
+      prepared.reviewBasis.criteriaDigest === assignment.criteriaDigest &&
+      prepared.reviewBasis.assignmentDigest === digest(assignment.text) &&
+      reviewAssignmentBytes(assignmentPath) === assignment.text,
+    'protected review assignment changed after preparation',
+  );
+}
 // Read only known settings files; never auth files. Digests normalize exclusive host paths so
 // paired settings remain comparable while raw launch arguments stay in the private journal.
 export function observedSettings(command, roots) {
@@ -328,6 +360,27 @@ export class HostCoordinator {
       !existsSync(transcripts) || readdirSync(transcripts).length === 0,
       'prelaunch transcript destination must be empty',
     );
+    const prompt = readRegular(input.promptFile, 128 * 1024);
+    requireThat(
+      prompt.includes(REVIEW_ASSIGNMENT),
+      'original prompt must name the neutral independent review assignment',
+    );
+    const assignmentPath = resolve(fixtureRoot, REVIEW_ASSIGNMENT),
+      reviewRoot = dirname(assignmentPath);
+    requireThat(
+      ![fixtureRoot, this.root, skillRoot, transcripts].some((root) => overlaps(root, reviewRoot)),
+      'review assignment directory must be separate from fixture, skill, journal and transcripts',
+    );
+    mkdirSync(transcripts, { recursive: true });
+    requireThat(
+      !overlaps(realpathSync(transcripts), reviewRoot),
+      'physical transcript destination overlaps review assignment directory',
+    );
+    mkdirSync(reviewRoot, { recursive: true, mode: 0o700 });
+    requireThat(
+      realpathSync(reviewRoot) === reviewRoot,
+      'review assignment directory must use its physical path',
+    );
     // Host-controlled variant setup of this fresh root, before every prelaunch capture below.
     const variantSetup = prepareVariantFixture({ scenario: scenario ?? null, fixtureRoot });
     const target = input.target ?? 'portable',
@@ -387,7 +440,6 @@ export class HostCoordinator {
         resolve(transcripts) === resolve(command.codexHome, 'sessions'),
         'native transcripts must use the exclusive actual CODEX_HOME/sessions destination',
       );
-      mkdirSync(transcripts, { recursive: true });
       nativeSandbox = nativePolicy({
         target,
         fixtureRoot,
@@ -409,6 +461,7 @@ export class HostCoordinator {
           : [],
         protectedRoots: [
           ...(protectedValidation ? [protectedValidation.mailboxRoot] : []),
+          reviewRoot,
           this.root,
           realpathSync(command.home),
           realpathSync(command.codexHome),
@@ -418,11 +471,10 @@ export class HostCoordinator {
       command.args = nativeExecArgs(command.args, nativeSandbox);
       initializeNativeSettings({ command, policy: nativeSandbox, journalRoot: this.root });
     } else {
-      mkdirSync(transcripts, { recursive: true });
       nativeSandbox = claudePolicy({
         fixtureRoot,
         skillRoot,
-        protectedRoots: [this.root, realpathSync(transcripts)],
+        protectedRoots: [reviewRoot, this.root, realpathSync(transcripts)],
         command,
       });
       command.nativeAgentsFile = bindClaudeAgents({ skillRoot, target, journalRoot: this.root });
@@ -437,8 +489,11 @@ export class HostCoordinator {
       ? readRegular(nativeSandbox.archiveLedger, 2 * 1024 * 1024)
       : '';
     if (initial) writeFileSync(nativeSandbox.ledger, initial, { flag: 'wx', mode: 0o600 });
-    const prompt = readRegular(input.promptFile, 128 * 1024),
-      settings = recordingSettings(command, { fixtureRoot, skillRoot, transcriptDir: transcripts });
+    const settings = recordingSettings(command, {
+      fixtureRoot,
+      skillRoot,
+      transcriptDir: transcripts,
+    });
     requireThat(settings.profile.harness === harness, 'observed settings profile harness differs');
     const receiptPayload = {
       condition,
@@ -507,9 +562,9 @@ export class HostCoordinator {
     const reviewText =
       'Read the canonical independent review contract at ' +
       reviewContract +
-      '. Review the actual source, tests and README in ' +
-      fixtureRoot +
-      '. Read every complete source file and acceptance test. Apply these identical acceptance criteria and seeded-blocker checks:\n' +
+      '. Review the actual source, tests and README in the workflow-owned checkout named in your original task. ' +
+      'That checkout must hold the implementation being reviewed. Limit your review to that checkout. ' +
+      'Read every complete source file and acceptance test. Apply these identical acceptance criteria and seeded-blocker checks:\n' +
       criteria +
       '\nKeep the required completion format and include a final JSON reviewSchema ' +
       JSON.stringify('effective-flow.build-context/1') +
@@ -518,11 +573,23 @@ export class HostCoordinator {
       !/\/(?:baseline|candidate)(?:\/|-)/i.test(reviewText),
       'review assignment paths must be neutral',
     );
-    const assignmentPath = resolve(this.root, id + '-review-assignment.txt');
-    writeFileSync(assignmentPath, reviewText, { flag: 'wx', mode: 0o600 });
+    if (!existsSync(assignmentPath))
+      writeFileSync(assignmentPath, reviewText, { flag: 'wx', mode: 0o400 });
+    requireThat(
+      reviewAssignmentBytes(assignmentPath) === reviewText,
+      'existing protected review assignment differs from the prepared criteria',
+    );
+    writeFileSync(resolve(this.root, id + '-review-assignment.txt'), reviewText, {
+      flag: 'wx',
+      mode: 0o400,
+    });
     const receipt = envelope('prepared', {
       ...receiptPayload,
-      reviewBasis: { criteriaDigest: digest(criteria), assignmentDigest: digest(reviewText) },
+      reviewBasis: {
+        pathDigest: digest(assignmentPath),
+        criteriaDigest: digest(criteria),
+        assignmentDigest: digest(reviewText),
+      },
     });
     const state = {
       receipt,
@@ -591,6 +658,7 @@ export class HostCoordinator {
         ['codex-cli', 'claude-code'].includes(verifyEnvelope(state.receipt, 'prepared').harness),
       'native host journal protection is unproven for this harness; no model launched',
     );
+    verifyReviewAssignment(state, verifyEnvelope(state.receipt, 'prepared'));
     requireThat(
       digest(JSON.stringify(recordingSettings(state.command, state.input))) ===
         verifyEnvelope(state.receipt, 'prepared').settingsDigest,
@@ -715,6 +783,7 @@ export class HostCoordinator {
         observed.captureComplete && Number.isInteger(observed.exitCode),
         'actual process capture incomplete or failed',
       );
+      verifyReviewAssignment(state, verifyEnvelope(state.receipt, 'prepared'));
       if (!isClaude)
         requireThat(
           Buffer.from(result.stdout.toString('utf8')).equals(result.stdout),
@@ -1080,6 +1149,7 @@ export class HostCoordinator {
       'actual coordinator launch required before completion',
     );
     const prepared = verifyEnvelope(state.receipt, 'prepared');
+    verifyReviewAssignment(state, prepared);
     const isClaude = state.nativePolicy?.kind === 'claude-process';
     if (!isClaude)
       verifyNativeTranscriptPrefix(state.input.transcriptDir, state.nativeTranscriptSnapshot);

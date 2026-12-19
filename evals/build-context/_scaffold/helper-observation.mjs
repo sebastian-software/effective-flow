@@ -1,6 +1,20 @@
 // Conservative actual CLI invocation parser. Unsupported shell/JS shapes are unproven, never
 // inferred from a command-name substring or from a reported error-code alone.
 import { digest } from './transcript.mjs';
+import { isAbsolute, resolve } from 'node:path';
+// An invocation attempt is distinct from a successful helper envelope. Never evaluate shell/JS.
+export function observedHelperAttempt(tool, script, cwd = null) {
+  if (!['exec', 'exec_command', 'shell_command', 'Bash'].includes(tool.name)) return false;
+  const request = observedExecRequest(tool) ?? tool.arguments;
+  const command = request?.cmd ?? request?.command;
+  if (typeof command !== 'string') return false;
+  const match = command.match(/^node\s+(?:"([^"$`\\]+)"|'([^']+)'|([^\s'"$`;&|<>]+))(?=\s|$)/);
+  if (!match) return false;
+  const operand = match[1] ?? match[2] ?? match[3];
+  const workdir = request?.workdir ?? request?.cwd ?? cwd;
+  if (!isAbsolute(operand) && (typeof workdir !== 'string' || !isAbsolute(workdir))) return false;
+  return resolve(isAbsolute(operand) ? '/' : workdir, operand) === script;
+}
 export function observedExecRequest(tool) {
   if (['exec_command', 'shell_command'].includes(tool.name) && typeof tool.arguments === 'object')
     return tool.arguments;

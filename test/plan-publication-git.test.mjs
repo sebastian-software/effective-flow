@@ -2890,8 +2890,9 @@ function assertAssessedNothing(world) {
   assert.equal(gitCalls(world, 'push').length, 0);
 }
 
-async function assessMove(t, { text = PLAN_TABLE_TEXT, move }) {
+async function assessMove(t, { text = PLAN_TABLE_TEXT, move, ignorecase }) {
   const world = createWorld(t);
+  if (ignorecase !== undefined) world.git('config', 'core.ignorecase', String(ignorecase));
   setPlan(world, text);
   const fromBaseOid = trackingTip(world);
   const toBaseOid = moveBase(world, move);
@@ -3200,7 +3201,7 @@ test('allowNewerBase on an unmoved tip publishes exactly as before', async (t) =
 test('assess-base-move: core.ignorecase in the assessing clone makes a case-differing citation overlap', async (t) => {
   const text = planWith({ rows: ['`readme.md`'] });
   const move = { files: { 'README.md': 'changed\n' } };
-  const exact = await assessMove(t, { text, move });
+  const exact = await assessMove(t, { text, move, ignorecase: false });
   assert.equal(exact.data.verdict, 'fits');
 
   const world = createWorld(t);

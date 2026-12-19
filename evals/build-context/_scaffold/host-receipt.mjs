@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { digest, readRegular } from './transcript.mjs';
 import { SCHEMA, requireThat, digestValue } from './protocol.mjs';
 export const HOST_SCHEMA = SCHEMA + '/host';
-export const BASELINE_COMMIT = 'de23f9b2ab7a93b747aa22a4d985824899d2c916';
+export const BASELINE_COMMIT = 'e93feb4ef799cf2748bcdf3e156d2058d2b788df';
 export function envelope(kind, payload) {
   return { schema: HOST_SCHEMA, kind, payload, seal: digest(JSON.stringify({ kind, payload })) };
 }

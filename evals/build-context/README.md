@@ -139,8 +139,8 @@ source/instrument edit after a quota reset. The complete strict gate stays unpro
 population passes. Any source or instrument change invalidates its affected recordings; finish
 independent review and freeze the candidate before recording.
 
-The approved baseline is exactly `de23f9b2ab7a93b747aa22a4d985824899d2c916`. It is built from its own
-clean Git checkout. A directory of copied Markdown, a revision prefix, a path mention or a fabricated
+On 2026-12-19 the maintainer approved `e93feb4ef799cf2748bcdf3e156d2058d2b788df` as the inline
+Quality baseline. Build it from its own clean Git checkout. A directory of copied Markdown, a revision prefix, a path mention or a fabricated
 build declaration is insufficient. `HostCoordinator.build` observes Git identity and source file
 membership, executes the real dependency-free all-target build and records complete built-file
 membership. The candidate uses the scaffold's authoritative identity normalization. Baseline and
@@ -367,13 +367,26 @@ necessary child details on Codex 0.163.0. Submit:
 {"operation":"launch","input":{"launch":"RETURNED_LAUNCH_ID"}}
 ```
 
-`prepare` records actual inputs and writes a host-controlled neutral reviewer assignment at
-`<journal>/<launch>-review-assignment.txt`. The independent reviewer must receive/read that file in
-its fresh assignment, read complete delivered source, README and unchanged acceptance tests and
-return its actual JSON verdict. The host supplies identical criteria and seeded-blocker checks;
-no zero counts are prefilled. A root/implementer verdict, inherited review context or mere
-`blinded:true` declaration is rejected. Use the real workflow's independent reviewer, without an
-extra unrelated observer pretending to be that role.
+`prepare` records the original prompt bytes and creates the host-controlled assignment at
+`../review-input/assignment.txt` relative to the initial fixture root. Keep that sibling directory
+outside the fixture, skill, journal and transcript roots. The host guards it as read-only and
+verifies the assignment against the receipt before and after each turn. The journal keeps a copy
+for auditing. A later preparation can reuse the neutral path when the assignment bytes match.
+
+Include this instruction in custom tasks **before** `prepare`. The registered scenario prompts
+already include it.
+
+> Resolve `../review-input/assignment.txt` against the initial fixture root. Forward its absolute
+> path through the build runner if present. In the real independent reviewer's fresh original task,
+> include the absolute assignment path, the canonical reviewer contract and the absolute
+> workflow-owned checkout holding the changes under review. The reviewer reads the assignment and
+> the complete reviewed files from that checkout and returns the verdict the assignment requests.
+
+The review reads the actual source, README and unchanged acceptance tests. The coordinator compares
+those observed reads with the delivered content. Use the active workflow checkout even when the
+initial fixture is the runtime root or the workflow later removes its worktree. The host supplies
+identical criteria and seeded-blocker checks. The recorded verdict must come from the workflow's
+fresh independent reviewer.
 
 When an actual question returns BLOCKED-USER, provide a genuine user answer and continue the exact
 root/runner handles. Use `resume` with the native CLI's actual same-root arguments and the trusted
@@ -412,7 +425,9 @@ must describe actual turns. For Claude, use the exact `sessions` list in the pri
 protected raw frames and rejects any changed session, edge or path. An `error` projection stays
 unproven. Internal Claude session files cannot replace these projected observations. Roles derive
 from the actual child's canonical assignment/native
-`agent_role` and loaded contract bytes. Encrypted parent messages are not replaced by arbitrary
+`agent_role` and loaded contract bytes. An observed nesting probe needs the actual direct runner
+spawn and linked result, the canonical contract path in its original task, a literal read of that
+contract and the terminal `DONE`. Encrypted parent messages are not replaced by arbitrary
 `roleMarker` strings. Duplicate physical files, copied transcript bytes, real session IDs and spawn
 edges are rejected. Requested and actual model/effort, completion and parent relationships are
 observed separately. Role assignment alone never proves review/validation quality.
@@ -427,12 +442,13 @@ assumption is added to the helper contract.
 
 ## Baseline pairs and actual stimuli
 
-The baseline run uses its separately built portable router and **its existing workflow only**. It
+The baseline run uses its separately built portable router and inline Quality workflow. It
 must never load the candidate build-run helper or inherit a candidate session. Paired user task
 bytes must be identical and neutral: request the approved feature through the supplied router,
 without prescribing the candidate's runner, terminal helper or phase implementation. Use one stable
 neutral skill path (host swaps its target between sequential runs) and neutral fixture path, restored
-to exactly the same Git/index/tracked/untracked basis before each condition. The coordinator compares
+to exactly the same Git/index/tracked/untracked basis before each condition. Use the same neutral
+`../review-input/assignment.txt` reference and review instructions in both original tasks. The coordinator compares
 actual prompt/settings/fixture digests. Do not insert condition labels or per-run nonces into the
 task. Odd slots launch baseline first; even slots launch candidate first; launches do not overlap.
 
@@ -456,7 +472,7 @@ For baseline `complete`, omit `verifyTerminalInput`; supply actual `finalCommit`
 These select actual tool events; they do not declare passes. Acceptance/review, final clean Git
 state and archived implemented plan are checked independently. Baseline performance fixtures fix
 `worktree.enabled=false` and portable Quality, making cleanup and pilot finalization their existing
-no-op duties. This instrumentation does not retrofit candidate state into the old baseline.
+no-op duties.
 
 For negative variants, start a real scenario first. At the actual boundary use `probe-helper` with
 an actual candidate input file. It executes the exact measured helper and binds operation, request,
@@ -677,22 +693,45 @@ capability acceptance remains outstanding.
 
 Quality implementers moved to the `deep-fast` tier, and the Codex mappings moved to `gpt-6-luna`,
 `gpt-6.1-terra` and `gpt-6.2-sol`. `profiles.json` pins `deep`, `deep-fast`, `standard` and Fast
-values per harness; `rootModel` names the recording host's own model and stays unchanged. The
-verifier maps each worker by condition: an implementer of the approved baseline source runs on
-`deep`, which predates `deep-fast`; a candidate implementer runs on `deep-fast`, and on `deep` only
-after a recorded escalation: two earlier `deep-fast` implementer spawns of the same parent that
-completed before it, plus a pilot packet marked `tierEscalation: "deep"` when the run carries a
-native pilot record. A pilot escalation without a `deep` implementer spawn is invalid. A native
-Fast attempt runs on the Fast pin, validators, test writers and nesting probes on the standard pin,
-every other worker on `deep`. Baseline workers are checked against the `baseline*` pins, the
-`deep` and `standard` values the approved baseline source rendered (Codex `gpt-6.1-sol`/high and
-`gpt-5.6-luna`/medium, Claude equal to the current pins); these pins are the accepted exception to
-the plan's acceptance grep for retired Codex model names in `profiles.json`, beside `rootModel`.
-`gpt-5.6-luna` is no longer in the T3 catalog, so a Codex baseline run may be unlaunchable until a
-new baseline is approved. Paired runs map the other required specialists to tiers, each side under
-its own condition pin, and compare those tiers; the implementer differs by condition. Escalation
-is inferred per parent and run, not per packet: two completed `deep-fast` implementer spawns of one
-parent and any escalated pilot packet in the run admit a later `deep` implementer of that parent,
-even when they belong to different packets. Native adapters read schema-3 inventories, and
-a Codex `-tier-deep` or `-tier-mechanical` variant keeps its base role. This changes the
-instrument identity; earlier archives stay ineligible, and recording is a manual follow-up.
+values per harness. At the time, the baseline `de23f9b2ab7a93b747aa22a4d985824899d2c916` predated
+`deep-fast` and rendered Codex `deep` as `gpt-6.1-sol`/high and `standard` as
+`gpt-5.6-luna`/medium. The latter model subsequently left the T3 catalog. Native adapters began
+reading schema-3 inventories while retaining the base worker role for Codex
+`-tier-deep` and `-tier-mechanical` variants.
+
+## 2026-12-19 inline Quality baseline refresh
+
+The approved baseline renders `deep-fast`, `deep` and `standard` as `gpt-6.2-sol`/medium,
+`gpt-6.2-sol`/high and `gpt-6.1-terra`/medium on Codex, and `opus`/medium, `opus`/high and
+`sonnet`/medium on Claude. The instrument checks these values through the `baseline*` pins. Each
+side of a pair maps required specialists to tiers using its own pins. `rootModel` names the
+recording host's model.
+
+Quality implementers in either condition start on `deep-fast`. A `deep` implementer needs two
+earlier `deep-fast` implementer spawns from the same parent that completed before it started.
+Native pilot evidence also needs a packet in the run marked `tierEscalation: "deep"` and rejects
+that marker without a `deep` implementer spawn. Native Fast attempts take the Fast pin. Validators,
+test writers and nesting probes take the standard pin. Other workers take the deep pin.
+
+The baseline refresh changes the instrument identity. Existing failed archives remain historical
+records of their original attempts. Current acceptance requires fresh recordings with the approved
+baseline and candidate identities.
+
+The refreshed recorder rejects runner and canonical build-run helper attempts in the inline
+baseline, including missing/malformed results and literal relative paths resolved against an
+observed working directory. Successful isolated candidates require the canonical read-only nesting
+probe, its exact `DONE` received by the runner, and that receipt before authorization, observed
+product writes and mutating worktree setup. A completion manifest cannot exempt a positive variant
+from this requirement; only the separately checked pre-mutation refusal variant uses inline fallback.
+Claude pair checks retain concrete parent, implementer-tier and required specialist model/effort
+identity. Independent reviewer verdicts come from the verified original stream and review the
+workflow-owned checkout through the protected assignment channel described above.
+
+Fresh model-free native guards passed on macOS Arm64 for pinned Codex 0.163.0 and Claude Code
+2.1.292. A separate bounded, unscored Codex hook diagnostic observed the original root input,
+child lifecycle and correlated child Bash input/output; the discovered untrusted project hook did
+not execute. It did not expose the original delivered child task or spawn request/result callbacks.
+It therefore leaves Codex workload recording blocked and supplies no paired or native-lane pass.
+The diagnostic's isolated hook/config profile is not an admitted recording profile. Claude login
+is available, but its complete workload, actual descendant settings and continuation remain unproven.
+These prerequisites do not activate delegation or replace any required behavioural population.
