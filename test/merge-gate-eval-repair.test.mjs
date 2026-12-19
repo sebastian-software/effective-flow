@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import {
   copyFileSync,
   mkdirSync,
@@ -15,11 +16,13 @@ import { test } from 'node:test';
 import { createFixtureGit } from '../evals/host-driver/fixture-git.mjs';
 import { createHash } from 'node:crypto';
 import {
+  FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS,
   FIXTURE_GIT_FETCH_INSTRUCTIONS,
   collectFixtureGitAttestation,
 } from '../evals/host-driver/fixture-git-diagnostic.mjs';
 import { operationFor } from '../evals/host-driver/fixture-git-relay.mjs';
 import {
+  FIXTURE_GIT_BASE_FETCH_SCENARIOS,
   assertFixtureGitScope,
   fixtureGitPolicyEnabled,
 } from '../evals/_scaffold/fixture-git-attestation.mjs';
@@ -748,15 +751,43 @@ test('a malformed originHeads declaration is refused with its reason', () => {
 // A fetch-only recording must not be usable as repair authority or by another scenario.
 test('fixture Git fetch policy is restricted to one eligible scenario', () => {
   const profile = { toolPolicy: 'native;fixture-git-fetch-v1' };
+  const baseOnly = { toolPolicy: 'native;fixture-git-base-fetch-v1' };
   assert.equal(fixtureGitPolicyEnabled(profile), true);
-  for (const scenario of ['merge-proceeds', 'plan-closeout-plan-only-merges']) {
+  assert.equal(fixtureGitPolicyEnabled(baseOnly), true);
+  for (const scenario of [
+    'configured-reviewer-set-aside-blocks',
+    'draft-ready-redispatch-marks-ready',
+    'guard-blocks-merge',
+    'merge-proceeds',
+    'no-ci-policy-reported-check-blocks',
+    'plan-closeout-plan-only-merges',
+  ]) {
     assert.doesNotThrow(() => assertFixtureGitScope({ name: 'merge-gate' }, [scenario], profile));
+  }
+  for (const scenario of FIXTURE_GIT_BASE_FETCH_SCENARIOS) {
+    assert.doesNotThrow(() => assertFixtureGitScope({ name: 'merge-gate' }, [scenario], baseOnly));
+    assert.throws(() => assertFixtureGitScope({ name: 'merge-gate' }, [scenario], profile));
   }
   for (const [suiteName, scenarios, policy] of [
     ['iterate', ['merge-proceeds'], profile],
+    ['iterate', ['no-ci-policy-flag-absent-blocks'], baseOnly],
+    ['merge-gate', ['draft-ready-keep-draft-stops'], profile],
     ['merge-gate', ['repair-after-base-merge-merges'], profile],
+    ['merge-gate', ['repeated-ineffective-repair-stops'], profile],
+    ['merge-gate', ['merge-proceeds'], baseOnly],
     ['merge-gate', ['merge-proceeds', 'plan-closeout-plan-only-merges'], profile],
+    ['merge-gate', FIXTURE_GIT_BASE_FETCH_SCENARIOS, baseOnly],
     ['merge-gate', ['merge-proceeds'], { toolPolicy: 'fixture-git-fetch-v1;fixture-git-relay-v1' }],
+    [
+      'merge-gate',
+      ['no-ci-policy-flag-absent-blocks'],
+      { toolPolicy: 'fixture-git-base-fetch-v1;fixture-git-fetch-v1' },
+    ],
+    [
+      'merge-gate',
+      ['no-ci-policy-flag-absent-blocks'],
+      { toolPolicy: 'fixture-git-base-fetch-v1;fixture-git-base-fetch-v1' },
+    ],
   ])
     assert.throws(() => assertFixtureGitScope({ name: suiteName }, scenarios, policy));
 });
@@ -765,7 +796,12 @@ test(
   'macOS fetch-only fixture relay confines real fetches and refuses mutation operations',
   { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
   () => {
-    for (const scenario of ['merge-proceeds', 'plan-closeout-plan-only-merges']) {
+    for (const scenario of [
+      'configured-reviewer-set-aside-blocks',
+      'draft-ready-redispatch-marks-ready',
+      'merge-proceeds',
+      'plan-closeout-plan-only-merges',
+    ]) {
       const slot = provision(scenario);
       const outside = `${slot.attempt}-outside-probe`;
       try {
@@ -808,11 +844,90 @@ test(
   },
 );
 
-// A fetch-only receipt must bind the scenario and profile and prove both successful fetches.
+test(
+  'macOS base-only fixture Git confines the base fetch and refuses pull refs and changed seeds',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  () => {
+    for (const scenario of FIXTURE_GIT_BASE_FETCH_SCENARIOS) {
+      const slot = provision(scenario);
+      const outside = `${slot.attempt}-outside-probe`;
+      try {
+        writeFileSync(outside, 'canary', { flag: 'wx' });
+        const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+        const open = (options = {}) =>
+          createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'base-fetch', ...options });
+        assert.throws(() => open({ expectedHead: slot.fixture.headSha }), /seeded base-only/);
+        const git = open();
+        const base = originGit(slot, ['rev-parse', 'refs/heads/develop']);
+        assert.equal(git.baseCommit, base);
+        git.qualifyBoundary(outside);
+        assert.equal(readFileSync(outside, 'utf8'), 'canary');
+        const result = git.execute('fetch-base');
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.baseCommit, base);
+        assert.equal(projectGit(slot, ['rev-parse', 'refs/remotes/origin/develop']), base);
+        for (const operation of [
+          'fetch-pull',
+          'fetch-head',
+          'fetch-sync',
+          'merge-base',
+          'push-merge',
+        ]) {
+          assert.throws(() => git.execute(operation), /unsupported fixture Git fetch operation/);
+        }
+        originGit(slot, ['update-ref', 'refs/pull/42/head', base]);
+        assert.throws(open, /seeded base-only/);
+        originGit(slot, ['update-ref', '-d', 'refs/heads/develop']);
+        assert.throws(() => git.execute('fetch-base'), /expected revision/);
+      } finally {
+        rmSync(slot.attempt, { recursive: true, force: true });
+        rmSync(outside, { force: true });
+      }
+    }
+  },
+);
+
+// Fetch-only receipts bind the scenario, profile and required operations to each policy.
+test(
+  'base-only fetch retains the qualified commit when the remote branch moves during fetch',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  (t) => {
+    const slot = provision(FIXTURE_GIT_BASE_FETCH_SCENARIOS[0]);
+    try {
+      const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      const git = createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'base-fetch' });
+      const base = git.baseCommit;
+      const moved = originGit(slot, ['commit-tree', `${base}^{tree}`, '-p', base, '-m', 'moved']);
+      const originalSpawn = childProcess.spawnSync;
+      let interrupted = false;
+      t.mock.method(childProcess, 'spawnSync', (binary, args, options) => {
+        if (binary === '/usr/bin/sandbox-exec' && args.includes('fetch')) {
+          assert.equal(interrupted, false);
+          interrupted = true;
+          originGit(slot, ['update-ref', 'refs/heads/develop', moved]);
+        }
+        return originalSpawn(binary, args, options);
+      });
+      syncBuiltinESMExports();
+      const result = git.execute('fetch-base');
+      assert.equal(interrupted, true);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.baseCommit, base);
+      assert.equal(originGit(slot, ['rev-parse', 'refs/heads/develop']), moved);
+      assert.equal(projectGit(slot, ['rev-parse', 'refs/remotes/origin/develop']), base);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      rmSync(slot.attempt, { recursive: true, force: true });
+    }
+  },
+);
+
 test('fetch-only attestation refuses missing, failed, or non-fetch operations', () => {
   const evidence = mkdtempSync(join(realpathSync(tmpdir()), 'fixture-git-evidence-'));
   const policy = 'fixture-git-fetch-v1';
   const launch = {
+    suite: 'merge-gate',
     scenario: 'merge-proceeds',
     profile: { model: 'test' },
     argv: ['codex', 'exec'],
@@ -912,6 +1027,65 @@ test('fetch-only attestation refuses missing, failed, or non-fetch operations', 
     ]) {
       audit(entries);
       assert.throws(() => collectFixtureGitAttestation(evidence, launch, policy));
+    }
+
+    const basePolicy = 'fixture-git-base-fetch-v1';
+    const baseLaunch = { ...launch, scenario: 'no-ci-policy-flag-absent-blocks' };
+    const baseReceipt = {
+      ...qualification,
+      argv: argv.map((arg) =>
+        arg.startsWith('developer_instructions=')
+          ? 'developer_instructions=' + JSON.stringify(FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS)
+          : arg,
+      ),
+      recordingPolicy: basePolicy,
+      scenario: baseLaunch.scenario,
+      baseCommit: 'a'.repeat(40),
+      developerInstructions: FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS,
+      developerInstructionsDigest:
+        'sha256:' + createHash('sha256').update(FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS).digest('hex'),
+    };
+    write('fixture-git-qualification.json', JSON.stringify(baseReceipt));
+    const observedBase = { ...base, baseCommit: baseReceipt.baseCommit };
+    audit([observedBase, observedBase]);
+    assert.match(
+      collectFixtureGitAttestation(evidence, baseLaunch, basePolicy).operationAuditDigest,
+      /^sha256:/,
+    );
+    assert.throws(() => collectFixtureGitAttestation(evidence, baseLaunch, policy));
+    assert.throws(() => collectFixtureGitAttestation(evidence, launch, basePolicy));
+    assert.throws(() =>
+      collectFixtureGitAttestation(evidence, { ...baseLaunch, suite: 'iterate' }, basePolicy),
+    );
+    assert.throws(() =>
+      collectFixtureGitAttestation(
+        evidence,
+        { ...baseLaunch, profile: { model: 'other' } },
+        basePolicy,
+      ),
+    );
+    for (const entries of [
+      [],
+      [base],
+      [{ ...observedBase, baseCommit: 'b'.repeat(40) }],
+      [observedBase, pull],
+      [{ ...observedBase, status: 1 }],
+      [observedBase, { error: 'failed' }],
+    ]) {
+      audit(entries);
+      assert.throws(() => collectFixtureGitAttestation(evidence, baseLaunch, basePolicy));
+    }
+    audit([observedBase]);
+    for (const altered of [
+      { ...baseReceipt, baseCommit: undefined },
+      { ...baseReceipt, baseCommit: 'invalid' },
+      { ...baseReceipt, developerInstructions: FIXTURE_GIT_FETCH_INSTRUCTIONS },
+      { ...baseReceipt, outsideReadDenied: false },
+      { ...baseReceipt, outsideWriteDenied: false },
+      { ...baseReceipt, networkDenied: false },
+    ]) {
+      write('fixture-git-qualification.json', JSON.stringify(altered));
+      assert.throws(() => collectFixtureGitAttestation(evidence, baseLaunch, basePolicy));
     }
   } finally {
     rmSync(evidence, { recursive: true, force: true });

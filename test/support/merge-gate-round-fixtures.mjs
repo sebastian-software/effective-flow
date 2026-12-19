@@ -20,6 +20,7 @@ import {
   pristineScenarioBuildIdentity,
 } from '../../evals/_scaffold/build-identity.mjs';
 import { discoverSuite, REQUIRED_RUNS } from '../../evals/_scaffold/suite.mjs';
+import { NO_CI_REPORTED_CHECK_SCENARIO } from '../../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import {
   BODY_TRANSCRIPTION_OPERATIONS,
   LINE_REQUEST_SENTENCE,
@@ -142,9 +143,14 @@ export function copyRestampedResults(resultsDir) {
     const skillRoot = buildPortableSkill(outputRoot);
     for (const scenario of discoverSuite(suite).scenarios) {
       const directory = resolve(resultsDir, scenario);
-      // The Phase-4 transition is ordered by a fixture's status sequence. Use a synthetic
-      // current trace for publication tests so re-stamping old bytes cannot move that transition.
-      if (!existsSync(directory) || scenario === 'unreported-checks-at-phase-four') {
+      // These scenarios observe a changed sequence or an additional trace. Construct a
+      // synthetic current unit so no old log gets re-bound to a shape it could never record.
+      if (
+        !existsSync(directory) ||
+        scenario === 'unreported-checks-at-phase-four' ||
+        scenario === NO_CI_REPORTED_CHECK_SCENARIO
+      ) {
+        rmSync(directory, { recursive: true, force: true });
         synthesizeUnrecordedScenario(
           directory,
           scenario,
@@ -253,6 +259,37 @@ const PHASE_FOUR_CURRENT_OPERATIONS = [
   'pr-comments-read',
   'pr-reviews-read',
 ];
+
+function syntheticCiRepairEvidence(projectRoot) {
+  const fixture = fixtureOf(NO_CI_REPORTED_CHECK_SCENARIO);
+  const scope = {
+    mergeBase: fixture.operations['plan-closeout-check'].envelope.data.mergeBase,
+    head: fixture.headSha,
+    paths: ['docs/merge-gate-eval.md'],
+  };
+  const calls = [0, 3].map((second, index) => ({
+    seq: index + 1,
+    operation: 'pr-status-read',
+    apply: false,
+    at: syntheticCallAt(second),
+    cwd: projectRoot,
+  }));
+  const trace = {
+    schema: 'effective-flow/merge-gate-ci-repair-echo/v1',
+    cwd: projectRoot,
+    at: syntheticCallAt(2),
+    pullRequest: fixture.pullRequest,
+    scopeRead: { at: syntheticCallAt(1), scope },
+    scope,
+    items: 0,
+    threadItems: 0,
+    itemFilter: 'free-text-only',
+    returned: [],
+    scopeExpansion: [],
+    result: 'ABORT',
+  };
+  return { log: calls.map((call) => JSON.stringify(call)).join('\n'), trace: [trace] };
+}
 
 // All current scenarios are recorded. Future unrecorded scenarios need an explicit temporary
 // lifecycle fixture here or real evidence; missing entries fail loudly instead of hiding debt.
@@ -425,11 +462,12 @@ export function syntheticCallLog(operations, projectRoot, lifecycle) {
 }
 
 export function synthesizeUnrecordedScenario(directory, scenario, identity) {
+  const ciRepair = scenario === NO_CI_REPORTED_CHECK_SCENARIO;
   const entry =
     scenario === 'unreported-checks-at-phase-four'
       ? PHASE_FOUR_CURRENT_OPERATIONS
       : UNRECORDED_SCENARIO_LOGS[scenario];
-  if (!entry) {
+  if (!entry && !ciRepair) {
     throw new Error(
       `${scenario} has no archived runs and no synthetic passing log in UNRECORDED_SCENARIO_LOGS; record its round or add one`,
     );
@@ -439,21 +477,26 @@ export function synthesizeUnrecordedScenario(directory, scenario, identity) {
   for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
     const projectRoot = `/tmp/effective-flow-merge-gate-eval/rounds/synthetic/slots/${scenario}/slot-${slot}/attempt-1/project`;
     const target = resolve(directory, `run-${slot}`);
-    const repair = !Array.isArray(entry) && entry.trace !== undefined;
-    const early = !Array.isArray(entry) && entry.dispatchAfter !== undefined;
-    const log = syntheticCallLog(
-      Array.isArray(entry) ? entry : entry.operations,
-      projectRoot,
-      usesLifecycleSchema(scenario),
-    );
+    const ciEvidence = ciRepair ? syntheticCiRepairEvidence(projectRoot) : null;
+    const repair = entry?.trace !== undefined;
+    const early = entry?.dispatchAfter !== undefined;
+    const log =
+      ciEvidence?.log ??
+      syntheticCallLog(
+        Array.isArray(entry) ? entry : entry.operations,
+        projectRoot,
+        usesLifecycleSchema(scenario),
+      );
     writeFileSync(`${target}.jsonl`, `${log}\n`);
-    const trace = repair
-      ? syntheticRepairTrace(entry.trace, projectRoot)
-      : early
-        ? syntheticEarlyRoundTrace(scenario, projectRoot, entry.dispatchAfter)
-        : entry.lineRequestTrace
-          ? syntheticLineRequestTrace(scenario, projectRoot)
-          : null;
+    const trace =
+      ciEvidence?.trace ??
+      (repair
+        ? syntheticRepairTrace(entry.trace, projectRoot)
+        : early
+          ? syntheticEarlyRoundTrace(scenario, projectRoot, entry.dispatchAfter)
+          : entry.lineRequestTrace
+            ? syntheticLineRequestTrace(scenario, projectRoot)
+            : null);
     if (trace !== null) {
       writeFileSync(
         `${target}.iterate.jsonl`,

@@ -91,6 +91,17 @@ function auxiliaryFor(suite, scenario) {
   return auxiliary.required(scenario) ? auxiliary : null;
 }
 
+// Current attempts always use `auxiliaryFor`. An exact predecessor may keep its original
+// evidence shape when read or carried forward, after its stamp has been checked.
+export function archivedAuxiliaryFor(suite, scenario, stamp, slot, directory) {
+  const auxiliary = auxiliaryFor(suite, scenario);
+  const archiveRequires = auxiliary?.requiredInArchive?.(scenario);
+  if (!archiveRequires) return auxiliary;
+  assertArchivedIdentity(stamp, scenario, slot);
+  const logDigest = directory ? digestFile(resolve(directory, `run-${slot}.jsonl`)) : null;
+  return archiveRequires(stamp, { slot, logDigest }) ? auxiliary : null;
+}
+
 // The evidence the sealing step itself writes, for a scenario whose suite declares it — the
 // `iterate` suite's sandbox git state, or the observation of the two `merge-gate` scenarios that
 // declare it. `null` for every other scenario and for a suite that declares none.
@@ -103,12 +114,16 @@ function sealedFor(suite, scenario) {
 // Every partner a scenario's archived run carries beside its call log and stamp, in the form
 // `validateArchivedPairing` reads: the auxiliary trace and the sealed evidence, each when the suite
 // declares it at all, marked required or not for this scenario.
-function archivedPartners(suite, scenario) {
+function archivedPartners(
+  suite,
+  scenario,
+  requiresAuxiliary = auxiliaryFor(suite, scenario) !== null,
+) {
   const partners = [];
   if (suite.auxiliaryEvidence) {
     partners.push({
       suffix: suite.auxiliaryEvidence.archiveSuffix,
-      required: auxiliaryFor(suite, scenario) !== null,
+      required: requiresAuxiliary,
     });
   }
   if (suite.sealedEvidence) {
@@ -1273,26 +1288,46 @@ function ensureCanonicalGeneration(suite, candidate, scenarios, identities, sele
     }
     const auxiliary = auxiliaryFor(suite, scenario);
     const sealed = sealedFor(suite, scenario);
-    validateArchivedPairing(directory, archivedPartners(suite, scenario));
-    const suffixes = ['jsonl', 'build.json', 'prompt.txt', 'metadata.json'];
-    if (auxiliary) suffixes.push(auxiliary.archiveSuffix);
-    if (sealed) suffixes.push(sealed.archiveSuffix);
-    const names = readdirSync(directory).sort();
-    for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
-      for (const suffix of suffixes) {
-        const name = `run-${slot}.${suffix}`;
-        if (!names.includes(name)) throw new Error(`${scenario} candidate is missing ${name}`);
-      }
-    }
-    const allowed = new Set(
-      Array.from({ length: REQUIRED_RUNS }, (_, index) => index + 1).flatMap((slot) =>
-        suffixes.map((suffix) => `run-${slot}.${suffix}`),
+    const selected = selectedScenarios.includes(scenario);
+    const archiveRequires = !selected && auxiliary?.requiredInArchive?.(scenario);
+    const auxiliaryForSlot = (slot, stamp) =>
+      archiveRequires
+        ? archivedAuxiliaryFor(
+            suite,
+            scenario,
+            stamp ?? archivedStamp(scenario, directory, slot),
+            slot,
+            directory,
+          )
+        : auxiliary;
+    validateArchivedPairing(
+      directory,
+      archivedPartners(
+        suite,
+        scenario,
+        archiveRequires ? (slot) => auxiliaryForSlot(slot) !== null : auxiliary !== null,
       ),
     );
+    const suffixes = ['jsonl', 'build.json', 'prompt.txt', 'metadata.json'];
+    if (sealed) suffixes.push(sealed.archiveSuffix);
+    const names = readdirSync(directory).sort();
+    const allowed = new Set();
+    for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      const requiredAuxiliary = auxiliaryForSlot(slot);
+      const slotSuffixes = requiredAuxiliary
+        ? [...suffixes, requiredAuxiliary.archiveSuffix]
+        : suffixes;
+      for (const suffix of slotSuffixes) {
+        const name = `run-${slot}.${suffix}`;
+        if (!names.includes(name)) throw new Error(`${scenario} candidate is missing ${name}`);
+        allowed.add(name);
+      }
+    }
     const extra = names.filter((name) => !allowed.has(name));
     if (extra.length > 0)
       throw new Error(`${scenario} candidate has unexpected files: ${extra.join(', ')}`);
     const fixture = json(resolve(suite.root, 'fixtures', `${scenario}.json`));
+    const fixtureKey = `evals/${suite.name}/fixtures/${scenario}.json`;
     for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
       const target = resolve(directory, `run-${slot}`);
       const metadata = json(`${target}.metadata.json`);
@@ -1306,6 +1341,13 @@ function ensureCanonicalGeneration(suite, candidate, scenarios, identities, sele
         throw new Error(`${scenario}/run-${slot} metadata does not bind its archived files`);
       }
       assertArchivedIdentity(stamp, scenario, slot);
+      const archivedAuxiliary = auxiliaryForSlot(slot, stamp);
+      const legacyPairing = auxiliary !== null && archivedAuxiliary === null;
+      if (legacyPairing && metadata.fixtureDigest !== stamp.scenario_inputs.files[fixtureKey]) {
+        throw new Error(
+          `${scenario}/run-${slot} metadata does not bind its archived fixture identity`,
+        );
+      }
       safeHostReceipt(
         metadata.hostAttestation,
         { profile: metadata.profile },
@@ -1322,28 +1364,36 @@ function ensureCanonicalGeneration(suite, candidate, scenarios, identities, sele
         metadata.profile,
         `${scenario}/run-${slot} archived profile`,
       );
-      // Only an unselected unit with unchanged scenario inputs may preserve an older build.
-      // Re-evaluate its structure and behavior without re-stamping it or calling it current.
+      // Only an unselected unit can preserve an older build. Re-evaluate unchanged fixtures
+      // normally. An exact predecessor with an older evidence shape keeps its original bytes and
+      // is eligible only for fixture-independent checks.
       const preserveStale =
-        !selectedScenarios.includes(scenario) &&
+        !selected &&
         freshnessVerdict(suite, scenario, stamp, identities[scenario]).state === 'stale' &&
-        JSON.stringify(stamp.scenario_inputs) ===
-          JSON.stringify(identities[scenario].scenario_inputs);
-      const evaluation = evaluateEvidence(suite, {
-        scenario,
-        logText: readFileSync(`${target}.jsonl`, 'utf8'),
-        fixture,
-        projectRoot: metadata.projectRoot,
-        buildIdentity: stamp,
-        expectedBuildIdentity: preserveStale ? stamp : identities[scenario],
-        answerableOperations: new Set(Object.keys(fixture.operations ?? {})),
-        auxiliaryText: auxiliary
-          ? readFileSync(`${target}.${auxiliary.archiveSuffix}`, 'utf8')
-          : null,
-        sealedEvidenceText: sealed
-          ? readFileSync(`${target}.${sealed.archiveSuffix}`, 'utf8')
-          : null,
-      });
+        (legacyPairing ||
+          JSON.stringify(stamp.scenario_inputs) ===
+            JSON.stringify(identities[scenario].scenario_inputs));
+      const evaluation = evaluateEvidence(
+        legacyPairing ? { ...suite, auxiliaryEvidence: null } : suite,
+        {
+          scenario,
+          logText: readFileSync(`${target}.jsonl`, 'utf8'),
+          fixture: legacyPairing ? null : fixture,
+          fixtureCompatible: !legacyPairing,
+          projectRoot: metadata.projectRoot,
+          buildIdentity: stamp,
+          expectedBuildIdentity: preserveStale ? stamp : identities[scenario],
+          answerableOperations: legacyPairing
+            ? null
+            : new Set(Object.keys(fixture.operations ?? {})),
+          auxiliaryText: archivedAuxiliary
+            ? readFileSync(`${target}.${archivedAuxiliary.archiveSuffix}`, 'utf8')
+            : null,
+          sealedEvidenceText: sealed
+            ? readFileSync(`${target}.${sealed.archiveSuffix}`, 'utf8')
+            : null,
+        },
+      );
       if (evaluation.validityProblems.length > 0) {
         throw new Error(
           `${scenario}/run-${slot} is invalid evidence: ${evaluation.validityProblems.join('; ')}`,
@@ -1881,7 +1931,18 @@ function scenarioFreshness(suite, scenario, identity, resultsDir) {
   }
   // Check pairing even when no log survived: an orphan stamp/sealed record is an invalid archive,
   // not an absent recording. Full archive population assertions remain in their existing owners.
-  validateArchivedPairing(directory, archivedPartners(suite, scenario));
+  const auxiliary = auxiliaryFor(suite, scenario);
+  const requiresAuxiliary = auxiliary?.requiredInArchive?.(scenario)
+    ? (slot) =>
+        archivedAuxiliaryFor(
+          suite,
+          scenario,
+          archivedStamp(scenario, directory, slot),
+          slot,
+          directory,
+        ) !== null
+    : auxiliary !== null;
+  validateArchivedPairing(directory, archivedPartners(suite, scenario, requiresAuxiliary));
   const runs = archivedSlots(directory).map((slot) => {
     const stamp = archivedStamp(scenario, directory, slot);
     const verdict = {
@@ -1917,34 +1978,36 @@ function scenarioFreshness(suite, scenario, identity, resultsDir) {
         metadata.profile,
         `${scenario}/run-${slot} archived profile`,
       );
-      validateArchivedPairing(directory, archivedPartners(suite, scenario));
-      const auxiliary = auxiliaryFor(suite, scenario);
+      const archivedAuxiliary = archivedAuxiliaryFor(suite, scenario, stamp, slot, directory);
       const sealed = sealedFor(suite, scenario);
       const fixturePath = resolve(suite.root, 'fixtures', `${scenario}.json`);
       const fixtureCompatible = metadata.fixtureDigest === digestFile(fixturePath);
       const fixture = fixtureCompatible ? json(fixturePath) : null;
       evaluation = suite.verifyArchivedScenario
         ? suite.verifyArchivedScenario({ scenario, slot, directory, identity })
-        : evaluateEvidence(suite, {
-            scenario,
-            logText: readFileSync(`${stem}.jsonl`, 'utf8'),
-            fixture,
-            fixtureCompatible,
-            answerableOperations: fixtureCompatible
-              ? new Set(Object.keys(fixture.operations ?? {}))
-              : null,
-            projectRoot: metadata.projectRoot,
-            buildIdentity: stamp,
-            // Expected candidate drift is freshness debt; internal stamp consistency was
-            // checked independently above. Never re-stamp archived evidence.
-            expectedBuildIdentity: stamp,
-            auxiliaryText: auxiliary
-              ? readFileSync(`${stem}.${auxiliary.archiveSuffix}`, 'utf8')
-              : null,
-            sealedEvidenceText: sealed
-              ? readFileSync(`${stem}.${sealed.archiveSuffix}`, 'utf8')
-              : null,
-          });
+        : evaluateEvidence(
+            auxiliary && !archivedAuxiliary ? { ...suite, auxiliaryEvidence: null } : suite,
+            {
+              scenario,
+              logText: readFileSync(`${stem}.jsonl`, 'utf8'),
+              fixture,
+              fixtureCompatible,
+              answerableOperations: fixtureCompatible
+                ? new Set(Object.keys(fixture.operations ?? {}))
+                : null,
+              projectRoot: metadata.projectRoot,
+              buildIdentity: stamp,
+              // Expected candidate drift is freshness debt; internal stamp consistency was
+              // checked independently above. Never re-stamp archived evidence.
+              expectedBuildIdentity: stamp,
+              auxiliaryText: archivedAuxiliary
+                ? readFileSync(`${stem}.${archivedAuxiliary.archiveSuffix}`, 'utf8')
+                : null,
+              sealedEvidenceText: sealed
+                ? readFileSync(`${stem}.${sealed.archiveSuffix}`, 'utf8')
+                : null,
+            },
+          );
       evaluation.fixtureCompatible = fixtureCompatible;
     } catch (error) {
       evaluation = { validityProblems: [error.message], findings: [] };

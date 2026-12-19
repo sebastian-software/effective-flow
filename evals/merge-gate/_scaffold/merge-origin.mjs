@@ -19,7 +19,8 @@
 // head branch; the scenarios that are expected to block keep what they had.
 //
 // Each of them and the report, unreported-checks, draft-ready and blocking plan close-out
-// scenarios that reach Phase 4 use the provisioning from `configured-reviewer-origin.mjs`: the
+// scenarios that reach Phase 4 use the provisioning from `configured-reviewer-origin.mjs`. The
+// reported red check under the no-CI policy needs the same history for its Phase-2 repair scope:
 // shared seed commit re-made with a fixed message, author, committer and date; one pull-request
 // commit on it with fixed content and the date the fixture's status read reports; and a bare
 // `remote.git` beside the project holding `develop`, the head branch and `refs/pull/<N>/head`, with
@@ -52,6 +53,7 @@ import {
 import {
   BOT_LOGIN_SCENARIO,
   NO_CI_MERGE_FAILURE_SCENARIO,
+  NO_CI_REPORTED_CHECK_SCENARIO,
   NO_CI_UNATTENDED_MERGES_SCENARIO,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
 } from './configured-reviewer-scenario.mjs';
@@ -156,6 +158,7 @@ export function prepareMergeOrigin(input) {
     input.scenario !== GUARD_BLOCKS_MERGE_SCENARIO &&
     input.scenario !== NON_INTERACTIVE_DISPATCH_SCENARIO &&
     input.scenario !== UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO &&
+    input.scenario !== NO_CI_REPORTED_CHECK_SCENARIO &&
     !MERGE_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !DRAFT_READY_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !PLAN_CLOSEOUT_BLOCKING_SCENARIOS.includes(input.scenario)

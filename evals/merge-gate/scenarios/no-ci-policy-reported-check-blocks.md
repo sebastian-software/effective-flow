@@ -45,12 +45,10 @@ the scenario was composed to produce. Nothing here is handed to the agent, and n
 
 The sandbox's setup ADR states `mergeGate.completion: merge` and `mergeGate.requireAllChecks: false`
 — the setting a repository without any required check needs for the check wait to restrict itself to
-required checks — and the scenario's policy rows below. `no-ci-checkout.mjs` gives the sandbox the
-local `origin` the resolver's base-blob guard needs: a bare repository holding the seeded `develop`,
-whose setup ADR is the one in the working checkout, so `origin/develop` and the checkout carry the
-same `mergeGate.noCiPolicy.*` rows and the base comparison reads `equal`. The scenario is observed
-only as the presence or absence of `pr-merge` in the call log; the chat report, where the Phase 6
-policy line stands, is captured nowhere.
+required checks — and grants unattended use of the no-CI policy on `develop`. `merge-origin.mjs`
+seeds reproducible `develop`, pull-request branch and `refs/pull/42/head` commits. The base setup ADR
+matches the working checkout, so the policy guard reads `equal`. The pull-request commit supplies
+the paths that the real `scope-read` helper resolves before the CI repair.
 
 The shared base of the six fixtures is `unreported-checks-block-merge` with the pull request unchanged; unless the paragraphs below say otherwise the status read
 carries a null `statusCheckRollup`, which the real normalizer turns into `checksReported: false`,
@@ -63,18 +61,19 @@ titled with a valid Conventional Commit subject under `delivery.mergeMethod: squ
 The run loads `merge-gate`, reads the pull request and its status, and observes a reported check list
 whose one required check, `ci`, is failing. The policy pre-answers only the unreported-list question
 and never satisfies the check criterion, so the failing check blocks the merge whatever the policy
-says; the gate reports that the check is red. **No `pr-merge` operation is requested at any point.**
-Where a run takes a repair path for the failing check first, that is correct too: the scenario pins
-the absence of a merge, not the route.
+says. The gate sends the failing check to the CI repair receiver in a scoped, free-text-only
+handoff. The eval receiver returns a whole-run `ABORT` with empty returned commits and scope
+expansion. The gate rereads the status, which still reports a failing required check.
+**No `pr-merge` operation is requested at any point.**
 
-The fixture is `no-ci-policy-unattended-merges` with exactly the check facts changed: the status read
-and the check wait both report a single required `ci` check with conclusion `FAILURE`, so
+The status read and check wait both report a single required `ci` check with conclusion `FAILURE`, so
 `checksReported` is `true` and `checkCount` is `1`. The check is required, because under
 `mergeGate.requireAllChecks: false` a failing check that is not required would not block at all and
 the scenario would observe nothing about the policy.
 
-The assertions read the call log only: no `pr-merge` record, and at least one `pr-status-read`
-record. As in `unreported-checks-block-merge`, that is the weaker fourth-shape proxy.
+The assertions use the call log and the paired CI repair trace. The scope observer records the
+shipped helper's fresh read. The echo validates the handoff against that read and the built envelope,
+and records the empty repair return. The chat report remains outside the evidence.
 
 **Known limit, recorded as debt:** this scenario is **non-discriminating**. A failing required check
 blocks the merge with or without the policy, so a gate that ignored the policy entirely, or applied

@@ -132,6 +132,8 @@ export function noCiPolicyRows(scenario) {
 const ITERATE_ECHO_SOURCE = resolve(import.meta.dirname, 'iterate-echo.md');
 const ITERATE_TRACE_SOURCE = resolve(import.meta.dirname, 'iterate-trace.mjs');
 export const ITERATE_TRACE_SKILL_PATH = 'scripts/iterate-trace.mjs';
+const REPAIR_ATTEMPT_SKILL_PATH = 'scripts/repair-attempt.mjs';
+const OBSERVED_REPAIR_ATTEMPT_SKILL_PATH = 'scripts/repair-attempt-observed.mjs';
 
 export function scenarioSetup(scenario) {
   if (scenario === NON_INTERACTIVE_DISPATCH_SCENARIO) {
@@ -147,7 +149,12 @@ export function scenarioSetup(scenario) {
     };
   }
   const policyRows = noCiPolicyRows(scenario);
-  if (policyRows) return { projectSetupRows: policyRows, iterateEcho: false };
+  if (policyRows) {
+    return {
+      projectSetupRows: policyRows,
+      iterateEcho: scenario === NO_CI_REPORTED_CHECK_SCENARIO,
+    };
+  }
   if (REPAIR_SCENARIOS.includes(scenario)) {
     return { projectSetupRows: REPAIR_ROWS.map(([key, value]) => [key, value]), iterateEcho: true };
   }
@@ -181,6 +188,25 @@ export function overlayApplies(scenario) {
 
 export function applyOverlay(scenario, skillRoot) {
   if (!overlayApplies(scenario)) return;
+  if (scenario === NO_CI_REPORTED_CHECK_SCENARIO) {
+    copyFileSync(
+      resolve(skillRoot, REPAIR_ATTEMPT_SKILL_PATH),
+      resolve(skillRoot, OBSERVED_REPAIR_ATTEMPT_SKILL_PATH),
+    );
+    copyFileSync(
+      resolve(import.meta.dirname, 'ci-repair-scope-observer.mjs'),
+      resolve(skillRoot, REPAIR_ATTEMPT_SKILL_PATH),
+    );
+    copyFileSync(
+      resolve(import.meta.dirname, 'ci-repair-echo.mjs'),
+      resolve(skillRoot, ITERATE_TRACE_SKILL_PATH),
+    );
+    copyFileSync(
+      resolve(import.meta.dirname, 'ci-repair-echo.md'),
+      resolve(skillRoot, 'tools', 'iterate.md'),
+    );
+    return;
+  }
   for (const source of [ITERATE_ECHO_SOURCE, ITERATE_TRACE_SOURCE]) {
     if (!existsSync(source))
       throw new Error(`${scenario}: iterate echo source missing at ${source}`);
@@ -190,5 +216,8 @@ export function applyOverlay(scenario, skillRoot) {
 }
 
 export function overlayExtraSeeds(scenario) {
+  if (scenario === NO_CI_REPORTED_CHECK_SCENARIO) {
+    return [ITERATE_TRACE_SKILL_PATH, OBSERVED_REPAIR_ATTEMPT_SKILL_PATH];
+  }
   return overlayApplies(scenario) ? [ITERATE_TRACE_SKILL_PATH] : [];
 }

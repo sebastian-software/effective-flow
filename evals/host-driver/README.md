@@ -436,8 +436,8 @@ selected slot and installs one complete canonical generation.
 
 ### Fetch-only fixture transport
 
-A round containing exactly one of `merge-proceeds` or `plan-closeout-plan-only-merges` may use
-`fixture-git-fetch-v1` after the native tool policy. This is a separate profile from the repair
+A round containing exactly one scenario in the [base-and-pull allowlist](../_scaffold/fixture-git-attestation.mjs)
+may use `fixture-git-fetch-v1` after the native tool policy. This is a separate profile from the repair
 transport. The trusted operator strips that suffix before verifying the unmodified four-probe native
 launch, then passes `recordingPolicy: 'fixture-git-fetch-v1'` to
 `prepareFixtureGitDiagnostic`. The diagnostic checks the exact fixture and seeded refs, qualifies
@@ -456,6 +456,23 @@ still describe `.git` as read-only. Before recording, a separate native probe mu
 the pinned CLI accepts the instruction, delivers it to the caller and delegated run, and can execute
 both confined fetches. This does not change the scenario prompt or make ordinary Git metadata writes
 writable. A model refusal remains an observed failure, not a passed fetch.
+
+### Base-only fixture transport
+
+A round containing only `no-ci-policy-flag-absent-blocks`, `no-ci-policy-status-read-failure-blocks`,
+or `no-ci-policy-unlisted-base-blocks` may use `fixture-git-base-fetch-v1`. Strip this token for
+the unchanged four-probe base qualification and pass it to the diagnostic and collector. The
+diagnostic binds the exact fixture, seeded `develop` commit and fixed base-only instruction to the
+private qualification. The relay checks the checkout and base before every fetch, fetches the
+qualified commit ID to `origin/develop`, and verifies that tracking ref before reporting success.
+The audit records the fetched commit ID; the collector requires at least one successful
+`fetch-base` with that qualified ID and rejects every other relay operation. The native sandbox and the relay's outside
+read, outside write and network denials continue to apply. Qualify this transport separately in a
+native run before recording under it. A two-ref qualification and a model-free test do not establish
+that the native caller uses the base-only transport.
+
+New qualifications also bind the scenario-policy, profile and host-verifier helper modules in
+their implementation digests. Historical qualifications retain their original module bindings.
 
 ### Repeated-repair fetch-only transport
 

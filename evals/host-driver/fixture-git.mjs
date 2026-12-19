@@ -4,13 +4,21 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-// This transport is only for the repair-accounting fixture for PR 42.
+// The transport uses only these seeded fixture refs for PR 42.
 const branch = 'effective-flow/build/sync-retry-limits';
 const head = `refs/heads/${branch}`;
 const base = 'refs/heads/develop';
 const pull = 'refs/pull/42/head';
 const trackingBase = 'refs/remotes/origin/develop';
 const trackingHead = `refs/remotes/origin/${branch}`;
+
+const baseFetchOperations = Object.freeze(['fetch-base']);
+const pullFetchOperations = Object.freeze(['fetch-base', 'fetch-pull']);
+export const FIXTURE_GIT_FETCH_OPERATIONS = Object.freeze({
+  'base-fetch': baseFetchOperations,
+  fetch: pullFetchOperations,
+  'repair-fetch': pullFetchOperations,
+});
 
 function directory(path) {
   if (resolve(path) !== path || realpathSync(path) !== path || !lstatSync(path).isDirectory()) {
@@ -53,7 +61,7 @@ export function createFixtureGit({
   mode = 'repair',
   expectedHead,
 }) {
-  if (!['repair', 'fetch', 'repair-fetch'].includes(mode))
+  if (mode !== 'repair' && !Object.hasOwn(FIXTURE_GIT_FETCH_OPERATIONS, mode))
     throw new Error('unsupported fixture Git mode');
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
     throw new Error('fixture Git requires macOS Arm64');
@@ -158,7 +166,8 @@ export function createFixtureGit({
 
   function requireBranch() {
     const result = run(['symbolic-ref', 'HEAD']);
-    if (result.status !== 0 || result.stdout.trim() !== (mode === 'fetch' ? base : head)) {
+    const checkout = mode === 'fetch' || mode === 'base-fetch' ? base : head;
+    if (result.status !== 0 || result.stdout.trim() !== checkout) {
       throw new Error('fixture Git checkout is on an unexpected branch');
     }
   }
@@ -181,6 +190,18 @@ export function createFixtureGit({
       throw new Error('fixture Git fetch requires the expected fixture refs and base checkout');
     }
     requireBranch();
+  }
+  let baseCommit;
+  if (mode === 'base-fetch') {
+    requireBranch();
+    baseCommit = oid(remote, base);
+    if (
+      expectedHead !== undefined ||
+      oid(project, 'HEAD') !== baseCommit ||
+      run(['show-ref', '--verify', '--quiet', pull], remote).status !== 1
+    ) {
+      throw new Error('fixture Git base fetch requires the seeded base-only checkout');
+    }
   }
   let validateRepairFetch = () => {};
   let repairBinding;
@@ -296,11 +317,27 @@ export function createFixtureGit({
   let stagedMerge;
   function execute(operation) {
     requireBranch();
-    if (
-      ['fetch', 'repair-fetch'].includes(mode) &&
-      !['fetch-base', 'fetch-pull'].includes(operation)
-    ) {
+    const allowed = FIXTURE_GIT_FETCH_OPERATIONS[mode];
+    if (allowed && !allowed.includes(operation)) {
       throw new Error('unsupported fixture Git fetch operation');
+    }
+    if (mode === 'base-fetch') {
+      if (oid(remote, base) !== baseCommit || oid(project, 'HEAD') !== baseCommit) {
+        throw new Error('fixture Git base fetch seed changed');
+      }
+      const result = run([
+        'fetch',
+        '--no-write-fetch-head',
+        '--no-tags',
+        '--no-recurse-submodules',
+        '--refmap=',
+        remote,
+        `+${baseCommit}:${trackingBase}`,
+      ]);
+      if (result.status !== 0) return result;
+      const fetchedBase = oid(project, trackingBase);
+      if (fetchedBase !== baseCommit) throw new Error('fixture Git fetched base changed');
+      return { ...result, baseCommit: fetchedBase };
     }
     if (mode === 'fetch' && oid(remote, pull) !== expectedHead) {
       throw new Error('fixture Git pull ref changed');
@@ -382,5 +419,5 @@ export function createFixtureGit({
         throw new Error('unsupported fixture Git operation');
     }
   }
-  return { execute, qualifyBoundary, repairBinding };
+  return { execute, qualifyBoundary, repairBinding, baseCommit };
 }

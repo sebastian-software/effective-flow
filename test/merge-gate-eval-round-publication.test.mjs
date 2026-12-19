@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -23,12 +24,14 @@ import {
 } from '../evals/_scaffold/round-core.mjs';
 import { sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
 import { REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { NO_CI_REPORTED_CHECK_SCENARIO } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import {
   copyRestampedResults,
   hostReceipt,
   legacyLog,
   PROFILE,
+  REPOSITORY_RESULTS,
 } from './support/merge-gate-round-fixtures.mjs';
 import { treeDigests } from './support/merge-gate-round-helpers.mjs';
 
@@ -76,6 +79,12 @@ test(
       writeFileSync(`${historical}.build.json`, `${JSON.stringify(stamp, null, 2)}\n`);
       writeFileSync(`${historical}.metadata.json`, `${JSON.stringify(metadata, null, 2)}\n`);
       const before = treeDigests(resolve(resultsDir, 'merge-proceeds'));
+      const historicalCi = resolve(resultsDir, NO_CI_REPORTED_CHECK_SCENARIO);
+      rmSync(historicalCi, { recursive: true });
+      cpSync(resolve(REPOSITORY_RESULTS, NO_CI_REPORTED_CHECK_SCENARIO), historicalCi, {
+        recursive: true,
+      });
+      const beforeCi = treeDigests(historicalCi);
       const published = publishRound(suite, {
         handle: prepared.manifestPath,
         base,
@@ -88,6 +97,7 @@ test(
         before,
         'historical logs, stamps, metadata and prompts must retain their exact provenance',
       );
+      assert.deepEqual(treeDigests(historicalCi), beforeCi);
       const manifest = JSON.parse(readFileSync(prepared.manifestPath, 'utf8'));
       assert.deepEqual(
         JSON.parse(
@@ -103,6 +113,15 @@ test(
       assert.equal(
         freshness.scenarios.find(({ scenario }) => scenario === 'guard-blocks-merge').state,
         'current',
+      );
+      const ciVerdict = freshness.scenarios.find(
+        ({ scenario }) => scenario === NO_CI_REPORTED_CHECK_SCENARIO,
+      );
+      assert.equal(ciVerdict.state, 'stale');
+      assert.ok(
+        ciVerdict.runs.every(
+          ({ integrity, fixtureCompatible }) => integrity === 'valid' && !fixtureCompatible,
+        ),
       );
       assert.equal(
         freshness.failsStrict,
@@ -134,6 +153,30 @@ test(
         /guard-blocks-merge\/1 changed after sealing/,
       );
       assert.deepEqual(treeDigests(resultsDir), canonicalBefore);
+
+      const newCi = createRound(suite, {
+        scenarios: [NO_CI_REPORTED_CHECK_SCENARIO],
+        profile: PROFILE,
+        base,
+        roundId: 'selected-ci-repair',
+      });
+      const ciSlot = sandboxPaths(newCi.roundRoot, NO_CI_REPORTED_CHECK_SCENARIO, 1, 1);
+      cpSync(resolve(historicalCi, 'run-1.jsonl'), ciSlot.callLog);
+      const sealSelectedCi = () =>
+        sealAttempt(suite, {
+          handle: newCi.manifestPath,
+          scenario: NO_CI_REPORTED_CHECK_SCENARIO,
+          slot: 1,
+          hostReceipt: hostReceipt(ciSlot.projectRoot),
+          base,
+        });
+      const ciTrace = resolve(ciSlot.traceDir, suite.auxiliaryEvidence.fileName);
+      rmSync(ciTrace);
+      assert.throws(sealSelectedCi, /has no paired auxiliary trace/);
+      writeFileSync(ciTrace, '');
+      cpSync(resolve(historicalCi, 'run-1.build.json'), ciSlot.buildIdentity);
+      assert.throws(sealSelectedCi, /project inputs changed before sealing/);
+      assert.deepEqual(treeDigests(historicalCi), beforeCi);
     } finally {
       if (prepared && existsSync(prepared.manifestPath)) chmodSync(prepared.manifestPath, 0o644);
       rmSync(temporary, { recursive: true, force: true });

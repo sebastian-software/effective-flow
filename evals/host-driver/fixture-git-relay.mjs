@@ -97,7 +97,7 @@ export function startFixtureGitRelay({
 }) {
   const queue = join(attemptRoot, 'fixture-git-relay');
   mkdirSync(queue, { mode: 0o700 });
-  const { execute, qualifyBoundary, repairBinding } = createFixtureGit({
+  const { execute, qualifyBoundary, repairBinding, baseCommit } = createFixtureGit({
     attemptRoot,
     gitPath,
     mode,
@@ -131,7 +131,12 @@ export function startFixtureGitRelay({
         } catch (error) {
           result = { status: 1, stdout: '', stderr: String(error.message) + '\n' };
         }
-        audit({ operation, status: result.status, timestamp: new Date().toISOString() });
+        audit({
+          operation,
+          status: result.status,
+          ...(result.baseCommit === undefined ? {} : { baseCommit: result.baseCommit }),
+          timestamp: new Date().toISOString(),
+        });
         writeFileSync(
           join(queue, file.replace(/\.request$/, '.response')),
           JSON.stringify(result),
@@ -146,7 +151,7 @@ export function startFixtureGitRelay({
       audit({ error: String(error.message), timestamp: new Date().toISOString() });
     }
   }, 50);
-  return { close: () => clearInterval(timer), qualifyBoundary, repairBinding };
+  return { close: () => clearInterval(timer), qualifyBoundary, repairBinding, baseCommit };
 }
 
 export async function fixtureGitClient({ argv, gitPath, project }) {

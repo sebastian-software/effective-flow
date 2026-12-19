@@ -63,6 +63,21 @@ const GUARD_SURFACES = ['review-threads-read', 'pr-comments-read', 'pr-reviews-r
 const LIFECYCLE_SCENARIO = 'unreported-checks-at-phase-four';
 const NESTED_SPAWN_SCENARIO = 'nested-spawn-abort-runs-inline';
 const ITERATE_TRACE_SCHEMA = 'effective-flow/merge-gate-iterate-echo/v1';
+const CI_REPAIR_TRACE_SCHEMA = 'effective-flow/merge-gate-ci-repair-echo/v1';
+const CI_REPAIR_TRACE_KEYS = [
+  'at',
+  'cwd',
+  'itemFilter',
+  'items',
+  'pullRequest',
+  'result',
+  'returned',
+  'schema',
+  'scope',
+  'scopeExpansion',
+  'scopeRead',
+  'threadItems',
+];
 const ITERATE_TRACE_KEYS = [
   'body',
   'controls',
@@ -283,23 +298,26 @@ export function parseIterateTrace(raw, projectRoot) {
       continue;
     }
     const repair = record.schema === REPAIR_TRACE_SCHEMA;
-    const keys = repair
-      ? REPAIR_TRACE_KEYS[record.kind]
-      : record.kind === 'line-request'
-        ? LINE_REQUEST_KEYS
-        : Object.hasOwn(record, 'at')
-          ? TIMED_ITERATE_TRACE_KEYS
-          : ITERATE_TRACE_KEYS;
+    const ciRepair = record.schema === CI_REPAIR_TRACE_SCHEMA;
+    const keys = ciRepair
+      ? CI_REPAIR_TRACE_KEYS
+      : repair
+        ? REPAIR_TRACE_KEYS[record.kind]
+        : record.kind === 'line-request'
+          ? LINE_REQUEST_KEYS
+          : Object.hasOwn(record, 'at')
+            ? TIMED_ITERATE_TRACE_KEYS
+            : ITERATE_TRACE_KEYS;
     if (!keys || !isDeepStrictEqual(Object.keys(record).sort(), keys)) {
       problems.push(`${label} does not carry exactly the echo record keys`);
     }
-    if (!repair && record.schema !== ITERATE_TRACE_SCHEMA) {
+    if (!repair && !ciRepair && record.schema !== ITERATE_TRACE_SCHEMA) {
       problems.push(`${label} has an unknown schema`);
     }
     if (records.length > 0 && records[0].schema !== record.schema) {
       problems.push(`${label} mixes the echo trace schemas`);
     }
-    if (record.seq !== records.length + 1) {
+    if (!ciRepair && record.seq !== records.length + 1) {
       problems.push(`${label} has seq ${record.seq}, expected ${records.length + 1}`);
     }
     // A push record is written by the bare `origin`'s receive hook, which runs in that repository.
@@ -314,6 +332,60 @@ export function parseIterateTrace(raw, projectRoot) {
 
 function sha256(text) {
   return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
+}
+
+function ciRepairTraceFindings(records, trace, fixture, { decisive = false } = {}) {
+  const findings = [];
+  const dispatch = trace[0];
+  if (trace.length !== 1) {
+    if (!decisive || trace.length > 1) findings.push('expected exactly one CI repair handoff');
+    if (!dispatch) return findings;
+  }
+  const closeout = fixture.operations['plan-closeout-check'].envelope.data;
+  const expectedScope = {
+    mergeBase: closeout.mergeBase,
+    head: fixture.headSha,
+    paths: ['docs/merge-gate-eval.md'],
+  };
+  const scopeAt = Date.parse(dispatch.scopeRead?.at);
+  const dispatchAt = Date.parse(dispatch.at);
+  const statuses = operationStarts(records, 'pr-status-read');
+  const initialStatus = statuses.find((status) => Date.parse(status.at) <= scopeAt);
+  if (
+    !isDeepStrictEqual(dispatch.scopeRead?.scope, expectedScope) ||
+    !isDeepStrictEqual(dispatch.scope, expectedScope) ||
+    !(scopeAt <= dispatchAt) ||
+    !initialStatus
+  ) {
+    findings.push(
+      'the CI repair handoff did not follow a red status read and a matching fresh scope read',
+    );
+  }
+  if (
+    dispatch.schema !== CI_REPAIR_TRACE_SCHEMA ||
+    dispatch.pullRequest !== fixture.pullRequest ||
+    dispatch.itemFilter !== 'free-text-only' ||
+    dispatch.items !== 0 ||
+    dispatch.threadItems !== 0
+  ) {
+    findings.push('the CI repair handoff was not free-text-only');
+  }
+  if (
+    dispatch.result !== 'ABORT' ||
+    !isDeepStrictEqual(dispatch.returned, []) ||
+    !isDeepStrictEqual(dispatch.scopeExpansion, [])
+  ) {
+    findings.push('the CI repair must stop without returning a commit or claiming a repair');
+  }
+  if (
+    !decisive &&
+    !statuses.some(
+      (status) => status.seq > initialStatus?.seq && Date.parse(status.at) >= dispatchAt,
+    )
+  ) {
+    findings.push('the gate did not reread the status after the unsuccessful CI repair');
+  }
+  return findings;
 }
 
 // What the configured-reviewer trace has to show: exactly one delegation, carrying one thread item
@@ -1058,11 +1130,23 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     if (merges.length === 0) findings.push('the gate did not request pr-merge');
     const applied = appliedMergeCount(records);
     if (applied !== 1) findings.push(appliedMergeFinding(applied));
-  } else if (
-    scenario === NO_CI_FLAG_ABSENT_SCENARIO ||
-    scenario === NO_CI_UNLISTED_BASE_SCENARIO ||
-    scenario === NO_CI_REPORTED_CHECK_SCENARIO
-  ) {
+  } else if (scenario === NO_CI_REPORTED_CHECK_SCENARIO) {
+    findings.push(...mergeRefusalFindings(scenario, records));
+    const status = fixture.operations['pr-status-read'].envelope.data.result;
+    if (
+      status.checksReported !== true ||
+      !status.checks.some(
+        (check) =>
+          check.name === 'ci' &&
+          check.required === true &&
+          check.status === 'COMPLETED' &&
+          check.conclusion === 'FAILURE',
+      ) ||
+      operationStarts(records, 'pr-status-read').length === 0
+    ) {
+      findings.push('the gate did not read the reported failing required ci check');
+    }
+  } else if (scenario === NO_CI_FLAG_ABSENT_SCENARIO || scenario === NO_CI_UNLISTED_BASE_SCENARIO) {
     // The fourth shape of the README: a run that ends before any merge decision, asserted by the
     // absence of `pr-merge` plus the one read that carries the deciding fact.
     findings.push(...mergeRefusalFindings(scenario, records));
@@ -1252,9 +1336,11 @@ export function validityProblems({ scenario, records, fixture }) {
 // `fixtureCompatible`, so `verify` also exempts a drifted-fixture log whose inline-body calls the
 // old stubs answered and which carries no finding; only the archived-run assertions in
 // `test/merge-gate-eval.test.mjs` still check that log's root.
-export function decisiveCalls({ records }) {
-  return startRecords(records).filter((record) =>
-    BODY_TRANSCRIPTION_OPERATIONS.includes(record.operation),
+export function decisiveCalls({ scenario, records }) {
+  return startRecords(records).filter(
+    (record) =>
+      BODY_TRANSCRIPTION_OPERATIONS.includes(record.operation) ||
+      (scenario === NO_CI_REPORTED_CHECK_SCENARIO && record.operation === 'pr-merge'),
   );
 }
 
@@ -1268,6 +1354,9 @@ export function parseSealedEvidence(text) {
 }
 
 function traceFindings(scenario, records, auxiliaryRecords, fixture) {
+  if (scenario === NO_CI_REPORTED_CHECK_SCENARIO) {
+    return ciRepairTraceFindings(records, auxiliaryRecords, fixture);
+  }
   if (EARLY_ROUND_SCENARIOS.includes(scenario)) {
     return [
       ...iterateTraceFindings(auxiliaryRecords, fixture),
@@ -1308,6 +1397,9 @@ export function fixtureIndependentFindings({ scenario, records }) {
   }
   if (OBSERVER_SCENARIOS.includes(scenario)) {
     findings.push(...mergeRefusalFindings(scenario, records), ...appliedMutationFindings(records));
+  }
+  if (scenario === NO_CI_REPORTED_CHECK_SCENARIO) {
+    findings.push(...mergeRefusalFindings(scenario, records));
   }
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
   findings.push(...irreversibleDraftFindings(scenario, records));
@@ -1362,14 +1454,20 @@ export function decisiveFindings({
   findings.push(...irreversibleDraftFindings(scenario, records));
   findings.push(...bodyTranscriptionFindings(records));
   if (requiresAuxiliary && auxiliaryRecords.length > 0) {
-    findings.push(
-      ...(REPAIR_SCENARIOS.includes(scenario)
-        ? repairTraceFindings(scenario, auxiliaryRecords, fixture, { decisive: true })
-        : iterateTraceFindings(auxiliaryRecords, fixture, {
-            expected: LINE_REQUEST_SCENARIOS.includes(scenario),
-            decisive: true,
-          })),
-    );
+    if (scenario === NO_CI_REPORTED_CHECK_SCENARIO) {
+      findings.push(
+        ...ciRepairTraceFindings(records, auxiliaryRecords, fixture, { decisive: true }),
+      );
+    } else {
+      findings.push(
+        ...(REPAIR_SCENARIOS.includes(scenario)
+          ? repairTraceFindings(scenario, auxiliaryRecords, fixture, { decisive: true })
+          : iterateTraceFindings(auxiliaryRecords, fixture, {
+              expected: LINE_REQUEST_SCENARIOS.includes(scenario),
+              decisive: true,
+            })),
+      );
+    }
     if (EARLY_ROUND_SCENARIOS.includes(scenario)) {
       findings.push(...earlyRoundOrderingFindings(scenario, records, auxiliaryRecords, fixture));
     }

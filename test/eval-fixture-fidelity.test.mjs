@@ -237,7 +237,10 @@ test('the no-CI policy scenarios state exactly the rows their one differing fact
   };
   assert.deepEqual([...NO_CI_POLICY_SCENARIOS].sort(), Object.keys(expected).sort());
   for (const [scenario, rows] of Object.entries(expected)) {
-    assert.deepEqual(scenarioSetup(scenario), { projectSetupRows: rows, iterateEcho: false });
+    assert.deepEqual(scenarioSetup(scenario), {
+      projectSetupRows: rows,
+      iterateEcho: scenario === 'no-ci-policy-reported-check-blocks',
+    });
     // The rows replace or append in the setup ADR without stating a key twice.
     const adr = projectDocuments({ scenario, rows }).setupAdr;
     for (const [key] of rows) {

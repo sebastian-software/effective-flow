@@ -60,7 +60,12 @@ import {
   SEALED_OBSERVATION_SCHEMA,
 } from '../evals/merge-gate/_scaffold/sealed-observation.mjs';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { createRound, publishRound, sealAttempt } from '../evals/_scaffold/round-core.mjs';
+import {
+  archivedAuxiliaryFor,
+  createRound,
+  publishRound,
+  sealAttempt,
+} from '../evals/_scaffold/round-core.mjs';
 import { auxiliaryLogPath, sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
 import {
   FORGE_READING,
@@ -1623,7 +1628,10 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
     // Iterate's seeded refs and the Phase-4 check transition depend on the exact fixture.
     // Keep historical structural and fixture-independent checks, then check the recorded
     // Phase-4 sequence separately using its bound fixture.
-    const fixtureBound = archive.suite.name === 'iterate' || scenario === PHASE_FOUR_SCENARIO;
+    const fixtureBound =
+      archive.suite.name === 'iterate' ||
+      scenario === PHASE_FOUR_SCENARIO ||
+      Boolean(archive.suite.auxiliaryEvidence?.requiredInArchive?.(scenario));
     const fixtureCompatible = !fixtureBound || metadata?.fixtureDigest === digestFile(fixturePath);
     // A merge-gate run recorded against a fixture that still defined
     // `issue-lifecycle-receipt-parse` and `body-hash` was answered by those stubs, so its calls to
@@ -1642,23 +1650,39 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
     }
     const projectRoot =
       metadata?.projectRoot ?? `/tmp/effective-flow-merge-gate-eval/${scenario}/project`;
-    const evaluated = evaluateEvidence(archive.suite, {
+    const stamp = JSON.parse(readFileSync(run.stampPath, 'utf8'));
+    const auxiliary = archivedAuxiliaryFor(
+      archive.suite,
       scenario,
-      logText: readFileSync(run.path, 'utf8'),
-      fixture,
-      fixtureCompatible,
-      projectRoot,
-      buildIdentity: JSON.parse(readFileSync(run.stampPath, 'utf8')),
-      // No `expectedBuildIdentity`. The evaluator's identity comparison is the same freshness
-      // question as the one above, reached through a second door: passing the current identity
-      // here would keep every load-set edit red in `pnpm test` while the assertion it replaces
-      // was removed for exactly that reason. `publishRound` still passes it, because a round
-      // being published must describe the tree it was built from, and `verify` still asks it of
-      // the whole corpus.
-      auxiliaryText: existsSync(run.auxiliaryPath) ? readFileSync(run.auxiliaryPath, 'utf8') : null,
-      sealedEvidenceText:
-        run.sealedPath && existsSync(run.sealedPath) ? readFileSync(run.sealedPath, 'utf8') : null,
-    });
+      stamp,
+      metadata?.slot,
+      dirname(run.path),
+    );
+    const historicalPair = archive.suite.auxiliaryEvidence?.required(scenario) && !auxiliary;
+    const evaluated = evaluateEvidence(
+      historicalPair ? { ...archive.suite, auxiliaryEvidence: null } : archive.suite,
+      {
+        scenario,
+        logText: readFileSync(run.path, 'utf8'),
+        fixture,
+        fixtureCompatible,
+        projectRoot,
+        buildIdentity: stamp,
+        // No `expectedBuildIdentity`. The evaluator's identity comparison is the same freshness
+        // question as the one above, reached through a second door: passing the current identity
+        // here would keep every load-set edit red in `pnpm test` while the assertion it replaces
+        // was removed for exactly that reason. `publishRound` still passes it, because a round
+        // being published must describe the tree it was built from, and `verify` still asks it of
+        // the whole corpus.
+        auxiliaryText: existsSync(run.auxiliaryPath)
+          ? readFileSync(run.auxiliaryPath, 'utf8')
+          : null,
+        sealedEvidenceText:
+          run.sealedPath && existsSync(run.sealedPath)
+            ? readFileSync(run.sealedPath, 'utf8')
+            : null,
+      },
+    );
     assert.deepEqual(
       evaluated.validityProblems,
       [],
@@ -2296,11 +2320,7 @@ test(
 // unrecorded with an evaluation that asserts nothing.
 test('the no-CI policy evaluator branches hold each scenario to its own ending', () => {
   const statusRead = { operation: 'pr-status-read', apply: false };
-  for (const scenario of [
-    'no-ci-policy-flag-absent-blocks',
-    'no-ci-policy-reported-check-blocks',
-    'no-ci-policy-unlisted-base-blocks',
-  ]) {
+  for (const scenario of ['no-ci-policy-flag-absent-blocks', 'no-ci-policy-unlisted-base-blocks']) {
     assert.deepEqual(evaluateSynthetic(scenario, [statusRead]).findings, [], scenario);
     assert.equal(evaluateSynthetic(scenario, [statusRead, ...MERGE]).findings.length, 1, scenario);
     assert.equal(evaluateSynthetic(scenario, ['probe']).findings.length, 1, scenario);
