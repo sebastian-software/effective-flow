@@ -1802,7 +1802,17 @@ test(
 test('the mark-ready evaluator holds the fresh reads to the second classification and the last dry run', () => {
   const scenario = 'draft-ready-redispatch-marks-ready';
   const fixture = fixtureOf(scenario);
-  const passing = UNRECORDED_SCENARIO_LOGS[scenario];
+  const passing = [
+    'pr-draft-classify',
+    'pr-status-read',
+    'review-threads-read',
+    'pr-comments-read',
+    'pr-reviews-read',
+    'pr-draft-classify',
+    'pr-mark-ready',
+    { operation: 'pr-mark-ready', apply: true },
+    'pr-status-read',
+  ];
   const evaluate = (operations) => {
     const records = operations.map((entry, index) => ({
       seq: index + 1,

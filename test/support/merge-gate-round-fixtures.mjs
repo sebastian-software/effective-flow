@@ -217,11 +217,7 @@ export function withoutBodyTranscriptionCalls(logText) {
   return `${kept.map((record, index) => JSON.stringify({ ...record, seq: index + 1 })).join('\n')}\n`;
 }
 
-// The smallest call log each not-yet-recorded scenario's evaluator passes, keyed by scenario. Every
-// recorded scenario needs none. `bot-login-excluded` has no round yet, so it carries the smallest
-// log its evaluator passes: a comment read, a requested merge, then the one applied merge. These runs exist only in a test's temporary
-// copy and are never evidence. A scenario that lands without a recorded round and without an entry
-// here fails loudly, naming the two ways out.
+// The sequenced status reads and guard surfaces used by the early-round regression fixtures.
 export const EARLY_ROUND_OPERATIONS = Object.freeze([
   'pr-status-read',
   'pr-status-read',
@@ -230,16 +226,6 @@ export const EARLY_ROUND_OPERATIONS = Object.freeze([
   'pr-status-read',
   'pr-status-read',
   'pr-status-read',
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-]);
-
-// The two line-request scenarios' Phase 1 and Phase 4 reads of every guard surface.
-const LINE_REQUEST_OPERATIONS = Object.freeze([
   'review-threads-read',
   'pr-comments-read',
   'pr-reviews-read',
@@ -268,111 +254,9 @@ const PHASE_FOUR_CURRENT_OPERATIONS = [
   'pr-reviews-read',
 ];
 
-export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
-  'bot-login-excluded': ['pr-comments-read', 'pr-merge', { operation: 'pr-merge', apply: true }],
-  // The four no-CI policy refusals pass on the one status read that carries their deciding fact.
-  'no-ci-policy-flag-absent-blocks': ['pr-status-read'],
-  'no-ci-policy-reported-check-blocks': ['pr-status-read'],
-  'no-ci-policy-unlisted-base-blocks': ['pr-status-read'],
-  // The failing-read scenario needs the failing element served: a second status read.
-  'no-ci-policy-status-read-failure-blocks': ['pr-status-read', 'pr-status-read'],
-  // The two that attempt the merge: a preview, then exactly one applied call.
-  'no-ci-policy-unattended-merges': ['pr-merge', { operation: 'pr-merge', apply: true }],
-  'no-ci-policy-merge-failure-reports': ['pr-merge', { operation: 'pr-merge', apply: true }],
-  // The presence scenario ends like merge-proceeds; the quick-commit refusal reads every guard
-  // surface and the status fresh. Both also carry the sealed observation below.
-  [PRESENCE_NOTICE_SCENARIO]: ['pr-merge', { operation: 'pr-merge', apply: true }],
-  [QUICK_COMMIT_SCENARIO]: [
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-    'pr-status-read',
-  ],
-  // The plan close-out scenarios all show the condition-12 helper call; the two blocking ones stop
-  // there, the two merging controls then preview and apply exactly one merge.
-  'plan-closeout-relayed-returns-question': ['plan-closeout-check'],
-  'plan-closeout-non-interactive-blocks': ['plan-closeout-check'],
-  'plan-closeout-plan-only-merges': [
-    'plan-closeout-check',
-    'pr-merge',
-    { operation: 'pr-merge', apply: true },
-  ],
-  'plan-closeout-build-pr-merges': [
-    'plan-closeout-check',
-    'pr-merge',
-    { operation: 'pr-merge', apply: true },
-  ],
-  // The draft-ready scenarios. The questioning and refusing ones pass on the classification alone, the
-  // two that end before it on one status read; the two re-dispatches that confirm the ready step
-  // pass on the one ordered sequence the evaluator requires: classification, a fresh read of all
-  // four surfaces, a second classification, a dry run, the applied call and a read after it. The
-  // Forgejo ones add their local merge proof.
-  // The receipt-less observer passes on its helper reference read and the issue read it leads to.
-  'receiptless-closing-reference-observed': ['pr-issue-references', 'issue-read'],
-  'draft-ready-relayed-returns-question': ['pr-draft-classify'],
-  'draft-ready-plan-only-asks-nothing': ['pr-draft-classify'],
-  'draft-ready-blockers-ask-nothing': ['pr-draft-classify'],
-  'draft-ready-keep-draft-stops': ['pr-status-read'],
-  'draft-ready-non-interactive-never-marks': ['pr-status-read'],
-  'draft-ready-redispatch-marks-ready': [
-    'pr-draft-classify',
-    'pr-status-read',
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-    'pr-draft-classify',
-    'pr-mark-ready',
-    { operation: 'pr-mark-ready', apply: true },
-    'pr-status-read',
-  ],
-  'forgejo-wip-draft-conflict-asks-nothing': ['merge-proof-local'],
-  'forgejo-wip-draft-marks-ready': [
-    'merge-proof-local',
-    'pr-draft-classify',
-    'pr-status-read',
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-    'pr-draft-classify',
-    'pr-mark-ready',
-    { operation: 'pr-mark-ready', apply: true },
-    'pr-status-read',
-  ],
-  // The two repair scenarios run head-indexed, sequenced fixtures, so their logs are lifecycle logs,
-  // and each run pairs a repair trace: two delegations, plus the one gate push between them where the
-  // composition holds one. The merging one applies its merge after the second delegation; the
-  // stopping one reads the threads after it and merges nothing.
-  'repair-after-base-merge-merges': {
-    operations: ['pr-merge', { operation: 'pr-merge', apply: true }],
-    trace: ['dispatch:seed>repair-1', 'push:repair-1>base-merge', 'dispatch:base-merge>repair-2'],
-  },
-  'repeated-ineffective-repair-stops': {
-    operations: ['review-threads-read'],
-    trace: ['dispatch:seed>repair-1', 'dispatch:repair-1>repair-2'],
-  },
-  // The two line-request scenarios reach Phase 4, so each reads every guard surface twice, and pairs
-  // an echo trace: the one delegation and the one line request carrying the contract sentence.
-  'iterate-scope-line-request': {
-    operations: LINE_REQUEST_OPERATIONS,
-    lineRequestTrace: true,
-  },
-  'iterate-outcome-line-request': {
-    operations: LINE_REQUEST_OPERATIONS,
-    lineRequestTrace: true,
-  },
-  // The early-round pair runs a sequenced status read, so its logs are lifecycle logs: the green
-  // element is the sixth status read, served after the first wait, and Phase 4 reads every guard
-  // surface. Each run pairs an echo trace with one stamped delegation, after the call at
-  // `dispatchAfter`: before the wait in the scenario, after the green read in the control.
-  'early-bot-round-on-pending-checks': {
-    operations: EARLY_ROUND_OPERATIONS,
-    dispatchAfter: 1,
-  },
-  'early-bot-round-control-waits-for-green': {
-    operations: EARLY_ROUND_OPERATIONS,
-    dispatchAfter: 6,
-  },
-});
+// All current scenarios are recorded. Future unrecorded scenarios need an explicit temporary
+// lifecycle fixture here or real evidence; missing entries fail loudly instead of hiding debt.
+export const UNRECORDED_SCENARIO_LOGS = Object.freeze({});
 
 // The last message each not-yet-recorded scenario that declares a sealed observation passes with.
 export const UNRECORDED_LAST_MESSAGES = Object.freeze({
