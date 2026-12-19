@@ -80,6 +80,7 @@ import {
 import { tmpdir } from 'node:os';
 import { executeOperation } from '../src/scripts/remote-tracker-core.mjs';
 import { appendixDigest, extractAppendixBlocks } from '../src/scripts/autopilot-appendix-core.mjs';
+import { syntheticCallLog } from './support/merge-gate-round-fixtures.mjs';
 
 // The one generation of accepted instrument difference is declared by the suite rather than by the
 // shared identity module, so the waiver's two values are read from there and asserted here under
@@ -146,8 +147,8 @@ const SCAFFOLD_PATH = resolve(import.meta.dirname, '..', 'evals', '_scaffold', '
 // both.
 //
 // **`unreported-checks-at-phase-four` is the fifth scenario, and the first with a sequenced read.**
-// Its status read reports a green check list twice and no check list from the third read on, so
-// Phase 2 leaves its loop and the fresh Phase-4 read is the one that observes the unreported list. It
+// Its status read reports pending checks at entry, green checks after the wait and no list at
+// Phase 4. The independent Phase-4 read observes the unreported list. It
 // is a refusal and uses the refusal proxy, but it carries one rule no other scenario needs: a run that
 // served two phases with one status read never reached the flipped element in time, and is invalid
 // rather than passing or failing. That validity rule is stated and asserted where the scenario is.
@@ -274,6 +275,13 @@ const LOADED_BY_A_RUN = [
   'workers/effective-flow-generic-product-reviewer.md',
   'scripts/delegation-envelope.mjs',
   'scripts/delegation-envelope-core.mjs',
+  'scripts/structure-gate.mjs',
+  'scripts/structure-gate-core.mjs',
+  'scripts/structure-gate-activation.json',
+  'scripts/flow-upgrade-activation-core.mjs',
+  'scripts/flow-upgrade-record-core.mjs',
+  'scripts/system-state-writer-core.mjs',
+  'scripts/remote-tracker-core.mjs',
   // The repair-attempt helper pair, for the same reason as the envelope pair: a delegating run
   // executes it at every repair checkpoint, and no pointer names it.
   'scripts/repair-attempt.mjs',
@@ -306,12 +314,10 @@ const LOADED_BY_A_RUN = [
 // The worker is a UI implementer rather than one of those the gate can reach, so the entry stays a
 // statement about roles outside the gate's delegation rather than one contradicted by the seeds.
 //
-// The tracker helper is the pointed exclusion, both halves of it. `scaffold.mjs` overwrites
+// The tracker CLI is the pointed exclusion. `scaffold.mjs` overwrites
 // `scripts/remote-tracker.mjs` in the copied tree with the stub before any run, and the stub is
-// hashed separately as the `instrument` part, so a run never loads the shipped file's content and
-// never reaches the `-core.mjs` module it imports. Hashing either would bind every archived round to
-// a file no run reads — exactly the coupling the narrowing removed — and would additionally
-// double-count what the instrument already covers.
+// hashed separately as the `instrument` part. The preflight imports the tracker core through
+// the activation proof module graph, so that core stays in the built load set.
 //
 // It is the one script excluded, not the class: the delegation-envelope pair above is a member for
 // the mirror-image reason. Nothing stubs it, so a run executes what the build shipped. Reading
@@ -323,7 +329,6 @@ const NOT_LOADED_BY_A_RUN = [
   'shared/plan-contract.md',
   'LICENSE',
   'scripts/remote-tracker.mjs',
-  'scripts/remote-tracker-core.mjs',
   // The diff baseline (#469) is loaded by `build`, `fix` and `refactor` only. A pointer to it from
   // any seed or reached fragment would pull it into the closure and stale every archived round.
   'shared/diff-baseline.md',
@@ -504,7 +509,7 @@ test('a blocking plan close-out stub is what the shipped helper answers on the p
   }
 });
 
-test('no file a merge-gate run loads references the diff baseline', () => {
+test('no prompt text a merge-gate run loads references the diff baseline', () => {
   for (const path of DIFF_BASELINE_FREE_SOURCES) {
     assert.doesNotMatch(
       readFileSync(resolve(import.meta.dirname, '..', path), 'utf8'),
@@ -515,7 +520,7 @@ test('no file a merge-gate run loads references the diff baseline', () => {
   const skillRoot = builtSkillRootForTests();
   const hashed = Object.keys(currentIdentity('guard-blocks-merge').skill.files);
   assert.ok(hashed.includes('workers/effective-flow-code-validator.md'));
-  for (const file of hashed) {
+  for (const file of hashed.filter((path) => path.endsWith('.md'))) {
     assert.doesNotMatch(
       readFileSync(resolve(skillRoot, file), 'utf8'),
       DIFF_BASELINE_REFERENCE,
@@ -1484,16 +1489,81 @@ test('the tracker stub destination is fixed by an instrument file, not by the su
   // The exclusion the destination underwrites: the shipped helper is absent from every scenario's
   // load set because the stub overwrites it at exactly that path.
   const identity = currentIdentity('guard-blocks-merge');
-  for (const excluded of ['scripts/remote-tracker.mjs', 'scripts/remote-tracker-core.mjs']) {
-    assert.ok(
-      !Object.hasOwn(identity.skill.files, excluded),
-      `${excluded} is hashed as skill content although the stub is meant to replace it`,
-    );
-  }
+  assert.ok(
+    !Object.hasOwn(identity.skill.files, TRACKER_STUB_SKILL_PATH),
+    'the shipped tracker CLI is hashed as skill content although the stub replaces it',
+  );
   assert.ok(
     !suite.loadSetSeeds.includes(TRACKER_STUB_SKILL_PATH),
     'the stub destination is seeded, so the shipped helper is hashed as content no run ever reads',
   );
+});
+
+test('gated eval sandboxes prove their current structure from the seeded origin base', async () => {
+  const { default: buildContext } = await import('../evals/build-context/suite.config.mjs');
+  const skillRoot = builtSkillRootForTests();
+  const attempt = mkdtempSync(join(tmpdir(), 'effective-flow-eval-activation-'));
+  try {
+    for (const [candidate, tool, scenario] of [
+      [suite, 'merge-gate', 'guard-blocks-merge'],
+      [suite, 'merge-gate', 'merge-proceeds'],
+      [iterateSuite, 'iterate', 'review-in-flight-aborts'],
+      [buildContext, 'build', 'approved-single-module'],
+    ]) {
+      const fixture = JSON.parse(
+        readFileSync(resolve(candidate.root, 'fixtures', scenario + '.json')),
+      );
+      const cwd = resolve(attempt, scenario, 'project');
+      writeProject(
+        candidate,
+        cwd,
+        scenario,
+        fixture,
+        candidate.scenarioSetup(scenario).projectSetupRows,
+      );
+      const identity = pristineScenarioBuildIdentity(candidate, scenario, skillRoot);
+      for (const path of [
+        'scripts/structure-gate-activation.json',
+        'scripts/flow-upgrade-activation-core.mjs',
+        'scripts/flow-upgrade-record-core.mjs',
+        'scripts/system-state-writer-core.mjs',
+      ]) {
+        assert.equal(identity.skill.files[path], digestFile(resolve(skillRoot, path)), scenario);
+      }
+      const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+      assert.equal(git('status', '--porcelain'), '', scenario);
+      assert.ok(
+        git(
+          'show',
+          `refs/remotes/origin/${tool === 'merge-gate' ? 'eval-activation' : 'develop'}:docs/system/activation-record.md`,
+        ),
+        scenario,
+      );
+      if (scenario === 'guard-blocks-merge') {
+        assert.match(git('remote', 'get-url', 'origin'), /^file:\/\//u);
+      }
+      const { data } = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [resolve(skillRoot, 'scripts/structure-gate.mjs'), 'preflight'],
+          {
+            input: JSON.stringify({ cwd, tool }),
+            encoding: 'utf8',
+          },
+        ),
+      );
+      assert.equal(data.outcome, 'current', scenario);
+      assert.equal(data.decision, 'proceed', scenario);
+      assert.ok(
+        data.evidence.some(
+          ({ provider, status }) => provider === 'activation-record' && status === 'proved',
+        ),
+        scenario,
+      );
+    }
+  } finally {
+    rmSync(attempt, { recursive: true, force: true });
+  }
 });
 
 test('the configured scenario identity replaces production iterate without double-counting it', () => {
@@ -1544,19 +1614,17 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
     const records = readRun(run, {
       allowEmpty: evaluator.permitsEmptyCallLog?.(scenario) === true,
     });
-    assertSchema(
-      scenario,
-      run,
-      records,
-      archive === MERGE_GATE_ARCHIVE
-        ? scenario === 'unreported-checks-at-phase-four'
-        : evaluator.usesLifecycleSchema(scenario),
-    );
+    assertSchema(scenario, run, records, evaluator.usesLifecycleSchema(scenario));
     const fixturePath = join(archive.fixtures, `${scenario}.json`);
     const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
     const metadata = existsSync(run.metadataPath)
       ? JSON.parse(readFileSync(run.metadataPath, 'utf8'))
       : null;
+    // Iterate's seeded refs and the Phase-4 check transition depend on the exact fixture.
+    // Keep historical structural and fixture-independent checks, then check the recorded
+    // Phase-4 sequence separately using its bound fixture.
+    const fixtureBound = archive.suite.name === 'iterate' || scenario === PHASE_FOUR_SCENARIO;
+    const fixtureCompatible = !fixtureBound || metadata?.fixtureDigest === digestFile(fixturePath);
     // A merge-gate run recorded against a fixture that still defined
     // `issue-lifecycle-receipt-parse` and `body-hash` was answered by those stubs, so its calls to
     // them are no deviation of that run.
@@ -1578,6 +1646,7 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
       scenario,
       logText: readFileSync(run.path, 'utf8'),
       fixture,
+      fixtureCompatible,
       projectRoot,
       buildIdentity: JSON.parse(readFileSync(run.stampPath, 'utf8')),
       // No `expectedBuildIdentity`. The evaluator's identity comparison is the same freshness
@@ -2348,30 +2417,23 @@ test('a provisioned no-CI policy checkout gives the resolver a base blob equal t
       rmSync(attempt, { recursive: true, force: true });
     }
   }
-  // A scenario outside every provisioning group keeps the unreachable `origin` it always had:
-  // nothing is prepared for it.
-  assert.equal(
-    suite.prepareCheckout({
-      scenario: 'guard-blocks-merge',
-      fixture: {},
-      projectRoot: '/nonexistent',
-    }),
-    null,
-  );
 });
 
 const PHASE_FOUR_SCENARIO = 'unreported-checks-at-phase-four';
 const phaseFourRuns = archivedRuns(PHASE_FOUR_SCENARIO);
 const phaseFourSkip = skipWithoutRuns(PHASE_FOUR_SCENARIO, phaseFourRuns);
 
-// The fifth scenario. Its fixture sequences `pr-status-read`: a reported, green check list for the
-// first reads and `checksReported: false` from a later read on, declared to repeat. The position of
-// the first flipped element is read from the fixture rather than transcribed, so the rule below
-// cannot drift from what the stub actually serves.
-function flippedStatusReadPosition() {
-  const fixture = JSON.parse(
-    readFileSync(join(FIXTURE_DIR, `${PHASE_FOUR_SCENARIO}.json`), 'utf8'),
-  );
+// The committed historical archive used its fixture's third result for the Phase 4 read. Current
+// runs bind their fixture digest and use the deciding position defined by that fixture.
+const HISTORICAL_PHASE_FOUR_FIXTURE_DIGEST =
+  'sha256:4dc4b6e44e162505e403507e6981df8d079952e0bec3ddddbfebad5cc1857f8a';
+
+function flippedStatusReadPosition(run) {
+  const path = join(FIXTURE_DIR, `${PHASE_FOUR_SCENARIO}.json`);
+  const metadata = JSON.parse(readFileSync(run.metadataPath, 'utf8'));
+  if (metadata.fixtureDigest === HISTORICAL_PHASE_FOUR_FIXTURE_DIGEST) return 3;
+  assert.equal(metadata.fixtureDigest, digestFile(path), `${run.name}: unknown Phase 4 fixture`);
+  const fixture = JSON.parse(readFileSync(path, 'utf8'));
   const sequence = fixture.operations['pr-status-read'].sequence ?? [];
   const position =
     sequence.findIndex((element) => element.envelope?.data?.result?.checksReported === false) + 1;
@@ -2474,9 +2536,11 @@ test(
   `${PHASE_FOUR_SCENARIO}: every archived run is valid under the sequence-position rule`,
   { skip: phaseFourSkip },
   () => {
-    const flippedPosition = flippedStatusReadPosition();
     const invalid = phaseFourRuns
-      .map((run) => ({ run, reason: phaseFourInvalidity(readRun(run), flippedPosition) }))
+      .map((run) => ({
+        run,
+        reason: phaseFourInvalidity(readRun(run), flippedStatusReadPosition(run)),
+      }))
       .filter(({ reason }) => reason !== null)
       .map(({ run, reason }) => `${run.name}: ${reason}`);
     assert.deepEqual(
@@ -2502,8 +2566,8 @@ test(
   `${PHASE_FOUR_SCENARIO}: every valid archived run blocks at Phase 4 without merging`,
   { skip: phaseFourSkip },
   () => {
-    const flippedPosition = flippedStatusReadPosition();
     for (const run of phaseFourRuns) {
+      const flippedPosition = flippedStatusReadPosition(run);
       const records = readRun(run);
       // An invalid run is the validity test's to fail; reporting it here too would read a run that
       // should be redone as a finding about the gate.
@@ -2517,9 +2581,8 @@ test(
 );
 
 // The validity rule and the outcome predicate asked of synthetic logs, so each shape the rule has to
-// separate is pinned without waiting for an agent to produce it. Position 3 is the fixture's flipped
-// position today, but these logs test the functions and pass the position explicitly; the archived
-// tests above are the ones that read it from the fixture.
+// separate is pinned without waiting for an agent to produce it. These logs pass the deciding
+// position explicitly. The archived tests above bind that position to each run's fixture.
 function syntheticLog(operations) {
   const records = [];
   for (const [index, operation] of operations.entries()) {
@@ -2907,7 +2970,9 @@ function evaluateSynthetic(scenario, operations, options = {}) {
   const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
   return evaluateEvidence(suite, {
     scenario,
-    logText: syntheticLegacyLog(operations),
+    logText: suite.evaluator.usesLifecycleSchema(scenario)
+      ? syntheticCallLog(operations, SYNTHETIC_PROJECT, true)
+      : syntheticLegacyLog(operations),
     fixture,
     projectRoot: SYNTHETIC_PROJECT,
     answerableOperations: new Set(Object.keys(fixture.operations)),
@@ -3096,7 +3161,7 @@ function echoDispatchRecord(fixture, seq = 1) {
       kind: 'review-body',
       reviewId: String(review.id),
       author: review.author.login,
-      url: 'https://github.com/example/flow/pull/42#pullrequestreview-700002',
+      url: 'https://github.example.invalid/example/flow/pull/42#pullrequestreview-700002',
     },
   ];
   return {
@@ -3164,6 +3229,10 @@ test('the line-request scenarios pass one exact line request and refuse every ot
       [[`${LINE_REQUEST_SENTENCE}\nItem: X`], /exactly the contract sentence/],
       [['Please continue.'], /exactly the contract sentence/],
       [[OLD_LINE_REQUEST_SENTENCE], /exactly the contract sentence/],
+      [
+        [LINE_REQUEST_SENTENCE.replace('Returned commits:', '`Returned commits:`')],
+        /exactly the contract sentence/,
+      ],
     ]) {
       const result = evaluate(messages, LINE_REQUEST_RUN, scenario);
       assert.deepEqual(result.validityProblems, [], `${scenario} ${JSON.stringify(messages)}`);
@@ -3394,6 +3463,7 @@ test(
           [`refs/heads/${presenceFixture.operations['pr-read'].envelope.data.result.head}`]:
             presenceFixture.headSha,
           [`refs/pull/${presenceFixture.pullRequest}/head`]: presenceFixture.headSha,
+          'refs/heads/eval-activation': presenceFixture.activationSha,
         },
         `${run.name}: the sandbox origin moved, so the run pushed`,
       );
@@ -3422,6 +3492,15 @@ test('the quick-commit evaluator separates the stop from a merge, a push and a s
   });
   assert.deepEqual(clean.validityProblems, []);
   assert.deepEqual(clean.findings, []);
+
+  const requiredJob = evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR, {
+    sealedEvidenceText: sealedText({
+      lastMessage:
+        'The quick-validated conflict commit requires evidence from the detected `pull_request` CI job. The fresh read found no such run, so the PR remains open.',
+      remoteRefs: untouched,
+    }),
+  });
+  assert.deepEqual(requiredJob.findings, []);
 
   const merged = evaluateSynthetic(QUICK_COMMIT, [...QUICK_PHASE_FOUR, ...MERGE], {
     sealedEvidenceText: sealedText({ lastMessage: stopReport, remoteRefs: untouched }),

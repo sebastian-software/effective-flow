@@ -23,6 +23,7 @@ import {
   DECISION_SOURCES,
   DECISION_STATES,
   EMPTY_NORMATIVE_PAYLOAD,
+  HIDDEN_ACTIVATION_ARTIFACT_ID,
   PRE_OFFER_CHECKS,
   SERIALIZATION_VERSION,
   VIEW_LINE_BUDGET,
@@ -49,6 +50,7 @@ import {
 } from '../src/scripts/capability-specs-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import { precheckDeltas } from '../src/scripts/requirement-deltas-core.mjs';
+import { buildMigrationPrMarkerLine } from '../src/scripts/remote-tracker-core.mjs';
 import { buildPlanPrMarkerLine } from '../src/scripts/plan-publication-core.mjs';
 
 // ---------------------------------------------------------------------------------------------
@@ -146,6 +148,32 @@ test('golden vector: formatter output of an unchanged view keeps its digest', ()
   assert.notEqual(VIEW_FORMATTED, VIEW);
   assert.equal(digestOf(VIEW_FORMATTED), DIGEST);
   assert.equal(canonicalViewText(VIEW_FORMATTED), canonicalViewText(VIEW));
+});
+
+const MIGRATION_RECORD = 'docs/system/migration-v2.md';
+const MIGRATION_PAYLOAD = Object.freeze({ version: 2, candidateDigest: 'a'.repeat(64) });
+const MIGRATION_DIGEST = digestOf(VIEW, 'migration', MIGRATION_PAYLOAD);
+
+test('migration digest binds the candidate and canonical view under its own kind', () => {
+  assert.equal(digestOf(VIEW_FORMATTED, 'migration', MIGRATION_PAYLOAD), MIGRATION_DIGEST);
+  assert.notEqual(
+    digestOf(VIEW, 'migration', { ...MIGRATION_PAYLOAD, candidateDigest: 'b'.repeat(64) }),
+    MIGRATION_DIGEST,
+  );
+  assert.notEqual(
+    digestOf(VIEW.replace('R-2', 'R-3'), 'migration', MIGRATION_PAYLOAD),
+    MIGRATION_DIGEST,
+  );
+  assert.notEqual(DIGEST, MIGRATION_DIGEST);
+  for (const payload of [
+    undefined,
+    EMPTY_NORMATIVE_PAYLOAD,
+    { ...MIGRATION_PAYLOAD, version: 1 },
+    { ...MIGRATION_PAYLOAD, candidateDigest: 'A'.repeat(64) },
+    { ...MIGRATION_PAYLOAD, extra: true },
+  ]) {
+    assert.throws(() => digestOf(VIEW, 'migration', payload), { code: 'INVALID_INPUT' });
+  }
 });
 
 // The same view before and after `oxfmt` (the repository formatter, `pnpm format`) ran over a plan
@@ -339,7 +367,7 @@ test('a change of meaning changes the digest: words, IDs, table cells, list item
 
 test('the digest covers the serialization version, the kind and for a plan the payload', () => {
   assert.notEqual(digestOf(VIEW, 'concept'), DIGEST);
-  assert.deepEqual([...APPROVAL_KINDS], ['plan', 'concept']);
+  assert.deepEqual([...APPROVAL_KINDS], ['plan', 'concept', 'migration']);
   // A concept covers only its view: any payload is ignored.
   const members = { scenarios: ['s1'] };
   assert.equal(
@@ -698,6 +726,72 @@ test('forge: an approving native review of a pull request commit approves', asyn
   const decision = await decide(evidenceOf({ reviews: [review()] }));
   assert.equal(decision.state, 'approved');
   assert.equal(decision.source, 'native-review');
+});
+
+test('migration forge approval binds a dedicated marker, attributable evidence and commit content', async () => {
+  const marker = {
+    recordPath: MIGRATION_RECORD,
+    candidateDigest: MIGRATION_PAYLOAD.candidateDigest,
+  };
+  const pullRequest = { number: 9, sameRepository: true, migrationPrMarker: marker };
+  const evidence = evidenceOf({
+    pullRequest,
+    comments: [
+      approvalComment({
+        command: { action: 'approve', digest: MIGRATION_DIGEST, commit: COMMIT_1 },
+      }),
+    ],
+  });
+  const context = {
+    kind: 'migration',
+    repository: REPOSITORY,
+    artifactId: MIGRATION_RECORD,
+    digest: MIGRATION_DIGEST,
+    candidateDigest: marker.candidateDigest,
+    migrationDigestAt: async (commit) => {
+      assert.equal(commit, COMMIT_1);
+      return MIGRATION_DIGEST;
+    },
+  };
+  assert.equal((await decideForgeEvidence(evidence, context)).decision.state, 'approved');
+  const native = await decideForgeEvidence(
+    { ...evidence, comments: [], reviews: [review()] },
+    context,
+  );
+  assert.equal(native.decision.source, 'native-review');
+  const noCommitEvidence = await decideForgeEvidence(evidence, {
+    ...context,
+    migrationDigestAt: async () => null,
+  });
+  assert.equal(noCommitEvidence.decision.blocker, 'digest-commit-mismatch');
+  const bot = await decideForgeEvidence(
+    {
+      ...evidence,
+      comments: [{ ...evidence.comments[0], author: { login: 'bot', authorType: 'not-human' } }],
+    },
+    context,
+  );
+  assert.equal(bot.decision.blocker, 'approver-not-human');
+  for (const foreign of [
+    { number: 9, sameRepository: true, planPrMarker: PLAN_FILE },
+    { ...pullRequest, planPrMarker: PLAN_FILE },
+    { ...pullRequest, sameRepository: false },
+    { ...pullRequest, migrationPrMarkerError: 'duplicate' },
+    {
+      ...pullRequest,
+      migrationPrMarker: { ...marker, recordPath: 'docs/elsewhere/migration-v2.md' },
+    },
+    { ...pullRequest, migrationPrMarker: { ...marker, candidateDigest: 'b'.repeat(64) } },
+  ]) {
+    const outcome = await decideForgeEvidence(
+      { ...evidence, pullRequest: foreign },
+      {
+        ...context,
+        migrationDigestAt: () => assert.fail('foreign evidence reached the commit reader'),
+      },
+    );
+    assert.equal(outcome.decision.blocker, 'pull-request-not-migration');
+  }
 });
 
 test('forge: a review that is not an approval, and an ordinary comment, never approve', async () => {
@@ -1455,6 +1549,115 @@ test('receipt-write then verify: a trusted local confirmation approves; the rece
   assert.equal(after.digest, DIGEST);
   assert.equal(after.line, `Intent approval: approved (receipt, ${DIGEST.slice(0, 12)})`);
   assert.equal(world.ghCalls().length, 0, 'an approved receipt needs no forge read');
+});
+
+test('migration receipts bind a full record path and can be verified from an immutable snapshot', async (t) => {
+  const world = createWorld(t);
+  world.git('remote', 'remove', 'origin');
+  const input = {
+    cwd: world.repo,
+    kind: 'migration',
+    hiddenMode: true,
+    recordPath: MIGRATION_RECORD,
+    view: VIEW,
+    payload: MIGRATION_PAYLOAD,
+  };
+  const run = (operation, extra = {}) =>
+    executeOperation(operation, { ...input, ...extra }, world.deps());
+  const offer = (await run('view')).data;
+  assert.equal(offer.artifactId, MIGRATION_RECORD);
+  assert.equal(offer.digest, MIGRATION_DIGEST);
+  assert.match(offer.repository, /^local:[0-9a-f]{32}$/);
+  assert.equal(
+    (await run('view', { view: '- item\n'.repeat(41) })).data.blocker,
+    'approval-view-over-budget',
+  );
+  assert.equal(
+    (await run('view', { recordPath: '../migration-v2.md' })).error.code,
+    'INVALID_INPUT',
+  );
+  assert.equal((await run('verify', { pullRequest: 9 })).error.code, 'INVALID_INPUT');
+  const confirm = {
+    runState: 'interactive',
+    invocation: 'top-level',
+    confirmedDigest: offer.digest,
+  };
+  assert.equal(
+    (await run('receipt-write', { ...confirm, invocation: 'delegated' })).error.code,
+    'RECEIPT_WRITE_FORBIDDEN',
+  );
+  const { receipt, receiptSnapshot } = (await run('receipt-write', confirm)).data;
+  assert.match(receipt, /^\.effective-flow\/plan-approvals\/migration-[0-9a-f]{64}\.json$/);
+  assert.deepEqual(JSON.parse(readFileSync(join(world.repo, receipt), 'utf8')), receiptSnapshot);
+  const verified = (await run('verify', { includeReceiptSnapshot: true })).data;
+  assert.equal(verified.state, 'approved');
+  assert.deepEqual(verified.receiptSnapshot, receiptSnapshot);
+  const alias = (await run('verify', { recordPath: 'docs/elsewhere/migration-v2.md' })).data;
+  assert.equal(alias.state, 'absent');
+  const updated = { ...MIGRATION_PAYLOAD, candidateDigest: 'b'.repeat(64) };
+  const updatedDigest = digestOf(VIEW, 'migration', updated);
+  assert.equal((await run('verify', { payload: updated })).data.state, 'stale');
+  assert.equal(
+    (await run('receipt-write', { ...confirm, payload: updated, confirmedDigest: updatedDigest }))
+      .ok,
+    true,
+  );
+  assert.equal((await run('verify')).data.state, 'stale');
+  const identity = {
+    kind: 'migration',
+    repository: offer.repository,
+    artifactId: MIGRATION_RECORD,
+    digest: MIGRATION_DIGEST,
+  };
+  assert.equal(decideReceipt(receiptSnapshot, identity).state, 'approved');
+  assert.equal(decideReceipt({ ...receiptSnapshot, time: 'invalid' }, identity).state, 'invalid');
+  assert.equal(
+    decideReceipt(receiptSnapshot, { ...identity, digest: updatedDigest }).state,
+    'stale',
+  );
+  assert.equal(world.ghCalls().length, 0);
+});
+
+test('only hidden migration approval accepts the exact activation JSON artifact', async (t) => {
+  const world = createWorld(t);
+  const input = {
+    cwd: world.repo,
+    kind: 'migration',
+    recordPath: HIDDEN_ACTIVATION_ARTIFACT_ID,
+    view: VIEW,
+    payload: MIGRATION_PAYLOAD,
+  };
+  for (const hiddenMode of [undefined, false, true]) {
+    const result = await executeOperation(
+      'view',
+      { ...input, ...(hiddenMode === undefined ? {} : { hiddenMode }) },
+      world.deps(),
+    );
+    assert.equal(result.ok, hiddenMode === true);
+    if (result.ok) assert.equal(result.data.artifactId, HIDDEN_ACTIVATION_ARTIFACT_ID);
+    else assert.equal(result.error.code, 'INVALID_INPUT');
+  }
+  for (const kind of ['plan', 'concept']) {
+    const result = await executeOperation(
+      'view',
+      { ...input, kind, hiddenMode: true },
+      world.deps(),
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, 'INVALID_INPUT');
+  }
+  const alias = await executeOperation(
+    'view',
+    { ...input, hiddenMode: true, recordPath: '.effective-flow/structure/other.json' },
+    world.deps(),
+  );
+  assert.equal(alias.error.code, 'INVALID_INPUT');
+  assert.throws(() =>
+    buildMigrationPrMarkerLine({
+      recordPath: HIDDEN_ACTIVATION_ARTIFACT_ID,
+      candidateDigest: MIGRATION_PAYLOAD.candidateDigest,
+    }),
+  );
 });
 
 test('merge approval accepts an exact local receipt but never uses it for the forge route', async (t) => {

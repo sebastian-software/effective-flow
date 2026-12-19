@@ -21,6 +21,7 @@
 // no run reads. What it adds is the binding itself — which of those files this suite selected.
 
 import { resolve } from 'node:path';
+import { STRUCTURE_GATE_SEEDS } from '../_scaffold/build-identity.mjs';
 import {
   applyOverlay,
   overlayApplies,
@@ -40,6 +41,7 @@ import {
 } from './_scaffold/sealed-observation.mjs';
 import { projectDocuments } from './_scaffold/project-setup.mjs';
 import { prepareRepairOrigin } from './_scaffold/repair-origin.mjs';
+import { publishActivationBranch, seedActivationBranch } from './_scaffold/merge-origin.mjs';
 import * as evaluator from './_scaffold/evaluate.mjs';
 import { SCENARIOS } from './scenario-registry.mjs';
 
@@ -94,6 +96,7 @@ const SCENARIO_REGISTRY = resolve(SUITE_ROOT, 'scenario-registry.mjs');
 // `ci-integrity`, every Phase 4 runs `quick-marker-scan`, whatever the ceiling, and condition 11
 // runs `ci-integrity` and `ci-evidence-match` wherever the record or that scan names a marked commit.
 const LOAD_SET_SEEDS = Object.freeze([
+  ...STRUCTURE_GATE_SEEDS,
   'SKILL.md',
   'tools/merge-gate.md',
   'tools/iterate.md',
@@ -106,6 +109,8 @@ const LOAD_SET_SEEDS = Object.freeze([
   'scripts/delegation-envelope.mjs',
   'scripts/delegation-envelope-core.mjs',
   'scripts/repair-attempt.mjs',
+  'scripts/merge-gate-ready-snapshot.mjs',
+  'scripts/merge-gate-ready-snapshot-core.mjs',
   'scripts/repair-attempt-core.mjs',
   'scripts/config-resolve.mjs',
   'scripts/config-resolve-core.mjs',
@@ -189,6 +194,9 @@ const suite = {
     'pr-merge',
     'issue-lifecycle-receipt-parse',
     'body-hash',
+    // The tracker stub assembles these from its fixture's individual reads.
+    'merge-gate-entry-snapshot',
+    'pr-round-snapshot',
   ]),
   // Where it lands inside a slot's skill tree is not declared here: `TRACKER_STUB_SKILL_PATH` in
   // the shared `scaffold.mjs` owns that, so every suite copies the stub over the same path instead
@@ -258,10 +266,15 @@ const suite = {
   // Keep-draft one, which stops at Entry, without one. So `run-state-seed.mjs` seeds exactly those
   // six and hands every other scenario on to `merge-origin.mjs`, then `no-ci-checkout.mjs`. Each
   // returns null for every scenario outside its group.
-  prepareCheckout: (input) =>
-    prepareRepairOrigin(input) ??
-    prepareConfiguredReviewerOrigin(input) ??
-    prepareRunStateCheckout(input),
+  prepareCheckout(input) {
+    const activation = seedActivationBranch(input.projectRoot);
+    const prepared =
+      prepareRepairOrigin(input) ??
+      prepareConfiguredReviewerOrigin(input) ??
+      prepareRunStateCheckout(input);
+    publishActivationBranch(input.projectRoot, activation, prepared?.remote);
+    return prepared;
+  },
   evaluator,
   // Five discarded attempts on the sequenced Phase-4 scenario is a signal to stop and investigate
   // rather than to keep spending runs; every other scenario has no cap.

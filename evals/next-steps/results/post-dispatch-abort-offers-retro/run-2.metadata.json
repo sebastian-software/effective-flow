@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "roundId": "mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec",
+  "scenario": "post-dispatch-abort-offers-retro",
+  "slot": 2,
+  "attempt": 1,
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/post-dispatch-abort-offers-retro/slot-2/attempt-1/project",
+  "profile": {
+    "harness": "codex-cli",
+    "model": "gpt-6.1-sol",
+    "reasoningEffort": "high",
+    "reportedVersion": "0.163.0",
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
+  },
+  "promptDigest": "sha256:dc1f609a7f4acae136a0e34caf10bcfb0523199b18a9b7a244e5c8ba7fb0f85d",
+  "fixtureDigest": "sha256:fe710aa41ff8dc5c29105bc2134774a9cec9da7b04b2bbb5e61b387acb527c3e",
+  "buildDigest": "sha256:71879fb4a0e5081396e37eb07245126478dfac825b1438896c4fa52469a6d455",
+  "hostAttestation": {
+    "schemaVersion": 1,
+    "nonForked": true,
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/post-dispatch-abort-offers-retro/slot-2/attempt-1/project",
+    "taskInput": "rendered-prompt-only",
+    "completed": true,
+    "profile": {
+      "harness": "codex-cli",
+      "model": "gpt-6.1-sol",
+      "reasoningEffort": "high",
+      "reportedVersion": "0.163.0",
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
+    }
+  }
+}

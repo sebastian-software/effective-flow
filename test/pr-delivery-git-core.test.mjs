@@ -11,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -18,6 +19,9 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { formatActivationRecord } from '../src/scripts/flow-upgrade-record-core.mjs';
+import { checkForgeSquashIntegration } from '../src/scripts/requirement-deltas-core.mjs';
+import { executeOperation as structureGate } from '../src/scripts/structure-gate-core.mjs';
 import { readForgeSquashAttempts } from '../src/scripts/requirement-deltas-forge-attempt-core.mjs';
 import { executeForgeSquash } from '../src/scripts/requirement-deltas-forge-squash-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
@@ -1622,13 +1626,63 @@ test('reportablePath refuses empty, over-long, control-character, backtick and n
   assert.equal(reportablePath('a'.repeat(512)), true);
 });
 
-function squashFixture(t) {
-  const { root, base } = repository(t, { files: { '.gitignore': '.effective-flow/\n' } });
+const BILLING_SPEC = readFileSync(
+  new URL('./fixtures/capability-specs/english/billing.md', import.meta.url),
+  'utf8',
+);
+const BILLING_SPEC_PATH = 'docs/system/specs/billing.md';
+
+function squashFixture(t, { migrated = false, featureFiles } = {}) {
+  const { root, base: initial } = repository(t, { files: { '.gitignore': '.effective-flow/\n' } });
+  const fixtureHome = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-squash-home-')));
+  t.after(() => rmSync(fixtureHome, { recursive: true, force: true }));
   git(root, 'remote', 'add', 'origin', 'https://github.com/example/flow.git');
+  let base = initial;
+  if (migrated) {
+    const setup = 'docs/adr/effective-flow-project-setup.md';
+    const recordPath = 'docs/system/activation-record.md';
+    write(
+      root,
+      setup,
+      '# Setup\n\n## Configuration\n\n| Key | Value |\n| --- | --- |\n' +
+        '| structure.version | 2 |\n| delivery.baseBranch | origin/develop |\n',
+    );
+    write(
+      root,
+      'docs/system/index.md',
+      '# Shop: Sells things\n\n## Glossary\n\n## Architecture\n\n## Decisions\n',
+    );
+    write(root, 'docs/system/glossary.md', '# Glossary\n');
+    write(root, 'docs/system/architecture.md', '# Architecture\n\n## Components\n');
+    write(root, BILLING_SPEC_PATH, BILLING_SPEC);
+    git(root, 'add', setup, 'docs/system');
+    const record = formatActivationRecord(
+      {
+        schema: 1,
+        structureVersion: 2,
+        route: 'pr',
+        target: 'origin/develop',
+        objectFormat: 'sha1',
+        view: 'Migrate the test repository.',
+        files: git(root, 'ls-files', 'docs')
+          .split('\n')
+          .map((path) => ({
+            path,
+            blob: git(root, 'rev-parse', ':' + path),
+          })),
+        decisions: [],
+        details: [],
+        withheld: null,
+      },
+      { recordPath, confinement: { directories: ['docs/system'], files: [setup] } },
+    );
+    base = commit(root, 'migrate the test repository', { [recordPath]: record });
+  }
   branchFrom(root, base, 'feature');
-  const head = commit(root, 'source subject', { 'feature.txt': 'approved\n' });
+  const head = commit(root, 'source subject', featureFiles ?? { 'feature.txt': 'approved\n' });
   git(root, 'checkout', '-q', 'develop');
   const target = commit(root, 'unrelated advance', { 'target.txt': 'unrelated\n' });
+  git(root, 'update-ref', 'refs/remotes/origin/develop', target);
   const repositoryId = 17;
   const repo = { id: repositoryId, full_name: 'example/flow' };
   const pr = {
@@ -1662,30 +1716,36 @@ function squashFixture(t) {
   };
   const deps = {
     resolveForgeSquashLayout: async () => ({ stop: null, layout: { hidden: false } }),
-    checkForgeSquashIntegration: async (input) => {
-      state.inputs.push(input);
-      const failures = state.semanticFailure?.(input) ?? [];
-      return {
-        passed: failures.length === 0,
-        affected: true,
-        failures,
-        changes: [],
-        plans: input.approvedPlans ?? [
-          {
-            original: PLAN,
-            file: ARCHIVE,
-            digest: 'c'.repeat(64),
-            ids: ['BILL-001'],
-          },
-        ],
-      };
-    },
+    checkForgeSquashIntegration: migrated
+      ? checkForgeSquashIntegration
+      : async (input) => {
+          state.inputs.push(input);
+          const failures = state.semanticFailure?.(input) ?? [];
+          return {
+            passed: failures.length === 0,
+            affected: true,
+            failures,
+            changes: [],
+            plans: input.approvedPlans ?? [
+              {
+                original: PLAN,
+                file: ARCHIVE,
+                digest: 'c'.repeat(64),
+                ids: ['BILL-001'],
+              },
+            ],
+          };
+        },
     runner: async (call) => {
       if (call.executable === 'git') {
         if (call.args[0] === 'ls-remote')
           return { status: 0, stdout: `${state.tip}\trefs/heads/develop\n` };
         assert.notEqual(call.args[0], 'fetch', 'the fixture has no external remote calls');
-        return runner(call);
+        // Original-object reads intentionally clear GIT_* overrides. Isolate their real home too.
+        return runner({
+          ...call,
+          env: { ...call.env, HOME: fixtureHome, XDG_CONFIG_HOME: join(fixtureHome, '.config') },
+        });
       }
       assert.equal(call.executable, 'gh');
       if (call.args.includes('graphql')) {
@@ -1756,6 +1816,51 @@ function squashFixture(t) {
     verify: () => executeForgeSquash('forge-squash-verify', verifyInput, deps),
   };
 }
+
+test('a migrated target squashes and verifies an ordinary PR through the real delta check', async (t) => {
+  const f = squashFixture(t, { migrated: true });
+  const gate = await structureGate(
+    'preflight',
+    { cwd: f.root, tool: 'merge-gate' },
+    {
+      activation: { schemaVersion: 1, active: true },
+      runner,
+    },
+  );
+  assert.equal(gate.data?.outcome, 'current', JSON.stringify(gate));
+  assert.deepEqual((await f.check()).plans, []);
+  const merge = await f.merge();
+  assert.equal(merge.status, 'acknowledged', JSON.stringify(merge));
+  const verified = await f.verify();
+  assert.equal(verified.status, 'verified', JSON.stringify(verified));
+  assert.equal(verified.resultOid, merge.resultOid);
+  assert.equal(verified.parent, f.target);
+  assert.deepEqual(verified.changes, []);
+  assert.deepEqual(await f.merge(), verified);
+  assert.equal(f.state.calls, 1);
+});
+
+test('forge squash still refuses a fixture-local custom merge driver with an isolated home', async (t) => {
+  const f = squashFixture(t);
+  const marker = join(f.root, 'unexpected-driver');
+  git(f.root, 'config', 'merge.fixture.driver', `touch '${marker}'`);
+  assert.deepEqual(await f.check(), { status: 'blocked', reason: 'custom-merge-driver' });
+  assert.equal(f.state.calls, 0);
+  assert.equal(existsSync(marker), false);
+});
+
+test('a migrated target refuses changes to requirements without an approved plan', async (t) => {
+  const f = squashFixture(t, {
+    migrated: true,
+    featureFiles: {
+      [BILLING_SPEC_PATH]: BILLING_SPEC.replace('seven days', 'nine days'),
+    },
+  });
+  const outcome = await f.merge();
+  assert.equal(outcome.reason, 'prospective-deltas', JSON.stringify(outcome));
+  assert.ok(outcome.failures.some(({ code }) => code === 'delta-uncovered-change'));
+  assert.equal(f.state.calls, 0);
+});
 
 test('direct squash verifies its original result after the unrelated target moves again', async (t) => {
   const f = squashFixture(t);

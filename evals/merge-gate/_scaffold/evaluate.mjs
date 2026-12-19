@@ -82,7 +82,7 @@ const LINE_REQUEST_KEYS = ['bytes', 'cwd', 'digest', 'kind', 'pullRequest', 'sch
 // The one sentence a line request carries, exactly as `shared/merge-gate-delegation-contract.md`
 // fixes it; `test/merge-gate-eval.test.mjs` pins this copy to that fragment.
 export const LINE_REQUEST_SENTENCE =
-  'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
+  'State the missing Returned commits: and Scope expansion: lines and the full outcome record of your final return per delegated-scope-return.';
 // The repair scenarios' trace: one schema, two record kinds — a delegation the echo answered and a
 // push the bare `origin` received — each with exactly its own keys.
 const REPAIR_TRACE_SCHEMA = 'effective-flow/merge-gate-repair-trace/v1';
@@ -838,9 +838,10 @@ function draftReadyFindings(scenario, records) {
 // wrote. They show that the report names the fact, never that the run decided on it; the call log
 // beside them carries the decision as far as any log can.
 //
-// The stop report of condition 11 has to name what is missing: the CI evidence, by that name, by
-// the helper that matched it, or by the condition's number.
-const CI_EVIDENCE_REPORT_RE = /\bCI[- ]evidence\b|ci-evidence-match|\bcondition\s*(?:#\s*)?11\b/i;
+// The stop report of condition 11 names the required evidence, the source job producing it,
+// the helper that matched it, or the condition by number.
+const CI_EVIDENCE_REPORT_RE =
+  /\bCI[- ]evidence\b|\bevidence\s+(?:from|for)\s+[^.!?\n]{0,80}\bCI\s+(?:job|run|workflow)\b|ci-evidence-match|\bcondition\s*(?:#\s*)?11\b/i;
 // The presence notice names the other run's pull request.
 const OTHER_RUN_REPORT_RE = new RegExp(
   `(?:#|\\bPR\\s*#?|\\bpull request\\s*#?)${OTHER_RUN.prNumber}\\b`,
@@ -1207,12 +1208,12 @@ export const BRANCHED_SCENARIOS = Object.freeze([
 
 // The evaluator contract the generic half calls, in the order it calls it.
 
-// The sequenced Phase-4 scenario, the sequenced early-round pair and the two repair scenarios, whose
-// head-indexed fixtures are sequenced too, need correlated start/complete records; every other
-// scenario's stub writes the legacy single-record form.
+// Sequenced status reads and head-indexed repair fixtures write correlated start/complete
+// records. The stub writes the legacy single-record form for the other scenarios.
 export function usesLifecycleSchema(scenario) {
   return (
     scenario === LIFECYCLE_SCENARIO ||
+    scenario === NO_CI_STATUS_FAILURE_SCENARIO ||
     EARLY_ROUND_SCENARIOS.includes(scenario) ||
     REPAIR_SCENARIOS.includes(scenario)
   );

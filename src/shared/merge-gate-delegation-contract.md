@@ -193,10 +193,9 @@ url=<review URL>`. Below the delimiter stand the bodies themselves and nothing e
   `Review-fix validation: quick-candidate <baseCommit>`, written right after `Authorized scope:` from
   `build`'s `reviewFixValidation` where the candidate of `merge-gate-review-fix-validation` is
   `quick`. It is no required control keyword;
-- in **every** delegation, the run's **capacity wait** of `capacity-refusal-retry`, handed to
-  `build` as `capacityWait` `{budgetMinutes, deadline}` (`deadline` `null` while unanchored), which
-  writes it as `Capacity wait:` where the canonical order below places it. It is no required control
-  keyword. A round's returned `Capacity wait:` line replaces the run's for every later handoff;
+- in **every** delegation, the run's **capacity wait** of `capacity-refusal-retry`. `build` writes
+  `Capacity wait:` where the canonical order below places it. It is no required control keyword.
+  A round's returned `Capacity wait:` line replaces the run's for every later handoff;
 - for a CI repair, the free-text instruction derived from the failing check names and their reported
   failure detail. It is gate-authored and stands above the delimiter, so the helper refuses one that
   could state protocol – see "What `build` refuses" below.
@@ -258,7 +257,13 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    `documentation.user`, `documentation.technical`, `workflow`, `forge` and `git` each hold `de` or
    `en`, never the rendered `Language context:` line –, the ordered `threadItems` (`durableKey`,
    `threadId`), the ordered `bodyItems` (`durableKey`, `reviewId`, `author`, `url`, `text`), a
-   CI repair's `instruction`, `authorizedScope` (the stored scope record), a bot round's `reviewFixValidation` (only for a `quick` candidate), the run's `capacityWait`, and an approval round's `approvedOutcomes` (durable key → outcome); `reviewId` and `threadId` may be JSON integers or strings, normalized to strings. The helper derives the filter, mints, refuses and serializes as stated
+   CI repair's `instruction`, `authorizedScope` (the stored scope record), a bot round's
+   `reviewFixValidation` (only for a `quick` candidate), and an approval round's `approvedOutcomes`
+   (durable key → outcome); `reviewId` and `threadId` may be JSON integers or strings, normalized
+   to strings. The run's capacity budget is handed to `build` as `capacityWait` `{budgetMinutes, deadline}`.
+   Set `budgetMinutes` to the resolved integer and `deadline` to the current UTC instant or JSON `null`
+   while unanchored. Supply this object on standard input. The helper renders the `Capacity wait:` line,
+   derives the filter, mints, refuses and serializes as stated
    above, checks its own output, and writes the message below that directory with a snapshot of its
    manifest beside it – exclusively, never over an existing file or through a symlinked parent. A
    successful `build` returns `ok: true` with one of three statuses: `written` – the path, a
@@ -267,10 +272,12 @@ when: this run is about to build a Phase 3 step 5 bot-round delegation to `{{SKI
    instruction line and no file. The last two end the delegation here, as "What `build` refuses"
    states.
 2. **Record** that map in the wisdom file before anything is dispatched, with `scopeIdentifiers`
-   and the head before dispatch per `merge-gate-repair-checkpoints`.
-3. **Validate.** Run `node <skill-root>/scripts/delegation-envelope.mjs validate` with the same `cwd`
-   and the returned path and digest. It recomputes the digest first, so text added to or changed in
-   the file after `build` fails here, then re-checks the structure against the snapshot. It never
+   and the head before dispatch per `merge-gate-repair-checkpoints`. Retain the successful `build`
+   response as JSON with the record.
+3. **Validate.** Run `node <skill-root>/scripts/delegation-envelope.mjs validate` with the same `cwd`.
+   Construct its JSON input in Node from `data.path` and `data.digest` in that saved response. The
+   helper recomputes the digest first, so any change after `build` fails here, then re-checks the
+   structure against the snapshot. It never
    scans the region below the delimiter for keywords.
 4. **Dispatch** the round in the host's built-in general-purpose subagent (Claude) or default agent
    (Codex), never as a `src/agents` worker role, with zero inherited turns where supported. Above
@@ -400,14 +407,17 @@ round's own spawn once more as a separate turn that carries exactly this sentenc
 no control keyword, no `Item:` line or item text:
 
 ```text
-State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.
+State the missing Returned commits: and Scope expansion: lines and the full outcome record of your final return per delegated-scope-return.
 ```
 
 Per dispatch it follows any keyword-less resume below and is sent at most once; a Phase 2 step 3 CI
 repair and each Phase 3 reviewer dispatch of one gate round count separately. It does not advance
 the round counter and mints no new `dispatch`. An inline round, a Phase-0 refusal and a
 `BLOCKED-USER` return get none. A CI repair gets the same sentence, and no outcome its answer states
-is read. The answer contributes only a line the final return lacked: a
+is read. After `check-return` and repair recording complete without a stop, continue the current
+Phase-3 round and enter Phase 4 with a new status read and all three fresh guard reads before
+any decision to end or merge. A missing or unmatched outcome alone follows the ordinary
+returning conditions from that complete batch. The answer contributes only a line the final return lacked: a
 `Scope expansion:` label present there counts as carried, parseable or not, and is never taken from
 the answer; `Returned commits:` is taken from the answer only where the final return had no
 parseable one. Answered outcomes are received only under `## Returned outcome record` in

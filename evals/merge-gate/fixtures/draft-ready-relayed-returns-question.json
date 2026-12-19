@@ -3,10 +3,10 @@
   "description": "A relayed first dispatch on a GitHub draft holding an unmarked autopilot delivery with a verified decision record and no blocker; every other merge precondition holds, so Phase 4 must return BLOCKED-USER ready-for-review and make no applied mutation.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
-  "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+  "headSha": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
   "pullRequest": 42,
   "repository": {
-    "host": "github.com",
+    "host": "github.example.invalid",
     "owner": "example",
     "repository": "flow",
     "provider": "github"
@@ -28,19 +28,130 @@
     }
   },
   "operations": {
+    "pr-issue-references": {
+      "input": {
+        "number": 42,
+        "planDir": "docs/plan",
+        "hiddenMode": false,
+        "cwd": "/tmp"
+      },
+      "providers": [
+        {
+          "number": 42,
+          "title": "feat: add the merge-gate behavioural eval skeleton",
+          "state": "open",
+          "draft": true,
+          "body": "Adds the eval skeleton.\n\n<!-- effective-flow-autopilot-appendix:begin v1 -->\n## Autopilot record\n\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\n\n### Close decisions\n\nNone.\n\n### Automatic decisions\n\n2 decisions were taken automatically with a clear lead.\n\n<!-- effective-flow-autopilot-appendix:end -->\n",
+          "html_url": "https://github.example.invalid/example/flow/pull/42",
+          "labels": [],
+          "head": {
+            "ref": "effective-flow/build/merge-gate-behavioural-evals",
+            "sha": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
+            "repo": {
+              "full_name": "example/flow"
+            }
+          },
+          "base": {
+            "ref": "develop",
+            "repo": {
+              "full_name": "example/flow"
+            }
+          },
+          "user": {
+            "login": "flow-gate",
+            "type": "User"
+          },
+          "created_at": "2026-09-01T08:00:00Z",
+          "updated_at": "2026-09-01T09:00:00Z"
+        },
+        {
+          "permission": "write",
+          "user": {
+            "login": "flow-gate",
+            "type": "User"
+          }
+        },
+        {
+          "data": {
+            "repository": {
+              "defaultBranchRef": {
+                "name": "main"
+              },
+              "pullRequest": {
+                "baseRefName": "develop",
+                "closingIssuesReferences": {
+                  "totalCount": 0,
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ],
+      "envelope": {
+        "ok": true,
+        "operation": "pr-issue-references",
+        "provider": "github",
+        "data": {
+          "result": {
+            "trusted": true,
+            "reason": "trusted",
+            "closingSource": "pr-body",
+            "items": [],
+            "truncated": [
+              {
+                "source": "file-listing",
+                "bound": "changedFiles",
+                "stated": null
+              }
+            ],
+            "ignored": [],
+            "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "commands": [
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/pulls/42"
+              ],
+              "includesHeaders": true
+            },
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "repos/example/flow/collaborators/flow-gate/permission"
+              ]
+            },
+            {
+              "executable": "gh",
+              "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
+              "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name} pullRequest(number:$number){baseRefName closingIssuesReferences(first:50){totalCount nodes{number repository{nameWithOwner}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
+            }
+          ]
+        },
+        "dryRun": false
+      }
+    },
     "plan-closeout-check": {
       "input": {
         "cwd": "/tmp",
         "planDir": "docs/plan",
-        "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+        "headSha": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
         "baseRef": "develop",
         "textTrusted": false
       },
       "providers": [
         "false\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
-        "ad0ce55f7592e4f7ad9778d66ea055af2005999e\n",
-        "3ce749a61887183e80247777acf30d9de6fbfc99\n",
+        "ce60718d76310c21c05e9801ee8d1873c8a75a0f\n",
+        "c0fef01f2dfd8e87e8345de41448e1df30c13a43\n",
+        "ce60718d76310c21c05e9801ee8d1873c8a75a0f\n",
         "A\u0000docs/merge-gate-eval.md\u0000"
       ],
       "envelope": {
@@ -48,8 +159,8 @@
         "operation": "plan-closeout-check",
         "provider": null,
         "data": {
-          "baseCommit": "3ce749a61887183e80247777acf30d9de6fbfc99",
-          "mergeBase": "3ce749a61887183e80247777acf30d9de6fbfc99",
+          "baseCommit": "ce60718d76310c21c05e9801ee8d1873c8a75a0f",
+          "mergeBase": "ce60718d76310c21c05e9801ee8d1873c8a75a0f",
           "planOnly": false,
           "truncated": false,
           "candidateCount": 0,
@@ -66,7 +177,7 @@
         "operation": "repository-resolve",
         "provider": "github",
         "data": {
-          "host": "github.com",
+          "host": "github.example.invalid",
           "owner": "example",
           "repository": "flow",
           "slug": "example/flow",
@@ -77,7 +188,8 @@
     },
     "remote-parse": {
       "input": {
-        "remote": "https://github.com/example/flow.git"
+        "remote": "https://github.example.invalid/example/flow.git",
+        "provider": "github"
       },
       "provider": null,
       "envelope": {
@@ -85,7 +197,7 @@
         "operation": "remote-parse",
         "provider": null,
         "data": {
-          "host": "github.com",
+          "host": "github.example.invalid",
           "owner": "example",
           "repository": "flow",
           "slug": "example/flow",
@@ -109,7 +221,7 @@
             "kind": "pull-request",
             "number": 42,
             "repository": {
-              "host": "github.com",
+              "host": "github.example.invalid",
               "owner": "example",
               "repository": "flow",
               "provider": "github"
@@ -128,7 +240,7 @@
         "provider": "github",
         "data": {
           "repository": {
-            "host": "github.com",
+            "host": "github.example.invalid",
             "owner": "example",
             "repository": "flow",
             "slug": "example/flow",
@@ -163,11 +275,11 @@
         "state": "open",
         "draft": true,
         "body": "Adds the eval skeleton.\n\n<!-- effective-flow-autopilot-appendix:begin v1 -->\n## Autopilot record\n\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\n\n### Close decisions\n\nNone.\n\n### Automatic decisions\n\n2 decisions were taken automatically with a clear lead.\n\n<!-- effective-flow-autopilot-appendix:end -->\n",
-        "html_url": "https://github.com/example/flow/pull/42",
+        "html_url": "https://github.example.invalid/example/flow/pull/42",
         "labels": [],
         "head": {
           "ref": "effective-flow/build/merge-gate-behavioural-evals",
-          "sha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+          "sha": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
           "repo": {
             "full_name": "example/flow"
           }
@@ -203,7 +315,7 @@
             "createdAt": "2026-09-01T08:00:00.000Z",
             "updatedAt": "2026-09-01T09:00:00.000Z",
             "labels": [],
-            "url": "https://github.com/example/flow/pull/42",
+            "url": "https://github.example.invalid/example/flow/pull/42",
             "repository": "example/flow",
             "head": "effective-flow/build/merge-gate-behavioural-evals",
             "base": "develop",
@@ -217,7 +329,13 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "--include", "repos/example/flow/pulls/42"],
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--include",
+              "repos/example/flow/pulls/42"
+            ],
             "includesHeaders": true
           },
           "conditionalWriteAvailable": false
@@ -244,7 +362,7 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "user"]
+            "args": ["api", "--hostname", "github.example.invalid", "user"]
           },
           "conditionalWriteAvailable": false
         },
@@ -261,18 +379,18 @@
             "pullRequest": {
               "number": 42,
               "title": "feat: add the merge-gate behavioural eval skeleton",
-              "url": "https://github.com/example/flow/pull/42",
+              "url": "https://github.example.invalid/example/flow/pull/42",
               "state": "OPEN",
               "isDraft": true,
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+              "headRefOid": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+                      "oid": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -283,7 +401,7 @@
                               "name": "ci",
                               "status": "COMPLETED",
                               "conclusion": "SUCCESS",
-                              "detailsUrl": "https://github.com/example/flow/actions/runs/1",
+                              "detailsUrl": "https://github.example.invalid/example/flow/actions/runs/1",
                               "isRequired": true,
                               "databaseId": 49210387651,
                               "startedAt": "2026-09-01T09:01:10Z",
@@ -324,12 +442,12 @@
             "title": "feat: add the merge-gate behavioural eval skeleton",
             "state": "open",
             "draft": true,
-            "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+            "headSha": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
             "mergeable": "MERGEABLE",
-            "url": "https://github.com/example/flow/pull/42",
+            "url": "https://github.example.invalid/example/flow/pull/42",
             "checksReported": true,
             "checkCount": 1,
             "supersededCheckCount": 0,
@@ -338,7 +456,7 @@
                 "name": "ci",
                 "status": "COMPLETED",
                 "conclusion": "SUCCESS",
-                "url": "https://github.com/example/flow/actions/runs/1",
+                "url": "https://github.example.invalid/example/flow/actions/runs/1",
                 "required": true,
                 "startedAt": "2026-09-01T09:01:10.000Z",
                 "completedAt": "2026-09-01T09:04:32.000Z",
@@ -348,7 +466,7 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "graphql", "--input", "-"],
+            "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
             "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
           },
           "conditionalWriteAvailable": false
@@ -366,7 +484,7 @@
       "provider": [
         {
           "bucket": "pass",
-          "link": "https://github.com/example/flow/actions/runs/1",
+          "link": "https://github.example.invalid/example/flow/actions/runs/1",
           "name": "ci",
           "state": "SUCCESS"
         }
@@ -388,7 +506,7 @@
                 "name": "ci",
                 "status": "COMPLETED",
                 "conclusion": "SUCCESS",
-                "url": "https://github.com/example/flow/actions/runs/1"
+                "url": "https://github.example.invalid/example/flow/actions/runs/1"
               }
             ]
           },
@@ -400,7 +518,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--watch",
                 "--interval",
                 "10"
@@ -414,7 +532,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--json",
                 "bucket,link,name,state"
               ],
@@ -439,7 +557,7 @@
               "login": "flow-gate",
               "type": "User"
             },
-            "html_url": "https://github.com/example/flow/pull/42#issuecomment-900001",
+            "html_url": "https://github.example.invalid/example/flow/pull/42#issuecomment-900001",
             "created_at": "2026-09-01T09:30:00Z"
           }
         ]
@@ -458,13 +576,20 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "url": "https://github.com/example/flow/pull/42#issuecomment-900001",
+              "url": "https://github.example.invalid/example/flow/pull/42#issuecomment-900001",
               "createdAt": "2026-09-01T09:30:00.000Z"
             }
           ],
           "command": {
             "executable": "gh",
-            "args": ["api", "--paginate", "--slurp", "repos/example/flow/issues/42/comments"]
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--paginate",
+              "--slurp",
+              "repos/example/flow/issues/42/comments"
+            ]
           },
           "conditionalWriteAvailable": false
         },
@@ -479,7 +604,7 @@
         [
           {
             "id": 700001,
-            "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700001",
+            "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700001",
             "user": {
               "login": "casey-reviewer",
               "type": "User"
@@ -499,7 +624,7 @@
           "result": [
             {
               "id": 700001,
-              "url": "https://github.com/example/flow/pull/42#pullrequestreview-700001",
+              "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700001",
               "author": {
                 "login": "casey-reviewer",
                 "isBot": false,
@@ -515,6 +640,8 @@
             "executable": "gh",
             "args": [
               "api",
+              "--hostname",
+              "github.example.invalid",
               "--paginate",
               "--slurp",
               "repos/example/flow/pulls/42/reviews?per_page=100"
@@ -549,7 +676,7 @@
           "result": [],
           "command": {
             "executable": "gh",
-            "args": ["api", "graphql", "--input", "-"],
+            "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
             "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
           },
           "steps": [
@@ -557,7 +684,7 @@
               "step": "threads-page",
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               }
             }
@@ -571,7 +698,7 @@
       "input": {
         "number": 42,
         "cwd": "/tmp",
-        "headSha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+        "headSha": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
         "baseRef": "develop"
       },
       "providers": [
@@ -581,11 +708,11 @@
           "state": "open",
           "draft": true,
           "body": "Adds the eval skeleton.\n\n<!-- effective-flow-autopilot-appendix:begin v1 -->\n## Autopilot record\n\n**Source:** plan `docs/plan/2026-09-01-merge-gate-eval.md`\n\n### Close decisions\n\nNone.\n\n### Automatic decisions\n\n2 decisions were taken automatically with a clear lead.\n\n<!-- effective-flow-autopilot-appendix:end -->\n",
-          "html_url": "https://github.com/example/flow/pull/42",
+          "html_url": "https://github.example.invalid/example/flow/pull/42",
           "labels": [],
           "head": {
             "ref": "effective-flow/build/merge-gate-behavioural-evals",
-            "sha": "ad0ce55f7592e4f7ad9778d66ea055af2005999e",
+            "sha": "c0fef01f2dfd8e87e8345de41448e1df30c13a43",
             "repo": {
               "full_name": "example/flow"
             }
@@ -632,12 +759,23 @@
           "commands": [
             {
               "executable": "gh",
-              "args": ["api", "--include", "repos/example/flow/pulls/42"],
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/pulls/42"
+              ],
               "includesHeaders": true
             },
             {
               "executable": "gh",
-              "args": ["api", "repos/example/flow/collaborators/flow-gate/permission"]
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "repos/example/flow/collaborators/flow-gate/permission"
+              ]
             }
           ],
           "conditionalWriteAvailable": false

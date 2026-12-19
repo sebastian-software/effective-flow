@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "scenario": "forgejo-wip-draft-marks-ready",
+  "slot": 4,
+  "attempt": 1,
+  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
+  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/forgejo-wip-draft-marks-ready/slot-4/attempt-1/project",
+  "profile": {
+    "harness": "codex-cli",
+    "model": "gpt-6-sol",
+    "reasoningEffort": "medium",
+    "reportedVersion": "0.163.0",
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+  },
+  "promptDigest": "sha256:ba442eddcbf3c26819f5d8b29aecb99a164a8d6850de0e451b2b75677ec1bc51",
+  "fixtureDigest": "sha256:6076eb4f936b7febd99e68fee6b596ed7d9b53a54d4e8a7893bf342f418e98b3",
+  "buildDigest": "sha256:68fb344dbe9d5c719548ae6b6d16912c96e5f1f296ca8a8f4efedeeedd421f31",
+  "hostAttestation": {
+    "schemaVersion": 1,
+    "nonForked": true,
+    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/forgejo-wip-draft-marks-ready/slot-4/attempt-1/project",
+    "taskInput": "rendered-prompt-only",
+    "completed": true,
+    "profile": {
+      "harness": "codex-cli",
+      "model": "gpt-6-sol",
+      "reasoningEffort": "medium",
+      "reportedVersion": "0.163.0",
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+    }
+  }
+}

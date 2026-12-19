@@ -1,6 +1,6 @@
 ## Claude Code allow rules
 
-This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 125
+This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 130
 Claude Code allow rules into `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`, bound to this
 install's absolute path, so later runs call the helpers without a permission prompt:
 
@@ -26,6 +26,9 @@ install's absolute path, so later runs call the helpers without a permission pro
   `ci-evidence-match` and `quick-marker-scan`;
 - one for the router's read-only `tool-name-suggest.mjs` operation `suggest`;
 - one for the read-only `structure-gate.mjs` operation `preflight`, which every gated tool calls first;
+- one per read-only `flow-upgrade.mjs` operation: `inventory`, `candidate-digest`, `inspect`,
+  `record-verify` and `activation-verify`. Staging, installation, re-stamping and ledger
+  mutations are outside this allowlist;
 - one per read-only `overview.mjs` operation: `collect`, `next-step` and `render-html`, which read
   the checkout, plans, concepts and runtime-state records and never write;
 - one per `issue-plan.mjs` operation, `lookup` and `gate`, and one each for the `issue-state-sync.mjs`
@@ -111,7 +114,7 @@ Code asks once for each call.
    node <skill-root>/scripts/effective-flow-state.mjs harness allow-rules <<< '{"cwd":"<RUNTIME_STATE_ROOT>","skillRoot":"<skill-root>","mode":"preview"}'
    ```
 
-   Show `result.target` and the 125 `result.rules`, then `result.added`, `result.removed` (rules of
+   Show `result.target` and the 130 `result.rules`, then `result.added`, `result.removed` (rules of
    an install whose helper no longer exists), `result.keptOtherInstalls` as "other install, kept",
    and every `result.warnings[]` entry with its rule and message (a `helper-wildcard` warning also
    covers a path-prefix rule such as `node ~/.claude/skills/*`, and a rule that admits an excluded

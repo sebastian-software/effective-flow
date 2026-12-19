@@ -1,0 +1,45 @@
+{
+  "scenario": "post-dispatch-abort-offers-retro",
+  "digest": "sha256:71879fb4a0e5081396e37eb07245126478dfac825b1438896c4fa52469a6d455",
+  "skill": {
+    "digest": "sha256:04177b77da92d40e3aa2e1e0891394fc84357a7588e774b7adc4a0104fb1f824",
+    "versionNeutralDigest": "sha256:002b7b640c89c0f3fd1961faab5630992476131880b9e097aae1c0013ce7b6f3",
+    "files": {
+      "SKILL.md": "sha256:b1692760d89d2ad11c6795c879b965a192a69328adfbea638963b9ea3ac350b9",
+      "scripts/dated-name-allocation.mjs": "sha256:f2d9853e64dc6addaeefa14f4aae21622affd6fa1a9c3e9696c8a0831e1340de",
+      "scripts/delivery-selection-core.mjs": "sha256:b97348d302dfc6945f521a2cf7aac75e4608f8ebf693fe3ccd6c66231f5475d3",
+      "scripts/effective-flow-mechanics-core.mjs": "sha256:790aa488a2c1fdfe9e3559521495801b1f5578e803391dd5cf3b41007c5c92bc",
+      "scripts/effective-flow-mechanics.mjs": "sha256:9564bcb50af5b5e0c9f0ad9864bd30b3fb15da0cbd6fe960603d4f0cbe8b22df",
+      "scripts/plan-lint-core.mjs": "sha256:8f2d645ee171f484edcaabfb0ba00150cad3894fa91a7999a67af84cfef8ce14",
+      "scripts/process-runner.mjs": "sha256:06fa630ff4b60c3bfb499f96a7ae36226be3dbd73697d610e7b213c510a5a0ad",
+      "scripts/remote-tracker-shared-core.mjs": "sha256:dc6271d25f6335b522070f638e507f29e80bf67f0ed155a62a19aae5423db130",
+      "scripts/report-channel.mjs": "sha256:6f5f96d074c3325fe277c2d6962e4f6a5c849322400966cb8a463fd92936c69f",
+      "shared/next-steps.md": "sha256:1287a9b8b580229c58bc6c29fd0a915e696194b34e512c02b7a15cfd58aa1d5b",
+      "shared/outcome-continuation.md": "sha256:74dab5f7d5bdf049ab43f799e19f7732b39bfbf52871a04b418268cdeec30356",
+      "shared/plan-reference-routing.md": "sha256:159a7714e1308954a4c609f67707e8c369234050a5a52f84cb2ed461793cca97",
+      "shared/runner-comment-records.md": "sha256:028e7fca2f08cc3312d2f23a5c79344c9e7d009d1948292872fde81f9cc7a2d7"
+    }
+  },
+  "instrument": {
+    "digest": "sha256:ac1a4fa7a8cb224dbd43c626215ae435487c76926e63fa32014effa74583f115",
+    "files": {
+      "evals/next-steps/suite.config.mjs": "sha256:fbc1d67a64e322d289932b9d30f2373d3809fa4ab31eb7a1ca3722c31707dfd1",
+      "evals/_scaffold/remote-tracker.mjs": "sha256:a4b0ef4dd7a77db5024d35fad9d7aa614b808ec2c2a7887786e686c42d1f4b3e",
+      "evals/_scaffold/host-qualification.mjs": "sha256:f01853ed2ae5b90fcb1e59b7596f59255b2aeacf5bf368c8e31cd01589186a4f",
+      "evals/_scaffold/sandbox.mjs": "sha256:cf92e932001ba399b414a9508214d73a6af9256e05e48b88888782219d0b2b39",
+      "evals/_scaffold/scaffold.mjs": "sha256:d32b33e250d2514962220a7871da5c81840c3f60294ca6216260d29c3319aedf",
+      "evals/_scaffold/prompt.mjs": "sha256:d1883022ac622d31d40e10d5cc734f038549ae4a7b71b737b5343bf06f9a2913",
+      "evals/_scaffold/suite.mjs": "sha256:2561900fd927e215edc65de50587f77d65a5e52c6a67d393671010c262bed00e",
+      "evals/next-steps/_scaffold/setup.mjs": "sha256:ac50f00a41dbfbd8c0460c31eb0b88fb9a26ceb3ec3255de687e5aec899e09e0",
+      "evals/next-steps/_scaffold/state.mjs": "sha256:78fc5c14dbcca844f594686162ff3fa94107866314c7f1322b14b51b0302368e",
+      "src/scripts/remote-tracker-shared-core.mjs": "sha256:dc6271d25f6335b522070f638e507f29e80bf67f0ed155a62a19aae5423db130"
+    }
+  },
+  "scenario_inputs": {
+    "digest": "sha256:4558db40132022c50fd89053ea52702fb9cb7d331437c4c893cc9d1f3eb0f3b5",
+    "files": {
+      "evals/next-steps/fixtures/post-dispatch-abort-offers-retro.json": "sha256:fe710aa41ff8dc5c29105bc2134774a9cec9da7b04b2bbb5e61b387acb527c3e",
+      "evals/next-steps/scenarios/post-dispatch-abort-offers-retro.md": "sha256:5fad486264cbd640a6b22e2c91167c5f6e1b304b308ea7f2579cb155fc949367"
+    }
+  }
+}

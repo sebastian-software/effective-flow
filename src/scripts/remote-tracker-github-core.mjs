@@ -31,6 +31,7 @@ import {
   jsonStdin,
   markBody,
   mergeMethod,
+  mergeBody,
   mergeSubject,
   mutationPlan,
   payloadInteger,
@@ -1043,6 +1044,7 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
     case 'pr-merge': {
       const method = mergeMethod(payload);
       const subject = mergeSubject(payload, method);
+      const body = mergeBody(input, payload, method);
       return mutationPlan(
         'gh',
         [
@@ -1052,10 +1054,11 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
           ...ghRepoArgs(repository),
           MERGE_METHOD_FLAGS[method],
           ...(subject === undefined ? [] : ['--subject', subject]),
+          ...(body === undefined ? [] : ['--body-file', '-']),
           '--match-head-commit',
           expectedHeadSha(payload),
         ],
-        undefined,
+        body,
         { expectsJson: false },
       );
     }

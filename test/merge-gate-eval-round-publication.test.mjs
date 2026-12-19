@@ -17,6 +17,7 @@ import { canonicalDigest, digestOf } from '../evals/_scaffold/build-identity.mjs
 import {
   createRound,
   publishRound,
+  publishRounds,
   sealAttempt,
   verifyFreshness,
 } from '../evals/_scaffold/round-core.mjs';
@@ -135,6 +136,57 @@ test(
       assert.deepEqual(treeDigests(resultsDir), canonicalBefore);
     } finally {
       if (prepared && existsSync(prepared.manifestPath)) chmodSync(prepared.manifestPath, 0o644);
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'one generation preserves the provenance of each selected source round',
+  { timeout: 120_000 },
+  () => {
+    const temporary = mkdtempSync(join(tmpdir(), 'effective-flow-multiround-'));
+    const publicationRoot = resolve(temporary, 'publication');
+    const resultsDir = resolve(publicationRoot, 'results');
+    try {
+      const rounds = ['guard-blocks-merge', 'merge-proceeds'].map((scenario) => {
+        const base = resolve(temporary, scenario);
+        const prepared = createRound(suite, { scenarios: [scenario], profile: PROFILE, base });
+        for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+          const paths = sandboxPaths(prepared.roundRoot, scenario, slot, 1);
+          writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
+          sealAttempt(suite, {
+            handle: prepared.manifestPath,
+            scenario,
+            slot,
+            hostReceipt: hostReceipt(paths.projectRoot),
+            base,
+          });
+        }
+        return { handle: prepared.manifestPath, base, scenarios: [scenario] };
+      });
+      mkdirSync(publicationRoot);
+      copyRestampedResults(resultsDir);
+      assert.throws(
+        () => publishRounds(suite, { rounds: [rounds[0], rounds[0]], publicationRoot, resultsDir }),
+        /more than once/,
+      );
+      const result = publishRounds(suite, { rounds, publicationRoot, resultsDir });
+      assert.ok(result.generation);
+      for (const round of rounds) {
+        const manifest = JSON.parse(readFileSync(round.handle, 'utf8'));
+        const [scenario] = round.scenarios;
+        const metadata = JSON.parse(
+          readFileSync(resolve(resultsDir, scenario, 'run-1.metadata.json'), 'utf8'),
+        );
+        assert.equal(metadata.roundId, manifest.roundId);
+        assert.equal(metadata.sourceRevision, manifest.sourceRevision);
+        assert.equal(
+          metadata.projectRoot,
+          resolve(manifest.slots[0].slotRoot, 'attempt-1/project'),
+        );
+      }
+    } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
   },

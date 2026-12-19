@@ -54,10 +54,12 @@ import {
   buildFindingPayload,
   buildFollowUpAdmissionReceipt,
   buildIssueLifecycleReceipt,
+  buildMigrationPrMarkerLine,
   buildReviewPayload,
   compareDecompositionContainer,
   deduplicateFindings,
   executeOperation,
+  inspectMigrationPrMarker,
   inspectPlanPrMarker,
   labelQueryVariants,
   parseIssueLifecycleReceipt,
@@ -7695,6 +7697,42 @@ test('a squash merge pins its subject so the published one cannot diverge', () =
   }
 });
 
+test('a squash pins its multiline commit body on both forges', () => {
+  const body = 'Ship the one-way upgrade.\n\nBREAKING CHANGE: Existing projects must migrate.';
+  const input = {
+    number: 12,
+    payload: { method: 'squash', subject: 'feat!: upgrade', body, expectedHeadSha: verifiedHead },
+  };
+  const github = buildCommandPlan('pr-merge', input, githubRepository);
+  assert.deepEqual(github.args.slice(-4), [
+    '--body-file',
+    '-',
+    '--match-head-commit',
+    verifiedHead,
+  ]);
+  assert.equal(github.stdin, body);
+  const forgejo = buildCommandPlan('pr-merge', input, forgejoRepository);
+  assert.equal(JSON.parse(forgejo.stdin).MergeMessageField, body);
+
+  for (const repository of [githubRepository, forgejoRepository]) {
+    for (const invalid of [
+      { method: 'merge', subject: undefined, body },
+      { body: '  ' },
+      { body: 'Co-authored-by: Agent <agent@example.invalid>' },
+    ]) {
+      assert.throws(
+        () =>
+          buildCommandPlan(
+            'pr-merge',
+            { ...input, payload: { ...input.payload, ...invalid } },
+            repository,
+          ),
+        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === 'payload.body',
+      );
+    }
+  }
+});
+
 test('pr-merge without an expected head SHA fails before anything is planned or sent', async () => {
   for (const payload of [
     { method: 'squash' },
@@ -7820,6 +7858,73 @@ test('pr-merge fails closed when the head moved and merges only the verified com
   assert.doesNotMatch(JSON.stringify(merged), /ghp_secrettoken/);
   assert.equal(mergeRunner.calls.length, 2);
   assert.deepEqual(mergeRunner.calls[1].args.slice(-2), ['--match-head-commit', verifiedHead]);
+});
+
+test('pr-merge checks the optional base SHA against a fresh forge pull-request identity', async () => {
+  const expectedBaseSha = 'c'.repeat(40);
+  const input = {
+    repository: gateRepository,
+    number: 12,
+    payload: {
+      method: 'squash',
+      expectedHeadSha: verifiedHead,
+      expectedBaseRef: 'develop',
+      expectedBaseSha,
+    },
+  };
+  const rest = (baseSha) =>
+    JSON.stringify({
+      number: 12,
+      title: 'Migration',
+      state: 'open',
+      base: { ref: 'develop', sha: baseSha, repo: { full_name: 'example/flow' } },
+      head: { ref: 'migration', sha: verifiedHead, repo: { full_name: 'example/flow' } },
+    });
+  for (const [baseSha, branchSha] of [
+    [undefined, undefined],
+    [movedHead, undefined],
+    [expectedBaseSha, movedHead],
+    [expectedBaseSha, expectedBaseSha],
+  ]) {
+    const runner = fakeRunner([
+      { status: 0, stdout: prStatusStdout(), stderr: '' },
+      { status: 0, stdout: rest(baseSha), stderr: '' },
+      ...(branchSha === undefined
+        ? []
+        : [
+            {
+              status: 0,
+              stdout: JSON.stringify({ ref: 'refs/heads/develop', object: { sha: branchSha } }),
+              stderr: '',
+            },
+          ]),
+      ...(branchSha === expectedBaseSha ? [{ status: 0, stdout: '', stderr: '' }] : []),
+    ]);
+    const result = await executeOperation('pr-merge', input, {
+      runner,
+      skipProbe: true,
+      apply: true,
+    });
+    if (branchSha === expectedBaseSha) {
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(runner.calls.length, 4);
+    } else {
+      assert.equal(result.error?.code, 'STALE_WRITE');
+      assert.equal(result.error.details.merged, false);
+      assert.equal(runner.calls.length, branchSha === undefined ? 2 : 3);
+    }
+    if (branchSha !== undefined)
+      assert.equal(runner.calls[2].args.at(-1), 'repos/example/flow/git/ref/heads/develop');
+  }
+  const read = await executeOperation(
+    'pr-read',
+    { repository: gateRepository, number: 12, deliveryIdentity: true },
+    {
+      runner: fakeRunner([{ status: 0, stdout: rest(expectedBaseSha), stderr: '' }]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(read.data?.result.deliveryIdentity.baseSha, expectedBaseSha);
 });
 
 // The superseded-run dedup of `pr-status-read` (issue #466). GitHub's `statusCheckRollup` reports
@@ -23447,9 +23552,10 @@ function aeRunner(world = {}) {
     number: 9,
     title: 't',
     body:
-      w.marker === null
+      w.body ??
+      (w.marker === null
         ? ''
-        : `<!-- effective-flow-plan-pr:v1 ${JSON.stringify({ plan: w.marker })} -->`,
+        : `<!-- effective-flow-plan-pr:v1 ${JSON.stringify({ plan: w.marker })} -->`),
     state: 'open',
     merged: false,
     user: { login: 'alice' },
@@ -23559,6 +23665,34 @@ const aeComment = (id, login, body, extra = {}) => ({
   includesCreatedEdit: false,
   author: aeUser(login),
   ...extra,
+});
+
+test('pr-approval-evidence-read carries the migration marker independently of plan evidence', async () => {
+  const marker = {
+    recordPath: 'docs/system/migration-v2.md',
+    candidateDigest: 'a'.repeat(64),
+  };
+  const line = buildMigrationPrMarkerLine(marker);
+  assert.equal(line, `<!-- effective-flow-migration-pr:v1 ${JSON.stringify(marker)} -->`);
+  assert.deepEqual(inspectMigrationPrMarker(line), { status: 'valid', ...marker });
+  assert.deepEqual(inspectMigrationPrMarker('ordinary text'), { status: 'absent' });
+  for (const body of [
+    `reference: ${line}`,
+    `${line}\n${line}`,
+    line.replace('docs/system/', '../'),
+    line.replace(marker.candidateDigest, marker.candidateDigest.toUpperCase()),
+    line.replace('}', ',"extra":true}'),
+  ]) {
+    assert.equal(inspectMigrationPrMarker(body).status, 'invalid');
+  }
+  const { envelope, result } = await aeRun({ body: `Migration summary\n\n${line}` });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual(result.pullRequest.migrationPrMarker, marker);
+  assert.equal(result.pullRequest.planPrMarker, null);
+  assert.equal(result.trusted, true);
+  const malformed = await aeRun({ body: `${line}\n${line}` });
+  assert.equal(malformed.result.pullRequest.migrationPrMarker, undefined);
+  assert.equal(malformed.result.pullRequest.migrationPrMarkerError, 'duplicate');
 });
 
 test('pr-approval-evidence-read (GitHub) returns only command comments with provider author class, edit evidence and timestamps', async () => {

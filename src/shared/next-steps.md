@@ -100,11 +100,15 @@ instead of relying on the receiving tool to notice.
 3. **Reconcile with the observed outcome, then choose.** Compare packages, dependencies, review/open
    points and approvals with verified completed work. Explicit user instructions and unfinished
    delivery/review or real post-merge reconciliation for this package lead before a later package;
-   an open PR is not bypassed. If the current package still needs delivery or review, omit execution
+   an open PR is not bypassed. Reconcile that package's plan status only after its required
+   delivery or review is verified. If the current package still needs delivery or review, omit execution
    options for packages that depend on that completion; describing an option as “after delivery”
    does not make it independently applicable now. Otherwise the next applicable unfinished package normally leads,
    mapped to an existing exposed tool with actual arguments, even without a matching table row.
-   Require established readiness and authority before suggesting execution. For ordinary next-package approval/dependency gaps,
+   Require established readiness and authority before suggesting execution. If an issue on the
+   established tracker is explicitly retained for clarification, recommend
+   `{{SKILL:plan-issue}} <exact issue reference>` to resolve the issue's own open questions before
+   planning a package. For ordinary next-package approval/dependency gaps,
    missing preparation or a recoverably stale record, recommend `{{SKILL:plan}} <known-plan-path>` or `{{SKILL:plan}} #<known-issue>`
    against the already known basis to reconcile verified completion and prepare prerequisites and the approval decision; name blockers without granting approval or execution. A verified completed package
    still marked unfinished in its associated plan record needs this reconciliation even when an

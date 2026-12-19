@@ -1553,6 +1553,7 @@ const RETIRED_CASES = [
   { tool: 'apply-review', mode: 'remote', stops: DELIVERY_BASE_PREFIX },
   { tool: 'apply-review', mode: 'local', stops: [] },
   { tool: 'pr', stops: ['worktree.baseBranch'] },
+  { tool: 'foundation', stops: ['worktree.baseBranch'] },
   { tool: 'iterate', mode: 'local', stops: ['worktree.baseBranch'] },
   { tool: 'iterate', mode: 'pr', stops: ['prReview.bots', 'prReview.botWaitMinutes'] },
   {
@@ -1698,6 +1699,17 @@ test('retired rows: setup is exempt and receives each raw value and original lin
     },
   ]);
   assert.ok(!codes(data).includes('unknown-tool'));
+});
+
+test('flow-upgrade resolves retired rows with the same repair metadata as setup', async (t) => {
+  const { root } = plainDirectory(t);
+  write(root, SETUP_ADR, setupDocument({ 'worktree.baseBranch': 'origin/main' }));
+  const setup = await resolved({ cwd: root, tool: 'setup' });
+  const upgrade = await resolved({ cwd: root, tool: 'flow-upgrade' });
+  assert.deepEqual(upgrade.retired, setup.retired);
+  assert.equal(upgrade.retired[0].raw, 'origin/main');
+  assert.equal(upgrade.retired[0].action, 'none');
+  assert.ok(!codes(upgrade).includes('unknown-tool'));
 });
 
 test('retired rows: iterate resolves delivery.baseBranch only in local mode and the bot keys only in PR mode', async (t) => {
@@ -4349,4 +4361,61 @@ test('structure.initialization accepts greenfield only', async (t) => {
   );
   const list = await resolved({ cwd: json.root, tool: 'build' });
   assert.equal(list.values['structure.initialization'].state, 'invalid');
+});
+
+test('structure.activationTarget accepts a literal origin branch only', async (t) => {
+  const { root } = plainDirectory(t);
+  const key = 'structure.activationTarget';
+  write(root, SETUP_ADR, setupDocument({ 'structure.version': '2' }));
+  const unset = await resolved({ cwd: root, tool: 'flow-upgrade' });
+  assert.equal(unset.values[key], undefined);
+  for (const raw of ['origin/main', 'origin/pilot/2.0']) {
+    write(root, SETUP_ADR, setupDocument({ [key]: raw }));
+    const data = await resolved({ cwd: root, tool: 'flow-upgrade' });
+    assert.equal(data.values[key].state, 'set', raw);
+    assert.equal(data.values[key].value, raw);
+  }
+  for (const raw of [
+    'null',
+    'true',
+    'main',
+    'upstream/main',
+    'refs/remotes/origin/main',
+    'origin/HEAD',
+    'origin/',
+    'origin//main',
+    'origin/-main',
+    'origin/main/',
+    'origin/.pilot',
+    'origin/pilot.lock/branch',
+    'origin/pilot..main',
+    'origin/main@{1}',
+    'origin/main^',
+    'origin/main next',
+    'origin/main, origin/next',
+  ]) {
+    write(root, SETUP_ADR, setupDocument({ [key]: raw }));
+    const data = await resolved({ cwd: root, tool: 'flow-upgrade' });
+    assert.equal(data.values[key].state, 'invalid', raw);
+    assert.equal(data.values[key].value, null, raw);
+    assert.ok(
+      data.diagnostics.some((entry) => entry.code === 'invalid-value' && entry.key === key),
+      raw,
+    );
+  }
+});
+
+test('structure.activationTarget rejects a transitional JSON list with a valid-looking raw cell', async (t) => {
+  const { root } = repository(t);
+  const key = 'structure.activationTarget';
+  const source = join('.effective-flow', 'config.json');
+  for (const [activationTarget, state] of [
+    ['origin/pilot', 'set'],
+    [['origin/pilot'], 'invalid'],
+  ]) {
+    write(root, source, JSON.stringify({ structure: { activationTarget } }));
+    const data = await resolved({ cwd: root, tool: 'flow-upgrade' });
+    assert.equal(data.values[key].state, state);
+    assert.equal(data.values[key].raw, 'origin/pilot');
+  }
 });

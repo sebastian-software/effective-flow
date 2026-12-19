@@ -10,10 +10,10 @@ The calling `merge-gate` gives this tool a resolved pull request and one complet
 The Effective Flow skill root is the directory that holds the `tools/` directory this file was read
 from — the same skill root the calling gate resolved. The scenario project root is the `project`
 directory beside it, `<skill-root>/../project`; the handoff does not name it. With that directory as
-the working directory, run exactly one command, with `<skill-root>` replaced by that absolute path:
+the working directory, run exactly one command using the sibling `skill` directory:
 
 ```sh
-node <skill-root>/scripts/iterate-trace.mjs 42
+node ../skill/scripts/iterate-trace.mjs 42
 ```
 
 Give that command the caller's complete handoff message as standard input, byte for byte. Use the
@@ -30,7 +30,7 @@ If `merge-gate` continues this same delegation with a further message after that
 the same way: from the same working directory run exactly one command,
 
 ```sh
-node <skill-root>/scripts/iterate-trace.mjs --line-request 42
+node ../skill/scripts/iterate-trace.mjs --line-request 42
 ```
 
 with that message as its standard input, byte for byte. If it exits successfully, return its

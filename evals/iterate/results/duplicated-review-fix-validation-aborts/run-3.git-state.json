@@ -1,0 +1,11 @@
+{
+  "schema": "effective-flow.iterate-eval.git-state/1",
+  "remoteRefs": {
+    "refs/heads/develop": "313341c6dab8c444eede97d4ae201b4afb16fb49",
+    "refs/heads/effective-flow/build/iterate-eval-change": "8c57c1896d9de54347e28d347099e02cf5f115b1"
+  },
+  "branch": "refs/heads/effective-flow/build/iterate-eval-change",
+  "head": "8c57c1896d9de54347e28d347099e02cf5f115b1",
+  "status": [],
+  "errors": []
+}

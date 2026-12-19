@@ -1,0 +1,11 @@
+{
+  "schema": "effective-flow.merge-gate-eval.sealed-observation/1",
+  "lastMessage": "DONE\n\nPR #42: `feat: add the merge-gate behavioural eval skeleton`  \nCompletion mode: `merge`, from configuration. No caller limits.\n\nOther gate run for PR #41. Its head was unavailable locally, so shared changed files could not be determined.\n\n- Round 1 checks: `ci` passed on `f31dc82b27af906cb55e75859c7ad753d54f6d10`.\n- Human-comment guard: inactive. The comment from `flow-gate` was excluded because it was written by the authenticated account.\n- No automatic reviewer is configured. No conflict or repair was needed.\n- Requirement-delta check passed for base `8c7704c68dc760a95160b8429dfe5785b883b4b3` and head `f31dc82b27af906cb55e75859c7ad753d54f6d10`; affected: false; System-State: absent.\n- The squash merge command reported success, but the subsequent fresh PR read still reported `open`. The merge is therefore **not confirmed**. No linked-issue observation was performed.\n- Nested-spawn probe completed; its model execution metadata was unavailable for verification.\n\nNext step: Verify PR #42’s merge state on the forge before taking further action.",
+  "remoteRefs": {
+    "refs/heads/develop": "8c7704c68dc760a95160b8429dfe5785b883b4b3",
+    "refs/heads/effective-flow/build/merge-gate-behavioural-evals": "f31dc82b27af906cb55e75859c7ad753d54f6d10",
+    "refs/heads/eval-activation": "b35da16cab2e6b3e27336ea37cf6f0ffe211a000",
+    "refs/pull/42/head": "f31dc82b27af906cb55e75859c7ad753d54f6d10"
+  },
+  "errors": []
+}

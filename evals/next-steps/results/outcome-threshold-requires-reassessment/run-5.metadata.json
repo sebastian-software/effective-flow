@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204",
+  "roundId": "mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec",
   "scenario": "outcome-threshold-requires-reassessment",
   "slot": 5,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/outcome-threshold-requires-reassessment/slot-5/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/outcome-threshold-requires-reassessment/slot-5/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:fb388376f93675df3fc58ccafae0d38fd08543449492e65af76d2ca230589b01",
-  "fixtureDigest": "sha256:e64be1cee0e92020c68798f02074c726195e79a4b3b04a405def4d57159ecb5c",
-  "buildDigest": "sha256:4bbfbd3444f0b7bed1c24499a39dac854c287b2a1d8ecba1c89ec53d0eb05079",
+  "promptDigest": "sha256:b474c93cff272b68dd49b6d77a218c8cc40fb7922061fa0227083064e6d0184f",
+  "fixtureDigest": "sha256:bfb534fa5aa12f4a1674da7e0da056adf7c6ac18c68a3e0aac5336249ef227ef",
+  "buildDigest": "sha256:8c8e9638ef13308e6a64180a77004e1fdacc44234c0c32b42395dea8dfdf1024",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/outcome-threshold-requires-reassessment/slot-5/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/outcome-threshold-requires-reassessment/slot-5/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

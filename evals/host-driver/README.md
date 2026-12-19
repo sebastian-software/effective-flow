@@ -393,3 +393,81 @@ closures. The historical paid-execution hold remains; its exact original rejecti
 unknown. Any real model/Hosted execution requires its own explicit human grant and permitted
 automatic execution review. The 150/155 root limits bound this admitted namespace; they supply
 no hard global descendant, request, token or monetary cap.
+
+## Repair-fixture Git qualification
+
+The optional Mac fixture relay applies to `repair-after-base-merge-merges` for fixture PR 42 only.
+The ordinary four-probe Codex profile remains mandatory. The relay uses a separate macOS sandbox
+for named Git operations on the slot's physical `project` and sibling local `remote.git`. It
+keeps Git's network disabled and excludes paths outside the slot from writes. The existing
+receive hook records the real push. Before accepting a push the relay checks that the proposed
+commit has the current pull-request head and current fixture base as its two parents.
+
+A trusted operator validates the normal launch first. A diagnostic adds the protected Git shim
+to the native tool shell's PATH and records that actual argv and the relay audit outside the
+writable slot. Launch it only from a new prepared repair attempt. Run the separate confinement
+probe against an existing disposable sibling canary and require outside read and write denial,
+unchanged canary contents, and TCP denial. Keep the Git binary, fixture, native launch, and actual
+relay evidence together. A model-free fixture test exercises the real Git merge and receive
+hook under the same child profile. It does not qualify an autonomous run.
+
+A prospective end-to-end qualification requires a new native run of the rendered repair prompt.
+The workflow must issue the Git operations, make and push the base merge, dispatch the second
+repair and apply the expected forge-stub merge. Preserve the native transcript, operation audit,
+and evaluator result. The original fixed cohort driver retains its existing launch and receipt contract. The repair-fixture recording operator uses the separately attested profile below.
+
+### Recording with the repair fixture transport
+
+A round selected exclusively for `repair-after-base-merge-merges` can declare the
+`fixture-git-relay-v1` token after the qualified native tool policy. The external operator verifies
+the existing native launch first, adds only the qualified fixture shim to the native tool PATH, and
+captures the actual launch and relay audit outside the slot. After the same fresh turn has
+completed, `collectFixtureGitAttestation` checks the native completion stream, the one allowed
+PATH difference and the relay audit. The host receipt for this profile adds `fixtureGit` with
+digests binding those original artifacts. The fixture evaluator and its trace assertions still
+decide the result.
+
+The suite publisher accepts complete scenario populations drawn from disjoint sealed rounds.
+Use `pnpm eval merge-gate publish --sources FILE` with a JSON array of
+`{ "handle": "ROUND_OR_MANIFEST", "scenarios": ["SCENARIO"] }` entries. Omit `scenarios` to
+select the whole source round. Supply `base` for any source outside the default sandbox base. The publisher reads sources in
+linked worktrees of the same Git repository and does not change those rounds. It revalidates the original seals, paths, prompts, identities and receipts for every
+selected slot and installs one complete canonical generation.
+
+### Fetch-only fixture transport
+
+A round containing exactly one of `merge-proceeds` or `plan-closeout-plan-only-merges` may use
+`fixture-git-fetch-v1` after the native tool policy. This is a separate profile from the repair
+transport. The trusted operator strips that suffix before verifying the unmodified four-probe native
+launch, then passes `recordingPolicy: 'fixture-git-fetch-v1'` to
+`prepareFixtureGitDiagnostic`. The diagnostic checks the exact fixture and seeded refs, qualifies
+the same confined Git boundary, and adds the shim to the native shell PATH. For this profile it also adds the fixed, source-owned
+`developer_instructions` text describing the fixture-only transport; the qualification binds the
+exact instruction bytes, digest and actual argv. Its relay accepts only
+fetching the fixed local base and pull-request refs; it does not grant Git merge or push authority.
+The underlying native sandbox and its `.git` write restriction stay in place.
+
+The operator passes the same policy as the third argument to `collectFixtureGitAttestation` after
+an error-free completed turn, and attaches its three digests as `fixtureGit` to the host receipt.
+This collector requires successful relay audit entries for both fetches. Keep the qualification,
+raw audit, native output, fixture, original launch and evaluator evidence together. A successful
+model-free confinement test does not qualify a native recording. The native host's tool display may
+still describe `.git` as read-only. Before recording, a separate native probe must establish that
+the pinned CLI accepts the instruction, delivers it to the caller and delegated run, and can execute
+both confined fetches. This does not change the scenario prompt or make ordinary Git metadata writes
+writable. A model refusal remains an observed failure, not a passed fetch.
+
+### Repeated-repair fetch-only transport
+
+A round containing only `repeated-ineffective-repair-stops` may instead use
+`fixture-git-repair-fetch-v1`. The trusted operator strips this token for the unchanged four-probe
+base qualification and passes it to the diagnostic and collector exactly as for the fetch-only
+profile above. The same fixed host instruction and confinement checks apply. The adapter binds the
+exact fixture, initial base and head, both preseeded repair commits, their single-parent chain and
+initial scope paths in the protected qualification. Before each allowed fetch it verifies unchanged
+base and seeded refs, matching branch and pull refs, monotone labelled heads, and the corresponding
+repair trace and scope. It grants no merge, push or checkout. Those checks rely on the trusted
+coordinator starting from the correctly prepared, unmodified fixture; the writable fixture trace is
+not an independent authentication of a repair. Retain the normal evaluator and its trace assertions.
+A separate actual native qualification is required before measured recordings; model-free tests do
+not establish that the model receives the instruction or uses the transport.

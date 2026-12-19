@@ -18,7 +18,8 @@ holds three files:
 - `architecture.md`, the architecture overview.
 
 ADRs stay at the project's declared ADR location and appear in the entry as one-line summaries.
-In hidden mode the reading layer also accepts entry links into `.effective-flow/adr/`.
+In hidden mode the reading layer also accepts entry links into `.effective-flow/adr/` and
+`../plan/` and `../concept/` links from the system directory into the canonical private directories.
 
 ### Forms
 
@@ -81,8 +82,10 @@ entry also carries its in-budget `text`), and per requested section an `excerpts
 `path`, `heading`, `lines` and `text`, or a `missingSections[]` entry. Returned paths are
 root-relative: `root: checkout` paths resolve against the checkout, `root: system` paths against the
 hidden system directory (the entry is `index.md`), and `root: adr` paths against the hidden ADR
-directory named by the envelope's `adrDir` (its absolute path in hidden mode, `null` in standard
-mode and on a call that read nothing).
+directory named by the envelope's `adrDir`. Resolve `root: plan` paths against `planDir` and
+`root: concept` paths against `conceptDir`.
+The directory fields carry absolute paths in hidden mode and `null` in standard mode or when
+layout resolution stops before finding those directories.
 
 - **Call status:** `unsafe-path` reads nothing and names its `reason`, among others:
   `invalid-row` or `invalid-value` (the row is malformed or not a non-empty string), `absolute`,
@@ -93,10 +96,10 @@ mode and on a call that read nothing).
 - **File status,** by precedence: `unsafe-path` (a layer file that is a symbolic link or not a
   regular file), `unreadable`, `absent`, `over-budget`, `ok`.
 - **Dropped links:** a URL, an absolute path, a link escaping every root or through a symbolic
-  link, a link into `.git/` or `.effective-flow/` (except the hidden system directory and the
-  hidden ADR directory `.effective-flow/adr/`, neither past a `.git` segment), a target
+  link, a link into `.git/` or a runtime directory outside the allowed hidden roots, a target
   that is neither a regular file nor a directory, or a missing target is dropped and named; it
-  never changes the file's status, and the remaining links still resolve.
+  never changes the file's status, and the remaining links still resolve. Private plan links
+  reject nested parent traversal and symlinks, including symlinks within the plan directory.
 
 **Fallback, never a stop.** Any status other than `ok`, a truncated rest, a missing section or a
 dropped link leads to targeted source discovery for exactly that gap; say so in one line, with the

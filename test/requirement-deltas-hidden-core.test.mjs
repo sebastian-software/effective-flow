@@ -321,6 +321,8 @@ async function capturedFixture(t, records) {
     assert.equal(captured.data?.status, 'captured', JSON.stringify(captured));
   }
   const check = (texts = {}, branch = delivery.branch) => {
+    // Packed refs keep distinct branch spellings exact on case-insensitive recording hosts.
+    f.git('pack-refs', '--all');
     try {
       f.git('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
     } catch {
@@ -618,6 +620,8 @@ async function write(target, text) {
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'effective-flow-hidden-replay-'));
   t.after(() => rm(root, { force: true, recursive: true }));
+  const fixtureHome = await mkdtemp(join(tmpdir(), 'effective-flow-hidden-home-'));
+  t.after(() => rm(fixtureHome, { force: true, recursive: true }));
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
   git('init', '--quiet', '--initial-branch=main');
   git(
@@ -647,8 +651,13 @@ async function fixture(t) {
   const delivery = { route: 'pr', repository: REPOSITORY, target: 'main', branch: 'feature', head };
   const stub = { state: 'open', target: 'main', errors: false, number: 7 };
   const observed = new Map();
+  const realRunner = createProcessRunner();
   const deps = {
-    runner: createProcessRunner(),
+    runner: (call) =>
+      realRunner({
+        ...call,
+        env: { ...call.env, HOME: fixtureHome, XDG_CONFIG_HOME: join(fixtureHome, '.config') },
+      }),
     observeDelivery: async ({ delivery: candidate, number }) => {
       if (stub.errors) throw new Error('offline');
       const state = observed.get(candidate.branch) ?? stub;

@@ -225,6 +225,8 @@ const RUNTIME_SCRIPT_FILES = [
   'remote-tracker-github-core.mjs',
   'remote-tracker-ledger-core.mjs',
   'repair-attempt.mjs',
+  'merge-gate-ready-snapshot.mjs',
+  'merge-gate-ready-snapshot-core.mjs',
   'repair-attempt-core.mjs',
   'pilot-measurement.mjs',
   'pilot-measurement-core.mjs',
@@ -263,6 +265,7 @@ const RUNTIME_SCRIPT_FILES = [
   'structure-gate-core.mjs',
   'system-state.mjs',
   'system-state-core.mjs',
+  'system-state-writer-core.mjs',
   'system-state-forms-core.mjs',
   'system-state-links-core.mjs',
   'capability-specs.mjs',
@@ -272,6 +275,14 @@ const RUNTIME_SCRIPT_FILES = [
   'requirement-deltas-core.mjs',
   'foundation.mjs',
   'foundation-core.mjs',
+  'flow-upgrade.mjs',
+  'flow-upgrade-core.mjs',
+  'flow-upgrade-activation-core.mjs',
+  'flow-upgrade-candidate-core.mjs',
+  'flow-upgrade-inventory-core.mjs',
+  'flow-upgrade-ledger-core.mjs',
+  'flow-upgrade-record-core.mjs',
+  'flow-upgrade-tracker-core.mjs',
   'concept-facts-core.mjs',
   'requirement-deltas-delivery-core.mjs',
   'requirement-deltas-forge-attempt-core.mjs',
@@ -455,7 +466,7 @@ const TOOL_GROUPS = [
   },
   {
     title: 'Set up & info',
-    tools: ['setup', 'cleanup', 'version'],
+    tools: ['setup', 'flow-upgrade', 'cleanup', 'version'],
   },
 ];
 
@@ -539,6 +550,7 @@ const WORKFLOW_POINTER_REFERENCES = [
   { from: 'plan', to: 'apply-plan' }, // the plan's later implementation, started by the user
   { from: 'plan-issue', to: 'apply-issues' }, // `issue-tracker` names the issue-driven flow
   { from: 'backlog-audit', to: 'apply-issues' }, // `tracker-target` names the issue-driven flow
+  { from: 'flow-upgrade', to: 'apply-issues' }, // `issue-state-sync` names the issue-driven caller
   { from: 'refactor', to: 'apply-review' }, // findings applied later by the user
   { from: 'setup', to: 'apply-review' }, // the owner of the `applyReview` config keys
   { from: 'apply-review', to: 'apply-plan' }, // shared source classification, not execution
@@ -642,6 +654,7 @@ const NEXT_STEPS_EXEMPT_TOOLS = new Set([
   'retro', // chat recommendations are the requested result; no saved executable source
   'focus',
   'overview', // its card's "Next step" block is the recommendation; a second block would compete
+  'flow-upgrade', // the migration proof and receipt determine the exact recovery or resume action
   'pr-review', // deprecated forwarder; the tool it forwards to emits
   'apply-plan', // not user-invocable (src/SKILL.md); its end states live on `apply`
   'apply-review', // not user-invocable; its end states live on `apply`

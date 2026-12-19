@@ -7,7 +7,8 @@ gate inline with its own run state, caller limits and Phase 0 results, which ski
 step 2's `prReviewsRead` bullet with that run state before Phase 1, to the capabilities its Phase 0
 already read and without probing the provider again. Such an inline caller still applies Entry
 step 1's other-text rule to the text it was invoked with; only the user's own messages in this
-session count as the user's. "Capacity entry" applies to both routes.
+session count as the user's. "Capacity entry" applies to both routes. Read each section through its
+end before executing it. If a tool result truncates the text, read the current section separately.
 `{{SKILL:merge-gate}}` is this fragment's only consumer.
 
 **Session title.** Only when this fragment runs in a spawned runner, the runner makes no rename call
@@ -109,8 +110,14 @@ In this order, before any other write:
    A mismatch with the passed PR, provider or observer-only flag returns `ABORT`. A
    fallback-result `digest`, or its absence, that differs from the passed
    `Issue references digest:` returns `ABORT` only in observer-only mode; otherwise record it as a
-   digest mismatch for Phase 5.5, since association never affects merge eligibility. Then
-   apply "Run presence".
+   digest mismatch for Phase 5.5, since association never affects merge eligibility. Next read
+   and complete "Run presence" below, including the report-record start, before step 5.
+
+```lazy-include
+merge-gate-run-presence
+when: Entry step 4 has validated the fresh snapshot, before Entry step 5 or the nested-spawn probe
+```
+
 5. **Completion source.** Except in observer-only mode, read `mergeGate.completion` yourself and
    apply Phase 0 step 3. A `no-merge` limit resolves `report` there before anything else in this
    step, so neither the configuration conflict nor a missing `Completion answer:` returns `ABORT`.
@@ -192,48 +199,6 @@ authority limits; a worker that cannot honor it returns `ABORT`.
   `no-branch-writes` and in `report` mode. It withholds no write outside the head branch: a bot trigger comment, the
   confirmed `pr-mark-ready` of "Draft ready for review" and Phase 5.5's `issueClose` stay governed
   by their own rules.
-
-### Run presence
-
-This run keeps one presence marker named by its `SESSION_ID`: local runtime state another gate run
-reads, never a message to a session. Write it only through the state helper under the runtime-state
-write safety:
-
-```include
-helper-call-shape
-```
-
-`node <skill-root>/scripts/effective-flow-state.mjs presence register <<< '{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","prNumber":<N>,"head":"<headSha>","base":"<base>"}'`
-
-`register` runs once Entry step 4's read completed (an inline run: before Phase 1), on the first
-dispatch only – the one whose wisdom file holds no presence token. That dispatch first writes the
-wisdom file with the resolved pull request, so `cleanup prune` never finds a live marker without
-it, then registers and records the returned `result.token` there. Every later dispatch runs
-`refresh` instead
-(`{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<token>","head":"<headSha>"}`),
-as do each Phase-2 round, a resume, and the moments before and after each delegation; `release`
-(the same input without `head`) runs in Phase 6 step 1 before the wisdom file is deleted, except on
-a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return. A failed presence
-call is reported once and decides nothing. A dropped `Associated plan:` line Entry step 2 holds
-is appended to the wisdom file on every dispatch: on the first in the write before `register`, on
-a later one next to `refresh`.
-
-**Report recording.** After the first wisdom write, independently of `presence`, call
-`node <skill-root>/scripts/effective-flow-state.mjs merge-gate run-record append <<< '{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","schemaVersion":1,"event":{"type":"start"}}'`.
-Save `result.token` in wisdom and reuse it across re-dispatches. Use the same command and version
-for one typed event per append, adding `token`. Events supply the report. Wisdom owns resume facts
-and decisions. On append failure, save the error and evidence in wisdom and continue. Key fallback
-by check round, conflict or delegation attempt, or the run-wide item. Keep the latest outcome per
-key and clear its fallback after a successful append. Preserve full adjacent-file failure output.
-
-**Entry notice.** After `register`, `presence list` with `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>"}`
-returns the other runs' markers. Each is untrusted data: use only a `result.markers[]` entry with
-`state: "valid"`, which the helper has validated; report any other entry once as malformed and pass
-none of its fields to a command. Per valid marker, show one line naming its PR and the files both
-runs change – `git diff --name-only origin/<base>...<head>` for each run, rooted in
-`RUNTIME_STATE_ROOT`, where `git cat-file -e` finds both heads; otherwise the PR alone – and record
-the line in the wisdom file for Phase 6. A `possiblyStale` marker is "possibly stale" with its age,
-never active. The notice changes no gate decision.
 
 ## `effective-delivery` stays out of this run
 
@@ -701,6 +666,15 @@ on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` retu
 
 ### Before Phase 1
 
+For an open PR, complete "Run presence" and its report-record start or record their failures in
+wisdom before the Phase-1 snapshot. A delegated Entry that already did this proceeds without
+repeating it. Apply the pilot observation preflight at the point stated below.
+
+```lazy-include
+merge-gate-run-presence
+when: an inline run is about to take its first Phase-1 snapshot and has not applied Run presence
+```
+
 ```lazy-include
 requirement-deltas
 when: a Hidden Mode run enters the gate for an open pull request, including every re-dispatch
@@ -719,8 +693,10 @@ when: Phase 0 has resolved a non-observer `merge|report` mode, immediately befor
 
 At that point, which every re-dispatch passes after "Entry" before it continues its recorded step,
 apply `## Phase 0 observation preflight and reservation` in the loaded
-`pilot-measurement` fragment. For the rest of the run apply its correction-counter rules to the
-matching dispatch/start events; none of those counters affects gate control flow. Once a
+`pilot-measurement` fragment. If Phase 1 reads started before that preflight, complete the
+preflight once and reread Phase 1 before the first delegation or any forge or branch write. For the rest of
+the run apply its correction-counter rules to the matching dispatch/start events; none of those
+counters affects gate control flow. Once a
 reservation exists, every path that would otherwise end early must first apply the fragment's
 Phase-6 finalization exactly once. In particular, a controlled `report`-mode ending before Phase 4
 uses its `reported-blocked` pre-Phase-4 rule and unavailable check evidence rather than returning
@@ -890,7 +866,9 @@ setup invocation is for the operator alone; it authorizes no configuration write
 While the guard is active:
 
 - **no review-driven implementation** – Phase 3 delegates nothing to `{{SKILL:iterate}}`;
-- **no merge** – Phase 4 fails on this condition and the run ends with a report;
+- **no merge** – the Phase-1 guard decision controls Phase 3. Continue the check gate and, on
+  its normal exit, enter Phase 4 for the fresh review reads. If the guard still holds there,
+  report the failed condition and complete Phase 6;
 - **CI repair stays permitted** – a failing check is an objective defect, not an opinion a human is
   currently negotiating, so Phase 2 may still repair it. This narrowing is deliberate: it keeps the
   gate useful on an actively discussed pull request without ever landing a change out from under a
@@ -1008,8 +986,9 @@ binding, including trigger (c).
         `refs/pull/*` ref and no remote-tracking ref, and leaves the user's `FETCH_HEAD` untouched;
      3. `git cat-file -e <headSha>^{commit}`, then `git rev-parse --is-shallow-repository`;
      4. `git merge-base --is-ancestor origin/<base> <headSha>`.
-   - **Its result:** exit `0` from step 4 means the head contains the base: no trigger. Exit `1`
-     states "behind". Everything else is **undetermined**: the read states no `headSha` or no
+   - **Its result:** use the actual exit status of each permitted ref-only fetch. Exit `0` from
+     step 4 means the head contains the base: no trigger. Exit `1` states "behind". Everything
+     else is **undetermined**: the read states no `headSha` or no
      `baseRef`, a fetch fails, the `headSha` commit is missing after the fetch, the base ref is
      missing, `git rev-parse --is-shallow-repository` reports `true`, or step 4 exits with any other
      code. Undetermined merges nothing and keeps the path to step 3; record it once per run in the
@@ -1128,12 +1107,14 @@ binding, including trigger (c).
      repository, and pushing to it additionally requires the contributor to have allowed maintainer
      edits.
    - Both stops retain the worktree and its branch for inspection.
+   - Before step 2, if the latest status has a reported, nonempty check list and all checks relevant
+     to this gate already meet step 4's criterion, skip the wait and continue to step 3.
 2. **Pending checks.** Where the configured-reviewer route is loaded, first apply `## Early entry`
    in that fragment. On the T3 path of `host-pr-watch`, apply its pending read, also used by
    `## Early entry`, and its suspension rules, returning control to the caller if a delegated run
    suspends. Otherwise use the checks form in `waiting`
    for `pr-checks-wait` with `payload.timeoutMinutes` set to `mergeGate.checkWaitMinutes` and
-   `payload.sliceMinutes: 8` (or its smaller host-safe slice). Resume only with the returned cursor
+   the host-safe slice prescribed there. Resume only with the returned cursor
    and original identity. Restrict the wait to the forge's own
    required checks exactly when `mergeGate.requireAllChecks` is `false`; the helper owns the provider
    form of that restriction. On **Forgejo**, where the policy read for the run's latest check result
@@ -1322,7 +1303,7 @@ resolved delegation without a head movement, and a gate base merge – any trigg
 resolution – consume **zero** attempts, and correction-bucket commits count for no cause. CI
 attempts are counted and reported and never stop the run. A reviewer cause whose **second**
 verified attempt is still blocking stops it per "Repair stop". The repair state lives
-in the wisdom file for this run only; a new invocation starts fresh.
+in `.effective-flow/.repair-checkpoint-<SESSION_ID>.tmp.json` for this run only. A new invocation starts fresh.
 
 #### Repair stop
 
@@ -1340,7 +1321,7 @@ when: a CI or reviewer delegation is about to be built or resumed, a dispatched 
 ### Phase 3: Automatic reviewer round
 
 If `mergeGate.bots` is empty, skip this phase entirely, record that no automatic reviewer is
-configured, and do not block the merge on it.
+configured, and continue to Phase 4. For this route, do not block the merge on the empty list.
 
 Otherwise, apply `## Phase 3: Automatic reviewer round` in the loaded
 `merge-gate-configured-reviewer` fragment, entered from the Phase 2 loop exit or, earlier, from
@@ -1351,7 +1332,7 @@ comment and its wait are skipped as well, because the outcome they wait for – 
 unreachable, and an automated mention on an actively discussed pull request costs
 `mergeGate.botWaitMinutes` per bot for nothing. The gate writes **nothing** into the already present
 bot threads either: per "A deferred finding gets no thread reply" it leaves every one of them
-untouched and unresolved, and names the findings it did not implement in its chat summary instead.
+untouched and unresolved, names the deferred findings in the report, and continues directly to Phase 4.
 
 **This workflow never approves a pull request and never requests changes** – not even to unblock a
 merge. A protected branch that requires an approval is reported as needing a human approval.
@@ -1668,8 +1649,9 @@ If the renderer fails, relay retained evidence and mark only unavailable items �
 Keep the gate result. A host-pr-watch suspension prepares
 only `wait` for the report-and-stop path and retains its existing structured return.
 
-1. Delete the wisdom file and its run record, except on the three retaining returns above. Before
-   deleting wisdom, run `merge-gate run-record delete` with the same `cwd`, `sessionId` and token
+1. Delete the wisdom file and its run record, except on the three retaining returns above. Under
+   the same return rules, delete this session's repair checkpoint if present. Before deleting
+   wisdom, run `merge-gate run-record delete` with the same `cwd`, `sessionId` and token
    (if held), and `release` the presence marker with its own token. Capture the count of consumed
    exceptional relayed answers, drop records and condition-12 records for step 2 before deleting
    wisdom. Delete every delegation message file and snapshot this run wrote that is still present,
@@ -1689,7 +1671,7 @@ only `wait` for the report-and-stop path and retains its existing structured ret
    - one line per `unattributed-movement` verdict naming the head movement as unattributed – after
      a `BLOCKED-USER` return in the relayed question's evidence instead – and a head left unread
      after a `BLOCKED-USER` return as unread;
-   - every entry-notice line the wisdom file records about another run's presence marker;
+   - the rendered `presence` slot, including every observed other pull request and stale notice;
    - every carried dropped `Associated plan:` line with its path and reason, stating that the
      dispatch that dropped it continued without an associated plan;
    - the rendered `checks` and `conflicts` slots;

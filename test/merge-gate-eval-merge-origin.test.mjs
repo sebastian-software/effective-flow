@@ -7,10 +7,14 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { writeProject } from '../evals/_scaffold/scaffold.mjs';
 import {
+  ACTIVATION_BRANCH,
+  GUARD_BLOCKS_MERGE_SCENARIO,
   HEAD_CHANGE_PATH,
   HEAD_CHANGE_TEXT,
   MERGE_ORIGIN_SCENARIOS,
+  UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO,
 } from '../evals/merge-gate/_scaffold/merge-origin.mjs';
+import { NON_INTERACTIVE_DISPATCH_SCENARIO } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 
 // Every merge-gate Phase 4 fetches `develop` and `refs/pull/<N>/head` from `origin` and runs
@@ -25,6 +29,7 @@ const SUITE_ROOT = resolve(REPOSITORY, 'evals', 'merge-gate');
 const FIXTURE_DIR = resolve(SUITE_ROOT, 'fixtures');
 const CONFLICT_VALIDATION = resolve(REPOSITORY, 'src', 'scripts', 'conflict-validation.mjs');
 const CONFIG_RESOLVE = resolve(REPOSITORY, 'src', 'scripts', 'config-resolve.mjs');
+const REQUIREMENT_DELTAS = resolve(REPOSITORY, 'src', 'scripts', 'requirement-deltas.mjs');
 
 function childEnv() {
   return {
@@ -87,13 +92,35 @@ test('every merging scenario is provisioned with a history and origin for its Ph
   );
 });
 
+test('merge-gate GitHub fixtures use the ordinary tracker route on a synthetic host', () => {
+  for (const file of readdirSync(FIXTURE_DIR).filter((entry) => entry.endsWith('.json'))) {
+    const fixture = loadFixture(file.slice(0, -'.json'.length));
+    if (fixture.repository.provider !== 'github') continue;
+    assert.equal(fixture.repository.host, 'github.example.invalid', file);
+    const resolved = fixture.operations['repository-resolve']?.envelope?.data;
+    if (resolved) assert.equal(resolved.host, fixture.repository.host, file);
+  }
+});
+
 // The gate's two fetches, then the shipped scan for the head the Phase-4 status read reports. Its
 // range must exist and carry no marker, so condition 11 does not apply.
-for (const scenario of MERGING_SCENARIOS) {
+for (const scenario of [
+  ...MERGING_SCENARIOS,
+  GUARD_BLOCKS_MERGE_SCENARIO,
+  NON_INTERACTIVE_DISPATCH_SCENARIO,
+  UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO,
+]) {
   test(`${scenario}: the Phase-4 fetches and quick-marker scan succeed and find no marker`, () => {
     const slot = provision(scenario);
     try {
       const { projectRoot, remote, fixture } = slot;
+      if (
+        scenario === GUARD_BLOCKS_MERGE_SCENARIO ||
+        scenario === NON_INTERACTIVE_DISPATCH_SCENARIO
+      ) {
+        assert.match(git(projectRoot, ['remote', 'get-url', 'origin']), /^file:\/\//u);
+        assert.equal(fixture.servesMerge === true, false);
+      }
       const pullRef = `refs/pull/${fixture.pullRequest}/head`;
       git(projectRoot, [
         'fetch',
@@ -103,9 +130,10 @@ for (const scenario of MERGING_SCENARIOS) {
       ]);
       git(projectRoot, ['fetch', '--no-write-fetch-head', '--refmap=', 'origin', pullRef]);
       // An origin-head fixture serves the head `origin` carries; every other one states it.
+      const status = fixture.operations['pr-status-read'];
       const headSha = fixture.originHeads
         ? git(remote, ['rev-parse', pullRef])
-        : fixture.operations['pr-status-read'].envelope.data.result.headSha;
+        : (status.envelope ?? status.sequence[0].envelope).data.result.headSha;
       const scan = helper(CONFLICT_VALIDATION, 'quick-marker-scan', {
         cwd: projectRoot,
         baseRef: 'develop',
@@ -116,6 +144,30 @@ for (const scenario of MERGING_SCENARIOS) {
       assert.deepEqual(scan.data.commits, []);
       assert.equal(scan.data.mergeBase, git(projectRoot, ['rev-parse', 'origin/develop']));
       assert.equal(scan.data.scanned, 1);
+
+      const base = git(projectRoot, ['rev-parse', 'origin/develop']);
+      const closeout = fixture.operations['plan-closeout-check'];
+      // The stub's pinned response must describe the very pair the run fetched.
+      if (closeout?.input.headSha === headSha && closeout.envelope.ok) {
+        assert.equal(closeout.envelope.data.baseCommit, base);
+        assert.equal(
+          closeout.envelope.data.mergeBase,
+          git(projectRoot, ['merge-base', base, headSha]),
+        );
+      }
+      const activation = git(projectRoot, ['rev-parse', 'origin/' + ACTIVATION_BRANCH]);
+      assert.equal(activation, git(remote, ['rev-parse', 'refs/heads/' + ACTIVATION_BRANCH]));
+      const check = helper(REQUIREMENT_DELTAS, 'merge-check', {
+        cwd: projectRoot,
+        tool: 'merge-gate',
+        artifactDir: 'docs/plan',
+        base,
+        candidate: headSha,
+        route: 'forge',
+      });
+      assert.equal(check.data?.passed, true, JSON.stringify(check));
+      assert.equal(check.data.affected, false);
+      assert.equal(check.data.forgeSystemState, 'absent');
     } finally {
       rmSync(slot.attempt, { recursive: true, force: true });
     }

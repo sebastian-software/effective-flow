@@ -1,6 +1,6 @@
 {
   "schema": "effective-flow.build-context/1",
-  "baselineSource": "de23f9b2ab7a93b747aa22a4d985824899d2c916",
+  "baselineSource": "e93feb4ef799cf2748bcdf3e156d2058d2b788df",
   "profiles": {
     "codex-cli": {
       "reportedVersion": "0.163.0",
@@ -14,9 +14,11 @@
       "standardEffort": "medium",
       "fastModel": "gpt-6.1-terra",
       "fastEffort": "medium",
-      "baselineDeepModel": "gpt-6.1-sol",
+      "baselineDeepModel": "gpt-6.2-sol",
       "baselineDeepEffort": "high",
-      "baselineStandardModel": "gpt-5.6-luna",
+      "baselineDeepFastModel": "gpt-6.2-sol",
+      "baselineDeepFastEffort": "medium",
+      "baselineStandardModel": "gpt-6.1-terra",
       "baselineStandardEffort": "medium"
     },
     "claude-code": {
@@ -33,6 +35,8 @@
       "fastEffort": "medium",
       "baselineDeepModel": "opus",
       "baselineDeepEffort": "high",
+      "baselineDeepFastModel": "opus",
+      "baselineDeepFastEffort": "medium",
       "baselineStandardModel": "sonnet",
       "baselineStandardEffort": "medium"
     }

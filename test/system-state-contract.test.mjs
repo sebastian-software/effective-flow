@@ -145,10 +145,7 @@ test('the hidden ADR link root is read through adrDir, passed inline and cited w
     prose,
     /`root: adr` paths against the hidden ADR directory named by the envelope's `adrDir`/,
   );
-  assert.match(
-    prose,
-    /except the hidden system directory and the hidden ADR directory `\.effective-flow\/adr\/`/,
-  );
+  assert.match(prose, /the reading layer also accepts entry links into `\.effective-flow\/adr\/`/);
   assert.match(
     prose,
     /For a returned `root: adr` file path \(never the directory link `\.`\), read `<adrDir>\/<path>` with your own file read/,

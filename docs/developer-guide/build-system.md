@@ -2946,3 +2946,24 @@ model-selection site inventory. Global source marker/row reconciliation still ch
 Native projections retain their original site order, helper set, manifest and bytes; the flat owner,
 its helpers and its site rows never ship there. Portable native delegation keeps the existing nested
 plan-run path; only the already-fixed `t3-delegate` route selects the flat entry.
+
+## Structure 2 migration integration
+
+`src/tools/flow-upgrade.md` owns the migration orchestration; its lazy delivery and tracker
+fragments reuse the existing approval, merge and tracker contracts. The runtime helper modules
+under `src/scripts/flow-upgrade*` own inventory, candidate and record checks, activation, ledger
+and reconciliation mechanics. Register each shipped runtime file in `RUNTIME_SCRIPT_FILES`; edit
+source rather than generated `dist/`. The [user guide](../user-guide/flow-upgrade.md) describes
+the operator path.
+
+The gate's activation-record provider reads the target through read-only Git plumbing without
+lazy fetch. It verifies the recorded blobs and candidate digest at the target or at the first-parent
+commit introducing the record. A missing ref or shallow history can make evidence unavailable.
+The visible write prechecks all prior digests; hidden writes use a lock and journal, with the
+completion record written last. Migration approval binds the final candidate and individual
+decisions; pre-merge freshness verifies the prospective tree. The record is cooperative evidence,
+not a security boundary. See the source contracts for limits and failure handling.
+
+Package 11 acceptance, pilots and release are separate from implementation: do not infer their
+completion from the presence of these files. The planned gate switch is the final implementation
+change; the release sequence is in [release and installation](release-and-installation.md#structure-2-release-sequence).

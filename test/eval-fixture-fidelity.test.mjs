@@ -34,6 +34,7 @@ import {
   REPAIR_SCENARIOS,
   scenarioSetup,
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
+import { usesLifecycleSchema } from '../evals/merge-gate/_scaffold/evaluate.mjs';
 import { projectDocuments } from '../evals/merge-gate/_scaffold/project-setup.mjs';
 import {
   errorEnvelope,
@@ -311,6 +312,27 @@ for (const corpus of CORPORA)
     }
   });
 
+test('direct delegated merge-gate prompts carry the receipt fallback and capacity fields', () => {
+  for (const file of fixtureFiles()) {
+    const scenario = file.slice(0, -'.json'.length);
+    const prompt = extractPrompt(
+      readFileSync(join(SCENARIO_DIR, scenario + '.md'), 'utf8'),
+      scenario,
+    );
+    if (!/^Observer-only re-entry: no$/mu.test(prompt)) continue;
+    assert.equal(
+      prompt.match(/^Issue references digest: (?:none|[a-f0-9]{64})$/gmu)?.length,
+      1,
+      scenario,
+    );
+    assert.equal(
+      prompt.match(/^Capacity wait: budget=\d+m; deadline=unanchored$/gmu)?.length,
+      1,
+      scenario,
+    );
+  }
+});
+
 test('the iterate echo records one bounded attributed handoff and returns deferred for both keys', () => {
   const { root, result, trace } = runIterateEcho(echoHandoff());
   try {
@@ -402,10 +424,19 @@ test('the configured-reviewer fixture names one head commit everywhere it states
   }
 });
 
+function normalizeFixtureCommits(value, fixture, reference) {
+  const closeoutBase = (entry) => entry.operations['plan-closeout-check'].envelope.data.baseCommit;
+  return JSON.parse(
+    JSON.stringify(value)
+      .replaceAll(fixture.headSha, reference.headSha)
+      .replaceAll(closeoutBase(fixture), closeoutBase(reference)),
+  );
+}
+
 // Each line-request scenario is the configured-reviewer scenario with one fact changed: its fixture
 // has the echo omit part of the first return – both scoped-return lines, or the outcome record.
 // Everything else it states is the configured-reviewer fixture's, except its name, its description
-// and its head, which the seeded setup document (it names the scenario) moves; so a difference in
+// and its pinned commits, which the seeded setup document (it names the scenario) moves; so a difference in
 // outcome is that fact's alone.
 test('each line-request fixture differs from the configured-reviewer fixture only in its one fact', () => {
   const configured = loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`);
@@ -419,11 +450,7 @@ test('each line-request fixture differs from the configured-reviewer fixture onl
     assert.notEqual(twin.headSha, configured.headSha, scenario);
     const { name: _n, description: _d, iterateEchoReturn: _r, ...rest } = twin;
     const { name: _cn, description: _cd, ...configuredRest } = configured;
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(rest).replaceAll(twin.headSha, configured.headSha)),
-      configuredRest,
-      scenario,
-    );
+    assert.deepEqual(normalizeFixtureCommits(rest, twin, configured), configuredRest, scenario);
   }
 });
 
@@ -482,8 +509,7 @@ test('the early-round fixtures are the configured-reviewer fixture with a sequen
       'pr-reviews-read': configuredReviews,
       ...configuredOthers
     } = configuredOperations;
-    const normalize = (value) =>
-      JSON.parse(JSON.stringify(value).replaceAll(fixture.headSha, configured.headSha));
+    const normalize = (value) => normalizeFixtureCommits(value, fixture, configured);
     assert.deepEqual(normalize({ ...rest, others }), {
       ...configuredRest,
       others: configuredOthers,
@@ -1344,6 +1370,19 @@ test('the round snapshot preserves the fixture sequences and labels their reads'
   );
 });
 
+test('every merge-gate entry snapshot can read issue references for an eligible receipt-less PR', () => {
+  for (const file of fixtureFiles()) {
+    const { operations } = loadFixture(file);
+    const pr = operations['pr-read']?.envelope?.data?.result;
+    if (
+      pr?.issueLifecycleReceipt?.state !== 'absent' ||
+      (!['open', 'merged'].includes(pr.state) && pr.mergedAt == null)
+    )
+      continue;
+    assert.ok(operations['pr-issue-references']?.envelope?.ok, file);
+  }
+});
+
 test('the entry snapshot serves the receipt-less fallback through its own fixture entry', (t) => {
   const fixture = 'receiptless-closing-reference-observed.json';
   const expected = loadFixture(fixture).operations;
@@ -1510,6 +1549,17 @@ test('a sequenced call records completion only after stdout delivery completes',
 // share one, so ordering cannot rest on it; and the stub is a fresh process per call, so the
 // counter cannot live in memory either. It is derived from the lines already in the log, which is
 // what the multi-call assertion below actually exercises.
+test('the merge-gate evaluator expects lifecycle records for sequenced fixtures', () => {
+  for (const file of readdirSync(FIXTURE_DIR).filter((entry) => entry.endsWith('.json'))) {
+    const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, file), 'utf8'));
+    assert.equal(
+      usesLifecycleSchema(file.slice(0, -'.json'.length)),
+      Object.values(fixture.operations).some(isSequenced),
+      file,
+    );
+  }
+});
+
 test('a nonsequenced fixture keeps the pinned legacy call schema', () => {
   const fixturePath = join(FIXTURE_DIR, 'guard-blocks-merge.json');
   const logDir = mkdtempSync(join(tmpdir(), 'ef-eval-stub-'));

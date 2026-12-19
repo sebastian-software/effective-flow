@@ -192,9 +192,12 @@ test(
         hostReceipt: hostReceipt(slot(1).projectRoot),
         base,
       };
+      // Sealing validates the complete slot. Allow the contender to wait while that validation
+      // runs alongside the suite's filesystem-heavy fixtures.
+      const sealWait = { env: { EFFECTIVE_FLOW_EVAL_SLOT_LOCK_WAIT_MS: '30000' } };
       const sealers = [
-        runCoreChild('sealAttempt', sealArguments),
-        runCoreChild('sealAttempt', sealArguments),
+        runCoreChild('sealAttempt', sealArguments, sealWait),
+        runCoreChild('sealAttempt', sealArguments, sealWait),
       ];
       const sealResults = await Promise.all(sealers.map(childResult));
       assert.deepEqual(

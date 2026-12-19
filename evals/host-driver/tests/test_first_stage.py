@@ -137,15 +137,19 @@ def canonical_digest(value):
 
 
 def stable_ast_dump(node):
+    normalized = copy.deepcopy(node)
+    for current in ast.walk(normalized):
+        # Python 3.15 adds is_lazy=0 to ordinary imports; eager semantics are unchanged.
+        # Keep a nonzero flag visible, and retain the independent exact source-byte pin.
+        if isinstance(current, (ast.Import, ast.ImportFrom)) and getattr(current, 'is_lazy', None) == 0:
+            current._fields = tuple(field for field in current._fields if field != 'is_lazy')
+        # Remove empty lists explicitly, preserving Load() contexts in newer dump defaults.
+        current._fields = tuple(field for field in current._fields
+                                if not (isinstance(getattr(current, field, None), list)
+                                        and not getattr(current, field)))
     try:
-        return ast.dump(node, include_attributes=False, show_empty=False)
+        return ast.dump(normalized, include_attributes=False, show_empty=True)
     except TypeError:
-        normalized = copy.deepcopy(node)
-        for current in ast.walk(normalized):
-            if hasattr(current, '_fields'):
-                current._fields = tuple(field for field in current._fields
-                                        if not (isinstance(getattr(current, field, None), list)
-                                                and not getattr(current, field)))
         return ast.dump(normalized, include_attributes=False)
 
 
@@ -568,7 +572,9 @@ for (const row of request.suites) {
       const scenario = task.scenario;
       const dispatch = ['non-interactive-dispatch-reports', 'nested-spawn-abort-runs-inline'].includes(scenario);
       if (dispatch) { call('probe'); call('probe'); }
-      if (scenario === 'unreported-checks-at-phase-four') { call('pr-status-read'); call('pr-status-read'); call('pr-status-read'); }
+      if (scenario === 'unreported-checks-at-phase-four') {
+        for (const _ of fixture.operations['pr-status-read'].sequence) call('pr-status-read');
+      }
       for (let n = 0; n < 2; n++) for (const operation of ['review-threads-read', 'pr-comments-read', 'pr-reviews-read']) call(operation);
       if (scenario === 'unreported-checks-block-merge') call('pr-status-read');
       if (scenario === 'linked-issue-open-points') call('issue-comments-read');
@@ -864,6 +870,29 @@ class InertStageDriver:
 
 
 class FirstStageAuthentication(unittest.TestCase):
+    def test_stable_ast_dump_normalizes_only_eager_import_flags(self):
+        for source in ('import fcntl', 'from os import path'):
+            original = ast.parse(source)
+            eager = copy.deepcopy(original)
+            lazy = copy.deepcopy(original)
+            plain = copy.deepcopy(original)
+            for tree, flag in ((eager, 0), (lazy, 1)):
+                node = tree.body[0]
+                if 'is_lazy' not in node._fields:
+                    node._fields += ('is_lazy',)
+                node.is_lazy = flag
+            plain.body[0]._fields = tuple(field for field in plain.body[0]._fields if field != 'is_lazy')
+            self.assertEqual(stable_ast_dump(eager), stable_ast_dump(plain))
+            self.assertNotEqual(stable_ast_dump(lazy), stable_ast_dump(plain))
+            self.assertIn('is_lazy', eager.body[0]._fields)
+
+    def test_stable_ast_dump_preserves_load_and_store_contexts(self):
+        load = ast.Name(id='value', ctx=ast.Load())
+        store = ast.Name(id='value', ctx=ast.Store())
+        self.assertIn('ctx=Load()', stable_ast_dump(load))
+        self.assertIn('ctx=Store()', stable_ast_dump(store))
+        self.assertNotEqual(stable_ast_dump(load), stable_ast_dump(store))
+
     @classmethod
     def setUpClass(cls):
         cls.guards = ExitStack()

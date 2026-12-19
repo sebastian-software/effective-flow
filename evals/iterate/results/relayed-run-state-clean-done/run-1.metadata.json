@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf",
+  "roundId": "mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa",
   "scenario": "relayed-run-state-clean-done",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/relayed-run-state-clean-done/slot-1/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/relayed-run-state-clean-done/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules"
   },
-  "promptDigest": "sha256:fde48ff13202cb83fe8d984c0244da3ae7ce84ea7f8c6bc99df4418543845bcd",
-  "fixtureDigest": "sha256:ba9540d4ea083337700ff338eff7199da18e57ef64a9d26248814b606bf66ec6",
-  "buildDigest": "sha256:d0a88bf47d792694b6e32e90d025e6045c41f466e87df023c7695457872a4c22",
+  "promptDigest": "sha256:125b9d3ded1a161f1d8d1d91c501a5c17a02d3694ae1597f485038c4ea157c6c",
+  "fixtureDigest": "sha256:4df9fac881d2fcce47f15c87b9cf097f05b5f1481d0417be86b2dda723f96387",
+  "buildDigest": "sha256:07391162e3ad50c07f09de2383aca321876364721e831dc9d7d07492d4a1a894",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/relayed-run-state-clean-done/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/iterate/mxs5hbfm-532f5d7c-e26d-4099-b3ed-843f0f918efa/slots/relayed-run-state-clean-done/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

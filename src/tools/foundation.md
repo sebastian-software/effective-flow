@@ -93,8 +93,8 @@ minimal ADR structure of `adr-convention`.
 Call `inspect` with `{cwd, concept}`. Unless `data.admission.admitted`, stop with
 `data.admission.reason` and its repair:
 
-- `not-a-new-project`: `{{SKILL:setup}}` for a new project, or `flow-upgrade` for an existing
-  product (not yet available).
+- `not-a-new-project`: `{{SKILL:setup}}` for a new project, or `{{SKILL:flow-upgrade}}` for an
+  existing product.
 - `concept-not-found`: `{{SKILL:concept}}`.
 - `status-draft` or another non-elaborated status: elaborate it through `{{SKILL:review}} <concept>`.
 - `approval-stale` or `approval-absent`: approve the current view through

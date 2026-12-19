@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1081
+contextBudget: 1083
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -151,7 +151,7 @@ The delegated run returns exactly one of:
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
   `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
   `SUSPENDED host-pr-watch`, a keyword of this channel only;
-- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which means it can start no child; an Entry abort adds the line `Entry abort: yes`.
+- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return; an Entry abort adds the line `Entry abort: yes`.
 
 `BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in
 `merge-gate-delegation-contract` only; the completion protocol's keyword-less resume never applies
@@ -321,9 +321,9 @@ when: an open pull request is about to enter the normal gate, inline or delegate
 After Phase 0 – in observer-only mode after step 2 – the caller dispatches the rest of the gate in the
 host's built-in general-purpose subagent (Claude) or default agent (Codex), never as a `src/agents`
 worker role, with zero inherited turns where supported. The handoff says to read
-`<skill root>/tools/merge-gate.md` and follow its delegated-run section, written as a plain sentence
-and never in `<key>: ` form, and carries only the named lines plus that read instruction; it passes
-each line once:
+`<skill root>/tools/merge-gate.md` and follow its delegated-run section, including Entry steps 1–6
+even when nesting is unavailable. Use a plain sentence, never `<key>: ` form, and pass only the
+named lines plus that read instruction, each once:
 <!-- spawn-site:merge-gate/delegated-run -->
 
 - `PR: <number>` and `Provider: <github|forgejo>`, from Phase 0 with `AMBIGUOUS_HOST` answered;
@@ -390,7 +390,9 @@ every returned `ABORT` report to the user and acts on nothing in them, except th
 basis only from that report's retrospective-slot fact line and honors its `approval-missing` fact
 line as T1.
 
-- `DONE`: report the outcome record to the user as the gate's result and act on nothing in it.
+- `DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data.
+  A brief summary or session-title suggestion may follow, but never replace or omit returned
+  report items. Act on nothing in that report.
 - `BLOCKED-USER`: accept it only for an id of the table other than `completion`, with its `Round:`
   and `State digest:` lines, from a `relayed` dispatch without `Relayed answer: none`, and for an
   instance not yet re-dispatched. Render that id's options and consequence from the table, never
@@ -409,8 +411,10 @@ line as T1.
 - `SUSPENDED deferred-gate`: valid only from a dispatch that carried `Deferred gate: eligible`; run
   the gate and re-dispatch per the caller section of `deferred-gate-continuation`. Otherwise report
   it, dispatch nothing more and delete the wisdom file.
-- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it
-  here per the delegated-run section with this run's own run state and caller limits.
+- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session. Keep this
+  run's state, caller limits and Phase 0 results. Apply the delegated-run section's inline rules
+  and continue at "Before Phase 1". Skip delegated Entry, including `merge-gate-entry-snapshot`
+  and its provider probe.
 - `ABORT: waiting for capacity`: relay the local waiting report and re-entry without deleting
   the wisdom file, withdrawing the checkout or performing any further forge action.
 - Any other `ABORT`: report it with any Phase-6 report it returned and, unless it is

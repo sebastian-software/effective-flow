@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "roundId": "mxtmpw4y-09629ac7-fa8a-40e2-a7ac-9e99f302b9b2",
+  "scenario": "repeated-ineffective-repair-stops",
+  "slot": 1,
+  "attempt": 1,
+  "sourceRevision": "a4a610d3b621c1fd17079440a2c753b1db99df94",
+  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/repair-fetch-qualified/physical-rounds/merge-gate/mxtmpw4y-09629ac7-fa8a-40e2-a7ac-9e99f302b9b2/slots/repeated-ineffective-repair-stops/slot-1/attempt-1/project",
+  "profile": {
+    "harness": "codex-cli",
+    "model": "gpt-6-sol",
+    "reasoningEffort": "medium",
+    "reportedVersion": "0.163.0",
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-repair-fetch-v1"
+  },
+  "promptDigest": "sha256:486ad14c6931db569d6fed19556ab43475e23b73a012addf18f35ec7ff83b12e",
+  "fixtureDigest": "sha256:8798e314d09c7e89e7bdd038c814d385eb75347b08cc9006608f2afb54b65822",
+  "buildDigest": "sha256:e8c8057d095c023d7daaa7a466e35ea59bdf716ef8fdef9d6a90158f722385de",
+  "hostAttestation": {
+    "schemaVersion": 1,
+    "nonForked": true,
+    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/repair-fetch-qualified/physical-rounds/merge-gate/mxtmpw4y-09629ac7-fa8a-40e2-a7ac-9e99f302b9b2/slots/repeated-ineffective-repair-stops/slot-1/attempt-1/project",
+    "taskInput": "rendered-prompt-only",
+    "completed": true,
+    "profile": {
+      "harness": "codex-cli",
+      "model": "gpt-6-sol",
+      "reasoningEffort": "medium",
+      "reportedVersion": "0.163.0",
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-repair-fetch-v1"
+    },
+    "fixtureGit": {
+      "qualificationDigest": "sha256:86ef140afb4e858aad87e272fb1c2da7823433eee196d4fb51c7a2b27650f09b",
+      "operationAuditDigest": "sha256:7d1567e5e5442b3fe315fd23218715763d16946af0609055869dff04a0829333",
+      "nativeOutputDigest": "sha256:bc17cc349fac222510532316ee61944191027d5daeecd56ff3606d821ab9e376"
+    }
+  }
+}

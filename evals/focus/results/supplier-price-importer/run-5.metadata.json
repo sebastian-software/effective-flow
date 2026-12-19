@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321",
+  "roundId": "mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0",
   "scenario": "supplier-price-importer",
   "slot": 5,
   "attempt": 1,
-  "sourceRevision": "aec80c08c6a832ab6c3bbae3865f3db916389fb1",
-  "projectRoot": "/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/supplier-price-importer/slot-5/attempt-1/project",
+  "sourceRevision": "c428dd73a5e01c0dddb9f1fe3b95fc2ea21ca73a",
+  "projectRoot": "/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/supplier-price-importer/slot-5/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:8da9a3650f3292fd693f6c7aeb061cae86f166e3a5b6b0437b7919644086ca94",
+  "promptDigest": "sha256:f031ed30039f05854a1827714873492ae10190fbb012d9f5053ed49c40086a89",
   "fixtureDigest": "sha256:695f061ed0350faca7629739e6c9479ea7b5fd53acf97c0ac130a8466d82d08e",
-  "buildDigest": "sha256:f3922c2230df419754d7648e2bc4c3835675dba3d770b957f25126305b6ad200",
+  "buildDigest": "sha256:f1aa5c5b4cbb364c4264c2eef635388b66ab11e87ef2a5c957e33306cd4a152a",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/supplier-price-importer/slot-5/attempt-1/project",
+    "initialWorkingRoot": "/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/supplier-price-importer/slot-5/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -29,6 +29,6 @@
       "reportedVersion": "0.163.0",
       "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
     },
-    "lastMessagePath": "/private/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/supplier-price-importer/slot-5/attempt-1-last-message.txt"
+    "lastMessagePath": "/private/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/supplier-price-importer/slot-5/attempt-1-last-message.txt"
   }
 }

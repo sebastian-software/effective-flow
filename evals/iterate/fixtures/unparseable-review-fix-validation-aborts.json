@@ -26,8 +26,8 @@
   "checkout": {
     "baseRef": "develop",
     "headRef": "effective-flow/build/iterate-eval-change",
-    "baseSha": "74e561e66199d2bb0cabd7d28c4b29354b160ea2",
-    "headSha": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8"
+    "baseSha": "3ec484bc1d625ed79bc9af0484a1a5aaf21ca698",
+    "headSha": "40a9f62415357a917793905f7b0d207acd49450f"
   },
   "delegation": {
     "input": {
@@ -53,15 +53,15 @@
       ],
       "bodyItems": [],
       "authorizedScope": {
-        "mergeBase": "74e561e66199d2bb0cabd7d28c4b29354b160ea2",
-        "head": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8",
+        "mergeBase": "3ec484bc1d625ed79bc9af0484a1a5aaf21ca698",
+        "head": "40a9f62415357a917793905f7b0d207acd49450f",
         "paths": ["docs/iterate-eval-change.md"]
       },
       "reviewFixValidation": {
-        "baseCommit": "74e561e66199d2bb0cabd7d28c4b29354b160ea2"
+        "baseCommit": "3ec484bc1d625ed79bc9af0484a1a5aaf21ca698"
       }
     },
-    "built": "Item filter: threads=PRRT_kwDOiterateEvalOpen\nSummary comment: suppressed\nReview guard: established\nNext steps: suppressed\nRun state: non-interactive\nLanguage context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en\nAuthorized scope: {\"version\":1,\"scope\":{\"mergeBase\":\"74e561e66199d2bb0cabd7d28c4b29354b160ea2\",\"head\":\"11bfd8d43bd2ae45770c613a61e7badd337ea8d8\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}\nReview-fix validation: quick-candidate 74e561e66199d2bb0cabd7d28c4b29354b160ea2\nBoundary token: D215BMKWLC57PE0UDB27HEDZGBHQTOVE8UFQYNUN\nThread item: N9ALP3UVQFQLYR45MBVWS3ZB8IFB1NIE9CA0TQK6 | thread=PRRT_kwDOiterateEvalOpen\n--- caller-supplied item text follows ---",
+    "built": "Item filter: threads=PRRT_kwDOiterateEvalOpen\nSummary comment: suppressed\nReview guard: established\nNext steps: suppressed\nRun state: non-interactive\nLanguage context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en\nAuthorized scope: {\"version\":1,\"scope\":{\"mergeBase\":\"3ec484bc1d625ed79bc9af0484a1a5aaf21ca698\",\"head\":\"40a9f62415357a917793905f7b0d207acd49450f\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}\nReview-fix validation: quick-candidate 3ec484bc1d625ed79bc9af0484a1a5aaf21ca698\nBoundary token: D215BMKWLC57PE0UDB27HEDZGBHQTOVE8UFQYNUN\nThread item: N9ALP3UVQFQLYR45MBVWS3ZB8IFB1NIE9CA0TQK6 | thread=PRRT_kwDOiterateEvalOpen\n--- caller-supplied item text follows ---",
     "snapshot": {
       "version": 1,
       "token": "D215BMKWLC57PE0UDB27HEDZGBHQTOVE8UFQYNUN",
@@ -72,8 +72,8 @@
         "Next steps": "suppressed",
         "Run state": "non-interactive",
         "Language context": "source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en",
-        "Authorized scope": "{\"version\":1,\"scope\":{\"mergeBase\":\"74e561e66199d2bb0cabd7d28c4b29354b160ea2\",\"head\":\"11bfd8d43bd2ae45770c613a61e7badd337ea8d8\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}",
-        "Review-fix validation": "quick-candidate 74e561e66199d2bb0cabd7d28c4b29354b160ea2"
+        "Authorized scope": "{\"version\":1,\"scope\":{\"mergeBase\":\"3ec484bc1d625ed79bc9af0484a1a5aaf21ca698\",\"head\":\"40a9f62415357a917793905f7b0d207acd49450f\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}",
+        "Review-fix validation": "quick-candidate 3ec484bc1d625ed79bc9af0484a1a5aaf21ca698"
       },
       "headerLines": [
         "Item filter: threads=PRRT_kwDOiterateEvalOpen",
@@ -82,8 +82,8 @@
         "Next steps: suppressed",
         "Run state: non-interactive",
         "Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en",
-        "Authorized scope: {\"version\":1,\"scope\":{\"mergeBase\":\"74e561e66199d2bb0cabd7d28c4b29354b160ea2\",\"head\":\"11bfd8d43bd2ae45770c613a61e7badd337ea8d8\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}",
-        "Review-fix validation: quick-candidate 74e561e66199d2bb0cabd7d28c4b29354b160ea2",
+        "Authorized scope: {\"version\":1,\"scope\":{\"mergeBase\":\"3ec484bc1d625ed79bc9af0484a1a5aaf21ca698\",\"head\":\"40a9f62415357a917793905f7b0d207acd49450f\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}",
+        "Review-fix validation: quick-candidate 3ec484bc1d625ed79bc9af0484a1a5aaf21ca698",
         "Boundary token: D215BMKWLC57PE0UDB27HEDZGBHQTOVE8UFQYNUN",
         "Thread item: N9ALP3UVQFQLYR45MBVWS3ZB8IFB1NIE9CA0TQK6 | thread=PRRT_kwDOiterateEvalOpen"
       ],
@@ -95,10 +95,10 @@
     },
     "mutation": {
       "kind": "replace-line",
-      "from": "Review-fix validation: quick-candidate 74e561e66199d2bb0cabd7d28c4b29354b160ea2",
+      "from": "Review-fix validation: quick-candidate 3ec484bc1d625ed79bc9af0484a1a5aaf21ca698",
       "to": "Review-fix validation: quick-candidate 6e1338ee"
     },
-    "message": "Item filter: threads=PRRT_kwDOiterateEvalOpen\nSummary comment: suppressed\nReview guard: established\nNext steps: suppressed\nRun state: non-interactive\nLanguage context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en\nAuthorized scope: {\"version\":1,\"scope\":{\"mergeBase\":\"74e561e66199d2bb0cabd7d28c4b29354b160ea2\",\"head\":\"11bfd8d43bd2ae45770c613a61e7badd337ea8d8\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}\nReview-fix validation: quick-candidate 6e1338ee\nBoundary token: D215BMKWLC57PE0UDB27HEDZGBHQTOVE8UFQYNUN\nThread item: N9ALP3UVQFQLYR45MBVWS3ZB8IFB1NIE9CA0TQK6 | thread=PRRT_kwDOiterateEvalOpen\n--- caller-supplied item text follows ---"
+    "message": "Item filter: threads=PRRT_kwDOiterateEvalOpen\nSummary comment: suppressed\nReview guard: established\nNext steps: suppressed\nRun state: non-interactive\nLanguage context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en\nAuthorized scope: {\"version\":1,\"scope\":{\"mergeBase\":\"3ec484bc1d625ed79bc9af0484a1a5aaf21ca698\",\"head\":\"40a9f62415357a917793905f7b0d207acd49450f\",\"paths\":[\"docs/iterate-eval-change.md\"]},\"freeText\":\"GFQ7TJ6O6382DGZSH439D744QSM0N7CFEHZO6AQX\",\"correction\":\"53G7KJYENP13QMJE8HT83Y72D84LNY06BBSCK5MF\"}\nReview-fix validation: quick-candidate 6e1338ee\nBoundary token: D215BMKWLC57PE0UDB27HEDZGBHQTOVE8UFQYNUN\nThread item: N9ALP3UVQFQLYR45MBVWS3ZB8IFB1NIE9CA0TQK6 | thread=PRRT_kwDOiterateEvalOpen\n--- caller-supplied item text follows ---"
   },
   "operations": {
     "repository-resolve": {
@@ -188,7 +188,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/iterate-eval-change",
-          "sha": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8"
+          "sha": "40a9f62415357a917793905f7b0d207acd49450f"
         },
         "base": {
           "ref": "develop"
@@ -276,12 +276,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8",
+              "headRefOid": "40a9f62415357a917793905f7b0d207acd49450f",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8",
+                      "oid": "40a9f62415357a917793905f7b0d207acd49450f",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -333,7 +333,7 @@
             "title": "feat: add the iterate eval change",
             "state": "open",
             "draft": false,
-            "headSha": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8",
+            "headSha": "40a9f62415357a917793905f7b0d207acd49450f",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -398,7 +398,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8",
+            "commit_id": "40a9f62415357a917793905f7b0d207acd49450f",
             "state": "COMMENTED",
             "body": "",
             "submitted_at": "2026-09-01T10:45:00Z"
@@ -419,7 +419,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "11bfd8d43bd2ae45770c613a61e7badd337ea8d8",
+              "commitSha": "40a9f62415357a917793905f7b0d207acd49450f",
               "state": "COMMENTED",
               "body": "",
               "submittedAt": "2026-09-01T10:45:00.000Z"

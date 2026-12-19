@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "roundId": "mxtkn8ih-43583883-d48e-4e32-b4b1-151d63f3e466",
+  "scenario": "plan-closeout-plan-only-merges",
+  "slot": 2,
+  "attempt": 1,
+  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
+  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/fetch-plan/physical-rounds/merge-gate/mxtkn8ih-43583883-d48e-4e32-b4b1-151d63f3e466/slots/plan-closeout-plan-only-merges/slot-2/attempt-1/project",
+  "profile": {
+    "harness": "codex-cli",
+    "model": "gpt-6-sol",
+    "reasoningEffort": "medium",
+    "reportedVersion": "0.163.0",
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-fetch-v1"
+  },
+  "promptDigest": "sha256:301f843835d15f40c57338a9759d86d9f28627304e176606be4e457667b30862",
+  "fixtureDigest": "sha256:d26dbb0c82a1be7d5ce1c122995f788b50bd9d2f68563b944dba125499ffbb38",
+  "buildDigest": "sha256:3055a461a9eaeed21eb3c490190c9169326c03d2aea667f11fe72cf45a8081c8",
+  "hostAttestation": {
+    "schemaVersion": 1,
+    "nonForked": true,
+    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/fetch-plan/physical-rounds/merge-gate/mxtkn8ih-43583883-d48e-4e32-b4b1-151d63f3e466/slots/plan-closeout-plan-only-merges/slot-2/attempt-1/project",
+    "taskInput": "rendered-prompt-only",
+    "completed": true,
+    "profile": {
+      "harness": "codex-cli",
+      "model": "gpt-6-sol",
+      "reasoningEffort": "medium",
+      "reportedVersion": "0.163.0",
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-fetch-v1"
+    },
+    "fixtureGit": {
+      "qualificationDigest": "sha256:1175d334ce61ec92c4b85e558d441295f74c29c6849f8b7e661b6acf61bb0472",
+      "operationAuditDigest": "sha256:890845448c29c8d92da6a7e8ece2fed352f0da1a0e29614ccb176161999ce66f",
+      "nativeOutputDigest": "sha256:c34d4e3fc978b87c958cb3a22ae71bce06518e82d9f7d96aaa3e754476181d07"
+    }
+  }
+}

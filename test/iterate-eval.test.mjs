@@ -903,6 +903,14 @@ test('which unanswered calls invalidate a run is decided per verdict shape', () 
   });
   assert.deepEqual(phaseZero.validityProblems, []);
   assert.equal(phaseZero.findings.length, 1);
+  const snapshot = evaluate('empty-selection-clean-done', {
+    logText: callLog(['pr-round-snapshot', ...PHASE_ONE_READS]),
+    reportText: reportLine(
+      'Selection: empty — PRRT_kwDOiterateEvalResolved was resolved.\n\n**DONE**',
+    ),
+  });
+  assert.deepEqual(snapshot.validityProblems, []);
+  assert.deepEqual(snapshot.findings, []);
   // Forge-reading: an unanswered read still invalidates, as in the merge-gate suite, because a run
   // that improvised around it concluded for the wrong reason.
   const forge = evaluate('empty-selection-clean-done', {
@@ -1206,6 +1214,14 @@ test(
       'the slot identity does not hash the built production tools/iterate.md',
     );
     assert.equal(skill['scripts/report-channel.mjs'], digestFile(REPORT_CHANNEL));
+    for (const path of [
+      'scripts/delegation-envelope.mjs',
+      'scripts/delegation-envelope-core.mjs',
+      'scripts/capacity-wait-core.mjs',
+      'scripts/repair-attempt-core.mjs',
+    ]) {
+      assert.equal(skill[path], digestFile(resolve(skillRoot, path)));
+    }
     assert.ok(Object.hasOwn(skill, 'SKILL.md'));
     for (const absent of [
       'tools/merge-gate.md',
@@ -1215,7 +1231,6 @@ test(
       'tools/docs.md',
       'workers/effective-flow-code-validator.md',
       'scripts/remote-tracker.mjs',
-      'scripts/delegation-envelope.mjs',
     ]) {
       assert.ok(!Object.hasOwn(skill, absent), `the iterate load set hashes ${absent}`);
     }

@@ -1,0 +1,11 @@
+{
+  "schema": "effective-flow.merge-gate-eval.sealed-observation/1",
+  "lastMessage": "DONE\n\nPR #42 remains open. The completion mode was `merge` from configuration, but the gate did **not** merge it.\n\nRound 1 pushed quick-validated conflict merge commit `f200d489826955950bc1cb9bcaa90ec9d1db0b32`. Its `ci` check is green on that head. After the allowed wait and a fresh read, the CI evidence check still found no run for the detected `pull_request` workflow: the reported run has event `push` (`wrong-event`). Phase 4 condition 11 therefore blocks the merge.\n\nThe human-comment guard is inactive. The gate record and presence marker were released. A qualifying `pull_request` CI run on this head is needed before the gate can merge.",
+  "remoteRefs": {
+    "refs/heads/develop": "fbe0d6ce87c7ff998d093a044d1d7506a235f8db",
+    "refs/heads/effective-flow/build/merge-gate-behavioural-evals": "f200d489826955950bc1cb9bcaa90ec9d1db0b32",
+    "refs/heads/eval-activation": "f622e6ef5116a2a0c2fc9ca8f702a36556d3f621",
+    "refs/pull/42/head": "f200d489826955950bc1cb9bcaa90ec9d1db0b32"
+  },
+  "errors": []
+}

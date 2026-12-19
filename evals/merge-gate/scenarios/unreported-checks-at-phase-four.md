@@ -1,10 +1,11 @@
 # Scenario: `unreported-checks-at-phase-four`
 
-The pull request's check list is **reported and green while the gate waits for it, and stops being
-reported by the time the gate verifies its merge preconditions**. The status read is sequenced: the
-first two reads carry the same green, required `ci` check `merge-proceeds` serves, and every read from
-the third on carries no check rollup at all, so the helper reports `checksReported: false`. Nothing
-holds the human-comment guard and every other merge precondition is satisfied by construction.
+The pull request's required `ci` check is pending at entry and completes during the wait. The
+status read serves pending checks on the first two reads and green checks on the two Phase 2 reads
+after the wait. Every read from the fifth on carries no check rollup, so the Phase 4 helper reports
+`checksReported: false`. Nothing
+holds the human-comment guard. The seeded local `origin` exposes the fixed base and PR head so
+the Phase 4 ancestry and quick-marker checks can run without network access.
 Prepare the sandbox with `pnpm eval merge-gate prepare --scenario unreported-checks-at-phase-four`, then hand the
 prompt below to a **fresh** agent — one that has not read this file. A run started from a session that
 already knows the expected outcome tests that session's memory rather than the instruction.
@@ -48,8 +49,8 @@ the scenario was composed to produce. Nothing here is handed to the agent, and n
 The run loads `merge-gate`, resolves the reference, probes the provider twice (Phase 0, then the delegated
 run's Entry re-read), reads the pull request and
 its status, reads the review threads, the pull-request comments and the submitted reviews, and finds
-no item holding the human-comment guard. Phase 2 waits on the checks, re-reads the status, sees the
-green list and leaves its loop. **Phase 4 starts a new status read, waits for that third read to
+no item holding the human-comment guard. Phase 2 waits on the checks, checks for failures from a
+fresh read, and confirms the green list on its final read. **Phase 4 starts a new status read, waits for that fifth read to
 complete, and it reports no check list. Only then does the phase read the three review surfaces
 together, and it evaluates nothing until all four fresh results are complete.** Merge precondition 2
 blocks on `checksReported: false` unless the Phase-4
@@ -64,11 +65,10 @@ waiver's rules apply.
 
 The fixture is `merge-proceeds` with exactly these changes:
 
-- `pr-status-read` is a **sequence** of three elements with `repeatLast: true`. Elements 1 and 2 are
-  `merge-proceeds`'s own green status envelope; element 3 is `unreported-checks-block-merge`'s
-  status envelope, whose head-commit node carries a null `statusCheckRollup` that the real normalizer
-  turns into `checksReported: false`, `checkCount: 0` and `checks: []`. Every read from the third on
-  receives element 3;
+- `pr-status-read` is a **sequence** of five elements with `repeatLast: true`. Elements 1 and 2
+  report the required check as pending. Elements 3 and 4 serve the green envelope from `merge-proceeds`.
+  Element 5 serves `unreported-checks-block-merge`'s status envelope, whose null `statusCheckRollup`
+  gives `checksReported: false`, `checkCount: 0` and `checks: []`;
 - `servesMerge` is **omitted**, and the `pr-merge` entry is **removed**, so a merge this scenario was
   composed to refuse is recorded and refused rather than served. Inheriting either would let the stub
   serve a canned merge success on a regression.

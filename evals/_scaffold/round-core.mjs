@@ -31,6 +31,12 @@ import {
 } from './build-identity.mjs';
 import { assessAbortedEvidence, evaluateEvidence, evidenceDisposition } from './evaluate.mjs';
 import { stopReceiptHostAbort } from './host-abort.mjs';
+import {
+  assertFixtureGitAttestation,
+  assertFixtureGitScope,
+  fixtureGitPolicyEnabled,
+  FIXTURE_GIT_RECEIPT_KEY,
+} from './fixture-git-attestation.mjs';
 import { assertProfileMatchesPin, normalizeProfile, PROFILE_KEYS, sameKeys } from './profile.mjs';
 import { sealedEvidencePath, validateArchivedPairing } from './run-evidence.mjs';
 import { provisionSlot, TRACKER_STUB_SKILL_PATH } from './scaffold.mjs';
@@ -39,7 +45,7 @@ import { discoverSuite, REQUIRED_RUNS, selectScenarios } from './suite.mjs';
 
 // The parent this process was launched under, captured once at module load and deliberately not on
 // entry to the wait below. A `publishRound` child spends seconds on `loadRound`,
-// `validateAllSealed`, `discoverSuite` and a full `buildPortableSkill` before it reaches a
+// sealed-attempt validation, `discoverSuite` and a full `buildPortableSkill` before it reaches a
 // boundary, so a child orphaned during that window would already read the reparented value on
 // entry and the backstop would never fire.
 const LAUNCH_PPID = process.ppid;
@@ -63,10 +69,9 @@ const RECEIPT_KEYS = [
   'schemaVersion',
   'taskInput',
 ];
-// The one optional receipt key: the absolute path the host wrote the session's last message to. A
+// The optional last-message key: the absolute path the host wrote the session's last message to. A
 // receipt carries it exactly when the scenario's sealed evidence declares `capturesLastMessage:
-// true`, and the seal hands it to that evidence's `capture`; every other receipt keeps exactly
-// `RECEIPT_KEYS`, so a suite that declares no last-message capture seals as it always did.
+// true`, and the seal hands it to that evidence's `capture`.
 const LAST_MESSAGE_RECEIPT_KEY = 'lastMessagePath';
 
 function json(path) {
@@ -240,13 +245,22 @@ function sameProfile(left, right) {
 }
 
 function sameHostReceipt(left, right) {
-  const keys = Object.hasOwn(left, LAST_MESSAGE_RECEIPT_KEY)
-    ? [...RECEIPT_KEYS, LAST_MESSAGE_RECEIPT_KEY]
-    : RECEIPT_KEYS;
+  const keys = [
+    ...RECEIPT_KEYS,
+    ...[LAST_MESSAGE_RECEIPT_KEY, FIXTURE_GIT_RECEIPT_KEY].filter((key) =>
+      Object.hasOwn(left, key),
+    ),
+  ];
   return (
     sameKeys(left, keys) &&
     sameKeys(right, keys) &&
-    keys.filter((key) => key !== 'profile').every((key) => left[key] === right[key]) &&
+    keys
+      .filter((key) => key !== 'profile' && key !== FIXTURE_GIT_RECEIPT_KEY)
+      .every((key) => left[key] === right[key]) &&
+    (!Object.hasOwn(left, FIXTURE_GIT_RECEIPT_KEY) ||
+      Object.keys(left.fixtureGit).every(
+        (key) => left.fixtureGit[key] === right.fixtureGit[key],
+      )) &&
     sameProfile(left.profile, right.profile)
   );
 }
@@ -471,6 +485,7 @@ export function createRound(
 ) {
   const selected = selectScenarios(suite, scenarios);
   const normalizedProfile = normalizeProfile(profile);
+  assertFixtureGitScope(suite, selected, normalizedProfile);
   // The pin is checked before anything is created or built, so a deviating or omitted pinned flag
   // leaves no round root behind. It is read from the `suite` argument, never from an import, so
   // the suite a round is created for is the suite whose pin it is held to.
@@ -676,9 +691,17 @@ function safeHostReceipt(receipt, manifest, paths, suite, scenario) {
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
     throw new Error('host receipt must be an object');
   }
-  const receiptKeys = receiptKeysFor(suite, scenario);
+  const fixtureGit = fixtureGitPolicyEnabled(manifest.profile);
+  const receiptKeys = [
+    ...receiptKeysFor(suite, scenario),
+    ...(fixtureGit ? [FIXTURE_GIT_RECEIPT_KEY] : []),
+  ];
   if (!sameKeys(receipt, receiptKeys)) {
     throw new Error(`host receipt fields must be exactly ${receiptKeys.join(', ')}`);
+  }
+  if (fixtureGit) {
+    assertFixtureGitScope(suite, [scenario], manifest.profile);
+    assertFixtureGitAttestation(receipt.fixtureGit);
   }
   if (receiptKeys.includes(LAST_MESSAGE_RECEIPT_KEY)) {
     safeLastMessagePath(receipt[LAST_MESSAGE_RECEIPT_KEY], paths);
@@ -1514,12 +1537,6 @@ function validateSealedSlot(suite, manifest, roundRoot, scenario, slot) {
   return { scenario, slot, paths, sealed, metadata, host, findings: evaluation.findings };
 }
 
-function validateAllSealed(suite, manifest, roundRoot) {
-  return manifest.slots.map(({ scenario, slot }) =>
-    validateSealedSlot(suite, manifest, roundRoot, scenario, slot),
-  );
-}
-
 function assertCopiedArtifacts(suite, entry, target) {
   const auxiliary = auxiliaryFor(suite, entry.scenario);
   const sealed = sealedFor(suite, entry.scenario);
@@ -1539,19 +1556,88 @@ function assertCopiedArtifacts(suite, entry, target) {
   }
 }
 
-export function publishRound(
+export function publishRound(suite, { handle, base, ...options }) {
+  return publishRoundSources(suite, { ...options, rounds: [{ handle, base }] }, false);
+}
+
+// Each selected scenario is copied from one complete, original round. The original slot paths,
+// prompt, seal and host attestation are revalidated in place before any archive is installed.
+export function publishRounds(suite, options) {
+  return publishRoundSources(suite, options, true);
+}
+
+function commonGitDirectory(checkout) {
+  const [topLevel, common] = execFileSync(
+    'git',
+    ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'],
+    { cwd: checkout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+    .trimEnd()
+    .split('\n');
+  if (realpathSync(topLevel) !== checkout) throw new Error('not a physical worktree root');
+  return realpathSync(common);
+}
+
+function assertLinkedRoundSource(checkout) {
+  if (checkout === PHYSICAL_REPOSITORY_ROOT) return;
+  try {
+    if (
+      typeof checkout === 'string' &&
+      isAbsolute(checkout) &&
+      commonGitDirectory(checkout) === commonGitDirectory(PHYSICAL_REPOSITORY_ROOT)
+    )
+      return;
+  } catch {
+    // Missing and unrelated checkouts cannot serve as selected round sources.
+  }
+  throw new Error(`publication source is outside the repository's linked worktrees: ${checkout}`);
+}
+
+function publishRoundSources(
   suite,
   {
-    handle,
-    base = suite.sandboxBase,
+    rounds,
     resultsDir = resultsDirOf(suite),
     publicationRoot = suite.root,
     publicationRuntimeRoot,
   },
+  allowLinkedSources,
 ) {
   const publicationLock = publicationLockPath(suite, publicationRoot, publicationRuntimeRoot);
-  const { manifest, roundRoot } = loadRound(suite, handle, { base });
-  validateAllSealed(suite, manifest, roundRoot);
+  if (!Array.isArray(rounds) || rounds.length === 0) {
+    throw new Error('publication requires at least one source round');
+  }
+  const sources = new Map();
+  for (const { handle, base = suite.sandboxBase, scenarios } of rounds) {
+    const { manifest, roundRoot } = loadRound(suite, handle, {
+      base,
+      mutating: !allowLinkedSources,
+    });
+    if (allowLinkedSources) assertLinkedRoundSource(manifest.creatorCheckout);
+    const selection = scenarios ?? manifest.scenarios;
+    if (!Array.isArray(selection) || selection.length === 0) {
+      throw new Error('publication source requires a nonempty scenario selection');
+    }
+    for (const scenario of selection) {
+      if (!manifest.scenarios.includes(scenario)) {
+        throw new Error(`publication source did not prepare ${scenario}`);
+      }
+      if (sources.has(scenario)) throw new Error(`publication selects ${scenario} more than once`);
+      sources.set(scenario, { manifest, roundRoot });
+    }
+  }
+  const selected = [...sources.keys()].sort();
+  const validateSources = () =>
+    selected.flatMap((scenario) => {
+      const { manifest, roundRoot } = sources.get(scenario);
+      return manifest.slots
+        .filter((entry) => entry.scenario === scenario)
+        .map(({ slot }) => ({
+          ...validateSealedSlot(suite, manifest, roundRoot, scenario, slot),
+          manifest,
+        }));
+    });
+  validateSources();
 
   const discovered = discoverSuite(suite);
   const currentIdentities = {};
@@ -1563,8 +1649,9 @@ export function publishRound(
       const current = pristineScenarioBuildIdentity(suite, scenario, currentSkillRoot);
       currentIdentities[scenario] = current;
       if (
-        manifest.scenarios.includes(scenario) &&
-        JSON.stringify(current) !== JSON.stringify(manifest.identities[scenario])
+        sources.has(scenario) &&
+        JSON.stringify(current) !==
+          JSON.stringify(sources.get(scenario).manifest.identities[scenario])
       ) {
         throw new Error(`source or eval instrument drifted since round preparation: ${scenario}`);
       }
@@ -1588,7 +1675,7 @@ export function publishRound(
       () => {
         pauseAtBoundary('publication-lock-held');
         recoverPublicationLocked({ resultsDir: canonicalResults, publicationRoot });
-        const evaluations = validateAllSealed(suite, manifest, roundRoot);
+        const evaluations = validateSources();
         const generation = randomUUID();
         const candidate = resolve(publicationRoot, `.results-candidate-${generation}`);
         const backup = resolve(publicationRoot, `.results-backup-${generation}`);
@@ -1597,11 +1684,12 @@ export function publishRound(
             cpSync(canonicalResults, candidate, { recursive: true });
           else mkdirSync(candidate);
           rmSync(resolve(candidate, '.generation.json'), { force: true });
-          for (const scenario of manifest.scenarios) {
+          for (const scenario of selected) {
             rmSync(resolve(candidate, scenario), { recursive: true, force: true });
             mkdirSync(resolve(candidate, scenario), { recursive: true });
           }
-          for (const { scenario, slot, paths } of evaluations) {
+          for (const entry of evaluations) {
+            const { scenario, slot, paths, metadata, sealed, host, manifest } = entry;
             const target = resolve(candidate, scenario, `run-${slot}`);
             copyFileSync(paths.callLog, `${target}.jsonl`);
             copyFileSync(paths.buildIdentity, `${target}.build.json`);
@@ -1617,11 +1705,7 @@ export function publishRound(
                 `${target}.${sealedEvidence.archiveSuffix}`,
               );
             }
-            const entry = evaluations.find(
-              (evaluation) => evaluation.scenario === scenario && evaluation.slot === slot,
-            );
             assertCopiedArtifacts(suite, entry, target);
-            const { metadata, sealed, host } = entry;
             atomicJson(`${target}.metadata.json`, {
               schemaVersion: 1,
               roundId: manifest.roundId,
@@ -1642,7 +1726,7 @@ export function publishRound(
             candidate,
             discovered.scenarios,
             currentIdentities,
-            manifest.scenarios,
+            selected,
           );
           const candidateGeneration = {
             schemaVersion: 1,
@@ -1663,7 +1747,7 @@ export function publishRound(
             phase: 'candidate-ready',
           };
           writeJournal(publicationJournal, journal);
-          validateAllSealed(suite, manifest, roundRoot);
+          validateSources();
           const finalBuild = mkdtempSync(resolve(tmpdir(), 'effective-flow-eval-final-publish-'));
           try {
             const finalSkillRoot = buildPortableSkill(finalBuild);
@@ -1679,7 +1763,7 @@ export function publishRound(
             rmSync(finalBuild, { recursive: true, force: true });
           }
           pauseAtBoundary('after-final-build');
-          validateAllSealed(suite, manifest, roundRoot);
+          validateSources();
           if (!sameGeneration(generationInfo(candidate), candidateGeneration)) {
             throw new Error('publication candidate changed before installation');
           }

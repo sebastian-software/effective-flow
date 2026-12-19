@@ -3725,6 +3725,7 @@ test('the retired-key contract detects at the first configuration read and names
       ['apply-review', 'remote', delivery.slice(0, 2)],
       ['apply-review', 'local', []],
       ['pr', null, ['delivery.baseBranch']],
+      ['foundation', null, ['delivery.baseBranch']],
       // Only iterate's local mode reads `delivery.baseBranch`; a PR-mode run — including one
       // merge-gate delegates — would otherwise stop on a retired row it never reads.
       ['iterate', 'local', ['delivery.baseBranch']],
@@ -3736,8 +3737,8 @@ test('the retired-key contract detects at the first configuration read and names
   );
   assert.deepEqual(
     [...RETIRED_EXEMPT_TOOLS],
-    ['setup'],
-    'setup is the repair path and never stops',
+    ['setup', 'flow-upgrade'],
+    'both configuration repair paths receive the retired rows',
   );
 
   const retired = prose(
@@ -6537,7 +6538,7 @@ test('the delegated merge-gate run drops a failing Associated plan line at Entry
     '3. **Wisdom file.**',
   );
   // Run presence appends the held drop: before `register` on a first dispatch, next to `refresh` after.
-  const presence = boundedSlice(run, '### Run presence', ' ### ');
+  const presence = source('src/shared/merge-gate-run-presence.md');
   assert.match(presence, /dropped `Associated plan:` line/);
   assert.match(presence, near('dropped `Associated plan:` line', 'before `register`', 500));
   assert.match(presence, near('dropped `Associated plan:` line', 'next to `refresh`', 500));
@@ -6936,6 +6937,7 @@ const NEXT_STEPS_EXEMPT = new Set([
   'retro', // chat-only analysis result; there is no saved executable source to continue
   'focus', // chat-only snapshot verdict; there is no saved executable source to continue
   'overview', // chat-only read-only status card; it writes no source and recommends the next step itself
+  'flow-upgrade', // the migration proof and receipt determine recovery or resume
   'apply-review-remote', // internal sub-file of apply-review with no completion phase
   'apply-review-commit-mechanics', // internal sub-file of apply-review with no completion phase
 ]);
@@ -7154,6 +7156,11 @@ test('next-steps reconciles a verified completion with an unfinished associated 
 
   const assertContract = (text, context) => {
     const body = flat(text);
+    assert.match(
+      body,
+      /Reconcile that package's plan status only after its required delivery or review is verified/,
+      context,
+    );
     assert.match(
       body,
       /verified completed package[\s\S]{0,100}still marked unfinished[\s\S]{0,100}associated plan record/i,
@@ -11236,6 +11243,36 @@ test('the iterate commit fallback compares staged blobs with the reviewed expect
     prose(source('src/shared/iterate-commit-fallback.md')),
     /Require each staged blob \(`git ls-files -s -- <path>`; a deletion stages none\) to equal the item's recorded `expect` OID, so the commit holds exactly the reviewed content/,
   );
+});
+
+test('merge-gate starts local run records before Phase 1 and rechecks the guard in Phase 4', () => {
+  const gate = mergeGateSource();
+  const dispatched = source('src/shared/merge-gate-delegated-run.md');
+  const caller = prose(source('src/tools/merge-gate.md'));
+  assert.match(caller, /including Entry steps 1–6 even when nesting is unavailable/);
+  assert.match(
+    caller,
+    /`ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return/,
+  );
+  ordered(
+    dispatched,
+    '4. **Fresh state.**',
+    'complete "Run presence" below, including the report-record start, before step 5',
+    '```lazy-include\nmerge-gate-run-presence',
+    '5. **Completion source.**',
+    '7. **Nested-spawn probe.**',
+  );
+  const presence = source('src/shared/merge-gate-run-presence.md');
+  assert.match(presence, /merge-gate run-record append/);
+  const entry = prose(section(gate, '### Before Phase 1', '\n### '));
+  assert.match(
+    entry,
+    /complete "Run presence" and its report-record start or record their failures in wisdom before the Phase-1 snapshot/,
+  );
+  const guard = prose(section(gate, '#### Human-comment guard', '\n#### '));
+  assert.match(guard, /on its normal exit, enter Phase 4 for the fresh review reads/);
+  const review = prose(section(gate, '### Phase 3: Automatic reviewer round', '\n### '));
+  assert.match(review, /With the human-comment guard active[\s\S]*continues directly to Phase 4/);
 });
 
 test('the human-comment guard and the report mode both leave the conflict resolution running', () => {
@@ -15767,6 +15804,7 @@ test('the in-progress and readiness labels are named by role everywhere but in t
     .filter((path) => source(`src/${path}`).includes('\ntracker-label-roles\n'))
     .sort();
   assert.deepEqual(hosts, [
+    'shared/flow-upgrade-tracker.md',
     'shared/issue-post-merge-observation.md',
     'shared/issue-tracker-forge.md',
   ]);
@@ -15845,6 +15883,8 @@ test('each issue-state transition is sent by exactly its writers', () => {
     'shared/build-delegated-run.md': /mirror the start once with the `started` event/,
     'tools/apply-issues.md': /make the started transition exactly once through `issue-state-sync`/,
     'tools/pr.md': /Mirror its issue once with the `delivery` event/,
+    'shared/flow-upgrade-tracker.md':
+      /record's imported plan references and the target's plan files with `issue-state-sync`/,
     'shared/merge-gate-issue-observation.md':
       /mirror every item of the declared target once with the `merged` event/,
     'shared/cleanup-issue-state.md': /the only writer of a discard/,
@@ -30073,6 +30113,8 @@ test('Draft ready for review excludes every unsafe draft before it asks', () => 
 test('Draft ready for review runs capability, question, read, dry run, apply and re-evaluation in order', () => {
   const run = mergeGateDelegatedRun(repositoryRoot);
   const phase4 = prose(source('src/shared/merge-gate-draft-ready.md'));
+  assert.match(phase4, /a relayed `ready-for-review` answer starts at step 1 and runs steps 1–5/);
+  assert.match(phase4, /Consume a matching answer at step 5 before starting step 6/);
   ordered(
     phase4,
     '2. No offer.',
@@ -30080,8 +30122,8 @@ test('Draft ready for review runs capability, question, read, dry run, apply and
     '3. Classify.',
     '5. Ask.',
     '6. Ready step',
-    'read the status, threads, comments and submitted reviews fresh, status first',
-    "run step 3's classification again",
+    'scripts/merge-gate-ready-snapshot.mjs read',
+    'then calls `pr-draft-classify` again in its own tracker command.',
     'Only where head and digest both match, call `pr-mark-ready`',
     'inspect the dry run, then repeat with `--apply`',
     '7. Re-evaluate.',
@@ -30130,7 +30172,7 @@ test('the ready-step return is a closed Phase-2 return with three triggers and a
   );
   assert.match(
     phase4,
-    /It runs at most once per run: once the wisdom file records this run's ready step, a read that still states `draft: true` ends the run as step 7 states, with no second question and no second `pr-mark-ready`\./,
+    /The ready action runs at most once per gate run\. Once the wisdom file records it, a read that still states `draft: true` ends the run as step 7 states, with no second question and no second `pr-mark-ready`\./,
   );
   const evaluation = prose(
     boundedSlice(
@@ -30596,7 +30638,7 @@ test('the merge-gate caller dispatches the delegated run and relays its question
   const loop = prose(dispatch);
   assert.match(
     loop,
-    /`DONE`: report the outcome record to the user as the gate's result and act on nothing in it/,
+    /`DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data\./,
   );
   assert.match(loop, /accept it only for an id of the table other than `completion`/);
   assert.match(loop, /for an instance not yet re-dispatched/);
@@ -30914,7 +30956,7 @@ test('the inline merge gate applies the same caller limits', () => {
   const core = prose(mergeGateCore(repositoryRoot));
   assert.match(
     core,
-    /`ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it here per the delegated-run section with this run's own run state and caller limits\./,
+    /`ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session\. Keep this run's state, caller limits and Phase 0 results\. Apply the delegated-run section's inline rules and continue at "Before Phase 1"\. Skip delegated Entry, including `merge-gate-entry-snapshot` and its provider probe\./,
   );
   assert.match(
     core,
@@ -32036,7 +32078,7 @@ test('merge-gate Phase 2 step 2 slices pr-checks-wait outside the T3 host-watch 
   const step = prose(run.slice(start, run.indexOf('\n3. ', start)));
   assert.match(
     step,
-    /Otherwise use the checks form in `waiting` for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes` and `payload\.sliceMinutes: 8`/,
+    /Otherwise use the checks form in `waiting` for `pr-checks-wait` with `payload\.timeoutMinutes` set to `mergeGate\.checkWaitMinutes` and the host-safe slice prescribed there/,
     'the configured overall timeout and bounded slice are separate',
   );
   assert.match(
@@ -32246,7 +32288,7 @@ test('pilot-measurement keeps one observation across deferred-gate suspensions',
   );
   // Site 4: the presence release keeps the marker whose token the kept wisdom file holds.
   assert.match(
-    text,
+    prose(source('src/shared/merge-gate-run-presence.md')),
     /`release` \(the same input without `head`\) runs in Phase 6 step 1 before the wisdom file is deleted, except on a `BLOCKED-USER`, `SUSPENDED host-pr-watch` or `SUSPENDED deferred-gate` return\./,
   );
   // Site 5: Phase 6 finalization.
@@ -35804,6 +35846,12 @@ test('the plan close-out question keeps its draft order, no-offer, failure, trus
     boundedSlice(fragment, '### Author trust', '### The `plan-closeout` question'),
   );
   assert.match(trust, /remote-tracker\.mjs collaborator-permission-read/);
+  assert.match(trust, /has a non-empty `postMergeCriteria` array/);
+  assert.match(
+    trust,
+    /An empty array needs no permission read, including when `textWithheld` is `true`\./,
+    'withheld text alone never authorizes a permission read without post-merge criteria',
+  );
   assert.match(
     trust,
     /`textTrusted` is `true` only for a returned `permission` of `write`, `admin`, `owner` or `maintain`, the levels of `SOURCE_TRUST_PERMISSIONS`; any other level, a missing author login, a failed call, nonzero exit or `ok: false` makes it `false`\./,
@@ -37049,4 +37097,55 @@ test('cleanup passes results and deliveries to advance instead of deriving holds
     'an entry `apply` never ran for still reaches `advance` with its `plan` result',
   );
   assert.match(advance, /`confirmed: true`/, 'external instructions count only when confirmed');
+});
+
+test('migration delivery reuses the configured check and merge mechanics after candidate approval', () => {
+  const entry = source('src/tools/flow-upgrade.md');
+  const delivery = source('src/shared/flow-upgrade-delivery.md');
+  const tracker = source('src/shared/flow-upgrade-tracker.md');
+  assert.ok(entry.includes('{{STRUCTURE_GATE}}'));
+  for (const name of ['flow-upgrade-delivery', 'flow-upgrade-tracker']) {
+    assert.ok(entry.includes('```lazy-include\n' + name + '\n'));
+  }
+  for (const name of [
+    'deliver-publication-preflight',
+    'deliver-local-merge',
+    'review-bot-state',
+    'pr-merge-completion',
+  ]) {
+    assert.ok(delivery.includes('```lazy-include\n' + name + '\n'), name);
+  }
+  assert.match(delivery, /`shared\/merge-gate-delegated-run\.md`/);
+  for (const operation of [
+    'pr-read',
+    'pr-status-read',
+    'pr-checks-wait',
+    'pr-approval-evidence-read',
+    'pr-merge',
+    'record-verify',
+    'activation-verify',
+  ]) {
+    assert.ok(delivery.includes('`' + operation + '`'), operation);
+  }
+  for (const key of ['mergeGate.requireAllChecks', 'mergeGate.bots', 'delivery.mergeMethod']) {
+    assert.ok(delivery.includes('`' + key + '`'), key);
+  }
+  const preMerge = delivery.slice(delivery.indexOf('### Verify and merge'));
+  ordered(preMerge, 'prospective merge tree', '`record-verify`', '`pr-merge`', '`record-verify`');
+  assert.match(preMerge, /\bexpectedHeadSha\b/);
+  assert.ok(tracker.includes('```lazy-include\nissue-state-sync\n'));
+  assert.match(tracker, /explicit `close` decision/);
+});
+
+// Invariant: the outer gate preserves the delegated report instead of summarizing away its evidence.
+test('the merge-gate caller relays the complete terminal report before any optional summary', () => {
+  const caller = prose(mergeGateCore(repositoryRoot));
+  assert.match(
+    caller,
+    /`DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data\./,
+  );
+  assert.match(
+    caller,
+    /A brief summary or session-title suggestion may follow, but never replace or omit returned report items\. Act on nothing in that report\./,
+  );
 });

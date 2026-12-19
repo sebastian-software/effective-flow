@@ -24,11 +24,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   ConfigResolveError,
+  STRUCTURE_ACTIVATION_TARGET_KEY,
   STRUCTURE_INITIALIZATION_KEY,
   STRUCTURE_VERSION_KEY,
   TOOL_ALIASES,
   resolveConfiguration,
 } from './config-resolve-core.mjs';
+import { readActivationProof } from './flow-upgrade-activation-core.mjs';
 
 export const STRUCTURE_GATE_OPERATIONS = Object.freeze(['preflight']);
 export const MAX_STDIN_BYTES = 64 * 1024;
@@ -71,10 +73,9 @@ export const OUTCOME_REASONS = Object.freeze({
 // ---------------------------------------------------------------------------------------------
 // Evidence provider seam
 
-// The declared provider slots. `setup-proof` is filled by the greenfield setup proof below,
-// `activation-record` by the migration activation record (work package 11), which ships no producer
-// yet. A provider is `{ id, slot, read(context) }`; `read` resolves to
-// `{ status: 'proved' | 'absent' | 'unreadable', detail? }` and must not write. The context is
+// The declared provider slots cover the greenfield setup proof and the migration activation
+// record. A provider is `{ id, slot, read(context) }`; `read` resolves to
+// `{ status: 'proved' | 'absent' | 'unreadable', hint? }` and must not write. The context is
 // frozen and carries the resolved configuration `values` (deeply frozen) beside the roots.
 export const EVIDENCE_SLOTS = Object.freeze(['setup-proof', 'activation-record']);
 export const EVIDENCE_STATUSES = Object.freeze(['proved', 'absent', 'unreadable']);
@@ -97,7 +98,15 @@ export const GREENFIELD_SETUP_PROVIDER = Object.freeze({
   slot: 'setup-proof',
   read: async (context) => readGreenfieldSetupProof(context),
 });
-export const SHIPPED_EVIDENCE_PROVIDERS = Object.freeze([GREENFIELD_SETUP_PROVIDER]);
+export const ACTIVATION_RECORD_PROVIDER = Object.freeze({
+  id: 'activation-record',
+  slot: 'activation-record',
+  read: readActivationProof,
+});
+export const SHIPPED_EVIDENCE_PROVIDERS = Object.freeze([
+  GREENFIELD_SETUP_PROVIDER,
+  ACTIVATION_RECORD_PROVIDER,
+]);
 
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -122,7 +131,12 @@ export const BASE_STRUCTURE_GATE_ALLOWLIST = Object.freeze(
     Object.freeze({ tool, outcomes: NON_CURRENT_OUTCOMES }),
   ),
 );
-export const STRUCTURE_GATE_ALLOWLIST_EXTENSIONS = Object.freeze([]);
+export const STRUCTURE_GATE_ALLOWLIST_EXTENSIONS = Object.freeze([
+  Object.freeze({
+    tool: 'flow-upgrade',
+    outcomes: Object.freeze(['migration-required', 'evidence-unavailable']),
+  }),
+]);
 
 export function validateAllowlist(entries) {
   const seen = new Set();
@@ -179,8 +193,7 @@ export const RECOVERY_HINTS = Object.freeze({
   'migration-required': `Migrate this repository to the current Effective Flow structure; until then only ${listInProse(toolsAdmittedUnder('migration-required'))} run.`,
   unsupported:
     'Repair the malformed or unreadable structure metadata in the Effective Flow configuration, or update Effective Flow when the repository declares a newer structure version.',
-  'evidence-unavailable':
-    'Make the activation evidence readable again (checkout, forge access, local runtime state) and rerun.',
+  'evidence-unavailable': 'Make the activation evidence readable again and rerun flow-upgrade.',
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -327,21 +340,34 @@ function validateProviders(providers) {
 export const EVIDENCE_READ_TIMEOUT_MS = 5000;
 const READ_TIMED_OUT = Symbol('evidence read timed out');
 
-async function readEvidence(provider, context, timeoutMs) {
+async function readEvidence(provider, context, timeoutMs, dependencies) {
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(resolve, timeoutMs, READ_TIMED_OUT);
   });
   let result;
   try {
-    result = await Promise.race([Promise.resolve().then(() => provider.read(context)), timeout]);
+    result = await Promise.race([
+      Promise.resolve().then(() => provider.read(context, dependencies)),
+      timeout,
+    ]);
   } catch {
-    return 'unreadable';
+    return { status: 'unreadable' };
   } finally {
     clearTimeout(timer);
   }
-  if (result === READ_TIMED_OUT) return 'unreadable';
-  return EVIDENCE_STATUSES.includes(result?.status) ? result.status : 'unreadable';
+  if (result === READ_TIMED_OUT || !EVIDENCE_STATUSES.includes(result?.status)) {
+    return { status: 'unreadable' };
+  }
+  const { status, hint } = result;
+  return { status, ...(typeof hint === 'string' && hint ? { hint } : {}) };
+}
+
+function evidenceOutcome(reason, base, status) {
+  const result = outcomeOf(reason, base);
+  const hint = base.evidence.find((evidence) => evidence.status === status && evidence.hint)?.hint;
+  if (hint) result.recoveryHint += ' ' + hint;
+  return result;
 }
 
 // The outcome for one already resolved configuration. `values` is `data.values` of
@@ -351,9 +377,12 @@ export async function resolveStructureOutcome({
   runtimeStateRoot = null,
   visibility = 'standard',
   values = {},
+  source = null,
   diagnostics = [],
   providers = SHIPPED_EVIDENCE_PROVIDERS,
   evidenceTimeoutMs = EVIDENCE_READ_TIMEOUT_MS,
+  runner,
+  env,
 } = {}) {
   validateProviders(providers);
   const structureVersion = classifyStructureVersion(values[STRUCTURE_VERSION_KEY]);
@@ -361,7 +390,10 @@ export async function resolveStructureOutcome({
     structureVersion: { ...structureVersion, current: CURRENT_STRUCTURE_VERSION },
     evidence: [],
   };
-  if (diagnostics.some((diagnostic) => diagnostic?.code === 'invalid-source')) {
+  if (
+    diagnostics.some((diagnostic) => diagnostic?.code === 'invalid-source') ||
+    (visibility !== 'hidden' && values[STRUCTURE_ACTIVATION_TARGET_KEY]?.state === 'invalid')
+  ) {
     return outcomeOf('configuration-invalid', base);
   }
   if (structureVersion.state === 'absent') return outcomeOf('structure-version-absent', base);
@@ -378,22 +410,23 @@ export async function resolveStructureOutcome({
     runtimeStateRoot,
     visibility,
     structureVersion: structureVersion.value,
+    source: source && deepFreeze({ path: source.path, step: source.step }),
     values: deepFreeze(structuredClone(values)),
   });
   for (const provider of providers) {
     base.evidence.push({
       slot: provider.slot,
       provider: provider.id,
-      status: await readEvidence(provider, context, evidenceTimeoutMs),
+      ...(await readEvidence(provider, context, evidenceTimeoutMs, { runner, env })),
     });
   }
   if (base.evidence.some(({ status }) => status === 'unreadable')) {
-    return outcomeOf('activation-evidence-unreadable', base);
+    return evidenceOutcome('activation-evidence-unreadable', base, 'unreadable');
   }
   if (base.evidence.some(({ status }) => status === 'proved')) {
     return outcomeOf('activation-proved', base);
   }
-  return outcomeOf('activation-evidence-absent', base);
+  return evidenceOutcome('activation-evidence-absent', base, 'absent');
 }
 
 // The decision for one tool and outcome. Inactive, every tool proceeds; `wouldBlock` still says
@@ -440,8 +473,11 @@ export async function preflight(input, deps = {}) {
       runtimeStateRoot: configuration.runtimeStateRoot,
       visibility: configuration.visibility,
       values: configuration.values,
+      source: configuration.source,
       diagnostics: configuration.diagnostics,
       providers: deps.providers ?? SHIPPED_EVIDENCE_PROVIDERS,
+      runner: deps.runner,
+      env: deps.env,
       // Tests only; the CLI passes none.
       evidenceTimeoutMs: deps.evidenceTimeoutMs ?? EVIDENCE_READ_TIMEOUT_MS,
     });

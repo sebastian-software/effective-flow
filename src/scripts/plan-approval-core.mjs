@@ -1,4 +1,4 @@
-// Human intent approval of a plan or concept: the core behind `plan-approval.mjs`.
+// Human intent approval of a plan, concept or migration: the core behind `plan-approval.mjs`.
 //
 // The prose contract is `shared/plan-approval.md`; this module makes its mechanical half
 // deterministic. Three operations, each with a closed input schema and one JSON envelope:
@@ -57,6 +57,7 @@ import {
 } from './requirement-deltas-parse-core.mjs';
 import {
   executeOperation as executeTrackerOperation,
+  isSafeMigrationRecordPath,
   listPlanApprovalPullRequests,
   parseRemoteLocation,
 } from './remote-tracker-core.mjs';
@@ -79,13 +80,15 @@ import {
   readCommitText,
 } from './system-state-core.mjs';
 
+export const HIDDEN_ACTIVATION_ARTIFACT_ID = `${RUNTIME_STATE_DIR}/structure/activation.json`;
+
 export const PLAN_APPROVAL_OPERATIONS = Object.freeze([
   'view',
   'offer-check',
   'receipt-write',
   'verify',
 ]);
-export const APPROVAL_KINDS = Object.freeze(['plan', 'concept']);
+export const APPROVAL_KINDS = Object.freeze(['plan', 'concept', 'migration']);
 export const DECISION_STATES = Object.freeze(['approved', 'absent', 'stale', 'invalid', 'blocked']);
 export const DECISION_SOURCES = Object.freeze(['receipt', 'native-review', 'approval-comment']);
 
@@ -202,11 +205,28 @@ const SCHEMAS = Object.freeze({
   },
 });
 
+const MIGRATION_INPUT = ['cwd', 'kind', 'recordPath', 'view', 'payload'];
+const MIGRATION_SCHEMAS = Object.freeze({
+  view: { required: MIGRATION_INPUT, optional: ['hiddenMode'] },
+  'offer-check': {
+    required: [...MIGRATION_INPUT, 'confirmedDigest'],
+    optional: ['hiddenMode'],
+  },
+  'receipt-write': {
+    required: [...MIGRATION_INPUT, 'runState', 'invocation', 'confirmedDigest'],
+    optional: ['hiddenMode', 'runtimeRoot'],
+  },
+  verify: {
+    required: MIGRATION_INPUT,
+    optional: ['hiddenMode', 'runtimeRoot', 'includeReceiptSnapshot'],
+  },
+});
+
 function closedSchema(operation, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     fail('INVALID_INPUT', 'input must be a JSON object');
   }
-  const schema = SCHEMAS[operation];
+  const schema = (input.kind === 'migration' ? MIGRATION_SCHEMAS : SCHEMAS)[operation];
   const allowed = [...schema.required, ...schema.optional];
   const unknown = Object.keys(input).filter((key) => !allowed.includes(key));
   if (unknown.length > 0) {
@@ -220,7 +240,7 @@ function closedSchema(operation, input) {
 
 function requireKind(value) {
   if (!APPROVAL_KINDS.includes(value)) {
-    fail('INVALID_INPUT', 'kind must be plan or concept', { field: 'kind' });
+    fail('INVALID_INPUT', 'kind must be plan, concept or migration', { field: 'kind' });
   }
   return value;
 }
@@ -279,6 +299,21 @@ export function canonicalPayload(payload = EMPTY_NORMATIVE_PAYLOAD) {
     fail('INVALID_INPUT', 'payload must be { version, members }');
   }
   return canonicalJson(payload);
+}
+
+function canonicalMigrationPayload(payload) {
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    Object.keys(payload).length !== 2 ||
+    payload.version !== 2 ||
+    typeof payload.candidateDigest !== 'string' ||
+    !DIGEST.test(payload.candidateDigest)
+  ) {
+    fail('INVALID_INPUT', 'migration payload must be { version: 2, candidateDigest }');
+  }
+  return JSON.parse(canonicalJson(payload));
 }
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
@@ -536,13 +571,14 @@ export function canonicalViewText(text) {
 }
 
 // The approval digest: SHA-256 over the canonical JSON of the serialization version, the kind, the
-// canonical view and, for a plan, the canonical normative payload. A concept's digest covers only
+// canonical view and, for a plan or migration, the canonical payload. A concept's digest covers only
 // its view. Repository and artifact identity are bound in the evidence record, not in the digest.
 export function approvalDigest({ kind, view, payload } = {}) {
   requireKind(kind);
   if (typeof view !== 'string') fail('INVALID_INPUT', 'view must be a string');
   const envelope = { serialization: SERIALIZATION_VERSION, kind, view: canonicalViewText(view) };
   if (kind === 'plan') envelope.payload = JSON.parse(canonicalPayload(payload));
+  if (kind === 'migration') envelope.payload = canonicalMigrationPayload(payload);
   return createHash('sha256').update(canonicalJson(envelope), 'utf8').digest('hex');
 }
 
@@ -564,7 +600,10 @@ export function approvalViewFromText(text, { kind, payload } = {}) {
       preOffer: [],
     };
   }
-  const bodyLines = sections[0].body;
+  return approvalViewBody(sections[0].body, { kind, payload, text });
+}
+
+function approvalViewBody(bodyLines, { kind, payload, text }) {
   let start = 0;
   let end = bodyLines.length;
   while (start < end && bodyLines[start].trim() === '') start += 1;
@@ -707,25 +746,54 @@ function readArtifact(input, fs) {
   };
 }
 
+function readApprovalArtifact(input, fs) {
+  if (input.kind !== 'migration') return readArtifact(input, fs);
+  const hiddenArtifact =
+    input.hiddenMode === true && input.recordPath === HIDDEN_ACTIVATION_ARTIFACT_ID;
+  if (!hiddenArtifact && !isSafeMigrationRecordPath(input.recordPath)) {
+    fail('INVALID_INPUT', 'recordPath must be a safe repository-relative Markdown path', {
+      field: 'recordPath',
+    });
+  }
+  if (typeof input.view !== 'string') fail('INVALID_INPUT', 'view must be a string');
+  if (typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd)) {
+    fail('INVALID_INPUT', 'migration cwd must be an absolute checkout path', { field: 'cwd' });
+  }
+  return {
+    cwdReal: fs.realpathSync(input.cwd),
+    artifactId: input.recordPath,
+    viewLines: normalizePlanText(input.view).split('\n'),
+    payload: canonicalMigrationPayload(input.payload),
+  };
+}
+
+function viewForArtifact(artifact, kind) {
+  return kind === 'migration'
+    ? approvalViewBody(artifact.viewLines, { kind, payload: artifact.payload })
+    : approvalViewFromText(artifact.text, { kind });
+}
+
 function gitContext(runner) {
   return { runner, env: { ...gitBaseEnv(process.env), GIT_TERMINAL_PROMPT: '0' } };
 }
 
 // The repository identity a decision is bound to: the normalized `host/owner/name` of the remote,
-// or in hidden mode the local repository root ID, a digest of the Git common directory. A concept is
-// confirmed only through the local receipt, so it always binds the local ID: a repository without a
-// remote can approve one, adding a remote later keeps the receipt valid, and linked worktrees of one
-// repository share the ID.
+// or the local repository root ID. Concepts and migration receipts bind the local ID so they also
+// work in repositories without remotes. Linked worktrees of one repository share the ID.
+export function localApprovalRepositoryId(canonicalCommonGitDirectory) {
+  return `local:${createHash('sha256').update(canonicalCommonGitDirectory, 'utf8').digest('hex').slice(0, 32)}`;
+}
+
 async function repositoryIdentity(context, cwdReal, { kind, hiddenMode, remote, remoteUrl }) {
   try {
-    if (hiddenMode || kind === 'concept') {
+    if (hiddenMode || kind === 'concept' || kind === 'migration') {
       const common = await gitText(context, cwdReal, [
         'rev-parse',
         '--path-format=absolute',
         '--git-common-dir',
       ]);
       const real = await fsPromises.realpath(common);
-      return `local:${createHash('sha256').update(real, 'utf8').digest('hex').slice(0, 32)}`;
+      return localApprovalRepositoryId(real);
     }
     const url = remoteUrl ?? (await gitText(context, cwdReal, ['remote', 'get-url', remote]));
     const parsed = parseRemoteLocation(url);
@@ -751,7 +819,11 @@ async function runtimeContext(input, runner) {
 }
 
 function receiptPath(context, kind, artifactId) {
-  return path.join(context.cwd, RUNTIME_STATE_DIR, RECEIPT_DIR, `${kind}-${artifactId}.json`);
+  const fileId =
+    kind === 'migration'
+      ? createHash('sha256').update(artifactId, 'utf8').digest('hex')
+      : artifactId;
+  return path.join(context.cwd, RUNTIME_STATE_DIR, RECEIPT_DIR, `${kind}-${fileId}.json`);
 }
 
 // The receipt's decision against the current identity and digest. A missing receipt is `absent`; an
@@ -766,7 +838,10 @@ export function decideReceipt(receipt, { kind, repository, artifactId, digest })
     Object.keys(receipt).length !== RECEIPT_KEYS.length ||
     RECEIPT_KEYS.some((key) => typeof receipt[key] !== 'string') ||
     !DIGEST.test(receipt.digest) ||
-    receipt.source !== RECEIPT_SOURCE
+    receipt.source !== RECEIPT_SOURCE ||
+    (kind === 'migration' &&
+      (!Number.isFinite(Date.parse(receipt.time)) ||
+        new Date(receipt.time).toISOString() !== receipt.time))
   ) {
     return { ...base, state: 'invalid', blocker: 'receipt-malformed' };
   }
@@ -903,14 +978,16 @@ async function judgeCandidate(candidate, evidence, context) {
   }
   let atCommit;
   try {
-    atCommit = await context.planDigestAt(candidate.commit);
+    atCommit = await context.digestAt(candidate.commit);
   } catch (error) {
     if (error instanceof PlanApprovalError && error.code === 'FORGE_READ_FAILED') {
       return reject('blocked', 'forge-read-failed');
     }
     throw error;
   }
-  if (atCommit === null) return reject('invalid', 'digest-commit-mismatch');
+  if (atCommit === null || (context.kind === 'migration' && !DIGEST.test(atCommit ?? ''))) {
+    return reject('invalid', 'digest-commit-mismatch');
+  }
   if (candidate.digest !== undefined && candidate.digest !== atCommit) {
     return reject('invalid', 'digest-commit-mismatch');
   }
@@ -931,7 +1008,10 @@ async function judgeCandidate(candidate, evidence, context) {
   };
 }
 
-// The forge decision of one published plan. `evidence` is the `pr-approval-evidence-read` result.
+// The forge decision of a published plan or migration. `evidence` is the
+// `pr-approval-evidence-read` result. For a migration, the caller's `migrationDigestAt` reads the
+// record at an approving commit, checks the marker's candidate digest against that record and
+// returns the approval digest of the verified record, or null on mismatch.
 // The candidates are approval comments and approving reviews; ordinary comments never reach here.
 // Precedence: a candidate approving the current digest wins, then a valid one for another digest
 // (`stale`), then a blocked one, then an invalid one, then a revoked one (`absent` with
@@ -963,13 +1043,34 @@ export async function decideForgeEvidence(evidence, context) {
       ? result('blocked', null, 'pull-request-trust-unavailable')
       : result('invalid', null, 'pull-request-untrusted');
   }
-  const marker = evidence.pullRequest?.planPrMarker;
-  if (
-    typeof marker !== 'string' ||
-    path.posix.basename(marker, '.md') !== context.artifactId ||
-    path.posix.dirname(marker) !== context.artifactDir
-  ) {
-    return result('invalid', null, 'pull-request-not-plan');
+  let digestAt = context.planDigestAt;
+  if (context.kind === 'migration') {
+    const pr = evidence.pullRequest;
+    const marker = pr?.migrationPrMarker;
+    if (
+      pr?.sameRepository !== true ||
+      pr.migrationPrMarkerError != null ||
+      pr.planPrMarker != null ||
+      pr.planPrMarkerError != null ||
+      !isSafeMigrationRecordPath(marker?.recordPath) ||
+      marker.recordPath !== context.artifactId ||
+      typeof marker.candidateDigest !== 'string' ||
+      !DIGEST.test(marker.candidateDigest) ||
+      marker.candidateDigest !== context.candidateDigest
+    ) {
+      return result('invalid', null, 'pull-request-not-migration');
+    }
+    digestAt = context.migrationDigestAt;
+    if (typeof digestAt !== 'function') return result('blocked', null, 'forge-evidence-missing');
+  } else {
+    const marker = evidence.pullRequest?.planPrMarker;
+    if (
+      typeof marker !== 'string' ||
+      path.posix.basename(marker, '.md') !== context.artifactId ||
+      path.posix.dirname(marker) !== context.artifactDir
+    ) {
+      return result('invalid', null, 'pull-request-not-plan');
+    }
   }
   if (evidence.commitsComplete !== true)
     return result('blocked', null, 'forge-evidence-incomplete');
@@ -1003,7 +1104,7 @@ export async function decideForgeEvidence(evidence, context) {
   ];
   const judged = [];
   for (const candidate of candidates) {
-    judged.push(await judgeCandidate(candidate, evidence, { ...context, withdrawals }));
+    judged.push(await judgeCandidate(candidate, evidence, { ...context, digestAt, withdrawals }));
   }
   diagnostics.push(...judged);
   for (const state of OUTCOME_ORDER) {
@@ -1392,7 +1493,7 @@ async function viewOperation(input, deps) {
   closedSchema('view', input);
   const kind = requireKind(input.kind);
   const hiddenMode = optionalBoolean(input.hiddenMode, 'hiddenMode');
-  const artifact = readArtifact(input, deps.fs);
+  const artifact = readApprovalArtifact(input, deps.fs);
   const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
     kind,
     hiddenMode,
@@ -1401,7 +1502,7 @@ async function viewOperation(input, deps) {
   // The requirement-delta offer precheck fetches the plan's base branch here. Receipt guards
   // compare the final pin with the advertised tip without fetching.
   const payload = kind === 'plan' ? normativePayloadFromText(artifact.text).payload : undefined;
-  const view = await runPreOfferChecks(approvalViewFromText(artifact.text, { kind }), {
+  const view = await runPreOfferChecks(viewForArtifact(artifact, kind), {
     kind,
     payload,
     text: artifact.text,
@@ -1537,12 +1638,14 @@ async function guardOffer(input, deps, artifact) {
 
 async function offerCheckOperation(input, deps) {
   closedSchema('offer-check', input);
-  const artifact = readArtifact(input, deps.fs);
-  const view = approvalViewFromText(artifact.text, { kind: requireKind(input.kind) });
+  const kind = requireKind(input.kind);
+  if (kind === 'migration') optionalBoolean(input.hiddenMode, 'hiddenMode');
+  const artifact = readApprovalArtifact(input, deps.fs);
+  const view = viewForArtifact(artifact, kind);
   if (view.offer !== 'ready' || view.digest !== input.confirmedDigest) {
     fail('OFFER_STALE', 'the approval view changed; reopen the plan review to retry');
   }
-  await guardOffer(input, deps, artifact);
+  if (kind !== 'migration') await guardOffer(input, deps, artifact);
   return { current: true };
 }
 
@@ -1564,8 +1667,8 @@ async function receiptWriteOperation(input, deps) {
     });
   }
   const hiddenMode = optionalBoolean(input.hiddenMode, 'hiddenMode');
-  const artifact = readArtifact(input, deps.fs);
-  const view = approvalViewFromText(artifact.text, { kind });
+  const artifact = readApprovalArtifact(input, deps.fs);
+  const view = viewForArtifact(artifact, kind);
   if (view.offer !== 'ready') {
     fail('APPROVAL_NOT_OFFERABLE', 'approval cannot be offered for this view', {
       blocker: view.blocker,
@@ -1611,6 +1714,7 @@ async function receiptWriteOperation(input, deps) {
     written: true,
     receipt: path.posix.join(RUNTIME_STATE_DIR, RECEIPT_DIR, path.basename(target)),
     ...receipt,
+    ...(kind === 'migration' ? { receiptSnapshot: receipt } : {}),
     digestPrefix: digestPrefix(view.digest),
   };
 }
@@ -1642,11 +1746,15 @@ async function verifyOperation(input, deps) {
     }
   }
   if (input.pullRequest !== undefined) requirePullRequest(input.pullRequest);
+  const includeReceiptSnapshot = optionalBoolean(
+    input.includeReceiptSnapshot,
+    'includeReceiptSnapshot',
+  );
   const artifact =
     input.commit === undefined
-      ? readArtifact(input, deps.fs)
+      ? readApprovalArtifact(input, deps.fs)
       : await readArtifactAtCommit(input, input.commit, deps);
-  const view = approvalViewFromText(artifact.text, { kind });
+  const view = viewForArtifact(artifact, kind);
   const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
     kind,
     hiddenMode,
@@ -1732,6 +1840,9 @@ async function verifyOperation(input, deps) {
     line: intentApprovalLine(decision),
     serializationVersion: SERIALIZATION_VERSION,
     ...viewSource,
+    ...(includeReceiptSnapshot && decision.state === 'approved' && decision.source === 'receipt'
+      ? { receiptSnapshot: stored }
+      : {}),
     diagnostics,
   };
 }

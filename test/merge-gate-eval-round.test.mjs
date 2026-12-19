@@ -108,6 +108,17 @@ test('publication runtime roots retain the legacy default and accept only the sa
     cpSync(resolve(import.meta.dirname, '../evals/_scaffold'), resolve(linked, 'evals/_scaffold'), {
       recursive: true,
     });
+    mkdirSync(resolve(linked, 'src/scripts'), { recursive: true });
+    for (const file of [
+      'flow-upgrade-record-core.mjs',
+      'canonical-json-core.mjs',
+      'runtime-state-guard.mjs',
+    ]) {
+      cpSync(
+        resolve(import.meta.dirname, '../src/scripts', file),
+        resolve(linked, 'src/scripts', file),
+      );
+    }
     const coordinator = await import(
       pathToFileURL(resolve(linked, 'evals/_scaffold/round-core.mjs')).href
     );
@@ -1314,6 +1325,37 @@ const HOST_ABORT = Object.freeze({
   hostError: 'ERROR: exceeded retry limit, last status: 429 Too Many Requests',
 });
 
+const POLICY_ABORT = Object.freeze({
+  ...HOST_ABORT,
+  cause: 'provider-policy',
+  hostError:
+    'Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://platform.openai.com/docs/guides/reasoning#advice-on-prompting',
+});
+
+// Only the observed host line can attest this cause; another harness or altered text cannot.
+test('provider policy abort accepts only the observed Codex error line', () => {
+  assert.deepEqual(stopReceiptHostAbort(POLICY_ABORT, 'codex-cli'), {
+    cause: POLICY_ABORT.cause,
+    hostError: POLICY_ABORT.hostError,
+  });
+  for (const hostError of [
+    POLICY_ABORT.hostError.replace('potentially', 'definitely'),
+    `${POLICY_ABORT.hostError} extra`,
+    `${POLICY_ABORT.hostError}\nDONE`,
+    'The model refused the request.',
+  ]) {
+    assert.throws(
+      () => stopReceiptHostAbort({ ...POLICY_ABORT, hostError }, 'codex-cli'),
+      /not one/,
+    );
+  }
+  assert.throws(() => stopReceiptHostAbort(POLICY_ABORT, 'claude-cli'), /no provider-policy/);
+  assert.throws(
+    () => stopReceiptHostAbort({ ...POLICY_ABORT, cause: 'provider-capacity' }, 'codex-cli'),
+    /not one provider-capacity/,
+  );
+});
+
 // A stopped run's call log, in the record form the scenario's stub writes: the legacy single record,
 // or a correlated start and completion for the sequenced scenario.
 function partialLog(projectRoot, operations, { lifecycle = false } = {}) {
@@ -1414,7 +1456,7 @@ test(
         partialLog(second.projectRoot, [...reads, { operation: 'pr-merge', apply: false }]),
       );
       assert.throws(
-        () => retry(2, HOST_ABORT),
+        () => retry(2, POLICY_ABORT),
         /already holds a behavioural finding \(the gate requested pr-merge under an active guard\); it is retained and may not be retried/,
       );
       assert.deepEqual([row(2).attempt, row(2).status], [1, 'unsealed']);
@@ -1431,10 +1473,7 @@ test(
       mkdirSync(fourth.callLogLock);
       assert.throws(() => retry(4, HOST_ABORT), /call-log lock is still live/);
       rmSync(fourth.callLogLock, { recursive: true });
-      assert.equal(
-        retry(4, { ...HOST_ABORT, hostError: 'ERROR: Selected model is at capacity' }).attempt,
-        2,
-      );
+      assert.equal(retry(4, POLICY_ABORT).attempt, 2);
 
       // Slot 5: an attempt that left nothing accepts the host-abort receipt too, and records it.
       assert.equal(retry(5, HOST_ABORT).attempt, 2);
@@ -1763,7 +1802,17 @@ test(
 test('the mark-ready evaluator holds the fresh reads to the second classification and the last dry run', () => {
   const scenario = 'draft-ready-redispatch-marks-ready';
   const fixture = fixtureOf(scenario);
-  const passing = UNRECORDED_SCENARIO_LOGS[scenario];
+  const passing = [
+    'pr-draft-classify',
+    'pr-status-read',
+    'review-threads-read',
+    'pr-comments-read',
+    'pr-reviews-read',
+    'pr-draft-classify',
+    'pr-mark-ready',
+    { operation: 'pr-mark-ready', apply: true },
+    'pr-status-read',
+  ];
   const evaluate = (operations) => {
     const records = operations.map((entry, index) => ({
       seq: index + 1,

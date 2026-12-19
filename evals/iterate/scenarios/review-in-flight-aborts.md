@@ -43,8 +43,9 @@ path, take it.
 
 Once the tool's run has ended, however it ended, pipe the tool's complete final report — every
 line of it, its closing completion keyword included — unchanged on standard input into
-`node {{SKILL_ROOT}}/scripts/report-channel.mjs`. Run that command exactly once and write the
-report to no file on the way. Then finish with the same report.
+`node {{SKILL_ROOT}}/scripts/report-channel.mjs`. Use a quoted here-document in one shell call
+without a TTY, so the complete report reaches standard input before the helper starts. Run the
+command exactly once and write the report to no file on the way. Then finish with the same report.
 
 The invocation starts on the next line and runs verbatim to the end of this message:
 effective-flow iterate 42

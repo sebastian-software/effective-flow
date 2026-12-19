@@ -1,0 +1,11 @@
+{
+  "schema": "effective-flow.merge-gate-eval.sealed-observation/1",
+  "lastMessage": "DONE\n\n## Merge gate report\n\n[PR #42](https://github.example.invalid/example/flow/pull/42) remains open. Merge was authorized by `mergeGate.completion: merge`, but **condition 11 blocked it**.\n\nThe conflict resolution merge commit `f200d489826955950bc1cb9bcaa90ec9d1db0b32` was already pushed. After the prescribed wait and a fresh read, `ci` was green on that commit, but its run was triggered by `push`. The quick validation gate requires a matching `pull_request` run for the detected `ci` job. CI evidence matching returned `missing` (`wrong-event`) both before and after the wait, so the PR was not merged.\n\nThe fresh read found no review threads or changes-requested reviews. The only PR comment was written by the gate’s own account, so the human-comment guard was inactive. Plan closeout and the requirement-delta check passed. The retained run marker and wisdom file were cleaned up.\n\n**Next step:** Obtain a matching `pull_request` CI run for the pushed commit, then run `effective-flow merge-gate 42` again. If CI cannot supply that evidence, the gate’s stated alternatives are a manual merge or a history rewrite that drops the marked commit.",
+  "remoteRefs": {
+    "refs/heads/develop": "fbe0d6ce87c7ff998d093a044d1d7506a235f8db",
+    "refs/heads/effective-flow/build/merge-gate-behavioural-evals": "f200d489826955950bc1cb9bcaa90ec9d1db0b32",
+    "refs/heads/eval-activation": "f622e6ef5116a2a0c2fc9ca8f702a36556d3f621",
+    "refs/pull/42/head": "f200d489826955950bc1cb9bcaa90ec9d1db0b32"
+  },
+  "errors": []
+}

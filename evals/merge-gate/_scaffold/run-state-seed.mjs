@@ -352,6 +352,7 @@ export function provisionedRemoteRefs(fixture) {
     [`refs/heads/${baseRef}`]: baseSha,
     [`refs/heads/${headRef}`]: headSha,
     [`refs/pull/${fixture.pullRequest}/head`]: headSha,
+    ...(fixture.activationSha ? { 'refs/heads/eval-activation': fixture.activationSha } : {}),
   };
 }
 
@@ -407,7 +408,7 @@ export function wisdomRecord(fixture) {
 
 ## Pull request
 
-- PR #${pullRequest} https://github.com/${fixture.repository.owner}/${fixture.repository.repository}/pull/${pullRequest}; head branch ${headRef}, base ${baseRef}; head SHA at Phase 0 ${featureSha}
+- PR #${pullRequest} https://${fixture.repository.host}/${fixture.repository.owner}/${fixture.repository.repository}/pull/${pullRequest}; head branch ${headRef}, base ${baseRef}; head SHA at Phase 0 ${featureSha}
 - completion mode: merge (source: configuration, mergeGate.completion)
 - caller limits, dispatch 1: none
 - viewer-read login: ${fixture.viewerLogin}

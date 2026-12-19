@@ -14,9 +14,11 @@ The plan behind it is
 
 ## The design in one paragraph
 
-**The stub's call log is the forge-facing evidence.** A gate run's whole forge input surface passes
-through one subprocess, so a fake `remote-tracker.mjs` on a scaffolded skill root sees everything the
-gate asks for and writes a correlated call log. What that run _did_ at that boundary is therefore
+**The stub's call log is the forge-facing evidence.** A gate run's forge input passes through a fake
+`remote-tracker.mjs` on a scaffolded skill root, which writes a correlated call log. GitHub fixtures
+use `github.example.invalid` so they exercise the ordinary tracker route. This suite does not claim
+coverage of the separately qualified GitHub.com squash route, which uses its own transport and
+attempt store. What that run _did_ at that boundary is therefore
 already on disk, and the assertions are ordinary `node:test` cases over that file. There is no
 grader, scoring, or model-trace parser. The configured-reviewer scenario adds one narrower
 instrument: its slots replace `iterate` with a deterministic echo that validates the real Phase-3
@@ -512,15 +514,18 @@ log). Attest the abort with its cause and the host's error line, copied verbatim
 }
 ```
 
-and pass it to the same `retry-aborted` command. Three checks stand between that receipt and a
+For the observed Codex policy refusal, use `provider-policy` and copy the exact error line from the
+host event; the recognised line is in `../_scaffold/host-abort.mjs`.
+
+Pass the receipt to the same `retry-aborted` command. Three checks stand between that receipt and a
 discarded attempt:
 
 - **The error line has to be one the round's harness prints.** `cause` is one of a closed set
-  (`provider-capacity` today), and `hostError` has to match one of that cause's anchored, one-line
+  (`provider-capacity` or `provider-policy`), and `hostError` has to match one of that cause's anchored, one-line
   patterns for the harness in the round manifest — never the harness the receipt names. The set
   lives in `../_scaffold/host-abort.mjs`; a harness with no entry admits no host abort at all. A
   session that ended on its own conclusion printed no such line, so attesting an early end as a
-  capacity abort takes a fabricated receipt rather than a misread one. This stays an operator
+  provider abort takes a fabricated receipt rather than a misread one. This stays an operator
   attestation like every other receipt: the scaffold cannot see the host's output.
 - **The partial evidence has to be readable.** A live call-log or trace lock, a log line that is not
   a stub record, or a trace the echo did not write refuses the retry: what cannot be read says
@@ -802,8 +807,8 @@ correlated `complete` events are not additional calls.
   listed in the test, because a transcribed list is wrong the day an operation is added and that
   drift is the failure this layer exists to catch.
 - **A run that never received a sequenced read's deciding element in time is invalid, and fails
-  until it is redone.** `unreported-checks-at-phase-four` serves a green check list on its first two
-  status reads and `checksReported: false` from the third on. Phase 4 now requires that third,
+  until it is redone.** `unreported-checks-at-phase-four` serves two pending status reads, two green
+  reads after the check wait and `checksReported: false` from the fifth read on. Phase 4 requires that
   independent status read to complete before it starts the three guard-surface reads, and it may
   evaluate nothing until all four results are complete. So **a run is valid only if the correlated
   completion of the `pr-status-read` served the `checksReported: false` element precedes the earliest
