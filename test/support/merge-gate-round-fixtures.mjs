@@ -177,6 +177,9 @@ export function copyRestampedResults(resultsDir) {
         // copies — sealing keeps them equal — keeps these tests about the stamps they re-point.
         metadata.profile = { ...PROFILE };
         metadata.hostAttestation.profile = { ...PROFILE };
+        // PROFILE deliberately selects the ordinary synthetic host, so its receipt must not
+        // retain a fixture-Git attestation from the native archive's different tool policy.
+        delete metadata.hostAttestation.fixtureGit;
         writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
       }
     }
