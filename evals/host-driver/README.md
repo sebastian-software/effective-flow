@@ -436,7 +436,7 @@ selected slot and installs one complete canonical generation.
 
 ### Fetch-only fixture transport
 
-A round containing exactly one scenario in the [base-and-pull allowlist](../_scaffold/fixture-git-attestation.mjs)
+A round containing exactly one of `merge-proceeds` or `plan-closeout-plan-only-merges`
 may use `fixture-git-fetch-v1` after the native tool policy. This is a separate profile from the repair
 transport. The trusted operator strips that suffix before verifying the unmodified four-probe native
 launch, then passes `recordingPolicy: 'fixture-git-fetch-v1'` to
@@ -456,6 +456,47 @@ still describe `.git` as read-only. Before recording, a separate native probe mu
 the pinned CLI accepts the instruction, delivers it to the caller and delegated run, and can execute
 both confined fetches. This does not change the scenario prompt or make ordinary Git metadata writes
 writable. A model refusal remains an observed failure, not a passed fetch.
+
+### Attempt-scoped process fetch transport
+
+A round containing one scenario from the [process-fetch allowlist](../_scaffold/fixture-git-attestation.mjs)
+may use `fixture-git-process-fetch-v1` after the native tool policy. The approved worker runs in the
+owned wrapper's observed process group. The relay accepts two operations and fetches the seeded
+base and pull-request commits by object ID. It checks the source refs before and after each fetch and
+verifies the local tracking ref or commit object before it writes the successful commit ID to the
+private audit. The original workspace sandbox and the relay's outside read, outside write and network
+denials continue to apply. Hooks and automatic maintenance are disabled; the broker can write only
+local object storage, remote-tracking refs and their reflogs. The bare origin, attempt trace and
+working files remain read-only to the broker. Both seed IDs come from the canonical fixture, and
+the actual project documents and tracker stub must match their canonical sources independently of
+the preparation's own pins. The evidence covers the attempt and observed wrapper group. The queue
+carries operation names and cannot identify the originating request process or establish what
+instructions, task text, model or effort a delegated run received.
+
+Run a separate canonical, fresh, unforked qualification with the candidate's Gate ON source and
+an independently built Gate ON reference. Use `prepareFixtureGitDiagnostic` with
+`phase: 'qualification'`, the process policy and the normal four-probe qualification bundle.
+After the native process and owned group have exited cleanly, use
+`collectFixtureGitQualificationEvidence` for the private transport attestation. Then call
+`writeFixtureGitNativePrequalification` to capture and replay the canonical tracker, auxiliary and
+sealed observations. The writer emits a private proof only after the actual native turn, both
+qualified object IDs and the canonical evaluation pass. A qualification attempt stays outside
+the measurement population. It cannot produce a process-fetch measurement receipt.
+
+Inspect the retained private evidence and supply its approved digest independently to the
+measurement runner. Use `phase: 'recording'` with `nativePrequalification: { evidenceRoot, pin }`
+for every fresh measured attempt. The source verifier checks the pinned proof and original artifacts,
+the same scenario, profile, source, candidate build, fixture, seed IDs, binaries, implementation and
+fresh four-probe host qualification before creating the transport. Keep the prior artifacts and the
+independent build and cleanup receipts available. A proof expires with its host qualification and
+is valid for at most 24 hours after completion. Historical fixture profile evidence remains on its
+original profile.
+
+The trusted operator supplies the independently reviewed pin and protects the raw evidence outside
+the writable attempt. `collectFixtureGitAttestation` returns the three artifact digests plus
+`prequalificationDigest` for the measurement host receipt. The public receipt exposes provenance
+digests. The recording admission verifies the evidence, and the normal seal and publication
+validate the receipt shape and binding under the trusted operator's authority.
 
 ### Base-only fixture transport
 

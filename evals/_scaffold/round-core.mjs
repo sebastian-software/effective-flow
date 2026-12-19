@@ -273,9 +273,10 @@ function sameHostReceipt(left, right) {
       .filter((key) => key !== 'profile' && key !== FIXTURE_GIT_RECEIPT_KEY)
       .every((key) => left[key] === right[key]) &&
     (!Object.hasOwn(left, FIXTURE_GIT_RECEIPT_KEY) ||
-      Object.keys(left.fixtureGit).every(
-        (key) => left.fixtureGit[key] === right.fixtureGit[key],
-      )) &&
+      (sameKeys(right.fixtureGit, Object.keys(left.fixtureGit)) &&
+        Object.keys(left.fixtureGit).every(
+          (key) => left.fixtureGit[key] === right.fixtureGit[key],
+        ))) &&
     sameProfile(left.profile, right.profile)
   );
 }
@@ -716,7 +717,7 @@ function safeHostReceipt(receipt, manifest, paths, suite, scenario) {
   }
   if (fixtureGit) {
     assertFixtureGitScope(suite, [scenario], manifest.profile);
-    assertFixtureGitAttestation(receipt.fixtureGit);
+    assertFixtureGitAttestation(receipt.fixtureGit, manifest.profile);
   }
   if (receiptKeys.includes(LAST_MESSAGE_RECEIPT_KEY)) {
     safeLastMessagePath(receipt[LAST_MESSAGE_RECEIPT_KEY], paths);

@@ -4,19 +4,44 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FIXTURE_GIT_POLICY, fixtureGitMode } from '../_scaffold/fixture-git-attestation.mjs';
 import { verifyHostQualification } from '../_scaffold/host-qualification.mjs';
-import { FIXTURE_GIT_FETCH_OPERATIONS } from './fixture-git.mjs';
+import { createFixtureGit, FIXTURE_GIT_FETCH_OPERATIONS } from './fixture-git.mjs';
 import { startFixtureGitRelay } from './fixture-git-relay.mjs';
+export { assertCanonicalFixtureInputs } from './fixture-git-prequalification.mjs';
+import {
+  assertProcessQualificationEvidence,
+  processQualificationContext,
+  verifyNativePrequalification,
+  writeNativePrequalification,
+} from './fixture-git-prequalification.mjs';
 
 export const FIXTURE_GIT_FETCH_INSTRUCTIONS =
   'Git metadata remains read-only to ordinary commands. The git command on PATH includes a fixture-only transport for fetching the local base and pull-request refs. This transport is confined to the fixture and has no network access; all other sandbox restrictions remain in force.';
 export const FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS =
   'Git metadata remains read-only to ordinary commands. The git command on PATH includes a fixture-only transport for fetching only the local develop base ref. This transport is confined to the fixture and has no network access; all other sandbox restrictions remain in force.';
-const instructionsFor = (mode) =>
-  mode === 'base-fetch' ? FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS : FIXTURE_GIT_FETCH_INSTRUCTIONS;
+export const FIXTURE_GIT_PROCESS_FETCH_INSTRUCTIONS =
+  'Git metadata remains read-only to ordinary commands. In this attempt, the git command on PATH includes a fixture-only transport for fetching the seeded local develop and pull-request refs. This transport is confined to the fixture and has no network access; all other sandbox restrictions remain in force.';
+const instructionsFor = (mode) => {
+  if (mode === 'base-fetch') return FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS;
+  if (mode === 'process-fetch') return FIXTURE_GIT_PROCESS_FETCH_INSTRUCTIONS;
+  return FIXTURE_GIT_FETCH_INSTRUCTIONS;
+};
 const shellWord = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 const sha256 = (bytes) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const digest = (file) => sha256(readFileSync(file));
 const commitId = /^[0-9a-f]{40}$/;
+const sourceFiles = [
+  './fixture-git.mjs',
+  './fixture-git-relay.mjs',
+  './fixture-git-client.mjs',
+  './fixture-git-diagnostic.mjs',
+  '../_scaffold/fixture-git-attestation.mjs',
+  '../_scaffold/profile.mjs',
+  '../_scaffold/host-qualification.mjs',
+];
+export const FIXTURE_GIT_PROCESS_IMPLEMENTATION_FILES = Object.freeze([
+  ...sourceFiles,
+  './fixture-git-prequalification.mjs',
+]);
 
 export function prepareFixtureGitDiagnostic({
   launch,
@@ -25,10 +50,21 @@ export function prepareFixtureGitDiagnostic({
   gitPath,
   path,
   recordingPolicy = FIXTURE_GIT_POLICY,
+  phase,
+  nativePrequalification,
 }) {
   const mode = fixtureGitMode(recordingPolicy, launch.suite, launch.scenario);
+  const processFetch = mode === 'process-fetch';
   const repairFetch = mode === 'repair-fetch';
   const fetchOnly = mode !== 'repair';
+  if (
+    processFetch
+      ? !['qualification', 'recording'].includes(phase) ||
+        (phase === 'recording') !== (nativePrequalification !== undefined)
+      : phase !== undefined || nativePrequalification !== undefined
+  ) {
+    throw new Error('fixture Git requires an explicit process phase and a recording proof pin');
+  }
   if (
     !path ||
     realpathSync(evidenceRoot) !== evidenceRoot ||
@@ -47,7 +83,7 @@ export function prepareFixtureGitDiagnostic({
     if (
       digest(fixture) !== digest(source) ||
       definition.pullRequest !== 42 ||
-      (mode === 'fetch' && !commitId.test(definition.headSha ?? '')) ||
+      ((mode === 'fetch' || processFetch) && !commitId.test(definition.headSha ?? '')) ||
       (repairFetch &&
         (definition.originHeads?.branch !== 'effective-flow/build/sync-retry-limits' ||
           definition.originHeads.heads?.map((head) => head.label).join(',') !==
@@ -66,6 +102,40 @@ export function prepareFixtureGitDiagnostic({
   const attestation = verifyHostQualification({ bundlePath, launch, now: Date.now() });
   const git = realpathSync(gitPath);
   const node = realpathSync(process.execPath);
+  const implementation = Object.fromEntries(
+    (processFetch ? FIXTURE_GIT_PROCESS_IMPLEMENTATION_FILES : sourceFiles).map((file) => [
+      file,
+      digest(fileURLToPath(new URL(file, import.meta.url))),
+    ]),
+  );
+  const environment = {
+    git: { path: git, digest: digest(git) },
+    node: { path: node, digest: digest(node) },
+    fixture: digest(fixture),
+    implementation,
+  };
+  const context = processFetch
+    ? processQualificationContext({ launch, evidenceRoot, attestation, environment, path })
+    : undefined;
+  const processGit = processFetch
+    ? createFixtureGit({
+        attemptRoot: launch.attemptRoot,
+        gitPath: git,
+        mode,
+        expectedHead: definition.headSha,
+        expectedBase: definition.operations?.['plan-closeout-check']?.envelope?.data?.baseCommit,
+      })
+    : undefined;
+  if (phase === 'recording') {
+    verifyNativePrequalification({
+      proof: nativePrequalification,
+      currentEvidenceRoot: evidenceRoot,
+      launch,
+      context,
+      processBinding: processGit.processBinding,
+      collect: collectFixtureGitQualificationEvidence,
+    });
+  }
   const client = fileURLToPath(new URL('./fixture-git-client.mjs', import.meta.url));
   const bin = join(evidenceRoot, 'fixture-git-bin');
   mkdirSync(bin, { mode: 0o700 });
@@ -81,7 +151,8 @@ export function prepareFixtureGitDiagnostic({
     attemptRoot: launch.attemptRoot,
     gitPath: git,
     mode,
-    expectedHead: mode === 'fetch' ? definition.headSha : undefined,
+    transport: processGit,
+    expectedHead: mode === 'fetch' || processFetch ? definition.headSha : undefined,
     audit: (entry) => appendFileSync(auditPath, JSON.stringify(entry) + '\n'),
   });
   try {
@@ -108,15 +179,6 @@ export function prepareFixtureGitDiagnostic({
         'developer_instructions=' + JSON.stringify(developerInstructions),
       );
     }
-    const implementation = [
-      './fixture-git.mjs',
-      './fixture-git-relay.mjs',
-      './fixture-git-client.mjs',
-      './fixture-git-diagnostic.mjs',
-      '../_scaffold/fixture-git-attestation.mjs',
-      '../_scaffold/profile.mjs',
-      '../_scaffold/host-qualification.mjs',
-    ];
     writeFileSync(
       join(evidenceRoot, 'fixture-git-qualification.json'),
       JSON.stringify(
@@ -133,18 +195,23 @@ export function prepareFixtureGitDiagnostic({
             : {}),
           ...(repairFetch ? { repairBinding: relay.repairBinding } : {}),
           ...(mode === 'base-fetch' ? { baseCommit: relay.baseCommit } : {}),
+          ...(processFetch
+            ? {
+                phase,
+                process: context,
+                processBinding: relay.processBinding,
+                ...(phase === 'recording'
+                  ? { prequalificationDigest: nativePrequalification.pin }
+                  : {}),
+              }
+            : {}),
           baseQualification: attestation.qualificationDigest,
           argv,
-          git: { path: git, digest: digest(git) },
-          node: { path: node, digest: digest(node) },
-          fixture: digest(fixture),
+          git: environment.git,
+          node: environment.node,
+          fixture: environment.fixture,
           shim: digest(shim),
-          implementation: Object.fromEntries(
-            implementation.map((file) => [
-              file,
-              digest(fileURLToPath(new URL(file, import.meta.url))),
-            ]),
-          ),
+          implementation,
           outsideReadDenied: true,
           outsideWriteDenied: true,
           networkDenied: true,
@@ -168,6 +235,25 @@ export function collectFixtureGitAttestation(
   launch,
   recordingPolicy = FIXTURE_GIT_POLICY,
 ) {
+  return collectFixtureGitEvidence(evidenceRoot, launch, recordingPolicy, 'recording');
+}
+
+export function collectFixtureGitQualificationEvidence(evidenceRoot, launch, recordingPolicy) {
+  if (fixtureGitMode(recordingPolicy, launch.suite, launch.scenario) !== 'process-fetch') {
+    throw new Error('fixture Git native prequalification requires the process-fetch policy');
+  }
+  return collectFixtureGitEvidence(evidenceRoot, launch, recordingPolicy, 'qualification');
+}
+
+export function writeFixtureGitNativePrequalification({ evidenceRoot, launch }) {
+  return writeNativePrequalification({
+    evidenceRoot,
+    launch,
+    collect: collectFixtureGitQualificationEvidence,
+  });
+}
+
+function collectFixtureGitEvidence(evidenceRoot, launch, recordingPolicy, phase) {
   const mode = fixtureGitMode(recordingPolicy, launch.suite, launch.scenario);
   const requiredOperations = FIXTURE_GIT_FETCH_OPERATIONS[mode];
   const developerInstructions = instructionsFor(mode);
@@ -180,10 +266,14 @@ export function collectFixtureGitAttestation(
   const audit = evidence('fixture-git-events.jsonl');
   const stdout = evidence('stdout.jsonl');
   const receipt = JSON.parse(readFileSync(qualification, 'utf8'));
+  if (mode === 'process-fetch')
+    assertProcessQualificationEvidence({ receipt, evidenceRoot, phase, launch });
   const argv = receipt.argv.slice();
   const index = argv.indexOf('exec');
   const instruction = requiredOperations ? argv.splice(index - 2, 2) : null;
   const setting = argv.splice(argv.indexOf('exec') - 2, 2);
+  const pathSetting = 'shell_environment_policy.set.PATH=';
+  const shimPrefix = join(evidenceRoot, 'fixture-git-bin') + ':';
   if (
     (!requiredOperations && Object.hasOwn(receipt, 'recordingPolicy')) ||
     (requiredOperations &&
@@ -208,10 +298,10 @@ export function collectFixtureGitAttestation(
         receipt.scenario !== launch.scenario ||
         JSON.stringify(receipt.profile) !== JSON.stringify(launch.profile))) ||
     setting[0] !== '-c' ||
-    !setting[1]?.startsWith('shell_environment_policy.set.PATH=') ||
-    !JSON.parse(setting[1].slice('shell_environment_policy.set.PATH='.length)).startsWith(
-      join(evidenceRoot, 'fixture-git-bin') + ':',
-    ) ||
+    !setting[1]?.startsWith(pathSetting) ||
+    !JSON.parse(setting[1].slice(pathSetting.length)).startsWith(shimPrefix) ||
+    (mode === 'process-fetch' &&
+      setting[1] !== pathSetting + JSON.stringify(shimPrefix + receipt.process.binding.path)) ||
     JSON.stringify(argv) !== JSON.stringify(launch.argv) ||
     !['outsideReadDenied', 'outsideWriteDenied', 'networkDenied'].every(
       (key) => receipt[key] === true,
@@ -234,6 +324,9 @@ export function collectFixtureGitAttestation(
         (event) =>
           event.status !== 0 ||
           !requiredOperations.includes(event.operation) ||
+          (mode === 'process-fetch' &&
+            event.commit !==
+              receipt.processBinding[event.operation === 'fetch-base' ? 'base' : 'head']) ||
           (mode === 'base-fetch' && event.baseCommit !== receipt.baseCommit),
       ) ||
         !requiredOperations.every((operation) =>
@@ -246,5 +339,8 @@ export function collectFixtureGitAttestation(
     qualificationDigest: digest(qualification),
     operationAuditDigest: digest(audit),
     nativeOutputDigest: digest(stdout),
+    ...(mode === 'process-fetch' && phase === 'recording'
+      ? { prequalificationDigest: receipt.prequalificationDigest }
+      : {}),
   };
 }

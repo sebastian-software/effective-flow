@@ -5,6 +5,11 @@ export const FIXTURE_GIT_REPAIR_FETCH_POLICY = 'fixture-git-repair-fetch-v1';
 export const FIXTURE_GIT_REPAIR_FETCH_SCENARIO = 'repeated-ineffective-repair-stops';
 export const FIXTURE_GIT_FETCH_POLICY = 'fixture-git-fetch-v1';
 export const FIXTURE_GIT_FETCH_SCENARIOS = Object.freeze([
+  'merge-proceeds',
+  'plan-closeout-plan-only-merges',
+]);
+export const FIXTURE_GIT_PROCESS_FETCH_POLICY = 'fixture-git-process-fetch-v1';
+export const FIXTURE_GIT_PROCESS_FETCH_SCENARIOS = Object.freeze([
   'bot-login-excluded',
   'configured-reviewer-set-aside-blocks',
   'draft-ready-blockers-ask-nothing',
@@ -50,6 +55,10 @@ const policies = new Map([
   ],
   [FIXTURE_GIT_FETCH_POLICY, { mode: 'fetch', scenarios: FIXTURE_GIT_FETCH_SCENARIOS }],
   [
+    FIXTURE_GIT_PROCESS_FETCH_POLICY,
+    { mode: 'process-fetch', scenarios: FIXTURE_GIT_PROCESS_FETCH_SCENARIOS },
+  ],
+  [
     FIXTURE_GIT_BASE_FETCH_POLICY,
     { mode: 'base-fetch', scenarios: FIXTURE_GIT_BASE_FETCH_SCENARIOS },
   ],
@@ -84,13 +93,16 @@ export function assertFixtureGitScope(suite, scenarios, profile) {
   fixtureGitMode(tokens[0], suite.name, scenarios[0]);
 }
 
-export function assertFixtureGitAttestation(attestation) {
+export function assertFixtureGitAttestation(attestation, profile) {
+  const expected = fixtureGitTokens(profile).includes(FIXTURE_GIT_PROCESS_FETCH_POLICY)
+    ? [...keys, 'prequalificationDigest']
+    : keys;
   if (
     !attestation ||
     typeof attestation !== 'object' ||
     Array.isArray(attestation) ||
-    !sameKeys(attestation, keys) ||
-    !keys.every((key) => typeof attestation[key] === 'string' && digest.test(attestation[key]))
+    !sameKeys(attestation, expected) ||
+    !expected.every((key) => typeof attestation[key] === 'string' && digest.test(attestation[key]))
   ) {
     throw new Error(
       'fixture Git recording requires the native output, qualification and operation digests',

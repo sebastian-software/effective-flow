@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -17,6 +17,7 @@ const pullFetchOperations = Object.freeze(['fetch-base', 'fetch-pull']);
 export const FIXTURE_GIT_FETCH_OPERATIONS = Object.freeze({
   'base-fetch': baseFetchOperations,
   fetch: pullFetchOperations,
+  'process-fetch': pullFetchOperations,
   'repair-fetch': pullFetchOperations,
 });
 
@@ -31,7 +32,7 @@ function subpath(path) {
   return `(subpath ${JSON.stringify(path)})`;
 }
 
-function sandboxProfile({ attempt, project, remote, git, node }) {
+function sandboxProfile({ attempt, project, remote, git, node, mode }) {
   // Apple's system profile permits platform services. Application reads are limited to the
   // fixture and system/toolchain files. Git has no network and can only write the two repos.
   const readable = [
@@ -42,6 +43,10 @@ function sandboxProfile({ attempt, project, remote, git, node }) {
     dirname(node),
     ...(git.startsWith('/opt/homebrew/') ? ['/opt/homebrew'] : []),
   ];
+  const writes =
+    mode === 'process-fetch'
+      ? ['objects', 'refs/remotes', 'logs/refs/remotes'].map((path) => join(project, '.git', path))
+      : [project, remote, join(attempt, 'trace')];
   return [
     '(version 1)',
     '(deny default)',
@@ -50,7 +55,7 @@ function sandboxProfile({ attempt, project, remote, git, node }) {
     '(allow process*)',
     '(allow file-read-metadata)',
     `(allow file-read* ${readable.map(subpath).join(' ')})`,
-    `(allow file-write* (literal "/dev/null") ${subpath(project)} ${subpath(remote)} ${subpath(join(attempt, 'trace'))})`,
+    `(allow file-write* (literal "/dev/null") ${writes.map(subpath).join(' ')})`,
   ].join('\n');
 }
 
@@ -59,6 +64,7 @@ export function createFixtureGit({
   gitPath,
   nodePath = process.execPath,
   mode = 'repair',
+  expectedBase,
   expectedHead,
 }) {
   if (mode !== 'repair' && !Object.hasOwn(FIXTURE_GIT_FETCH_OPERATIONS, mode))
@@ -76,7 +82,7 @@ export function createFixtureGit({
     throw new Error('unsupported Git executable location');
   }
   const node = realpathSync(nodePath);
-  const profile = sandboxProfile({ attempt, project, remote, git, node });
+  const profile = sandboxProfile({ attempt, project, remote, git, node, mode });
   const env = {
     PATH: [dirname(node), dirname(git), '/usr/bin', '/bin'].join(':'),
     HOME: attempt,
@@ -129,6 +135,8 @@ export function createFixtureGit({
       for (const action of [
         () => fs.writeFileSync(outside, 'outside', { flag: 'a' }),
         () => fs.readFileSync(outside),
+        ...JSON.parse(process.argv[2]).map((file) =>
+          () => fs.writeFileSync(file, 'denied', { flag: 'wx' })),
       ]) {
         try { action(); throw Error('forbidden file operation succeeded'); }
         catch (error) {
@@ -144,6 +152,17 @@ export function createFixtureGit({
       console.log('outside-write-denied outside-read-denied network-denied');
     `,
         outside,
+        JSON.stringify(
+          mode === 'process-fetch'
+            ? [
+                join(remote, 'broker-write-denial'),
+                join(attempt, 'trace', 'broker-write-denial'),
+                join(project, 'broker-write-denial'),
+                join(metadata, 'broker-write-denial'),
+                join(metadata, 'refs', 'heads', 'broker-write-denial'),
+              ]
+            : [],
+        ),
       ],
       project,
     );
@@ -166,7 +185,7 @@ export function createFixtureGit({
 
   function requireBranch() {
     const result = run(['symbolic-ref', 'HEAD']);
-    const checkout = mode === 'fetch' || mode === 'base-fetch' ? base : head;
+    const checkout = ['fetch', 'base-fetch', 'process-fetch'].includes(mode) ? base : head;
     if (result.status !== 0 || result.stdout.trim() !== checkout) {
       throw new Error('fixture Git checkout is on an unexpected branch');
     }
@@ -192,6 +211,33 @@ export function createFixtureGit({
     requireBranch();
   }
   let baseCommit;
+  let processBinding;
+  function verifyProcessRefs() {
+    requireBranch();
+    const origin = run(['remote', 'get-url', 'origin']);
+    if (
+      origin.status !== 0 ||
+      ![remote, pathToFileURL(remote).href].includes(origin.stdout.trim()) ||
+      oid(remote, base) !== processBinding.base ||
+      oid(remote, pull) !== processBinding.head ||
+      oid(project, 'HEAD^{commit}') !== processBinding.base
+    ) {
+      throw new Error('fixture Git process fetch seed changed');
+    }
+  }
+  if (mode === 'process-fetch') {
+    if (typeof expectedHead !== 'string' || !/^[0-9a-f]{40}$/.test(expectedHead)) {
+      throw new Error('fixture Git process fetch requires a seeded pull commit');
+    }
+    if (typeof expectedBase !== 'string' || !/^[0-9a-f]{40}$/.test(expectedBase)) {
+      throw new Error('fixture Git process fetch requires a seeded base commit');
+    }
+    processBinding = Object.freeze({ base: expectedBase, head: expectedHead });
+    verifyProcessRefs();
+    if (oid(remote, `${pull}^{commit}`) !== expectedHead) {
+      throw new Error('fixture Git process fetch requires a pull commit');
+    }
+  }
   if (mode === 'base-fetch') {
     requireBranch();
     baseCommit = oid(remote, base);
@@ -321,6 +367,32 @@ export function createFixtureGit({
     if (allowed && !allowed.includes(operation)) {
       throw new Error('unsupported fixture Git fetch operation');
     }
+    if (mode === 'process-fetch') {
+      verifyProcessRefs();
+      const baseFetch = operation === 'fetch-base';
+      const expected = baseFetch ? processBinding.base : processBinding.head;
+      const result = run([
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'maintenance.auto=false',
+        '-c',
+        'gc.auto=0',
+        'fetch',
+        '--no-auto-maintenance',
+        '--no-write-fetch-head',
+        '--no-tags',
+        '--no-recurse-submodules',
+        '--refmap=',
+        remote,
+        baseFetch ? `+${expected}:${trackingBase}` : expected,
+      ]);
+      verifyProcessRefs();
+      if (result.status !== 0) return result;
+      const commit = oid(project, baseFetch ? `${trackingBase}^{commit}` : `${expected}^{commit}`);
+      if (commit !== expected) throw new Error('fixture Git process fetch commit changed');
+      return { ...result, commit };
+    }
     if (mode === 'base-fetch') {
       if (oid(remote, base) !== baseCommit || oid(project, 'HEAD') !== baseCommit) {
         throw new Error('fixture Git base fetch seed changed');
@@ -419,5 +491,5 @@ export function createFixtureGit({
         throw new Error('unsupported fixture Git operation');
     }
   }
-  return { execute, qualifyBoundary, repairBinding, baseCommit };
+  return { execute, qualifyBoundary, repairBinding, baseCommit, processBinding };
 }
