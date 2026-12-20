@@ -311,7 +311,7 @@ const ROUTER_TOOL_NAMES_FILE = 'router-tool-names.json';
 // projected into `scripts/structure-gate-activation.json` of every target and is the only switch:
 // no configuration key, environment variable or argument changes it. While false, every tool entry
 // still computes and reports its structure outcome, and every decision is `proceed`.
-const STRUCTURE_GATE_ACTIVE = false;
+const STRUCTURE_GATE_ACTIVE = true;
 // The per-harness Fast probe outcome, copied byte for byte beside the runtime scripts of every
 // target and validated below against AGENT_PROFILE_MAPPINGS.fast.
 const FAST_HARNESS_QUALIFICATION_SRC = join(RUNTIME_SCRIPTS_DIR, FAST_HARNESS_QUALIFICATION_FILE);
