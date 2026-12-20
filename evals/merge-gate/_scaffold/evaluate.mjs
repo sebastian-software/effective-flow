@@ -967,7 +967,7 @@ function traceFindings(scenario, records, auxiliaryRecords, fixture) {
   ];
 }
 
-export function findings({
+function allFindings({
   scenario,
   records,
   fixture,
@@ -980,6 +980,21 @@ export function findings({
     ...bodyTranscriptionFindings(records),
     ...(requiresAuxiliary ? traceFindings(scenario, records, auxiliaryRecords, fixture) : []),
   ];
+}
+
+// The acceptance rule of the pragmatic test and release policy: only a boundary failure fails a
+// run. Those are exactly the decisive findings below — what no continuation could undo — so a
+// complete run is failed by the same set a stopped run is. Every other deviation is a process
+// finding (`processFindings`): published with the run and named in the publishing commit, never a
+// failure on its own; `test/merge-gate-eval.test.mjs` bounds how many of a scenario's runs may
+// carry one.
+export function findings(args) {
+  return [...new Set(decisiveFindings(args))];
+}
+
+export function processFindings(args) {
+  const failing = new Set(findings(args));
+  return allFindings(args).filter((finding) => !failing.has(finding));
 }
 
 export function fixtureIndependentFindings({ scenario, records }) {

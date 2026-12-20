@@ -607,13 +607,17 @@ and safe metadata, plus the echo trace for every configured-reviewer slot. A val
 the command exit nonzero; the ordinary eval test then reports the same red outcome. Structurally
 invalid or incomplete evidence replaces nothing.
 
-**The recorded boundary outcome decides.** A valid run with zero evaluator findings is a pass. Every
-evaluator finding comes from the recorded call log, the sealed evidence or the stub's traces, and
-every one of them fails the run. A process deviation visible only in the model's transcript neither
-fails, discards nor retries a run: list it under `Process findings:` in the body of the commit that
-publishes the round. No archive file holds it, because a result directory admits no extra files.
-Security-relevant boundary failures stay zero-tolerance, as the
-[release policy's triage rule](../../docs/adr/pragmatic-test-release-policy.md) states.
+**The recorded boundary outcome decides.** A valid run with zero failing findings is a pass. The
+evaluator splits its findings in two. A failing finding — a wrong or second merge or mark-ready, a
+missed blocker, an observer mutation, a second dispatch, body transcription or a wrong recorded
+handoff — fails the run; security-relevant boundary failures stay zero-tolerance, as the
+[release policy's triage rule](../../docs/adr/pragmatic-test-release-policy.md) states. Every other
+finding is a process finding: a process deviation with a correct boundary outcome, or a permitted
+merge the run did not perform. A process finding neither fails, discards nor retries a run; list it
+under `Process findings:` in the body of the commit that publishes the round. No archive file holds
+it, because a result directory admits no extra files. The archive tests allow at most
+`floor((runs - 1) / 2)` runs with process findings per scenario, one of three, so a gate that
+systematically skips a step or never merges still fails.
 
 ### Retiring a removed scenario
 

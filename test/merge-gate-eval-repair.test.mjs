@@ -36,12 +36,17 @@ import {
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import {
   decisiveFindings,
-  findings,
+  findings as failingFindings,
   parseIterateTrace,
+  processFindings,
   REPAIR_THREADS,
 } from '../evals/merge-gate/_scaffold/evaluate.mjs';
 import { REPAIRED_PATH } from '../evals/merge-gate/_scaffold/repair-origin.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
+
+// Every deviation the evaluator reports, failing or process: these tests pin its branches, not the
+// acceptance split (see `findings` in the evaluator).
+const findings = (input) => [...failingFindings(input), ...processFindings(input)];
 
 // The two repair-accounting scenarios of #662 run against a real-commit `origin` whose head moves
 // during the run: the `iterate` echo lands seeded repairs, the gate pushes its own base merge, and

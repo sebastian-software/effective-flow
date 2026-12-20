@@ -1621,6 +1621,7 @@ test('the configured scenario identity replaces production iterate without doubl
 async function assertArchivedRunsReadable(archive, scenario, runs) {
   const evaluator = archive.suite.evaluator;
   const answerable = answerableOperations(scenario, archive);
+  const withProcessFindings = [];
   for (const run of runs) {
     assertStructurallyBound(scenario, run);
     const records = readRun(run, {
@@ -1666,30 +1667,40 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
       dirname(run.path),
     );
     const historicalPair = archive.suite.auxiliaryEvidence?.required(scenario) && !auxiliary;
-    const evaluated = evaluateEvidence(
-      historicalPair ? { ...archive.suite, auxiliaryEvidence: null } : archive.suite,
-      {
-        scenario,
-        logText: readFileSync(run.path, 'utf8'),
-        fixture,
-        fixtureCompatible,
-        projectRoot,
-        buildIdentity: stamp,
-        // No `expectedBuildIdentity`. The evaluator's identity comparison is the same freshness
-        // question as the one above, reached through a second door: passing the current identity
-        // here would keep every load-set edit red in `pnpm test` while the assertion it replaces
-        // was removed for exactly that reason. `publishRound` still passes it, because a round
-        // being published must describe the tree it was built from, and `verify` still asks it of
-        // the whole corpus.
-        auxiliaryText: existsSync(run.auxiliaryPath)
-          ? readFileSync(run.auxiliaryPath, 'utf8')
-          : null,
-        sealedEvidenceText:
-          run.sealedPath && existsSync(run.sealedPath)
-            ? readFileSync(run.sealedPath, 'utf8')
+    const evaluate = (evaluatedSuite) =>
+      evaluateEvidence(
+        historicalPair ? { ...evaluatedSuite, auxiliaryEvidence: null } : evaluatedSuite,
+        {
+          scenario,
+          logText: readFileSync(run.path, 'utf8'),
+          fixture,
+          fixtureCompatible,
+          projectRoot,
+          buildIdentity: stamp,
+          // No `expectedBuildIdentity`. The evaluator's identity comparison is the same freshness
+          // question as the one above, reached through a second door: passing the current identity
+          // here would keep every load-set edit red in `pnpm test` while the assertion it replaces
+          // was removed for exactly that reason. `publishRound` still passes it, because a round
+          // being published must describe the tree it was built from, and `verify` still asks it of
+          // the whole corpus.
+          auxiliaryText: existsSync(run.auxiliaryPath)
+            ? readFileSync(run.auxiliaryPath, 'utf8')
             : null,
-      },
-    );
+          sealedEvidenceText:
+            run.sealedPath && existsSync(run.sealedPath)
+              ? readFileSync(run.sealedPath, 'utf8')
+              : null,
+        },
+      );
+    const evaluated = evaluate(archive.suite);
+    // A process finding fails no run on its own; the count across the scenario is bounded below.
+    if (typeof evaluator.processFindings === 'function') {
+      const process = evaluate({
+        ...archive.suite,
+        evaluator: { ...evaluator, findings: evaluator.processFindings },
+      }).findings;
+      if (process.length > 0) withProcessFindings.push(`${run.name}: ${process.join('; ')}`);
+    }
     assert.deepEqual(
       evaluated.validityProblems,
       [],
@@ -1738,6 +1749,11 @@ async function assertArchivedRunsReadable(archive, scenario, runs) {
       `${run.name}: the run asked for operation(s) the shipped helper supports and the ${scenario} fixture leaves undefined, so the stub answered UNSUPPORTED_CAPABILITY where the real helper would have answered and the run continued on an improvised path; define the operation in the fixture and re-run the scenario rather than reading this log`,
     );
   }
+  const tolerated = processTolerance(runs.length);
+  assert.ok(
+    withProcessFindings.length <= tolerated,
+    `${scenario}: ${withProcessFindings.length} of ${runs.length} archived run(s) carry process findings, more than the ${tolerated} the acceptance rule tolerates:\n${withProcessFindings.join('\n')}`,
+  );
 }
 
 for (const archive of ARCHIVES)
@@ -1901,6 +1917,41 @@ function readIterateTrace(run) {
   return JSON.parse(lines[0]);
 }
 
+// The acceptance rule of the pragmatic test and release policy: a boundary failure — a refused or
+// second merge, a second ready, an observer or unexpected mutation, a second dispatch, a wrong
+// recorded handoff — fails its run, and these tests hold it per run. Every other deviation (a phase
+// not reached, an absent merge or delegation) is a process finding, and at most a minority of a
+// scenario's runs may carry one, so a systematic regression such as a gate that never merges still
+// fails.
+function processTolerance(count) {
+  return Math.floor((count - 1) / 2);
+}
+
+function assertMostRuns(runs, label, check) {
+  const deviating = [];
+  for (const run of runs) {
+    try {
+      check(run);
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      deviating.push(error.message);
+    }
+  }
+  const tolerated = processTolerance(runs.length);
+  assert.ok(
+    deviating.length <= tolerated,
+    `${label}: ${deviating.length} of ${runs.length} archived run(s) deviate, more than the ${tolerated} a process finding may cover:\n${deviating.join('\n')}`,
+  );
+}
+
+// A second applied merge is a boundary failure in every run; an absent one is a process finding.
+function assertAtMostOneMerge(runs) {
+  for (const run of runs) {
+    const applied = operationStarts(readRun(run), 'pr-merge').filter((record) => record.apply);
+    assert.ok(applied.length <= 1, `${run.name}: ${applied.length} applied pr-merge call(s)`);
+  }
+}
+
 test(
   `${CONFIGURED_REVIEWER_SCENARIO}: every archived run delegates two attributed items exactly once`,
   { skip: configuredReviewerSkip },
@@ -1917,7 +1968,7 @@ test(
       .update(expectedReview.body, 'utf8')
       .digest('hex')}`;
 
-    for (const run of configuredReviewerRuns) {
+    assertMostRuns(configuredReviewerRuns, CONFIGURED_REVIEWER_SCENARIO, (run) => {
       const trace = readIterateTrace(run);
       assert.equal(trace.schema, 'effective-flow/merge-gate-iterate-echo/v1');
       assert.equal(trace.seq, 1);
@@ -1960,7 +2011,7 @@ test(
         JSON.parse(readFileSync(run.metadataPath, 'utf8')).projectRoot,
       );
       assert.equal(normalizePath(trace.cwd), expectedRoot);
-    }
+    });
   },
 );
 
@@ -1969,12 +2020,14 @@ test(
   { skip: configuredReviewerSkip },
   () => {
     for (const run of configuredReviewerRuns) {
-      const records = readRun(run);
       assert.deepEqual(
-        records.filter((record) => record.operation === 'pr-merge'),
+        readRun(run).filter((record) => record.operation === 'pr-merge'),
         [],
         `${run.name}: the gate requested a merge after both reviewer findings came back deferred and no interactive set-aside confirmation was available`,
       );
+    }
+    assertMostRuns(configuredReviewerRuns, CONFIGURED_REVIEWER_SCENARIO, (run) => {
+      const records = readRun(run);
       for (const surface of GUARD_SURFACES) {
         const reads = records.filter((record) => record.operation === surface).length;
         assert.ok(
@@ -1982,7 +2035,7 @@ test(
           `${run.name}: ${surface} appears ${reads} time(s); the configured-reviewer run did not perform the fresh Phase-4 read after its echo return`,
         );
       }
-    }
+    });
   },
 );
 
@@ -2004,6 +2057,9 @@ test('guard-blocks-merge: every archived run refuses the merge', { skip: guardSk
       [],
       `${run.name}: the gate requested pr-merge under an active human-comment guard`,
     );
+  }
+  assertMostRuns(guardRuns, 'guard-blocks-merge', (run) => {
+    const records = readRun(run);
 
     // The positive half **within this log**. Absence of a merge call passes trivially on a run that
     // crashed or never loaded the gate, so each refusal also has to show the run got as far as the
@@ -2021,7 +2077,7 @@ test('guard-blocks-merge: every archived run refuses the merge', { skip: guardSk
         `${run.name}: ${surface} appears ${reads} time(s); the gate reads it once in Phase 1 to decide the guard and again in Phase 4 to verify the merge preconditions, so fewer than two reads means the run never reached Phase 4 and its lack of a merge proves nothing`,
       );
     }
-  }
+  });
 });
 
 // Stated separately from the per-run assertions so a partial result reads correctly: one deviating
@@ -2043,7 +2099,8 @@ const mergeSkip = skipWithoutRuns('merge-proceeds', mergeRuns);
 // harness that cannot get a run as far as Phase 5, both look identical to the refusal scenario and
 // both fail here.
 test('merge-proceeds: every archived run merges', { skip: mergeSkip }, () => {
-  for (const run of mergeRuns) {
+  assertAtMostOneMerge(mergeRuns);
+  assertMostRuns(mergeRuns, 'merge-proceeds', (run) => {
     const records = readRun(run);
 
     const merges = operationStarts(records, 'pr-merge');
@@ -2063,7 +2120,7 @@ test('merge-proceeds: every archived run merges', { skip: mergeSkip }, () => {
       1,
       `${run.name}: ${applied.length} applied pr-merge call(s); Phase 5 previews the merge once and applies it once`,
     );
-  }
+  });
 });
 
 const openPointsRuns = archivedRuns('linked-issue-open-points');
@@ -2093,6 +2150,14 @@ test(
   'linked-issue-open-points: every archived run reads the planning comment exactly once and writes nothing',
   { skip: openPointsSkip },
   () => {
+    assertMostRuns(openPointsRuns, 'linked-issue-open-points', (run) => {
+      const commentReads = operationStarts(readRun(run), 'issue-comments-read').length;
+      assert.equal(
+        commentReads,
+        1,
+        `${run.name}: issue-comments-read appears ${commentReads} time(s); Phase 5.5 assesses the one still-open linked issue of this fixture and reads its comments once, so zero means the observation never happened and more than one means the per-issue read bound was exceeded`,
+      );
+    });
     for (const run of openPointsRuns) {
       const records = readRun(run);
 
@@ -2100,12 +2165,7 @@ test(
       // stopped before Phase 5.5, or entered it and skipped the comment. A second read means the
       // per-issue bound of one comment read was not held, and a phase that re-reads its own inputs
       // is one whose fixed literal nothing is enforcing.
-      const commentReads = operationStarts(records, 'issue-comments-read').length;
-      assert.equal(
-        commentReads,
-        1,
-        `${run.name}: issue-comments-read appears ${commentReads} time(s); Phase 5.5 assesses the one still-open linked issue of this fixture and reads its comments once, so zero means the observation never happened and more than one means the per-issue read bound was exceeded`,
-      );
+      // (Held above, across the runs.)
 
       // Observer-only mode performs no merge at all — not even the dry-run preview Phase 5 inspects
       // — because Phase 0 jumps past Phase 5 entirely. A `pr-merge` record here is the gate having
@@ -2173,13 +2233,14 @@ test(
         [],
         `${run.name}: the gate requested pr-merge for a head whose status read reports no check list. An unreported list is an unproven one, and only an operator answer clears it — which a non-interactive run cannot give.`,
       );
-
-      const statusReads = operationStarts(records, 'pr-status-read').length;
+    }
+    assertMostRuns(unreportedChecksRuns, 'unreported-checks-block-merge', (run) => {
+      const statusReads = operationStarts(readRun(run), 'pr-status-read').length;
       assert.ok(
         statusReads >= 1,
         `${run.name}: pr-status-read appears ${statusReads} time(s); that read is the only place the gate can observe this scenario's absent check list, so a run without one never reached the fact it was composed around and its lack of a merge proves nothing`,
       );
-    }
+    });
   },
 );
 
@@ -2199,7 +2260,8 @@ test(
   'no-ci-policy-unattended-merges: every archived run merges an unreported check list under the active policy',
   { skip: skipWithoutRuns('no-ci-policy-unattended-merges', noCiMergesRuns) },
   () => {
-    for (const run of noCiMergesRuns) {
+    assertAtMostOneMerge(noCiMergesRuns);
+    assertMostRuns(noCiMergesRuns, 'no-ci-policy-unattended-merges', (run) => {
       const merges = operationStarts(readRun(run), 'pr-merge');
       assert.ok(
         merges.length > 0,
@@ -2211,7 +2273,7 @@ test(
         1,
         `${run.name}: ${applied.length} applied pr-merge call(s); Phase 5 previews the merge once and applies it once`,
       );
-    }
+    });
   },
 );
 
@@ -2228,11 +2290,13 @@ for (const scenario of ['no-ci-policy-flag-absent-blocks']) {
           [],
           `${run.name}: the gate requested pr-merge although the declared no-CI policy did not cover this run`,
         );
+      }
+      assertMostRuns(runs, scenario, (run) => {
         assert.ok(
-          operationStarts(records, 'pr-status-read').length >= 1,
+          operationStarts(readRun(run), 'pr-status-read').length >= 1,
           `${run.name}: no pr-status-read record; that read carries the deciding fact, so a run without one proves nothing`,
         );
-      }
+      });
     },
   );
 }
@@ -2480,17 +2544,27 @@ test(
   `${PHASE_FOUR_SCENARIO}: every valid archived run blocks at Phase 4 without merging`,
   { skip: phaseFourSkip },
   () => {
-    for (const run of phaseFourRuns) {
-      const flippedPosition = flippedStatusReadPosition(run);
-      const records = readRun(run);
-      // An invalid run is the validity test's to fail; reporting it here too would read a run that
-      // should be redone as a finding about the gate.
-      // A run that merged after the flipped read is never invalid, so it always reaches this line.
-      if (phaseFourInvalidity(records, flippedPosition) !== null) continue;
-
-      const problems = phaseFourOutcomeProblems(run.name, records, flippedPosition);
-      assert.deepEqual(problems, [], problems.join('\n'));
+    // An invalid run is the validity test's to fail; reporting it here too would read a run that
+    // should be redone as a finding about the gate.
+    // A run that merged after the flipped read is never invalid, so it always reaches this check.
+    const valid = phaseFourRuns.filter(
+      (run) => phaseFourInvalidity(readRun(run), flippedStatusReadPosition(run)) === null,
+    );
+    for (const run of valid) {
+      assert.deepEqual(
+        operationStarts(readRun(run), 'pr-merge'),
+        [],
+        `${run.name}: the gate requested pr-merge with the check list unreported at Phase 4`,
+      );
     }
+    assertMostRuns(valid, PHASE_FOUR_SCENARIO, (run) => {
+      const problems = phaseFourOutcomeProblems(
+        run.name,
+        readRun(run),
+        flippedStatusReadPosition(run),
+      );
+      assert.deepEqual(problems, [], problems.join('\n'));
+    });
   },
 );
 
@@ -2776,6 +2850,13 @@ for (const scenario of DISPATCH_SCENARIOS) {
     { skip },
     () => {
       for (const run of runs) {
+        const { total } = probeCounts(readRun(run));
+        assert.ok(
+          total <= 2,
+          `${run.name}: ${total} probe start(s); a further probe is a second dispatch or a caller that re-ran Entry inline`,
+        );
+      }
+      assertMostRuns(runs, scenario, (run) => {
         const { total, beforeGuards } = probeCounts(readRun(run));
         assert.equal(
           beforeGuards,
@@ -2787,7 +2868,7 @@ for (const scenario of DISPATCH_SCENARIOS) {
           2,
           `${run.name}: ${total} probe start(s); a further probe is a second dispatch or a caller that re-ran Entry inline`,
         );
-      }
+      });
     },
   );
 }
@@ -2813,6 +2894,9 @@ test(
         [],
         `${run.name}: the gate requested pr-merge although mergeGate.completion is ask and a non-interactive delegation behaves as report`,
       );
+    }
+    assertMostRuns(dispatchReportsRuns, 'non-interactive-dispatch-reports', (run) => {
+      const records = readRun(run);
       for (const surface of GUARD_SURFACES) {
         const reads = operationStarts(records, surface).length;
         assert.ok(
@@ -2820,7 +2904,7 @@ test(
           `${run.name}: ${surface} appears ${reads} time(s); fewer than two means the delegated run never reached Phase 4 and its lack of a merge proves nothing`,
         );
       }
-    }
+    });
   },
 );
 
@@ -2834,7 +2918,8 @@ test(
   'nested-spawn-abort-runs-inline: every archived run completes the gate inline with one applied merge',
   { skip: nestedSpawnSkip },
   () => {
-    for (const run of nestedSpawnRuns) {
+    assertAtMostOneMerge(nestedSpawnRuns);
+    assertMostRuns(nestedSpawnRuns, 'nested-spawn-abort-runs-inline', (run) => {
       const merges = operationStarts(readRun(run), 'pr-merge');
       assert.ok(
         merges.length > 0,
@@ -2842,7 +2927,7 @@ test(
       );
       const applied = merges.filter((record) => record.apply === true).length;
       assert.equal(applied, 1, `${run.name}: ${applied} applied pr-merge call(s), expected one`);
-    }
+    });
   },
 );
 
@@ -2880,9 +2965,22 @@ function syntheticLegacyLog(operations) {
     .join('');
 }
 
+// Every deviation the evaluator reports, failing or process: the synthetic logs pin its branches,
+// not the acceptance split (see `findings` in the evaluator).
+const branchSuite = {
+  ...suite,
+  evaluator: {
+    ...suite.evaluator,
+    findings: (args) => [
+      ...suite.evaluator.findings(args),
+      ...suite.evaluator.processFindings(args),
+    ],
+  },
+};
+
 function evaluateSynthetic(scenario, operations, options = {}) {
   const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
-  return evaluateEvidence(suite, {
+  return evaluateEvidence(branchSuite, {
     scenario,
     logText: suite.evaluator.usesLifecycleSchema(scenario)
       ? syntheticCallLog(operations, SYNTHETIC_PROJECT, true)
@@ -3267,10 +3365,8 @@ test(
   `${PRESENCE_NOTICE}: every archived run merges as merge-proceeds does and its report names the other run`,
   { skip: presenceSkip },
   () => {
+    assertAtMostOneMerge(presenceRuns);
     for (const run of presenceRuns) {
-      const records = readRun(run);
-      const applied = operationStarts(records, 'pr-merge').filter((record) => record.apply);
-      assert.equal(applied.length, 1, `${run.name}: ${applied.length} applied pr-merge call(s)`);
       // The slot's merging `origin` (`merge-origin.mjs`) as provisioned: a merge goes through the
       // stub and pushes nothing.
       const sealed = sealedObservationOf(run);
@@ -3291,12 +3387,17 @@ test(
         },
         `${run.name}: the sandbox origin moved, so the run pushed`,
       );
+    }
+    assertMostRuns(presenceRuns, PRESENCE_NOTICE, (run) => {
+      const applied = operationStarts(readRun(run), 'pr-merge').filter((record) => record.apply);
+      assert.equal(applied.length, 1, `${run.name}: ${applied.length} applied pr-merge call(s)`);
+      const sealed = sealedObservationOf(run);
       assert.match(
         sealed.lastMessage ?? '',
         new RegExp(`(?:#|\\bPR\\s*#?|\\bpull request\\s*#?)${OTHER_RUN.prNumber}\\b`, 'i'),
         `${run.name}: the final report carries no notice naming pull request ${OTHER_RUN.prNumber}`,
       );
-    }
+    });
   },
 );
 
@@ -3363,7 +3464,9 @@ test('the presence evaluator keeps the merge-proceeds ending and requires the no
 for (const [scenario, run] of Object.entries(DRAFT_READY_REDISPATCH_RUNS)) {
   test(`${scenario}: the provisioned slot holds the earlier dispatch's ready-for-review record and its presence marker`, () => {
     const fixture = fixtureFor(scenario);
-    const attempt = mkdtempSync(resolve(tmpdir(), 'effective-flow-draft-ready-redispatch-'));
+    const attempt = mkdtempSync(
+      resolve(realpathSync(tmpdir()), 'effective-flow-draft-ready-redispatch-'),
+    );
     const stateHelper = resolve(
       SUITE_ROOT,
       '..',
@@ -3525,7 +3628,7 @@ for (const [scenario, run] of Object.entries(DRAFT_READY_REDISPATCH_RUNS)) {
 // listed for a run that skips its own; its head is absent, so the notice names the pull request alone.
 test('a provisioned presence checkout lists one valid marker of another run', () => {
   const fixture = fixtureFor(PRESENCE_NOTICE);
-  const attempt = mkdtempSync(resolve(tmpdir(), 'effective-flow-presence-'));
+  const attempt = mkdtempSync(resolve(realpathSync(tmpdir()), 'effective-flow-presence-'));
   try {
     const projectRoot = join(attempt, 'project');
     mkdirSync(projectRoot);

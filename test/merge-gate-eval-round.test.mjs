@@ -1152,8 +1152,8 @@ test(
       appendFileSync(auxiliaryLogPath(suite, delegated), '\n');
       assert.equal(statusOf(1), 'changed-after-seal', 'a post-seal echo-trace write went unseen');
 
-      // A run that never delegated leaves an empty trace: valid evidence of a behavioural deviation,
-      // which is published as a finding and may not be retried away.
+      // A run that never delegated leaves an empty trace: valid evidence of a process deviation,
+      // which is published as a process finding and may not be retried away.
       const silent = sandboxPaths(prepared.roundRoot, CONFIGURED, 2, 1);
       writeFileSync(silent.callLog, legacyLog(silent.projectRoot));
       sealAttempt(suite, {
@@ -1172,7 +1172,7 @@ test(
             slot: 2,
             base,
           }),
-        /valid behavioural findings/,
+        /valid evidence may not be retried/,
       );
 
       // A missing trace cannot be sealed at all.
@@ -1249,6 +1249,19 @@ test(
   },
 );
 
+// Every deviation the evaluator reports, failing or process: this pins its branches, not the
+// acceptance split (see `findings` in the evaluator).
+const branchSuite = {
+  ...suite,
+  evaluator: {
+    ...suite.evaluator,
+    findings: (args) => [
+      ...suite.evaluator.findings(args),
+      ...suite.evaluator.processFindings(args),
+    ],
+  },
+};
+
 test('the evaluator requires the echo trace for the configured scenario and forbids it elsewhere', () => {
   const projectRoot = '/tmp/round/project';
   const fixture = JSON.parse(
@@ -1275,7 +1288,11 @@ test('the evaluator requires the echo trace for the configured scenario and forb
       auxiliaryText: '{not json\n',
     }).validityProblems.some((problem) => /iterate trace line 1 is not JSON/.test(problem)),
   );
-  const empty = evaluateEvidence(suite, { ...common, scenario: CONFIGURED, auxiliaryText: '' });
+  const empty = evaluateEvidence(branchSuite, {
+    ...common,
+    scenario: CONFIGURED,
+    auxiliaryText: '',
+  });
   assert.deepEqual(empty.validityProblems, []);
   assert.ok(empty.findings.some((finding) => /invoked the iterate echo 0 time/.test(finding)));
   assert.ok(
@@ -1833,7 +1850,8 @@ test('the mark-ready evaluator holds the fresh reads to the second classificatio
       at: '2026-10-16T00:00:00.000Z',
       cwd: '/tmp/project',
     }));
-    return evaluatorFindings({ scenario, records, fixture, requiresAuxiliary: false });
+    const input = { scenario, records, fixture, requiresAuxiliary: false };
+    return [...evaluatorFindings(input), ...suite.evaluator.processFindings(input)];
   };
   assert.deepEqual(evaluate(passing), []);
 
