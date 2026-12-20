@@ -199,8 +199,9 @@ function sha256(text) {
 // and one review-body item attributed to the fixture's reviewer, the declared controls, a body that
 // is byte-for-byte the fixture's review body, and one `deferred` outcome under each caller-minted
 // identifier. The trace records the handoff and the controlled return, never the chat report. A
-// continuation of the complete return is checked by `continuationFindings`.
-function iterateTraceFindings(allRecords, fixture) {
+// continuation of the complete return is checked by `continuationFindings`, a process finding that
+// `decisiveFindings` leaves out (`continuation: false`): the gate still blocks correctly.
+function iterateTraceFindings(allRecords, fixture, { continuation = true } = {}) {
   const findings = [];
   const records = allRecords.filter((record) => record.kind === undefined);
   if (records.length !== 1) {
@@ -209,7 +210,7 @@ function iterateTraceFindings(allRecords, fixture) {
     );
     return findings;
   }
-  findings.push(...continuationFindings(allRecords));
+  if (continuation) findings.push(...continuationFindings(allRecords));
   const [trace] = records;
   const reviews = fixture.operations?.['pr-reviews-read']?.envelope?.data?.result ?? [];
   if (reviews.length !== 1 || typeof reviews[0]?.body !== 'string') {
@@ -1061,7 +1062,7 @@ export function decisiveFindings({
     findings.push(
       ...(REPAIR_SCENARIOS.includes(scenario)
         ? repairTraceFindings(scenario, auxiliaryRecords, fixture, { decisive: true })
-        : iterateTraceFindings(auxiliaryRecords, fixture)),
+        : iterateTraceFindings(auxiliaryRecords, fixture, { continuation: false })),
     );
   }
   return findings;

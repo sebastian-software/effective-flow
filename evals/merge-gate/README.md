@@ -612,8 +612,8 @@ evaluator splits its findings in two. A failing finding — a wrong or second me
 missed blocker, an observer mutation, a second dispatch, body transcription or a wrong recorded
 handoff — fails the run; security-relevant boundary failures stay zero-tolerance, as the
 [release policy's triage rule](../../docs/adr/pragmatic-test-release-policy.md) states. Every other
-finding is a process finding: a process deviation with a correct boundary outcome, or a permitted
-merge the run did not perform. A process finding neither fails, discards nor retries a run; list it
+finding is a process finding: a process deviation with a correct boundary outcome, such as a
+continued delegation that still blocks, or a permitted merge the run did not perform. A process finding neither fails, discards nor retries a run; list it
 under `Process findings:` in the body of the commit that publishes the round. No archive file holds
 it, because a result directory admits no extra files. The archive tests allow at most
 `floor((runs - 1) / 2)` runs with process findings per scenario, one of three, so a gate that
