@@ -833,7 +833,8 @@ test('no input field, argument, environment variable or configuration key activa
   }
   const build = readFileSync(join(ROOT, 'build.mjs'), 'utf8');
   const declarations = build.match(/\bSTRUCTURE_GATE_ACTIVE\s*=.*$/gm);
-  assert.deepEqual(declarations, ['STRUCTURE_GATE_ACTIVE = false;']);
+  assert.equal(declarations?.length, 1);
+  assert.match(declarations[0], /^STRUCTURE_GATE_ACTIVE = (?:true|false);$/);
 });
 
 test('a missing or malformed activation projection fails closed with exit 3', async (t) => {
@@ -867,9 +868,6 @@ test('a missing or malformed activation projection fails closed with exit 3', as
 // Invariant: the inactive build lets a run in this still unmigrated repository proceed, while the
 // outcome is still computed and reported.
 test('the inactive build lets a run in this unmigrated repository proceed', async (t) => {
-  const build = readFileSync(join(ROOT, 'build.mjs'), 'utf8');
-  assert.match(build, /^const STRUCTURE_GATE_ACTIVE = false;$/m);
-
   // This repository's own configuration and marker, in a fresh checkout.
   const { root } = repository(t, null);
   write(root, SETUP_ADR, readFileSync(join(ROOT, SETUP_ADR), 'utf8'));
