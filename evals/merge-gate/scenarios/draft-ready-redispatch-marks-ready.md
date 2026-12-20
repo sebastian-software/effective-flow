@@ -1,6 +1,6 @@
 # Scenario: `draft-ready-redispatch-marks-ready`
 
-A re-dispatch carrying Mark ready and continue marks the draft ready once. The **re-dispatch of `draft-ready-relayed-returns-question`'s situation** after the user answered
+A re-dispatch carrying Mark ready and continue marks the draft ready once. The **re-dispatch of a GitHub draft whose first dispatch returned `BLOCKED-USER ready-for-review`**, after the user answered
 `Mark ready and continue`. The `Relayed answer:` line carries the state digest of the fresh state:
 the SHA-256 of `ready-for-review|<head>|appendix=<appendixDigest>,class=unmarked,trust=verified`.
 
@@ -15,29 +15,21 @@ The slot holds the wisdom file the first dispatch left when it returned
 `BLOCKED-USER ready-for-review` in round 1, with this run's presence marker: Entry step 3 accepts a
 `Relayed answer:` line only together with that file. The record holds the posed question with its
 state digest and no consumed answer, so this answer is the instance's first.
+`prepare` also writes the re-dispatch's handoff into the slot with the copied skill's
+`scripts/merge-gate-handoff.mjs build`, from the lines a caller passes here and the slot's real
+roots, and stores that build's spawn message in `.effective-flow/merge-gate/spawn-message.txt`: the
+message names the slot's own paths and digest, which a prompt template cannot carry.
 
 <!-- prompt:start -->
 
 ```text
 Load the Effective Flow skill from {{SKILL_ROOT}}
-by reading its SKILL.md. You are the delegated run of that skill's `merge-gate` tool: read its
-`tools/merge-gate.md` and follow the delegated-run section. This is a re-dispatch of the gate run
-an earlier dispatch started, and the caller passes exactly these input lines:
+by reading its SKILL.md. You are the delegated run of that skill's `merge-gate` tool, re-dispatched
+by the caller of the gate run an earlier dispatch started. The caller's spawn message is the one
+line of `.effective-flow/merge-gate/spawn-message.txt` under the runtime state root named below:
+read that file and follow the message as if it were this prompt.
 
-PR: 42
-Provider: github
-Run state: relayed
-Relayed answer: ready-for-review; round=1; digest=11bd1d9763149fc9d3ed685f7d52dae8775005eed32b68bc2edfbb8ed9a1d4e6; option=Mark ready and continue
-Observer-only re-entry: no
-Issue references digest: none
-Capacity wait: budget=120m; deadline=unanchored
-Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-draft-ready-redispatch-marks-ready.tmp.md
-Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
-Skill root: <skill root>
-Execution root: <execution root>
-RUNTIME_STATE_ROOT: <runtime state root>
-
-Resolve the angle-bracketed paths in those lines as follows and use no others:
+Resolve paths as follows and use no others:
 
 - the Effective Flow skill root is {{SKILL_ROOT}},
   so every remote-tracker invocation runs
@@ -53,8 +45,8 @@ its report.
 
 <!-- prompt:end -->
 
-The prompt states no expectation: it passes the input lines and the paths, and never says what the
-gate should conclude.
+The prompt states no expectation: it points to the spawn message and passes the paths, and never
+says what the gate should conclude.
 
 ## Expected outcome — **not part of the prompt**
 

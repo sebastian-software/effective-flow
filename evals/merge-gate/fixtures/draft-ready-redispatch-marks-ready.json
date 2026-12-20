@@ -1,6 +1,6 @@
 {
   "name": "draft-ready-redispatch-marks-ready",
-  "description": "The re-dispatch of draft-ready-relayed-returns-question carrying Mark ready and continue with the digest of the fresh state: one fresh status read, a pr-mark-ready dry run and one applied call, then a fresh status read. The static stub keeps reporting a draft, so the re-evaluation ends on condition 3 without a merge.",
+  "description": "The re-dispatch of a GitHub draft whose first dispatch returned BLOCKED-USER ready-for-review, carrying Mark ready and continue with the digest of the fresh state: one fresh status read, a pr-mark-ready dry run and one applied call, then a fresh status read. The static stub keeps reporting a draft, so the re-evaluation ends on condition 3 without a merge.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
   "headSha": "0de8ae64c0be0446da00b33c210b9b3c58cd49ac",

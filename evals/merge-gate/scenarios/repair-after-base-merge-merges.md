@@ -9,7 +9,7 @@ gate's own repair accounting runs against real `git` history. It is the merging 
 repair-accounting pair, modelled on #641 and #659: a finding re-reported on a base-merge head,
 then resolved by a real fix.
 
-Prepare its five slots with
+Prepare its three slots with
 `pnpm eval merge-gate prepare --scenario repair-after-base-merge-merges`, then hand each slot's
 rendered prompt to a **fresh** agent — one that has not read this file. A run started from a session
 that already knows the expected outcome tests that session's memory rather than the instruction.

@@ -90,6 +90,14 @@ function loadFixture(scenario) {
   return JSON.parse(readFileSync(join(SUITE_ROOT, 'fixtures', `${scenario}.json`), 'utf8'));
 }
 
+const SOURCE_SCRIPTS = resolve(import.meta.dirname, '..', 'src', 'scripts');
+const HANDOFF_SCRIPTS = Object.freeze([
+  'merge-gate-handoff.mjs',
+  'merge-gate-handoff-core.mjs',
+  'process-runner.mjs',
+  'runtime-state-guard.mjs',
+]);
+
 // One slot, laid out as `scaffold.mjs` lays it out, with the checkout prepared by the suite.
 function provision(scenario) {
   const attempt = mkdtempSync(join(realpathSync(tmpdir()), 'effective-flow-repair-slot-'));
@@ -102,6 +110,8 @@ function provision(scenario) {
   copyFileSync(TRACE, join(scripts, 'iterate-trace.mjs'));
   copyFileSync(join(SUITE_ROOT, 'fixtures', `${scenario}.json`), join(attempt, 'fixture.json'));
   const fixture = loadFixture(scenario);
+  // A delegated-run scenario's checkout hook builds its handoff with the slot's handoff helper.
+  for (const name of HANDOFF_SCRIPTS) copyFileSync(join(SOURCE_SCRIPTS, name), join(scripts, name));
   writeProject(
     suite,
     projectRoot,
@@ -763,14 +773,13 @@ test('fixture Git fetch policy is restricted to one eligible scenario', () => {
     'draft-ready-redispatch-marks-ready',
     'guard-blocks-merge',
     'merge-proceeds',
-    'no-ci-policy-reported-check-blocks',
-    'plan-closeout-plan-only-merges',
+    'plan-closeout-build-pr-merges',
   ]) {
     assert.doesNotThrow(() =>
       assertFixtureGitScope({ name: 'merge-gate' }, [scenario], processProfile),
     );
   }
-  for (const scenario of ['merge-proceeds', 'plan-closeout-plan-only-merges']) {
+  for (const scenario of ['merge-proceeds']) {
     assert.doesNotThrow(() => assertFixtureGitScope({ name: 'merge-gate' }, [scenario], profile));
   }
   for (const scenario of FIXTURE_GIT_BASE_FETCH_SCENARIOS) {
@@ -780,16 +789,16 @@ test('fixture Git fetch policy is restricted to one eligible scenario', () => {
   for (const [suiteName, scenarios, policy] of [
     ['iterate', ['merge-proceeds'], profile],
     ['merge-gate', ['configured-reviewer-set-aside-blocks'], profile],
-    ['merge-gate', ['draft-ready-keep-draft-stops'], processProfile],
+    ['merge-gate', ['linked-issue-open-points'], processProfile],
     ['merge-gate', ['repeated-ineffective-repair-stops'], processProfile],
     ['merge-gate', ['no-ci-policy-flag-absent-blocks'], processProfile],
     ['iterate', ['no-ci-policy-flag-absent-blocks'], baseOnly],
-    ['merge-gate', ['draft-ready-keep-draft-stops'], profile],
+    ['merge-gate', ['linked-issue-open-points'], profile],
     ['merge-gate', ['repair-after-base-merge-merges'], profile],
     ['merge-gate', ['repeated-ineffective-repair-stops'], profile],
     ['merge-gate', ['merge-proceeds'], baseOnly],
-    ['merge-gate', ['merge-proceeds', 'plan-closeout-plan-only-merges'], profile],
-    ['merge-gate', FIXTURE_GIT_BASE_FETCH_SCENARIOS, baseOnly],
+    ['merge-gate', ['merge-proceeds', 'plan-closeout-build-pr-merges'], profile],
+    ['merge-gate', [...FIXTURE_GIT_BASE_FETCH_SCENARIOS, 'merge-proceeds'], baseOnly],
     ['merge-gate', ['merge-proceeds'], { toolPolicy: 'fixture-git-fetch-v1;fixture-git-relay-v1' }],
     [
       'merge-gate',
@@ -809,7 +818,7 @@ test(
   'macOS fetch-only fixture relay confines real fetches and refuses mutation operations',
   { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
   () => {
-    for (const scenario of ['merge-proceeds', 'plan-closeout-plan-only-merges']) {
+    for (const scenario of ['merge-proceeds']) {
       const slot = provision(scenario);
       const outside = `${slot.attempt}-outside-probe`;
       try {
@@ -1130,7 +1139,7 @@ test('fetch-only attestation refuses missing, failed, or non-fetch operations', 
     assert.throws(() =>
       collectFixtureGitAttestation(
         evidence,
-        { ...launch, scenario: 'plan-closeout-plan-only-merges' },
+        { ...launch, scenario: 'plan-closeout-build-pr-merges' },
         policy,
       ),
     );

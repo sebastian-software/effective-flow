@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { canonicalDigest, digestOf } from '../evals/_scaffold/build-identity.mjs';
 import { supportedTrackerOperations } from '../evals/_scaffold/evaluate.mjs';
 import { verifyFreshness } from '../evals/_scaffold/round-core.mjs';
-import { REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { LEGACY_COMPLETE_RUNS, ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import { copyRestampedResults } from './support/merge-gate-round-fixtures.mjs';
 import { runVerify } from './support/merge-gate-round-helpers.mjs';
@@ -165,10 +165,12 @@ test(
       copyRestampedResults(resultsDir);
       const shortScenario = 'unreported-checks-block-merge';
       const directory = resolve(resultsDir, shortScenario);
-      // One slot removed, not all of them: the boundary this protects is "fewer than required", and
-      // deleting the directory would only re-assert the absent case the neighbour already covers.
-      for (const name of readdirSync(directory).filter((entry) =>
-        entry.startsWith(`run-${REQUIRED_RUNS}.`),
+      // The archive keeps one run fewer than a three-run round, not none: the boundary this protects
+      // is "fewer than required", and deleting the directory would only re-assert the absent case
+      // the neighbour already covers. (Four runs of a five-run archive are surplus, not short.)
+      const kept = ROUND_RUNS - 1;
+      for (const name of readdirSync(directory).filter(
+        (entry) => Number(/^run-(\d+)\./.exec(entry)?.[1]) > kept,
       )) {
         rmSync(resolve(directory, name));
       }
@@ -177,10 +179,7 @@ test(
       assert.equal(report.status, 0, `report mode must not fail on a verdict: ${report.stderr}`);
       assert.match(
         report.stdout,
-        new RegExp(
-          `^${shortScenario}\\tshort\\t${REQUIRED_RUNS - 1}/${REQUIRED_RUNS} run\\(s\\)`,
-          'm',
-        ),
+        new RegExp(`^${shortScenario}\\tshort\\t${kept}/${ROUND_RUNS} run\\(s\\)`, 'm'),
         report.stdout,
       );
 
@@ -196,14 +195,14 @@ test(
 );
 
 // The count wrong in the other direction, and its own state rather than a flavour of `short`. A
-// single `runs.length !== REQUIRED_RUNS` test reports six archived runs as `short 6/5 run(s)` and
+// single "not the required count" test reports six archived runs as `short 6/3 run(s)` and
 // sends an operator to finish a round that is already over-complete, when the actual question is
 // what put a sixth slot in a published directory — a hand copy, an interrupted publication, two
 // rounds merged by hand. `ensureCanonicalGeneration` refuses the same shape at publication as
 // unexpected files, so the report names it too instead of calling it something else.
 //
 // Like `short` it fails strict while every run it holds is current: a directory of an unexpected
-// size is not evidence anybody can read as five of five, whichever side of five it is on.
+// size is not evidence anybody can read as a complete generation, whichever side it is on.
 test(
   'verify reports a surplus round apart from a short one and fails strict on it',
   { timeout: 120_000 },
@@ -216,13 +215,13 @@ test(
       copyRestampedResults(resultsDir);
       const surplusScenario = 'unreported-checks-block-merge';
       const directory = resolve(resultsDir, surplusScenario);
-      const extra = REQUIRED_RUNS + 1;
+      const extra = LEGACY_COMPLETE_RUNS + 1;
       for (const name of readdirSync(directory).filter((entry) =>
-        entry.startsWith(`run-${REQUIRED_RUNS}.`),
+        entry.startsWith(`run-${LEGACY_COMPLETE_RUNS}.`),
       )) {
         cpSync(
           resolve(directory, name),
-          resolve(directory, name.replace(`run-${REQUIRED_RUNS}.`, `run-${extra}.`)),
+          resolve(directory, name.replace(`run-${LEGACY_COMPLETE_RUNS}.`, `run-${extra}.`)),
         );
       }
 
@@ -230,7 +229,7 @@ test(
       assert.equal(report.status, 1, `surplus must fail report mode: ${report.stderr}`);
       assert.match(
         report.stdout,
-        new RegExp(`^${surplusScenario}\\tsurplus\\t${extra}/${REQUIRED_RUNS} run\\(s\\)`, 'm'),
+        new RegExp(`^${surplusScenario}\\tsurplus\\t${extra}/${ROUND_RUNS} run\\(s\\)`, 'm'),
         report.stdout,
       );
       assert.doesNotMatch(report.stdout, new RegExp(`^${surplusScenario}\\tshort\\t`, 'm'));

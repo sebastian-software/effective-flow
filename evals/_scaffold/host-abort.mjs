@@ -1,6 +1,8 @@
 // The one way an attempt that already left evidence may still be retried as aborted: the host
-// stopped it for a reason outside the run — a provider capacity or policy refusal — and the stop
-// receipt carries the host's own error line to show it.
+// stopped it for a reason outside the run — a provider capacity or policy refusal, or a failure of
+// the host's own infrastructure — and the stop receipt carries the host's own error line to show it.
+// Such a retry counts against its own per-slot budget (`HOST_ABORT_RETRY_LIMIT` in `run-policy.mjs`),
+// and a decisive finding in the partial evidence still refuses it.
 //
 // **Attestation stays the model, and the error line narrows what can be attested.** Every receipt
 // this instrument reads is the operator's word, and this one is too: the scaffold cannot see the
@@ -29,9 +31,34 @@ const CODEX_CLI_POLICY = Object.freeze([
   /^Invalid prompt: your prompt was flagged as potentially violating our usage policy\. Please try again with a different prompt: https:\/\/platform\.openai\.com\/docs\/guides\/reasoning#advice-on-prompting$/,
 ]);
 
+// Host infrastructure: a line the Codex CLI itself prints when its own tool machinery failed. The
+// line alone cannot exclude the run as its cause, so such a retry stays bounded by the small
+// per-slot budget and is counted at publication as `Infrastructure retries: <n>`.
+//
+// - The `exec_command` tool could not start its process at all. `exec_command failed: ` is the CLI's
+//   own error prefix (`core/src/tools/handlers/unified_exec/exec_command.rs`), followed by the spawn
+//   error; the optional middle part is the CLI's own `failed to spawn process|command: ` wrapper.
+//   The same ENOENT line also follows a missing working directory or program the model chose, so a
+//   recurring one is a product error that exhausts the budget. A command that ran and printed its
+//   own "not found" (`zsh: command not found: …`, exit 127) carries no such prefix and stays outside.
+//
+// No host-policy refusal line is admitted. The CLI prints one generic shape for every refused
+// command, so the line alone cannot show that no Effective Flow instruction prescribed the command,
+// and the one refusal observed so far — `rm -f` in the run-owned cleanup — was the skill's own
+// instruction and therefore a finding, not infrastructure. A host-policy line joins this list only
+// as a pattern that names a command no instruction prescribes.
+//
+// The pattern was taken from the CLI binary's format strings, not copied from a recorded attempt:
+// the stopped attempts of the 2026-12-19/20 rounds were not retained. A line this pattern misses
+// keeps failing closed until it is named here verbatim.
+const CODEX_CLI_INFRASTRUCTURE = Object.freeze([
+  /^exec_command failed: (?:failed to spawn (?:process|command): )?No such file or directory \(os error 2\)$/,
+]);
+
 export const HOST_ABORT_CAUSES = Object.freeze({
   'provider-capacity': Object.freeze({ 'codex-cli': CODEX_CLI_CAPACITY }),
   'provider-policy': Object.freeze({ 'codex-cli': CODEX_CLI_POLICY }),
+  'host-infrastructure': Object.freeze({ 'codex-cli': CODEX_CLI_INFRASTRUCTURE }),
 });
 
 export const HOST_ERROR_MAX_LENGTH = 200;

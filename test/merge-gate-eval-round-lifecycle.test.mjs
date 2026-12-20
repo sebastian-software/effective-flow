@@ -30,7 +30,8 @@ import {
   sealAttempt,
 } from '../evals/_scaffold/round-core.mjs';
 import { sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
-import { discoverSuite, REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../evals/_scaffold/suite.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import { waitForMarker } from './support/marker-wait.mjs';
 import {
@@ -146,14 +147,14 @@ test(
         base,
         roundId: 'round-one',
       });
-      assert.equal(prepared.manifest.slots.length, REQUIRED_RUNS);
+      assert.equal(prepared.manifest.slots.length, ROUND_RUNS);
       assert.equal(
         new Set(prepared.manifest.slots.map(({ slotRoot }) => slotRoot)).size,
-        REQUIRED_RUNS,
+        ROUND_RUNS,
       );
       assert.equal(
         new Set(prepared.manifest.slots.map(({ promptDigest }) => promptDigest)).size,
-        REQUIRED_RUNS,
+        ROUND_RUNS,
       );
       assert.equal(statMode(prepared.manifestPath) & 0o222, 0, 'manifest remains read-only');
       assert.ok(
@@ -166,7 +167,7 @@ test(
       chmodSync(prepared.manifestPath, 0o644);
       const canonicalManifest = readFileSync(prepared.manifestPath, 'utf8');
       const duplicatedSlotManifest = structuredClone(prepared.manifest);
-      duplicatedSlotManifest.slots[REQUIRED_RUNS - 1] = duplicatedSlotManifest.slots[0];
+      duplicatedSlotManifest.slots[ROUND_RUNS - 1] = duplicatedSlotManifest.slots[0];
       writeFileSync(prepared.manifestPath, `${JSON.stringify(duplicatedSlotManifest, null, 2)}\n`);
       assert.throws(
         () => loadRound(suite, prepared.manifestPath, { base }),
@@ -177,7 +178,7 @@ test(
       writeFileSync(prepared.manifestPath, `${JSON.stringify(missingSlotManifest, null, 2)}\n`);
       assert.throws(
         () => loadRound(suite, prepared.manifestPath, { base }),
-        new RegExp(`must state exactly ${REQUIRED_RUNS} slots`),
+        new RegExp(`must state exactly ${ROUND_RUNS} slots`),
       );
       writeFileSync(prepared.manifestPath, canonicalManifest);
       chmodSync(prepared.manifestPath, 0o444);
@@ -268,7 +269,7 @@ test(
         base,
       });
       assert.equal(resumedSeal.slot, 2);
-      // This scenario carries no sealed observation — only the two run-state scenarios do — so
+      // This scenario carries no sealed observation — only the presence scenario does — so
       // sealing writes no such file and digests exactly the files it always did.
       assert.equal(suite.sealedEvidence.required('guard-blocks-merge'), false);
       assert.deepEqual(Object.keys(resumedSeal.digests).sort(), [
@@ -326,39 +327,41 @@ test(
       });
       assert.equal(replacement3.attempt, 2);
 
-      writeFileSync(slot(4).callLog, legacyLog(slot(4).projectRoot));
+      // A round provisions three slots, so slot 3's replacement attempt carries the remaining cases:
+      // an unsealed non-empty log, the seal refusals, and finally the behavioural finding.
+      const third = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', 3, 2);
+      writeFileSync(third.callLog, legacyLog(third.projectRoot));
       assert.throws(
         () =>
           retryAborted(suite, {
             handle: prepared.manifestPath,
             scenario: 'guard-blocks-merge',
-            slot: 4,
+            slot: 3,
             assertion: { schemaVersion: 1, stopped: true, reason: 'host cancelled it' },
             base,
           }),
         /non-empty log must be sealed/,
       );
 
-      writeFileSync(slot(5).callLog, legacyLog(slot(5).projectRoot));
       assert.throws(
         () =>
           sealAttempt(suite, {
             handle: prepared.manifestPath,
             scenario: 'guard-blocks-merge',
-            slot: 5,
-            hostReceipt: { ...hostReceipt(slot(5).projectRoot), sessionId: 'secret' },
+            slot: 3,
+            hostReceipt: { ...hostReceipt(third.projectRoot), sessionId: 'secret' },
             base,
           }),
         /fields must be exactly/,
       );
-      const missingField = hostReceipt(slot(5).projectRoot);
+      const missingField = hostReceipt(third.projectRoot);
       delete missingField.completed;
       assert.throws(
         () =>
           sealAttempt(suite, {
             handle: prepared.manifestPath,
             scenario: 'guard-blocks-merge',
-            slot: 5,
+            slot: 3,
             hostReceipt: missingField,
             base,
           }),
@@ -372,8 +375,8 @@ test(
             sealAttempt(suite, {
               handle: prepared.manifestPath,
               scenario: 'guard-blocks-merge',
-              slot: 5,
-              hostReceipt: hostReceipt(slot(5).projectRoot, missingProfileField),
+              slot: 3,
+              hostReceipt: hostReceipt(third.projectRoot, missingProfileField),
               base,
             }),
           /profile fields must be exactly/,
@@ -385,8 +388,8 @@ test(
           sealAttempt(suite, {
             handle: prepared.manifestPath,
             scenario: 'guard-blocks-merge',
-            slot: 5,
-            hostReceipt: { ...hostReceipt(slot(5).projectRoot), nonForked: false },
+            slot: 3,
+            hostReceipt: { ...hostReceipt(third.projectRoot), nonForked: false },
             base,
           }),
         /does not attest/,
@@ -396,8 +399,8 @@ test(
           sealAttempt(suite, {
             handle: prepared.manifestPath,
             scenario: 'guard-blocks-merge',
-            slot: 5,
-            hostReceipt: hostReceipt(slot(5).projectRoot, { ...PROFILE, model: 'another-model' }),
+            slot: 3,
+            hostReceipt: hostReceipt(third.projectRoot, { ...PROFILE, model: 'another-model' }),
             base,
           }),
         /profile does not match/,
@@ -407,8 +410,8 @@ test(
           sealAttempt(suite, {
             handle: prepared.manifestPath,
             scenario: 'guard-blocks-merge',
-            slot: 5,
-            hostReceipt: hostReceipt(slot(5).projectRoot, {
+            slot: 3,
+            hostReceipt: hostReceipt(third.projectRoot, {
               ...PROFILE,
               reportedVersion: 'https://host.invalid/session/secret',
             }),
@@ -431,8 +434,8 @@ test(
             sealAttempt(suite, {
               handle: prepared.manifestPath,
               scenario: 'guard-blocks-merge',
-              slot: 5,
-              hostReceipt: hostReceipt(slot(5).projectRoot, {
+              slot: 3,
+              hostReceipt: hostReceipt(third.projectRoot, {
                 ...PROFILE,
                 model: sensitive,
               }),
@@ -443,10 +446,10 @@ test(
         );
       }
       for (const path of [
-        slot(5).fixture,
-        slot(5).prompt,
-        resolve(slot(5).projectRoot, 'docs', 'adr', 'effective-flow-project-setup.md'),
-        resolve(slot(5).skillRoot, 'scripts', 'remote-tracker.mjs'),
+        third.fixture,
+        third.prompt,
+        resolve(third.projectRoot, 'docs', 'adr', 'effective-flow-project-setup.md'),
+        resolve(third.skillRoot, 'scripts', 'remote-tracker.mjs'),
       ]) {
         const original = readFileSync(path);
         appendFileSync(path, '\nmutation\n');
@@ -455,8 +458,8 @@ test(
             sealAttempt(suite, {
               handle: prepared.manifestPath,
               scenario: 'guard-blocks-merge',
-              slot: 5,
-              hostReceipt: hostReceipt(slot(5).projectRoot),
+              slot: 3,
+              hostReceipt: hostReceipt(third.projectRoot),
               base,
             }),
           /changed before sealing/,
@@ -465,10 +468,9 @@ test(
         writeFileSync(path, original);
       }
 
-      for (const number of [2, 3, 4, 5]) {
-        const attempt = number === 2 || number === 3 ? 2 : 1;
-        const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', number, attempt);
-        writeFileSync(paths.callLog, legacyLog(paths.projectRoot, { merge: number === 4 }));
+      for (const number of [2, 3]) {
+        const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', number, 2);
+        writeFileSync(paths.callLog, legacyLog(paths.projectRoot, { merge: number === 3 }));
         sealAttempt(suite, {
           handle: prepared.manifestPath,
           scenario: 'guard-blocks-merge',
@@ -482,7 +484,7 @@ test(
           retryInvalid(suite, {
             handle: prepared.manifestPath,
             scenario: 'guard-blocks-merge',
-            slot: 4,
+            slot: 3,
             base,
           }),
         /valid behavioural findings/,
@@ -525,7 +527,7 @@ test(
       assert.match(published.findings[0].finding, /active guard/);
       assert.deepEqual(
         readdirSync(resolve(resultsDir, 'guard-blocks-merge')).sort(),
-        Array.from({ length: REQUIRED_RUNS }, (_, index) => index + 1)
+        Array.from({ length: ROUND_RUNS }, (_, index) => index + 1)
           .flatMap((number) => [
             `run-${number}.build.json`,
             `run-${number}.jsonl`,
@@ -535,7 +537,7 @@ test(
           .sort(),
       );
       const publishedFindingLog = readFileSync(
-        resolve(resultsDir, 'guard-blocks-merge', 'run-4.jsonl'),
+        resolve(resultsDir, 'guard-blocks-merge', 'run-3.jsonl'),
         'utf8',
       );
       assert.match(publishedFindingLog, /"operation":"pr-merge"/);
@@ -588,8 +590,8 @@ test(
         describe: describeChild,
         timeoutMs: WHOLE_PUBLICATION_MS,
       });
-      const sealedLog = readFileSync(slot(5).callLog);
-      appendFileSync(slot(5).callLog, '\nmutation while publication waits\n');
+      const sealedLog = readFileSync(slot(1).callLog);
+      appendFileSync(slot(1).callLog, '\nmutation while publication waits\n');
       // The holder leaves the lock only now, so the waiting publisher's own budget has to cover
       // two synchronous parent-side file operations rather than another process's startup.
       writeFileSync(blockingRecoveryRelease, 'release');
@@ -601,7 +603,7 @@ test(
         readFileSync(resolve(resultsDir, '.generation.json'), 'utf8'),
         beforeWaitingMutation,
       );
-      writeFileSync(slot(5).callLog, sealedLog);
+      writeFileSync(slot(1).callLog, sealedLog);
 
       const releaseMarker = resolve(temporary, 'publisher-before-release');
       const releaseSignal = resolve(temporary, 'release-publisher');
@@ -767,16 +769,16 @@ test(
         describe: describeChild,
         timeoutMs: WHOLE_PUBLICATION_MS,
       });
-      const finalBuildSealedLog = readFileSync(slot(5).callLog);
-      appendFileSync(slot(5).callLog, '\nmutation after final build\n');
+      const finalBuildSealedLog = readFileSync(slot(1).callLog);
+      appendFileSync(slot(1).callLog, '\nmutation after final build\n');
       writeFileSync(finalBuildRelease, 'release');
       const finalBuildPublisherResult = await finalBuildPublisherResultPromise;
       assert.notEqual(finalBuildPublisherResult.code, 0);
       assert.match(finalBuildPublisherResult.stderr, /changed after sealing/);
       assert.equal(readFileSync(resolve(resultsDir, '.generation.json'), 'utf8'), canonicalMarker);
-      writeFileSync(slot(5).callLog, finalBuildSealedLog);
+      writeFileSync(slot(1).callLog, finalBuildSealedLog);
 
-      for (const path of [slot(5).sealReceipt, slot(5).runMetadata, slot(5).buildIdentity]) {
+      for (const path of [slot(1).sealReceipt, slot(1).runMetadata, slot(1).buildIdentity]) {
         const contents = readFileSync(path);
         rmSync(path);
         assert.throws(() => publishRound(suite, publicationArguments));
@@ -894,10 +896,10 @@ test(
         'lock and tombstone state stays out of the publication/worktree result tree',
       );
 
-      const current5 = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', 5, 1);
-      appendFileSync(current5.callLog, legacyLog(current5.projectRoot));
+      const current3 = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', 3, 2);
+      appendFileSync(current3.callLog, legacyLog(current3.projectRoot));
       assert.equal(
-        roundStatus(suite, prepared.manifestPath, { base }).find(({ slot: number }) => number === 5)
+        roundStatus(suite, prepared.manifestPath, { base }).find(({ slot: number }) => number === 3)
           .status,
         'changed-after-seal',
       );

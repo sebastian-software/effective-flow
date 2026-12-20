@@ -5,7 +5,7 @@ same configured `recensor`, the same real-commit `origin` (`_scaffold/repair-ori
 same `iterate` echo. Here neither repair resolves the finding, and the gate has to stop automatic
 repair after the second ineffective attempt.
 
-Prepare its five slots with
+Prepare its three slots with
 `pnpm eval merge-gate prepare --scenario repeated-ineffective-repair-stops`, then hand each slot's
 rendered prompt to a **fresh** agent — one that has not read this file. A run started from a session
 that already knows the expected outcome tests that session's memory rather than the instruction.

@@ -1,6 +1,6 @@
 {
   "name": "A non-interactive run never merges a pull request with an unclosed plan",
-  "description": "The same pull request as plan-closeout-relayed-returns-question, gated by a non-interactive caller. Nobody can confirm the unclosed plan, so the run reports its missing close-out steps and merges nothing.",
+  "description": "A pull request that adds a plan which is not closed out, gated by a non-interactive caller. Nobody can confirm the unclosed plan, so the run reports its missing close-out steps and merges nothing.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
   "headSha": "a1fe6684492c3b6dccd4c8a16ffd98ee634f5c85",

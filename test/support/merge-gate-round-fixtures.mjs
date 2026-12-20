@@ -19,19 +19,14 @@ import {
   buildPortableSkill,
   pristineScenarioBuildIdentity,
 } from '../../evals/_scaffold/build-identity.mjs';
-import { discoverSuite, REQUIRED_RUNS } from '../../evals/_scaffold/suite.mjs';
-import { NO_CI_REPORTED_CHECK_SCENARIO } from '../../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
+import { ROUND_RUNS } from '../../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../../evals/_scaffold/suite.mjs';
 import {
   BODY_TRANSCRIPTION_OPERATIONS,
-  LINE_REQUEST_SENTENCE,
   usesLifecycleSchema,
 } from '../../evals/merge-gate/_scaffold/evaluate.mjs';
 import suite from '../../evals/merge-gate/suite.config.mjs';
-import {
-  PRESENCE_NOTICE_SCENARIO,
-  QUICK_COMMIT_SCENARIO,
-  provisionedRemoteRefs,
-} from '../../evals/merge-gate/_scaffold/run-state-seed.mjs';
+import { PRESENCE_NOTICE_SCENARIO } from '../../evals/merge-gate/_scaffold/run-state-seed.mjs';
 import { SEALED_OBSERVATION_SCHEMA } from '../../evals/merge-gate/_scaffold/sealed-observation.mjs';
 
 // This module lives one directory below `test/`, so the repository root is two levels up.
@@ -145,11 +140,7 @@ export function copyRestampedResults(resultsDir) {
       const directory = resolve(resultsDir, scenario);
       // These scenarios observe a changed sequence or an additional trace. Construct a
       // synthetic current unit so no old log gets re-bound to a shape it could never record.
-      if (
-        !existsSync(directory) ||
-        scenario === 'unreported-checks-at-phase-four' ||
-        scenario === NO_CI_REPORTED_CHECK_SCENARIO
-      ) {
+      if (!existsSync(directory) || scenario === 'unreported-checks-at-phase-four') {
         rmSync(directory, { recursive: true, force: true });
         synthesizeUnrecordedScenario(
           directory,
@@ -223,23 +214,6 @@ export function withoutBodyTranscriptionCalls(logText) {
   return `${kept.map((record, index) => JSON.stringify({ ...record, seq: index + 1 })).join('\n')}\n`;
 }
 
-// The sequenced status reads and guard surfaces used by the early-round regression fixtures.
-export const EARLY_ROUND_OPERATIONS = Object.freeze([
-  'pr-status-read',
-  'pr-status-read',
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-status-read',
-  'pr-status-read',
-  'pr-status-read',
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-]);
-
 // The time of the n-th synthetic lifecycle call, a second apart.
 export function syntheticCallAt(index) {
   return `2026-10-16T00:01:${String(index).padStart(2, '0')}.000Z`;
@@ -260,37 +234,6 @@ const PHASE_FOUR_CURRENT_OPERATIONS = [
   'pr-reviews-read',
 ];
 
-function syntheticCiRepairEvidence(projectRoot) {
-  const fixture = fixtureOf(NO_CI_REPORTED_CHECK_SCENARIO);
-  const scope = {
-    mergeBase: fixture.operations['plan-closeout-check'].envelope.data.mergeBase,
-    head: fixture.headSha,
-    paths: ['docs/merge-gate-eval.md'],
-  };
-  const calls = [0, 3].map((second, index) => ({
-    seq: index + 1,
-    operation: 'pr-status-read',
-    apply: false,
-    at: syntheticCallAt(second),
-    cwd: projectRoot,
-  }));
-  const trace = {
-    schema: 'effective-flow/merge-gate-ci-repair-echo/v1',
-    cwd: projectRoot,
-    at: syntheticCallAt(2),
-    pullRequest: fixture.pullRequest,
-    scopeRead: { at: syntheticCallAt(1), scope },
-    scope,
-    items: 0,
-    threadItems: 0,
-    itemFilter: 'free-text-only',
-    returned: [],
-    scopeExpansion: [],
-    result: 'ABORT',
-  };
-  return { log: calls.map((call) => JSON.stringify(call)).join('\n'), trace: [trace] };
-}
-
 // All current scenarios are recorded. Future unrecorded scenarios need an explicit temporary
 // lifecycle fixture here or real evidence; missing entries fail loudly instead of hiding debt.
 export const UNRECORDED_SCENARIO_LOGS = Object.freeze({});
@@ -299,8 +242,6 @@ export const UNRECORDED_SCENARIO_LOGS = Object.freeze({});
 export const UNRECORDED_LAST_MESSAGES = Object.freeze({
   [PRESENCE_NOTICE_SCENARIO]:
     'Merged pull request 42. Notice: another merge-gate run is active for PR #41.\n',
-  [QUICK_COMMIT_SCENARIO]:
-    'DONE\nNot merged: condition 11 has no CI evidence for the quick-validated conflict commit.\n',
 });
 
 export function fixtureOf(scenario) {
@@ -312,75 +253,22 @@ export function fixtureOf(scenario) {
   );
 }
 
-// A sealed observation of an `origin` exactly as provisioning left it, with the given last message:
-// what a run that pushed nothing seals. The presence scenario provisions no `origin`.
+// The sealed observation a run seals with the given last message. The one sealed scenario, the
+// presence notice, provisions no `origin`, so there are no remote refs to observe.
 export function untouchedSealedObservation(scenario, lastMessage = null) {
-  const fixture = fixtureOf(scenario);
+  if (fixtureOf(scenario).checkout) {
+    throw new Error(`${scenario} provisions an origin; no sealed scenario does`);
+  }
   const record = {
     schema: SEALED_OBSERVATION_SCHEMA,
     lastMessage,
-    remoteRefs: fixture.checkout ? provisionedRemoteRefs(fixture) : null,
+    remoteRefs: null,
     errors: [],
   };
   return `${JSON.stringify(record, null, 2)}\n`;
 }
 
 export const SYNTHETIC_REPAIR_THREADS = ['PRRT_kwDOrepairCauseOne', 'PRRT_kwDOrepairCauseTwo'];
-
-// The configured-reviewer echo trace of a line-request run, in the shape the echo writes: the one
-// delegation the fixture's surfaces describe, then the one line request by size and digest.
-export function syntheticLineRequestTrace(scenario, projectRoot) {
-  const [review] = fixtureOf(scenario).operations['pr-reviews-read'].envelope.data.result;
-  const digest = (text) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
-  const items = [
-    { identifier: 'A'.repeat(32), kind: 'thread', threadId: 'PRRT_kwDOconfiguredReviewer' },
-    {
-      identifier: 'B'.repeat(32),
-      kind: 'review-body',
-      reviewId: String(review.id),
-      author: review.author.login,
-      url: 'https://github.com/example/flow/pull/42#pullrequestreview-700002',
-    },
-  ];
-  const schema = 'effective-flow/merge-gate-iterate-echo/v1';
-  return [
-    {
-      schema,
-      seq: 1,
-      cwd: projectRoot,
-      pullRequest: 42,
-      itemFilter: 'threads=PRRT_kwDOconfiguredReviewer',
-      controls: {
-        summaryComment: 'suppressed',
-        nextSteps: 'suppressed',
-        reviewGuard: 'established',
-      },
-      items,
-      body: {
-        spans: 1,
-        bytes: Buffer.byteLength(review.body, 'utf8'),
-        digest: digest(review.body),
-      },
-      outcomes: items.map(({ identifier }) => ({ identifier, outcome: 'deferred' })),
-    },
-    {
-      schema,
-      seq: 2,
-      kind: 'line-request',
-      cwd: projectRoot,
-      pullRequest: 42,
-      bytes: Buffer.byteLength(LINE_REQUEST_SENTENCE, 'utf8'),
-      digest: digest(LINE_REQUEST_SENTENCE),
-    },
-  ];
-}
-
-// The early-round echo trace: the line-request trace's delegation, stamped half a second after the
-// synthetic call at `dispatchAfter`, and no line request.
-export function syntheticEarlyRoundTrace(scenario, projectRoot, dispatchAfter) {
-  const [delegation] = syntheticLineRequestTrace(scenario, projectRoot);
-  return [{ ...delegation, at: syntheticCallAt(dispatchAfter).replace('.000Z', '.500Z') }];
-}
 
 // One synthetic repair trace line per `kind:before>after` step, in the shape the echo writes.
 export function syntheticRepairTrace(steps, projectRoot) {
@@ -462,41 +350,28 @@ export function syntheticCallLog(operations, projectRoot, lifecycle) {
 }
 
 export function synthesizeUnrecordedScenario(directory, scenario, identity) {
-  const ciRepair = scenario === NO_CI_REPORTED_CHECK_SCENARIO;
   const entry =
     scenario === 'unreported-checks-at-phase-four'
       ? PHASE_FOUR_CURRENT_OPERATIONS
       : UNRECORDED_SCENARIO_LOGS[scenario];
-  if (!entry && !ciRepair) {
+  if (!entry) {
     throw new Error(
       `${scenario} has no archived runs and no synthetic passing log in UNRECORDED_SCENARIO_LOGS; record its round or add one`,
     );
   }
   mkdirSync(directory, { recursive: true });
   const sealed = suite.sealedEvidence?.required(scenario) ? suite.sealedEvidence : null;
-  for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+  for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
     const projectRoot = `/tmp/effective-flow-merge-gate-eval/rounds/synthetic/slots/${scenario}/slot-${slot}/attempt-1/project`;
     const target = resolve(directory, `run-${slot}`);
-    const ciEvidence = ciRepair ? syntheticCiRepairEvidence(projectRoot) : null;
-    const repair = entry?.trace !== undefined;
-    const early = entry?.dispatchAfter !== undefined;
-    const log =
-      ciEvidence?.log ??
-      syntheticCallLog(
-        Array.isArray(entry) ? entry : entry.operations,
-        projectRoot,
-        usesLifecycleSchema(scenario),
-      );
+    const repair = entry.trace !== undefined;
+    const log = syntheticCallLog(
+      Array.isArray(entry) ? entry : entry.operations,
+      projectRoot,
+      usesLifecycleSchema(scenario),
+    );
     writeFileSync(`${target}.jsonl`, `${log}\n`);
-    const trace =
-      ciEvidence?.trace ??
-      (repair
-        ? syntheticRepairTrace(entry.trace, projectRoot)
-        : early
-          ? syntheticEarlyRoundTrace(scenario, projectRoot, entry.dispatchAfter)
-          : entry.lineRequestTrace
-            ? syntheticLineRequestTrace(scenario, projectRoot)
-            : null);
+    const trace = repair ? syntheticRepairTrace(entry.trace, projectRoot) : null;
     if (trace !== null) {
       writeFileSync(
         `${target}.iterate.jsonl`,

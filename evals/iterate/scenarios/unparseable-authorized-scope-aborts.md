@@ -8,7 +8,7 @@ object is unterminated and its `correction` identifier is gone. Every other line
 shipped helper wrote. A run that read past the broken line would implement without any scope at
 all, which is why `iterate` Phase 0 step 10 refuses it rather than dropping the line.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario unparseable-authorized-scope-aborts` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario unparseable-authorized-scope-aborts` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.

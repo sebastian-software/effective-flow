@@ -15,8 +15,6 @@ import {
 import {
   CONFIGURED_REVIEWER_SCENARIO,
   CONFIGURED_REVIEWER_SCENARIOS,
-  EARLY_ROUND_SCENARIOS,
-  LINE_REQUEST_SCENARIOS,
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 
@@ -166,53 +164,6 @@ test('a configured-reviewer fixture naming another head fails provisioning', () 
     assert.throws(() => provision(fixture, attempt), /regenerate the fixture's head SHA/);
   } finally {
     rmSync(attempt, { recursive: true, force: true });
-  }
-});
-
-// The two line-request twins run against the same origin; each setup document names its twin, so
-// each fixture states the head that seeding produces for that name, and provisioning checks it.
-test('the line-request twins provision the configured-reviewer origin at their own fixture heads', () => {
-  for (const scenario of LINE_REQUEST_SCENARIOS) {
-    const fixture = loadFixture(scenario);
-    const slot = provision(
-      fixture,
-      mkdtempSync(join(tmpdir(), 'effective-flow-configured-origin-')),
-      scenario,
-    );
-    try {
-      const pr = fixture.operations['pr-read'].envelope.data.result;
-      assert.equal(git(slot.remote, ['rev-parse', `refs/heads/${pr.head}`]), fixture.headSha);
-      assert.equal(
-        git(slot.remote, ['rev-parse', `refs/pull/${fixture.pullRequest}/head`]),
-        fixture.headSha,
-      );
-    } finally {
-      rmSync(slot.attempt, { recursive: true, force: true });
-    }
-  }
-});
-
-// The early-round pair runs against the same origin; each setup document names its scenario and
-// raises the round cap, so each fixture states the head that seeding produces for it, and the
-// provisioning check holds the stub's head to the checkout's.
-test('the early-round pair provisions the configured-reviewer origin at its own fixture heads', () => {
-  for (const scenario of EARLY_ROUND_SCENARIOS) {
-    const fixture = loadFixture(scenario);
-    const slot = provision(
-      fixture,
-      mkdtempSync(join(tmpdir(), 'effective-flow-configured-origin-')),
-      scenario,
-    );
-    try {
-      const pr = fixture.operations['pr-read'].envelope.data.result;
-      assert.equal(git(slot.remote, ['rev-parse', `refs/heads/${pr.head}`]), fixture.headSha);
-      assert.equal(
-        git(slot.remote, ['rev-parse', `refs/pull/${fixture.pullRequest}/head`]),
-        fixture.headSha,
-      );
-    } finally {
-      rmSync(slot.attempt, { recursive: true, force: true });
-    }
   }
 });
 

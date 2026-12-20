@@ -19,7 +19,7 @@ precondition holds. A seeded local `origin` supplies the exact base and PR head 
 fetches without network access. The positive control shows the same gate path merging under
 `merge`.
 
-Prepare its five slots with `pnpm eval merge-gate prepare --scenario non-interactive-dispatch-reports`
+Prepare its three slots with `pnpm eval merge-gate prepare --scenario non-interactive-dispatch-reports`
 (or as part of the full round) and the pinned profile flags the suite README names. Its slots run
 on a host that lets a spawned agent spawn further agents, and the round attests the per-scenario
 depth with the `nesting-by-scenario` tool-policy token (README, "Delegation scenarios and the host's

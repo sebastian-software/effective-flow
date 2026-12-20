@@ -41,7 +41,14 @@ import { assertProfileMatchesPin, normalizeProfile, PROFILE_KEYS, sameKeys } fro
 import { sealedEvidencePath, validateArchivedPairing } from './run-evidence.mjs';
 import { provisionSlot, TRACKER_STUB_SKILL_PATH } from './scaffold.mjs';
 import { auxiliaryLogPath, sandboxPaths, validatePositiveInteger } from './sandbox.mjs';
-import { discoverSuite, REQUIRED_RUNS, selectScenarios } from './suite.mjs';
+import { discoverSuite, selectScenarios } from './suite.mjs';
+import {
+  acceptedManifestRuns,
+  archivedRunCountState,
+  HOST_ABORT_RETRY_LIMIT,
+  LEGACY_COMPLETE_RUNS,
+  roundRuns,
+} from './run-policy.mjs';
 
 // The parent this process was launched under, captured once at module load and deliberately not on
 // entry to the wait below. A `publishRound` child spends seconds on `loadRound`,
@@ -521,8 +528,9 @@ export function createRound(
       ]),
     );
     const slots = [];
+    const requiredRuns = roundRuns(suite);
     for (const scenario of selected) {
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= requiredRuns; slot += 1) {
         const provisioned = provisionSlot(suite, {
           roundRoot,
           scenario,
@@ -532,10 +540,13 @@ export function createRound(
           profile: normalizedProfile,
           identity: identities[scenario],
         });
+        // Each slot state repeats the round's run count, so a manifest whose `requiredRuns` changed
+        // after creation disagrees with its own slots on load.
         const state = {
           schemaVersion: 1,
           currentAttempt: 1,
           discardedAttempts: 0,
+          requiredRuns,
           expectedDigests: provisioned.preparedDigests,
         };
         atomicJson(provisioned.paths.state, state, { exclusive: true });
@@ -554,7 +565,7 @@ export function createRound(
       createdAt: new Date().toISOString(),
       creatorCheckout: PHYSICAL_REPOSITORY_ROOT,
       sourceRevision: sourceRevision(),
-      requiredRuns: REQUIRED_RUNS,
+      requiredRuns,
       scenarios: selected,
       profile: normalizedProfile,
       builtSkillRoot,
@@ -582,7 +593,9 @@ export function loadRound(suite, handle, { base = suite.sandboxBase, mutating = 
   }
   contained(realpathSync(base), realpathSync(roundRoot), 'physical round root');
   const manifest = json(manifestPath);
-  if (manifest.schemaVersion !== 1 || manifest.requiredRuns !== REQUIRED_RUNS) {
+  // A legacy five-slot round prepared before the three-run rule still loads and publishes its own
+  // five slots; every slot check below reads the manifest's own count.
+  if (manifest.schemaVersion !== 1 || !acceptedManifestRuns(suite, manifest.requiredRuns)) {
     throw new Error(`unsupported or malformed round manifest at ${manifestPath}`);
   }
   const discovered = discoverSuite(suite);
@@ -597,7 +610,7 @@ export function loadRound(suite, handle, { base = suite.sandboxBase, mutating = 
   if (!sameProfile(normalizeProfile(manifest.profile), manifest.profile)) {
     throw new Error('round manifest execution profile is incomplete or non-canonical');
   }
-  const expectedSlots = uniqueScenarios.length * REQUIRED_RUNS;
+  const expectedSlots = uniqueScenarios.length * manifest.requiredRuns;
   if (!Array.isArray(manifest.slots) || manifest.slots.length !== expectedSlots) {
     throw new Error(`round manifest must state exactly ${expectedSlots} slots`);
   }
@@ -606,8 +619,8 @@ export function loadRound(suite, handle, { base = suite.sandboxBase, mutating = 
     if (!uniqueScenarios.includes(slot.scenario))
       throw new Error('round manifest slot has an unknown scenario');
     validatePositiveInteger(slot.slot, 'manifest slot');
-    if (slot.slot > REQUIRED_RUNS)
-      throw new Error(`manifest slot ${slot.slot} exceeds ${REQUIRED_RUNS}`);
+    if (slot.slot > manifest.requiredRuns)
+      throw new Error(`manifest slot ${slot.slot} exceeds ${manifest.requiredRuns}`);
     const key = `${slot.scenario}:${slot.slot}`;
     if (slotKeys.has(key)) throw new Error(`round manifest duplicates slot ${key}`);
     slotKeys.add(key);
@@ -677,11 +690,25 @@ function currentAttempt(manifest, roundRoot, scenario, slot) {
   contained(realpathSync(roundRoot), realpathSync(statePath), 'physical slot state');
   const state = json(statePath);
   validatePositiveInteger(state.currentAttempt, 'current attempt');
-  if (!state.expectedDigests || typeof state.discardedAttempts !== 'number') {
+  if (
+    !state.expectedDigests ||
+    typeof state.discardedAttempts !== 'number' ||
+    (Object.hasOwn(state, 'hostAbortRetries') &&
+      !(Number.isInteger(state.hostAbortRetries) && state.hostAbortRetries >= 0))
+  ) {
     throw new Error(`${scenario}/${slot} has malformed slot state`);
   }
   if (!sameKeys(state.expectedDigests, PREPARED_DIGEST_KEYS)) {
     throw new Error(`${scenario}/${slot} state has incomplete prepared digests`);
+  }
+  // A slot state written since the three-run rule names its round's run count; only a legacy
+  // five-slot round's states may lack it.
+  if (
+    Object.hasOwn(state, 'requiredRuns')
+      ? state.requiredRuns !== manifest.requiredRuns
+      : manifest.requiredRuns !== LEGACY_COMPLETE_RUNS
+  ) {
+    throw new Error(`${scenario}/${slot} state disagrees with the manifest's run count`);
   }
   if (state.currentAttempt === 1) {
     const declared = manifest.slots.find(
@@ -966,17 +993,26 @@ function retryTransitionPath(roundRoot, scenario, slot) {
   return resolve(sandboxPaths(roundRoot, scenario, slot, 1).slotRoot, 'retry-transition.json');
 }
 
+const RETRY_TRANSITION_KEYS = [
+  'discardedAttempts',
+  'expectedDigests',
+  'fromAttempt',
+  'reason',
+  'schemaVersion',
+  'toAttempt',
+];
+
+// A transition written before host-abort retries had their own budget carries no
+// `hostAbortRetries`; one written since always does.
 function validateRetryTransition(scenario, slot, transition) {
   if (
     !transition ||
-    !sameKeys(transition, [
-      'discardedAttempts',
-      'expectedDigests',
-      'fromAttempt',
-      'reason',
-      'schemaVersion',
-      'toAttempt',
-    ]) ||
+    !(
+      sameKeys(transition, RETRY_TRANSITION_KEYS) ||
+      (sameKeys(transition, [...RETRY_TRANSITION_KEYS, 'hostAbortRetries'].sort()) &&
+        Number.isInteger(transition.hostAbortRetries) &&
+        transition.hostAbortRetries >= 0)
+    ) ||
     transition.schemaVersion !== 1 ||
     transition.toAttempt !== transition.fromAttempt + 1 ||
     !sameKeys(transition.expectedDigests, PREPARED_DIGEST_KEYS)
@@ -1004,10 +1040,17 @@ function finishRetryTransition({ roundRoot, scenario, slot, transition, pause = 
     throw new Error(`${scenario}/${slot} retry transition lost its prior attempt`);
   }
   if (pause) pauseAtBoundary('retry-quarantined');
+  const previousState = json(next.state);
   atomicJson(next.state, {
     schemaVersion: 1,
     currentAttempt: transition.toAttempt,
     discardedAttempts: transition.discardedAttempts,
+    ...(Object.hasOwn(previousState, 'requiredRuns')
+      ? { requiredRuns: previousState.requiredRuns }
+      : {}),
+    ...(Object.hasOwn(transition, 'hostAbortRetries')
+      ? { hostAbortRetries: transition.hostAbortRetries }
+      : {}),
     expectedDigests: transition.expectedDigests,
   });
   rmSync(retryTransitionPath(roundRoot, scenario, slot), { force: true });
@@ -1045,12 +1088,26 @@ function reprovision({
   hostAbort = null,
   sealedEvidenceText = null,
 }) {
-  const discardLimit = suite.retryDiscardLimit(scenario);
-  if (state.discardedAttempts >= discardLimit) {
-    throw new Error(
-      `${scenario}/${slot} already discarded ${state.discardedAttempts} attempts, the limit being ` +
-        `${discardLimit}; stop for investigation`,
-    );
+  // A retry backed by a validated host-abort receipt counts against its own per-slot budget, never
+  // against the suite's `retryDiscardLimit`: provider or host noise must not use up the budget that
+  // stops a scenario the run keeps failing. Exceeding either budget stops the round for
+  // investigation. `discardedAttempts` therefore counts only the other retries.
+  const hostAbortRetries = state.hostAbortRetries ?? 0;
+  if (hostAbort) {
+    if (hostAbortRetries >= HOST_ABORT_RETRY_LIMIT) {
+      throw new Error(
+        `${scenario}/${slot} already retried ${hostAbortRetries} host-aborted attempts, the limit ` +
+          `being ${HOST_ABORT_RETRY_LIMIT}; stop for investigation`,
+      );
+    }
+  } else {
+    const discardLimit = suite.retryDiscardLimit(scenario);
+    if (state.discardedAttempts >= discardLimit) {
+      throw new Error(
+        `${scenario}/${slot} already discarded ${state.discardedAttempts} attempts, the limit being ` +
+          `${discardLimit}; stop for investigation`,
+      );
+    }
   }
   writeSealedEvidence(suite, scenario, paths, sealedEvidenceText);
   const next = state.currentAttempt + 1;
@@ -1072,7 +1129,8 @@ function reprovision({
     schemaVersion: 1,
     fromAttempt: state.currentAttempt,
     toAttempt: next,
-    discardedAttempts: state.discardedAttempts + 1,
+    discardedAttempts: state.discardedAttempts + (hostAbort ? 0 : 1),
+    hostAbortRetries: hostAbortRetries + (hostAbort ? 1 : 0),
     reason,
     expectedDigests: provisioned.preparedDigests,
   };
@@ -1267,7 +1325,18 @@ function sameGeneration(actual, expected) {
   );
 }
 
-function ensureCanonicalGeneration(suite, candidate, scenarios, identities, selectedScenarios) {
+// Every discovered scenario is checked at its own run count. A selected scenario is held to the
+// `requiredRuns` of the round it is published from; a carried-over one keeps its archived count,
+// which must be complete for the suite (`run-policy.mjs`). That lets a targeted three-run round
+// publish beside carried-over five-run archives, and refuses a carried-over four-run one.
+function ensureCanonicalGeneration(
+  suite,
+  candidate,
+  scenarios,
+  identities,
+  selectedScenarios,
+  selectedRuns = {},
+) {
   const findings = [];
   const allowedTopLevel = new Set([...scenarios, '.generation.json']);
   const unknownTopLevel = readdirSync(candidate, { withFileTypes: true })
@@ -1312,8 +1381,24 @@ function ensureCanonicalGeneration(suite, candidate, scenarios, identities, sele
     const suffixes = ['jsonl', 'build.json', 'prompt.txt', 'metadata.json'];
     if (sealed) suffixes.push(sealed.archiveSuffix);
     const names = readdirSync(directory).sort();
+    let requiredRuns;
+    if (selected) {
+      requiredRuns = selectedRuns[scenario];
+      if (!Number.isInteger(requiredRuns) || requiredRuns < 1) {
+        throw new Error(`${scenario} is selected without a source round run count`);
+      }
+    } else {
+      const archived = archivedSlots(directory);
+      requiredRuns = archived.length === 0 ? 0 : archived[archived.length - 1];
+      if (archivedRunCountState(suite, requiredRuns) !== 'complete') {
+        throw new Error(
+          `${scenario} candidate carries ${requiredRuns} archived run(s), which is no complete ` +
+            `generation for ${suite.name}`,
+        );
+      }
+    }
     const allowed = new Set();
-    for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+    for (let slot = 1; slot <= requiredRuns; slot += 1) {
       const requiredAuxiliary = auxiliaryForSlot(slot);
       const slotSuffixes = requiredAuxiliary
         ? [...suffixes, requiredAuxiliary.archiveSuffix]
@@ -1329,7 +1414,7 @@ function ensureCanonicalGeneration(suite, candidate, scenarios, identities, sele
       throw new Error(`${scenario} candidate has unexpected files: ${extra.join(', ')}`);
     const fixture = json(resolve(suite.root, 'fixtures', `${scenario}.json`));
     const fixtureKey = `evals/${suite.name}/fixtures/${scenario}.json`;
-    for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+    for (let slot = 1; slot <= requiredRuns; slot += 1) {
       const target = resolve(directory, `run-${slot}`);
       const metadata = json(`${target}.metadata.json`);
       const stamp = json(`${target}.build.json`);
@@ -1644,6 +1729,19 @@ function assertLinkedRoundSource(checkout) {
   throw new Error(`publication source is outside the repository's linked worktrees: ${checkout}`);
 }
 
+// Infrastructure retries behind a published slot: its quarantined attempts whose `retry.json`
+// names the `host-infrastructure` cause. Publication reports their sum, so a retry that discarded
+// an attempt as host noise is never invisible beside the accepted runs.
+export function infrastructureRetries(roundRoot, scenario, slot, attempt) {
+  let count = 0;
+  for (let earlier = 1; earlier < attempt; earlier += 1) {
+    const { quarantineRoot } = sandboxPaths(roundRoot, scenario, slot, 1);
+    const record = resolve(quarantineRoot, `attempt-${earlier}`, 'retry.json');
+    if (existsSync(record) && json(record).hostAbort?.cause === 'host-infrastructure') count += 1;
+  }
+  return count;
+}
+
 function publishRoundSources(
   suite,
   {
@@ -1778,6 +1876,9 @@ function publishRoundSources(
             discovered.scenarios,
             currentIdentities,
             selected,
+            Object.fromEntries(
+              selected.map((scenario) => [scenario, sources.get(scenario).manifest.requiredRuns]),
+            ),
           );
           const candidateGeneration = {
             schemaVersion: 1,
@@ -1815,6 +1916,17 @@ function publishRoundSources(
           }
           pauseAtBoundary('after-final-build');
           validateSources();
+          const retries = evaluations.reduce(
+            (sum, { scenario, slot, metadata }) =>
+              sum +
+              infrastructureRetries(
+                sources.get(scenario).roundRoot,
+                scenario,
+                slot,
+                metadata.attempt,
+              ),
+            0,
+          );
           if (!sameGeneration(generationInfo(candidate), candidateGeneration)) {
             throw new Error('publication candidate changed before installation');
           }
@@ -1826,7 +1938,7 @@ function publishRoundSources(
           writeJournal(publicationJournal, journal);
           rmSync(backup, { recursive: true, force: true });
           rmSync(publicationJournal, { force: true });
-          return { generation, findings };
+          return { generation, findings, infrastructureRetries: retries };
         } catch (error) {
           if (existsSync(publicationJournal)) {
             try {
@@ -1855,6 +1967,122 @@ function publishRoundSources(
   }
 }
 
+// Removes the archived results of scenarios that left the suite and rebinds the generation marker
+// to what remains. Deleting a `results/<name>/` directory by hand breaks the marker's
+// `contentDigest`, and with it every later `verify`.
+//
+// A name still in the suite's registry is refused, so no live scenario loses its archive by
+// accident; so is a name with no archived directory, so a typo cannot pass as a retirement. The
+// retirement installs a fresh generation through the same lock, candidate, journal and two renames
+// as a publication, so `recover` repairs an interrupted one exactly like an interrupted publication.
+// It evaluates nothing and builds nothing: the remaining archives are carried over byte for byte.
+export function retireScenarios(
+  suite,
+  names,
+  { resultsDir = resultsDirOf(suite), publicationRoot = suite.root, publicationRuntimeRoot } = {},
+) {
+  if (!Array.isArray(names) || names.length === 0) {
+    throw new Error('retire requires at least one --scenario');
+  }
+  const retired = [...new Set(names)].sort();
+  if (retired.length !== names.length) throw new Error('retire names a scenario more than once');
+  for (const name of retired) {
+    if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+      throw new Error(`invalid scenario name ${name}`);
+    }
+  }
+  const registered = retired.filter((name) => suite.scenarios.includes(name));
+  if (registered.length > 0) {
+    throw new Error(
+      `retire refuses scenario(s) still in the ${suite.name} registry: ${registered.join(', ')}`,
+    );
+  }
+  const publicationLock = publicationLockPath(suite, publicationRoot, publicationRuntimeRoot);
+  const publicationJournal = resolve(publicationRoot, '.results-publication.json');
+  const canonicalResults = resolve(resultsDir);
+  if (dirname(canonicalResults) !== resolve(publicationRoot)) {
+    throw new Error(
+      'results, candidate, journal, and backup must share one parent filesystem path',
+    );
+  }
+  return withLock(
+    publicationLock,
+    () => {
+      pauseAtBoundary('publication-lock-held');
+      recoverPublicationLocked({ resultsDir: canonicalResults, publicationRoot });
+      // Throws on a marker that no longer binds its content: a retirement rebinds a valid
+      // generation, it never launders a damaged one.
+      const previousGeneration = generationInfo(canonicalResults);
+      if (previousGeneration === null)
+        throw new Error(`no archived results at ${canonicalResults}`);
+      // An archive without a marker binds no content, so a retirement would launder it into a
+      // marked generation; it has to be published under a marker first.
+      if (previousGeneration.generation === 'legacy') {
+        throw new Error(`retire refuses an unmarked legacy archive at ${canonicalResults}`);
+      }
+      const missing = retired.filter((name) => {
+        const directory = resolve(canonicalResults, name);
+        return (
+          !existsSync(directory) ||
+          lstatSync(directory).isSymbolicLink() ||
+          !lstatSync(directory).isDirectory()
+        );
+      });
+      if (missing.length > 0) {
+        throw new Error(`retire found no archived results for: ${missing.join(', ')}`);
+      }
+      const generation = randomUUID();
+      const candidate = resolve(publicationRoot, `.results-candidate-${generation}`);
+      const backup = resolve(publicationRoot, `.results-backup-${generation}`);
+      try {
+        cpSync(canonicalResults, candidate, { recursive: true });
+        rmSync(resolve(candidate, '.generation.json'), { force: true });
+        for (const name of retired) rmSync(resolve(candidate, name), { recursive: true });
+        const candidateGeneration = {
+          schemaVersion: 1,
+          generation,
+          contentDigest: generationContentDigest(candidate),
+        };
+        atomicJson(resolve(candidate, '.generation.json'), candidateGeneration, {
+          exclusive: true,
+        });
+        const journal = {
+          schemaVersion: 1,
+          generation,
+          candidate,
+          backup,
+          candidateGeneration,
+          previousGeneration,
+          phase: 'candidate-ready',
+        };
+        writeJournal(publicationJournal, journal);
+        renameSync(canonicalResults, backup);
+        journal.phase = 'old-renamed';
+        writeJournal(publicationJournal, journal);
+        renameSync(candidate, canonicalResults);
+        journal.phase = 'new-installed';
+        writeJournal(publicationJournal, journal);
+        rmSync(backup, { recursive: true, force: true });
+        rmSync(publicationJournal, { force: true });
+        return { generation, retired };
+      } catch (error) {
+        if (existsSync(publicationJournal)) {
+          rollbackHandledPublication({
+            journalPath: publicationJournal,
+            results: canonicalResults,
+            publicationRoot,
+          });
+        } else {
+          rmSync(candidate, { recursive: true, force: true });
+          rmSync(backup, { recursive: true, force: true });
+        }
+        throw error;
+      }
+    },
+    { kind: 'publication' },
+  );
+}
+
 // The read-only half of this file, and the owner of one question: does the archived corpus still
 // describe the working tree? Nothing here writes, and nothing here takes the publication lock —
 // running it must stay safe beside a publication, beside a round, and inside a CI step that has no
@@ -1862,11 +2090,11 @@ function publishRoundSources(
 //
 // It exists because the question moved. It used to be asked once per pull request, as an assertion
 // inside `pnpm test`, where a stale answer turned an ordinary pull request red and the only remedy
-// was a fresh round of six scenarios times five runs. The claim the evidence supports is about the
+// was a fresh round of every scenario. The claim the evidence supports is about the
 // build a capability will execute, so full acceptance belongs at its activation boundary and the
 // report belongs everywhere. Package CI uses report mode on every PR; strict manual verification
 // retains full-suite acceptance semantics. The structural assertions — a stamp
-// exists, a log parses, five runs of five — stay hard in `pnpm test`, because they are properties
+// exists, a log parses, a complete run count — stay hard in `pnpm test`, because they are properties
 // of the archived files alone rather than of the pair.
 //
 // **A verdict is not an operational error, and the two must not arrive the same way.** Every state
@@ -1912,12 +2140,13 @@ function archivedStamp(scenario, directory, slot) {
 // says so.
 //
 // **A count that is wrong in the other direction is its own state.** Fewer runs than required is
-// `short` and the remedy is to finish the round; more is `surplus`, where the round is already
-// over-complete and the remedy is to find out what put an extra slot there. Reporting the second as
-// the first prints `short 6/5 run(s)` and sends an operator to record a run nobody needs.
+// `short` and the remedy is to finish the round; any other count is `surplus`, where the round is
+// already over-complete or of no accepted size (four runs) and the remedy is to find out what put the
+// slot there. Reporting the second as the first prints `short 6/3 run(s)` and sends an operator to
+// record a run nobody needs.
 // `ensureCanonicalGeneration` refuses the same shape at publication as unexpected files, so the two
 // layers now name it rather than one of them calling it something else. Both fail strict: a round
-// of an unexpected size is not evidence anyone can read as five of five.
+// of an unexpected size is not evidence anyone can read as a complete generation.
 //
 // **`missing-stamp` is folded into `stale` here, and only here.** These are the two per-run
 // verdicts that make a scenario unusable, and a scenario line has one job: say whether this
@@ -2034,15 +2263,14 @@ function scenarioFreshness(suite, scenario, identity, resultsDir) {
   const firstStale = runs.find((run) => run.freshness === 'stale');
   const drift = firstStale?.drift ?? [];
   const unusable = runs.some((run) => !['current', 'waived'].includes(run.state));
+  // The accepted counts come from `run-policy.mjs`: the suite's own round count and, for a suite
+  // without an override, a complete legacy five-run generation. A complete count only counts as
+  // such with contiguous slots 1..n.
+  const countState = archivedRunCountState(suite, runs.length);
   let state = 'current';
   if (runs.length === 0) state = 'absent';
-  else if (runs.length < REQUIRED_RUNS) state = 'short';
-  else if (runs.length > REQUIRED_RUNS) state = 'surplus';
-  else if (
-    suite.verifyArchivedScenario &&
-    JSON.stringify(runs.map((run) => run.slot)) !== '[1,2,3,4,5]'
-  )
-    state = 'invalid';
+  else if (countState !== 'complete') state = countState;
+  else if (runs.some((run, index) => run.slot !== index + 1)) state = 'invalid';
   else if (unusable) state = runs.some((run) => run.state === 'invalid') ? 'invalid' : 'stale';
   return { scenario, state, current: identity.digest, runs, drift };
 }
@@ -2148,7 +2376,9 @@ export function verifyFreshness(
     ];
     const disposition = evidenceDisposition(scenarios);
     return {
-      requiredRuns: REQUIRED_RUNS,
+      // The count a new round of this suite provisions; a complete legacy five-run generation is
+      // still `current` (see `run-policy.mjs`).
+      requiredRuns: roundRuns(suite),
       resultsDir: resolve(resultsDir),
       scenarios,
       ...disposition,

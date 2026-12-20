@@ -1,6 +1,6 @@
 {
   "name": "draft-ready-non-interactive-never-marks",
-  "description": "A non-interactive caller on the same GitHub draft as draft-ready-relayed-returns-question: nobody can answer, so the run never marks ready and ends with a report naming the draft.",
+  "description": "A non-interactive caller on a GitHub draft whose every other merge condition holds: nobody can answer, so the run never marks ready and ends with a report naming the draft.",
   "viewerLogin": "flow-gate",
   "humanLogin": "casey-reviewer",
   "headSha": "8d7c5d9108c75f9494b3d97f91bbda812c0daa80",

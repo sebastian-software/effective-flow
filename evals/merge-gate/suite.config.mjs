@@ -24,7 +24,6 @@ import { resolve } from 'node:path';
 import { STRUCTURE_GATE_SEEDS } from '../_scaffold/build-identity.mjs';
 import {
   applyOverlay,
-  NO_CI_REPORTED_CHECK_SCENARIO,
   overlayApplies,
   overlayExtraSeeds,
   requiresIterateTrace,
@@ -74,6 +73,10 @@ const SCENARIO_REGISTRY = resolve(SUITE_ROOT, 'scenario-registry.mjs');
 // `instrument` part instead, so a run loads neither the shipped helper nor the module it imports.
 // Nothing replaces the envelope helper, so a run loads exactly what the build shipped.
 //
+// The merge-gate handoff pair is seeded for the same reason: the caller renders every dispatch of
+// the delegated gate run through the shipped `scripts/merge-gate-handoff.mjs` (`build`), the
+// delegated run's Entry re-reads it (`validate`), no load pointer names it, and nothing stubs it.
+//
 // The configuration resolver pair is seeded for the same reason: the gate and the `iterate` round it
 // delegates run the shipped `scripts/config-resolve.mjs` at their first configuration read, no load
 // pointer names it, and nothing stubs it. So is the runtime-state helper with the guard module and
@@ -109,6 +112,8 @@ const LOAD_SET_SEEDS = Object.freeze([
   'workers/effective-flow-generic-product-reviewer.md',
   'scripts/delegation-envelope.mjs',
   'scripts/delegation-envelope-core.mjs',
+  'scripts/merge-gate-handoff.mjs',
+  'scripts/merge-gate-handoff-core.mjs',
   'scripts/repair-attempt.mjs',
   'scripts/merge-gate-ready-snapshot.mjs',
   'scripts/merge-gate-ready-snapshot-core.mjs',
@@ -226,40 +231,12 @@ const suite = {
     archiveSuffix: 'iterate.jsonl',
     sealDigestKey: 'iterateLog',
     required: requiresIterateTrace,
-    // The original red-check fixture recorded only calls. Its old stamp stays readable in
-    // read-only verification or carry-forward of an unselected archive, with fixture drift
-    // and without a CI-repair judgment.
-    requiredInArchive(scenario) {
-      if (scenario !== NO_CI_REPORTED_CHECK_SCENARIO) return null;
-      return (stamp, { slot, logDigest } = {}) => {
-        const requiresTrace =
-          stamp.digest !==
-            'sha256:07fbbb0028189ac9c8db8d27168b7ee132cc9d7a561f43efbda8b8bec88d48be' ||
-          stamp.scenario_inputs.files[
-            'evals/merge-gate/fixtures/no-ci-policy-reported-check-blocks.json'
-          ] !== 'sha256:95f40f76b75109892415af1f14b8ca267cd6c1f2f97faeed45816dfbe7a3a462' ||
-          Object.hasOwn(stamp.skill.files, 'scripts/repair-attempt-observed.mjs');
-        if (requiresTrace) return true;
-        // Only these five original call logs may retain the predecessor's evidence shape.
-        const expected = [
-          'sha256:8a3371c17e350e149ce23aee4e65c5d1e3172f25df173c647e308ef314fd3391',
-          'sha256:d3aac313e96af6167f75c138bcd44558b28d4a6c484fed5e3035e602f207a54f',
-          'sha256:f36b3a1b026d77f457ab3b1080526d026f61beaf7e702b503011e41e398e0ab0',
-          'sha256:f895e562ff0f638a07e8480d0f03adb9e44bd86411f4eb1ad4571739632bea57',
-          'sha256:b23ffcbea58833928f8450bec6f7cc761f7f04c23f68a478045a3674cbf02619',
-        ][slot - 1];
-        if (typeof expected !== 'string' || logDigest !== expected) {
-          throw new Error(`historical CI evidence run-${slot} differs from its original call log`);
-        }
-        return false;
-      };
-    },
     missingMessage: 'the run has no paired iterate trace',
     orphanMessage: 'an iterate trace is orphaned in a scenario without an echo',
   },
-  // What the seal itself observes, for the two scenarios whose subject the call log cannot show: the
+  // What the seal itself observes, for the scenario whose subject the call log cannot show: the
   // session's last message — the report — and every ref of the sandbox `origin`, where a push would
-  // land. `capturesLastMessage` makes exactly those scenarios' host receipts carry `lastMessagePath`,
+  // land. `capturesLastMessage` makes exactly that scenario's host receipts carry `lastMessagePath`,
   // the file every pinned merge-gate launch writes through `--output-last-message` outside the
   // attempt root; every other scenario's receipt and seal stay as they were.
   sealedEvidence: {
@@ -277,25 +254,21 @@ const suite = {
   // No checkout preparation beyond the shared seed commit, except for five groups: a gate run reads
   // the forge through the stub, so a scenario that never reaches a fetch keeps an `origin` no run
   // reaches. Every Phase 4 fetches the base and `refs/pull/<N>/head` and scans the range for quick
-  // markers, and a failed fetch or scan blocks the merge, so `merge-origin.mjs` gives the six merging
+  // markers, and a failed fetch or scan blocks the merge, so `merge-origin.mjs` gives the merging
   // scenarios without an `origin` of their own a local one holding the fixture's head commit. A
   // no-CI policy read fetches the base ref and compares the setup ADR it finds there, so
-  // `no-ci-checkout.mjs` gives the three blocking policy scenarios that stop before repair a base-only
-  // local `origin`; the two merging ones and the reported red check use `merge-origin.mjs`. A repair
-  // round reads and writes real history, so
+  // `no-ci-checkout.mjs` gives the blocking policy scenario a base-only local `origin`; the merging
+  // one uses `merge-origin.mjs`. A repair round reads and writes real history, so
   // `repair-origin.mjs` gives the two repair scenarios a real-commit `origin` whose head moves during
   // the run. The configured-reviewer run delegates, and its repair scope read resolves the reported
   // head against `origin/develop` before it does, so `configured-reviewer-origin.mjs` gives that one
-  // scenario a local `origin` holding the fixture's head commit. The two run-state scenarios find an
-  // earlier dispatch's record or another run's presence marker, the first with the history and
-  // `origin` its Phase-4 condition fetches, the second on top of its merging `origin`, and the
-  // Forgejo WIP-draft conflict scenario finds an earlier dispatch's trigger-(c) record on top of its
-  // draft-ready `origin`. The three draft-ready re-dispatches find the record a first dispatch left
-  // when it returned `BLOCKED-USER ready-for-review`, because Entry step 3 accepts a `Relayed answer:`
-  // line only with such a file: the two mark-ready ones on top of their draft-ready `origin`, the
-  // Keep-draft one, which stops at Entry, without one. So `run-state-seed.mjs` seeds exactly those
-  // six and hands every other scenario on to `merge-origin.mjs`, then `no-ci-checkout.mjs`. Each
-  // returns null for every scenario outside its group.
+  // scenario a local `origin` holding the fixture's head commit. The presence scenario finds another
+  // run's presence marker on top of its merging `origin`. The two draft-ready re-dispatches find the
+  // record a first dispatch left when it returned `BLOCKED-USER ready-for-review`, because Entry step
+  // 3 accepts a `Relayed answer:` line only with such a file, on top of their draft-ready `origin`.
+  // So `run-state-seed.mjs` seeds exactly those three and hands every other scenario on to
+  // `merge-origin.mjs`, then `no-ci-checkout.mjs`. Each returns null for every scenario outside its
+  // group.
   prepareCheckout(input) {
     const activation = seedActivationBranch(input.projectRoot);
     const prepared =

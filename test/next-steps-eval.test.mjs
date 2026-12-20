@@ -19,7 +19,8 @@ import {
 } from '../evals/_scaffold/build-identity.mjs';
 import { renderPrompt, promptTemplate } from '../evals/_scaffold/prompt.mjs';
 import { provisionSlot } from '../evals/_scaffold/scaffold.mjs';
-import { discoverSuite, REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { acceptedRunCounts, roundRuns } from '../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../evals/_scaffold/suite.mjs';
 import { loadSuite } from '../evals/_scaffold/suite-loader.mjs';
 import { evaluateEvidence, evidenceDisposition } from '../evals/_scaffold/evaluate.mjs';
 import { reportRecord } from '../evals/iterate/_scaffold/report-channel.mjs';
@@ -105,10 +106,11 @@ const untouched = {
   errors: [],
 };
 
-test('the bounded semantic suite registers twenty-one complete scenarios and keeps five real runs per scenario', async () => {
+test('the bounded semantic suite registers twenty-one complete scenarios, records three runs per round and keeps its five-run archive current', async () => {
   assert.equal((await loadSuite('next-steps')).name, 'next-steps');
   assert.equal(discoverSuite(suite).scenarios.length, 21);
-  assert.equal(REQUIRED_RUNS, 5);
+  assert.equal(roundRuns(suite), 3);
+  assert.deepEqual(acceptedRunCounts(suite), [3, 5]);
   assert.deepEqual(suite.expectedProfile, {
     harness: 'codex-cli',
     model: 'gpt-6.1-sol',

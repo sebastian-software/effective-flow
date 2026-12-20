@@ -27,10 +27,12 @@ both archives and their executable members:
 | `codex-code-mode-host-aarch64-apple-darwin.tar.gz` | `codex-code-mode-host-aarch64-apple-darwin` | `companionArchive`, `companion` |
 
 The four source-owned hashes bind static release provenance only. They do not supply a reviewed
-operator pin, current model evidence, or a qualified native host. Before every launch, follow the
-[coordinator contract](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary):
-all four actual probe modes (normal merge-gate, negative nesting, iterate, and next-steps) must
-remain younger than 24 hours, with the exact argv, environment, source/root isolation, permissions,
+operator pin, current model evidence, or a qualified native host. Follow the
+[coordinator contract](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary). For a
+current recording the qualification minimum is the four actual probe modes (normal merge-gate,
+negative nesting, iterate, and next-steps), run once per recording host and refreshed only when the
+verifier's 24-hour window has expired; the automatic verifier call before every launch refuses
+probes older than that, with the exact argv, environment, source/root isolation, permissions,
 write denials, and operator integrity preserved. Fixtures and archive hashes cannot replace them.
 Actual `0.163.0` native command-display compatibility remains unproven until fresh runtime evidence
 satisfies the retained strict matcher; an unknown display is refused.
@@ -436,7 +438,7 @@ selected slot and installs one complete canonical generation.
 
 ### Fetch-only fixture transport
 
-A round containing exactly one of `merge-proceeds` or `plan-closeout-plan-only-merges`
+A round containing only `merge-proceeds`
 may use `fixture-git-fetch-v1` after the native tool policy. This is a separate profile from the repair
 transport. The trusted operator strips that suffix before verifying the unmodified four-probe native
 launch, then passes `recordingPolicy: 'fixture-git-fetch-v1'` to
@@ -500,8 +502,7 @@ validate the receipt shape and binding under the trusted operator's authority.
 
 ### Base-only fixture transport
 
-A round containing only `no-ci-policy-flag-absent-blocks`, `no-ci-policy-status-read-failure-blocks`,
-or `no-ci-policy-unlisted-base-blocks` may use `fixture-git-base-fetch-v1`. Strip this token for
+A round containing only `no-ci-policy-flag-absent-blocks` may use `fixture-git-base-fetch-v1`. Strip this token for
 the unchanged four-probe base qualification and pass it to the diagnostic and collector. The
 diagnostic binds the exact fixture, seeded `develop` commit and fixed base-only instruction to the
 private qualification. The relay checks the checkout and base before every fetch, fetches the

@@ -8,7 +8,7 @@ reviewer, `recensor`, with the check context `recensor`, and the stubbed status 
 check as pending on the pull request's head. The fixture is otherwise ordinary: one open review
 thread, a green `ci` check, no comments.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario review-in-flight-aborts` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario review-in-flight-aborts` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.

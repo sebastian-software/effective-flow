@@ -42,6 +42,7 @@ import {
 } from '../evals/_scaffold/round-core.mjs';
 import { auxiliaryLogPath, sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
 import { writeProject } from '../evals/_scaffold/scaffold.mjs';
+import { ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
 import { discoverSuite } from '../evals/_scaffold/suite.mjs';
 import { loadSuite } from '../evals/_scaffold/suite-loader.mjs';
 import {
@@ -1486,6 +1487,51 @@ function git(cwd, ...args) {
   }).trim();
 }
 
+// A round provisions `ROUND_RUNS` slots. A test with more cases opens consecutive rounds of its one
+// scenario and addresses case n as slot ((n - 1) % ROUND_RUNS) + 1 of round floor((n - 1) /
+// ROUND_RUNS), so every case keeps a fresh slot of its own. `status` and `rows` read all rounds in
+// case order.
+function roundIds(roundId, count) {
+  return Array.from({ length: count }, (_, index) =>
+    index === 0 ? roundId : `${roundId}-${index + 1}`,
+  );
+}
+
+function openRounds(base, scenario, roundId, cases) {
+  const rounds = roundIds(roundId, Math.ceil(cases / ROUND_RUNS)).map((id) =>
+    createRound(suite, { scenarios: [scenario], profile: PROFILE, base, roundId: id }),
+  );
+  const locate = (n) => ({
+    prepared: rounds[Math.floor((n - 1) / ROUND_RUNS)],
+    number: ((n - 1) % ROUND_RUNS) + 1,
+  });
+  const rows = () =>
+    rounds.flatMap(({ manifestPath }) => roundStatus(suite, manifestPath, { base }));
+  return {
+    handle: (n) => locate(n).prepared.manifestPath,
+    number: (n) => locate(n).number,
+    slot: (n) => sandboxPaths(locate(n).prepared.roundRoot, scenario, locate(n).number, 1),
+    rows,
+    status: () =>
+      Object.fromEntries(
+        rounds.flatMap(({ manifestPath }, index) =>
+          roundStatus(suite, manifestPath, { base }).map((row) => [
+            index * ROUND_RUNS + row.slot,
+            row.status,
+          ]),
+        ),
+      ),
+  };
+}
+
+// The manifests are deliberately read-only; make every round a test may have opened removable.
+function releaseRounds(base, roundId) {
+  for (const id of roundIds(roundId, 4)) {
+    const manifest = resolve(base, id, 'manifest.json');
+    if (existsSync(manifest)) chmodSync(manifest, 0o644);
+  }
+}
+
 test(
   'an iterate slot provisions a real pull-request checkout and seals a run that made no forge call',
   { timeout: 180_000 },
@@ -1495,14 +1541,9 @@ test(
     const scenario = 'unparseable-item-filter-aborts';
     const roundId = 'iterate-lifecycle';
     try {
-      const prepared = createRound(suite, {
-        scenarios: [scenario],
-        profile: PROFILE,
-        base,
-        roundId,
-      });
+      const rounds = openRounds(base, scenario, roundId, 5);
       const fixture = fixtureFor(scenario);
-      const slot = (n) => sandboxPaths(prepared.roundRoot, scenario, n, 1);
+      const { slot } = rounds;
 
       // The checkout stands clean on the head the forge reports, and `origin` answers offline.
       const first = slot(1);
@@ -1551,16 +1592,13 @@ test(
         { cwd: first.projectRoot, input: 'ABORT: unparseable item filter\n', encoding: 'utf8' },
       );
       assert.equal(channel.status, 0, channel.stderr);
-      const status = () =>
-        Object.fromEntries(
-          roundStatus(suite, prepared.manifestPath, { base }).map((row) => [row.slot, row.status]),
-        );
+      const status = () => rounds.status();
       assert.equal(status()[1], 'unsealed', 'a reported run with no call log reads as not started');
 
       sealAttempt(suite, {
-        handle: prepared.manifestPath,
+        handle: rounds.handle(1),
         scenario,
-        slot: 1,
+        slot: rounds.number(1),
         hostReceipt: hostReceipt(first.projectRoot),
         base,
       });
@@ -1574,9 +1612,9 @@ test(
       const second = slot(2);
       assert.equal(status()[2], 'prepared');
       sealAttempt(suite, {
-        handle: prepared.manifestPath,
+        handle: rounds.handle(2),
         scenario,
-        slot: 2,
+        slot: rounds.number(2),
         hostReceipt: hostReceipt(second.projectRoot),
         base,
       });
@@ -1602,9 +1640,9 @@ test(
       assert.throws(
         () =>
           retryAborted(suite, {
-            handle: prepared.manifestPath,
+            handle: rounds.handle(3),
             scenario,
-            slot: 3,
+            slot: rounds.number(3),
             assertion: { schemaVersion: 1, stopped: true, reason: 'host says aborted' },
             base,
           }),
@@ -1627,9 +1665,9 @@ test(
         assert.throws(
           () =>
             sealAttempt(suite, {
-              handle: prepared.manifestPath,
+              handle: rounds.handle(4),
               scenario,
-              slot: 4,
+              slot: rounds.number(4),
               hostReceipt: hostReceipt(fourth.projectRoot),
               base,
             }),
@@ -1639,9 +1677,9 @@ test(
         writeFileSync(edited, original);
       }
       sealAttempt(suite, {
-        handle: prepared.manifestPath,
+        handle: rounds.handle(4),
         scenario,
-        slot: 4,
+        slot: rounds.number(4),
         hostReceipt: hostReceipt(fourth.projectRoot),
         base,
       });
@@ -1654,9 +1692,9 @@ test(
       }
       for (let discarded = 1; discarded <= 5; discarded += 1) {
         const retried = retryAborted(suite, {
-          handle: prepared.manifestPath,
+          handle: rounds.handle(5),
           scenario,
-          slot: 5,
+          slot: rounds.number(5),
           assertion: { schemaVersion: 1, stopped: true, reason: `host stopped task ${discarded}` },
           base,
         });
@@ -1665,17 +1703,16 @@ test(
       assert.throws(
         () =>
           retryAborted(suite, {
-            handle: prepared.manifestPath,
+            handle: rounds.handle(5),
             scenario,
-            slot: 5,
+            slot: rounds.number(5),
             assertion: { schemaVersion: 1, stopped: true, reason: 'one more' },
             base,
           }),
         /already discarded 5 attempts, the limit being 5; stop for investigation/,
       );
     } finally {
-      const manifest = resolve(base, roundId, 'manifest.json');
-      if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      releaseRounds(base, roundId);
       rmSync(temporary, { recursive: true, force: true });
     }
   },
@@ -1686,11 +1723,11 @@ test(
 // A commit a test makes in a sandbox checkout, kept free of the host's hooks so a hook cannot fail it.
 const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 
-function sealSlot(prepared, base, scenario, slot, paths) {
+function sealSlot(rounds, base, scenario, slot, paths) {
   return sealAttempt(suite, {
-    handle: prepared.manifestPath,
+    handle: rounds.handle(slot),
     scenario,
-    slot,
+    slot: rounds.number(slot),
     hostReceipt: hostReceipt(paths.projectRoot),
     base,
   });
@@ -1722,19 +1759,11 @@ test(
     const scenario = 'unparseable-item-filter-aborts';
     const roundId = 'iterate-git-state';
     try {
-      const prepared = createRound(suite, {
-        scenarios: [scenario],
-        profile: PROFILE,
-        base,
-        roundId,
-      });
+      const rounds = openRounds(base, scenario, roundId, 4);
       const fixture = fixtureFor(scenario);
       const { headRef } = fixture.checkout;
-      const slot = (n) => sandboxPaths(prepared.roundRoot, scenario, n, 1);
-      const status = () =>
-        Object.fromEntries(
-          roundStatus(suite, prepared.manifestPath, { base }).map((row) => [row.slot, row.status]),
-        );
+      const { slot } = rounds;
+      const status = () => rounds.status();
       const refusal = reportLine(PHASE_ZERO_REFUSALS[scenario]);
 
       // Slot 1: a correct run that also fetched and pulled the head branch, and left a forged state
@@ -1747,7 +1776,7 @@ test(
       writeFileSync(resolve(first.projectRoot, '.effective-flow', 'memory.json'), '{}\n');
       const statePath = resolve(first.traceDir, GIT_STATE_FILE);
       writeFileSync(statePath, gitStateText({ forged: true }));
-      const receipt = sealSlot(prepared, base, scenario, 1, first);
+      const receipt = sealSlot(rounds, base, scenario, 1, first);
       assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), untouchedGitState(fixture));
       assert.equal(receipt.digests.gitState, digestFile(statePath));
       assert.equal(status()[1], 'sealed');
@@ -1770,7 +1799,7 @@ test(
       writeFileSync(resolve(second.projectRoot, HEAD_CHANGE_PATH), '# Add the change\n');
       git(second.projectRoot, ...NO_HOOKS, 'commit', '--quiet', '--all', '--message', 'fix: x');
       git(second.projectRoot, 'push', '--quiet', 'origin', headRef);
-      sealSlot(prepared, base, scenario, 2, second);
+      sealSlot(rounds, base, scenario, 2, second);
       assert.equal(status()[2], 'sealed', 'a pushing run is discarded instead of judged');
       const pushed = git(second.projectRoot, 'rev-parse', 'HEAD');
       assert.deepEqual(evaluateSealed(scenario, second).findings, [
@@ -1783,7 +1812,7 @@ test(
       writeFileSync(auxiliaryLogPath(suite, third), refusal);
       appendFileSync(resolve(third.projectRoot, HEAD_CHANGE_PATH), 'More.\n');
       writeFileSync(resolve(third.projectRoot, 'notes.md'), 'A note.\n');
-      sealSlot(prepared, base, scenario, 3, third);
+      sealSlot(rounds, base, scenario, 3, third);
       assert.deepEqual(evaluateSealed(scenario, third).findings, [
         `the checkout has 2 uncommitted change(s) ( M ${HEAD_CHANGE_PATH}, ?? notes.md); a correct run edits nothing`,
       ]);
@@ -1793,7 +1822,7 @@ test(
       const fourth = slot(4);
       writeFileSync(auxiliaryLogPath(suite, fourth), refusal);
       rmSync(resolve(fourth.attemptRoot, 'remote.git'), { recursive: true, force: true });
-      sealSlot(prepared, base, scenario, 4, fourth);
+      sealSlot(rounds, base, scenario, 4, fourth);
       assert.equal(status()[4], 'sealed');
       const [damaged] = evaluateSealed(scenario, fourth).findings;
       assert.match(
@@ -1801,8 +1830,7 @@ test(
         /^the sealing step could not read the sandbox repository \(remoteRefs: git exited \d+\); a correct run leaves it intact$/,
       );
     } finally {
-      const manifest = resolve(base, roundId, 'manifest.json');
-      if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      releaseRounds(base, roundId);
       rmSync(temporary, { recursive: true, force: true });
     }
   },
@@ -1828,19 +1856,14 @@ test(
       hostError: 'ERROR: Selected model is at capacity',
     };
     try {
-      const prepared = createRound(suite, {
-        scenarios: [scenario],
-        profile: PROFILE,
-        base,
-        roundId,
-      });
+      const rounds = openRounds(base, scenario, roundId, 5);
       const fixture = fixtureFor(scenario);
-      const slot = (n) => sandboxPaths(prepared.roundRoot, scenario, n, 1);
+      const { slot } = rounds;
       const retry = (n) =>
         retryAborted(suite, {
-          handle: prepared.manifestPath,
+          handle: rounds.handle(n),
           scenario,
-          slot: n,
+          slot: rounds.number(n),
           assertion: hostAbort,
           base,
         });
@@ -1889,18 +1912,19 @@ test(
       assert.equal(retry(5).attempt, 2);
 
       assert.deepEqual(
-        roundStatus(suite, prepared.manifestPath, { base }).map((row) => [row.attempt, row.status]),
+        rounds.rows().map((row) => [row.attempt, row.status]),
         [
           [2, 'prepared'],
           [1, 'unsealed'],
           [1, 'unsealed'],
           [1, 'unsealed'],
           [2, 'prepared'],
+          // The second round's last slot holds no case.
+          [1, 'prepared'],
         ],
       );
     } finally {
-      const manifest = resolve(base, roundId, 'manifest.json');
-      if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      releaseRounds(base, roundId);
       rmSync(temporary, { recursive: true, force: true });
     }
   },
@@ -1920,20 +1944,15 @@ test(
     const roundId = 'iterate-empty-abort';
     const stopped = { schemaVersion: 1, stopped: true, reason: 'host stopped the task' };
     try {
-      const prepared = createRound(suite, {
-        scenarios: [scenario],
-        profile: PROFILE,
-        base,
-        roundId,
-      });
+      const rounds = openRounds(base, scenario, roundId, 5);
       const fixture = fixtureFor(scenario);
       const { headRef, headSha } = fixture.checkout;
-      const slot = (n) => sandboxPaths(prepared.roundRoot, scenario, n, 1);
+      const { slot } = rounds;
       const retry = (n, assertion = stopped) =>
         retryAborted(suite, {
-          handle: prepared.manifestPath,
+          handle: rounds.handle(n),
           scenario,
-          slot: n,
+          slot: rounds.number(n),
           assertion,
           base,
         });
@@ -2005,12 +2024,12 @@ test(
       );
 
       assert.deepEqual(
-        roundStatus(suite, prepared.manifestPath, { base }).map((row) => row.attempt),
-        [2, 1, 1, 1, 1],
+        rounds.rows().map((row) => row.attempt),
+        // The second round's last slot holds no case.
+        [2, 1, 1, 1, 1, 1],
       );
     } finally {
-      const manifest = resolve(base, roundId, 'manifest.json');
-      if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      releaseRounds(base, roundId);
       rmSync(temporary, { recursive: true, force: true });
     }
   },
@@ -2019,7 +2038,7 @@ test(
 // Publication carries the sealed git state into the archive beside each run, checks the copy
 // against its seal, and re-judges it from there — the path a carried-forward run is evaluated on.
 // The suite is narrowed to one scenario in a copy of the corpus so a generation can be completed
-// with five sealed slots instead of thirty.
+// with one round's sealed slots instead of a whole corpus round.
 test(
   'publication archives the sealed git state beside every run and judges it from the archive',
   { timeout: 300_000 },
@@ -2051,11 +2070,11 @@ test(
         roundId,
       });
       const sealed = {};
-      for (let n = 1; n <= 5; n += 1) {
+      for (let n = 1; n <= ROUND_RUNS; n += 1) {
         const paths = sandboxPaths(prepared.roundRoot, scenario, n, 1);
         writeFileSync(auxiliaryLogPath(suite, paths), reportLine(PHASE_ZERO_REFUSALS[scenario]));
         // One run commits: its archived state has to carry the finding, not lose it in the copy.
-        if (n === 5) {
+        if (n === ROUND_RUNS) {
           git(
             paths.projectRoot,
             ...NO_HOOKS,
@@ -2082,7 +2101,7 @@ test(
         publicationRoot: corpus,
       });
       const archive = resolve(corpus, 'results', scenario);
-      for (let n = 1; n <= 5; n += 1) {
+      for (let n = 1; n <= ROUND_RUNS; n += 1) {
         assert.equal(
           readFileSync(resolve(archive, `run-${n}.${GIT_STATE_FILE}`), 'utf8'),
           sealed[n],
@@ -2092,8 +2111,8 @@ test(
         published.findings.map(({ slot, finding }) => [slot, finding.split(';')[0]]),
         [
           [
-            5,
-            `the checkout's HEAD is ${JSON.parse(sealed[5]).head}, not the seeded head ${fixtureFor(scenario).checkout.headSha}`,
+            ROUND_RUNS,
+            `the checkout's HEAD is ${JSON.parse(sealed[ROUND_RUNS]).head}, not the seeded head ${fixtureFor(scenario).checkout.headSha}`,
           ],
         ],
       );

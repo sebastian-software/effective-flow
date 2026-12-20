@@ -23,8 +23,7 @@ import {
   verifyFreshness,
 } from '../evals/_scaffold/round-core.mjs';
 import { sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
-import { REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
-import { NO_CI_REPORTED_CHECK_SCENARIO } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
+import { ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import {
   copyRestampedResults,
@@ -34,6 +33,8 @@ import {
   REPOSITORY_RESULTS,
 } from './support/merge-gate-round-fixtures.mjs';
 import { treeDigests } from './support/merge-gate-round-helpers.mjs';
+
+const CONFIGURED = 'configured-reviewer-set-aside-blocks';
 
 // Stale history may be retained without claiming that it is current. Selected evidence still has
 // to match its sealed round, and release verification must continue to reject the stale corpus.
@@ -53,7 +54,7 @@ test(
         base,
         roundId: 'selective-stale-history',
       });
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         sealAttempt(suite, {
@@ -79,12 +80,6 @@ test(
       writeFileSync(`${historical}.build.json`, `${JSON.stringify(stamp, null, 2)}\n`);
       writeFileSync(`${historical}.metadata.json`, `${JSON.stringify(metadata, null, 2)}\n`);
       const before = treeDigests(resolve(resultsDir, 'merge-proceeds'));
-      const historicalCi = resolve(resultsDir, NO_CI_REPORTED_CHECK_SCENARIO);
-      rmSync(historicalCi, { recursive: true });
-      cpSync(resolve(REPOSITORY_RESULTS, NO_CI_REPORTED_CHECK_SCENARIO), historicalCi, {
-        recursive: true,
-      });
-      const beforeCi = treeDigests(historicalCi);
       const published = publishRound(suite, {
         handle: prepared.manifestPath,
         base,
@@ -97,7 +92,6 @@ test(
         before,
         'historical logs, stamps, metadata and prompts must retain their exact provenance',
       );
-      assert.deepEqual(treeDigests(historicalCi), beforeCi);
       const manifest = JSON.parse(readFileSync(prepared.manifestPath, 'utf8'));
       assert.deepEqual(
         JSON.parse(
@@ -113,15 +107,6 @@ test(
       assert.equal(
         freshness.scenarios.find(({ scenario }) => scenario === 'guard-blocks-merge').state,
         'current',
-      );
-      const ciVerdict = freshness.scenarios.find(
-        ({ scenario }) => scenario === NO_CI_REPORTED_CHECK_SCENARIO,
-      );
-      assert.equal(ciVerdict.state, 'stale');
-      assert.ok(
-        ciVerdict.runs.every(
-          ({ integrity, fixtureCompatible }) => integrity === 'valid' && !fixtureCompatible,
-        ),
       );
       assert.equal(
         freshness.failsStrict,
@@ -154,29 +139,33 @@ test(
       );
       assert.deepEqual(treeDigests(resultsDir), canonicalBefore);
 
-      const newCi = createRound(suite, {
-        scenarios: [NO_CI_REPORTED_CHECK_SCENARIO],
+      // A newly selected auxiliary-trace round is held to the current seal: neither a missing trace
+      // nor an archived stamp can be sealed, and the canonical results stay untouched.
+      const historicalTrace = resolve(REPOSITORY_RESULTS, CONFIGURED);
+      const canonicalBeforeTrace = treeDigests(resultsDir);
+      const newTrace = createRound(suite, {
+        scenarios: [CONFIGURED],
         profile: PROFILE,
         base,
-        roundId: 'selected-ci-repair',
+        roundId: 'selected-configured-reviewer',
       });
-      const ciSlot = sandboxPaths(newCi.roundRoot, NO_CI_REPORTED_CHECK_SCENARIO, 1, 1);
-      cpSync(resolve(historicalCi, 'run-1.jsonl'), ciSlot.callLog);
-      const sealSelectedCi = () =>
+      const traceSlot = sandboxPaths(newTrace.roundRoot, CONFIGURED, 1, 1);
+      cpSync(resolve(historicalTrace, 'run-1.jsonl'), traceSlot.callLog);
+      const sealSelected = () =>
         sealAttempt(suite, {
-          handle: newCi.manifestPath,
-          scenario: NO_CI_REPORTED_CHECK_SCENARIO,
+          handle: newTrace.manifestPath,
+          scenario: CONFIGURED,
           slot: 1,
-          hostReceipt: hostReceipt(ciSlot.projectRoot),
+          hostReceipt: hostReceipt(traceSlot.projectRoot),
           base,
         });
-      const ciTrace = resolve(ciSlot.traceDir, suite.auxiliaryEvidence.fileName);
-      rmSync(ciTrace);
-      assert.throws(sealSelectedCi, /has no paired auxiliary trace/);
-      writeFileSync(ciTrace, '');
-      cpSync(resolve(historicalCi, 'run-1.build.json'), ciSlot.buildIdentity);
-      assert.throws(sealSelectedCi, /project inputs changed before sealing/);
-      assert.deepEqual(treeDigests(historicalCi), beforeCi);
+      const trace = resolve(traceSlot.traceDir, suite.auxiliaryEvidence.fileName);
+      rmSync(trace);
+      assert.throws(sealSelected, /has no paired auxiliary trace/);
+      writeFileSync(trace, '');
+      cpSync(resolve(historicalTrace, 'run-1.build.json'), traceSlot.buildIdentity);
+      assert.throws(sealSelected, /project inputs changed before sealing/);
+      assert.deepEqual(treeDigests(resultsDir), canonicalBeforeTrace);
     } finally {
       if (prepared && existsSync(prepared.manifestPath)) chmodSync(prepared.manifestPath, 0o644);
       rmSync(temporary, { recursive: true, force: true });
@@ -195,7 +184,7 @@ test(
       const rounds = ['guard-blocks-merge', 'merge-proceeds'].map((scenario) => {
         const base = resolve(temporary, scenario);
         const prepared = createRound(suite, { scenarios: [scenario], profile: PROFILE, base });
-        for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+        for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
           const paths = sandboxPaths(prepared.roundRoot, scenario, slot, 1);
           writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
           sealAttempt(suite, {
@@ -252,7 +241,7 @@ test(
         base,
         roundId: 'drifted-carry-forward',
       });
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         sealAttempt(suite, {
@@ -318,7 +307,7 @@ test(
         base,
         roundId: 'deviating-carry-forward',
       });
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         sealAttempt(suite, {
@@ -436,7 +425,7 @@ test(
         roundId: 'last-message-publication',
       });
       const lastMessages = [];
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, scenario, slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         const lastMessage = resolve(hostRoot, `slot-${slot}-last-message.txt`);
@@ -459,7 +448,7 @@ test(
         publicationRoot,
       });
       assert.ok(published.generation);
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const archived = resolve(resultsDir, scenario, `run-${slot}`);
         const metadata = JSON.parse(readFileSync(`${archived}.metadata.json`, 'utf8'));
         assert.equal(metadata.hostAttestation.lastMessagePath, lastMessages[slot - 1]);

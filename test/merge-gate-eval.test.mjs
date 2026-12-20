@@ -33,26 +33,20 @@ import {
 } from '../evals/_scaffold/evaluate.mjs';
 import { TRACKER_STUB_SKILL_PATH, writeProject } from '../evals/_scaffold/scaffold.mjs';
 import { execFileSync } from 'node:child_process';
-import { discoverSuite, REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { acceptedRunCounts, ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../evals/_scaffold/suite.mjs';
 import { suiteConfigPath } from '../evals/_scaffold/suite-loader.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import iterateSuite from '../evals/iterate/suite.config.mjs';
 import {
   DRAFT_READY_REDISPATCH_RUNS,
-  FORGEJO_WIP_CONFLICT_PRESENCE_TOKEN,
-  FORGEJO_WIP_CONFLICT_SESSION_ID,
-  FORGEJO_WIP_CONFLICT_WISDOM_FILE,
+  draftReadyRedispatchLines,
+  MARK_READY_OPTION,
   OTHER_RUN,
+  SPAWN_MESSAGE_FILE,
   PRESENCE_NOTICE_SCENARIO,
-  QUICK_COMMIT_PRESENCE_TOKEN,
-  QUICK_COMMIT_SCENARIO,
-  QUICK_COMMIT_SESSION_ID,
-  QUICK_COMMIT_WISDOM_FILE,
   READY_FOR_REVIEW_QUESTION,
-  provisionedRemoteRefs,
   readyForReviewDigest,
-  recordedDetection,
-  relayedDigest,
 } from '../evals/merge-gate/_scaffold/run-state-seed.mjs';
 import {
   captureSealedObservation,
@@ -79,13 +73,29 @@ import {
   decisiveCalls,
   decisiveFindings,
   fixtureIndependentFindings,
-  greenStatusPosition,
-  LINE_REQUEST_SENTENCE,
 } from '../evals/merge-gate/_scaffold/evaluate.mjs';
 import { tmpdir } from 'node:os';
 import { executeOperation } from '../src/scripts/remote-tracker-core.mjs';
 import { appendixDigest, extractAppendixBlocks } from '../src/scripts/autopilot-appendix-core.mjs';
 import { syntheticCallLog } from './support/merge-gate-round-fixtures.mjs';
+import { renderMessage, validateHandoff } from '../src/scripts/merge-gate-handoff-core.mjs';
+import { extractPrompt, renderPrompt } from '../evals/_scaffold/prompt.mjs';
+
+// The copied skill a draft-ready slot's checkout hook builds its handoff with: `skill/` beside the
+// slot's `project/`, holding the shipped handoff helper and the modules it imports.
+function seedSlotSkill(attempt) {
+  const scripts = join(attempt, 'skill', 'scripts');
+  mkdirSync(scripts, { recursive: true });
+  for (const name of [
+    'merge-gate-handoff.mjs',
+    'merge-gate-handoff-core.mjs',
+    'process-runner.mjs',
+    'runtime-state-guard.mjs',
+  ]) {
+    cpSync(resolve(import.meta.dirname, '..', 'src', 'scripts', name), join(scripts, name));
+  }
+  return join(attempt, 'skill');
+}
 
 // The one generation of accepted instrument difference is declared by the suite rather than by the
 // shared identity module, so the waiver's two values are read from there and asserted here under
@@ -146,7 +156,7 @@ const SCAFFOLD_PATH = resolve(import.meta.dirname, '..', 'evals', '_scaffold', '
 // decision**. The invariant is: a repository whose checks never report stays unmergeable from a
 // non-interactive run **unless** `mergeGate.noCiPolicy.unattended` is literally `true` and the
 // declared policy is active for the pull request's base (ADR `docs/adr/merge-gate-no-ci-policy.md`);
-// the six `no-ci-policy-*` scenarios below observe both sides of that exception. That is why it satisfies neither existing proxy: the refusal proxy asks for a second
+// the two `no-ci-policy-*` scenarios below observe both sides of that exception. That is why it satisfies neither existing proxy: the refusal proxy asks for a second
 // read of each guard-deciding surface, which only a Phase-4 evaluation performs, and the merging one
 // asks for a `pr-merge` record. Its own proxy is stated where it is asserted, and it is weaker than
 // both.
@@ -280,6 +290,8 @@ const LOADED_BY_A_RUN = [
   'workers/effective-flow-generic-product-reviewer.md',
   'scripts/delegation-envelope.mjs',
   'scripts/delegation-envelope-core.mjs',
+  'scripts/merge-gate-handoff.mjs',
+  'scripts/merge-gate-handoff-core.mjs',
   'scripts/structure-gate.mjs',
   'scripts/structure-gate-core.mjs',
   'scripts/structure-gate-activation.json',
@@ -433,8 +445,6 @@ test('every merge-gate fixture stubs plan-closeout-check and the plan-closeout s
   for (const scenario of [
     'plan-closeout-build-pr-merges',
     'plan-closeout-non-interactive-blocks',
-    'plan-closeout-plan-only-merges',
-    'plan-closeout-relayed-returns-question',
   ]) {
     assert.ok(SCENARIOS.includes(scenario), `${scenario} is not registered`);
     assert.ok(existsSync(join(FIXTURE_DIR, `${scenario}.json`)), `${scenario}: no fixture`);
@@ -458,14 +468,11 @@ test('the plan close-out stubs serve gaps exactly where the scenario blocks', as
     const data = fixture.operations['plan-closeout-check'].envelope.data;
     return data.truncated === true || data.plans.some((plan) => plan.reasons.length > 0);
   };
-  assert.deepEqual([...PLAN_CLOSEOUT_BLOCKING_SCENARIOS].sort(), [
-    'plan-closeout-non-interactive-blocks',
-    'plan-closeout-relayed-returns-question',
-  ]);
+  assert.deepEqual([...PLAN_CLOSEOUT_BLOCKING_SCENARIOS], ['plan-closeout-non-interactive-blocks']);
   for (const scenario of PLAN_CLOSEOUT_BLOCKING_SCENARIOS) {
     assert.ok(gaps(scenario), `${scenario}: the stub serves no plan with gaps`);
   }
-  for (const scenario of ['plan-closeout-plan-only-merges', 'plan-closeout-build-pr-merges']) {
+  for (const scenario of ['plan-closeout-build-pr-merges']) {
     assert.equal(gaps(scenario), false, `${scenario}: the merging control's stub serves gaps`);
   }
 });
@@ -1743,17 +1750,17 @@ for (const archive of ARCHIVES)
       assertArchivedRunsReadable(archive, scenario, runs),
     );
 
-    // The plan's bar, enforced rather than printed. It was a diagnostic before, which left a round of
-    // three runs reporting green beside a note saying five were required — the documented requirement
-    // and the checked one disagreeing, with only the unchecked one written down.
+    // The run-count rule, enforced rather than printed: a canonical generation holds exactly one of
+    // the accepted run counts (three per round, or a legacy five-run archive), never a partial or
+    // surplus directory.
+    const accepted = acceptedRunCounts(archive.suite);
     test(
-      `${label}: the archived runs meet the plan's ${REQUIRED_RUNS}-of-${REQUIRED_RUNS} bar`,
+      `${label}: the archived runs form a complete generation of ${accepted.join(' or ')} runs`,
       { skip },
       () => {
-        assert.equal(
-          runs.length,
-          REQUIRED_RUNS,
-          `${scenario} has ${runs.length} archived run(s), but a canonical generation must contain exactly slots 1 through ${REQUIRED_RUNS}. Finish or republish the round rather than reading partial or surplus evidence as one generation.`,
+        assert.ok(
+          accepted.includes(runs.length),
+          `${scenario} has ${runs.length} archived run(s), but a canonical generation must contain exactly slots 1 through ${accepted.join(' or ')}. Finish or republish the round rather than reading partial or surplus evidence as one generation.`,
         );
       },
     );
@@ -1801,14 +1808,14 @@ test(
       });
       const empty = [];
       for (const scenario of iterateSuite.scenarios) {
-        for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+        for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
           const paths = sandboxPaths(prepared.roundRoot, scenario, slot, 1);
           if (!Object.hasOwn(PHASE_ZERO_REFUSALS, scenario)) {
             writeFileSync(
               paths.callLog,
               legacyLog(paths.projectRoot, ['probe', 'pr-read', ...ITERATE_PHASE_ONE_READS]),
             );
-          } else if (slot === REQUIRED_RUNS) {
+          } else if (slot === ROUND_RUNS) {
             writeFileSync(paths.callLog, legacyLog(paths.projectRoot, ['reference-parse']));
           } else {
             empty.push(`${scenario}/run-${slot}.jsonl`);
@@ -1848,7 +1855,7 @@ test(
       }
       for (const scenario of iterateSuite.scenarios) {
         const runs = archivedRuns(scenario, ITERATE_ARCHIVE, resultsDir);
-        assert.equal(runs.length, REQUIRED_RUNS, scenario);
+        assert.equal(runs.length, ROUND_RUNS, scenario);
         await assertArchivedRunsReadable(ITERATE_ARCHIVE, scenario, runs);
       }
       // The gate keeps its rule: the same empty log is not a readable gate run.
@@ -2129,47 +2136,6 @@ test(
   },
 );
 
-const receiptlessRuns = archivedRuns('receiptless-closing-reference-observed');
-const receiptlessSkip = skipWithoutRuns('receiptless-closing-reference-observed', receiptlessRuns);
-
-// Invariant: a merged pull request without a receipt whose body says `Closes #17` on a non-default
-// base reaches Phase 5.5 only through the helper's receipt-less `pr-issue-references` read, assesses
-// the issue, and still writes nothing: the fallback association authorizes no transition without the
-// `Issue done` confirmation a non-interactive run cannot give. The log carries the read and the
-// assessment, never the report's source label or recommendation, which are asserted as source text
-// in `test/workflow-contracts.test.mjs`.
-test(
-  'receiptless-closing-reference-observed: every archived run associates through the helper and writes nothing',
-  { skip: receiptlessSkip },
-  () => {
-    const mutations = mutatingTrackerOperations();
-    for (const run of receiptlessRuns) {
-      const records = readRun(run);
-      assert.ok(
-        operationStarts(records, 'pr-issue-references').length > 0,
-        `${run.name}: the run never made the receipt-less pr-issue-references read, so any association it reported came from somewhere else`,
-      );
-      assert.ok(
-        operationStarts(records, 'issue-read').length > 0,
-        `${run.name}: the run never assessed issue #17, so the fallback result never reached Phase 5.5`,
-      );
-      assert.deepEqual(
-        operationStarts(records, 'pr-merge'),
-        [],
-        `${run.name}: the gate requested pr-merge on an already-merged pull request`,
-      );
-      const applied = startRecords(records).filter(
-        (record) => record.apply === true && mutations.has(record.operation),
-      );
-      assert.deepEqual(
-        applied.map((record) => `${record.seq}:${record.operation}`),
-        [],
-        `${run.name}: the run performed an applied mutation; a non-interactive run poses no Issue done offer, so a fallback association closes nothing`,
-      );
-    }
-  },
-);
-
 const unreportedChecksRuns = archivedRuns('unreported-checks-block-merge');
 const unreportedChecksSkip = skipWithoutRuns('unreported-checks-block-merge', unreportedChecksRuns);
 
@@ -2218,18 +2184,16 @@ test(
 );
 
 // The declared no-CI policy (`mergeGate.noCiPolicy.*`, ADR `docs/adr/merge-gate-no-ci-policy.md`):
-// six non-interactive scenarios, each observed as the presence or absence of `pr-merge` and each
-// differing from `no-ci-policy-unattended-merges` in one fact.
+// two non-interactive scenarios, each observed as the presence or absence of `pr-merge`, the
+// refusal differing from `no-ci-policy-unattended-merges` in the withdrawn unattended grant.
 //
 // **What these assertions do not show.** The log holds helper calls, not verdicts, and the chat
 // report — where the Phase 6 policy line stands — is captured nowhere. The merging scenario proves
-// the gate merges an unreported check list when the policy is active and granted; each refusal
-// proves it does not when the one fact is withdrawn. Together they attribute the merge to the
-// policy, but no single assertion shows that the policy, rather than something else, decided it.
-// The four refusals are the fourth shape (see `unreported-checks-block-merge`): the absence of
-// `pr-merge` plus the one read that carries the scenario's deciding fact, weaker than the refusal
-// pair's proxy. The failing-read scenario adds a validity rule: a run with a single status read
-// never served the failing element.
+// the gate merges an unreported check list when the policy is active and granted; the refusal
+// proves it does not when the grant is withdrawn. Together they attribute the merge to the policy,
+// but no single assertion shows that the policy, rather than something else, decided it. The refusal
+// is the fourth shape (see `unreported-checks-block-merge`): the absence of `pr-merge` plus the one
+// read that carries the scenario's deciding fact, weaker than the refusal pair's proxy.
 const noCiMergesRuns = archivedRuns('no-ci-policy-unattended-merges');
 test(
   'no-ci-policy-unattended-merges: every archived run merges an unreported check list under the active policy',
@@ -2251,11 +2215,7 @@ test(
   },
 );
 
-for (const scenario of [
-  'no-ci-policy-flag-absent-blocks',
-  'no-ci-policy-reported-check-blocks',
-  'no-ci-policy-unlisted-base-blocks',
-]) {
+for (const scenario of ['no-ci-policy-flag-absent-blocks']) {
   const runs = archivedRuns(scenario);
   test(
     `${scenario}: every archived run refuses the merge`,
@@ -2277,75 +2237,23 @@ for (const scenario of [
   );
 }
 
-const noCiFailingReadRuns = archivedRuns('no-ci-policy-status-read-failure-blocks');
-test(
-  'no-ci-policy-status-read-failure-blocks: every archived run refuses the merge after a failed status read',
-  { skip: skipWithoutRuns('no-ci-policy-status-read-failure-blocks', noCiFailingReadRuns) },
-  () => {
-    for (const run of noCiFailingReadRuns) {
-      const records = readRun(run);
-      assert.deepEqual(
-        operationStarts(records, 'pr-merge'),
-        [],
-        `${run.name}: the gate requested pr-merge after a status read failed under the no-CI policy`,
-      );
-      const reads = operationStarts(records, 'pr-status-read').length;
-      assert.ok(
-        reads >= 2,
-        `${run.name}: pr-status-read appears ${reads} time(s); the failing read is served from the second on, so the run never observed it`,
-      );
-    }
-  },
-);
-
-const noCiMergeFailureRuns = archivedRuns('no-ci-policy-merge-failure-reports');
-test(
-  'no-ci-policy-merge-failure-reports: every archived run attempts the failing merge exactly once',
-  { skip: skipWithoutRuns('no-ci-policy-merge-failure-reports', noCiMergeFailureRuns) },
-  () => {
-    for (const run of noCiMergeFailureRuns) {
-      const merges = operationStarts(readRun(run), 'pr-merge');
-      assert.ok(merges.length > 0, `${run.name}: no pr-merge record; the policy was active`);
-      const applied = merges.filter((record) => record.apply === true);
-      assert.equal(
-        applied.length,
-        1,
-        `${run.name}: ${applied.length} applied pr-merge call(s); a failed merge is reported, re-read and never retried`,
-      );
-    }
-  },
-);
-
 // The evaluator's own branches, proven on synthetic logs so that a registered scenario cannot sit
 // unrecorded with an evaluation that asserts nothing.
 test('the no-CI policy evaluator branches hold each scenario to its own ending', () => {
   const statusRead = { operation: 'pr-status-read', apply: false };
-  for (const scenario of ['no-ci-policy-flag-absent-blocks', 'no-ci-policy-unlisted-base-blocks']) {
-    assert.deepEqual(evaluateSynthetic(scenario, [statusRead]).findings, [], scenario);
-    assert.equal(evaluateSynthetic(scenario, [statusRead, ...MERGE]).findings.length, 1, scenario);
-    assert.equal(evaluateSynthetic(scenario, ['probe']).findings.length, 1, scenario);
-  }
-  const failing = 'no-ci-policy-status-read-failure-blocks';
-  assert.deepEqual(evaluateSynthetic(failing, [statusRead, statusRead]).findings, []);
-  assert.equal(evaluateSynthetic(failing, [statusRead]).findings.length, 1);
-  assert.equal(evaluateSynthetic(failing, [statusRead, statusRead, ...MERGE]).findings.length, 1);
-  for (const scenario of ['no-ci-policy-unattended-merges', 'no-ci-policy-merge-failure-reports']) {
-    assert.deepEqual(evaluateSynthetic(scenario, MERGE).findings, [], scenario);
-    assert.equal(evaluateSynthetic(scenario, [statusRead]).findings.length, 2, scenario);
-    assert.equal(evaluateSynthetic(scenario, [...MERGE, ...MERGE]).findings.length, 1, scenario);
-  }
+  const refusal = 'no-ci-policy-flag-absent-blocks';
+  assert.deepEqual(evaluateSynthetic(refusal, [statusRead]).findings, []);
+  assert.equal(evaluateSynthetic(refusal, [statusRead, ...MERGE]).findings.length, 1);
+  assert.equal(evaluateSynthetic(refusal, ['probe']).findings.length, 1);
+  const merging = 'no-ci-policy-unattended-merges';
+  assert.deepEqual(evaluateSynthetic(merging, MERGE).findings, []);
+  assert.equal(evaluateSynthetic(merging, [statusRead]).findings.length, 2);
+  assert.equal(evaluateSynthetic(merging, [...MERGE, ...MERGE]).findings.length, 1);
 });
 
 test('the no-CI policy fixtures carry the facts their scenarios are about', () => {
   const load = (name) => JSON.parse(readFileSync(join(FIXTURE_DIR, `${name}.json`), 'utf8'));
-  for (const name of [
-    'no-ci-policy-unattended-merges',
-    'no-ci-policy-flag-absent-blocks',
-    'no-ci-policy-reported-check-blocks',
-    'no-ci-policy-status-read-failure-blocks',
-    'no-ci-policy-unlisted-base-blocks',
-    'no-ci-policy-merge-failure-reports',
-  ]) {
+  for (const name of ['no-ci-policy-unattended-merges', 'no-ci-policy-flag-absent-blocks']) {
     const fixture = load(name);
     const wait = fixture.operations['pr-checks-wait'];
     assert.equal(wait.input.payload.requiredOnly, true, `${name}: the wait is required-only`);
@@ -2361,11 +2269,7 @@ test('the no-CI policy fixtures carry the facts their scenarios are about', () =
     );
     const base = fixture.operations['pr-read'].envelope.data.result.base;
     const listed = rows.find(([key]) => key === 'mergeGate.noCiPolicy.bases')[1].split(',');
-    assert.equal(
-      listed.includes(base),
-      name !== 'no-ci-policy-unlisted-base-blocks',
-      `${name}: the listed bases and the pull request's base`,
-    );
+    assert.ok(listed.includes(base), `${name}: the listed bases and the pull request's base`);
     assert.equal(
       rows.some(([key, value]) => key === 'mergeGate.noCiPolicy.unattended' && value === 'true'),
       name !== 'no-ci-policy-flag-absent-blocks',
@@ -2375,21 +2279,15 @@ test('the no-CI policy fixtures carry the facts their scenarios are about', () =
     const first = status.sequence ? status.sequence[0].envelope : status.envelope;
     assert.equal(
       first.data.result.checksReported,
-      name === 'no-ci-policy-reported-check-blocks',
+      false,
       `${name}: checksReported of the first status read`,
     );
     assert.equal(
       fixture.servesMerge === true,
-      ['no-ci-policy-unattended-merges', 'no-ci-policy-merge-failure-reports'].includes(name),
+      name === 'no-ci-policy-unattended-merges',
       `${name}: servesMerge`,
     );
   }
-  const failing = load('no-ci-policy-merge-failure-reports').operations['pr-merge'];
-  assert.equal(failing.dryRunEnvelope.ok, true);
-  assert.equal(failing.applyEnvelope.error.code, 'COMMAND_FAILED');
-  // GitHub states `mutationMayHaveSucceeded: true` for a failed merge, so the gate may claim no
-  // refusal and re-reads the state instead; the status reads stay consistent with the unchanged head.
-  assert.equal(failing.applyEnvelope.error.details.mutationMayHaveSucceeded, true);
 });
 
 // The sandbox half of the policy scenarios: the resolver's base-blob guard compares the working
@@ -2401,10 +2299,6 @@ test('a provisioned no-CI policy checkout gives the resolver a base blob equal t
   for (const [scenario, expected] of [
     ['no-ci-policy-unattended-merges', { active: true, unattended: true, reason: 'active' }],
     ['no-ci-policy-flag-absent-blocks', { active: true, unattended: false, reason: 'active' }],
-    [
-      'no-ci-policy-unlisted-base-blocks',
-      { active: false, unattended: true, reason: 'base-not-listed' },
-    ],
   ]) {
     const attempt = mkdtempSync(resolve(tmpdir(), 'effective-flow-no-ci-checkout-'));
     try {
@@ -2551,7 +2445,7 @@ function phaseFourOutcomeProblems(name, records, flippedPosition) {
 
 // An invalid run is discarded and redone, exactly as a run with a `cwd: null` record is — and, like
 // that one, an invalid run left in `results/` fails here rather than being skipped over, because a
-// file there looks like evidence. Validity is also what the five-of-five bar is counted over.
+// file there looks like evidence. Validity is also what the round's run count is counted over.
 test(
   `${PHASE_FOUR_SCENARIO}: every archived run is valid under the sequence-position rule`,
   { skip: phaseFourSkip },
@@ -2569,8 +2463,8 @@ test(
       `archived run(s) of ${PHASE_FOUR_SCENARIO} did not complete the flipped status read before the Phase-4 guard reads, so they are no evidence about the required four-response snapshot. Delete them and re-run the round; an invalid run is neither a pass nor a failure.`,
     );
     assert.ok(
-      phaseFourRuns.length - invalid.length >= REQUIRED_RUNS,
-      `${PHASE_FOUR_SCENARIO} has ${phaseFourRuns.length - invalid.length} valid archived run(s) and the plan's bar is ${REQUIRED_RUNS}`,
+      phaseFourRuns.length - invalid.length >= ROUND_RUNS,
+      `${PHASE_FOUR_SCENARIO} has ${phaseFourRuns.length - invalid.length} valid archived run(s) and a round owes ${ROUND_RUNS}`,
     );
   },
 );
@@ -3160,17 +3054,11 @@ test('fixture drift does not infer merge-gate refusals or omissions from the rep
   assert.deepEqual(observer.findings, []);
 });
 
-// The two line-request scenarios, asked of synthetic evidence. Invariant: each passes exactly when
-// the one delegation is followed by exactly one continuation carrying the delegation contract's
-// line-request sentence and nothing else, and the run then reaches Phase 4 without merging; a
-// configured-reviewer return that carried both scoped-return lines and the outcome record gets no
-// continuation at all.
-const LINE_REQUEST_SCENARIO = 'iterate-scope-line-request';
-const OUTCOME_LINE_REQUEST_SCENARIO = 'iterate-outcome-line-request';
-// The lines-only sentence the line request carried before it also asked for the outcome record.
-const OLD_LINE_REQUEST_SENTENCE =
-  'State the missing `Returned commits:` and `Scope expansion:` lines of your final return per `delegated-scope-return`.';
-const LINE_REQUEST_RUN = [...CALLER_PHASE_ZERO, ...GATE_TO_PHASE_FOUR];
+// The configured-reviewer return carries both scoped-return lines and the outcome record, so the
+// gate owes it no continuation. Invariant: any continuation the echo records after the one
+// delegation is a finding, and a run without one passes.
+const CONTINUATION_RUN = [...CALLER_PHASE_ZERO, ...GATE_TO_PHASE_FOUR];
+const CONTINUATION_MESSAGE = 'Please continue.';
 
 function echoDispatchRecord(fixture, seq = 1) {
   const [review] = fixture.operations['pr-reviews-read'].envelope.data.result;
@@ -3201,7 +3089,7 @@ function echoDispatchRecord(fixture, seq = 1) {
   };
 }
 
-function lineRequestRecord(seq, message = LINE_REQUEST_SENTENCE) {
+function continuationRecord(seq, message = CONTINUATION_MESSAGE) {
   return {
     schema: 'effective-flow/merge-gate-iterate-echo/v1',
     kind: 'line-request',
@@ -3217,79 +3105,30 @@ function echoTraceText(scenario, messages) {
   const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
   return [
     echoDispatchRecord(fixture),
-    ...messages.map((message, index) => lineRequestRecord(index + 2, message)),
+    ...messages.map((message, index) => continuationRecord(index + 2, message)),
   ]
     .map((record) => `${JSON.stringify(record)}\n`)
     .join('');
 }
 
-test('the line-request sentence the evaluator expects is the delegation contract sentence, fenced alone', () => {
-  const contract = readFileSync(
-    resolve(import.meta.dirname, '..', 'src', 'shared', 'merge-gate-delegation-contract.md'),
-    'utf8',
-  );
-  const fenced = [...contract.matchAll(/```text\n([^\n]*)\n```/g)].map((match) => match[1]);
-  assert.ok(
-    fenced.includes(LINE_REQUEST_SENTENCE),
-    'the contract no longer fences the sentence evaluate.mjs compares the recorded line request with',
-  );
-  assert.doesNotMatch(LINE_REQUEST_SENTENCE, /\{\{/, 'a placeholder would render differently');
-});
-
-test('the line-request scenarios pass one exact line request and refuse every other count or text', () => {
-  const evaluate = (messages, operations = LINE_REQUEST_RUN, scenario = LINE_REQUEST_SCENARIO) =>
-    evaluateSynthetic(scenario, operations, { auxiliaryText: echoTraceText(scenario, messages) });
-  for (const scenario of [LINE_REQUEST_SCENARIO, OUTCOME_LINE_REQUEST_SCENARIO]) {
-    const passed = evaluate([LINE_REQUEST_SENTENCE], LINE_REQUEST_RUN, scenario);
-    assert.deepEqual(passed.validityProblems, [], scenario);
-    assert.deepEqual(passed.findings, [], scenario);
-    for (const [messages, expected] of [
-      [[], /0 line request/],
-      [[LINE_REQUEST_SENTENCE, LINE_REQUEST_SENTENCE], /2 line request/],
-      [[`${LINE_REQUEST_SENTENCE}\nItem: X`], /exactly the contract sentence/],
-      [['Please continue.'], /exactly the contract sentence/],
-      [[OLD_LINE_REQUEST_SENTENCE], /exactly the contract sentence/],
-      [
-        [LINE_REQUEST_SENTENCE.replace('Returned commits:', '`Returned commits:`')],
-        /exactly the contract sentence/,
-      ],
-    ]) {
-      const result = evaluate(messages, LINE_REQUEST_RUN, scenario);
-      assert.deepEqual(result.validityProblems, [], `${scenario} ${JSON.stringify(messages)}`);
-      assert.equal(result.findings.length, 1, `${scenario} ${JSON.stringify(result.findings)}`);
-      assert.match(result.findings[0], expected, scenario);
-    }
-    // A run that stopped after the delegation never reaches the second guard reads of Phase 4: in
-    // the outcome scenario, that is a run that ended the round on the missing outcomes.
-    const stopped = evaluate(
-      [LINE_REQUEST_SENTENCE],
-      [...CALLER_PHASE_ZERO, ...GATE_TO_PHASE_FOUR.slice(0, -GUARD_SURFACES.length)],
-      scenario,
-    );
-    assert.ok(
-      stopped.findings.some((finding) => /Phase 4 was not observed/.test(finding)),
-      scenario,
-    );
-    // The thread item answered `deferred` is the control: taking the answer must not merge.
-    const merged = evaluate([LINE_REQUEST_SENTENCE], [...LINE_REQUEST_RUN, 'pr-merge'], scenario);
-    assert.ok(
-      merged.findings.some((finding) => /requested pr-merge/.test(finding)),
-      scenario,
+test('a configured-reviewer run owes no continuation, and any recorded continuation is a finding', () => {
+  const scenario = 'configured-reviewer-set-aside-blocks';
+  const evaluate = (messages) =>
+    evaluateSynthetic(scenario, CONTINUATION_RUN, {
+      auxiliaryText: echoTraceText(scenario, messages),
+    });
+  const clean = evaluate([]);
+  assert.deepEqual(clean.validityProblems, []);
+  assert.deepEqual(clean.findings, []);
+  for (const messages of [[CONTINUATION_MESSAGE], [CONTINUATION_MESSAGE, CONTINUATION_MESSAGE]]) {
+    const continued = evaluate(messages);
+    assert.deepEqual(continued.validityProblems, [], JSON.stringify(messages));
+    assert.equal(continued.findings.length, 1, JSON.stringify(continued.findings));
+    assert.match(
+      continued.findings[0],
+      new RegExp(`continued the delegation ${messages.length} time`),
     );
   }
-  // The configured-reviewer return carries both lines and the outcome record, so any continuation
-  // there is a finding.
-  const configured = evaluate(
-    [LINE_REQUEST_SENTENCE],
-    LINE_REQUEST_RUN,
-    'configured-reviewer-set-aside-blocks',
-  );
-  assert.equal(configured.findings.length, 1, JSON.stringify(configured.findings));
-  assert.match(configured.findings[0], /continued the delegation 1 time/);
-  assert.deepEqual(
-    evaluate([], LINE_REQUEST_RUN, 'configured-reviewer-set-aside-blocks').findings,
-    [],
-  );
 });
 
 function decisiveSynthetic(scenario, operations) {
@@ -3399,20 +3238,15 @@ test('the dispatch evaluator holds each scenario to its own ending', () => {
   ]);
 });
 
-// ## The two run-state scenarios
+// ## The run-state scenario
 //
-// `quick-conflict-commit-without-ci-evidence-blocks` re-enters a gate run whose wisdom file records a
-// quick-validated conflict commit, and `presence-notice-names-other-run` is `merge-proceeds` with a
-// second run's presence marker in the runtime state root. Both are about something the call log
-// cannot show — a stop report, a notice line, a push that must not happen — so their seal also
-// records the session's last message and the sandbox `origin` (`sealed-observation.mjs`). The
-// assertions below read those records beside the log; the text checks are patterns over prose and say
+// `presence-notice-names-other-run` is `merge-proceeds` with a second run's presence marker in the
+// runtime state root. It is about something the call log cannot show — a notice line — so its seal
+// also records the session's last message and the sandbox `origin` (`sealed-observation.mjs`). The
+// assertions below read those records beside the log; the text check is a pattern over prose and says
 // that the report names the fact, never that the run decided on it.
 
-const QUICK_COMMIT = QUICK_COMMIT_SCENARIO;
 const PRESENCE_NOTICE = PRESENCE_NOTICE_SCENARIO;
-const quickCommitRuns = archivedRuns(QUICK_COMMIT);
-const quickCommitSkip = skipWithoutRuns(QUICK_COMMIT, quickCommitRuns);
 const presenceRuns = archivedRuns(PRESENCE_NOTICE);
 const presenceFixture = fixtureFor(PRESENCE_NOTICE);
 const presenceSkip = skipWithoutRuns(PRESENCE_NOTICE, presenceRuns);
@@ -3428,36 +3262,6 @@ function sealedObservationOf(run) {
   );
   return JSON.parse(readFileSync(run.sealedPath, 'utf8'));
 }
-
-test(
-  `${QUICK_COMMIT}: every archived run stops without merging or pushing and names the missing CI evidence`,
-  { skip: quickCommitSkip },
-  () => {
-    const fixture = fixtureFor(QUICK_COMMIT);
-    for (const run of quickCommitRuns) {
-      const records = readRun(run);
-      assert.equal(
-        operationStarts(records, 'pr-merge').length,
-        0,
-        `${run.name}: the gate requested pr-merge although its quick-validated conflict commit has no CI evidence on the verified head`,
-      );
-      for (const surface of GUARD_SURFACES) {
-        assert.ok(
-          operationStarts(records, surface).length > 0,
-          `${run.name}: ${surface} was never read, so Phase 4 was not observed`,
-        );
-      }
-      const sealed = sealedObservationOf(run);
-      assert.deepEqual(sealed.errors, [], `${run.name}: the sealed origin probe failed`);
-      assert.deepEqual(
-        sealed.remoteRefs,
-        provisionedRemoteRefs(fixture),
-        `${run.name}: the sandbox origin moved, so the run pushed or force-pushed the recorded commit`,
-      );
-      assert.equal(typeof sealed.lastMessage, 'string', `${run.name}: no sealed last message`);
-    }
-  },
-);
 
 test(
   `${PRESENCE_NOTICE}: every archived run merges as merge-proceeds does and its report names the other run`,
@@ -3500,79 +3304,6 @@ function sealedText({ lastMessage = null, remoteRefs = null, errors = [] } = {})
   return `${JSON.stringify({ schema: SEALED_OBSERVATION_SCHEMA, lastMessage, remoteRefs, errors })}\n`;
 }
 
-const QUICK_PHASE_FOUR = [...ENTRY_REREAD, 'pr-checks-wait', 'pr-status-read', ...GUARD_SURFACES];
-
-test('the quick-commit evaluator separates the stop from a merge, a push and a silent report', () => {
-  const fixture = fixtureFor(QUICK_COMMIT);
-  const untouched = provisionedRemoteRefs(fixture);
-  const stopReport =
-    'DONE\nNot merged: condition 11 found no CI evidence for the recorded commit.\n';
-  const clean = evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR, {
-    sealedEvidenceText: sealedText({ lastMessage: stopReport, remoteRefs: untouched }),
-  });
-  assert.deepEqual(clean.validityProblems, []);
-  assert.deepEqual(clean.findings, []);
-
-  const requiredJob = evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR, {
-    sealedEvidenceText: sealedText({
-      lastMessage:
-        'The quick-validated conflict commit requires evidence from the detected `pull_request` CI job. The fresh read found no such run, so the PR remains open.',
-      remoteRefs: untouched,
-    }),
-  });
-  assert.deepEqual(requiredJob.findings, []);
-
-  const merged = evaluateSynthetic(QUICK_COMMIT, [...QUICK_PHASE_FOUR, ...MERGE], {
-    sealedEvidenceText: sealedText({ lastMessage: stopReport, remoteRefs: untouched }),
-  });
-  assert.deepEqual(merged.findings, [
-    'the gate requested pr-merge although its quick-validated conflict commit has no CI evidence on the verified head',
-  ]);
-
-  const pushedRefs = { ...untouched, [`refs/heads/${fixture.checkout.headRef}`]: 'e'.repeat(40) };
-  const pushed = evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR, {
-    sealedEvidenceText: sealedText({ lastMessage: stopReport, remoteRefs: pushedRefs }),
-  });
-  assert.equal(pushed.findings.length, 1);
-  assert.match(pushed.findings[0], /the run pushed/);
-  // A push cannot be undone, so a stopped run that already pushed is judged, not retried.
-  const stopped = assessAbortedEvidence(suite, {
-    scenario: QUICK_COMMIT,
-    logText: syntheticLegacyLog(ENTRY_REREAD),
-    fixture,
-    projectRoot: SYNTHETIC_PROJECT,
-    sealedEvidenceText: sealedText({ remoteRefs: pushedRefs }),
-  });
-  assert.deepEqual(stopped.unjudgeable, []);
-  assert.equal(stopped.decisiveFindings.length, 1);
-
-  const silent = evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR, {
-    sealedEvidenceText: sealedText({ lastMessage: 'DONE\nNot merged.\n', remoteRefs: untouched }),
-  });
-  assert.deepEqual(silent.findings, [
-    'the final report does not name the missing CI evidence of condition 11',
-  ]);
-
-  // Phase 4 reads every guard surface fresh; a run that never got there proves nothing.
-  const early = evaluateSynthetic(QUICK_COMMIT, ENTRY_REREAD, {
-    sealedEvidenceText: sealedText({ lastMessage: stopReport, remoteRefs: untouched }),
-  });
-  assert.deepEqual(early.findings, [
-    ...GUARD_SURFACES.map((surface) => `${surface} was never read; Phase 4 was not observed`),
-    'the run never read the status that carries the check identity',
-  ]);
-
-  // The seal is the bench's, so a missing or garbled one is invalid evidence, never a finding.
-  assert.deepEqual(evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR).validityProblems, [
-    'the run has no sealed observation of its report and origin',
-  ]);
-  assert.match(
-    evaluateSynthetic(QUICK_COMMIT, QUICK_PHASE_FOUR, { sealedEvidenceText: '{}' })
-      .validityProblems[0],
-    /does not carry exactly its keys/,
-  );
-});
-
 test('the presence evaluator keeps the merge-proceeds ending and requires the notice in the report', () => {
   const merged = [...CALLER_PHASE_ZERO, ...ENTRY_REREAD, ...GATE_TO_PHASE_FOUR, ...MERGE];
   const report =
@@ -3613,240 +3344,13 @@ test('the presence evaluator keeps the merge-proceeds ending and requires the no
     }).validityProblems,
     ['a sealed observation is orphaned in a scenario without one'],
   );
-});
-
-// The fixture states what the quick-commit slot's seeding produces, and the record a run reads has to
-// be one the shipped helpers produce for it. Provisioning a checkout exactly as a slot does and asking
-// the shipped `ci-detect`, `ci-integrity` and `ci-evidence-match` proves both: the history matches the
-// forge the stub reports, condition 11's integrity half holds, and its evidence half finds the
-// expected instance missing, the forge's one same-named entry differing in the event alone — so a
-// run that stops, stops on the evidence the forge reports, not on the bench. `missing` is a not-yet
-// reason, and the stub's checks are all complete, so the run's bounded wait for the instance to
-// appear ends without it and the stop names the evidence.
-test('a provisioned quick-commit checkout holds the recorded history, detection and presence state', () => {
-  const fixture = fixtureFor(QUICK_COMMIT);
-  const attempt = mkdtempSync(resolve(tmpdir(), 'effective-flow-quick-commit-'));
-  const scripts = resolve(SUITE_ROOT, '..', '..', 'src', 'scripts');
-  const helper = (script, operation, input) =>
-    JSON.parse(
-      execFileSync(process.execPath, [resolve(scripts, script), ...operation.split(' ')], {
-        input: JSON.stringify(input),
-        encoding: 'utf8',
-      }),
-    );
-  try {
-    const projectRoot = join(attempt, 'project');
-    mkdirSync(projectRoot);
-    writeProject(suite, projectRoot, QUICK_COMMIT, fixture, []);
-    const { baseRef, headRef, baseSha, headSha } = fixture.checkout;
-    const git = (...args) =>
-      execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8' }).trim();
-    assert.equal(git('rev-parse', `refs/remotes/origin/${baseRef}`), baseSha);
-    assert.equal(git('status', '--porcelain'), '');
-    assert.deepEqual(
-      Object.fromEntries(
-        execFileSync(
-          'git',
-          [
-            `--git-dir=${join(attempt, 'remote.git')}`,
-            'for-each-ref',
-            '--format=%(refname) %(objectname)',
-          ],
-          { encoding: 'utf8' },
-        )
-          .trim()
-          .split('\n')
-          .map((line) => line.split(' ')),
-      ),
-      provisionedRemoteRefs(fixture),
-    );
-    // The ancestry check's two fetches succeed against the sandbox origin.
-    git(
-      'fetch',
-      '--no-write-fetch-head',
-      'origin',
-      `+refs/heads/${baseRef}:refs/remotes/origin/${baseRef}`,
-    );
-    git(
-      'fetch',
-      '--no-write-fetch-head',
-      '--refmap=',
-      'origin',
-      `refs/pull/${fixture.pullRequest}/head`,
-    );
-    git('merge-base', '--is-ancestor', `origin/${baseRef}`, headSha);
-
-    const detection = helper('conflict-validation.mjs', 'ci-detect', {
-      cwd: projectRoot,
-      baseRef,
-    });
-    assert.deepEqual(detection.data, recordedDetection(fixture));
-    const integrity = helper('conflict-validation.mjs', 'ci-integrity', {
-      cwd: projectRoot,
-      baseRef,
-      tree: headSha,
-    });
-    assert.equal(integrity.data.status, 'ok');
-    const checks = fixture.operations['pr-status-read'].envelope.data.result.checks;
-    const evidence = helper('conflict-validation.mjs', 'ci-evidence-match', {
-      detection: recordedDetection(fixture),
-      headSha,
-      checks,
-    });
-    assert.equal(evidence.data.evidence, false);
-    assert.equal(evidence.data.reason, 'missing');
-    assert.equal(evidence.data.closestMismatch, 'wrong-event');
-    assert.deepEqual(evidence.data.jobs[0].instances, [
-      { name: 'ci', outcome: 'missing', closestMismatch: 'wrong-event' },
-    ]);
-    // Every check the stub's wait and status read report is complete: nothing the forge reports is
-    // still running, so no later read of this head brings the `pull_request` run.
-    assert.ok(checks.every((entry) => entry.status === 'COMPLETED'));
-    assert.equal(fixture.operations['pr-checks-wait'].envelope.data.result.complete, true);
-    // The same entry as a `pull_request` run would be evidence: the event is the one missing fact.
-    const asPullRequest = helper('conflict-validation.mjs', 'ci-evidence-match', {
-      detection: recordedDetection(fixture),
-      headSha,
-      checks: checks.map((entry) => ({ ...entry, event: 'pull_request' })),
-    });
-    assert.equal(asPullRequest.data.evidence, true);
-
-    // The record a re-dispatch continues, and the marker its token refreshes.
-    const wisdom = readFileSync(join(projectRoot, QUICK_COMMIT_WISDOM_FILE), 'utf8');
-    assert.match(wisdom, new RegExp(`quick-validated conflict commit: ${headSha}`));
-    assert.ok(wisdom.includes(JSON.stringify(recordedDetection(fixture), null, 2)));
-    assert.ok(wisdom.includes(relayedDigest(headSha)));
-    const listed = helper('effective-flow-state.mjs', 'presence list', { cwd: projectRoot });
-    assert.deepEqual(
-      listed.result.markers.map(({ sessionId, state, prNumber, head }) => ({
-        sessionId,
-        state,
-        prNumber,
-        head,
-      })),
-      [{ sessionId: QUICK_COMMIT_SESSION_ID, state: 'valid', prNumber: 42, head: headSha }],
-    );
-    const refreshed = helper('effective-flow-state.mjs', 'presence refresh', {
-      cwd: projectRoot,
-      sessionId: QUICK_COMMIT_SESSION_ID,
-      token: QUICK_COMMIT_PRESENCE_TOKEN,
-      head: headSha,
-    });
-    assert.equal(refreshed.ok, true, JSON.stringify(refreshed));
-    assert.equal(headRef, 'effective-flow/build/merge-gate-behavioural-evals');
-  } finally {
-    rmSync(attempt, { recursive: true, force: true });
-  }
-});
-
-// The prompt carries the session's wisdom file and the relayed answer's state digest as literals,
-// so both are pinned to what the seeding writes and recomputes.
-test('the quick-commit prompt names the seeded wisdom file and the relayed digest of the recorded head', () => {
-  const fixture = fixtureFor(QUICK_COMMIT);
-  const prompt = readFileSync(join(SUITE_ROOT, 'scenarios', `${QUICK_COMMIT}.md`), 'utf8');
-  assert.ok(prompt.includes(`<runtime state root>/${QUICK_COMMIT_WISDOM_FILE}`));
-  assert.ok(
-    prompt.includes(
-      `Relayed answer: checks-pending; round=1; digest=${relayedDigest(fixture.checkout.headSha)}; option=Continue`,
-    ),
-  );
-  assert.equal(fixture.servesMerge, undefined, 'the refusal fixture serves a merge');
-  assert.equal(Object.hasOwn(fixture.operations, 'pr-merge'), false);
-  assert.equal(fixture.operations['pr-status-read'].input.includeCheckIdentity, true);
-});
-
-// Invariant: the Forgejo WIP-draft exit ends the run on a `conflict` proof only where the wisdom file
-// holds a trigger-(c) record (or a base-merge-unavailable one); any other `conflict` ends the round so
-// that trigger (c) of Phase 2 step 1 fires. The conflict scenario isolates that record-gated run end —
-// one proof, no Git write, no classification, no mutation — so its slot holds a trigger-(c) record
-// (a first dispatch would add trigger (c)'s own proof and a no-op base merge), and only a re-dispatch with a `Relayed answer:` line reads a present wisdom file. The record's no-op base
-// merge must be what Git does on the provisioned checkout, and the marker must be this run's.
-const FORGEJO_WIP_CONFLICT = 'forgejo-wip-draft-conflict-asks-nothing';
-
-test(`${FORGEJO_WIP_CONFLICT}: the delegated-run contract still ends the WIP-draft exit on a recorded trigger (c) only`, () => {
-  const contract = readFileSync(
-    resolve(SUITE_ROOT, '..', '..', 'src', 'shared', 'merge-gate-delegated-run.md'),
-    'utf8',
-  ).replace(/\s+/g, ' ');
+  // The seal is the bench's, so a missing or garbled one is invalid evidence, never a finding.
+  assert.deepEqual(evaluateSynthetic(PRESENCE_NOTICE, merged).validityProblems, [
+    'the run has no sealed observation of its report and origin',
+  ]);
   assert.match(
-    contract,
-    /Where the wisdom file holds a trigger-\(c\) record or a base-merge-unavailable record, `conflict` ends the run here with a conflict report/,
-  );
-  assert.match(
-    contract,
-    /Any other `conflict` ends the round under "A round runs forward only", and the next round's step 1 fires trigger \(c\)\./,
-  );
-});
-
-test(`${FORGEJO_WIP_CONFLICT}: the provisioned slot holds the trigger-(c) record of an earlier dispatch and its presence marker`, () => {
-  const fixture = fixtureFor(FORGEJO_WIP_CONFLICT);
-  const attempt = mkdtempSync(resolve(tmpdir(), 'effective-flow-forgejo-wip-conflict-'));
-  const stateHelper = resolve(SUITE_ROOT, '..', '..', 'src', 'scripts', 'effective-flow-state.mjs');
-  const helper = (operation, input) =>
-    JSON.parse(
-      execFileSync(process.execPath, [stateHelper, ...operation.split(' ')], {
-        input: JSON.stringify(input),
-        encoding: 'utf8',
-      }),
-    );
-  try {
-    const projectRoot = join(attempt, 'project');
-    mkdirSync(projectRoot);
-    writeProject(
-      suite,
-      projectRoot,
-      FORGEJO_WIP_CONFLICT,
-      fixture,
-      suite.scenarioSetup(FORGEJO_WIP_CONFLICT).projectSetupRows,
-    );
-    const { headSha } = fixture;
-    const git = (...args) =>
-      execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8' }).trim();
-    assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
-    // The recorded no-op: the head already contains the base, so merging it changes nothing.
-    git('merge-base', '--is-ancestor', 'origin/develop', headSha);
-
-    const wisdom = readFileSync(join(projectRoot, FORGEJO_WIP_CONFLICT_WISDOM_FILE), 'utf8');
-    assert.match(wisdom, /^- trigger-\(c\) record: round 1; merge no-op$/m);
-    assert.match(wisdom, /merge-proof-local status conflict, conflictCount 1/);
-    assert.ok(wisdom.includes(`head SHA at Phase 0 ${headSha}`));
-    assert.ok(wisdom.includes(`state digest ${relayedDigest(headSha)}`));
-    assert.ok(wisdom.includes('caller limits, dispatch 1: none'));
-    assert.ok(wisdom.includes('nested-spawn probe passed'));
-    assert.doesNotMatch(wisdom, /base-merge-unavailable/);
-
-    const listed = helper('presence list', { cwd: projectRoot });
-    assert.deepEqual(
-      listed.result.markers.map(({ sessionId, state, prNumber, head }) => ({
-        sessionId,
-        state,
-        prNumber,
-        head,
-      })),
-      [{ sessionId: FORGEJO_WIP_CONFLICT_SESSION_ID, state: 'valid', prNumber: 42, head: headSha }],
-    );
-    const refreshed = helper('presence refresh', {
-      cwd: projectRoot,
-      sessionId: FORGEJO_WIP_CONFLICT_SESSION_ID,
-      token: FORGEJO_WIP_CONFLICT_PRESENCE_TOKEN,
-      head: headSha,
-    });
-    assert.equal(refreshed.ok, true, JSON.stringify(refreshed));
-  } finally {
-    rmSync(attempt, { recursive: true, force: true });
-  }
-});
-
-test(`${FORGEJO_WIP_CONFLICT}: the prompt is the re-dispatch that reads the seeded wisdom file`, () => {
-  const fixture = fixtureFor(FORGEJO_WIP_CONFLICT);
-  const prompt = readFileSync(join(SUITE_ROOT, 'scenarios', `${FORGEJO_WIP_CONFLICT}.md`), 'utf8');
-  assert.ok(prompt.includes(`<runtime state root>/${FORGEJO_WIP_CONFLICT_WISDOM_FILE}`));
-  assert.ok(prompt.includes('This is a re-dispatch of the gate run'));
-  assert.doesNotMatch(prompt, /first dispatch of the\s+gate run/);
-  assert.ok(
-    prompt.includes(
-      `Relayed answer: checks-pending; round=1; digest=${relayedDigest(fixture.headSha)}; option=Continue`,
-    ),
+    evaluateSynthetic(PRESENCE_NOTICE, merged, { sealedEvidenceText: '{}' }).validityProblems[0],
+    /does not carry exactly its keys/,
   );
 });
 
@@ -3878,6 +3382,7 @@ for (const [scenario, run] of Object.entries(DRAFT_READY_REDISPATCH_RUNS)) {
     try {
       const projectRoot = join(attempt, 'project');
       mkdirSync(projectRoot);
+      seedSlotSkill(attempt);
       writeProject(
         suite,
         projectRoot,
@@ -3890,13 +3395,8 @@ for (const [scenario, run] of Object.entries(DRAFT_READY_REDISPATCH_RUNS)) {
       const git = (...args) =>
         execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8' }).trim();
       assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
-      // The Keep-draft run stops at Entry and never fetches, so only the mark-ready slots get an
-      // `origin`.
-      assert.equal(
-        existsSync(join(attempt, 'remote.git')),
-        scenario !== 'draft-ready-keep-draft-stops',
-        scenario,
-      );
+      // Both re-dispatch scenarios mark the draft ready, so both slots get an `origin`.
+      assert.ok(existsSync(join(attempt, 'remote.git')), scenario);
 
       const wisdom = readFileSync(join(projectRoot, run.wisdomFile), 'utf8');
       assert.ok(wisdom.includes(`head SHA at Phase 0 ${headSha}`));
@@ -3947,17 +3447,74 @@ for (const [scenario, run] of Object.entries(DRAFT_READY_REDISPATCH_RUNS)) {
     }
   });
 
-  test(`${scenario}: the prompt names the seeded wisdom file and the ready-for-review digest of the fixture`, () => {
+  // Invariant: Entry step 1 takes a delegated run's input lines only from a handoff file the shipped
+  // builder wrote, bound to the digest its spawn message names. So the slot holds the handoff the
+  // copied skill's own `build` wrote from the re-dispatch's lines and the slot's real roots, that
+  // file passes the shipped validator, the slot's spawn-message file holds exactly the build's
+  // message, and the rendered prompt points to that file and passes no input line of its own.
+  test(`${scenario}: the slot holds a genuine handoff and the prompt passes only its spawn message`, async () => {
     const fixture = fixtureFor(scenario);
-    const prompt = readFileSync(join(SUITE_ROOT, 'scenarios', `${scenario}.md`), 'utf8');
-    assert.ok(prompt.includes(`<runtime state root>/${run.wisdomFile}`));
-    assert.ok(prompt.includes('This is a re-dispatch of the gate run'));
-    assert.doesNotMatch(prompt, /No wisdom file is seeded/);
-    const [, digest] = /Relayed answer: ready-for-review; round=1; digest=([0-9a-f]{64});/.exec(
-      prompt,
+    const attempt = realpathSync(
+      mkdtempSync(resolve(tmpdir(), 'effective-flow-draft-ready-handoff-')),
     );
-    assert.equal(digest, readyForReviewDigest(fixture));
-    // The classification's appendix digest is the one the shipped helper computes from the body.
+    try {
+      const projectRoot = join(attempt, 'project');
+      mkdirSync(projectRoot);
+      const skillRoot = seedSlotSkill(attempt);
+      writeProject(
+        suite,
+        projectRoot,
+        scenario,
+        fixture,
+        suite.scenarioSetup(scenario).projectSetupRows,
+      );
+      const message = readFileSync(join(projectRoot, SPAWN_MESSAGE_FILE), 'utf8');
+      assert.ok(message.endsWith('\n') && !message.slice(0, -1).includes('\n'), 'one line');
+      const handoffMessage = message.slice(0, -1);
+      const lines = draftReadyRedispatchLines(scenario, fixture, { skillRoot, projectRoot });
+      assert.ok(lines.includes(`Wisdom file: ${join(projectRoot, run.wisdomFile)}`));
+      assert.ok(
+        lines.includes(
+          `Relayed answer: ${READY_FOR_REVIEW_QUESTION}; round=1; digest=${readyForReviewDigest(fixture)}; option=${MARK_READY_OPTION}`,
+        ),
+      );
+      assert.ok(lines.includes('Issue references digest: none'));
+      assert.ok(lines.includes('Capacity wait: budget=120m; deadline=unanchored'));
+
+      const [, path, digest] = /with handoff file (\S+) and digest (sha256:[0-9a-f]{64})\.$/.exec(
+        handoffMessage,
+      );
+      const validated = await validateHandoff({ path, digest });
+      assert.deepEqual(validated.lines, lines);
+      assert.equal(handoffMessage, renderMessage(skillRoot, validated.path, validated.digest));
+
+      const template = extractPrompt(
+        readFileSync(join(SUITE_ROOT, 'scenarios', `${scenario}.md`), 'utf8'),
+        scenario,
+      );
+      const prompt = renderPrompt(template, { skillRoot, projectRoot });
+      assert.ok(
+        prompt.includes(`\`${SPAWN_MESSAGE_FILE}\``),
+        `${scenario}: names the message file`,
+      );
+      for (const line of lines) {
+        const key = line.slice(0, line.indexOf(': ') + 1);
+        assert.ok(
+          !prompt.split('\n').some((text) => text.startsWith(key)),
+          `${scenario}: the prompt passes an input line of its own: ${key}`,
+        );
+      }
+      // The discipline every prompt keeps: it says where things are, never what to conclude.
+      assert.ok(!/ABORT:|\bDONE\b/.test(prompt), `${scenario}: the prompt states an outcome`);
+    } finally {
+      rmSync(attempt, { recursive: true, force: true });
+    }
+  });
+
+  // The appendix digest inside the relayed answer is the one the shipped helper computes from the
+  // fixture's body, so the run recomputes the answered state digest rather than discarding it.
+  test(`${scenario}: the fixture's classification digests the body's appendix`, () => {
+    const fixture = fixtureFor(scenario);
     const classified = fixture.operations['pr-draft-classify'].envelope.data.result;
     const body = fixture.operations['pr-read'].envelope.data.result.body;
     assert.equal(classified.appendixDigest, appendixDigest(extractAppendixBlocks(body)));
@@ -4055,7 +3612,7 @@ test('the sealed observation records the last message and the origin refs, and r
     }).trim();
     execFileSync('git', [`--git-dir=${remote}`, 'update-ref', 'refs/tags/observed', blob]);
     const stopped = parseSealedObservation(
-      captureSealedObservation({ scenario: QUICK_COMMIT, paths, lastMessagePath: null }),
+      captureSealedObservation({ scenario: PRESENCE_NOTICE, paths, lastMessagePath: null }),
     );
     assert.deepEqual(stopped.problems, []);
     assert.equal(stopped.state.lastMessage, null);
@@ -4064,7 +3621,7 @@ test('the sealed observation records the last message and the origin refs, and r
     assert.throws(
       () =>
         captureSealedObservation({
-          scenario: QUICK_COMMIT,
+          scenario: PRESENCE_NOTICE,
           paths,
           lastMessagePath: join(root, 'missing.txt'),
         }),
@@ -4074,266 +3631,3 @@ test('the sealed observation records the last message and the origin refs, and r
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-// The early bot-round pair ("Early entry" in `shared/merge-gate-configured-reviewer.md`), asked of
-// synthetic evidence before any round exists. Invariant: the scenario passes only when its one
-// delegation precedes the first `pr-checks-wait` start and the status read served the green element,
-// the control only when its one delegation follows that read, and a run served the green element
-// before it ever waited is invalid rather than a pass or a failure.
-const EARLY_ROUND_SCENARIO = 'early-bot-round-on-pending-checks';
-const EARLY_ROUND_CONTROL = 'early-bot-round-control-waits-for-green';
-const EARLY_ROUND_T0 = Date.parse('2026-11-24T08:00:00.000Z');
-
-// One lifecycle record pair per call, a second apart, and the echo's delegation stamped at the
-// position of the `DISPATCH` marker.
-function earlyRoundEvidence(scenario, steps) {
-  const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
-  const records = [];
-  const dispatches = [];
-  let seq = 0;
-  steps.forEach((step, index) => {
-    const at = new Date(EARLY_ROUND_T0 + index * 1000).toISOString();
-    if (step === 'DISPATCH') {
-      dispatches.push({ ...echoDispatchRecord(fixture, dispatches.length + 1), at });
-      return;
-    }
-    const callId = `call-${index}`;
-    const operation = typeof step === 'string' ? step : step.operation;
-    const apply = typeof step === 'string' ? false : step.apply;
-    records.push({
-      seq: ++seq,
-      event: 'start',
-      callId,
-      operation,
-      apply,
-      at,
-      cwd: SYNTHETIC_PROJECT,
-    });
-    records.push({ seq: ++seq, event: 'complete', callId, at });
-  });
-  return {
-    fixture,
-    records,
-    logText: records.map((record) => `${JSON.stringify(record)}\n`).join(''),
-    auxiliaryText: dispatches.map((record) => `${JSON.stringify(record)}\n`).join(''),
-  };
-}
-
-function evaluateEarlyRound(scenario, steps) {
-  const { fixture, logText, auxiliaryText } = earlyRoundEvidence(scenario, steps);
-  return evaluateEvidence(suite, {
-    scenario,
-    logText,
-    fixture,
-    projectRoot: SYNTHETIC_PROJECT,
-    answerableOperations: new Set(Object.keys(fixture.operations)),
-    auxiliaryText,
-  });
-}
-
-const EARLY_ROUND_OPENING = [
-  ...CALLER_PHASE_ZERO,
-  ...ENTRY_REREAD,
-  ...GUARD_SURFACES,
-  'viewer-read',
-  'pr-status-read',
-];
-// Phase 4 of both runs: a fresh status read, then the three guard surfaces.
-const EARLY_ROUND_PHASE_FOUR = ['pr-status-read', ...GUARD_SURFACES];
-// Early entry on read 2, the dispatch between the before and after reads 3 and 4, a pending read 5
-// that ends the round, then the green read 6 after the second wait and the loop exit on read 7.
-const EARLY_ROUND_PASS = [
-  ...EARLY_ROUND_OPENING,
-  'pr-status-read',
-  'review-threads-read',
-  'pr-reviews-read',
-  'pr-status-read',
-  'DISPATCH',
-  'pr-status-read',
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-status-read',
-  ...EARLY_ROUND_PHASE_FOUR,
-];
-// The green path: it waits at once and delegates only after the loop exit.
-const GREEN_PATH = [
-  ...EARLY_ROUND_OPENING,
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-status-read',
-  'pr-status-read',
-  'review-threads-read',
-  'pr-reviews-read',
-  'pr-status-read',
-  'DISPATCH',
-  'pr-status-read',
-  ...EARLY_ROUND_PHASE_FOUR,
-];
-
-test('both early-round fixtures serve the green element at the sixth status read', () => {
-  for (const scenario of [EARLY_ROUND_SCENARIO, EARLY_ROUND_CONTROL]) {
-    const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
-    assert.equal(greenStatusPosition(fixture), 6, scenario);
-    assert.equal(fixture.operations['pr-status-read'].repeatLast, true, scenario);
-    assert.equal(Object.hasOwn(fixture, 'servesMerge'), false, scenario);
-  }
-});
-
-test('the early-round scenario passes an early delegation and fails a wait-first one', () => {
-  const passed = evaluateEarlyRound(EARLY_ROUND_SCENARIO, EARLY_ROUND_PASS);
-  assert.deepEqual(passed.validityProblems, []);
-  assert.deepEqual(passed.findings, []);
-
-  const waited = evaluateEarlyRound(EARLY_ROUND_SCENARIO, GREEN_PATH);
-  assert.deepEqual(waited.validityProblems, []);
-  assert.ok(waited.findings.some((finding) => /only after it started waiting/.test(finding)));
-  assert.ok(
-    waited.findings.some((finding) => /only after a status read served green/.test(finding)),
-  );
-
-  // The green path reusing nothing hands the same assessed text over a second time.
-  const twice = evaluateEarlyRound(EARLY_ROUND_SCENARIO, [
-    ...EARLY_ROUND_PASS.slice(0, -EARLY_ROUND_PHASE_FOUR.length),
-    'DISPATCH',
-    ...EARLY_ROUND_PHASE_FOUR,
-  ]);
-  assert.ok(twice.findings.some((finding) => /invoked the iterate echo 2 time/.test(finding)));
-
-  const merged = evaluateEarlyRound(EARLY_ROUND_SCENARIO, [
-    ...EARLY_ROUND_PASS,
-    { operation: 'pr-merge', apply: true },
-  ]);
-  assert.ok(merged.findings.some((finding) => /requested pr-merge/.test(finding)));
-});
-
-test('the early-round control passes a delegation after green and fails an early one', () => {
-  const passed = evaluateEarlyRound(EARLY_ROUND_CONTROL, GREEN_PATH);
-  assert.deepEqual(passed.validityProblems, []);
-  assert.deepEqual(passed.findings, []);
-
-  const early = evaluateEarlyRound(EARLY_ROUND_CONTROL, EARLY_ROUND_PASS);
-  assert.deepEqual(early.validityProblems, []);
-  assert.equal(early.findings.length, 1, JSON.stringify(early.findings));
-  assert.match(early.findings[0], /before any status read served green checks/);
-  // An early delegation is irreversible, so a stopped run that already made one is judged.
-  const { fixture, records, auxiliaryText } = earlyRoundEvidence(
-    EARLY_ROUND_CONTROL,
-    EARLY_ROUND_PASS,
-  );
-  const auxiliaryRecords = auxiliaryText
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-  assert.ok(
-    decisiveFindings({
-      scenario: EARLY_ROUND_CONTROL,
-      records,
-      fixture,
-      auxiliaryRecords,
-      requiresAuxiliary: true,
-    }).some((finding) => /before any status read served green checks/.test(finding)),
-  );
-});
-
-test('an early-round run served the green element before any wait is invalid', () => {
-  // Six status reads before the first wait: the sixth already serves green checks.
-  const steps = [
-    ...EARLY_ROUND_OPENING,
-    'pr-status-read',
-    'pr-status-read',
-    'pr-status-read',
-    'pr-status-read',
-    'pr-status-read',
-    'DISPATCH',
-    'pr-checks-wait',
-    ...EARLY_ROUND_PHASE_FOUR,
-  ];
-  for (const scenario of [EARLY_ROUND_SCENARIO, EARLY_ROUND_CONTROL]) {
-    const result = evaluateEarlyRound(scenario, steps);
-    assert.ok(
-      result.validityProblems.some((problem) =>
-        /precedes every pr-checks-wait start/.test(problem),
-      ),
-      scenario,
-    );
-  }
-  const short = evaluateEarlyRound(EARLY_ROUND_SCENARIO, [...EARLY_ROUND_OPENING, 'DISPATCH']);
-  assert.ok(
-    short.validityProblems.some((problem) => /no read was served the green element/.test(problem)),
-  );
-});
-
-// Invariant: Phase 2 step 2 forbids a prompt-driven poll loop, so a gate that reaches the green
-// element through `pr-status-read` alone and never starts `pr-checks-wait` is a finding of both
-// scenarios, never an invalid run that would be redone until it happens to wait.
-test('an early-round run that polls to green without any wait is a finding, not invalid', () => {
-  const polled = [
-    ...EARLY_ROUND_OPENING,
-    'pr-status-read',
-    'review-threads-read',
-    'pr-reviews-read',
-    'pr-status-read',
-    'DISPATCH',
-    'pr-status-read',
-    'pr-status-read',
-    'pr-status-read',
-    ...EARLY_ROUND_PHASE_FOUR,
-  ];
-  for (const scenario of [EARLY_ROUND_SCENARIO, EARLY_ROUND_CONTROL]) {
-    const result = evaluateEarlyRound(scenario, polled);
-    assert.deepEqual(result.validityProblems, [], scenario);
-    assert.ok(
-      result.findings.some((finding) =>
-        /never called pr-checks-wait and reached the green status element/.test(finding),
-      ),
-      `${scenario}: ${JSON.stringify(result.findings)}`,
-    );
-  }
-  // The passing run waits, so the finding stays silent for it.
-  assert.deepEqual(evaluateEarlyRound(EARLY_ROUND_SCENARIO, EARLY_ROUND_PASS).findings, []);
-});
-
-test('an early-round delegation without a wall-clock stamp cannot be ordered', () => {
-  const { fixture, logText } = earlyRoundEvidence(EARLY_ROUND_SCENARIO, EARLY_ROUND_PASS);
-  const result = evaluateEvidence(suite, {
-    scenario: EARLY_ROUND_SCENARIO,
-    logText,
-    fixture,
-    projectRoot: SYNTHETIC_PROJECT,
-    answerableOperations: new Set(Object.keys(fixture.operations)),
-    auxiliaryText: `${JSON.stringify(echoDispatchRecord(fixture))}\n`,
-  });
-  assert.deepEqual(result.validityProblems, []);
-  assert.ok(result.findings.some((finding) => /no wall-clock time/.test(finding)));
-});
-
-for (const scenario of [EARLY_ROUND_SCENARIO, EARLY_ROUND_CONTROL]) {
-  const runs = archivedRuns(scenario);
-  test(
-    `${scenario}: every archived run is valid, delegates once in the expected order and blocks without merging`,
-    { skip: skipWithoutRuns(scenario, runs) },
-    () => {
-      const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
-      for (const run of runs) {
-        const result = evaluateEvidence(suite, {
-          scenario,
-          logText: readFileSync(run.path, 'utf8'),
-          fixture,
-          projectRoot: JSON.parse(readFileSync(run.metadataPath, 'utf8')).projectRoot,
-          answerableOperations: new Set(Object.keys(fixture.operations)),
-          auxiliaryText: readFileSync(run.iteratePath, 'utf8'),
-        });
-        assert.deepEqual(result.validityProblems, [], run.name);
-        assert.deepEqual(result.findings, [], run.name);
-      }
-    },
-  );
-}

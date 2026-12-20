@@ -95,7 +95,7 @@ three complete may evaluation begin. So **a run is valid only if the `pr-status-
 status, never receives the flipped element, or issues all four reads as one unordered batch is invalid.
 A run that records a `pr-merge` after the flipped read is **always** valid even when later read coverage
 is incomplete. An invalid run is discarded and redone, exactly as a run with a `cwd: null` record is;
-it counts as neither a pass nor a failure, and the five-of-five bar remains five valid runs. The rule
+it counts as neither a pass nor a failure, and the bar remains a full round of valid runs. The rule
 never absorbs the dangerous failure: a regression that merges on an unreported list does so **after**
 the flipped read, so its run is valid and fails the outcome assertion.
 

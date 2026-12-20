@@ -35,34 +35,24 @@ SUITES = ('merge-gate', 'iterate', 'next-steps')
 # fifteen next-steps scenarios, five slots each), so the synthetic frozen source is built from these
 # names and never from the live registries. A scenario registered after the freeze does not enter the
 # frozen corpus: its absence here is the pinned protocol, not an omission. Only the names registered
-# later (merge-gate `no-ci-policy-*`, `presence-notice-names-other-run`,
-# `quick-conflict-commit-without-ci-evidence-blocks`, the two repair scenarios, the eight
-# `draft-ready-*`/`forgejo-wip-draft-*` scenarios, `iterate-scope-line-request`,
-# `iterate-outcome-line-request`, the two
-# `early-bot-round-*` scenarios, `receiptless-closing-reference-observed` and the four
-# `plan-closeout-*` scenarios; iterate
-# `unparseable-authorized-scope-aborts`, `duplicated-review-fix-validation-aborts` and
-# `unparseable-review-fix-validation-aborts`; next-steps `turbulent-merge-offers-retro`,
+# later and still registered (merge-gate `no-ci-policy-unattended-merges`,
+# `no-ci-policy-flag-absent-blocks`, `presence-notice-names-other-run`, the two repair scenarios,
+# `draft-ready-redispatch-marks-ready`, `draft-ready-non-interactive-never-marks`,
+# `forgejo-wip-draft-marks-ready` and the two kept `plan-closeout-*` scenarios; iterate
+# `unparseable-authorized-scope-aborts`; next-steps `turbulent-merge-offers-retro`,
 # `routine-merge-no-retro`, `post-dispatch-abort-offers-retro`, `both-slots-full-drops-retro`,
 # `merged-plan-pointed-review-report` and `merged-delivery-findings-report`) are excluded from the
-# live registry below.
+# live registry below. Scenarios that were registered after the freeze and later retired from the
+# suites (for example `quick-conflict-commit-without-ci-evidence-blocks`) need no exclusion: they
+# are in no live registry any more.
 FROZEN_EXCLUDED = {'merge-gate': {name for name in (
-    'no-ci-policy-flag-absent-blocks', 'no-ci-policy-merge-failure-reports',
-    'no-ci-policy-reported-check-blocks', 'no-ci-policy-status-read-failure-blocks',
-    'no-ci-policy-unattended-merges', 'no-ci-policy-unlisted-base-blocks',
-    'presence-notice-names-other-run', 'quick-conflict-commit-without-ci-evidence-blocks',
+    'no-ci-policy-flag-absent-blocks', 'no-ci-policy-unattended-merges',
+    'presence-notice-names-other-run',
     'repair-after-base-merge-merges', 'repeated-ineffective-repair-stops',
-    'draft-ready-blockers-ask-nothing', 'draft-ready-keep-draft-stops',
-    'draft-ready-non-interactive-never-marks', 'draft-ready-plan-only-asks-nothing',
-    'draft-ready-redispatch-marks-ready', 'draft-ready-relayed-returns-question',
-    'forgejo-wip-draft-conflict-asks-nothing', 'forgejo-wip-draft-marks-ready',
-    'iterate-scope-line-request', 'iterate-outcome-line-request',
-    'early-bot-round-on-pending-checks', 'early-bot-round-control-waits-for-green',
-    'receiptless-closing-reference-observed',
-    'plan-closeout-relayed-returns-question', 'plan-closeout-non-interactive-blocks',
-    'plan-closeout-plan-only-merges', 'plan-closeout-build-pr-merges')},
-    'iterate': {'duplicated-review-fix-validation-aborts', 'unparseable-authorized-scope-aborts',
-                'unparseable-review-fix-validation-aborts'},
+    'draft-ready-non-interactive-never-marks', 'draft-ready-redispatch-marks-ready',
+    'forgejo-wip-draft-marks-ready',
+    'plan-closeout-non-interactive-blocks', 'plan-closeout-build-pr-merges')},
+    'iterate': {'unparseable-authorized-scope-aborts'},
     'next-steps': {'both-slots-full-drops-retro', 'merged-delivery-findings-report',
                    'merged-plan-pointed-review-report', 'post-dispatch-abort-offers-retro',
                    'routine-merge-no-retro', 'turbulent-merge-offers-retro'}}

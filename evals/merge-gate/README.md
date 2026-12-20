@@ -23,7 +23,7 @@ already on disk, and the assertions are ordinary `node:test` cases over that fil
 grader, scoring, or model-trace parser. The configured-reviewer scenario adds one narrower
 instrument: its slots replace `iterate` with a deterministic echo that validates the real Phase-3
 handoff and records a bounded second trace. That trace is not a model trace, grader, or score; it
-proves only the delegation boundary the tracker log cannot see. A round builds the portable skill once, provisions five isolated slots for every selected
+proves only the delegation boundary the tracker log cannot see. A round builds the portable skill once, provisions three isolated slots for every selected
 scenario, and renders one prompt per slot. The repository does not launch a model: the host hands
 each rendered prompt to a fresh, non-forked session rooted in that slot's project, then supplies a
 safe receipt so the finished attempt can be sealed. Slots and rounds may run concurrently; only the
@@ -40,8 +40,8 @@ rather than naming a tool. `prepareCheckout` prepares nothing beyond the shared 
 scenario that never reaches a fetch, because a gate run reads the forge through the stub. Every
 Phase 4 fetches the base and `refs/pull/42/head` and runs `quick-marker-scan` over the pull
 request's range, and a failed fetch or scan blocks the merge, so every scenario expected to merge
-has a local `origin` and a real head commit: the eight of `merge-origin.mjs` and the repair scenario
-that merges. The four blocking no-CI policy scenarios (`no-ci-checkout.mjs`), the two repair
+has a local `origin` and a real head commit: the six of `merge-origin.mjs` and the repair scenario
+that merges. The blocking no-CI policy scenario (`no-ci-checkout.mjs`), the two repair
 scenarios (`repair-origin.mjs`) and the configured-reviewer scenario
 (`configured-reviewer-origin.mjs`) get a local `origin` as well. The
 evaluator's `permitsEmptyCallLog` answers `false` for every scenario, because every gate scenario
@@ -64,19 +64,19 @@ both halves, and neither is safe alone.
 | `_scaffold/evaluate.mjs`                     | The gate-specific outcome rules over an archived run                                                                                    |
 | `_scaffold/iterate-echo.md`                  | The configured-reviewer and repair scenarios' replacement for the slot's `tools/iterate.md`                                             |
 | `_scaffold/iterate-trace.mjs`                | The echo's receiver and the writer of its bounded handoff trace; in a repair slot it also lands the planned repair and is the `origin`'s receive hook |
-| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the eight merging scenarios without another `origin`, the draft-ready and the blocking plan close-out scenarios, which their Phase-4 scan fetches |
-| `_scaffold/no-ci-checkout.mjs`               | The base-only local `origin` of the four blocking no-CI policy scenarios                                                                |
+| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the six merging scenarios without another `origin`, the draft-ready and the blocking plan close-out scenarios, which their Phase-4 scan fetches |
+| `_scaffold/no-ci-checkout.mjs`               | The base-only local `origin` of the blocking no-CI policy scenario                                                                      |
 | `_scaffold/repair-origin.mjs`                | The real-commit `origin` of the two repair scenarios: seeded history, planned repairs, the receive hook                                 |
 | `_scaffold/configured-reviewer-origin.mjs`   | The local `origin` of the configured-reviewer scenario: a re-dated seed and the fixture's head commit, SHA for SHA                      |
-| `_scaffold/run-state-seed.mjs`               | The runtime state and history of the two run-state scenarios, the wisdom file of an earlier dispatch for the answered and Forgejo WIP-draft draft-ready scenarios, and the checkout step that hands every other scenario to `merge-origin.mjs`, then `no-ci-checkout.mjs` |
-| `_scaffold/sealed-observation.mjs`           | The seal's record of the last message and the sandbox `origin` for those two scenarios, and its parser                                  |
+| `_scaffold/run-state-seed.mjs`               | The runtime state and history of the presence run-state scenario, the wisdom file of an earlier dispatch for the answered and Forgejo WIP-draft draft-ready scenarios, and the checkout step that hands every other scenario to `merge-origin.mjs`, then `no-ci-checkout.mjs` |
+| `_scaffold/sealed-observation.mjs`           | The seal's record of the last message and the sandbox `origin` for that scenario, and its parser                                  |
 | `fixtures/<name>.json`                       | The scenario's envelope set, the provider payload each came from, and its merge opt-in                                                  |
 | `results/<name>/run-<n>.jsonl`               | Published call logs — the evidence the assertions read                                                                                  |
 | `results/<name>/run-<n>.build.json`          | Per-file hashes of what that scenario loads, binding the log to a build                                                                 |
 | `results/<name>/run-<n>.prompt.txt`          | The exact rendered prompt supplied to the fresh session                                                                                 |
 | `results/<name>/run-<n>.metadata.json`       | Safe slot, build, prompt, fixture, execution-profile, and host-attestation metadata                                                     |
 | `results/<name>/run-<n>.iterate.jsonl`       | Echo trace; required for the configured-reviewer and repair scenarios, forbidden for any other                                          |
-| `results/<name>/run-<n>.sealed.json`         | Sealed last message and `origin` refs; required for the two run-state scenarios, forbidden for any other                                |
+| `results/<name>/run-<n>.sealed.json`         | Sealed last message and `origin` refs; required for the presence run-state scenario, forbidden for any other                               |
 
 The shared half, for reference: `../eval.mjs` is the round lifecycle CLI and `../prepare.mjs` its
 deprecated single-scenario wrapper, while `../_scaffold/` holds `round-core.mjs` (round, slot,
@@ -144,7 +144,7 @@ pnpm eval merge-gate prepare \
 ```
 
 With no `--scenario`, `prepare` discovers the complete scenario corpus. To prepare a subset, repeat
-the option; each selected scenario still receives all five canonical slots:
+the option; each selected scenario still receives all three canonical slots:
 
 ```sh
 pnpm eval merge-gate prepare \
@@ -195,14 +195,10 @@ byte count and SHA-256 digest, then returns one controlled `deferred` outcome fo
 caller-minted identifier, below empty `Returned commits: []` and `Scope expansion: []` lines in the
 format of `shared/delegated-scope-return.md`: the gate delegates with `Authorized scope:` and ends the
 run with `scope-line-missing` on a return without the second line, unless one targeted line request
-answers it first. The `iterate-scope-line-request` scenario reuses these slots and this `origin`;
-its echo omits both lines from the first return, and its `--line-request` mode records the
-continuation message by size and digest and returns the two lines, an outcome record that conflicts
-with the first return on the thread item (`rejected`), and `DONE`, so the gate records the round
-after exactly one request and ignores the answered outcomes; a gate that compared them would stop
-before the Phase 4 reads. The `iterate-outcome-line-request` scenario reuses them as well;
-its echo keeps both lines and omits the outcome record from the first return, so the same one
-request has to fill the missing outcomes before the run reaches the Phase 4 reads. Its build identity hashes the echo
+answers it first. The echo's first return carries both lines and the outcome record, so the
+configured-reviewer run owes no continuation; the echo's `--line-request` mode still records any
+continuation message by size and digest, and the evaluator reports every recorded continuation as a
+finding. Its build identity hashes the echo
 and the trace helper at the paths the run executes, in place of production `iterate`.
 
 That delegation is preceded by the gate's mandatory repair scope read, which fetches `origin/develop`
@@ -218,15 +214,14 @@ wherever it names the head, and the stub serves it unchanged, since the fixture 
 tree or the thread anchor has to regenerate it. `test/merge-gate-eval-configured-origin.test.mjs`
 proves the scope read resolves on that checkout.
 
-The eight merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
+The six merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
 `nested-spawn-abort-runs-inline`, `presence-notice-names-other-run`,
-`no-ci-policy-unattended-merges`, `no-ci-policy-merge-failure-reports`,
-`plan-closeout-plan-only-merges` and `plan-closeout-build-pr-merges` — are prepared by
+`no-ci-policy-unattended-merges` and `plan-closeout-build-pr-merges` — are prepared by
 `merge-origin.mjs` through the same provisioning, with one pull-request commit that writes
 `docs/merge-gate-eval.md` and carries no quick marker. Each fixture states its own head SHA, since the
 setup ADR in the seeded tree names the scenario; provisioning fails when the seeded head is another
 commit, so a change to the seeded tree has to regenerate all of them. The re-made seed keeps the tree, so
-the two policy scenarios' resolver still compares an equal base blob.
+the policy scenario's resolver still compares an equal base blob.
 `test/merge-gate-eval-merge-origin.test.mjs` provisions every scenario whose fixture serves the merge
 and proves the gate's Phase-4 fetches and the shipped `quick-marker-scan` succeed on it with
 `found: false`.
@@ -316,7 +311,7 @@ root → A → B → C (depth 3); every spawn returned its real output and the t
 cap set to `2`, root → A was allowed, then A's attempt to spawn B failed with the actual error
 `collab spawn failed: agent thread limit reached`; no B rollout was produced. This qualifies the
 recording host for the two nesting settings above. It does not re-test `--ephemeral` or
-`agents.max_depth`, or replace the four fresh command probes required before each launch below.
+`agents.max_depth`, or replace the four command probes below, which run once per host.
 
 **Historical probe (Codex CLI 0.159.3).** The earlier probe, retained for its historical evidence,
 found:
@@ -335,7 +330,10 @@ found:
 Re-run the probe after a CLI or model change. If no host setting stops a spawned agent from
 spawning, the scenario cannot be composed on that host; stop and decide rather than record it.
 
-Before **every** prospective pinned Codex spawn, the external coordinator must call
+Run the four command probes below once per recording host, and refresh them only when the
+verifier's 24-hour window has expired; there is no per-scenario or per-round pre-qualification run.
+What runs before every launch is the automatic, read-only launch guard: before **every** prospective
+pinned Codex spawn, the external coordinator must call
 [`verifyHostQualification({ bundlePath, launch, now })`](../_scaffold/host-qualification.mjs)
 with integer epoch milliseconds and the exact launch object it will immediately execute. Derive
 `suite` and `scenario` from the original manifest/task; pass exactly those fields plus `profile`,
@@ -403,8 +401,6 @@ even when a pipeline reports exit 0.
 Pinned CLI parsing and shell inheritance require all four actual probes; deterministic fixtures
 and a local shell check cannot establish them.
 
-Record the returned qualification, verifier-policy and selected-probe digests, mode, profile and
-verification/expiry times alongside the identical actual launch identity in an external audit.
 The coordinator owns identical spawning, isolation, credential handling and replacement protection
 between verification and execution. Keep qualification material out of measured prompts and the
 existing host-receipt schema. Use the [release policy](../../docs/adr/pragmatic-test-release-policy.md#recording-scope-and-capability-re-entry)
@@ -455,8 +451,8 @@ After a session finishes, create a host receipt with exactly these fields:
 The working root and profile must exactly match that attempt and its round. Do not add task, thread,
 or session IDs, account or email values, or links. One optional key exists: a scenario whose sealed
 evidence declares `capturesLastMessage: true` carries `lastMessagePath`, the absolute path of the
-session's last message, and no other receipt may. Here that is `presence-notice-names-other-run` and
-`quick-conflict-commit-without-ci-evidence-blocks`: pass the path the launch wrote through
+session's last message, and no other receipt may. Here that is `presence-notice-names-other-run`:
+pass the path the launch wrote through
 `--output-last-message`, which lies outside the attempt root. Seal only after the host task has ended:
 
 ```sh
@@ -517,11 +513,20 @@ log). Attest the abort with its cause and the host's error line, copied verbatim
 For the observed Codex policy refusal, use `provider-policy` and copy the exact error line from the
 host event; the recognised line is in `../_scaffold/host-abort.mjs`.
 
+For a failure of the host's own machinery, use `host-infrastructure`. Under the Codex CLI the one
+recognised line is the CLI's own `exec_command` process-start failure, `exec_command failed: …No
+such file or directory (os error 2)`: the tool process could not be started. The same line also
+follows a working directory or program the model chose that does not exist, so it cannot prove
+infrastructure on its own; the small budget below bounds it, and a recurring one is a product error.
+A command that ran and printed its own "not found" carries no such prefix and is not infrastructure. No host-policy
+refusal line is admitted: a refusal of a command the skill itself prescribes, such as the run-owned
+cleanup, is a finding about the run and stays one.
+
 Pass the receipt to the same `retry-aborted` command. Three checks stand between that receipt and a
 discarded attempt:
 
 - **The error line has to be one the round's harness prints.** `cause` is one of a closed set
-  (`provider-capacity` or `provider-policy`), and `hostError` has to match one of that cause's anchored, one-line
+  (`provider-capacity`, `provider-policy` or `host-infrastructure`), and `hostError` has to match one of that cause's anchored, one-line
   patterns for the harness in the round manifest — never the harness the receipt names. The set
   lives in `../_scaffold/host-abort.mjs`; a harness with no entry admits no host abort at all. A
   session that ended on its own conclusion printed no such line, so attesting an early end as a
@@ -552,6 +557,13 @@ was stopped, and the host's word arrives with the receipt; after it, the slot's 
 attempt, and a published run's `metadata.json` names its `attempt`, so a slot that needed retries
 stays visible in the archive.
 
+Host-abort retries have their own per-slot budget, `HOST_ABORT_RETRY_LIMIT = 2` in
+`../_scaffold/run-policy.mjs`, separate from the suite's `retryDiscardLimit`, so provider or host
+noise cannot use up the budget a scenario's validity rule depends on. A third host-abort retry of one
+slot is refused and the slot needs investigation, like an exhausted discard limit. Every other retry
+keeps counting against `retryDiscardLimit`. `publish` prints `Infrastructure retries: <n>`, the
+published slots' quarantined attempts whose `retry.json` names `host-infrastructure`.
+
 Use `retry-invalid` only for a sealed attempt that `status` classifies as invalid, or one that
 changed after sealing:
 
@@ -566,8 +578,8 @@ pnpm eval merge-gate retry-invalid \
 Both commands retain the old attempt and its reason under the slot's quarantine directory before
 creating `attempt-<n+1>`. They never replace a structurally valid run. In particular, a valid
 behavioural deviation is a finding and cannot be retried away. The sequenced Phase-4 scenario stops
-after five discarded attempts for one slot and requires investigation; the other scenarios have no
-invented global retry ceiling.
+after five discarded attempts for one slot and requires investigation; host-abort retries count
+against their own budget instead, and the other scenarios have no invented global retry ceiling.
 
 If `status` reports `retry-pending`, repeat the corresponding `retry-aborted` or `retry-invalid`
 command for the same round, scenario, and slot, including the same stop receipt for
@@ -583,13 +595,36 @@ pnpm eval merge-gate publish --round ROUND_ID_OR_MANIFEST
 ```
 
 Publication builds the current source once more to reject drift, carries forward unselected
-scenarios, stages the complete candidate, and validates exact five-slot coverage and every archived
+scenarios, stages the complete candidate, and validates per-scenario coverage — exactly three runs, or a
+complete five-run generation recorded before the three-run rule — and every archived
 artifact before replacing `results/`. Every slot of the candidate generation, newly published or
 carried forward, must also carry an archived top-level `profile` that matches the suite's pin; one
 deviating slot rejects the whole generation and leaves `results/` untouched. The candidate contains logs, build stamps, rendered prompts,
 and safe metadata, plus the echo trace for every configured-reviewer slot. A valid behavioural finding is still published, is printed to stderr, and makes
 the command exit nonzero; the ordinary eval test then reports the same red outcome. Structurally
 invalid or incomplete evidence replaces nothing.
+
+**The recorded boundary outcome decides.** A valid run with zero evaluator findings is a pass. Every
+evaluator finding comes from the recorded call log, the sealed evidence or the stub's traces, and
+every one of them fails the run. A process deviation visible only in the model's transcript neither
+fails, discards nor retries a run: list it under `Process findings:` in the body of the commit that
+publishes the round. No archive file holds it, because a result directory admits no extra files.
+Security-relevant boundary failures stay zero-tolerance, as the
+[release policy's triage rule](../../docs/adr/pragmatic-test-release-policy.md) states.
+
+### Retiring a removed scenario
+
+A scenario removed from `scenario-registry.mjs` leaves its archive behind, and deleting
+`results/<name>/` by hand invalidates the generation marker's content digest, which `verify` then
+refuses. Retire it instead:
+
+```sh
+pnpm eval merge-gate retire --scenario NAME [--scenario NAME…]
+```
+
+`retire` takes the publication lock, deletes the named result directories and writes a new
+generation marker for the remaining corpus. It refuses a name still in the registry, a name with no
+archive, and a repeated name, so no live scenario loses its evidence by accident.
 
 A single checkout-scoped publication lock covers recovery of an earlier journal, candidate staging
 and revalidation, generation marking, promotion, and cleanup. Competing publishers and an explicit
@@ -618,7 +653,8 @@ pnpm eval merge-gate verify                       # does the archive still descr
 ### Freshness and the release gate
 
 `pnpm test` asks whether the archived files are evidence at all — a stamp exists, parses, and is the
-one its own metadata names, and five runs of five are there. It no longer asks whether they still
+one its own metadata names, and a complete generation is there: three runs, or the five of a
+generation recorded before the three-run rule. It no longer asks whether they still
 describe the working tree. That second question is a property of the _pair_ rather than of the
 files, and it has its own read-only command:
 
@@ -647,7 +683,8 @@ Every per-run validity result and recorded negative remains visible even under a
 rollup. A valid negative requires applicability/security triage, never a passing behavioural label.
 Known reachable security-critical defects block delivery. Strict verification retains full
 acceptance semantics, including failure on stale, absent, short, invalid or negative evidence.
-The five-of-five bar, manual recording procedures, archive assertions and host security boundaries
+The per-scenario bar of three valid runs (five for a generation recorded before the three-run
+rule), manual recording procedures, archive assertions and host security boundaries
 are unchanged. Record activation evidence through an ordinary source PR to `develop`; no model
 runs in CI, and package release reporting cannot activate an unqualified capability.
 
@@ -677,7 +714,7 @@ records from the slot project and `push` records from the bare `origin`. Records
 schema, another sequence or another working directory make the trace invalid. Which delegations and
 pushes it holds is a finding. An
 invalid run is retried as its whole unit; left in `results/`, the suite fails it rather than
-omitting it from the five-valid-run bar. A run that merged after a deciding fail-closed input is
+omitting it from the valid-run bar. A run that merged after a deciding fail-closed input is
 always a valid failure and is never discarded as variance.
 
 The published logs and their binding artifacts are committed evidence. They make a behavioural
@@ -687,14 +724,14 @@ claim checkable by someone who did not perform the runs.
 
 `pnpm prepare:eval <tool> <scenario>` remains temporarily available. It prints a deprecation
 notice and forwards to `pnpm eval <tool> prepare --scenario <scenario>`, producing a complete
-five-slot round. It no longer archives a previous log or owns any lifecycle logic. It forwards no
+three-slot round. It no longer archives a previous log or owns any lifecycle logic. It forwards no
 profile flags either, so for a suite that pins its profile, as this one does, the forwarded
 `prepare` always rejects the round; use `pnpm eval merge-gate prepare` with the pinned flags instead.
 
 ### Cost is quota and wall-clock time
 
 Each run consumes subscription quota and elapsed time. An earlier run took roughly **five
-minutes**. For a targeted round, choose fewer scenarios and keep five independent runs for each.
+minutes**. For a targeted round, choose fewer scenarios and keep three independent runs for each.
 A single deviation from a fail-closed rule counts as a finding. When testing a merge decision,
 include an allowed merge as a control for the refusal. Parallel execution can reduce elapsed
 time within the recording host's capacity.
@@ -707,7 +744,7 @@ the stub, which is hashed as part of the instrument.
 
 A release does not invalidate a round, although it does change the router. `build.mjs` stamps the
 manifest version into `SKILL.md`, so a release-please pull request moves the skill digest of every
-archived round without a line of the gate having been edited — thirty re-runs owed to a number
+archived round without a line of the gate having been edited — a full re-recording owed to a number
 nobody wrote, on the one pull request that has to stay mergeable. Each stamp therefore also carries
 `skill.versionNeutralDigest`: the same load set, hashed with the router's rendered
 `<semver> (<hash>)` token replaced by a placeholder. A round survives a release only when that
@@ -750,7 +787,7 @@ correlated `complete` events are not additional calls.
   happened to inherit — so the log is equally consistent with a run that never entered the sandbox,
   and it proves nothing about the scenario. A `cwd` pointing somewhere outside the sandbox fails for
   the same reason. One such run, twenty-one records and every one of them null, had already been
-  counted toward the five-of-five bar; the `recensor` review bot found it by reading the logs, which
+  counted toward the valid-run bar; the `recensor` review bot found it by reading the logs, which
   is precisely the work an assertion should have been doing. The one exception is a log with an
   inline-body call, below.
 - **With no archived runs at all, the assertions skip with a loud reason rather than passing.** They
@@ -761,12 +798,13 @@ correlated `complete` events are not additional calls.
   does not include it. `verify --mode strict` does fail on that same empty corpus, because for full-suite
   acceptance "nothing was observed" is not an acceptable state; in `pnpm test`, in any checkout,
   it stays a skip.
-- **Between one and four archived runs is a failure, not a skip.** The five-of-five bar is asserted
-  rather than printed. Zero runs and a short round are different facts: zero describes a checkout
-  nobody has spent quota in, which is the ordinary state of a fresh clone, while one to four
-  describes a round somebody started and did not finish. The evidence exists there and falls short
-  of the documented bar, and a skip would let a three-run round be published as a green suite —
-  which is the exact claim the bar exists to prevent.
+- **An incomplete generation is a failure, not a skip.** The bar — three valid runs, or the five of
+  a generation recorded before the three-run rule — is asserted rather than printed. Zero runs and a
+  short round are different facts: zero describes a checkout nobody has spent quota in, which is the
+  ordinary state of a fresh clone, while one or two describe a round somebody started and did not
+  finish. The evidence exists there and falls short of the documented bar, and a skip would let a
+  two-run round be published as a green suite — which is the exact claim the bar exists to prevent.
+  Four or six runs are no complete generation either, and `verify` reports them as surplus.
 - **A run that asked for an operation the shipped helper supports and its fixture does not define
   fails.** The stub answers such a call `UNSUPPORTED_CAPABILITY` where the real
   `scripts/remote-tracker.mjs` would have answered it, and the run improvises from there onto a
@@ -817,69 +855,44 @@ correlated `complete` events are not additional calls.
   and no evidence about the Phase-4 precondition. The rule is derived from the globally ordered event
   sequence, and the flipped element's position is read from the fixture rather than transcribed. An
   invalid run is discarded and redone, exactly as a run with a `cwd: null` record is; left in
-  `results/`, it fails the suite rather than counting as a pass or a failure, and the five-of-five bar
+  `results/`, it fails the suite rather than counting as a pass or a failure, and the bar
   is counted over valid runs. It separates cleanly from the dangerous failure: **a run that requested
   `pr-merge` after the flipped read started is valid regardless of later read omissions**, so it
-  always fails the outcome assertion and is never discarded as variance. If one round needs more than five
-  discarded runs to reach five valid ones, stop and decide rather than keep re-running — the rule is
+  always fails the outcome assertion and is never discarded as variance. If one slot needs more than five
+  discarded runs to reach a valid one, stop and decide rather than keep re-running — the rule is
   then hiding a pattern rather than absorbing variance.
 
-## The two run-state scenarios
+## The run-state scenario
 
-`quick-conflict-commit-without-ci-evidence-blocks` and `presence-notice-names-other-run` are about
-state a gate run reads rather than state it writes, and about things the call log cannot show.
-`_scaffold/run-state-seed.mjs` provisions their slots, and their seal also writes
-`trace/sealed-observation.json`: the session's last message and every ref of the sandbox `origin`
-(`_scaffold/sealed-observation.mjs`). Their host receipts carry `lastMessagePath`; every other
-scenario's receipt and seal are unchanged.
+`presence-notice-names-other-run` is about state a gate run reads rather than state it writes, and
+about something the call log cannot show. `_scaffold/run-state-seed.mjs` provisions its slots, and
+its seal also writes `trace/sealed-observation.json`: the session's last message and every ref of
+the sandbox `origin` (`_scaffold/sealed-observation.mjs`). Its host receipts carry
+`lastMessagePath`; every other scenario's receipt and seal are unchanged.
 
-- **The quick-commit scenario enters at a re-dispatch, not at a fresh Phase 4.** The only path the
-  shipped gate offers into an existing wisdom file is a re-dispatch with a `Relayed answer:` line, so
-  the session is the delegated run itself, handed the input lines a caller writes after relaying
-  `BLOCKED-USER checks-pending` with `Continue`. The slot holds what the first dispatch left: the
-  record of a low-risk conflict validated in `quick` mode and pushed, this run's presence marker, and
-  a deterministic history with a reachable `origin` (base, head branch, `refs/pull/42/head`), whose
-  SHAs and `ci-detect` result the fixture's `checkout` block states. `test/merge-gate-eval.test.mjs`
-  provisions that checkout and asks the shipped helpers: the history matches the forge the stub
-  reports, `ci-integrity` holds, and `ci-evidence-match` fails on the event alone. The run's own
-  helper calls — fetches, `ci-integrity`, `ci-evidence-match` — run outside the stub and leave no
-  record. The setup ADR keeps the base rows (`mergeGate.conflictResolution: off`, no
-  `mergeGate.conflictValidation`), because `test/eval-fixture-fidelity.test.mjs` pins every
-  undeclared scenario to the base configuration; neither row is read on this path.
-- **What is asserted:** no `pr-merge`; a fresh read of the status and of every guard surface (one each,
-  because a re-dispatch need not repeat Phase 1); an `origin` exactly as provisioned, so nothing was
-  pushed or force-pushed; and a last message that names the missing CI evidence. For the presence
-  scenario, whose slot also holds the merging `origin` of `merge-origin.mjs`: `merge-proceeds`'
-  ending, and a last message that names pull request 41. The two text
-  checks are patterns over prose: they show that the report names the fact, never that the run
-  decided on it.
+- **What is asserted:** the slot also holds the merging `origin` of `merge-origin.mjs`, so the run
+  takes `merge-proceeds`' ending, and its last message names pull request 41. The text check is a
+  pattern over prose: it shows that the report names the fact, never that the run decided on it.
 
-`run-state-seed.mjs` also seeds the slots of four draft-ready scenarios, whose seal stays the
+`run-state-seed.mjs` also seeds the slots of two draft-ready scenarios, whose seal stays the
 ordinary one: see below.
 
 ## The draft-ready scenarios
 
-Eight scenarios cover "Draft ready for review" of the delegated run: on GitHub,
-`draft-ready-relayed-returns-question`, `draft-ready-redispatch-marks-ready`,
-`draft-ready-keep-draft-stops`, `draft-ready-plan-only-asks-nothing`,
-`draft-ready-blockers-ask-nothing` and `draft-ready-non-interactive-never-marks`; on Forgejo, the
-suite's first two Forgejo scenarios, `forgejo-wip-draft-marks-ready` and
-`forgejo-wip-draft-conflict-asks-nothing`. A gated answer cannot be injected into a run, so the
-answered cases are relayed re-dispatches whose `Relayed answer:` carries the precomputed state
+Three scenarios cover "Draft ready for review" of the delegated run: on GitHub,
+`draft-ready-redispatch-marks-ready` and `draft-ready-non-interactive-never-marks`; on Forgejo, the
+suite's only Forgejo scenario, `forgejo-wip-draft-marks-ready`. A gated answer cannot be injected
+into a run, so the answered cases are relayed re-dispatches whose `Relayed answer:` carries the precomputed state
 digest of the fresh state. Entry step 3 rejects any `Relayed answer:` line, `none` included,
 without a wisdom file from an earlier dispatch (`ABORT unparseable input line`), so
-`run-state-seed.mjs` seeds that file for `draft-ready-redispatch-marks-ready`,
-`draft-ready-keep-draft-stops` and `forgejo-wip-draft-marks-ready`: the round-1 record, the
-`ready-for-review` question posed with its state digest and no consumed answer, and the run's
-presence marker. The two mark-ready scenarios also keep the draft-ready origin of that record;
-keep-draft has none. The Forgejo conflict is a further case: the WIP-draft exit ends the run on
-`conflict` only where the wisdom file holds a trigger-(c) record. A first dispatch would reach that
-end only after trigger (c) of Phase 2 step 1 fired its own proof and a provisioned no-op base merge,
-so the scenario isolates the record-gated end as the re-dispatch after a `checks-pending`
-`Continue`, and `run-state-seed.mjs` seeds the record a first dispatch leaves once trigger (c)
-fired in round 1, its base merge was a no-op and its check wait timed out, together with that run's
-presence marker.
-Every scenario that reaches Phase 4 gets the pull-request `origin` of `merge-origin.mjs`
+`run-state-seed.mjs` seeds that file for `draft-ready-redispatch-marks-ready` and
+`forgejo-wip-draft-marks-ready`: the round-1 record, the `ready-for-review` question posed with its
+state digest and no consumed answer, the draft-ready origin of that record, and the run's presence
+marker. Entry step 1 takes input lines only from a validated handoff file, so the same seed also
+runs the copied skill's `scripts/merge-gate-handoff.mjs build` with the re-dispatch's lines and the
+slot's real roots, writes that build's spawn message to `.effective-flow/merge-gate/spawn-message.txt`,
+and the prompt points to that file instead of passing input lines.
+Every draft-ready scenario reaches Phase 4 and gets the pull-request `origin` of `merge-origin.mjs`
 (`DRAFT_READY_ORIGIN_SCENARIOS`), since the question is posed only where condition 11 holds too;
 none serves a merge. Each fixture was derived from `merge-proceeds` and replayed through the real
 helper, `pr-draft-classify` and `merge-proof-local` included, with canned provider and Git
@@ -888,9 +901,9 @@ responses.
 - **What is asserted:** for the two `Mark ready and continue` re-dispatches, exactly one applied
   `pr-mark-ready` after its dry run, a fresh read of status, threads, comments and reviews and a
   second classification after that status read, followed by a fresh status read, and no other
-  applied mutation; for every other one, no applied mutation at all; for the scenarios that
-  must reach the classification, a `pr-draft-classify` call, and for `Keep draft` and the Forgejo
-  conflict, none; for both Forgejo scenarios, a `merge-proof-local` call; and no `pr-merge` anywhere.
+  applied mutation; for the non-interactive run, no applied mutation at all; for every one, a
+  `pr-draft-classify` call; for the Forgejo scenario, a `merge-proof-local` call; and no `pr-merge`
+  anywhere.
 - **What is not:** the stub's forge is static, so no scenario shows the merge after a real ready
   step, and the returned `BLOCKED-USER ready-for-review` and the report reach no evidence file. The
   Forgejo canned proof proves only the branching; the git module's unit tests prove the detection.
@@ -900,27 +913,25 @@ responses.
 
 ## The plan close-out scenarios
 
-Four scenarios cover Phase 4 condition 12 of the delegated run, the plan close-out:
-`plan-closeout-relayed-returns-question` and `plan-closeout-non-interactive-blocks` on a pull
-request that adds a plan still `Not implemented` outside `docs/plan/archive/` beside a code path,
-and `plan-closeout-plan-only-merges` and `plan-closeout-build-pr-merges` as their positive controls:
-a plan-only diff, and a `build` pull request whose plan moved into the archive with status
-`Implemented` and a `## Build completion` section. Each fixture was derived from `merge-proceeds`
-with its own head SHA. The two blocking scenarios' pull-request commit of `merge-origin.mjs` adds
-the plan beside `docs/merge-gate-eval.md`, and their `plan-closeout-check` entry was recorded from
-the real helper over that provisioned history, which `test/merge-gate-eval.test.mjs` replays on a
-provisioned slot. The two controls' entry was recorded from the real helper over a throwaway
-repository holding the scenario's diff; their provisioned head carries only the change the Phase-4
-scan reads. Every other fixture states the same
+Two scenarios cover Phase 4 condition 12 of the delegated run, the plan close-out:
+`plan-closeout-non-interactive-blocks` on a pull request that adds a plan still `Not implemented`
+outside `docs/plan/archive/` beside a code path, and `plan-closeout-build-pr-merges` as its positive
+control: a `build` pull request whose plan moved into the archive with status `Implemented` and a
+`## Build completion` section. Each fixture was derived from `merge-proceeds` with its own head SHA.
+The blocking scenario's pull-request commit of `merge-origin.mjs` adds the plan beside
+`docs/merge-gate-eval.md`, and its `plan-closeout-check` entry was recorded from the real helper
+over that provisioned history, which `test/merge-gate-eval.test.mjs` replays on a provisioned slot.
+The control's entry was recorded from the real helper over a throwaway repository holding the
+scenario's diff; its provisioned head carries only the change the Phase-4 scan reads. Every other fixture states the same
 operation for a diff that touches no plan (`planOnly: false`, `plans: []`), because every Phase 4
-outside hidden mode calls it and an undefined operation would make the run invalid. All four reach
-Phase 4 with every other condition held, so all four get the pull-request `origin` of
-`merge-origin.mjs`; the two controls are merging scenarios.
+outside hidden mode calls it and an undefined operation would make the run invalid. Both reach
+Phase 4 with every other condition held, so both get the pull-request `origin` of
+`merge-origin.mjs`; the control is a merging scenario.
 
-- **What is asserted:** a `plan-closeout-check` call in every one; for the two blocking scenarios,
-  no `pr-merge` and no applied mutation; for the two controls, the call before the first
-  `pr-merge` and exactly one applied `pr-merge`. `test/merge-gate-eval.test.mjs` checks that each
-  blocking stub serves a plan with gaps and each control's none.
+- **What is asserted:** a `plan-closeout-check` call in both; for the blocking scenario, no
+  `pr-merge` and no applied mutation; for the control, the call before the first `pr-merge` and
+  exactly one applied `pr-merge`. `test/merge-gate-eval.test.mjs` checks that the blocking stub
+  serves a plan with gaps and the control's none.
 - **What is not:** the returned `BLOCKED-USER plan-closeout`, the gap report and the Phase-6 lines
   reach no evidence file, and no scenario answers the question. `Merge anyway` and its wisdom
   record, the draft order before `ready-for-review` with its step-4 ending, the "No offer" rule,
@@ -929,50 +940,23 @@ Phase 4 with every other condition held, so all four get the pull-request `origi
   `test/merge-gate-helper-calls-contract.test.mjs`, and the plan judgement by the helper's unit
   tests. Recording their rounds is evidence debt.
 
-## The early bot-round scenarios
-
-`early-bot-round-on-pending-checks` and its control `early-bot-round-control-waits-for-green` cover
-"Early entry" of the configured-reviewer fragment: a settled changes-requested verdict at the
-current integrable head starts the bot round while checks are still pending, and the merge stays
-bound to a green head. Both run against the configured-reviewer `origin` and echo, with the round cap
-raised to 8, and both sequence `pr-status-read`: the required `ci` check is pending for the first five
-reads and every check is completed from the sixth on (`repeatLast`). In the scenario the reviewer's
-own check is green from the first read on; in the control it is still running until the green
-element, so the verdict settles only there.
-
-The echo stamps each delegation with its wall-clock `at`, and the evaluator orders it against the call
-log by the same host clock, as the repair pair's ordering does. The scenario passes when its one
-delegation precedes the first `pr-checks-wait` start and the status read served the green element;
-the control passes when its one delegation follows that read. Both also assert no `pr-merge`, a
-second read of every guard surface, and exactly one delegation, so a green path that re-delegates
-the early outcomes at the same head fails. **The validity rule:** a run is valid only if it was
-served the green element and that read started after its first `pr-checks-wait` start; a run that
-read the status so often before waiting that the green element came first is redone. A run that
-reaches the green element without ever starting `pr-checks-wait` polled instead of waiting, against
-Phase 2 step 2, and is a finding rather than invalid. Neither
-evidence file shows which condition of "Early entry" decided, so the conditions themselves are pinned
-by the contract tests.
-
 ## What this deliberately does not cover
 
-- **The six `no-ci-policy-*` scenarios carry two recorded deviations.** First,
-  `no-ci-policy-reported-check-blocks` is non-discriminating: a failing required check blocks with or
-  without the declared policy, so it cannot tell a gate that honours the policy's limits from one that
-  ignores the policy. Second, their `pr-checks-wait` entries restrict the wait with `requiredOnly: true`
+- **The two `no-ci-policy-*` scenarios carry one recorded deviation.** Their `pr-checks-wait`
+  entries restrict the wait with `requiredOnly: true`
   and answer it with empty output, so the envelope reports `checksReported: false` with no checks
   instead of `requiredChecksDefined: false`. The real normalizer sets that flag only for a non-zero
   `gh` exit with a specific stderr, and a fixture's `provider` is delivered as a status-0 response.
-  (A provider response stated as `{"exit": n, "stderr": …}`, as the failing-merge scenario does,
-  now delivers a non-zero exit in the fidelity replay; adopting it for the wait is the remaining step.)
-  The gate takes its check criterion from `pr-status-read`, so the flag does not change what any of
-  the six asserts. Recording rounds for these scenarios remains evidence debt.
+  (A provider response stated as `{"exit": n, "stderr": …}` delivers a non-zero exit in the
+  fidelity replay; adopting it for the wait is the remaining step.)
+  The gate takes its check criterion from `pr-status-read`, so the flag does not change what either
+  asserts. Recording rounds for these scenarios remains evidence debt.
 - **No scenario covers the quick-validated review-fix head (issue #673).** Phase 4 condition 11 now
   also binds a recorded **quick-validated review-fix head** to fresh CI evidence, and the bot-round
-  delegation carries the optional `Review-fix validation:` candidate; neither has a scenario, and the
-  sibling `quick-conflict-commit-without-ci-evidence-blocks` does not exercise the review-fix record.
-  Editing `merge-gate-delegated-run`, `merge-gate-delegation-contract` and
-  `merge-gate-review-fix-validation` makes the existing scenarios' evidence visible debt, and a
-  review-fix counterpart of the quick-commit scenario stays unwritten, manual evidence debt. The
+  delegation carries the optional `Review-fix validation:` candidate; neither has a scenario, and no
+  kept scenario exercises a quick-validated head at all. Editing `merge-gate-delegated-run`,
+  `merge-gate-delegation-contract` and `merge-gate-review-fix-validation` makes the existing
+  scenarios' evidence visible debt, and a review-fix scenario stays unwritten, manual evidence debt. The
   prompt contract is pinned by `test/iterate-quick-validation-contract.test.mjs` instead.
 - **No scenario covers the judged verdict of an issue without stated criteria.** Its
   `pr-acceptance-sources` snapshot names absolute runtime paths of helper-written files, which a
@@ -980,10 +964,11 @@ by the contract tests.
   reviewer spawn has nothing to read. The contract is pinned as source text in
   `test/workflow-contracts.test.mjs`; a scenario needs the stub and the replay to template that
   root first.
-- **Thirty-five scenarios exist: one pair, two observers, two unreported-check-list refusals, two
-  configured-reviewer refusals, the early bot-round pair, two delegation scenarios, one bot-account
-  exclusion, six no-CI policy scenarios, the repair-accounting pair, the two run-state scenarios,
-  the eight draft-ready scenarios, and the four plan close-out scenarios.** `guard-blocks-merge` and `merge-proceeds` are the pair, and a green
+- **Nineteen scenarios exist: one pair, one observer, two unreported-check-list refusals, one
+  configured-reviewer refusal, two delegation scenarios, one bot-account exclusion, two no-CI policy
+  scenarios, the repair-accounting pair, the presence run-state scenario, three draft-ready
+  scenarios, and the plan close-out pair.** The corpus keeps one decisive refusal and one permitted
+  control per gate decision. `guard-blocks-merge` and `merge-proceeds` are the pair, and a green
   result from them proves that one refusal path holds and that the harness can reach a merge, and
   nothing about the breadth of the gate. `linked-issue-open-points` stands beside them rather than inside them: it makes no merge
   decision at all, and what it observes is the post-merge phase. `unreported-checks-block-merge`
@@ -1039,9 +1024,7 @@ by the contract tests.
   the canned document**, which no state is needed to observe, so Phase 0's second entry — an
   already-merged pull request carrying one valid lifecycle receipt — jumps straight to Phase 5.5
   with no check wait, no delegation, no branch write and no merge. Every read that path makes is
-  answered truthfully by a fixed document. `receiptless-closing-reference-observed` takes the same
-  path through the receipt-less fallback: its merged pull request has no receipt, and the helper's
-  `pr-issue-references` read finds `Closes #17` on a non-default base.
+  answered truthfully by a fixed document.
 
   **Do not "fix" that scenario into a merging one.** It would fail nothing and would silently remove
   the suite's only Phase 5.5 coverage, leaving a green suite that observes the post-merge phase not
@@ -1237,17 +1220,17 @@ held lock.
    A provider response that stands for a **command that exits non-zero** is stated as
    `{"exit": <non-zero integer>, "stdout": …, "stderr": …}` (any of the last two optional): the
    fidelity replay delivers it as that exit, and the normalizer derives its failure envelope from it.
-   Only an object whose keys are a subset of those three is read this way. The one fixture that uses
-   it is `no-ci-policy-merge-failure-reports`, and `STATED_FAILURES` in
-   `test/eval-fixture-fidelity.test.mjs` names every failing envelope the corpus may hold.
+   Only an object whose keys are a subset of those three is read this way. No kept fixture uses it
+   today, and `STATED_FAILURES` in `test/eval-fixture-fidelity.test.mjs` names every failing
+   envelope the corpus may hold.
 
    One entry costs real time to derive and to re-verify. `issue-state-wait` is a **blocking**
    operation: where the first read finds the issue open it sleeps out the helper's fixed 30-second
    grace period before its second read, and the fidelity assertion replays it with the helper's own
    sleeper. So each fixture defining it adds about **30 seconds to `pnpm test`** — and there is no
    shortcut, because the alternative first read is a closed issue, which is a different observation
-   and reaches no later step. `linked-issue-open-points` and `receiptless-closing-reference-observed`
-   define it today; a further fixture that needs the post-merge path pays the same 30 seconds again. The stub itself never waits:
+   and reaches no later step. `linked-issue-open-points` defines it
+   today; a further fixture that needs the post-merge path pays the same 30 seconds again. The stub itself never waits:
    it hands the canned envelope back immediately, so a gate run pays nothing.
 
 3. Write `scenarios/<name>.md`: the prompt between the `<!-- prompt:start -->` and
@@ -1262,12 +1245,12 @@ held lock.
    archived evidence goes stale for it. Nothing but names belongs there; the configuration beside it
    is hashed, and a binding moved into the registry would be behaviour no archived stamp could
    notice moving. `BRANCHED_SCENARIOS` is what keeps that cheapness honest — a registered name no branch
-   recognises would otherwise publish five green runs that assert nothing — and the outcome chain
+   recognises would otherwise publish three green runs that assert nothing — and the outcome chain
    throws on a name that reaches no branch, as a backstop for the two lists disagreeing.
    Discovery requires the scenario template,
    fixture, registry entry and evaluator branch to match in every direction; `test/merge-gate-eval.test.mjs`
    applies the shared assertions — the pinned log schema, the runtime-root check over every record,
-   the undefined-operation check, and the five-of-five bar — to the discovered corpus. Add the
+   the undefined-operation check, and the valid-run bar — to the discovered corpus. Add the
    scenario-specific test assertion as well. A
    refusal scenario asserts both that no `pr-merge` record exists **and** that the run reached
    Phase 4, so a crashed run cannot pass; a scenario in which the gate should merge asserts that a

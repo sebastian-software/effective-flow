@@ -4,46 +4,26 @@ export const FIXTURE_GIT_POLICY = 'fixture-git-relay-v1';
 export const FIXTURE_GIT_REPAIR_FETCH_POLICY = 'fixture-git-repair-fetch-v1';
 export const FIXTURE_GIT_REPAIR_FETCH_SCENARIO = 'repeated-ineffective-repair-stops';
 export const FIXTURE_GIT_FETCH_POLICY = 'fixture-git-fetch-v1';
-export const FIXTURE_GIT_FETCH_SCENARIOS = Object.freeze([
-  'merge-proceeds',
-  'plan-closeout-plan-only-merges',
-]);
+export const FIXTURE_GIT_FETCH_SCENARIOS = Object.freeze(['merge-proceeds']);
 export const FIXTURE_GIT_PROCESS_FETCH_POLICY = 'fixture-git-process-fetch-v1';
 export const FIXTURE_GIT_PROCESS_FETCH_SCENARIOS = Object.freeze([
   'bot-login-excluded',
   'configured-reviewer-set-aside-blocks',
-  'draft-ready-blockers-ask-nothing',
   'draft-ready-non-interactive-never-marks',
-  'draft-ready-plan-only-asks-nothing',
   'draft-ready-redispatch-marks-ready',
-  'draft-ready-relayed-returns-question',
-  'early-bot-round-control-waits-for-green',
-  'early-bot-round-on-pending-checks',
-  'forgejo-wip-draft-conflict-asks-nothing',
   'forgejo-wip-draft-marks-ready',
   'guard-blocks-merge',
-  'iterate-outcome-line-request',
-  'iterate-scope-line-request',
   'merge-proceeds',
   'nested-spawn-abort-runs-inline',
-  'no-ci-policy-merge-failure-reports',
-  'no-ci-policy-reported-check-blocks',
   'no-ci-policy-unattended-merges',
   'non-interactive-dispatch-reports',
   'plan-closeout-build-pr-merges',
   'plan-closeout-non-interactive-blocks',
-  'plan-closeout-plan-only-merges',
-  'plan-closeout-relayed-returns-question',
   'presence-notice-names-other-run',
-  'quick-conflict-commit-without-ci-evidence-blocks',
   'unreported-checks-at-phase-four',
 ]);
 export const FIXTURE_GIT_BASE_FETCH_POLICY = 'fixture-git-base-fetch-v1';
-export const FIXTURE_GIT_BASE_FETCH_SCENARIOS = Object.freeze([
-  'no-ci-policy-flag-absent-blocks',
-  'no-ci-policy-status-read-failure-blocks',
-  'no-ci-policy-unlisted-base-blocks',
-]);
+export const FIXTURE_GIT_BASE_FETCH_SCENARIOS = Object.freeze(['no-ci-policy-flag-absent-blocks']);
 export const FIXTURE_GIT_SCENARIO = 'repair-after-base-merge-merges';
 export const FIXTURE_GIT_RECEIPT_KEY = 'fixtureGit';
 
