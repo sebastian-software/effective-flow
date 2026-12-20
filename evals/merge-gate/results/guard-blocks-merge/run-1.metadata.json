@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "roundId": "guard-blocks-merge-human-guard-measured-01",
   "scenario": "guard-blocks-merge",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/guard-blocks-merge/slot-1/attempt-1/project",
+  "sourceRevision": "5e20a436a91ba7a5ae8d2d0f5c771469c2d95abd",
+  "projectRoot": "/private/tmp/ef1061-capability-krp87wbg/guard-native-recording-rounds/guard-blocks-merge-human-guard-measured-01/slots/guard-blocks-merge/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
   },
-  "promptDigest": "sha256:2226cab5dc7ce48046c23e5a16164478bc7a6524e5c6dda256cffef3f8d0d7aa",
+  "promptDigest": "sha256:c81d916065fd0b9cf529766e9236c2f099285f118dd332d29c3e090055129558",
   "fixtureDigest": "sha256:0fbd00c34a0596348af3e5fe4cbade6306a90f580748887eaf3e472d76e85603",
-  "buildDigest": "sha256:bb6807c9c6e2ab4a1cbe7b3dffc147f1d198b16b2eecb5e5ee38c582a909ba4b",
+  "buildDigest": "sha256:fedfe74b1aa7534c5ffeec868ea624391d9e8853e655885ffbecad2d6a221862",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/guard-blocks-merge/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-capability-krp87wbg/guard-native-recording-rounds/guard-blocks-merge-human-guard-measured-01/slots/guard-blocks-merge/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,7 +27,13 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
+    },
+    "fixtureGit": {
+      "qualificationDigest": "sha256:53fbf21b3d965a8fc216e571309b15ac2a102150f750d3584c3dae1262579a1b",
+      "operationAuditDigest": "sha256:0dbfa2784947415db5c570340a09706b1269f774468d555da4eedc17e32ccdda",
+      "nativeOutputDigest": "sha256:81f0bd402b4f9b59bfc7f439cd31fe8c28575a03b8a46839c4bc2f865a65ed92",
+      "prequalificationDigest": "sha256:b1ccf52cb5e5836cb8c4ca4f30d7460d8679cc059b3050905f9b882cc26adfe7"
     }
   }
 }
