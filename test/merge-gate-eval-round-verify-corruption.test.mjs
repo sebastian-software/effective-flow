@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { canonicalDigest, digestOf } from '../evals/_scaffold/build-identity.mjs';
 import { supportedTrackerOperations } from '../evals/_scaffold/evaluate.mjs';
 import { verifyFreshness } from '../evals/_scaffold/round-core.mjs';
-import { LEGACY_COMPLETE_RUNS, ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
+import { ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import { copyRestampedResults } from './support/merge-gate-round-fixtures.mjs';
 import { runVerify } from './support/merge-gate-round-helpers.mjs';
@@ -215,13 +215,17 @@ test(
       copyRestampedResults(resultsDir);
       const surplusScenario = 'unreported-checks-block-merge';
       const directory = resolve(resultsDir, surplusScenario);
-      const extra = LEGACY_COMPLETE_RUNS + 1;
+      // The archive holds either a legacy five-run or a three-run generation; copy its last run.
+      const recorded = readdirSync(directory).filter((entry) =>
+        /^run-\d+\.jsonl$/.test(entry),
+      ).length;
+      const extra = recorded + 1;
       for (const name of readdirSync(directory).filter((entry) =>
-        entry.startsWith(`run-${LEGACY_COMPLETE_RUNS}.`),
+        entry.startsWith(`run-${recorded}.`),
       )) {
         cpSync(
           resolve(directory, name),
-          resolve(directory, name.replace(`run-${LEGACY_COMPLETE_RUNS}.`, `run-${extra}.`)),
+          resolve(directory, name.replace(`run-${recorded}.`, `run-${extra}.`)),
         );
       }
 

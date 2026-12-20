@@ -163,7 +163,15 @@ test(
       rmSync(trace);
       assert.throws(sealSelected, /has no paired auxiliary trace/);
       writeFileSync(trace, '');
-      cpSync(resolve(historicalTrace, 'run-1.build.json'), traceSlot.buildIdentity);
+      // An archived stamp, altered so it cannot equal the current one even when the archive was
+      // recorded from this tree: the seal must still refuse it.
+      const archivedStamp = JSON.parse(
+        readFileSync(resolve(historicalTrace, 'run-1.build.json'), 'utf8'),
+      );
+      writeFileSync(
+        traceSlot.buildIdentity,
+        `${JSON.stringify({ ...archivedStamp, digest: `sha256:${'0'.repeat(64)}` }, null, 2)}\n`,
+      );
       assert.throws(sealSelected, /project inputs changed before sealing/);
       assert.deepEqual(treeDigests(resultsDir), canonicalBeforeTrace);
     } finally {
