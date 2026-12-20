@@ -37,7 +37,9 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
    text is not shown". A gated run poses the question below once per state digest; a relayed run
    returns `BLOCKED-USER ready-for-review` with that evidence. `Keep draft` ends the run with its
    report and leaves the pull request unchanged.
-6. **Ready step**, after `Mark ready and continue` only: call
+6. **Ready step**, after `Mark ready and continue` only. Phase 1's classification, and a relayed
+   answer's, never stands in for this step's own: no `pr-mark-ready` call, dry run included, comes
+   before this step's helper has succeeded in this dispatch. Call
    `node <skill-root>/scripts/merge-gate-ready-snapshot.mjs read <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<N>,"provider":"<provider>","headSha":"<VERIFIED_HEAD_SHA>","baseRef":"<baseRef>"}'`.
    The helper reads status first, then the three guard surfaces together, waits for all four
    responses, then calls `pr-draft-classify` again in its own tracker command. Use all five

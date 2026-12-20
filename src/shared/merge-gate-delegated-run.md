@@ -173,12 +173,11 @@ when: this dispatch carries `Deferred gate: eligible` or `Deferred gate result:`
   observation handle per "Suspended observation" of `pilot-measurement`, but keeps an in-progress
   merge and its provisioned checkout, which the re-dispatch continues.
 - **A delegated orchestrator.** The delegation mandate's pending-child bullet binds this run: every
-  child runs in the foreground, and no turn ends while one is pending. This foreground shape stays
-  blocked for progress until useful pre-terminal delivery plus terminal joins is observed in that
-  exact shape; broader messaging tools do not establish it. Eligible returning adapters relay
-  material changes through their own immediate-parent context, never downstream headers. Questions,
-  keyword recovery, re-dispatch, partial/failed results and inline fallback keep their existing
-  terminal/approval paths. Existing no-op probes never establish reporting support.
+  child runs in the foreground, and no turn ends while one is pending. This run sends its caller no
+  progress messages; its return is its only report, and no messaging capability is a precondition
+  of the gate. Nothing here ends or shortens the run: a missing progress channel is never a reason
+  to return `ABORT`, so carry every phase through to the return it reaches. Questions, keyword
+  recovery, re-dispatch, partial or failed results and inline fallback keep their own paths.
 
 ### Caller limits
 
