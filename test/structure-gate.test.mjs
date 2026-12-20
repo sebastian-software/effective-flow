@@ -503,6 +503,38 @@ test('a provider read that never settles times out as evidence-unavailable', asy
   assert.equal(data.decision, 'stop');
 });
 
+test('the CLI runner bounds evidence subprocesses and preserves the sanitized environment', async (t) => {
+  const { root } = repository(t, [['structure.version', '2']]);
+  let timed;
+  let oversized;
+  let environment;
+  const provider = {
+    id: 'cli-runner-probe',
+    slot: 'activation-record',
+    async read(_input, { runner }) {
+      const call = { executable: process.execPath, cwd: root, env: {} };
+      timed = await runner({ ...call, args: ['-e', 'setTimeout(() => {}, 400)'], timeoutMs: 100 });
+      oversized = await runner({
+        ...call,
+        args: ['-e', 'process.stdout.write("over budget")'],
+        acceptOutput: () => false,
+      });
+      const probe = 'Object.hasOwn(process.env, "PATH") ? process.exit(1) : process.exit(0)';
+      environment = await runner({ ...call, args: ['-e', probe] });
+      return { status: 'unreadable' };
+    },
+  };
+  const envelope = await main(['preflight'], {
+    input: { cwd: root, tool: 'build' },
+    stdout: { write() {} },
+    deps: { activation: ACTIVE, providers: [provider] },
+  });
+  assert.equal(envelope.data.outcome, 'evidence-unavailable');
+  assert.equal(timed?.signal, 'SIGTERM');
+  assert.equal(oversized?.outputLimited, true);
+  assert.equal(environment?.status, 0);
+});
+
 test('the test-only provider proves activation: current proceeds', async (t) => {
   const { root } = repository(t, [['structure.version', '2']]);
   const seen = [];
