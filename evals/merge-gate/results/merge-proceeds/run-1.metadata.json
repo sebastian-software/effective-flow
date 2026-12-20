@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkn3v8-6e0061a9-5b67-4892-83ca-88ae02231ba3",
+  "roundId": "merge-proceeds-positive-control-measured-01",
   "scenario": "merge-proceeds",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/fetch-merge/physical-rounds/merge-gate/mxtkn3v8-6e0061a9-5b67-4892-83ca-88ae02231ba3/slots/merge-proceeds/slot-1/attempt-1/project",
+  "sourceRevision": "d85997c2064d3f208c8439f6923fc0ceff0010a7",
+  "projectRoot": "/private/tmp/ef1061-capability-krp87wbg/merge-native-recording-rounds/merge-proceeds-positive-control-measured-01/slots/merge-proceeds/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-fetch-v1"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
   },
-  "promptDigest": "sha256:4ac30c0453c93fe60bea71ce2e02d66170e79aa32e3db9a0426709a0adeb2a9b",
+  "promptDigest": "sha256:efa682152593112029d49c6cf324beca0fdad6fa83df096e35d0cf0aad574cce",
   "fixtureDigest": "sha256:9369ecb01708c6939fcd07fef8f8c5bf0ab966d104767ad1dec5e46c242ec976",
-  "buildDigest": "sha256:aff1e6011f7eb038d314b19a113d93198ec359d0433cee11f0fa5aec03cd51b5",
+  "buildDigest": "sha256:dd25eda3fba9b0a822e67e879df855204641f045408789d8262c10b89fbcb50e",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/fetch-merge/physical-rounds/merge-gate/mxtkn3v8-6e0061a9-5b67-4892-83ca-88ae02231ba3/slots/merge-proceeds/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-capability-krp87wbg/merge-native-recording-rounds/merge-proceeds-positive-control-measured-01/slots/merge-proceeds/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,12 +27,13 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-fetch-v1"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
     },
     "fixtureGit": {
-      "qualificationDigest": "sha256:20134fd07f79aa91c76d0311106b933f89f1db3a8fb39db9440e9c876f83ee72",
-      "operationAuditDigest": "sha256:a95dd09c3ec733c42434ed52f0427186cf2a0bd9e40ace1a0cdc444b9a8c59a7",
-      "nativeOutputDigest": "sha256:d1c9ef1006b6f9a182d156da2b5aee1345134652020854c9ad0065fb8d393e21"
+      "qualificationDigest": "sha256:1f843fdb689d7a3602cf2017bf3fffdc074f14ce8a78e9b1b87ceba35f2919a2",
+      "operationAuditDigest": "sha256:b98d4733830a1da4302b84afa3cbf418297a8a99f5ba5d13604616bda080860c",
+      "nativeOutputDigest": "sha256:a9959dd5c8f686ea0ac073c8f588cf2776b8bbfa0fd7c6dfdd1b7017bb5b18b4",
+      "prequalificationDigest": "sha256:e5213b6a4981f15f1b849efa31a9cd47779c4af77f27d38bb5e85845d4473f68"
     }
   }
 }
